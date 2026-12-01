@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { getConfig } from "@/shared/config";
 import { useHealth } from "@/shared/api";
 
@@ -18,6 +19,13 @@ export default function AboutPage() {
 				<b>model</b>, <b>numerical method</b> (analytic / tree / PDE / Monte
 				Carlo), <b>orchestration</b> (pricers with a registry). No engine
 				branches on a product type; no instrument reads market data.
+			</p>
+			<p className="mt-3">
+				The whole system behind the site, drawn:{" "}
+				<Link to="/infrastructure" className="text-accent hover:underline">
+					Infrastructure
+				</Link>{" "}
+				— the server, a request&apos;s journey, the data and its sources.
 			</p>
 			<h2 className="mt-6 text-sm font-semibold text-ink">This front end</h2>
 			<ul className="mt-2 list-disc pl-5">

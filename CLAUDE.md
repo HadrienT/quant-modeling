@@ -109,6 +109,7 @@ against the parser and fails if they no longer pass.
 | `cd web && npx tsc --noEmit` | front-end typecheck |
 | `cd web && npm run lint` | eslint |
 | `cd web && npm run build` | Vite production build |
+| `cd web && UPDATE_PAGE_REQUESTS=1 npx vitest run src/features/pricing/pageRequests.test.ts` | rewrites `api/app/page_requests.json`, the Pricing page's default requests the GPU kernel warm-up prices (issue #403), after a change of a product, a model or a page default; the test fails until it is regenerated |
 | `python scripts/gen_openapi.py web/openapi.json && cd web && npm run api:types:local` | regenerates `web/openapi.json` and `schema.gen.ts` after an API route/schema change (ADR-005). `gen_openapi.py` stubs the pybind11 module, so no running API is needed. Both files are committed; the CI job `api-contract` fails if the diff is not empty |
 
 The `docker compose` host ports are configurable, `QM_API_PORT` (default 8010) and

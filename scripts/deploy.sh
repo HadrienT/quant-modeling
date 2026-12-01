@@ -65,7 +65,28 @@ remove_old_images() {
   done
 }
 
+# The Infrastructure page's code figures (issue #404), counted here where the
+# sibling repositories are checked out, and built into the front end.
+python3 scripts/code_stats.py || echo "⚠ code stats skipped: the page shows — for them"
+
 "${COMPOSE[@]}" build
+
+# Issue #403: the new image prices the Pricing page's own requests (every
+# product at its defaults, under each model it offers, on the default
+# ticker's market) before it takes traffic, so that a deployment whose GPU
+# kernels changed is warm when visitors arrive; the running container keeps
+# serving meanwhile. Only on a swap: on boot nothing serves yet, and the site
+# comes up first (the API warms itself after start either way). With a
+# current kernel cache this takes a few minutes; QM_PREWARM=0 skips it.
+running="$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' quant-modeling 2>/dev/null || true)"
+if [[ "${QM_PREWARM:-1}" == "1" && "$running" == "true "* && "$running" != "true $IMAGE:$COMMIT_SHA" ]]; then
+  echo "→ warming the Pricing page's GPU kernels in the new image before the swap"
+  timeout "${QM_PREWARM_TIMEOUT:-40m}" "${COMPOSE[@]}" run --rm --no-deps -T \
+    -e QM_KERNEL_WARMUP=0 -e QM_CALIBRATION_WARMUP=0 app \
+    python -m api.app.kernel_warmup --page \
+    || echo "⚠ the pre-warm did not finish: the API warms the rest after start"
+fi
+
 "${COMPOSE[@]}" up -d --remove-orphans
 
 # Persist the tag so `docker compose up -d` (systemd unit, or a bare call) runs

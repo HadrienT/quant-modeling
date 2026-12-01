@@ -25,6 +25,8 @@
 #include "quantModeling/scripting/script_model_factory.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <array>
 #include <map>
 #include <tuple>
@@ -352,6 +354,45 @@ static py::dict calibrate_hull_white_impl(std::vector<qm_::Time> dt, std::vector
     return out;
 }
 
+// The ATM normal vols of given Hull-White (a, sigma) on the swaption quotes
+// calibrate_hull_white fits (issue #402, a model scenario), and their errors
+// in bp of normal vol: the calibrated parameters give its residuals.
+static py::dict hull_white_vol_errors_impl(std::vector<qm_::Time> dt, std::vector<qm_::Real> dd,
+                                           std::vector<qm_::Time> pt, std::vector<qm_::Real> pd,
+                                           const std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>> &quotes,
+                                           qm_::Real mean_reversion, qm_::Real sigma, int fixed_frequency,
+                                           int float_frequency)
+{
+    if (quotes.empty())
+        throw std::invalid_argument("hull_white_vol_errors: no quote");
+    const qm_::DiscountCurve disc = rate_curve(std::move(dt), std::move(dd));
+    const qm_::DiscountCurve proj = rate_curve(std::move(pt), std::move(pd));
+    const qm_::HullWhiteCurveModel model(mean_reversion, sigma, disc, proj);
+    std::vector<double> model_vols, errors_bp;
+    double sum2 = 0.0, worst = 0.0;
+    int n = 0;
+    for (const auto &[e, t, v] : quotes)
+    {
+        const double mv = qm_::hull_white_atm_normal_vol(model, e, t, fixed_frequency, float_frequency);
+        const double err = std::isfinite(mv) ? (mv - v) * 1e4 : std::numeric_limits<double>::quiet_NaN();
+        model_vols.push_back(mv);
+        errors_bp.push_back(err);
+        if (std::isfinite(err))
+        {
+            sum2 += err * err;
+            worst = std::max(worst, std::abs(err));
+            ++n;
+        }
+    }
+    py::dict out;
+    out["rmse_bp"] = n > 0 ? std::sqrt(sum2 / n) : std::numeric_limits<double>::quiet_NaN();
+    out["worst_bp"] = worst;
+    out["n_quotes"] = n;
+    out["model_vols"] = model_vols;
+    out["errors_bp"] = errors_bp;
+    return out;
+}
+
 // A swap and its swaptions on explicit dates (the script's own, issue 313
 // lot b2b): the single-curve Hull-White model the script simulates
 // (HullWhiteCurveModel on one curve, which both discounts and projects), so
@@ -470,6 +511,12 @@ void register_rates(py::module_ &m)
           "A European swaption on the multi-curve forward (strike None = ATM): Bachelier, (shifted) "
           "Black, shifted SABR (alpha, beta, rho, nu) and Hull-White (a, sigma) prices, whichever are "
           "given; with Hull-White and bermudan_exercises, also the Bermudan on the same swap.");
+    m.def("hull_white_vol_errors", &hull_white_vol_errors_impl, py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("projection_times"), py::arg("projection_factors"),
+          py::arg("quotes"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("fixed_frequency") = 1,
+          py::arg("float_frequency") = 4,
+          "ATM normal vols of given Hull-White (a, sigma) on swaption quotes [(expiry, tenor, vol)] and "
+          "their errors in bp: rmse_bp, worst_bp, n_quotes, model_vols, errors_bp.");
     m.def("calibrate_hull_white", &calibrate_hull_white_impl, py::arg("discount_times"),
           py::arg("discount_factors"), py::arg("projection_times"), py::arg("projection_factors"),
           py::arg("quotes"), py::arg("fixed_frequency") = 1, py::arg("float_frequency") = 4,

@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
-from typing import Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -673,6 +673,19 @@ def options_chain_tickers(since: date) -> List[str]:
         return [r[0] for r in cur.fetchall()]
 
 
+def options_chain_iv_tickers(since: date) -> List[str]:
+    """The tickers whose computed chain (options.chain_iv, WP 31) has a
+    non-empty load on or after `since`, from data-ingest's registry: the
+    universe a pricing under QM_OPTION_DATA=chain_iv can read."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT ticker FROM options.chain_iv_loads "
+            "WHERE date >= %s AND row_count > 0 ORDER BY ticker",
+            (since,),
+        )
+        return [r[0] for r in cur.fetchall()]
+
+
 def options_chain_snapshot(
     ticker: str, as_of: Optional[date] = None
 ) -> List[OptionChainRow]:
@@ -1106,3 +1119,53 @@ def french_first_vintage(
             (dataset, start, end),
         )
         return [(d, f, float(v)) for d, f, v in cur.fetchall()]
+
+
+# ── The Infrastructure page's aggregates (issue #404) ───────────────────────
+
+
+def table_statistics(schemas: Sequence[str]) -> Dict[str, int]:
+    """Every table of `schemas` with its row count as Postgres's statistics
+    estimate it (pg_class.reltuples, refreshed by ANALYZE): instant, where a
+    count(*) of the larger tables takes seconds. -1 (never analysed) is 0."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT n.nspname || '.' || c.relname, c.reltuples::bigint "
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = ANY(%s) AND c.relkind IN ('r', 'p') "
+            "AND NOT c.relispartition",
+            (list(schemas),),
+        )
+        return {name: max(int(rows), 0) for name, rows in cur.fetchall()}
+
+
+def table_last_date(table: str, column: str) -> Optional[date]:
+    """The latest value of a table's DATE column: how far it goes."""
+    from psycopg import sql
+
+    schema, name = table.split(".", 1)
+    with _cursor() as cur:
+        cur.execute(
+            sql.SQL("SELECT max({}) FROM {}.{}").format(
+                sql.Identifier(column), sql.Identifier(schema), sql.Identifier(name)
+            )
+        )
+        row = cur.fetchone()
+        return row[0] if row else None
+
+
+def registry_tickers(registry: str) -> int:
+    """How many tickers a load registry (options.chain_*_loads) holds a
+    non-empty load of on its latest date: a count, never the tickers."""
+    from psycopg import sql
+
+    schema, name = registry.split(".", 1)
+    with _cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "SELECT count(DISTINCT ticker) FROM {t} WHERE row_count > 0 "
+                "AND date = (SELECT max(date) FROM {t})"
+            ).format(t=sql.Identifier(schema, name))
+        )
+        row = cur.fetchone()
+        return int(row[0]) if row else 0

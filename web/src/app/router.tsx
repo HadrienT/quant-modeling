@@ -144,6 +144,8 @@ const priceRoute = createRoute({
 		engine: z.string().optional(),
 		p: z.string().optional(), // encoded params
 		compare: z.string().optional(),
+		// a model scenario's edited parameters (issue 402), encoded
+		ov: z.string().optional(),
 		device: z.enum(["cpu", "gpu", "auto"]).optional(),
 		// the Diagnostics section open (WP 28, lot U3)
 		diag: z.boolean().optional(),
@@ -229,6 +231,16 @@ const aboutRoute = createRoute({
 	component: AboutPage,
 });
 
+// ── Infrastructure (issue 404): the system behind the site ──────────────
+const InfrastructurePage = lazy(
+	() => import("@/features/infrastructure/InfrastructurePage"),
+);
+const infrastructureRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/infrastructure",
+	component: InfrastructurePage,
+});
+
 // ── Legal pages (from the footer, not in the nav) ────────────────────────
 const LegalNoticePage = lazy(() => import("@/features/legal/LegalNoticePage"));
 const PrivacyPage = lazy(() => import("@/features/legal/PrivacyPage"));
@@ -280,6 +292,7 @@ const routeTree = rootRoute.addChildren([
 	portfolioRoute,
 	backtestRoute,
 	aboutRoute,
+	infrastructureRoute,
 	legalRoute,
 	privacyRoute,
 	termsRoute,

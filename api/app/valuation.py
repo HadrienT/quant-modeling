@@ -363,6 +363,11 @@ def _model_spec(product: Product, req: BaseModel, resp: PricingResponse) -> Mode
                 }
             )
             params["heston_iv_rmse"] = cal.heston.iv_rmse
+    # A model scenario (issue #402): the calibrated values above, the edited
+    # ones here; the request carries model_overrides, so a replay prices it.
+    params["overridden"] = int(choice.scenario is not None)
+    for p in choice.scenario.parameters if choice.scenario else []:
+        params[f"scenario.{p.model}.{p.name}"] = p.value
     return ModelSpec(name=choice.model, params=params, calibration_id=calibration_id)
 
 

@@ -13,8 +13,13 @@ export const queryKeys = {
 
 	market: {
 		all: () => ["market"] as const,
-		tickers: (market?: string) =>
-			["market", "tickers", market ?? "all"] as const,
+		tickers: (market?: string, withOptions = false) =>
+			[
+				"market",
+				"tickers",
+				market ?? "all",
+				withOptions ? "options" : "any",
+			] as const,
 		markets: () => ["market", "markets"] as const,
 		fxOverview: (base: string, quote: string) =>
 			["market", "fx", "overview", base, quote] as const,
