@@ -272,8 +272,10 @@ namespace quantModeling
                     product.set_exercise_policy(*rule);
                 auto model = scripting::make_script_model<aad::Number>(route.model);
                 std::vector<std::vector<Real>> batches;
+                // The route's threads (#335): the batches fold in batch order,
+                // so the risks have the same bits on any number of them.
                 const AADSimulResults aad = simulate_aad(product, *model, paths, seed, first_aad_payoff,
-                                                         RngKind::Philox, sampler, &batches);
+                                                         RngKind::Philox, sampler, &batches, workers);
                 WelfordAccumulator acc[4];
                 for (const std::vector<Real> &batch : batches)
                 {

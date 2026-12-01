@@ -4,6 +4,8 @@
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/pricers/script_builders.hpp"
+#include "quantModeling/pricers/script_route.hpp"
 
 namespace quantModeling
 {
@@ -170,6 +172,7 @@ namespace quantModeling
             in.extremum = LookbackExtremum::Maximum;
             in.n_paths = 200000;
             in.seed = 99;
+            in.compute_greeks = false; // the price only (#335: the tape timed out under ASan)
             PricingRequest request{
                 InstrumentKind::EquityLookbackOption,
                 ModelKind::BlackScholes,
@@ -180,6 +183,41 @@ namespace quantModeling
 
         EXPECT_LT(price_with_vol(0.10), price_with_vol(0.30));
         EXPECT_LT(price_with_vol(0.30), price_with_vol(0.50));
+    }
+
+    // ---- The script route's adjoint on the route's threads (#335) ----------
+    // price_by_script hands its thread pool to the CPU tape: the batches fold
+    // in batch order, so the greeks are the same bits on one thread or four.
+    TEST(ScriptRouteThreads, AdjointGreeksAreTheSameBitsOnAnyNumberOfThreads)
+    {
+        ScriptRoute route;
+        route.valuation = script_builders::valuation();
+        route.maturity = 1.0;
+        route.model.model = "black_scholes";
+        route.model.spot = 100.0;
+        route.model.rate = 0.03;
+        route.model.dividend = 0.01;
+        route.model.vol = 0.2;
+        route.name = "threads test";
+        const int days = ticks_for(1.0);
+        route.script = [days](const scripting::ScriptModelSpec &, int shift)
+        { return script_builders::european(true, 100.0, days + shift); };
+        auto priced = [&](int threads)
+        {
+            PricingSettings settings;
+            settings.mc_paths = 20000;
+            settings.mc_seed = 3;
+            settings.mc_threads = threads;
+            settings.mc_device = ComputeDevice::Cpu;
+            return price_by_script(route, settings, true);
+        };
+        const PricingResult one = priced(1), four = priced(4);
+        EXPECT_EQ(one.npv, four.npv);
+        ASSERT_TRUE(one.greeks.delta && four.greeks.delta);
+        EXPECT_EQ(*one.greeks.delta, *four.greeks.delta);
+        EXPECT_EQ(*one.greeks.vega, *four.greeks.vega);
+        EXPECT_EQ(*one.greeks.rho, *four.greeks.rho);
+        EXPECT_EQ(*one.greeks.delta_std_error, *four.greeks.delta_std_error);
     }
 
     // ---- Reproducibility ---------------------------------------------------

@@ -48,13 +48,15 @@ namespace quantModeling
         PricingSettings settings;
         PricingContext ctx;
 
-        PricingResult price_asian_registry(bool is_call, AsianAverageType average_type, EngineKind engine_kind)
+        PricingResult price_asian_registry(bool is_call, AsianAverageType average_type, EngineKind engine_kind,
+                                           bool greeks = true)
         {
             AsianBSInput in{S0, K, T, r, q, sigma, is_call, average_type};
             if (engine_kind == EngineKind::MonteCarlo)
             {
                 in.n_paths = settings.mc_paths;
                 in.seed = settings.mc_seed;
+                in.compute_greeks = greeks;
             }
 
             PricingRequest request{
@@ -247,11 +249,12 @@ namespace quantModeling
             price_asian_registry(true, AsianAverageType::Arithmetic, EngineKind::Analytic);
         Real analyticPrice = analyticResult.npv;
 
-        // Get MC price with high paths
+        // Get MC price with high paths; the price only: the adjoint greeks at
+        // 500 000 paths took the CPU tape past ASan's timeout (#335).
         ctx.settings.mc_paths = 500000;
         settings.mc_paths = ctx.settings.mc_paths;
         const PricingResult mcResult =
-            price_asian_registry(true, AsianAverageType::Arithmetic, EngineKind::MonteCarlo);
+            price_asian_registry(true, AsianAverageType::Arithmetic, EngineKind::MonteCarlo, false);
         Real mcPrice = mcResult.npv;
         Real mcStdErr = mcResult.mc_std_error;
 

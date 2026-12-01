@@ -173,7 +173,8 @@ void register_core(py::module_ &m)
         .def_readwrite("average_type", &quantModeling::AsianBSInput::average_type)
         .def_readwrite("n_paths", &quantModeling::AsianBSInput::n_paths)
         .def_readwrite("seed", &quantModeling::AsianBSInput::seed)
-        .def_readwrite("mc_epsilon", &quantModeling::AsianBSInput::mc_epsilon);
+        .def_readwrite("mc_epsilon", &quantModeling::AsianBSInput::mc_epsilon)
+        .def_readwrite("compute_greeks", &quantModeling::AsianBSInput::compute_greeks);
 
     py::class_<quantModeling::BarrierBSInput>(m, "BarrierBSInput")
         .def(py::init<>())
@@ -221,7 +222,8 @@ void register_core(py::module_ &m)
         .def_readwrite("n_paths", &quantModeling::LookbackBSInput::n_paths)
         .def_readwrite("seed", &quantModeling::LookbackBSInput::seed)
         .def_readwrite("mc_antithetic", &quantModeling::LookbackBSInput::mc_antithetic)
-        .def_readwrite("mc_epsilon", &quantModeling::LookbackBSInput::mc_epsilon);
+        .def_readwrite("mc_epsilon", &quantModeling::LookbackBSInput::mc_epsilon)
+        .def_readwrite("compute_greeks", &quantModeling::LookbackBSInput::compute_greeks);
 
     py::class_<quantModeling::BasketBSInput>(m, "BasketBSInput")
         .def(py::init<>())

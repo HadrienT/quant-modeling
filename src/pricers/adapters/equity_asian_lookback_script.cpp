@@ -145,7 +145,7 @@ namespace quantModeling
         terms.geometric_control = !terms.geometric;
         const ScriptRoute route = asian_route(terms, in.maturity, daily_fixings(in.maturity),
                                               bs(in.spot, in.rate, in.dividend, in.vol));
-        return price_by_script(route, mc_settings(in.n_paths, in.seed), true);
+        return price_by_script(route, mc_settings(in.n_paths, in.seed), in.compute_greeks);
     }
 
     PricingResult price_equity_asian_lv_mc(const AsianLocalVolInput &in)
@@ -165,7 +165,7 @@ namespace quantModeling
         const int n = in.n_steps > 0 ? in.n_steps : daily_fixings(in.maturity);
         const ScriptRoute route = lookback_route(lookback_terms(in.is_call, in.strike, in.style, in.extremum),
                                                  in.maturity, n, bs(in.spot, in.rate, in.dividend, in.vol));
-        return price_by_script(route, mc_settings(in.n_paths, in.seed), true);
+        return price_by_script(route, mc_settings(in.n_paths, in.seed), in.compute_greeks);
     }
 
     PricingResult price_equity_lookback_lv_mc(const LookbackLocalVolInput &in)
