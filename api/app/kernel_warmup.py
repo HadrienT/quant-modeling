@@ -19,19 +19,35 @@ handles both at API start:
    `library`): one kernel serves every term sheet, and only scripts a user
    writes are compiled live.
 
+0. before all of them (issue #403), the Pricing page's own requests: every
+   product at its default inputs under each model the page offers
+   (page_requests.json, built by the page's pricingBody and checked by a
+   front-end test), priced through pricing_service on the market of the
+   page's default ticker, then of every ticker with an option chain. A
+   kernel depends on the market's layout (the forward curve and its number
+   of pillars, WP 32), which changes with each day's chain: only the page's
+   real requests on the real market compile what a visitor's first pricing
+   reads, and they are priced again whenever a ticker's snapshot changes.
+
 Nothing here is required: a kernel that is not ready is compiled by the
-request that needs it (about half a second). Enabled by QM_KERNEL_WARMUP=1
-(the compose files set it); a CPU-only server does nothing.
+request that needs it (a few seconds a kernel). Enabled by QM_KERNEL_WARMUP=1
+(the compose files set it); a CPU-only server does nothing. scripts/deploy.sh
+runs the page's part in the new image before it replaces the running one
+(`python -m api.app.kernel_warmup --page`), so that a deployment changing the
+kernels is warm before it takes traffic.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import threading
 import time
-from typing import Callable, List, Optional, Tuple
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import gpu_pool
 from .logging_utils import LOGGER_NAME
@@ -42,6 +58,130 @@ _thread: Optional[threading.Thread] = None
 
 #: Paths of a seed pricing: enough to launch the kernel, no more.
 SEED_PATHS = 4096
+
+#: The Pricing page's requests (web/src/features/pricing/pageRequests.test.ts
+#: writes it from the page's own request builder).
+PAGE_REQUESTS = Path(__file__).with_name("page_requests.json")
+#: How often the store is checked for a ticker's new snapshot.
+REFRESH_SECONDS = 30 * 60
+#: A ticker with an option chain this recent is warmed (as the calibration
+#: warm-up's TRACKED_WITHIN_DAYS).
+TRACKED_WITHIN_DAYS = 7
+
+
+def page_requests() -> Tuple[str, List[dict]]:
+    """(the page's default product, its requests: product, model, default,
+    body), in the page's order."""
+    data = json.loads(PAGE_REQUESTS.read_text())
+    return data["default_product"], data["requests"]
+
+
+def _single_ticker(body: dict) -> bool:
+    return "ticker" in body and "underlyings" not in body
+
+
+def page_plan(tickers: List[str]) -> List[Tuple[int, str, dict]]:
+    """(rank, label, request body) of the page's requests to warm: rank 0
+    the page as it opens (its default ticker, the default model, the
+    default product first), 1 the other models on that ticker, 2 the
+    default model on every other ticker with an option chain (a product on
+    one underlying; several read the page's default tickers, rank 0 or 1).
+    `tickers`: the tickers to warm, the page's default first."""
+    default_product, requests = page_requests()
+    plan: List[Tuple[int, str, dict]] = []
+    for r in requests:
+        rank = 0 if r["default"] else 1
+        plan.append((rank, f"page {r['product']} {r['model']}", r["body"]))
+    default_ticker = next(
+        (r["body"]["ticker"] for r in requests if _single_ticker(r["body"])), None
+    )
+    for ticker in tickers:
+        if ticker == default_ticker:
+            continue
+        for r in requests:
+            if r["default"] and _single_ticker(r["body"]):
+                plan.append(
+                    (
+                        2,
+                        f"page {r['product']} {r['model']} on {ticker}",
+                        {**r["body"], "ticker": ticker},
+                    )
+                )
+    # stable: the page's order within a rank, its default product first
+    plan.sort(key=lambda p: (p[0], f"page {default_product} " not in p[1] + " "))
+    return plan
+
+
+def _price_page(body: dict):
+    """One page request, through the page's own code path."""
+    from . import pricing_service
+    from .schemas import ScriptedProductRequest
+
+    return pricing_service.price_scripted_product(
+        ScriptedProductRequest.model_validate(body)
+    )
+
+
+def _page_tickers(today: date) -> List[str]:
+    """The page's default ticker first, then every ticker with a recent
+    option chain (the Pricing page offers no other, issue #401)."""
+    from . import db, market_snapshot
+
+    _, requests = page_requests()
+    default = next(r["body"]["ticker"] for r in requests if _single_ticker(r["body"]))
+    since = today - timedelta(days=TRACKED_WITHIN_DAYS)
+    try:
+        if market_snapshot.option_data() == "chain_iv":
+            tracked = db.options_chain_iv_tickers(since)
+        else:
+            tracked = db.options_chain_tickers(since)
+    except Exception:  # noqa: BLE001 -- the store down: the default ticker only
+        tracked = []
+    return [default] + [t for t in tracked if t != default]
+
+
+def warm_page(ranks=(0, 1, 2), tickers: Optional[List[str]] = None) -> dict:
+    """Price the page's requests of `ranks` (page_plan). Returns {"planned",
+    "ready", "compiled", "failed": [labels], "seconds"}: `ready` the shapes
+    priced, so compiled or already in the cache."""
+    import quantmodeling as qm
+
+    started = time.perf_counter()
+    done = {"planned": 0, "ready": 0, "compiled": 0, "failed": [], "seconds": 0.0}
+    if not qm.gpu_devices():
+        return done
+    plan = [
+        p for p in page_plan(tickers or _page_tickers(date.today())) if p[0] in ranks
+    ]
+    done["planned"] = len(plan)
+    for _, label, body in plan:
+        if _stop.is_set():
+            break
+        try:
+            with gpu_pool.busy():
+                response = _price_page(body)
+        except Exception as exc:  # noqa: BLE001 -- warms nothing, no more
+            done["failed"].append(f"{label}: {exc}")
+            continue
+        done["ready"] += 1
+        if "compiled in" in (response.diagnostics or ""):
+            done["compiled"] += 1
+    done["seconds"] = time.perf_counter() - started
+    return done
+
+
+def _log_page(done: dict, what: str) -> None:
+    _log.info(
+        "kernel warm-up, %s: %s of %s page shapes ready (%s compiled), %s failed, %.1f s",
+        what,
+        done["ready"],
+        done["planned"],
+        done["compiled"],
+        len(done["failed"]),
+        done["seconds"],
+    )
+    for failure in done["failed"][:20]:
+        _log.warning("kernel warm-up page request failed: %s", failure)
 
 
 def _seeds(q) -> List[Tuple[str, Callable[[], object]]]:
@@ -401,13 +541,25 @@ def _library_seeds(q, today=None) -> List[Tuple[str, Callable[[], object]]]:
 
 
 def warm_once() -> dict:
-    """Rebuild the stale kernels, then price the seeds. Returns what was done:
-    {"rebuilt": {...}, "seeds": n, "compiled": n, "failed": [labels], "seconds": s}."""
+    """The page's requests first, then rebuild the stale kernels and price
+    the synthetic seeds. Returns what was done: {"page": {...}, "rebuilt":
+    {...}, "seeds": n, "compiled": n, "failed": [labels], "seconds": s}."""
     import quantmodeling as qm
 
     started = time.perf_counter()
-    done = {"rebuilt": {}, "seeds": 0, "compiled": 0, "failed": [], "seconds": 0.0}
+    done = {
+        "page": {},
+        "rebuilt": {},
+        "seeds": 0,
+        "compiled": 0,
+        "failed": [],
+        "seconds": 0.0,
+    }
     if not qm.gpu_devices():
+        return done
+    done["page"] = warm_page()
+    _log_page(done["page"], "at start")
+    if _stop.is_set():
         return done
     done["rebuilt"] = dict(qm.rebuild_script_kernels())
     for label, price in _seeds(qm) + _library_seeds(qm):
@@ -433,6 +585,42 @@ def warm_once() -> dict:
     return done
 
 
+def _snapshots(tickers: List[str], today: date) -> Dict[str, Optional[date]]:
+    """Each ticker's latest snapshot: a new one changes its market's layout
+    (the forward curve's pillars), and so the kernels its requests read."""
+    from . import market_snapshot
+
+    out: Dict[str, Optional[date]] = {}
+    for t in tickers:
+        try:
+            out[t] = market_snapshot.snapshot_date(t, today)
+        except Exception:  # noqa: BLE001 -- no snapshot: nothing to warm
+            out[t] = None
+    return out
+
+
+def _refresh_loop() -> None:
+    """Price the page's requests again for every ticker whose snapshot
+    changed (data-ingest adds one a day, after the close)."""
+    seen = _snapshots(_page_tickers(date.today()), date.today())
+    while not _stop.wait(REFRESH_SECONDS):
+        try:
+            today = date.today()
+            tickers = _page_tickers(today)
+            now = _snapshots(tickers, today)
+            changed = [t for t in tickers if now.get(t) and now.get(t) != seen.get(t)]
+            if not changed:
+                continue
+            seen = now
+            ranks = (0, 1, 2) if changed[0] == tickers[0] else (2,)
+            done = warm_page(
+                ranks, [tickers[0]] + [t for t in changed if t != tickers[0]]
+            )
+            _log_page(done, f"new snapshot of {', '.join(changed)}")
+        except Exception:  # noqa: BLE001
+            _log.exception("kernel warm-up refresh failed")
+
+
 def _run() -> None:
     try:
         done = warm_once()
@@ -450,6 +638,17 @@ def _run() -> None:
             _log.warning("kernel warm-up seed failed: %s", failure)
     except Exception:  # noqa: BLE001
         _log.exception("kernel warm-up failed")
+    if done_gpu():
+        _refresh_loop()
+
+
+def done_gpu() -> bool:
+    try:
+        import quantmodeling as qm
+
+        return bool(qm.gpu_devices())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def enabled() -> bool:
@@ -469,3 +668,32 @@ def stop() -> None:
     global _thread
     _stop.set()
     _thread = None
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """`python -m api.app.kernel_warmup --page`: the page as it opens and
+    its models on the default ticker (ranks 0 and 1), for scripts/deploy.sh
+    to run in the new image before it takes traffic. Always exits 0: a
+    request that fails warms nothing, and the API compiles it on demand."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--page", action="store_true", help="the page's ranks 0 and 1")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+    if args.page:
+        done = warm_page((0, 1), _page_tickers(date.today())[:1])
+        _log_page(done, "before the swap")
+        print(
+            f"page shapes: {done['ready']} of {done['planned']} ready "
+            f"({done['compiled']} compiled), {len(done['failed'])} failed, "
+            f"{done['seconds']:.0f} s"
+        )
+    else:
+        _run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
