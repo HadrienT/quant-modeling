@@ -1,5 +1,6 @@
 import type { ComputeDevice } from "@/shared/api";
 import type { EngineKey, ProductDescriptor } from "@/shared/products";
+import { splitOverrides } from "./scripting/scenario";
 
 /**
  * The request a workbench panel prices -- one function, so that every panel
@@ -9,6 +10,8 @@ import type { EngineKey, ProductDescriptor } from "@/shared/products";
  * the historical PCG32 stream and its numbers. A product of the script
  * library asks for its greeks by adjoint (AAD), as the scripting page does:
  * the API computes none unless asked (`greeks_method`, "none" by default).
+ * A model scenario's edits ride in the values (scripting/scenario.ts) and
+ * become `model_overrides`.
  */
 export function pricingBody(
 	descriptor: ProductDescriptor,
@@ -16,10 +19,14 @@ export function pricingBody(
 	engine: string,
 	device: ComputeDevice,
 ): unknown {
-	const request = descriptor.toRequest(values, engine as EngineKey);
-	const base = descriptor.scripted
+	const { form, overrides } = splitOverrides(values);
+	const request = descriptor.toRequest(form, engine as EngineKey);
+	const scripted = descriptor.scripted
 		? { ...(request as object), greeks_method: "aad" }
 		: request;
+	const base = overrides
+		? { ...(scripted as object), model_overrides: overrides }
+		: scripted;
 	if (!descriptor.gpu || engine !== "mc") return base;
 	return {
 		...(base as object),

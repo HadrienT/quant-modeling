@@ -144,6 +144,8 @@ const priceRoute = createRoute({
 		engine: z.string().optional(),
 		p: z.string().optional(), // encoded params
 		compare: z.string().optional(),
+		// a model scenario's edited parameters (issue 402), encoded
+		ov: z.string().optional(),
 		device: z.enum(["cpu", "gpu", "auto"]).optional(),
 		// the Diagnostics section open (WP 28, lot U3)
 		diag: z.boolean().optional(),

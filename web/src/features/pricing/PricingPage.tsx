@@ -29,10 +29,11 @@ export default function PricingPage() {
 						{wb.descriptor.label}
 					</h1>
 					<span className="ml-auto flex items-center gap-3">
-						{/* a portfolio marks a real underlying: not a typed one */}
-						{(wb.values as Record<string, unknown>).source !== "typed" && (
-							<AddToPortfolio productKey={wb.productKey} values={wb.values} />
-						)}
+						{/* a portfolio marks a real underlying, on the market's model */}
+						{(wb.values as Record<string, unknown>).source !== "typed" &&
+							!wb.overrides && (
+								<AddToPortfolio productKey={wb.productKey} values={wb.values} />
+							)}
 						{isShown("/products") && (
 							<Link
 								to="/products"
@@ -140,7 +141,7 @@ export default function PricingPage() {
 						</h2>
 						<ResultsPanel
 							descriptor={wb.descriptor}
-							values={wb.values}
+							values={wb.pricedValues}
 							engine={wb.engine}
 							device={wb.device}
 						/>
@@ -148,16 +149,17 @@ export default function PricingPage() {
 							<div className="mt-4">
 								<ScriptedPanel
 									descriptor={wb.descriptor}
-									values={wb.values}
+									values={wb.pricedValues}
 									engine={wb.engine}
 									device={wb.device}
+									onOverrides={wb.setOverrides}
 								/>
 							</div>
 						)}
 						<div className="mt-4">
 							<WorkbenchDiagnostics
 								descriptor={wb.descriptor}
-								values={wb.values}
+								values={wb.pricedValues}
 								engine={wb.engine}
 								device={wb.device}
 								open={wb.diagnostics}

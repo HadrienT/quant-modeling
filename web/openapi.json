@@ -5643,6 +5643,83 @@
         "title": "HestonFit",
         "type": "object"
       },
+      "HestonOverrides": {
+        "description": "Hand-edited Heston parameters (issue 402): each one given replaces\nthe calibrated value, the others stay calibrated. Feller is reported,\nnot enforced.",
+        "properties": {
+          "kappa": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 50.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean reversion.",
+            "title": "Kappa"
+          },
+          "rho": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1.0,
+                "exclusiveMinimum": -1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Spot-variance correlation.",
+            "title": "Rho"
+          },
+          "theta": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 4.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Long-run variance.",
+            "title": "Theta"
+          },
+          "v0": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 4.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Initial variance.",
+            "title": "V0"
+          },
+          "xi": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Vol of variance.",
+            "title": "Xi"
+          }
+        },
+        "title": "HestonOverrides",
+        "type": "object"
+      },
       "HestonParams": {
         "properties": {
           "kappa": {
@@ -6199,6 +6276,40 @@
           }
         },
         "title": "HullWhiteInputs",
+        "type": "object"
+      },
+      "HullWhiteOverrides": {
+        "description": "Hand-edited Hull-White parameters of the curve calibrated to the\ntraded swaptions (hull_white.curve = 'sofr'). The mean reversion stays\nin the calibration's bounds: a = 0 is the Ho-Lee limit, which the\nclosed forms (1 - e^{-aT}) / a do not take.",
+        "properties": {
+          "mean_reversion": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0001,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Reversion"
+          },
+          "sigma": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 0.2,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Short-rate vol, rate units.",
+            "title": "Sigma"
+          }
+        },
+        "title": "HullWhiteOverrides",
         "type": "object"
       },
       "HullWhiteRatesFit": {
@@ -7436,6 +7547,17 @@
             "title": "Requested",
             "type": "string"
           },
+          "scenario": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelScenario"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when model_overrides replaced calibrated parameters: which, their calibrated values, and the repricing error before and after. The price is then not market-consistent."
+          },
           "underlyings": {
             "anyOf": [
               {
@@ -7459,6 +7581,75 @@
           "reason"
         ],
         "title": "ModelChoice",
+        "type": "object"
+      },
+      "ModelOverrides": {
+        "description": "A model scenario (issue 402): calibrated parameters edited by hand.\nThe calibration still runs, then the given parameters replace the\nfitted ones before pricing; the response's model_choice.scenario says\nwhich, next to the calibrated values, and how well the market quotes\nare repriced before and after. Each block applies to the model it\nnames only: a block for another model than the one priced is an error.\nNothing given (or every block empty) is today's pricing, unchanged.",
+        "properties": {
+          "correlation": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Multi-asset scripts on tickers: the n x n correlation replacing the historical one. Symmetric, unit diagonal, positive semi-definite: a matrix that is not is rejected, never projected.",
+            "title": "Correlation"
+          },
+          "flat_vol": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flat Black-Scholes (or Hull-White's equity) vol on a ticker, replacing the at-the-money implied vol.",
+            "title": "Flat Vol"
+          },
+          "heston": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HestonOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hull_white": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HullWhiteOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rough_bergomi": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoughBergomiOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ModelOverrides",
         "type": "object"
       },
       "ModelParamView": {
@@ -7639,6 +7830,46 @@
           "reason"
         ],
         "title": "ModelRecommendation",
+        "type": "object"
+      },
+      "ModelScenario": {
+        "description": "The price is a model scenario (issue 402): parameters edited by hand,\nnot market-consistent.",
+        "properties": {
+          "feller": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Heston: 2 kappa theta > xi^2 under the scenario.",
+            "title": "Feller"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenarioFit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a historical input (correlations), which no market quote pins down."
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/ScenarioParameter"
+            },
+            "title": "Parameters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parameters"
+        ],
+        "title": "ModelScenario",
         "type": "object"
       },
       "ModelView": {
@@ -10784,6 +11015,55 @@
         "title": "RoughBergomiFit",
         "type": "object"
       },
+      "RoughBergomiOverrides": {
+        "description": "Hand-edited rough Bergomi parameters; the forward variance curve\nstays the market's.",
+        "properties": {
+          "H": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 0.5,
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hurst exponent.",
+            "title": "H"
+          },
+          "eta": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Vol of vol.",
+            "title": "Eta"
+          },
+          "rho": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1.0,
+                "exclusiveMinimum": -1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Spot-variance correlation.",
+            "title": "Rho"
+          }
+        },
+        "title": "RoughBergomiOverrides",
+        "type": "object"
+      },
       "Rules": {
         "description": "What a rule would propose for two fields the request sets itself.",
         "properties": {
@@ -11083,6 +11363,105 @@
           "nu"
         ],
         "title": "SabrInput",
+        "type": "object"
+      },
+      "ScenarioFit": {
+        "description": "How well the market quotes the model was calibrated to are repriced,\nunder the calibrated parameters and under the scenario's: the same\nmetric as the calibration's (iv_rmse / iv_worst).",
+        "properties": {
+          "calibrated_rmse": {
+            "title": "Calibrated Rmse",
+            "type": "number"
+          },
+          "calibrated_worst": {
+            "title": "Calibrated Worst",
+            "type": "number"
+          },
+          "n_quotes": {
+            "title": "N Quotes",
+            "type": "integer"
+          },
+          "quotes": {
+            "description": "What the quotes are.",
+            "title": "Quotes",
+            "type": "string"
+          },
+          "scenario_rmse": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when no quote has a model price to invert.",
+            "title": "Scenario Rmse"
+          },
+          "scenario_worst": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Worst"
+          },
+          "unit": {
+            "description": "'vol': implied-vol errors in vol (0.01 = one vol point), on the surface points Heston, rough Bergomi or the flat vol are judged on; 'bp': ATM swaption normal-vol errors in basis points.",
+            "enum": [
+              "vol",
+              "bp"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unit",
+          "calibrated_rmse",
+          "calibrated_worst",
+          "n_quotes",
+          "quotes"
+        ],
+        "title": "ScenarioFit",
+        "type": "object"
+      },
+      "ScenarioParameter": {
+        "properties": {
+          "calibrated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The calibrated (or historical) value it replaces.",
+            "title": "Calibrated"
+          },
+          "model": {
+            "description": "'heston', 'rough_bergomi', 'hull_white', 'flat_vol' or 'correlation'.",
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "name",
+          "value"
+        ],
+        "title": "ScenarioParameter",
         "type": "object"
       },
       "ScriptAnalysis": {
@@ -11387,6 +11766,17 @@
             ],
             "title": "Model",
             "type": "string"
+          },
+          "model_overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario)."
           },
           "n_paths": {
             "default": 200000,
@@ -11999,6 +12389,17 @@
             ],
             "title": "Model",
             "type": "string"
+          },
+          "model_overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario)."
           },
           "n_paths": {
             "default": 50000,

@@ -8,10 +8,12 @@ import {
 	resolveProductKey,
 	type EngineKey,
 } from "@/shared/products";
+import { type ModelOverrides, withOverrides } from "./scripting/scenario";
 
 /**
  * All view state lives in the URL (WP 07 §6): a pricing session is a link.
- * `p` is a base64url-encoded JSON of the form values. Kept under ~120 lines.
+ * `p` is a base64url-encoded JSON of the form values, `ov` the model
+ * scenario's edited parameters (issue 402).
  */
 
 export type WorkbenchState = {
@@ -46,6 +48,13 @@ export function useWorkbench() {
 		[descriptor, search.p],
 	);
 	const compare = decode<Record<string, unknown> | null>(search.compare, null);
+	// A model scenario edits the calibration of these inputs: any change of
+	// the inputs drops it (setValues, setProduct).
+	const overrides = decode<ModelOverrides | null>(search.ov, null);
+	const pricedValues = useMemo(
+		() => withOverrides(values, overrides),
+		[values, search.ov], // eslint-disable-line react-hooks/exhaustive-deps
+	);
 	// Auto by default: the GPU when the server has one and the run suits it,
 	// the CPU otherwise -- the response says where it ran.
 	const device: ComputeDevice = search.device ?? "auto";
@@ -67,14 +76,17 @@ export function useWorkbench() {
 
 	const setEngine = useCallback(
 		(e: EngineKey) => {
-			navigate({ search: (prev) => ({ ...prev, engine: e }) });
+			// a closed form has no calibrated model to edit
+			navigate({ search: (prev) => ({ ...prev, engine: e, ov: undefined }) });
 		},
 		[navigate],
 	);
 
 	const setValues = useCallback(
 		(next: Record<string, unknown>) => {
-			navigate({ search: (prev) => ({ ...prev, p: encode(next) }) });
+			navigate({
+				search: (prev) => ({ ...prev, p: encode(next), ov: undefined }),
+			});
 		},
 		[navigate],
 	);
@@ -106,6 +118,15 @@ export function useWorkbench() {
 		[navigate],
 	);
 
+	const setOverrides = useCallback(
+		(next: ModelOverrides | null) => {
+			navigate({
+				search: (prev) => ({ ...prev, ov: next ? encode(next) : undefined }),
+			});
+		},
+		[navigate],
+	);
+
 	const setDiagnostics = useCallback(
 		(open: boolean) => {
 			navigate({
@@ -121,6 +142,9 @@ export function useWorkbench() {
 		productKey,
 		engine,
 		values,
+		pricedValues,
+		overrides,
+		setOverrides,
 		compare,
 		device,
 		setDevice,
