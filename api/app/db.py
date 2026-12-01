@@ -673,6 +673,19 @@ def options_chain_tickers(since: date) -> List[str]:
         return [r[0] for r in cur.fetchall()]
 
 
+def options_chain_iv_tickers(since: date) -> List[str]:
+    """The tickers whose computed chain (options.chain_iv, WP 31) has a
+    non-empty load on or after `since`, from data-ingest's registry: the
+    universe a pricing under QM_OPTION_DATA=chain_iv can read."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT ticker FROM options.chain_iv_loads "
+            "WHERE date >= %s AND row_count > 0 ORDER BY ticker",
+            (since,),
+        )
+        return [r[0] for r in cur.fetchall()]
+
+
 def options_chain_snapshot(
     ticker: str, as_of: Optional[date] = None
 ) -> List[OptionChainRow]:

@@ -533,18 +533,39 @@ Depuis `~/quant-modeling-prod`. `dc` = `docker compose -f docker-compose.prod.ym
 
 (New content, in English as the repository's convention now asks.)
 
-The GPU prices a script with a kernel compiled at run time (about half a
-second each). Compiled kernels are kept in `/app/data/kernels`
+The GPU prices a script with a kernel compiled at run time (about three
+seconds each, and a pricing with greeks needs two: the price's and the
+adjoint's). Compiled kernels are kept in `/app/data/kernels`
 (`QM_KERNEL_CACHE_DIR`, on the `qm_data` volume): a restart or a deployment
-reads them back. At start, `kernel_warmup` (`QM_KERNEL_WARMUP=1`) recompiles
-the kernels a new image made stale and prices the catalogue's usual shapes
-once, then every product of the script library (`api/app/product_library`)
-under each model the GPU runs it with (about 350 seeds); it logs one line,
-`kernel warm-up: ... rebuilt ..., ... seeds priced ...`. A library product's
-numbers are its terms, read as data by its kernel, so one kernel serves
-every term sheet: only scripts a visitor writes on `/scripting` are compiled
-live. Nothing depends on the warm-up: a missing kernel is compiled by the
-request that needs it.
+reads them back. A kernel depends on the product's shape, the model and the
+market's layout: the forward curve and its number of pillars (WP 32), which
+changes with each day's option chain. So the warm-up (issue #403) works from
+the Pricing page's own requests, `api/app/page_requests.json` (every product
+at its defaults under each model the page offers; the front-end test
+`web/src/features/pricing/pageRequests.test.ts` writes it from the page's
+request builder and fails when it is out of date):
+
+1. **Before the swap**: `scripts/deploy.sh` runs
+   `python -m api.app.kernel_warmup --page` in the new image while the old
+   container keeps serving (only when a container is running another image:
+   not on boot). It prices those requests on the default ticker's market and
+   prints `page shapes: N of M ready (K compiled), F failed, S s`. With the
+   kernels already on disk this takes a few minutes; after a change of the
+   embedded kernel, up to the 40 min timeout (`QM_PREWARM_TIMEOUT`).
+   `QM_PREWARM=0` in the environment of `deploy.sh` skips it.
+2. **At start** (`QM_KERNEL_WARMUP=1`): the page's requests again (default
+   ticker first, then the default model on every ticker with an option
+   chain), then the kernels a new image made stale, then the synthetic
+   seeds (typed inputs, the classic catalogue). Logs
+   `kernel warm-up, at start: ... page shapes ready ...` and
+   `kernel warm-up: ... rebuilt ..., ... seeds priced ...`.
+3. **Every 30 minutes** it looks for a ticker's new snapshot (data-ingest
+   adds one after the close) and prices that ticker's page requests again,
+   logged as `kernel warm-up, new snapshot of ...`.
+
+A library product's numbers are its terms, read as data by its kernel, so
+one kernel serves every term sheet. Nothing depends on the warm-up: a missing
+kernel is compiled by the request that needs it.
 
 - The directory can be deleted at any time (`rm -rf` inside the volume): the
   next start refills it in the background (about 6 minutes from empty on the

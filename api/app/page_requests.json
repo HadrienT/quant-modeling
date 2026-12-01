@@ -1,0 +1,4703 @@
+{
+ "default_product": "european-call",
+ "requests": [
+  {
+   "product": "american-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "american-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "american-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "american-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "american-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "american-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-put",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "american-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-put",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "american-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-put",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "american-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-put",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "american-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "american-put",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "american-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "call-spread",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "call-spread",
+    "terms": {
+     "strike": 1,
+     "cap": 1.2
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "call-spread",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "call-spread",
+    "terms": {
+     "strike": 1,
+     "cap": 1.2
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "call-spread",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "call-spread",
+    "terms": {
+     "strike": 1,
+     "cap": 1.2
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "call-spread",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "call-spread",
+    "terms": {
+     "strike": 1,
+     "cap": 1.2
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "call-spread",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "call-spread",
+    "terms": {
+     "strike": 1,
+     "cap": 1.2
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "digital-call",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "digital-call",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "digital-call",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "digital-call",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "digital-call",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-put",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "digital-put",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-put",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "digital-put",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-put",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "digital-put",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-put",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "digital-put",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "digital-put",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "digital-put",
+    "terms": {
+     "strike": 1,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "equity-forward",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "equity-forward",
+    "terms": {
+     "strike": 1,
+     "notional": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "equity-forward",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "equity-forward",
+    "terms": {
+     "strike": 1,
+     "notional": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "equity-forward",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "equity-forward",
+    "terms": {
+     "strike": 1,
+     "notional": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "equity-forward",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "equity-forward",
+    "terms": {
+     "strike": 1,
+     "notional": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "equity-forward",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "equity-forward",
+    "terms": {
+     "strike": 1,
+     "notional": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "european-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "european-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "european-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "european-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "european-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-put",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "european-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-put",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "european-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-put",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "european-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-put",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "european-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "european-put",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "european-put",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "forward-start-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "forward-start-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "forward-start-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "forward-start-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "forward-start-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "forward-start-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "forward-start-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "forward-start-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "forward-start-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "forward-start-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-barrier-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "double-barrier-call",
+    "terms": {
+     "strike": 1,
+     "low": 0.8,
+     "high": 1.3
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-barrier-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "double-barrier-call",
+    "terms": {
+     "strike": 1,
+     "low": 0.8,
+     "high": 1.3
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-barrier-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "double-barrier-call",
+    "terms": {
+     "strike": 1,
+     "low": 0.8,
+     "high": 1.3
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-barrier-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "double-barrier-call",
+    "terms": {
+     "strike": 1,
+     "low": 0.8,
+     "high": 1.3
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-barrier-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "double-barrier-call",
+    "terms": {
+     "strike": 1,
+     "low": 0.8,
+     "high": 1.3
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-no-touch",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "double-no-touch",
+    "terms": {
+     "low": 0.85,
+     "high": 1.15,
+     "payout": 100
+    },
+    "maturity": 0.5,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-no-touch",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "double-no-touch",
+    "terms": {
+     "low": 0.85,
+     "high": 1.15,
+     "payout": 100
+    },
+    "maturity": 0.5,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-no-touch",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "double-no-touch",
+    "terms": {
+     "low": 0.85,
+     "high": 1.15,
+     "payout": 100
+    },
+    "maturity": 0.5,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-no-touch",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "double-no-touch",
+    "terms": {
+     "low": 0.85,
+     "high": 1.15,
+     "payout": 100
+    },
+    "maturity": 0.5,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "double-no-touch",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "double-no-touch",
+    "terms": {
+     "low": 0.85,
+     "high": 1.15,
+     "payout": 100
+    },
+    "maturity": 0.5,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "down-and-in-put",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "down-and-in-put",
+    "terms": {
+     "strike": 1,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "down-and-in-put",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "down-and-in-put",
+    "terms": {
+     "strike": 1,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "down-and-in-put",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "down-and-in-put",
+    "terms": {
+     "strike": 1,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "down-and-in-put",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "down-and-in-put",
+    "terms": {
+     "strike": 1,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "down-and-in-put",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "down-and-in-put",
+    "terms": {
+     "strike": 1,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "one-touch",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "one-touch",
+    "terms": {
+     "level": 0.8,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "one-touch",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "one-touch",
+    "terms": {
+     "level": 0.8,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "one-touch",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "one-touch",
+    "terms": {
+     "level": 0.8,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "one-touch",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "one-touch",
+    "terms": {
+     "level": 0.8,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "one-touch",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "one-touch",
+    "terms": {
+     "level": 0.8,
+     "payout": 100
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "shark-fin",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "shark-fin",
+    "terms": {
+     "notional": 1000,
+     "participation": 1,
+     "barrier": 1.25,
+     "rebate": 0.05
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "shark-fin",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "shark-fin",
+    "terms": {
+     "notional": 1000,
+     "participation": 1,
+     "barrier": 1.25,
+     "rebate": 0.05
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "shark-fin",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "shark-fin",
+    "terms": {
+     "notional": 1000,
+     "participation": 1,
+     "barrier": 1.25,
+     "rebate": 0.05
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "shark-fin",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "shark-fin",
+    "terms": {
+     "notional": 1000,
+     "participation": 1,
+     "barrier": 1.25,
+     "rebate": 0.05
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "shark-fin",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "shark-fin",
+    "terms": {
+     "notional": 1000,
+     "participation": 1,
+     "barrier": 1.25,
+     "rebate": 0.05
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "up-and-out-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "up-and-out-call",
+    "terms": {
+     "strike": 1,
+     "barrier": 1.3
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "up-and-out-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "up-and-out-call",
+    "terms": {
+     "strike": 1,
+     "barrier": 1.3
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "up-and-out-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "up-and-out-call",
+    "terms": {
+     "strike": 1,
+     "barrier": 1.3
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "up-and-out-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "up-and-out-call",
+    "terms": {
+     "strike": 1,
+     "barrier": 1.3
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "up-and-out-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "up-and-out-call",
+    "terms": {
+     "strike": 1,
+     "barrier": 1.3
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "asian-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "asian-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "asian-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "asian-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "asian-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-in-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "asian-in-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-in-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "asian-in-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-in-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "asian-in-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-in-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "asian-in-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "asian-in-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "asian-in-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "fixed-lookback-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "fixed-lookback-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "fixed-lookback-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "fixed-lookback-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "fixed-lookback-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "fixed-lookback-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "fixed-lookback-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "fixed-lookback-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "fixed-lookback-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "fixed-lookback-call",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "floating-lookback-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "floating-lookback-call",
+    "terms": {},
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "floating-lookback-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "floating-lookback-call",
+    "terms": {},
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "floating-lookback-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "floating-lookback-call",
+    "terms": {},
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "floating-lookback-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "floating-lookback-call",
+    "terms": {},
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "floating-lookback-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "floating-lookback-call",
+    "terms": {},
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "ladder-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "ladder-call",
+    "terms": {
+     "step": 0.1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "ladder-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "ladder-call",
+    "terms": {
+     "step": 0.1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "ladder-call",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "ladder-call",
+    "terms": {
+     "step": 0.1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "ladder-call",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "ladder-call",
+    "terms": {
+     "step": 0.1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "ladder-call",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "ladder-call",
+    "terms": {
+     "step": 0.1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "chooser",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "chooser",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "chooser",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "chooser",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "chooser",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "chooser",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "chooser",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "chooser",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "chooser",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "chooser",
+    "terms": {
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "compound",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "compound",
+    "terms": {
+     "strike": 1,
+     "premium": 0.05
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "compound",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "compound",
+    "terms": {
+     "strike": 1,
+     "premium": 0.05
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "compound",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "compound",
+    "terms": {
+     "strike": 1,
+     "premium": 0.05
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "compound",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "compound",
+    "terms": {
+     "strike": 1,
+     "premium": 0.05
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "compound",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "compound",
+    "terms": {
+     "strike": 1,
+     "premium": 0.05
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "globally-floored-cliquet",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "globally-floored-cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": -0.03,
+     "local_cap": 0.03,
+     "global_floor": 0.02
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "globally-floored-cliquet",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "globally-floored-cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": -0.03,
+     "local_cap": 0.03,
+     "global_floor": 0.02
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "globally-floored-cliquet",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "globally-floored-cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": -0.03,
+     "local_cap": 0.03,
+     "global_floor": 0.02
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "globally-floored-cliquet",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "globally-floored-cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": -0.03,
+     "local_cap": 0.03,
+     "global_floor": 0.02
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "globally-floored-cliquet",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "globally-floored-cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": -0.03,
+     "local_cap": 0.03,
+     "global_floor": 0.02
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "cliquet",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": 0,
+     "local_cap": 0.03
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "cliquet",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": 0,
+     "local_cap": 0.03
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "cliquet",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": 0,
+     "local_cap": 0.03
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "cliquet",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": 0,
+     "local_cap": 0.03
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "cliquet",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "cliquet",
+    "terms": {
+     "notional": 1000,
+     "local_floor": 0,
+     "local_cap": 0.03
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "napoleon",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "napoleon",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08
+    },
+    "maturity": 2,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "napoleon",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "napoleon",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08
+    },
+    "maturity": 2,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "napoleon",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "napoleon",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08
+    },
+    "maturity": 2,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "napoleon",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "napoleon",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08
+    },
+    "maturity": 2,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "napoleon",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "napoleon",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08
+    },
+    "maturity": 2,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-cliquet",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "reverse-cliquet",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.4
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-cliquet",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "reverse-cliquet",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.4
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-cliquet",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "reverse-cliquet",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.4
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-cliquet",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "reverse-cliquet",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.4
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-cliquet",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "reverse-cliquet",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.4
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "accumulator",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "accumulator",
+    "terms": {
+     "strike": 0.9,
+     "knock_out": 1.05,
+     "gearing": 2
+    },
+    "maturity": 0.5,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "accumulator",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "accumulator",
+    "terms": {
+     "strike": 0.9,
+     "knock_out": 1.05,
+     "gearing": 2
+    },
+    "maturity": 0.5,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "accumulator",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "accumulator",
+    "terms": {
+     "strike": 0.9,
+     "knock_out": 1.05,
+     "gearing": 2
+    },
+    "maturity": 0.5,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "accumulator",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "accumulator",
+    "terms": {
+     "strike": 0.9,
+     "knock_out": 1.05,
+     "gearing": 2
+    },
+    "maturity": 0.5,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "accumulator",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "accumulator",
+    "terms": {
+     "strike": 0.9,
+     "knock_out": 1.05,
+     "gearing": 2
+    },
+    "maturity": 0.5,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "athena-autocall",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "athena-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "autocall": 1,
+     "protection": 0.6
+    },
+    "maturity": 3,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "athena-autocall",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "athena-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "autocall": 1,
+     "protection": 0.6
+    },
+    "maturity": 3,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "athena-autocall",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "athena-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "autocall": 1,
+     "protection": 0.6
+    },
+    "maturity": 3,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "athena-autocall",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "athena-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "autocall": 1,
+     "protection": 0.6
+    },
+    "maturity": 3,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "athena-autocall",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "athena-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "autocall": 1,
+     "protection": 0.6
+    },
+    "maturity": 3,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "barrier-reverse-convertible",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "barrier-reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.025,
+     "barrier": 0.6
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "barrier-reverse-convertible",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "barrier-reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.025,
+     "barrier": 0.6
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "barrier-reverse-convertible",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "barrier-reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.025,
+     "barrier": 0.6
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "barrier-reverse-convertible",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "barrier-reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.025,
+     "barrier": 0.6
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "barrier-reverse-convertible",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "barrier-reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.025,
+     "barrier": 0.6
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "bonus-certificate",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "bonus-certificate",
+    "terms": {
+     "notional": 1000,
+     "bonus": 1.2,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "bonus-certificate",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "bonus-certificate",
+    "terms": {
+     "notional": 1000,
+     "bonus": 1.2,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "bonus-certificate",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "bonus-certificate",
+    "terms": {
+     "notional": 1000,
+     "bonus": 1.2,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "bonus-certificate",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "bonus-certificate",
+    "terms": {
+     "notional": 1000,
+     "bonus": 1.2,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "bonus-certificate",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "bonus-certificate",
+    "terms": {
+     "notional": 1000,
+     "bonus": 1.2,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "capital-protected-note",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "capital-protected-note",
+    "terms": {
+     "notional": 1000,
+     "participation": 0.8,
+     "cap": 0.4
+    },
+    "maturity": 2,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "capital-protected-note",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "capital-protected-note",
+    "terms": {
+     "notional": 1000,
+     "participation": 0.8,
+     "cap": 0.4
+    },
+    "maturity": 2,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "capital-protected-note",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "capital-protected-note",
+    "terms": {
+     "notional": 1000,
+     "participation": 0.8,
+     "cap": 0.4
+    },
+    "maturity": 2,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "capital-protected-note",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "capital-protected-note",
+    "terms": {
+     "notional": 1000,
+     "participation": 0.8,
+     "cap": 0.4
+    },
+    "maturity": 2,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "capital-protected-note",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "capital-protected-note",
+    "terms": {
+     "notional": 1000,
+     "participation": 0.8,
+     "cap": 0.4
+    },
+    "maturity": 2,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "discount-certificate",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "discount-certificate",
+    "terms": {
+     "notional": 1000,
+     "cap": 1.05
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "discount-certificate",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "discount-certificate",
+    "terms": {
+     "notional": 1000,
+     "cap": 1.05
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "discount-certificate",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "discount-certificate",
+    "terms": {
+     "notional": 1000,
+     "cap": 1.05
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "discount-certificate",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "discount-certificate",
+    "terms": {
+     "notional": 1000,
+     "cap": 1.05
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "discount-certificate",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "discount-certificate",
+    "terms": {
+     "notional": 1000,
+     "cap": 1.05
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "phoenix-autocall",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "phoenix-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.05,
+     "autocall": 1,
+     "coupon_barrier": 0.7,
+     "protection": 0.6
+    },
+    "maturity": 2,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "phoenix-autocall",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "phoenix-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.05,
+     "autocall": 1,
+     "coupon_barrier": 0.7,
+     "protection": 0.6
+    },
+    "maturity": 2,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "phoenix-autocall",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "phoenix-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.05,
+     "autocall": 1,
+     "coupon_barrier": 0.7,
+     "protection": 0.6
+    },
+    "maturity": 2,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "phoenix-autocall",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "phoenix-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.05,
+     "autocall": 1,
+     "coupon_barrier": 0.7,
+     "protection": 0.6
+    },
+    "maturity": 2,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "phoenix-autocall",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "phoenix-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.05,
+     "autocall": 1,
+     "coupon_barrier": 0.7,
+     "protection": 0.6
+    },
+    "maturity": 2,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "range-accrual",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "range-accrual",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "low": 0.9,
+     "high": 1.1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "range-accrual",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "range-accrual",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "low": 0.9,
+     "high": 1.1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "range-accrual",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "range-accrual",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "low": 0.9,
+     "high": 1.1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "range-accrual",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "range-accrual",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "low": 0.9,
+     "high": 1.1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "range-accrual",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "range-accrual",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.08,
+     "low": 0.9,
+     "high": 1.1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-convertible",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.1,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-convertible",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.1,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-convertible",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.1,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-convertible",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.1,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "reverse-convertible",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.1,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "twin-win",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "twin-win",
+    "terms": {
+     "notional": 1000,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "twin-win",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "twin-win",
+    "terms": {
+     "notional": 1000,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "twin-win",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "twin-win",
+    "terms": {
+     "notional": 1000,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "twin-win",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "twin-win",
+    "terms": {
+     "notional": 1000,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "twin-win",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "twin-win",
+    "terms": {
+     "notional": 1000,
+     "barrier": 0.7
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "corridor-variance-swap",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "corridor-variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2,
+     "low": 0.8,
+     "high": 1.2
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "corridor-variance-swap",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "corridor-variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2,
+     "low": 0.8,
+     "high": 1.2
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "corridor-variance-swap",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "corridor-variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2,
+     "low": 0.8,
+     "high": 1.2
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "corridor-variance-swap",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "corridor-variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2,
+     "low": 0.8,
+     "high": 1.2
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "corridor-variance-swap",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "corridor-variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2,
+     "low": 0.8,
+     "high": 1.2
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "dispersion-swap",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "dispersion-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "spread_strike": 0.02
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "dispersion-swap",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "dispersion-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "spread_strike": 0.02
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "variance-swap",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "variance-swap",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "variance-swap",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "variance-swap",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "variance-swap",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "variance-swap",
+    "terms": {
+     "variance_notional": 10000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "volatility-swap",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "volatility-swap",
+    "terms": {
+     "vega_notional": 1000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "auto",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "volatility-swap",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "volatility-swap",
+    "terms": {
+     "vega_notional": 1000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "volatility-swap",
+   "model": "local_vol",
+   "default": false,
+   "body": {
+    "product": "volatility-swap",
+    "terms": {
+     "vega_notional": 1000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "local_vol",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "volatility-swap",
+   "model": "heston",
+   "default": false,
+   "body": {
+    "product": "volatility-swap",
+    "terms": {
+     "vega_notional": 1000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "heston",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "volatility-swap",
+   "model": "slv",
+   "default": false,
+   "body": {
+    "product": "volatility-swap",
+    "terms": {
+     "vega_notional": 1000,
+     "vol_strike": 0.2
+    },
+    "maturity": 1,
+    "model": "slv",
+    "ticker": "SPY",
+    "n_paths": 50000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "altiplano",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "altiplano",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.2,
+     "barrier": 0.8
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "altiplano",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "altiplano",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.2,
+     "barrier": 0.8
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "atlas",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "atlas",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     },
+     {
+      "ticker": "AMZN"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "atlas",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "atlas",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     },
+     {
+      "ticker": "AMZN"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "basket-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "basket-call",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "basket-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "basket-call",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "best-of-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "best-of-call",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "best-of-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "best-of-call",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "everest",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "everest",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.02
+    },
+    "maturity": 3,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "everest",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "everest",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.02
+    },
+    "maturity": 3,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "himalaya",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "himalaya",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 3.01,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "himalaya",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "himalaya",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 3.01,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "outperformance-option",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "outperformance-option",
+    "terms": {
+     "notional": 1000,
+     "spread": 0
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "outperformance-option",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "outperformance-option",
+    "terms": {
+     "notional": 1000,
+     "spread": 0
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "rainbow-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "rainbow-call",
+    "terms": {
+     "notional": 1000,
+     "w_best": 0.5,
+     "w_middle": 0.3,
+     "w_worst": 0.2
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "rainbow-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "rainbow-call",
+    "terms": {
+     "notional": 1000,
+     "w_best": 0.5,
+     "w_middle": 0.3,
+     "w_worst": 0.2
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "worst-of-reverse-convertible",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "worst-of-reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.03,
+     "barrier": 0.6
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "worst-of-reverse-convertible",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "worst-of-reverse-convertible",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.03,
+     "barrier": 0.6
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "worst-of-call",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "worst-of-call",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "worst-of-call",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "worst-of-call",
+    "terms": {
+     "notional": 1000,
+     "strike": 1
+    },
+    "maturity": 1,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "worst-of-autocall",
+   "model": "auto",
+   "default": true,
+   "body": {
+    "product": "worst-of-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.025,
+     "autocall": 1,
+     "coupon_barrier": 0.7,
+     "protection": 0.6
+    },
+    "maturity": 2,
+    "model": "auto",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  },
+  {
+   "product": "worst-of-autocall",
+   "model": "black_scholes",
+   "default": false,
+   "body": {
+    "product": "worst-of-autocall",
+    "terms": {
+     "notional": 1000,
+     "coupon": 0.025,
+     "autocall": 1,
+     "coupon_barrier": 0.7,
+     "protection": 0.6
+    },
+    "maturity": 2,
+    "model": "black_scholes",
+    "underlyings": [
+     {
+      "ticker": "AAPL"
+     },
+     {
+      "ticker": "MSFT"
+     },
+     {
+      "ticker": "GOOGL"
+     }
+    ],
+    "rate": 0.04,
+    "n_paths": 20000,
+    "seed": 1,
+    "greeks_method": "aad",
+    "device": "auto",
+    "rng": "philox"
+   }
+  }
+ ]
+}
