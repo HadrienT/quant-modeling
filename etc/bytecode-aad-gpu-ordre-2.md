@@ -30,6 +30,7 @@ Scripting et du workbench de pricing.
 - [Annexe A — Vocabulaire du GPU](#annexe-a--vocabulaire-du-gpu)
 - [Annexe B — Où est le code](#annexe-b--où-est-le-code)
 - [Annexe C — Références](#annexe-c--références)
+- [Annex D — The script execution paths and their oracles](#annex-d--the-script-execution-paths-and-their-oracles)
 
 ---
 
@@ -1159,3 +1160,28 @@ que ce document ajoute.
   3 », *SC'11*, 2011 — Philox et les générateurs à compteur.
 - Aho, Lam, Sethi & Ullman, *Compilers: Principles, Techniques, and Tools*,
   2ᵉ éd., 2006 — machines à pile, génération de code, *backpatching* (ch. 6).
+
+---
+
+# Annex D — The script execution paths and their oracles
+
+(Issue #378, lot C0; in English, as new content in the repository now is.)
+
+A script can run six ways. One table says, for each, what it is for today
+and which test checks it against an oracle, so that a path whose role is
+"oracle" or "fallback" is not mistaken for dead code, and the reverse.
+
+| Path | Where | Role today | Checked by (against) |
+|---|---|---|---|
+| Tree evaluator, hard and fuzzy | `scripting/evaluator.hpp`, `fuzzy_evaluator.hpp` | **Oracle** of the bytecode. Also `ScriptedProduct`'s path when `ScriptSettings::bytecode = false`, which nothing in production sets (decision pending, #378 C3) | `testScriptEval`, `testScriptFuzzy` (its own properties: fuzzy converges to hard as ε shrinks, no condition = hard) |
+| Bytecode, scalar and batched interpreters | `scripting/bytecode.hpp`, `simulate_script_batch` | **CPU production path** (prices; the tape records through it for risks) | `testScriptBytecode` (`HardPricesAreBitIdenticalToTheTree`, `FuzzyPricesAreBitIdenticalToTheTree`, `AadRisksAreBitIdenticalToTheTree`: the tree, to the bit); `testScriptBatch` (the batched interpreter against the scalar one) |
+| GPU interpreter | `src/gpu/script.cu` | GPU path when compilation is off (`QM_SCRIPT_JIT=0`) or a script cannot be compiled; the JIT's oracle on the card | `tests/gpu/testGpuScripts` (every library script, every GPU model: the CPU's price, same Philox draws and reduction tree, to the last ulps of `exp`/`sqrt`) |
+| IR → CUDA → NVRTC + nvJitLink | `src/scripting/ir_cuda.cpp`, `src/gpu/script_jit*.{cpp,cu}` | **GPU production path**: prices, tangents (duals, Vibrato) and the generated adjoint | `tests/gpu/testGpuScriptJit` (the GPU interpreter, every library script, crisp and fuzzy, Philox and Sobol); `tests/gpu/testGpuRisks` (`*MatchTheTape`, `LocalVolAdjointMatchesTheTape`: the CPU tape, within 1e-10) |
+| IR reference evaluator, and the IR adjoint on the CPU | `ir::run_block`, `simulate_script_aad_ir` | Tests and `qm_script_ir_adjoint_bench` only (WP 27 §14.4: correct but slower than the tape, no route uses it; decision pending, #378 C3) | `testScriptIr` (`EveryLibraryScriptComputesTheBytecodesBits`: the bytecode, to the bit); `testScriptIrAd` (`*AgreesWithTheTangent`, `*IsTheTapesGradient`: the tangent and the tape) |
+| CPU tape | `include/quantModeling/aad/` | **CPU risks in production, and the oracle of every derivative** (WP 26 decision of 2026-11-12: the books' implementation kept where it is the oracle) | `testAADTape`, `testAADNumber`, `testAADExpression` (the tape's own derivatives against closed forms); `testAADSimulation` (`*GreeksMatchAnalytic`: Black-Scholes; `*MatchesCommonRandomNumberBump`: bumps with common random numbers) |
+
+The chain of trust therefore runs: closed forms and bumps check the tape;
+the tape checks the generated adjoint and the duals on the GPU; the tree
+checks the bytecode; the bytecode checks the IR; the CPU checks the GPU
+interpreter, which checks the compiled kernels.
+
