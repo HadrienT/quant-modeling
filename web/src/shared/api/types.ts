@@ -79,9 +79,6 @@ export type PortfolioSummary = Schemas["PortfolioSummary"];
 export type AccountExport = Schemas["AccountExport"];
 export type PortfolioRiskSummary = Schemas["PortfolioRiskSummary"];
 export type BatchPriceResponse = Schemas["BatchPriceResponse"];
-export type StressBump = Schemas["StressBump"];
-export type StressResult = Schemas["StressResult"];
-export type VaRResult = Schemas["VaRResult"];
 
 export type BacktestUniverse = Schemas["UniverseResponse"];
 export type BacktestAsset = Schemas["Asset"];
