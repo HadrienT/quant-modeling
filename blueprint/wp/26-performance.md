@@ -586,7 +586,7 @@ P0, since a displayed figure must be defensible.
   check what the engine does with other path counts, round to a power of two
   if it does not;
 - ~~path construction: Brownian bridge (today) against PCA of the Brownian
-  increments (`etc/ROADMAP.md` §1.1 lists it), and, for several factors, which
+  increments (`etc/roadmap.md` Part II §1.1 lists it), and, for several factors, which
   factor's coarse coordinates take the first Sobol dimensions~~ **measured
   2026-11-18 (#226): the bridge stays.** `brownian_pca_matrix`
   (src/utils/brownian_pca.cpp) builds A = V Λ^{1/2} of the covariance
