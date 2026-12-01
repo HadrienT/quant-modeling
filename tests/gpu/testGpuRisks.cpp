@@ -488,11 +488,28 @@ namespace quantModeling
         req.seed = 5;
         req.n_units = 1u << 16;
         const auto first = gpu::simulate_script_adjoint(req);
-        const std::size_t free_before = gpu::free_memory(0);
+        // What the request left in the pools depends on the card's free memory
+        // when it ran (the adjoint sizes its launches from it, launch_budget),
+        // so the other users of the card (the LLM, another test binary) move
+        // it (issue #373): the expectation is read from the pools, not fixed.
         const std::size_t keep = std::size_t{256} << 20;
+        std::size_t held = 0, beyond = 0;
+        for (int d = 0; d < gpu::device_count(); ++d)
+        {
+            const std::size_t r = gpu::pool_reserved_bytes(d);
+            held += r;
+            beyond += r > keep ? r - keep : 0;
+        }
+        ASSERT_GT(beyond, std::size_t{64} << 20) << "the request kept nothing worth trimming: the test proves nothing";
         const std::size_t released = gpu::trim_idle_pools(keep);
-        EXPECT_GT(released, std::size_t{1} << 30) << "the trails' memory stayed in the pool";
-        EXPECT_GT(gpu::free_memory(0), free_before + released / 2);
+        // Every byte beyond `keep` goes back (nothing is in use once the
+        // request returned): the trails' memory does not stay in the pool.
+        EXPECT_EQ(released, beyond) << "held " << held << " bytes in the pools";
+        // The pools hold no more than `keep` afterwards: the memory went back
+        // to the driver. (The card's free memory is not compared: another
+        // process may take what was given back at once, which is the point.)
+        for (int d = 0; d < gpu::device_count(); ++d)
+            EXPECT_LE(gpu::pool_reserved_bytes(d), keep) << "device " << d;
         EXPECT_EQ(gpu::trim_idle_pools(keep), 0u) << "nothing left to give back";
         // and the next request allocates again, to the same bits
         const auto again = gpu::simulate_script_adjoint(req);

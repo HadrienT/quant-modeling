@@ -36,6 +36,11 @@ namespace quantModeling::gpu
         return 0;
     }
 
+    std::size_t pool_reserved_bytes(int)
+    {
+        return 0;
+    }
+
     mc::VanillaStats simulate_vanilla_terminal(const VanillaGpuRequest &)
     {
         throw GpuUnavailable("GPU requested, but this server has no usable CUDA device (the pricing library was built without the CUDA backend: QM_ENABLE_CUDA=ON)");
