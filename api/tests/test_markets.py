@@ -165,3 +165,12 @@ def test_a_store_outage_is_a_503(option_client, monkeypatch):
     monkeypatch.setenv("QM_OPTION_DATA", "legacy")
     r = option_client.get("/market/tickers?market=SP500&with_options=true")
     assert r.status_code == 503
+
+
+def test_an_index_etf_the_universe_lists_is_not_repeated(client, monkeypatch):
+    members = MEMBERS["SP500"] + [
+        db.MarketMember("SPY", "SPDR S&P 500", "equity", "USD")
+    ]
+    monkeypatch.setattr(db, "market_members", lambda m: members)
+    tickers = client.get("/market/tickers?market=SP500").json()["tickers"]
+    assert tickers.count("SPY") == 1 and "QQQ" in tickers

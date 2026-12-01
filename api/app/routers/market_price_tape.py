@@ -180,7 +180,11 @@ async def _market_tickers(market: str) -> TickersResponse:
     members = await run_in_threadpool(db.market_members, market)
     if not members:
         raise HTTPException(status_code=404, detail=f"No members for {market}")
-    extra = _INDEX_ETF_PROXIES if market == "SP500" else []
+    # The universe may list an index ETF itself: added once, not twice.
+    listed = {m.ticker for m in members}
+    extra = (
+        [t for t in _INDEX_ETF_PROXIES if t not in listed] if market == "SP500" else []
+    )
     infos = [TickerInfo(**asdict(m)) for m in members] + [
         TickerInfo(ticker=t, name=f"{t} (index ETF)", kind="equity", currency="USD")
         for t in extra
