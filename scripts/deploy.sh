@@ -65,6 +65,10 @@ remove_old_images() {
   done
 }
 
+# The Infrastructure page's code figures (issue #404), counted here where the
+# sibling repositories are checked out, and built into the front end.
+python3 scripts/code_stats.py || echo "⚠ code stats skipped: the page shows — for them"
+
 "${COMPOSE[@]}" build
 
 # Issue #403: the new image prices the Pricing page's own requests (every

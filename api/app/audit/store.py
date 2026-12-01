@@ -32,6 +32,8 @@ class EventStore(Protocol):
         self, start: str, end: str, tickers: list[str], universe: str, limit: int
     ) -> list[dict[str, Any]]: ...
 
+    def count_events(self, event_type: str) -> int: ...
+
 
 class PostgresEventStore:
     def __init__(self, conninfo: str) -> None:
@@ -60,6 +62,20 @@ class PostgresEventStore:
             if isinstance(row[col], str):
                 row[col] = json.loads(row[col])
         return row
+
+    def count_events(self, event_type: str) -> int:
+        """How many events of a type the audit database holds (the
+        Infrastructure page's audited valuations, issue #404): a count."""
+        import psycopg
+
+        try:
+            with psycopg.connect(self._conninfo, connect_timeout=5) as conn:
+                row = conn.execute(
+                    "SELECT count(*) FROM audit.events WHERE type = %s", (event_type,)
+                ).fetchone()
+        except psycopg.Error as exc:
+            raise AuditStoreUnavailable(f"audit database unreachable: {exc}") from exc
+        return int(row[0]) if row else 0
 
     def backtest_requests(
         self, start: str, end: str, tickers: list[str], universe: str, limit: int

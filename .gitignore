@@ -93,3 +93,6 @@ Thumbs.db
 *.code-workspace
 .vscode/
 .idea/
+
+# The Infrastructure page's code figures, written by scripts/code_stats.py at deployment
+web/public/code-stats.json

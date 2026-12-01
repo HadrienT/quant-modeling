@@ -231,6 +231,16 @@ const aboutRoute = createRoute({
 	component: AboutPage,
 });
 
+// ── Infrastructure (issue 404): the system behind the site ──────────────
+const InfrastructurePage = lazy(
+	() => import("@/features/infrastructure/InfrastructurePage"),
+);
+const infrastructureRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/infrastructure",
+	component: InfrastructurePage,
+});
+
 // ── Legal pages (from the footer, not in the nav) ────────────────────────
 const LegalNoticePage = lazy(() => import("@/features/legal/LegalNoticePage"));
 const PrivacyPage = lazy(() => import("@/features/legal/PrivacyPage"));
@@ -282,6 +292,7 @@ const routeTree = rootRoute.addChildren([
 	portfolioRoute,
 	backtestRoute,
 	aboutRoute,
+	infrastructureRoute,
 	legalRoute,
 	privacyRoute,
 	termsRoute,

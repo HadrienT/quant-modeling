@@ -101,6 +101,49 @@ export function useTickers(market?: MarketId, withOptions = false) {
 	});
 }
 
+/** scripts/code_stats.py's output, built into the front end at deployment
+ * (web/public/code-stats.json; absent from other builds). */
+export type CodeStats = {
+	generated: string;
+	repos: {
+		name: string;
+		layers: { name: string; lines: number; files: number }[];
+	}[];
+	cpp_split: { name: string; role: string; lines: number }[];
+	tests: Record<string, number>;
+};
+
+/** The Infrastructure page's code figures (issue 404). */
+export function useCodeStats() {
+	return useQuery({
+		queryKey: ["site", "code-stats"] as const,
+		queryFn: async () => {
+			const r = await fetch("/code-stats.json");
+			if (!r.ok) throw new Error("not in this build");
+			return (await r.json()) as CodeStats;
+		},
+		staleTime: Infinity,
+		retry: false,
+	});
+}
+
+/** The Infrastructure page's datasets and live aggregates (issue 404). */
+export function useInfrastructure() {
+	return useQuery({
+		queryKey: ["site", "infrastructure"] as const,
+		queryFn: async ({ signal }) => {
+			const s = signalWithTimeout(signal);
+			try {
+				return await unwrap(api.GET("/api/site/infrastructure", { signal: s }));
+			} finally {
+				s.cleanup();
+			}
+		},
+		staleTime: 5 * 60_000,
+		retry: false,
+	});
+}
+
 export function useMarkets() {
 	return useQuery({
 		queryKey: queryKeys.market.markets(),

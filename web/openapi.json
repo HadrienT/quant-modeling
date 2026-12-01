@@ -6390,6 +6390,165 @@
         "title": "HullWhiteRatesFit",
         "type": "object"
       },
+      "InfrastructureDataset": {
+        "properties": {
+          "cadence": {
+            "title": "Cadence",
+            "type": "string"
+          },
+          "consumers": {
+            "description": "What reads it on the site.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Consumers",
+            "type": "array"
+          },
+          "dag": {
+            "description": "Its Airflow DAG.",
+            "title": "Dag",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far the table goes; None when no query backs it.",
+            "title": "Last Date"
+          },
+          "provider": {
+            "description": "The public source.",
+            "title": "Provider",
+            "type": "string"
+          },
+          "rows_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows, as Postgres's statistics estimate them (refreshed by ANALYZE): an estimate, not a count.",
+            "title": "Rows Estimate"
+          },
+          "source": {
+            "description": "data-ingest's source name.",
+            "title": "Source",
+            "type": "string"
+          },
+          "table": {
+            "description": "schema.table in the market-data database.",
+            "title": "Table",
+            "type": "string"
+          },
+          "tickers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tickers of the latest load (option chains only).",
+            "title": "Tickers"
+          }
+        },
+        "required": [
+          "source",
+          "dag",
+          "label",
+          "provider",
+          "table",
+          "cadence",
+          "consumers"
+        ],
+        "title": "InfrastructureDataset",
+        "type": "object"
+      },
+      "InfrastructureResponse": {
+        "description": "Aggregates only: no ticker, user, IP, hostname, port or credential.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "audited_valuations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "pricing.valuation events in the audit database.",
+            "title": "Audited Valuations"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/InfrastructureDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "gpu_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Name"
+          },
+          "gpus": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpus"
+          },
+          "undescribed": {
+            "description": "Tables of the market-data database no dataset describes: a source data-ingest added that the page does not show yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Undescribed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "datasets",
+          "undescribed",
+          "commit",
+          "as_of"
+        ],
+        "title": "InfrastructureResponse",
+        "type": "object"
+      },
       "InitialMarginOut": {
         "description": "The initial margin each party posts, on the dates of the exposure.",
         "properties": {
@@ -20391,6 +20550,28 @@
         "summary": "Simulate Sabr",
         "tags": [
           "simulation"
+        ]
+      }
+    },
+    "/api/site/infrastructure": {
+      "get": {
+        "description": "Every dataset behind the site and the live figures it is safe to show,\nread at most every five minutes. A figure no query backs is None.",
+        "operationId": "get_infrastructure",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InfrastructureResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Infrastructure",
+        "tags": [
+          "site"
         ]
       }
     },
