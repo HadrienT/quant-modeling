@@ -73,16 +73,23 @@ export function useHealth() {
 }
 
 /* ── Market ────────────────────────────────────────────────────────────── */
-/** Without a market: the historical S&P 500 + index-ETF list (backtest). */
-export function useTickers(market?: MarketId) {
+/** Without a market: the historical S&P 500 + index-ETF list (backtest).
+ * With `withOptions`, only the tickers with a recent option chain: the ones
+ * a pricing on market data can build a surface for (issue 401). */
+export function useTickers(market?: MarketId, withOptions = false) {
 	return useQuery({
-		queryKey: queryKeys.market.tickers(market),
+		queryKey: queryKeys.market.tickers(market, withOptions),
 		queryFn: async ({ signal }) => {
 			const s = signalWithTimeout(signal);
 			try {
 				return await unwrap(
 					api.GET("/market/tickers", {
-						params: { query: market ? { market } : {} },
+						params: {
+							query: {
+								...(market ? { market } : {}),
+								...(withOptions ? { with_options: true } : {}),
+							},
+						},
 						signal: s,
 					}),
 				);

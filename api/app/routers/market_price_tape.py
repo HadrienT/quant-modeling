@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from .. import db
+from .. import db, market_snapshot
 from ..cache import TTLCache
 from ..logging_utils import get_logger
 from ..request_context import set_cache_hit
@@ -96,7 +96,7 @@ _RANGE_DAYS: Dict[str, int] = {
 }
 
 _HISTORY_CACHE = TTLCache[str, MarketHistoryResponse](max_size=512, ttl_seconds=60 * 30)
-_TICKERS_CACHE = TTLCache[str, TickersResponse](max_size=8, ttl_seconds=60 * 60)
+_TICKERS_CACHE = TTLCache[str, TickersResponse](max_size=16, ttl_seconds=60 * 60)
 _MARKETS_CACHE = TTLCache[str, MarketsResponse](max_size=1, ttl_seconds=60 * 60)
 
 # Liquid index-tracking ETFs -- not S&P 500 constituents themselves (so
@@ -138,7 +138,17 @@ async def list_markets() -> MarketsResponse:
 
 
 @router.get("/market/tickers", response_model=TickersResponse)
-async def list_tickers(market: Optional[MarketId] = Query(None)) -> TickersResponse:
+async def list_tickers(
+    market: Optional[MarketId] = Query(None),
+    with_options: bool = Query(
+        False,
+        description="Only the tickers with a recent option chain in the source "
+        "pricing reads (QM_OPTION_DATA): the ones the Pricing page can price on "
+        "market data. A market without one returns an empty list.",
+    ),
+) -> TickersResponse:
+    if with_options:
+        return await _option_tickers(market or "SP500")
     if market is not None:
         return await _market_tickers(market)
     cached = _TICKERS_CACHE.get("all")
@@ -177,6 +187,32 @@ async def _market_tickers(market: str) -> TickersResponse:
     ]
     response = TickersResponse(tickers=[i.ticker for i in infos], members=infos)
     _TICKERS_CACHE.set(market, response)
+    return response
+
+
+async def _option_tickers(market: str) -> TickersResponse:
+    """The market's members (index ETFs included) that have a usable option
+    chain (issue #401). Intersecting with the members keeps out what has a
+    chain but no stored close to take the spot from (^SPX, ^XSP), and drops
+    the proxies data-ingest does not capture (DIA)."""
+    key = f"options:{market_snapshot.option_data()}:{market}"
+    cached = _TICKERS_CACHE.get(key)
+    if cached:
+        set_cache_hit()
+        return cached
+    if not MARKETS[market][2]:
+        response = TickersResponse(tickers=[], members=[])
+    else:
+        try:
+            listed = await _market_tickers(market)
+            with_chain = set(
+                await run_in_threadpool(market_snapshot.option_tickers, date.today())
+            )
+        except db.StoreUnavailable as exc:
+            raise store_unavailable() from exc
+        infos = [m for m in listed.members if m.ticker in with_chain]
+        response = TickersResponse(tickers=[i.ticker for i in infos], members=infos)
+    _TICKERS_CACHE.set(key, response)
     return response
 
 

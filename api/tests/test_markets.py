@@ -98,3 +98,70 @@ def test_history_carries_the_currency_never_converted(client):
         client.get("/market/prices/history?ticker=SPY&range=1M").json()["currency"]
         == "USD"
     )
+
+
+# ── ?with_options=true: what the Pricing page offers (issue #401) ────────────
+
+
+@pytest.fixture
+def option_client(client, monkeypatch):
+    seen = {}
+
+    def snapshot_tickers(since):
+        seen["legacy"] = since
+        return ["AAPL", "SPY", "^SPX"]
+
+    def iv_tickers(since):
+        seen["chain_iv"] = since
+        return ["SPY", "QQQ"]
+
+    monkeypatch.setattr(db, "options_chain_tickers", snapshot_tickers)
+    monkeypatch.setattr(db, "options_chain_iv_tickers", iv_tickers)
+    client.seen = seen
+    return client
+
+
+def test_legacy_source_offers_members_with_a_snapshot(option_client, monkeypatch):
+    monkeypatch.setenv("QM_OPTION_DATA", "legacy")
+    body = option_client.get("/market/tickers?market=SP500&with_options=true").json()
+    # ^SPX has a chain but is no member (no stored close): left out; DIA and
+    # QQQ have no snapshot under this source.
+    assert body["tickers"] == ["AAPL", "SPY"]
+    assert body["members"][1]["name"] == "SPY (index ETF)"
+    assert set(option_client.seen) == {"legacy"}
+
+
+def test_chain_iv_source_reads_its_own_registry(option_client, monkeypatch):
+    monkeypatch.setenv("QM_OPTION_DATA", "chain_iv")
+    body = option_client.get("/market/tickers?market=SP500&with_options=true").json()
+    assert body["tickers"] == ["SPY", "QQQ"]
+    assert set(option_client.seen) == {"chain_iv"}
+    assert (date.today() - option_client.seen["chain_iv"]).days == 7
+
+
+def test_the_sources_do_not_share_a_cache_entry(option_client, monkeypatch):
+    url = "/market/tickers?market=SP500&with_options=true"
+    monkeypatch.setenv("QM_OPTION_DATA", "legacy")
+    assert "AAPL" in option_client.get(url).json()["tickers"]
+    monkeypatch.setenv("QM_OPTION_DATA", "chain_iv")
+    assert "AAPL" not in option_client.get(url).json()["tickers"]
+
+
+def test_a_market_without_options_lists_nothing(option_client):
+    body = option_client.get("/market/tickers?market=CAC40&with_options=true").json()
+    assert body == {"tickers": [], "members": []}
+
+
+def test_without_the_flag_every_member_stays(option_client):
+    tickers = option_client.get("/market/tickers?market=SP500").json()["tickers"]
+    assert {"AAPL", "SPY", "QQQ", "IWM", "DIA"} <= set(tickers)
+
+
+def test_a_store_outage_is_a_503(option_client, monkeypatch):
+    def down(since):
+        raise db.StoreUnavailable("down")
+
+    monkeypatch.setattr(db, "options_chain_tickers", down)
+    monkeypatch.setenv("QM_OPTION_DATA", "legacy")
+    r = option_client.get("/market/tickers?market=SP500&with_options=true")
+    assert r.status_code == 503

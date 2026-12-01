@@ -24,23 +24,33 @@ const box =
  * A ticker chosen from the database's markets, as the backtest picks its
  * assets: the market first (its members, the index ETFs with the S&P 500),
  * then a searchable, scrollable list by ticker and company name. With
- * `allowFx`, the exchange rates a script can read too. A value that is in
- * no list (a link from before, another market) stays selected.
+ * `allowFx`, the exchange rates a script can read too. With `optionsOnly`
+ * (the Pricing page), only the tickers with an option chain to build a
+ * surface from, and only the markets that have some. A value that is in no
+ * list (a link from before, another market) stays selected, so a pricing
+ * of it fails with an explicit error rather than a silent change.
  */
 export function TickerSelect({
 	value,
 	onChange,
 	allowFx = false,
+	optionsOnly = false,
 	placeholder = "Select a ticker…",
 }: {
 	value: string;
 	onChange: (ticker: string) => void;
 	allowFx?: boolean;
+	optionsOnly?: boolean;
 	placeholder?: string;
 }) {
 	const markets = useMarkets();
 	const [market, setMarket] = useState<MarketId>("SP500");
-	const tickers = useTickers(market);
+	const tickers = useTickers(market, optionsOnly);
+	const marketList = (
+		markets.data?.markets ?? [
+			{ id: "SP500", name: "S&P 500", has_options: true },
+		]
+	).filter((m) => !optionsOnly || m.has_options);
 	const members = tickers.data?.members;
 
 	const options = useMemo(() => {
@@ -62,13 +72,11 @@ export function TickerSelect({
 				value={market}
 				onChange={(e) => setMarket(e.target.value as MarketId)}
 			>
-				{(markets.data?.markets ?? [{ id: "SP500", name: "S&P 500" }]).map(
-					(m) => (
-						<option key={m.id} value={m.id}>
-							{m.name}
-						</option>
-					),
-				)}
+				{marketList.map((m) => (
+					<option key={m.id} value={m.id}>
+						{m.name}
+					</option>
+				))}
 			</select>
 			<div className="min-w-0 flex-1">
 				<Combobox
@@ -91,11 +99,13 @@ export function TickerList({
 	count,
 	onChange,
 	allowFx = false,
+	optionsOnly = false,
 }: {
 	value: string;
 	count: number;
 	onChange: (tickers: string) => void;
 	allowFx?: boolean;
+	optionsOnly?: boolean;
 }) {
 	const list = value.split(/[\s,;]+/).filter(Boolean);
 	const slots = Array.from({ length: count }, (_, i) => list[i] ?? "");
@@ -110,6 +120,7 @@ export function TickerList({
 						<TickerSelect
 							value={t}
 							allowFx={allowFx}
+							optionsOnly={optionsOnly}
 							onChange={(next) => {
 								const out = [...slots];
 								out[i] = next;

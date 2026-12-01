@@ -77,6 +77,7 @@ export default function PricingPage() {
 					values={wb.values}
 					onChange={wb.setValues}
 					hide={hiddenEngineFields(wb.engine)}
+					optionsOnly
 				/>
 
 				<div className="flex gap-2">

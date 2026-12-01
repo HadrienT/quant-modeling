@@ -27,6 +27,7 @@ export function UnderlyingsFields(props: {
 					count={n}
 					onChange={u.setTickers}
 					allowFx
+					optionsOnly
 				/>
 				<label className="flex flex-col gap-1 text-sm">
 					<span className="text-2xs text-ink-muted uppercase">Pays in</span>

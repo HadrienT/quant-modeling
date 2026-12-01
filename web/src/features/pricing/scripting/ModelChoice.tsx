@@ -42,7 +42,11 @@ export function ModelChoice(props: {
 					!props.multi && (
 						<div className="flex min-w-72 flex-col gap-1 text-sm">
 							<span className="text-2xs text-ink-muted uppercase">Ticker</span>
-							<TickerSelect value={props.ticker} onChange={props.onTicker} />
+							<TickerSelect
+								value={props.ticker}
+								onChange={props.onTicker}
+								optionsOnly
+							/>
 						</div>
 					)}
 			</div>

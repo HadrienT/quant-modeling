@@ -20676,6 +20676,18 @@
               ],
               "title": "Market"
             }
+          },
+          {
+            "description": "Only the tickers with a recent option chain in the source pricing reads (QM_OPTION_DATA): the ones the Pricing page can price on market data. A market without one returns an empty list.",
+            "in": "query",
+            "name": "with_options",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the tickers with a recent option chain in the source pricing reads (QM_OPTION_DATA): the ones the Pricing page can price on market data. A market without one returns an empty list.",
+              "title": "With Options",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

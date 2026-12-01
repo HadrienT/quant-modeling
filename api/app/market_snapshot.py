@@ -98,6 +98,22 @@ def option_data() -> str:
     return value
 
 
+#: A ticker counts as having a usable option chain if the active source
+#: holds one this recent: a long weekend plus slack, as calibration_warmup's
+#: TRACKED_WITHIN_DAYS.
+OPTION_TICKERS_WITHIN_DAYS = 7
+
+
+def option_tickers(today: date) -> List[str]:
+    """The tickers with a recent option chain in the table the active
+    QM_OPTION_DATA source reads (issue #401): the only ones a pricing on
+    market data can build a surface for, since there is no live fallback."""
+    since = date.fromordinal(today.toordinal() - OPTION_TICKERS_WITHIN_DAYS)
+    if option_data() == "chain_iv":
+        return db.options_chain_iv_tickers(since)
+    return db.options_chain_tickers(since)
+
+
 @dataclass
 class LocalVolMarket:
     ticker: str

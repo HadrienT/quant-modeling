@@ -11992,6 +11992,8 @@ export interface operations {
         parameters: {
             query?: {
                 market?: ("SP500" | "CAC40" | "DAX" | "FTSE100" | "NIKKEI225") | null;
+                /** @description Only the tickers with a recent option chain in the source pricing reads (QM_OPTION_DATA): the ones the Pricing page can price on market data. A market without one returns an empty list. */
+                with_options?: boolean;
             };
             header?: never;
             path?: never;

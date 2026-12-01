@@ -17,12 +17,15 @@ export function ParamForm({
 	values,
 	onChange,
 	hide = [],
+	optionsOnly = false,
 }: {
 	descriptor: ProductDescriptor;
 	values: Record<string, unknown>;
 	onChange: (v: Record<string, unknown>) => void;
 	/** fields set elsewhere: not shown, still validated with their values */
 	hide?: readonly string[];
+	/** ticker fields offer only the tickers with an option chain (Pricing) */
+	optionsOnly?: boolean;
 }) {
 	const fields = fieldsFromSchema(descriptor.schema, descriptor.fields).filter(
 		(f) => !hide.includes(f.name),
@@ -79,6 +82,7 @@ export function ParamForm({
 										</Label>
 										{f.widget === "ticker" ? (
 											<TickerSelect
+												optionsOnly={optionsOnly}
 												value={String(watch(f.name as never) ?? "")}
 												onChange={(t) =>
 													setValue(f.name as never, t as never, {
@@ -100,6 +104,7 @@ export function ParamForm({
 											/>
 										) : f.widget === "tickers" ? (
 											<TickerList
+												optionsOnly={optionsOnly}
 												value={String(watch(f.name as never) ?? "")}
 												count={f.count ?? 1}
 												onChange={(t) =>
