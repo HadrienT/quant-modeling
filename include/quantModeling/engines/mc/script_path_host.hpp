@@ -105,17 +105,6 @@ namespace quantModeling::mc
         ScriptPathHost &operator=(const ScriptPathHost &) = delete;
     };
 
-    /// The drawing steps' end times (for stratified draws): step s of the
-    /// device grid where draws[s] is set.
-    inline std::vector<Time> drawing_times(const DeviceModel &dm)
-    {
-        std::vector<Time> out;
-        for (std::size_t s = 0; s < dm.t.size(); ++s)
-            if (dm.draws[s])
-                out.push_back(dm.t[s]);
-        return out;
-    }
-
 } // namespace quantModeling::mc
 
 #endif // QM_ENGINES_MC_SCRIPT_PATH_HOST_HPP

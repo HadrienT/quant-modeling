@@ -25,8 +25,6 @@ namespace quantModeling
         const Real q = m.yield_q();
         const Real sigma = m.vol_sigma();
         const Real T = opt.exercise->dates().front();
-        // const Real K = opt.payoff->strike();      // Unused (kept for reference)
-        // const OptionType type = opt.payoff->type();  // Unused (kept for reference)
         const bool is_american = opt.exercise->type() == ExerciseType::American;
 
         // Time step
@@ -34,7 +32,6 @@ namespace quantModeling
 
         // Trinomial tree parameters (Boyle's approach)
         const Real u = std::exp(sigma * std::sqrt(3.0 * dt));
-        // const Real d = 1.0 / u;  // Unused (kept for reference)
 
         // Drift and probabilities
         const Real nu = r - q - 0.5 * sigma * sigma;
@@ -154,7 +151,6 @@ namespace quantModeling
         const Real dsigma = 0.01;
         const Real sigma_bump = sigma + dsigma;
         const Real u_vega = std::exp(sigma_bump * std::sqrt(3.0 * dt));
-        // const Real d_vega = 1.0 / u_vega;  // Unused (kept for reference)
         const Real dx_vega = sigma_bump * std::sqrt(3.0 * dt);
         const Real pu_vega = 0.5 * ((sigma_bump * sigma_bump * dt + nu * nu * dt * dt) / (dx_vega * dx_vega) + nu * dt / dx_vega);
         const Real pd_vega = 0.5 * ((sigma_bump * sigma_bump * dt + nu * nu * dt * dt) / (dx_vega * dx_vega) - nu * dt / dx_vega);
@@ -193,7 +189,6 @@ namespace quantModeling
             const int steps_minus_1 = steps_ - 1;
             const Real dt_theta = T_minus_dt / steps_minus_1;
             const Real u_theta = std::exp(sigma * std::sqrt(3.0 * dt_theta));
-            // const Real d_theta = 1.0 / u_theta;  // Unused (kept for reference)
             const Real dx_theta = sigma * std::sqrt(3.0 * dt_theta);
             const Real pu_theta = 0.5 * ((sigma * sigma * dt_theta + nu * nu * dt_theta * dt_theta) / (dx_theta * dx_theta) + nu * dt_theta / dx_theta);
             const Real pd_theta = 0.5 * ((sigma * sigma * dt_theta + nu * nu * dt_theta * dt_theta) / (dx_theta * dx_theta) - nu * dt_theta / dx_theta);

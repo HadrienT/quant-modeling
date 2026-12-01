@@ -39,8 +39,6 @@ namespace quantModeling
         using aad::Number;
         using namespace xva_adjoint;
 
-        constexpr Real kTimeEps = 1e-10;
-
         /// The inputs the adjustments are differentiated to.
         template <class T>
         struct Params
