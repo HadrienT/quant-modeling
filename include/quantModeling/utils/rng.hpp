@@ -150,8 +150,6 @@ struct AntitheticGaussianGenerator
     }
 
     void enable_antithetic() { antithetic_enabled = true; }
-    void disable_antithetic() { antithetic_enabled = false; }
-    void reset_call_count() { call_count = 0; }
 };
 
 #endif // UTILS_RNG_HPP

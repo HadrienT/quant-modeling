@@ -109,7 +109,7 @@ namespace quantModeling::aad
         /// bytes"). See blocklist::DEFAULT_BLOCKLIST_MAX_BYTES for the
         /// out-of-the-box ceiling and why it exists. A caller sizing a
         /// thread pool (lot 17d) -- one tape per thread -- should set this
-        /// low enough that n_threads * approx_max_bytes() stays under the
+        /// low enough that n_threads * 4 * bytes_per_pool stays under the
         /// machine's real budget, since the default is sized for one path
         /// in isolation, not for dozens of threads sharing the same RAM.
         void set_max_bytes(std::size_t bytes_per_pool)
@@ -118,14 +118,6 @@ namespace quantModeling::aad
             derivatives_.set_max_bytes(bytes_per_pool);
             arg_ptrs_.set_max_bytes(bytes_per_pool);
             nodes_.set_max_bytes(bytes_per_pool);
-        }
-
-        /// Upper bound on this tape's own memory (sum of the four pools'
-        /// ceilings) -- what set_max_bytes() actually bought you.
-        std::size_t approx_max_bytes() const
-        {
-            return adjoints_multi_.max_bytes() + derivatives_.max_bytes() +
-                   arg_ptrs_.max_bytes() + nodes_.max_bytes();
         }
     };
 

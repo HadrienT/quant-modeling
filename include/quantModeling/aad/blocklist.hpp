@@ -202,7 +202,6 @@ namespace quantModeling::aad
         /// Rounds down to whole blocks, at least one -- a ceiling smaller
         /// than a single block would make the blocklist unusable outright.
         void set_max_bytes(std::size_t bytes) { max_blocks_ = block_count_for_bytes(bytes); }
-        std::size_t max_bytes() const { return max_blocks_ * block_size * sizeof(storage); }
 
         // ------------------------------------------------------------ iteration
         //
