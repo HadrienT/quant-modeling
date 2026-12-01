@@ -14,6 +14,7 @@ export const NAV_PAGES = [
 	{ path: "/backtest", label: "Backtest" },
 	{ path: "/visualize", label: "Strategies" },
 	{ path: "/products", label: "Products" },
+	{ path: "/infrastructure", label: "Infrastructure" },
 	{ path: "/about", label: "About" },
 ] as const;
 
@@ -55,7 +56,7 @@ export const NAV_GROUPS: readonly {
 		key: "learn",
 		label: "Learn",
 		question: "How does it work?",
-		pages: ["/products", "/simulation"],
+		pages: ["/products", "/simulation", "/infrastructure"],
 	},
 ];
 
@@ -71,5 +72,7 @@ export const PAGE_HINTS: Record<PagePath, string> = {
 	"/backtest": "An allocation strategy on real prices, net of costs",
 	"/products": "Each product: payoff, assumptions, sources",
 	"/simulation": "Paths of calibrated diffusion models",
+	"/infrastructure":
+		"The server, a request's journey, the data and its sources",
 	"/about": "How the site is built",
 };

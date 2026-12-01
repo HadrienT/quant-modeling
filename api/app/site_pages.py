@@ -31,6 +31,7 @@ HIDEABLE_PAGES: tuple[str, ...] = (
     "/backtest",
     "/visualize",
     "/products",
+    "/infrastructure",
     "/about",
 )
 

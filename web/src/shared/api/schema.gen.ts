@@ -961,6 +961,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/site/infrastructure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Infrastructure
+         * @description Every dataset behind the site and the live figures it is safe to show,
+         *     read at most every five minutes. A figure no query backs is None.
+         */
+        get: operations["get_infrastructure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/site/pages": {
         parameters: {
             query?: never;
@@ -4936,6 +4957,82 @@ export interface components {
             window_start: string;
             /** Worst Bp */
             worst_bp: number;
+        };
+        /** InfrastructureDataset */
+        InfrastructureDataset: {
+            /** Cadence */
+            cadence: string;
+            /**
+             * Consumers
+             * @description What reads it on the site.
+             */
+            consumers: string[];
+            /**
+             * Dag
+             * @description Its Airflow DAG.
+             */
+            dag: string;
+            /** Label */
+            label: string;
+            /**
+             * Last Date
+             * @description How far the table goes; None when no query backs it.
+             */
+            last_date?: string | null;
+            /**
+             * Provider
+             * @description The public source.
+             */
+            provider: string;
+            /**
+             * Rows Estimate
+             * @description Rows, as Postgres's statistics estimate them (refreshed by ANALYZE): an estimate, not a count.
+             */
+            rows_estimate?: number | null;
+            /**
+             * Source
+             * @description data-ingest's source name.
+             */
+            source: string;
+            /**
+             * Table
+             * @description schema.table in the market-data database.
+             */
+            table: string;
+            /**
+             * Tickers
+             * @description Tickers of the latest load (option chains only).
+             */
+            tickers?: number | null;
+        };
+        /**
+         * InfrastructureResponse
+         * @description Aggregates only: no ticker, user, IP, hostname, port or credential.
+         */
+        InfrastructureResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Audited Valuations
+             * @description pricing.valuation events in the audit database.
+             */
+            audited_valuations?: number | null;
+            /** Commit */
+            commit: string;
+            /** Datasets */
+            datasets: components["schemas"]["InfrastructureDataset"][];
+            /** Gpu Name */
+            gpu_name?: string | null;
+            /** Gpus */
+            gpus?: number | null;
+            /**
+             * Undescribed
+             * @description Tables of the market-data database no dataset describes: a source data-ingest added that the page does not show yet.
+             */
+            undescribed: string[];
         };
         /**
          * InitialMarginOut
@@ -11573,6 +11670,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_infrastructure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InfrastructureResponse"];
                 };
             };
         };
