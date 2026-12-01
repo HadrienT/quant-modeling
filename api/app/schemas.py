@@ -211,6 +211,88 @@ class HullWhiteInputs(BaseModel):
         return self
 
 
+class HestonOverrides(BaseModel):
+    """Hand-edited Heston parameters (issue 402): each one given replaces
+    the calibrated value, the others stay calibrated. Feller is reported,
+    not enforced."""
+
+    v0: Optional[float] = Field(None, gt=0.0, le=4.0, description="Initial variance.")
+    kappa: Optional[float] = Field(None, gt=0.0, le=50.0, description="Mean reversion.")
+    theta: Optional[float] = Field(
+        None, gt=0.0, le=4.0, description="Long-run variance."
+    )
+    xi: Optional[float] = Field(None, gt=0.0, le=10.0, description="Vol of variance.")
+    rho: Optional[float] = Field(
+        None, gt=-1.0, lt=1.0, description="Spot-variance correlation."
+    )
+
+
+class RoughBergomiOverrides(BaseModel):
+    """Hand-edited rough Bergomi parameters; the forward variance curve
+    stays the market's."""
+
+    H: Optional[float] = Field(None, gt=0.0, lt=0.5, description="Hurst exponent.")
+    eta: Optional[float] = Field(None, gt=0.0, le=10.0, description="Vol of vol.")
+    rho: Optional[float] = Field(
+        None, gt=-1.0, lt=1.0, description="Spot-variance correlation."
+    )
+
+
+class HullWhiteOverrides(BaseModel):
+    """Hand-edited Hull-White parameters of the curve calibrated to the
+    traded swaptions (hull_white.curve = 'sofr'). The mean reversion stays
+    in the calibration's bounds: a = 0 is the Ho-Lee limit, which the
+    closed forms (1 - e^{-aT}) / a do not take."""
+
+    mean_reversion: Optional[float] = Field(None, ge=1e-4, le=1.0)
+    sigma: Optional[float] = Field(
+        None, gt=0.0, le=0.2, description="Short-rate vol, rate units."
+    )
+
+
+class ModelOverrides(BaseModel):
+    """A model scenario (issue 402): calibrated parameters edited by hand.
+    The calibration still runs, then the given parameters replace the
+    fitted ones before pricing; the response's model_choice.scenario says
+    which, next to the calibrated values, and how well the market quotes
+    are repriced before and after. Each block applies to the model it
+    names only: a block for another model than the one priced is an error.
+    Nothing given (or every block empty) is today's pricing, unchanged."""
+
+    heston: Optional[HestonOverrides] = None
+    rough_bergomi: Optional[RoughBergomiOverrides] = None
+    hull_white: Optional[HullWhiteOverrides] = None
+    flat_vol: Optional[float] = Field(
+        None,
+        gt=0.0,
+        le=5.0,
+        description="Flat Black-Scholes (or Hull-White's equity) vol on a "
+        "ticker, replacing the at-the-money implied vol.",
+    )
+    correlation: Optional[List[List[float]]] = Field(
+        None,
+        description="Multi-asset scripts on tickers: the n x n correlation "
+        "replacing the historical one. Symmetric, unit diagonal, positive "
+        "semi-definite: a matrix that is not is rejected, never projected.",
+    )
+
+    def given(self) -> Dict[str, Dict[str, float]]:
+        """The parameters actually set, per block."""
+        out: Dict[str, Dict[str, float]] = {}
+        for name in ("heston", "rough_bergomi", "hull_white"):
+            block = getattr(self, name)
+            if block is not None:
+                values = block.model_dump(exclude_none=True)
+                if values:
+                    out[name] = values
+        if self.flat_vol is not None:
+            out["flat_vol"] = {"vol": self.flat_vol}
+        return out
+
+    def is_empty(self) -> bool:
+        return not self.given() and self.correlation is None
+
+
 class PrecisionTarget(BaseModel):
     """Price to a precision instead of a path count (issue 331, steps 2-3):
     a pilot run gives the per-path dispersion and the time-step bias, the
@@ -298,6 +380,12 @@ class ScriptPricingInputs(BaseModel):
     )
     hull_white: Optional[HullWhiteInputs] = Field(
         None, description="Parameters of model='hull_white' (defaults when omitted)."
+    )
+    model_overrides: Optional[ModelOverrides] = Field(
+        None,
+        description="A model scenario: calibrated parameters replaced by hand "
+        "(issue 402). The price is then no longer market-consistent, and the "
+        "response says so (model_choice.scenario).",
     )
     ticker: Optional[str] = Field(
         None,
@@ -1028,6 +1116,55 @@ class HullWhiteRatesFit(BaseModel):
     seconds: float
 
 
+class ScenarioParameter(BaseModel):
+    model: str = Field(
+        ...,
+        description="'heston', 'rough_bergomi', 'hull_white', 'flat_vol' or "
+        "'correlation'.",
+    )
+    name: str
+    calibrated: Optional[float] = Field(
+        None, description="The calibrated (or historical) value it replaces."
+    )
+    value: float
+
+
+class ScenarioFit(BaseModel):
+    """How well the market quotes the model was calibrated to are repriced,
+    under the calibrated parameters and under the scenario's: the same
+    metric as the calibration's (iv_rmse / iv_worst)."""
+
+    unit: Literal["vol", "bp"] = Field(
+        ...,
+        description="'vol': implied-vol errors in vol (0.01 = one vol point), "
+        "on the surface points Heston, rough Bergomi or the flat vol are "
+        "judged on; 'bp': ATM swaption normal-vol errors in basis points.",
+    )
+    calibrated_rmse: float
+    calibrated_worst: float
+    scenario_rmse: Optional[float] = Field(
+        None, description="None when no quote has a model price to invert."
+    )
+    scenario_worst: Optional[float] = None
+    n_quotes: int
+    quotes: str = Field(..., description="What the quotes are.")
+
+
+class ModelScenario(BaseModel):
+    """The price is a model scenario (issue 402): parameters edited by hand,
+    not market-consistent."""
+
+    parameters: List[ScenarioParameter]
+    fit: Optional[ScenarioFit] = Field(
+        None,
+        description="None for a historical input (correlations), which no "
+        "market quote pins down.",
+    )
+    feller: Optional[bool] = Field(
+        None, description="Heston: 2 kappa theta > xi^2 under the scenario."
+    )
+
+
 class ModelChoice(BaseModel):
     """The model a scripted payoff was priced under: requested, chosen, why,
     and what was calibrated for it."""
@@ -1058,6 +1195,12 @@ class ModelChoice(BaseModel):
         None,
         description="hull_white.curve = 'sofr': the SOFR curve and Hull-White "
         "calibrated to the traded swaptions.",
+    )
+    scenario: Optional[ModelScenario] = Field(
+        None,
+        description="Set when model_overrides replaced calibrated parameters: "
+        "which, their calibrated values, and the repricing error before and "
+        "after. The price is then not market-consistent.",
     )
 
 

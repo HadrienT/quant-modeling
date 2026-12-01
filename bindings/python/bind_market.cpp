@@ -31,6 +31,8 @@
 #include "quantModeling/scripting/script_model_factory.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <array>
 #include <map>
 #include <tuple>
@@ -79,6 +81,59 @@ static py::dict calibrate_rough_bergomi_impl(const std::vector<std::tuple<double
     out["seconds"] = c.report.wall_time_seconds;
     out["model_vols"] = c.model_vols;
     out["model_vol_errors"] = c.model_vol_errors;
+    return out;
+}
+
+// The implied-vol errors of given rough Bergomi parameters on the targets a
+// calibration fitted (issue #402, a model scenario): the same surface, the
+// same paths (seed, steps) and the same forward variance, so the calibrated
+// parameters give the calibration's own errors.
+static py::dict rough_bergomi_iv_errors_impl(const std::vector<std::tuple<double, double, double>> &targets,
+                                             const std::vector<double> &xi_times,
+                                             const std::vector<double> &xi_values, double H, double eta,
+                                             double rho, int n_paths, int steps_per_year, std::uint64_t seed)
+{
+    using namespace quantModeling;
+    if (targets.empty())
+        throw std::invalid_argument("rough_bergomi_iv_errors: no target");
+    std::vector<RoughBergomiQuote> quotes;
+    for (const auto &[T, k, v] : targets)
+        quotes.push_back({T, k});
+    RoughBergomiSurfaceSettings mc;
+    mc.n_paths = n_paths;
+    mc.steps_per_year = steps_per_year;
+    mc.seed = seed;
+    RoughBergomiParams params;
+    params.H = H;
+    params.eta = eta;
+    params.rho = rho;
+    const ForwardVarianceCurve xi{xi_times, xi_values};
+    RoughBergomiSurface s;
+    {
+        py::gil_scoped_release release;
+        s = rough_bergomi_surface(params, xi, quotes, mc);
+    }
+    std::vector<double> errors;
+    double sum2 = 0.0, worst = 0.0;
+    int n = 0;
+    for (std::size_t i = 0; i < targets.size(); ++i)
+    {
+        const double v = s.implied_vols[i];
+        const double e = std::isfinite(v) ? v - std::get<2>(targets[i]) : std::numeric_limits<double>::quiet_NaN();
+        errors.push_back(e);
+        if (std::isfinite(e))
+        {
+            sum2 += e * e;
+            worst = std::max(worst, std::abs(e));
+            ++n;
+        }
+    }
+    py::dict out;
+    out["iv_rmse"] = n > 0 ? std::sqrt(sum2 / n) : std::numeric_limits<double>::quiet_NaN();
+    out["iv_worst"] = worst;
+    out["n_quotes"] = n;
+    out["n_unpriced"] = static_cast<int>(targets.size()) - n;
+    out["iv_errors"] = errors;
     return out;
 }
 
@@ -228,6 +283,57 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
     out["feller"] = res.feller;
     out["wall_time_seconds"] = res.report.wall_time_seconds;
     out["iv_errors"] = res.iv_errors; // per quote, input order; NaN: unpriced
+    return out;
+}
+
+// The implied-vol errors of given Heston parameters on a surface (issue
+// #402, a model scenario): the objective the calibration fits, so the
+// calibrated parameters give the calibration's own iv_rmse and iv_worst.
+static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const std::vector<double> &ttms,
+                                      const std::vector<double> &implied_vols, double spot, double rate,
+                                      double dividend, const std::map<std::string, double> &heston)
+{
+    using namespace quantModeling;
+    if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
+        throw std::invalid_argument("heston_iv_errors: strikes, ttms and implied_vols must have the same length");
+    std::vector<HestonCalibrationQuote> quotes;
+    for (std::size_t i = 0; i < strikes.size(); ++i)
+        quotes.push_back({strikes[i], ttms[i], implied_vols[i], 1.0});
+    auto at = [&](const char *k)
+    {
+        const auto it = heston.find(k);
+        if (it == heston.end())
+            throw std::invalid_argument(std::string("heston_iv_errors: missing '") + k + "'");
+        return it->second;
+    };
+    HestonParams p;
+    p.v0 = at("v0");
+    p.kappa = at("kappa");
+    p.theta = at("theta");
+    p.xi = at("xi");
+    p.rho = at("rho");
+    std::vector<Real> errors;
+    {
+        py::gil_scoped_release release;
+        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend);
+        errors = objective.implied_vol_errors(p);
+    }
+    double sum2 = 0.0, worst = 0.0;
+    int n = 0;
+    for (const Real e : errors)
+        if (std::isfinite(e))
+        {
+            sum2 += e * e;
+            worst = std::max(worst, std::abs(e));
+            ++n;
+        }
+    py::dict out;
+    out["iv_rmse"] = n > 0 ? std::sqrt(sum2 / n) : std::numeric_limits<double>::quiet_NaN();
+    out["iv_worst"] = worst;
+    out["n_quotes"] = n;
+    out["n_unpriced"] = static_cast<int>(errors.size()) - n;
+    out["iv_errors"] = errors;
+    out["feller"] = feller_condition_satisfied(p);
     return out;
 }
 
@@ -545,6 +651,15 @@ void register_market(py::module_ &m)
           "Fit Heston (v0, kappa, theta, xi, rho) to an implied-vol surface by "
           "Levenberg-Marquardt on COS prices (market/heston_calibration.hpp). "
           "iv_rmse / iv_worst are the exact implied-vol errors, in vol points.");
+    m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
+          py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
+          "Implied-vol errors (model - market, vol points) of given Heston parameters on the surface "
+          "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller.");
+    m.def("rough_bergomi_iv_errors", &rough_bergomi_iv_errors_impl, py::arg("targets"), py::arg("xi_times"),
+          py::arg("xi_values"), py::arg("H"), py::arg("eta"), py::arg("rho"), py::arg("n_paths") = 20000,
+          py::arg("steps_per_year") = 400, py::arg("seed") = 1,
+          "Implied-vol errors of given rough Bergomi (H, eta, rho) on targets [(ttm, k, vol)] and a "
+          "forward variance curve, on the calibration's paths: iv_rmse, iv_worst, n_quotes, iv_errors.");
     m.def("calibrate_slv_leverage", &calibrate_slv_leverage_impl, py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("K_grid"),
           py::arg("T_grid"), py::arg("sigma_loc_flat"), py::arg("n_particles") = 50000,

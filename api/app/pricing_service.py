@@ -479,6 +479,22 @@ def _price_multi_asset(
             for u in req.underlyings
         ]
         corr, corr_source = req.correlation, "typed"
+    scenario = None
+    if req.model_overrides is not None and not req.model_overrides.is_empty():
+        from . import model_scenario
+
+        if req.underlyings[0].spot is not None:
+            raise ValueError(
+                "model_overrides edits what was calibrated or read from the "
+                "database; typed underlyings take their correlation in `correlation`"
+            )
+        corr, scenario = model_scenario.apply_correlation(
+            req.model_overrides,
+            corr,
+            any(u.fx is not None or u.drift_adjustment for u in used),
+        )
+        corr_source = f"model scenario (historical: {corr_source})"
+        warnings = list(warnings) + [model_scenario.WARNING]
     if req.model == "local_vol" and surfaces is None:
         raise ValueError(f"model='local_vol' on several underlyings: {no_surface}")
 
@@ -588,6 +604,7 @@ def _price_multi_asset(
                 underlyings=used,
                 correlation=corr,
                 correlation_source=corr_source,
+                scenario=scenario,
             ),
             **({"script": script} if start_today else {}),
         }
@@ -1025,6 +1042,11 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
         )
     template = product_templates.get(req.product)
     if req.engine == "analytic":
+        if req.model_overrides is not None and not req.model_overrides.is_empty():
+            raise ValueError(
+                "model_overrides edit a calibrated model of the Monte-Carlo "
+                "engine; engine='analytic' prices the closed form on the market"
+            )
         if req.product in SOFR_CLOSED_FORM:
             return _price_sofr_closed_form(req)
         if template.market == "rates":
@@ -1547,6 +1569,20 @@ def price_script(
         else:
             choice["calibration"]["rates_curve"] = label
     leverage = list(sv.leverage_flat) if (sv is not None and model == "slv") else []
+    rough = {"H": rv.H, "eta": rv.eta, "rho": rv.rho} if rv is not None else {}
+    if req.model_overrides is not None and not req.model_overrides.is_empty():
+        # A model scenario (issue #402): the calibrated parameters replaced
+        # by hand, and what that costs against the market's quotes.
+        from . import model_scenario
+
+        hw_curve = (req.hull_white or HullWhiteInputs()).curve
+        edited = model_scenario.apply_single(
+            req.model_overrides, model, market, sv, rv, vol, hw_params, hw_curve
+        )
+        heston, rough, vol = edited.heston, edited.rough_bergomi, edited.vol
+        hw_params = edited.hull_white
+        choice["scenario"] = edited.scenario
+        market_warnings = market_warnings + edited.warnings
     # A precision target's vega bump (precision.py): every vol of the model
     # scaled by the same factor -- the local-vol grid, the SLV leverage (its
     # spot vol L sqrt(v)), a flat vol, Heston's v0 and theta by its square and
@@ -1607,9 +1643,7 @@ def price_script(
                 control_variate=req.control_variate,
                 antithetic=req.antithetic,
                 importance_sampling=req.importance_sampling,
-                rough_bergomi=(
-                    {"H": rv.H, "eta": rv.eta, "rho": rv.rho} if rv is not None else {}
-                ),
+                rough_bergomi=rough,
                 xi_times=list(rv.xi_times) if rv is not None else [],
                 xi_values=list(rv.xi_values) if rv is not None else [],
                 hull_white=hw_params,

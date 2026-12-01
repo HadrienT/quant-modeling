@@ -4677,6 +4677,39 @@ export interface components {
             /** Xi */
             xi: number;
         };
+        /**
+         * HestonOverrides
+         * @description Hand-edited Heston parameters (issue 402): each one given replaces
+         *     the calibrated value, the others stay calibrated. Feller is reported,
+         *     not enforced.
+         */
+        HestonOverrides: {
+            /**
+             * Kappa
+             * @description Mean reversion.
+             */
+            kappa?: number | null;
+            /**
+             * Rho
+             * @description Spot-variance correlation.
+             */
+            rho?: number | null;
+            /**
+             * Theta
+             * @description Long-run variance.
+             */
+            theta?: number | null;
+            /**
+             * V0
+             * @description Initial variance.
+             */
+            v0?: number | null;
+            /**
+             * Xi
+             * @description Vol of variance.
+             */
+            xi?: number | null;
+        };
         /** HestonParams */
         HestonParams: {
             /** Kappa */
@@ -4889,6 +4922,22 @@ export interface components {
              * @default 0.01
              */
             sigma: number;
+        };
+        /**
+         * HullWhiteOverrides
+         * @description Hand-edited Hull-White parameters of the curve calibrated to the
+         *     traded swaptions (hull_white.curve = 'sofr'). The mean reversion stays
+         *     in the calibration's bounds: a = 0 is the Ho-Lee limit, which the
+         *     closed forms (1 - e^{-aT}) / a do not take.
+         */
+        HullWhiteOverrides: {
+            /** Mean Reversion */
+            mean_reversion?: number | null;
+            /**
+             * Sigma
+             * @description Short-rate vol, rate units.
+             */
+            sigma?: number | null;
         };
         /**
          * HullWhiteRatesFit
@@ -5398,11 +5447,38 @@ export interface components {
              * @enum {string}
              */
             requested: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            /** @description Set when model_overrides replaced calibrated parameters: which, their calibrated values, and the repricing error before and after. The price is then not market-consistent. */
+            scenario?: components["schemas"]["ModelScenario"] | null;
             /**
              * Underlyings
              * @description Multi-asset scripts: each underlying, in spot(i) order.
              */
             underlyings?: components["schemas"]["UnderlyingUsed"][] | null;
+        };
+        /**
+         * ModelOverrides
+         * @description A model scenario (issue 402): calibrated parameters edited by hand.
+         *     The calibration still runs, then the given parameters replace the
+         *     fitted ones before pricing; the response's model_choice.scenario says
+         *     which, next to the calibrated values, and how well the market quotes
+         *     are repriced before and after. Each block applies to the model it
+         *     names only: a block for another model than the one priced is an error.
+         *     Nothing given (or every block empty) is today's pricing, unchanged.
+         */
+        ModelOverrides: {
+            /**
+             * Correlation
+             * @description Multi-asset scripts on tickers: the n x n correlation replacing the historical one. Symmetric, unit diagonal, positive semi-definite: a matrix that is not is rejected, never projected.
+             */
+            correlation?: number[][] | null;
+            /**
+             * Flat Vol
+             * @description Flat Black-Scholes (or Hull-White's equity) vol on a ticker, replacing the at-the-money implied vol.
+             */
+            flat_vol?: number | null;
+            heston?: components["schemas"]["HestonOverrides"] | null;
+            hull_white?: components["schemas"]["HullWhiteOverrides"] | null;
+            rough_bergomi?: components["schemas"]["RoughBergomiOverrides"] | null;
         };
         /** ModelParamView */
         ModelParamView: {
@@ -5487,6 +5563,22 @@ export interface components {
             model: "black_scholes" | "local_vol" | "heston" | "slv";
             /** Reason */
             reason: string;
+        };
+        /**
+         * ModelScenario
+         * @description The price is a model scenario (issue 402): parameters edited by hand,
+         *     not market-consistent.
+         */
+        ModelScenario: {
+            /**
+             * Feller
+             * @description Heston: 2 kappa theta > xi^2 under the scenario.
+             */
+            feller?: boolean | null;
+            /** @description None for a historical input (correlations), which no market quote pins down. */
+            fit?: components["schemas"]["ScenarioFit"] | null;
+            /** Parameters */
+            parameters: components["schemas"]["ScenarioParameter"][];
         };
         /**
          * ModelView
@@ -6960,6 +7052,28 @@ export interface components {
             xi_values: number[];
         };
         /**
+         * RoughBergomiOverrides
+         * @description Hand-edited rough Bergomi parameters; the forward variance curve
+         *     stays the market's.
+         */
+        RoughBergomiOverrides: {
+            /**
+             * H
+             * @description Hurst exponent.
+             */
+            H?: number | null;
+            /**
+             * Eta
+             * @description Vol of vol.
+             */
+            eta?: number | null;
+            /**
+             * Rho
+             * @description Spot-variance correlation.
+             */
+            rho?: number | null;
+        };
+        /**
          * Rules
          * @description What a rule would propose for two fields the request sets itself.
          */
@@ -7073,6 +7187,55 @@ export interface components {
             nu: number;
             /** Rho */
             rho: number;
+        };
+        /**
+         * ScenarioFit
+         * @description How well the market quotes the model was calibrated to are repriced,
+         *     under the calibrated parameters and under the scenario's: the same
+         *     metric as the calibration's (iv_rmse / iv_worst).
+         */
+        ScenarioFit: {
+            /** Calibrated Rmse */
+            calibrated_rmse: number;
+            /** Calibrated Worst */
+            calibrated_worst: number;
+            /** N Quotes */
+            n_quotes: number;
+            /**
+             * Quotes
+             * @description What the quotes are.
+             */
+            quotes: string;
+            /**
+             * Scenario Rmse
+             * @description None when no quote has a model price to invert.
+             */
+            scenario_rmse?: number | null;
+            /** Scenario Worst */
+            scenario_worst?: number | null;
+            /**
+             * Unit
+             * @description 'vol': implied-vol errors in vol (0.01 = one vol point), on the surface points Heston, rough Bergomi or the flat vol are judged on; 'bp': ATM swaption normal-vol errors in basis points.
+             * @enum {string}
+             */
+            unit: "vol" | "bp";
+        };
+        /** ScenarioParameter */
+        ScenarioParameter: {
+            /**
+             * Calibrated
+             * @description The calibrated (or historical) value it replaces.
+             */
+            calibrated?: number | null;
+            /**
+             * Model
+             * @description 'heston', 'rough_bergomi', 'hull_white', 'flat_vol' or 'correlation'.
+             */
+            model: string;
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
         };
         /**
          * ScriptAnalysis
@@ -7256,6 +7419,8 @@ export interface components {
              * @enum {string}
              */
             model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
+            model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
              * N Paths
              * @default 200000
@@ -7601,6 +7766,8 @@ export interface components {
              * @enum {string}
              */
             model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
+            model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
              * N Paths
              * @default 50000

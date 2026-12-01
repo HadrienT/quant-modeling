@@ -6,6 +6,7 @@ export type Schemas = components["schemas"];
 export type PricingResponse = Schemas["PricingResponse"];
 export type ConvergenceResponse = Schemas["ConvergenceResponse"];
 export type ModelChoice = Schemas["ModelChoice"];
+export type ModelOverrides = Schemas["ModelOverrides"];
 export type ModelRecommendation = Schemas["ModelRecommendation"];
 /** The model a scripted payoff is requested under ("auto" = chosen for it). */
 export type ScriptModel = Schemas["ScriptRequest"]["model"];
