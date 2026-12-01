@@ -782,48 +782,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolios/{portfolio_id}/stress": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Api Stress Test
-         * @deprecated
-         * @description Legacy position model: the ledger's is POST /api/portfolio-valuation/stress.
-         */
-        post: operations["api_stress_test"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolios/{portfolio_id}/var": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Api Compute Var
-         * @deprecated
-         * @description Legacy position model: the ledger's is POST /api/portfolio-valuation/var.
-         */
-        post: operations["api_compute_var"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/rates/curves": {
         parameters: {
             query?: never;
@@ -8334,32 +8292,6 @@ export interface components {
             /** Tickers */
             tickers: string[];
         };
-        /**
-         * StressBump
-         * @description A single scenario bump.
-         */
-        StressBump: {
-            /**
-             * Name
-             * @default Custom
-             */
-            name: string;
-            /**
-             * Rate Shift
-             * @default 0
-             */
-            rate_shift: number;
-            /**
-             * Spot Shift
-             * @default 0
-             */
-            spot_shift: number;
-            /**
-             * Vol Shift
-             * @default 0
-             */
-            vol_shift: number;
-        };
         /** StressRequest */
         StressRequest: {
             /** As Of */
@@ -8379,20 +8311,6 @@ export interface components {
             scenarios: components["schemas"]["StressScenarioView"][];
             /** Warnings */
             warnings: string[];
-        };
-        /**
-         * StressResult
-         * @description Result for one stress scenario.
-         */
-        StressResult: {
-            /** Name */
-            name: string;
-            /** Portfolio Pnl */
-            portfolio_pnl: number;
-            /** Position Pnls */
-            position_pnls: {
-                [key: string]: number;
-            };
         };
         /** StressRowView */
         StressRowView: {
@@ -9064,39 +8982,6 @@ export interface components {
             provider: "password" | "google";
             /** Username */
             username: string;
-        };
-        /** VaRRequest */
-        VaRRequest: {
-            /**
-             * Confidence
-             * @default 0.95
-             */
-            confidence: number;
-            /**
-             * Horizon Days
-             * @default 1
-             */
-            horizon_days: number;
-            /**
-             * Method
-             * @default parametric
-             */
-            method: string;
-            /** Portfolio Id */
-            portfolio_id: string;
-        };
-        /** VaRResult */
-        VaRResult: {
-            /** Confidence */
-            confidence: number;
-            /** Expected Shortfall */
-            expected_shortfall: number;
-            /** Horizon Days */
-            horizon_days: number;
-            /** Method */
-            method: string;
-            /** Var */
-            var: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -11525,80 +11410,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchPriceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_stress_test: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StressBump"][];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StressResult"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_compute_var: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaRRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VaRResult"];
                 };
             };
             /** @description Validation Error */

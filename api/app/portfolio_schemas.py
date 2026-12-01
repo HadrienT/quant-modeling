@@ -365,40 +365,8 @@ class PortfolioSummary(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Risk / VaR models
+# Risk summary
 # ---------------------------------------------------------------------------
-
-
-class StressBump(BaseModel):
-    """A single scenario bump."""
-
-    name: str = "Custom"
-    spot_shift: float = 0.0  # relative, e.g. -0.10 = -10%
-    vol_shift: float = 0.0  # absolute, e.g. 0.05 = +5 vol pts
-    rate_shift: float = 0.0  # absolute, e.g. 0.01 = +100 bps
-
-
-class StressResult(BaseModel):
-    """Result for one stress scenario."""
-
-    name: str
-    portfolio_pnl: float
-    position_pnls: Dict[str, float]  # position_id -> pnl
-
-
-class VaRRequest(BaseModel):
-    portfolio_id: str
-    confidence: float = Field(0.95, ge=0.5, le=0.999)
-    horizon_days: int = Field(1, ge=1, le=30)
-    method: str = "parametric"  # "parametric" | "historical"
-
-
-class VaRResult(BaseModel):
-    confidence: float
-    horizon_days: int
-    var: float
-    expected_shortfall: float
-    method: str
 
 
 class PortfolioRiskSummary(BaseModel):
