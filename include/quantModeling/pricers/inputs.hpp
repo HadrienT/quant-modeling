@@ -71,6 +71,7 @@ namespace quantModeling
         int n_paths = 200000;
         int seed = 1;
         Real mc_epsilon = 0.0;
+        bool compute_greeks = true; ///< false: price only (Monte-Carlo)
     };
 
     struct EquityFutureInput
@@ -140,7 +141,8 @@ namespace quantModeling
         int n_paths = 200000;
         int seed = 1;
         bool mc_antithetic = true;
-        Real mc_epsilon = 0.0; ///< reserved for future FD-Greeks use
+        Real mc_epsilon = 0.0;      ///< reserved for future FD-Greeks use
+        bool compute_greeks = true; ///< false: price only
     };
 
     struct BasketBSInput

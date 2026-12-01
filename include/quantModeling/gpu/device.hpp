@@ -49,6 +49,11 @@ namespace quantModeling::gpu
     /// in use is never touched: it is safe while a request runs.
     std::size_t trim_idle_pools(std::size_t keep_bytes);
 
+    /// The bytes `device`'s memory pool holds right now, in use or kept for
+    /// the next request (cudaMemPoolAttrReservedMemCurrent); 0 on a device
+    /// this process has not used, or on a CPU-only build.
+    std::size_t pool_reserved_bytes(int device);
+
     /// The devices a run shares its logical blocks between (lot G4): the
     /// first `max_gpus` usable ones, all of them for 0. The result does not
     /// depend on how many (blueprint §7), so more is only faster.

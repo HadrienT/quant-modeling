@@ -111,4 +111,20 @@ namespace quantModeling::gpu
         cudaSetDevice(previous);
         return released;
     }
+
+    std::size_t pool_reserved_bytes(int device)
+    {
+        if (device < 0 || device >= device_count() || device >= 64 ||
+            !detail::pools_in_use()[device].load(std::memory_order_relaxed))
+            return 0;
+        cudaMemPool_t pool = nullptr;
+        uint64_t reserved = 0;
+        if (cudaDeviceGetDefaultMemPool(&pool, device) != cudaSuccess ||
+            cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &reserved) != cudaSuccess)
+        {
+            cudaGetLastError();
+            return 0;
+        }
+        return static_cast<std::size_t>(reserved);
+    }
 } // namespace quantModeling::gpu
