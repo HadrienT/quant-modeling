@@ -49,12 +49,6 @@ namespace quantModeling::scripting
 
     namespace knock_out_detail
     {
-        inline bool is_weight(const Node &n)
-        {
-            const auto *s = dynamic_cast<const NodeStepQuantity *>(&n);
-            return s != nullptr && s->kind == StepQuantity::KnockOut;
-        }
-
         /// The statement the parser writes for knockOutAbove / Below.
         inline NodeStepQuantity *statement_weight(const ExprTree &statement)
         {

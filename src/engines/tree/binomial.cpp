@@ -25,8 +25,6 @@ namespace quantModeling
         const Real q = m.yield_q();
         const Real sigma = m.vol_sigma();
         const Real T = opt.exercise->dates().front();
-        // const Real K = opt.payoff->strike();      // Unused (kept for reference)
-        // const OptionType type = opt.payoff->type();  // Unused (kept for reference)
         const bool is_american = opt.exercise->type() == ExerciseType::American;
 
         // Time step

@@ -53,9 +53,6 @@ namespace quantModeling::scripting
         bool all_non_negative() const; ///< non-empty, every element >= 0
         bool all_non_positive() const; ///< non-empty, every element <= 0
 
-        /// Smallest |x| over the domain (0 if it contains or straddles 0).
-        double distance_to_zero() const;
-
         Domain operator-() const;
         Domain operator+(const Domain &other) const;
         Domain operator-(const Domain &other) const;

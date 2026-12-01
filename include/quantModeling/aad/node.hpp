@@ -49,8 +49,6 @@ namespace quantModeling::aad
         double &adjoint() { return adjoint_; }
         double adjoint() const { return adjoint_; }
 
-        std::size_t n_args() const { return n_; }
-
         /// Zeroes this node's adjoint(s) -- the scalar one always, and the
         /// multi-adjoint row too when this node carries one (nullptr
         /// otherwise: a node recorded while Tape::multi was off never

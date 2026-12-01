@@ -723,7 +723,7 @@ include/quantModeling/utils/
     philox.hpp             # counter-based RNG (CPU mirror of cuRAND)
     aad/tape.hpp, aad/number.hpp
 utils/variance_reduction/
-    control_variate.hpp    # generic multi-CV accumulator (pilot β)
+    multi_control.hpp      # generic multi-CV accumulator (pilot β)
     stratified.hpp         # strata allocation + within-stratum sampling
     importance.hpp         # drift shift + LR weights
 engines/mc/kernels/        # templated path kernels shared CPU/GPU (host/device functions)

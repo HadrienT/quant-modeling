@@ -155,18 +155,6 @@ namespace quantModeling::scripting
         return true;
     }
 
-    double Domain::distance_to_zero() const
-    {
-        double best = kInf;
-        for (const Interval &iv : parts_)
-        {
-            if (iv.lo <= 0.0 && 0.0 <= iv.hi)
-                return 0.0;
-            best = std::min(best, std::min(std::fabs(iv.lo), std::fabs(iv.hi)));
-        }
-        return best;
-    }
-
     // ── arithmetic ───────────────────────────────────────────────────────────
 
     Domain Domain::operator-() const
