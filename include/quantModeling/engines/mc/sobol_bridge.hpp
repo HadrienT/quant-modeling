@@ -64,7 +64,7 @@ namespace quantModeling::mc
         const uint32_t *sh = v.shift + rep * static_cast<uint64_t>(v.dim);
         auto coord = [&](int j)
         {
-            const uint32_t bits = sobol_randomise(sobol_point_bits(v.V + 32L * j, p), sh[j], v.owen, v.owen_nested);
+            const uint32_t bits = sobol_randomise(sobol_point_bits_aligned(v.V + 32L * j, p), sh[j], v.owen, v.owen_nested);
             return inverse_normal_cdf(sobol_to_uniform(bits, 0u));
         };
         if (v.n == 0)
@@ -73,8 +73,16 @@ namespace quantModeling::mc
                 out[j * os] = coord(j);
             return;
         }
-        for (int j = 0; j < v.dim; ++j)
-            pt[j * ps] = coord(j);
+        // The principal components read each coordinate n times: they take
+        // the whole point first. The bridge reads coordinate i * factors + f
+        // once, in order: it generates it where it is read, with no pass of
+        // `dim` doubles through the scratch (issue #419). Compiled prices,
+        // Sobol, qm_script_jit_bench, one V100, 2026-12-02: asian_bs 26.70
+        // -> 21.95 ms, barrier_bs 10.37 -> 8.18, the same bits; with the
+        // vector loads of sobol_point_bits_aligned, 20.12 and 7.44.
+        if (v.pca != nullptr)
+            for (int j = 0; j < v.dim; ++j)
+                pt[j * ps] = coord(j);
 
         // BridgedGaussians::map, in place: W(t_s) of factor f is written into
         // the slot of its increment, then turned into increments backwards.
@@ -84,7 +92,10 @@ namespace quantModeling::mc
             auto w = [&](int s) -> double &
             { return out[(static_cast<long>(s) * v.stride + f) * os]; };
             auto z = [&](int i)
-            { return pt[(static_cast<long>(i) * v.factors + f) * ps]; };
+            {
+                return v.pca != nullptr ? pt[(static_cast<long>(i) * v.factors + f) * ps]
+                                        : coord(i * v.factors + f);
+            };
             if (v.pca != nullptr)
                 for (int s = 0; s < v.n; ++s)
                 {
@@ -112,8 +123,11 @@ namespace quantModeling::mc
         }
         for (int s = 0; s < v.n; ++s)
             for (int e = 0; e < extra; ++e)
+            {
+                const int j = v.n * v.factors + s * extra + e;
                 out[(static_cast<long>(s) * v.stride + v.factors + e) * os] =
-                    pt[(static_cast<long>(v.n) * v.factors + static_cast<long>(s) * extra + e) * ps];
+                    v.pca != nullptr ? pt[static_cast<long>(j) * ps] : coord(j);
+            }
     }
 
     /// The tables of a Sobol RQMC run, in host memory (built by

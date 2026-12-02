@@ -39,6 +39,38 @@ namespace quantModeling
     }
 
     /**
+     * @brief sobol_point_bits with V read as 8 vectors of 4 integers instead
+     *        of 32 scalars, on the device; `V` must be 16-byte aligned (a
+     *        device table's dimension starts at 128 bytes times d). The same
+     *        XORs, so the same bits (issue #419): asian_bs's compiled price
+     *        under Sobol 21.95 -> 20.12 ms, autocall_bs 3.24 -> 2.82 (one
+     *        V100, 2026-12-02). Stopping the loop at gray(p)'s highest bit
+     *        (17 directions, not 32, at 2^16 points) was slower, 23.6 ms:
+     *        the loop no longer unrolls, and the directions are warp-uniform
+     *        L1 hits anyway.
+     */
+    QM_HOST_DEVICE inline uint32_t sobol_point_bits_aligned(const uint32_t *V, uint32_t p)
+    {
+#ifdef __CUDA_ARCH__
+        const uint32_t g = p ^ (p >> 1);
+        const uint4 *V4 = reinterpret_cast<const uint4 *>(V);
+        uint32_t x = 0;
+#pragma unroll
+        for (int q = 0; q < 8; ++q)
+        {
+            const uint4 d = V4[q];
+            x ^= d.x & (0u - ((g >> (4 * q)) & 1u));
+            x ^= d.y & (0u - ((g >> (4 * q + 1)) & 1u));
+            x ^= d.z & (0u - ((g >> (4 * q + 2)) & 1u));
+            x ^= d.w & (0u - ((g >> (4 * q + 3)) & 1u));
+        }
+        return x;
+#else
+        return sobol_point_bits(V, p);
+#endif
+    }
+
+    /**
      * @brief Points per Sobol RQMC replicate for `paths` paths over
      *        `replicates` replicates: the power of two nearest to
      *        paths / replicates on a log scale (WP 26 §5, P1c).
