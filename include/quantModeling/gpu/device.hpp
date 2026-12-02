@@ -54,16 +54,18 @@ namespace quantModeling::gpu
     /// this process has not used, or on a CPU-only build.
     std::size_t pool_reserved_bytes(int device);
 
-    /// The devices a run shares its logical blocks between (lot G4): the
-    /// first `max_gpus` usable ones, all of them for 0. The result does not
-    /// depend on how many (blueprint §7), so more is only faster.
-    inline std::vector<int> devices_for(int max_gpus)
+    /// The devices a run shares its logical blocks between (lot G4):
+    /// `max_gpus` usable ones, all of them for 0, from card `first` on
+    /// (wrapping round). The result does not depend on how many or which
+    /// (blueprint §7), so more is only faster.
+    inline std::vector<int> devices_for(int max_gpus, int first = 0)
     {
         const int n = device_count();
         const int k = max_gpus > 0 && max_gpus < n ? max_gpus : n;
+        const int f = n > 0 && first > 0 ? first % n : 0;
         std::vector<int> out;
         for (int d = 0; d < k; ++d)
-            out.push_back(d);
+            out.push_back((f + d) % n);
         return out.empty() ? std::vector<int>{0} : out;
     }
 

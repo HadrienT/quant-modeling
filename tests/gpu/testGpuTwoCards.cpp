@@ -175,6 +175,73 @@ namespace quantModeling
         }
     }
 
+    TEST_F(GpuTwoCardsTest, DevicesStartAtTheFirstCardAndWrapRound)
+    {
+        EXPECT_EQ(gpu::devices_for(1, 1), (std::vector<int>{1}));
+        EXPECT_EQ(gpu::devices_for(2, 1), (std::vector<int>{1, 0}));
+        EXPECT_EQ(gpu::devices_for(1, 2), (std::vector<int>{0}));
+        EXPECT_EQ(gpu::devices_for(2), (std::vector<int>{0, 1}));
+    }
+
+    // Issue #419: a run with its discretisation bias prices the halved and
+    // the unhalved model side by side, one card each, when each fits one
+    // card -- the same bits as one after the other on one card.
+    TEST_F(GpuTwoCardsTest, TheBiasRunsSideBySideGiveTheSameBits)
+    {
+        struct Case
+        {
+            std::string name, kind;
+            SamplerKind sampler;
+        };
+        const Case cases[] = {
+            {"phoenix-autocall", "slv", SamplerKind::Sobol},
+            {"up-and-out-call", "heston", SamplerKind::Sobol},
+            {"asian-call", "local_vol", SamplerKind::PseudoRandom},
+            {"one-touch", "local_vol", SamplerKind::Stratified},
+        };
+        for (const Case &c : cases)
+        {
+            const ScriptedProduct<Real> product(script(c.name), kCtx);
+            PricingSettings s;
+            s.mc_paths = 50'000; // the page's: 32 logical blocks under Sobol, one card's worth
+            s.mc_seed = 7;
+            s.mc_device = ComputeDevice::Gpu;
+            s.mc_sampler = c.sampler;
+            s.mc_bias_estimate = true;
+            auto m1 = model(c.kind, 1);
+            auto m2 = model(c.kind, 1);
+            s.mc_gpus = 1; // one after the other
+            const SimulationMCResult one = simulate_script(product, *m1, s);
+            s.mc_gpus = 0;
+            const SimulationMCResult two = simulate_script(product, *m2, s);
+            const std::string what = c.name + " " + c.kind + ": " + two.diagnostics;
+            ASSERT_TRUE(one.discretisation_bias.has_value()) << what;
+            ASSERT_TRUE(two.discretisation_bias.has_value()) << what;
+            EXPECT_EQ(one.gpus, 1) << what;
+            EXPECT_EQ(two.gpus, 2) << what;
+            EXPECT_EQ(one.diagnostics.find("side by side"), std::string::npos) << what;
+            EXPECT_NE(two.diagnostics.find("side by side"), std::string::npos) << what;
+            EXPECT_EQ(one.npv(), two.npv()) << what;
+            EXPECT_EQ(one.std_error(), two.std_error()) << what;
+            EXPECT_EQ(*one.discretisation_bias, *two.discretisation_bias) << what;
+            EXPECT_EQ(one.discretisation_bias_std_error, two.discretisation_bias_std_error) << what;
+            EXPECT_EQ(one.replicates, two.replicates) << what;
+        }
+
+        // A run that fills two cards by itself keeps them both, in turn.
+        const ScriptedProduct<Real> product(script("asian-call"), kCtx);
+        PricingSettings s;
+        s.mc_paths = 1'100'000; // >= 2 x kMinBlocksPerDevice logical blocks
+        s.mc_seed = 7;
+        s.mc_device = ComputeDevice::Gpu;
+        s.mc_sampler = SamplerKind::Sobol;
+        s.mc_bias_estimate = true;
+        auto m = model("local_vol", 1);
+        const SimulationMCResult big = simulate_script(product, *m, s);
+        EXPECT_EQ(big.diagnostics.find("side by side"), std::string::npos) << big.diagnostics;
+        EXPECT_EQ(big.gpus, 2) << big.diagnostics;
+    }
+
     TEST_F(GpuTwoCardsTest, RisksAreTheSameBitsOnOneOrTwoCards)
     {
         for (const SamplerKind sampler : {SamplerKind::PseudoRandom, SamplerKind::Sobol})
