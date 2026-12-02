@@ -232,8 +232,11 @@ if(QM_ENABLE_CUDA)
   # Scripts compiled at run time (blueprint/wp/26-performance.md §5, lot P1b).
   # script_jit_kernel.cu is the script kernel with the events left external:
   # nvcc compiles it to LTO-IR, embedded here; at run time NVRTC compiles a
-  # script's events and nvJitLink links both. Same options as the library's
-  # CUDA sources, so that the kernel code is the interpreter's.
+  # script's events and nvJitLink links both. Unlike the interpreter
+  # (script.cu, above), the compiled kernels contract multiplies and adds into
+  # FMAs (lead 6 of issue #419): since 2026-11-16 the GPU agrees with the CPU
+  # within a tolerance, not to the bit, so the compiled script need not give
+  # the interpreter's bits.
   set(_qm_jit_gencode)
   foreach(_arch IN LISTS CMAKE_CUDA_ARCHITECTURES)
     string(REGEX REPLACE "-.*$" "" _arch "${_arch}")
@@ -253,7 +256,7 @@ if(QM_ENABLE_CUDA)
     set(_qm_jit_embed ${CMAKE_CURRENT_BINARY_DIR}/qm_script_jit_kernel_${_kernel}_fatbin.cpp)
     add_custom_command(
       OUTPUT ${_qm_jit_fatbin}
-      COMMAND ${CMAKE_CUDA_COMPILER} ${_qm_jit_ccbin} ${_qm_jit_flags} -std=c++20 --expt-relaxed-constexpr --fmad=false
+      COMMAND ${CMAKE_CUDA_COMPILER} ${_qm_jit_ccbin} ${_qm_jit_flags} -std=c++20 --expt-relaxed-constexpr --fmad=true
               ${_qm_jit_gencode} -rdc=true -fatbin -DQM_JIT_KERNEL=${_kernel}
               -I${PROJECT_SOURCE_DIR}/include
               -MD -MF ${_qm_jit_fatbin}.d

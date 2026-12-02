@@ -75,6 +75,14 @@ namespace quantModeling::gpu::jit
             return d;
         }
 
+        /// FMA contraction in the compiled scripts (lead 6 of issue #419):
+        /// -4 to -6 % on local vol's compiled prices (one V100, Philox,
+        /// 2026-12-01). The interpreter keeps --fmad=false (CMakeLists.txt);
+        /// the compiled kernel is within the 2026-11-16 tolerance of it, no
+        /// longer its bits. Both in the disk cache's key (kernel_hash).
+        constexpr const char *kNvrtcFma = "--fmad=true";
+        constexpr const char *kLinkFma = "-fma=1";
+
         struct Fatbin
         {
             const unsigned char *data;
@@ -138,9 +146,7 @@ namespace quantModeling::gpu::jit
                 return nullptr;
             }
             const std::string arch_opt = "-arch=compute_" + std::to_string(arch);
-            // No FMA contraction, as nvcc compiles the interpreter
-            // (CMakeLists.txt): the bits must not depend on the optimiser.
-            const char *opts[] = {arch_opt.c_str(), "-dlto", "-rdc=true", "-std=c++17", "--fmad=false"};
+            const char *opts[] = {arch_opt.c_str(), "-dlto", "-rdc=true", "-std=c++17", kNvrtcFma};
             const nvrtcResult rc = nvrtcCompileProgram(prog, 5, opts);
             std::vector<char> ir;
             if (rc == NVRTC_SUCCESS)
@@ -165,7 +171,7 @@ namespace quantModeling::gpu::jit
 
             const auto t1 = std::chrono::steady_clock::now();
             const std::string sm_opt = "-arch=sm_" + std::to_string(arch);
-            const char *link_opts[] = {sm_opt.c_str(), "-lto", "-fma=0"};
+            const char *link_opts[] = {sm_opt.c_str(), "-lto", kLinkFma};
             nvJitLinkHandle h = nullptr;
             if (nvJitLinkCreate(&h, 3, link_opts) != NVJITLINK_SUCCESS)
             {
@@ -220,13 +226,19 @@ namespace quantModeling::gpu::jit
             return h;
         }
 
-        /// The embedded kernels' hash: a cubin is only valid for the kernel
-        /// it was linked with.
+        /// The embedded kernels' hash, and the options NVRTC and nvJitLink
+        /// compile a script with: a cubin is only valid for the kernel and
+        /// the options it was built with.
         std::uint64_t kernel_hash(int kernel)
         {
-            static const std::uint64_t h[3] = {fnv1a(fatbin_of(0).data, fatbin_of(0).size),
-                                               fnv1a(fatbin_of(1).data, fatbin_of(1).size),
-                                               fnv1a(fatbin_of(2).data, fatbin_of(2).size)};
+            const auto with_options = [](const Fatbin &f)
+            {
+                std::uint64_t h = fnv1a(f.data, f.size);
+                h = fnv1a(kNvrtcFma, std::strlen(kNvrtcFma), h);
+                return fnv1a(kLinkFma, std::strlen(kLinkFma), h);
+            };
+            static const std::uint64_t h[3] = {with_options(fatbin_of(0)), with_options(fatbin_of(1)),
+                                               with_options(fatbin_of(2))};
             return h[kernel >= 0 && kernel < 3 ? kernel : 0];
         }
 
