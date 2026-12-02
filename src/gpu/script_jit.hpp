@@ -83,6 +83,10 @@ namespace quantModeling::gpu::jit
     /// life of the process.
     void *kernel(const std::shared_ptr<const Compiled> &c, int device, const char *name, std::string &why);
 
+    /// The registers a thread of `function` takes (cuFuncGetAttribute); 0
+    /// when the driver cannot say.
+    int registers(void *function);
+
     /// cuLaunchKernel on the current device's default stream; throws
     /// GpuUnavailable on failure.
     void launch(void *function, unsigned grid, unsigned block, void **args);

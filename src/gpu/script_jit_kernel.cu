@@ -272,7 +272,8 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double si
         if (u.step_draws[s])
         {
             f.dat = u.step_rows + s * step_cols;
-            step_draws([&](int i, int k) { return draws.draw(i, k, sign); }, d, f.dat, z, factors);
+            step_draws([&](int i, int k)
+                       { return draws.draw(i, k, sign); }, d, f.dat, z, factors);
             qm_step(&f);
             ++d;
         }
@@ -414,7 +415,8 @@ extern "C" __device__ void qm_drive(const void *unit_, void *draws_, double *out
         if (u.step_draws[s])
         {
             f.dat = u.step_rows + s * step_cols;
-            step_draws([&](int i, int k) { return draws.draw(i, k, 1.0); }, d, f.dat, z, factors);
+            step_draws([&](int i, int k)
+                       { return draws.draw(i, k, 1.0); }, d, f.dat, z, factors);
             qm_step(&f);
             ++d;
         }
@@ -501,7 +503,8 @@ extern "C" __device__ void qm_drive_vibrato(const void *unit_, void *draws_, dou
         if (u.step_draws[s])
         {
             f.dat = u.step_rows + s * step_cols;
-            step_draws([&](int i, int k) { return draws.draw(i, k, 1.0); }, d, f.dat, z, factors);
+            step_draws([&](int i, int k)
+                       { return draws.draw(i, k, 1.0); }, d, f.dat, z, factors);
             qm_step(&f);
             ++d;
         }
@@ -611,7 +614,8 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
             for (int j = 0; j < n_surv; ++j)
                 ck[(c++) * rows] = st[surv0 + j];
             f.dat = u.step_rows + s * step_cols;
-            step_draws([&](int i, int k) { return draws.at(i, k); }, d, f.dat, z, factors);
+            step_draws([&](int i, int k)
+                       { return draws.at(i, k); }, d, f.dat, z, factors);
             qm_step(&f);
             ++d;
         }
@@ -659,7 +663,8 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
             for (int k = n_model - 1; k >= 0; --k)
                 st[k] = ck[(--c) * rows];
             f.dat = u.step_rows + s * step_cols;
-            step_draws([&](int i, int k) { return draws.at(i, k); }, d, f.dat, z, factors);
+            step_draws([&](int i, int k)
+                       { return draws.at(i, k); }, d, f.dat, z, factors);
             qm_step_adjoint(&f);
         }
     }
@@ -694,15 +699,38 @@ namespace
 /// the phoenix autocall under SLV on the page's 100 x 129 grid (65 536 paths)
 /// went from 56.5 ms to 17.3 ms (+ 5.3 ms of fold), the whole call from 122 to
 /// 32 ms (one V100, 2026-11-20, issue #342; WP 26 §22).
-extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock)
-    qm_script_adjoint(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
-                      quantModeling::gpu::detail::PathUnit fn, double *samples)
+__device__ __forceinline__ void adjoint_units(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units,
+                                              uint64_t n_blocks, const quantModeling::gpu::detail::PathUnit &fn,
+                                              double *samples)
 {
     PathUnit unit = specialised(fn);
     unit.antithetic = false;
     const AdjointUnit paths{unit};
     quantModeling::gpu::detail::logical_block_units(first_block, blocks_per_segment, n_units, n_blocks, paths,
                                                     samples);
+}
+
+extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock)
+    qm_script_adjoint(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
+                      quantModeling::gpu::detail::PathUnit fn, double *samples)
+{
+    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples);
+}
+
+/// The same at two blocks a multiprocessor (at most 128 registers a thread),
+/// for an adjoint whose own register count would leave one block a
+/// multiprocessor (script.cu picks it then). A smoothed script's events
+/// (each `if` both branches and their blend) set the kernel's register
+/// count, not its steps: the phoenix autocall's smoothed greeks under SLV on
+/// the Pricing page took 223 registers and 12 % of the warps. Capped, its
+/// adjoint went 25.8 -> 23.8 ms, the same bits (one V100, Sobol, 2026-12-02,
+/// issue #361). Not for an adjoint already under 128: the cap only moved its
+/// register allocation, -10 % to +9 % on the risk bench.
+extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock, 2)
+    qm_script_adjoint_r128(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
+                           quantModeling::gpu::detail::PathUnit fn, double *samples)
+{
+    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples);
 }
 
 #endif

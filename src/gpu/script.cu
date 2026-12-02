@@ -968,7 +968,19 @@ namespace quantModeling::gpu
         // 2026-11-16): without compilation the risks take the CPU tape.
         ScriptGpuRequest unmirrored = req;
         unmirrored.antithetic = false;
-        const CompiledKernels compiled = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint");
+        CompiledKernels compiled = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint");
+        // Above 128 registers a thread the adjoint holds one block a
+        // multiprocessor: its entry capped at two, the same code (issue #361).
+        bool capped = false;
+        if (compiled.ok() && jit::registers(compiled.fns.front()) > 128)
+        {
+            CompiledKernels r128 = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint_r128");
+            if (r128.ok())
+            {
+                compiled = std::move(r128);
+                capped = true;
+            }
+        }
         if (!compiled.ok())
             throw InvalidInput("GPU: the per-path adjoint runs in the kernels compiled from the IR (" + compiled.note +
                                ")");
@@ -1148,7 +1160,7 @@ namespace quantModeling::gpu
                               "cudaMemcpy");
                 detail::check(cudaMemcpyAsync(d_first, h_first.data(), nbatch, cudaMemcpyHostToDevice), "cudaMemcpy");
                 fold_slices<<<static_cast<unsigned>((np + 255) / 256), 256>>>(d_rows, n_params, n_batches, d_slice, d_n,
-                                                                            d_first, rqmc, d_shift, d_s1, d_s1n, d_s2);
+                                                                              d_first, rqmc, d_shift, d_s1, d_s1n, d_s2);
                 detail::check(cudaGetLastError(), "fold_slices launch");
             };
             void *fn = compiled.on(req, device);
@@ -1238,7 +1250,8 @@ namespace quantModeling::gpu
         }
 
         ScriptAdjointGpuResult res;
-        res.note = "adjoint kernel, " + compiled.note;
+        res.note = std::string(capped ? "adjoint kernel (capped at 128 registers), " : "adjoint kernel, ") +
+                   compiled.note;
         res.risks.assign(np, 0.0);
         res.risk_std_errors.assign(np, 0.0);
         std::vector<WelfordAccumulator> block_price;
