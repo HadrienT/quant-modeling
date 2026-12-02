@@ -4,10 +4,13 @@
 #include "quantModeling/scripting/ir_ad.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <numeric>
 #include <sstream>
+#include <thread>
 
 #include "quantModeling/engines/mc/importance_sampling.hpp"
+#include "quantModeling/engines/mc/logical_blocks.hpp"
 #include "quantModeling/engines/mc/mlmc.hpp"
 #include "quantModeling/engines/mc/mlqmc.hpp"
 #include "quantModeling/engines/mc/script_adjoint.hpp"
@@ -57,7 +60,8 @@ namespace quantModeling
             req.discount_mats = mats;
             req.antithetic = settings.mc_antithetic && !sobol; // the CPU's Sobol has no mirror
             req.seed = static_cast<uint64_t>(settings.mc_seed > 0 ? settings.mc_seed : 1);
-            req.devices = gpu::devices_for(settings.mc_gpus); // the same bits on one card or all (lot G4)
+            // the same bits on one card or all, whichever (lot G4)
+            req.devices = gpu::devices_for(settings.mc_gpus, settings.mc_first_gpu);
             const auto n_units = static_cast<uint64_t>(req.antithetic ? (requested + 1) / 2 : requested);
             req.n_units = n_units;
             if (theta)
@@ -576,6 +580,72 @@ namespace quantModeling
             return res;
         }
 
+        /// Why the GPU cannot take this plain run, if it cannot (empty: it
+        /// can); `dm` and `mats` filled for run_on_gpu when it can.
+        std::string gpu_refusal(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model,
+                                const PricingSettings &settings, DeviceModel &dm,
+                                std::vector<std::vector<Time>> &mats)
+        {
+            model.init(product.timeline(), product.defline());
+            if (product.has_exercise() && product.ir().empty())
+                return product.ir_refusal().empty() ? "early exercise without a fitted rule" : product.ir_refusal();
+            if (!model.describe_device(dm))
+                return "this model runs on the CPU only (the GPU simulates Black-Scholes with a flat rate, "
+                       "local vol, Heston and SLV)";
+            if (settings.mc_sampler == SamplerKind::Sobol &&
+                model.sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
+                return "more draws per path than the " + std::to_string(sobol_detail::kMaxDimension) +
+                       " Sobol dimensions";
+            mats = discount_lists(product);
+            return gpu::script_gpu_unsupported(product.program(), dm, mats);
+        }
+
+        /// The logical blocks of run_on_gpu's request (its units and
+        /// replicates, counted the same way).
+        uint64_t gpu_logical_blocks(const PricingSettings &settings)
+        {
+            const auto requested = static_cast<uint64_t>(settings.mc_paths > 0 ? settings.mc_paths : 100000);
+            const bool sobol = settings.mc_sampler == SamplerKind::Sobol;
+            const auto B = static_cast<uint64_t>(rqmc_replicates(settings));
+            if (sobol)
+                return mc::LogicalBlocks::count(sobol_points_per_replicate(requested, B)) * B;
+            const uint64_t n_units = settings.mc_antithetic ? (requested + 1) / 2 : requested;
+            if (settings.mc_sampler == SamplerKind::Stratified)
+                return mc::LogicalBlocks::count(std::max<uint64_t>(1, n_units / B)) * B;
+            return mc::LogicalBlocks::count(n_units);
+        }
+
+        /**
+         * @brief Whether the bias's two runs go side by side, one per card
+         *        (issue #419): a run of the page's size fills 40 % of one
+         *        V100 (65 536 threads against ~80 000 at 64 registers), and
+         *        sharing it between two cards does not shorten it -- each
+         *        thread's chain of steps stays as long. Two independent runs
+         *        at once do: -6 to -12 % on the Pricing page's SLV products
+         *        (one V100 each, 2026-12-02), the same bits.
+         *
+         * Only when both runs go to the GPU: that path only reads the
+         * product (its program, IR and timeline), never its per-path
+         * buffers, and uses no thread pool. Not with importance sampling,
+         * whose drift search runs the product on the CPU. Not when a run
+         * would use more than one card by itself, nor when the request
+         * limits itself to one.
+         */
+        bool bias_runs_side_by_side(const ScriptedProduct<Real> &product, ISimulationModel<Real> &fine,
+                                    ISimulationModel<Real> &coarse, const PricingSettings &settings)
+        {
+            const int cards = gpu::device_count();
+            if (settings.mc_device == ComputeDevice::Cpu || cards < 2 || settings.mc_gpus == 1 ||
+                settings.mc_importance_drift)
+                return false;
+            if (gpu::devices_used(static_cast<std::size_t>(cards), gpu_logical_blocks(settings)) > 1)
+                return false;
+            DeviceModel dm;
+            std::vector<std::vector<Time>> mats;
+            return gpu_refusal(product, fine, settings, dm, mats).empty() &&
+                   gpu_refusal(product, coarse, settings, dm, mats).empty();
+        }
+
         /// A plain run with its discretisation bias (WP 26 §9.4): a model
         /// that refines its grid is priced with every step halved, the bias
         /// estimated as the difference from the unhalved run on the same
@@ -589,8 +659,45 @@ namespace quantModeling
             std::unique_ptr<ISimulationModel<Real>> halved = model.clone();
             if (!product.has_exercise() && halved->set_refinement(2))
             {
-                SimulationMCResult fine = simulate_script(product, *halved, plain, pool);
-                const SimulationMCResult coarse = simulate_script(product, model, plain, pool);
+                SimulationMCResult fine, coarse;
+                if (bias_runs_side_by_side(product, *halved, model, plain))
+                {
+                    PricingSettings first = plain, second = plain;
+                    first.mc_gpus = second.mc_gpus = 1;
+                    second.mc_first_gpu = plain.mc_first_gpu + 1;
+                    std::exception_ptr failed;
+                    std::thread beside(
+                        [&]
+                        {
+                            try
+                            {
+                                coarse = simulate_script(product, model, second, nullptr);
+                            }
+                            catch (...)
+                            {
+                                failed = std::current_exception();
+                            }
+                        });
+                    try
+                    {
+                        fine = simulate_script(product, *halved, first, pool);
+                    }
+                    catch (...)
+                    {
+                        beside.join();
+                        throw;
+                    }
+                    beside.join();
+                    if (failed)
+                        std::rethrow_exception(failed);
+                    fine.gpus += coarse.gpus;
+                    fine.diagnostics += " | the unhalved run on a second GPU, side by side";
+                }
+                else
+                {
+                    fine = simulate_script(product, *halved, plain, pool);
+                    coarse = simulate_script(product, model, plain, pool);
+                }
                 fine.discretisation_bias = std::fabs(fine.npv() - coarse.npv());
                 // Its own error: one seed's |fine - coarse| moves by 0.1-0.3 %
                 // of the price from seed to seed on SPY's SLV products, about
@@ -657,25 +764,9 @@ namespace quantModeling
         if (!want_gpu)
             return simulate<Real>(product, model, settings, pool);
 
-        // Why the GPU cannot take this request, if it cannot.
-        std::string why;
         DeviceModel dm;
         std::vector<std::vector<Time>> mats;
-        model.init(product.timeline(), product.defline());
-        if (product.has_exercise() && product.ir().empty())
-            why = product.ir_refusal().empty() ? "early exercise without a fitted rule" : product.ir_refusal();
-        else if (!model.describe_device(dm))
-            why = "this model runs on the CPU only (the GPU simulates Black-Scholes with a flat rate, "
-                  "local vol, Heston and SLV)";
-        else if (settings.mc_sampler == SamplerKind::Sobol &&
-                 model.sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-            why = "more draws per path than the " + std::to_string(sobol_detail::kMaxDimension) +
-                  " Sobol dimensions";
-        else
-        {
-            mats = discount_lists(product);
-            why = gpu::script_gpu_unsupported(product.program(), dm, mats);
-        }
+        const std::string why = gpu_refusal(product, model, settings, dm, mats);
         if (!why.empty())
         {
             if (explicit_gpu)
