@@ -33,14 +33,8 @@ def test_greeks_only_is_the_euler_adjoint_run_alone():
     assert [c[:3] for c in calls] == [("none", False, "qe")]
 
 
-#: Risks of a smoothed run that differ between two identical calls on the
-#: CPU, before this change as after it (issue #422): left out of the
-#: comparison until it is fixed.
-UNSTABLE = {"jump_intensity", "jump_mean", "leverage[0,0]", "leverage[0,1]"}
-
-
 def _price(product: str, model: str):
-    r = ps.price_scripted_product(
+    return ps.price_scripted_product(
         ScriptedProductRequest(
             product=product,
             model=model,
@@ -53,9 +47,6 @@ def _price(product: str, model: str):
             greeks_method="aad",
             maturity=0.5,
         )
-    )
-    return r.model_copy(
-        update={"risks": [x for x in r.risks if x.label not in UNSTABLE]}
     )
 
 
