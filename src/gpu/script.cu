@@ -872,7 +872,8 @@ namespace quantModeling::gpu
             compiled_kernels(req, PathKernel::Price,
                              controlled ? "qm_script_controlled"
                              : req.model->kind == DeviceModel::Kind::SLV ||
-                                     req.model->kind == DeviceModel::Kind::Heston
+                                     req.model->kind == DeviceModel::Kind::Heston ||
+                                     (req.model->kind == DeviceModel::Kind::BlackScholes && req.sobol != nullptr)
                                  ? "qm_script_plain_r64"
                                  : "qm_script_plain");
         out.events_note = k.note;

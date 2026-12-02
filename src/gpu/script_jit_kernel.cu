@@ -364,6 +364,10 @@ extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::k
 /// it is one wave: -12 to -14 % under SLV, -9 % under Heston (one V100,
 /// 50 000 Sobol paths, the library's products, 2026-11-19, lot B of #331),
 /// the same bits. Not for local vol, whose 127 registers spill: +44 %.
+/// Black-Scholes under Sobol too, latency-bound (the point's loads): -2 to
+/// -20 % on qm_script_jit_bench (barrier_bs 7.6 -> 6.1 ms); not under
+/// Philox, FP64-bound, where the cap costs +5 to +9 % (one V100,
+/// 2026-12-02, lead 6 of issue #419).
 extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock, 4)
     qm_script_plain_r64(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
                         quantModeling::gpu::detail::PathUnit fn, double *samples)
