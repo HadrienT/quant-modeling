@@ -222,6 +222,17 @@ namespace quantModeling::gpu
             return v;
         }
 
+        /// The logical blocks of `threads_per_block` threads the card runs at
+        /// once at full occupancy: a launch's lower bound for a full wave.
+        uint64_t wave_blocks(int device, std::size_t threads_per_block)
+        {
+            int sms = 0, threads = 0;
+            detail::check(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device), "cudaDeviceGetAttribute");
+            detail::check(cudaDeviceGetAttribute(&threads, cudaDevAttrMaxThreadsPerMultiProcessor, device),
+                          "cudaDeviceGetAttribute");
+            return std::max<uint64_t>(1, static_cast<uint64_t>(sms) * static_cast<uint64_t>(threads) / threads_per_block);
+        }
+
         /// What a request's draws need on the device; `blocks_per_launch`
         /// comes back capped by the Sobol scratch the memory allows.
         struct DrawSetup
@@ -309,11 +320,24 @@ namespace quantModeling::gpu
                 // 18.8 ms above it (one V100, 2026-11-23, issue #350).
                 constexpr std::size_t kOneLaunchBytes = std::size_t{8} << 30;
                 const bool one_launch = n_blocks <= per_launch && n_blocks * per_block <= kOneLaunchBytes;
+                // Nor does kScratchBytes take a launch below one wave of the
+                // card (its threads at full occupancy): the local-vol adjoint
+                // of the page's european call at 1 008 steps (241 MB a block,
+                // 32 blocks just above the budget) ran eight launches of 4
+                // blocks, 11.7 ms of adjoint and 11.1 ms of fold each, where
+                // the budget held 29 (one V100, 2026-12-02, issue #419). Two
+                // launches of 16 now: the page's call on AAPL went from 265.6
+                // to 163.1 ms, the same response to the bit.
                 if (!one_launch)
-                    per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(1, kScratchBytes / per_block));
+                    per_launch = std::min<uint64_t>(
+                        per_launch, std::max<uint64_t>({1, kScratchBytes / per_block, wave_blocks(device, threads_per_block)}));
                 if (s.blocks_per_launch > 0)
                     per_launch = std::min(per_launch, s.blocks_per_launch);
-                s.blocks_per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
+                per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
+                // The fewest launches that cap allows, of equal size: a short
+                // last launch costs as long as a full one below a wave.
+                const uint64_t n_launches = (std::max<uint64_t>(n_blocks, 1) + per_launch - 1) / per_launch;
+                s.blocks_per_launch = (std::max<uint64_t>(n_blocks, 1) + n_launches - 1) / n_launches;
             }
             if (req.sobol)
             {
