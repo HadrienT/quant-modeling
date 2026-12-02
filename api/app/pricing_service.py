@@ -1138,7 +1138,10 @@ def _price_library_script(
         ScriptRequest(script=script, **plain), library=True, start_today=start_today
     )
     risks = price_script(
-        ScriptRequest(script=script, **smoothed), library=True, start_today=start_today
+        ScriptRequest(script=script, **smoothed),
+        library=True,
+        start_today=start_today,
+        greeks_only=True,
     )
     return priced.model_copy(
         update={
@@ -1242,6 +1245,7 @@ def _knock_out_library(
         ScriptRequest(script=script, **smoothed, knock_outs_as_thresholds=True),
         library=True,
         start_today=start_today,
+        greeks_only=True,
     )
     return _with_greeks_of(
         priced,
@@ -1373,6 +1377,7 @@ def _last_step_fallback(
         ScriptRequest(script=smoothed, **fields),
         library=True,
         start_today=start_today,
+        greeks_only=True,
     )
     return priced.model_copy(
         update={
@@ -1416,7 +1421,10 @@ def _rates_risks(response: PricingResponse) -> PricingResponse:
 
 
 def price_script(
-    req: ScriptRequest, library: bool = False, start_today: bool = False
+    req: ScriptRequest,
+    library: bool = False,
+    start_today: bool = False,
+    greeks_only: bool = False,
 ) -> PricingResponse:
     """Choose the model (req.model, or the one the script needs for 'auto'),
     calibrate what it needs from the database, then price.
@@ -1426,13 +1434,23 @@ def price_script(
     the GPU's compiled kernel reads as data: one kernel per product shape,
     whatever the terms, and the kernel warm-up has it ready
     (kernel_warmup.py). A script a user wrote keeps its numbers as
-    constants."""
+    constants.
+
+    `greeks_only`: the caller keeps this run's greeks and risks and drops
+    its price (a library product priced by one run and differentiated by a
+    second, smoothed one). Under Heston and SLV the run then skips the QE
+    price run _qe_price_euler_risks would add: its price and discretisation
+    bias, a run at halved steps and one at the steps, were discarded (issue
+    #419). The response's price is then the adjoint run's, with no
+    discretisation bias."""
     from . import market_snapshot, stochastic_vol
 
     if req.precision is not None:
         return precision.price_to_precision(
             req,
-            lambda r: price_script(r, library=library, start_today=start_today),
+            lambda r: price_script(
+                r, library=library, start_today=start_today, greeks_only=greeks_only
+            ),
             _market_quotes(req),
         )
     if req.underlyings is not None:
@@ -1669,7 +1687,7 @@ def price_script(
 
         second = req.second_order and req.greeks_method == "aad"
         if model in ("heston", "slv"):
-            result = _qe_price_euler_risks(run, req.greeks_method, second)
+            result = _qe_price_euler_risks(run, req.greeks_method, second, greeks_only)
         else:
             result = run(req.greeks_method, second, "euler")
     result["warnings"] = (
@@ -1740,16 +1758,21 @@ def _market_horizon(req, start_today: bool) -> Optional[float]:
     return max(events[-1]["t"] - first, 1.0 / 365.0)
 
 
-def _qe_price_euler_risks(run, greeks_method: str, second_order: bool) -> Dict:
+def _qe_price_euler_risks(
+    run, greeks_method: str, second_order: bool, greeks_only: bool = False
+) -> Dict:
     """Heston and SLV (#317): the price run steps the variance by Andersen's
     QE, nearly unbiased at the page's steps where full-truncation Euler is
     not (SPY's fit, 2 kappa theta / xi^2 = 0.13: Euler +0.3 % on a 1y ATM
     call at 252 steps a year, QE within its noise at 32). The adjoint risks
     keep Euler, QE's branches having no pathwise derivative: with AAD greeks
     the price comes from a QE run and the greeks from a second, Euler run,
-    and the diagnostics say so."""
+    and the diagnostics say so. `greeks_only` (price_script's): the Euler
+    run alone, its price dropped by the caller."""
     if greeks_method != "aad":
         return run(greeks_method, second_order, "qe")
+    if greeks_only:
+        return run("aad", second_order, "euler", bias_estimate=False)
     priced = run("none", False, "qe")
     risks = run("aad", second_order, "euler", bias_estimate=False)
     merged = dict(priced)
