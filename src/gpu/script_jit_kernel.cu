@@ -54,7 +54,7 @@ namespace
 
     __device__ __forceinline__ mc::GridView<Real> grid_of(const QmFrame *f)
     {
-        return {f->gK, f->nK, f->gT, f->nT, f->th + f->grid0};
+        return {f->gK, f->nK, f->gT, f->nT, f->th + f->grid0, f->gS};
     }
 
     /// The path's search hints (mc::lower_index_from), which every lookup
@@ -73,6 +73,7 @@ namespace
         f.tm = u.terms;
         f.gK = u.grid_K;
         f.gT = u.grid_T;
+        f.gS = u.grid_slope;
         f.nK = u.grid_nK;
         f.nT = u.grid_nT;
         f.grid0 = u.grid0;
