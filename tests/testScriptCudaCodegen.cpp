@@ -80,16 +80,17 @@ namespace quantModeling
         EXPECT_NE(src.find("0x1.999999999999ap-4"), std::string::npos) << src;
     }
 
-    // The arithmetic goes through the intrinsics the device compiler never
-    // contracts into an FMA: the interpreter never fuses them either.
-    TEST(ScriptCudaCodegen, ArithmeticIsNeverContracted)
+    // The arithmetic is written as plain operators, which the device
+    // compiler may contract into FMAs (issue #361, lot 1): the compiled
+    // kernels agree with the interpreter within the CPU/GPU tolerance, not
+    // to the bit.
+    TEST(ScriptCudaCodegen, ArithmeticIsPlainOperators)
     {
         const std::string src = source_of("2027-06-01\n    pays spot() * 2 + 1 - spot()\n");
-        EXPECT_NE(src.find("__dmul_rn("), std::string::npos);
-        EXPECT_NE(src.find("__dadd_rn("), std::string::npos);
-        EXPECT_NE(src.find("__dsub_rn("), std::string::npos);
-        EXPECT_EQ(src.find(" * "), std::string::npos) << "a bare product could be contracted:\n"
-                                                      << src;
+        EXPECT_EQ(src.find("_rn("), std::string::npos) << src;
+        EXPECT_NE(src.find(" * "), std::string::npos) << src;
+        EXPECT_NE(src.find(" + "), std::string::npos) << src;
+        EXPECT_NE(src.find(" - "), std::string::npos) << src;
     }
 
     // A daily schedule's dates share one body: 252 fixings, three cases --
