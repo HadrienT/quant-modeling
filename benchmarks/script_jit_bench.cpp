@@ -165,7 +165,7 @@ int main(int argc, char **argv)
         const Timing a = run(c, false, paths, device);
         const Timing b = run(c, true, paths, device);
         const bool same = std::memcmp(&a.npv, &b.npv, sizeof a.npv) == 0 && std::memcmp(&a.se, &b.se, sizeof a.se) == 0;
-        std::printf("%-11s %9d  %12.2f %12.2f %7.2fx  %10.0f  %s  (npv %.6f, se %.2e)\n", c.name, paths, a.median_ms,
+        std::printf("%-11s %9d  %12.2f %12.2f %7.2fx  %10.0f  %s  (npv %.17g, se %.17g)\n", c.name, paths, a.median_ms,
                     b.median_ms, a.median_ms / b.median_ms, b.warm_ms - b.median_ms, same ? "yes" : "NO", b.npv, b.se);
         if (b.diagnostics.find("compiled script") == std::string::npos)
             std::printf("    not compiled: %s\n", b.diagnostics.c_str());
