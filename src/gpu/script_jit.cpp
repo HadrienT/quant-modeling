@@ -44,6 +44,7 @@ namespace quantModeling::gpu::jit
             PFN_cuModuleGetFunction get_function = nullptr;
             PFN_cuLaunchKernel launch = nullptr;
             PFN_cuGetErrorString error_string = nullptr;
+            PFN_cuFuncGetAttribute attribute = nullptr;
             bool ok = false;
 
             Driver()
@@ -57,7 +58,8 @@ namespace quantModeling::gpu::jit
                 ok = get("cuModuleLoadData", reinterpret_cast<void **>(&load)) &&
                      get("cuModuleGetFunction", reinterpret_cast<void **>(&get_function)) &&
                      get("cuLaunchKernel", reinterpret_cast<void **>(&launch)) &&
-                     get("cuGetErrorString", reinterpret_cast<void **>(&error_string));
+                     get("cuGetErrorString", reinterpret_cast<void **>(&error_string)) &&
+                     get("cuFuncGetAttribute", reinterpret_cast<void **>(&attribute));
             }
 
             std::string message(CUresult r) const
@@ -496,6 +498,16 @@ namespace quantModeling::gpu::jit
         }
         cc.loaded.emplace(key, fn);
         return reinterpret_cast<void *>(fn);
+    }
+
+    int registers(void *function)
+    {
+        const Driver &d = driver();
+        int n = 0;
+        if (!d.ok || function == nullptr ||
+            d.attribute(&n, CU_FUNC_ATTRIBUTE_NUM_REGS, reinterpret_cast<CUfunction>(function)) != CUDA_SUCCESS)
+            return 0;
+        return n;
     }
 
     void launch(void *function, unsigned grid, unsigned block, void **args)
