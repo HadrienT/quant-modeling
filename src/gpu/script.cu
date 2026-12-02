@@ -421,7 +421,19 @@ namespace quantModeling::gpu
          * that share its parameter: __match_any_sync's groups, each summed
          * by a loop of its own, diverged -- the groups ran one after the
          * other, and paths collide often (7.7 -> 5.0 ms under SLV, 17.1 ->
-         * 7.0 ms a launch under local vol).
+         * 7.0 ms a launch under local vol). The groups now come from one
+         * __match_any_sync before the loop, which keeps only the value's
+         * shuffle, added when the group's mask has bit j: the same lanes in
+         * the same order j, so the same bits (issue #419). 100 000 Philox
+         * paths, one V100, 2026-12-02: 15.05 -> 13.09 ms a launch (european
+         * call, page's local vol grid), 6.24 -> 5.35 (phoenix, page's SLV),
+         * 13.60 -> 10.95 (european call, 30 x 12 local vol); 27 % fewer
+         * instructions. In a launch under one wave the match's latency
+         * costs more than the shuffles it saves (10.4 -> 11.1 ms, 4 logical
+         * blocks), which draw_setup no longer makes: the page's european
+         * call on AAPL, 163.1 -> 151.9 ms. Looping only over the lanes that share their
+         * parameter (a ballot) was slower, 20.8 ms: nearly every lane shares
+         * one, and a loop over a mask no longer unrolls.
          */
         __global__ void fold_trails(const std::int32_t *index, const double *value, const std::int32_t *count,
                                     long rows, int cap, int n_params, GridOrder order, long n_warps,
@@ -451,19 +463,17 @@ namespace quantModeling::gpu
                 const bool next = e + 1 < n;
                 const std::int32_t p1 = next ? index[static_cast<long>(e + 1) * rows + t] : -1;
                 const double v1 = next ? value[static_cast<long>(e + 1) * rows + t] : 0.0;
+                // the lanes on my parameter, as a bit mask: the loop keeps
+                // only the value's shuffle, the index's and its compare are gone
+                const unsigned same = __match_any_sync(kAll, p);
                 double sum = 0.0;
-                int lead = -1;
                 for (int j = 0; j < LB::kWarpSize; ++j)
                 {
-                    const std::int32_t pj = __shfl_sync(kAll, p, j);
                     const double vj = __shfl_sync(kAll, v, j);
-                    if (pj == p)
-                    {
+                    if ((same >> j) & 1u)
                         sum += vj;
-                        lead = lead < 0 ? j : lead;
-                    }
                 }
-                if (p >= 0 && lane == lead)
+                if (p >= 0 && lane == __ffs(static_cast<int>(same)) - 1)
                     row[order.slot(p)] += sum;
                 p = p1;
                 v = v1;
