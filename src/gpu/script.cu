@@ -182,6 +182,9 @@ namespace quantModeling::gpu
             v.heston = dm.heston;
             v.grid = {mem.put(dm.K), static_cast<int>(dm.K.size()), mem.put(dm.T_grid),
                       static_cast<int>(dm.T_grid.size()), mem.put(dm.grid)};
+            // the strike nodes' slope coefficients, computed once (issue #419)
+            v.grid.slope = mem.put(mc::GridView<Real>{dm.K.data(), static_cast<int>(dm.K.size()), nullptr, 0, nullptr}
+                                       .node_slopes());
             v.t = mem.put(dm.t);
             v.draws = mem.put(dm.draws);
             v.event = mem.put(dm.event);
@@ -603,6 +606,7 @@ namespace quantModeling::gpu
             u.grid_T = v.grid.T_grid;
             u.grid_nK = v.grid.nK;
             u.grid_nT = v.grid.nT;
+            u.grid_slope = v.grid.slope;
             u.grid0 = l.th_grid;
             u.controls = req.controls;
             // On a forward curve (WP 32 F4) the host's rows: the curve's

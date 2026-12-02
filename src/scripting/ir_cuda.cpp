@@ -90,6 +90,7 @@ struct QmFrame
     int nK, nT, grid0, reserved;
     void *cell;             // the adjoint's backward sweep: the grid cell of the step
     void *hint;             // the path's last grid indices, for the lookups (not read here)
+    const double *gS;       // the strike nodes' slope coefficients (not read here)
 };
 
 extern "C" __device__ double qm_grid_vol(const QmFrame *f, double spot, double t);
