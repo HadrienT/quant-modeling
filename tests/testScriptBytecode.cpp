@@ -2,7 +2,9 @@
 #include <gtest/gtest.h>
 
 #include <Eigen/Core>
+#include <cmath>
 #include <filesystem>
+#include <map>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -17,6 +19,7 @@
 #include "quantModeling/models/equity/bs_sim_model.hpp"
 #include "quantModeling/models/equity/multi_asset_bs_sim_model.hpp"
 #include "quantModeling/pricers/context.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
 
 // Lot G2 of blueprint/wp/19-gpu.md: the scripts compiled to bytecode price to
 // the same bits as the tree evaluators -- the 42 products of the library
@@ -163,6 +166,49 @@ namespace quantModeling
             moved += code.npv() != price(s.source, true, true, false).npv();
         }
         EXPECT_GT(moved, 5);
+    }
+
+    // Issue #422: a past fixing (`k = spot()` on a past date, replayed
+    // once at construction) seeds a variable every path starts from. Under
+    // AAD its value is a constant: the adjoint of k must reach no parameter,
+    // and the risks are the same bits on one thread or four. The replayed
+    // Numbers used to be the construction's tape nodes, which the run's
+    // rewind hands to the model's parameters: k's adjoint landed on one of
+    // them (here the spot), and with several threads the workers wrote into
+    // the main thread's tape.
+    TEST(ScriptBytecode, APastFixingIsAConstantUnderAad)
+    {
+        const double S0 = 100.0, K = 90.0, r = 0.03, q = 0.01, v = 0.25;
+        const std::string src = "2026-01-05\n    k = spot()\n2027-06-01\n    pays max(spot() - k, 0)\n";
+        const std::map<Date, std::vector<double>> fixings{{Date::from_iso("2026-01-05"), {K}}};
+        for (bool bytecode : {false, true})
+        {
+            AADSimulResults r1, r4;
+            double T = 0.0;
+            for (int threads : {1, 4})
+            {
+                ScriptSettings settings;
+                settings.bytecode = bytecode;
+                ScriptedProduct<aad::Number> product(src, kCtx, settings, fixings);
+                T = product.timeline().back();
+                auto model = model_for<aad::Number>(1); // S0, r, q, v above
+                ThreadPool pool;
+                if (threads > 1)
+                    pool.start(static_cast<std::size_t>(threads - 1));
+                (threads == 1 ? r1 : r4) =
+                    simulate_aad(product, *model, 1 << 14, 5, first_aad_payoff, RngKind::Philox, SamplerKind::Sobol,
+                                 nullptr, threads > 1 ? &pool : nullptr);
+            }
+            const std::string what = bytecode ? "bytecode" : "tree";
+            ASSERT_EQ(r1.risk_labels.front(), "spot") << what;
+            const double d1 = (std::log(S0 / K) + (r - q + 0.5 * v * v) * T) / (v * std::sqrt(T));
+            const double delta = std::exp(-q * T) * 0.5 * std::erfc(-d1 / std::sqrt(2.0));
+            EXPECT_NEAR(r1.risks[0], delta, 4.0 * r1.risk_std_errors[0] + 1e-3) << what;
+            ASSERT_EQ(r1.risks.size(), r4.risks.size()) << what;
+            EXPECT_EQ(r1.price, r4.price) << what;
+            for (std::size_t i = 0; i < r1.risks.size(); ++i)
+                EXPECT_EQ(r1.risks[i], r4.risks[i]) << what << " " << r1.risk_labels[i];
+        }
     }
 
 } // namespace quantModeling

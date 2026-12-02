@@ -322,7 +322,12 @@ namespace quantModeling
             evaluator_->set_variable_count(indexer.count());
 
             if (!historical_events_.empty())
-                evaluator_->set_baseline(baseline_);
+            {
+                std::vector<double> values(baseline_.size());
+                for (std::size_t v = 0; v < values.size(); ++v)
+                    values[v] = to_double(baseline_[v]);
+                evaluator_->set_baseline(std::move(values));
+            }
 
             // Early exercise compiles too (WP 26 §15): the bytecode decides
             // with the fitted rule, the pilot stays on the tree evaluator. It
@@ -866,10 +871,7 @@ namespace quantModeling
             w.payoffs.resize(n_events);
             w.log_events.resize(n_events + 1);
             w.log_regressors.resize((n_events + 1) * static_cast<std::size_t>(scripting::kMaxExerciseRegressors));
-            if (baseline_.empty())
-                std::fill(b.vars.begin(), b.vars.end(), T(0));
-            else
-                b.vars = baseline_;
+            start_variables(b.vars);
             scripting::Machine<T> m{b.vars.data(), b.stack.data(), b.degrees.data(), b.if_slots.data(),
                                     b.if_mode.data(), T(0)};
             const scripting::ProgramView view = program_.view();
@@ -1044,12 +1046,28 @@ namespace quantModeling
                                    "probabilities -- it must support barrier monitoring");
         }
 
-        void payoffs_compiled(const Scenario<T> &path, std::vector<T> &out, MachineBuffers &b) const
+        /// A path's variables at its start: zero, or the past fixings'
+        /// replay (WP 16e) -- as fresh constants, never baseline_'s own
+        /// elements. Under AAD those are nodes of the tape the product was
+        /// built on, which a run rewinds and hands to the model's parameters:
+        /// a past fixing's adjoint landed on one of them, and with several
+        /// threads the workers wrote into the main thread's tape (issue
+        /// #422). The same values, so the same bits in double.
+        void start_variables(std::vector<T> &vars) const
         {
             if (baseline_.empty())
-                std::fill(b.vars.begin(), b.vars.end(), T(0));
-            else
-                b.vars = baseline_;
+            {
+                std::fill(vars.begin(), vars.end(), T(0));
+                return;
+            }
+            vars.resize(baseline_.size());
+            for (std::size_t v = 0; v < baseline_.size(); ++v)
+                vars[v] = T(to_double(baseline_[v]));
+        }
+
+        void payoffs_compiled(const Scenario<T> &path, std::vector<T> &out, MachineBuffers &b) const
+        {
+            start_variables(b.vars);
             scripting::Machine<T> m{b.vars.data(), b.stack.data(), b.degrees.data(), b.if_slots.data(),
                                     b.if_mode.data(), T(0)};
             const scripting::ProgramView view = program_.view();

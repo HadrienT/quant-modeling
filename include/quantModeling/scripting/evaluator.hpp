@@ -45,8 +45,11 @@ namespace quantModeling::scripting
         /// Every future path starts from this state instead of all-zero --
         /// the result of replaying the script's historical (pre-valuation)
         /// events once at construction (WP 16e). Unset by default, meaning
-        /// "start from zero" exactly as before.
-        void set_baseline(std::vector<T> baseline)
+        /// "start from zero" exactly as before. Values, not T: under AAD a
+        /// stored Number is a node of the tape it was recorded on, which a
+        /// run rewinds and hands to the model's parameters -- each path
+        /// makes its own constants from these (issue #422).
+        void set_baseline(std::vector<double> baseline)
         {
             baseline_ = std::move(baseline);
             has_baseline_ = true;
@@ -122,7 +125,11 @@ namespace quantModeling::scripting
             exercised_ = false;
             last_exercise_event_ = static_cast<std::size_t>(-1);
             if (has_baseline_)
-                variables_ = baseline_;
+            {
+                variables_.resize(baseline_.size());
+                for (std::size_t v = 0; v < baseline_.size(); ++v)
+                    variables_[v] = T(baseline_[v]);
+            }
             else
                 std::fill(variables_.begin(), variables_.end(), T(0));
             payoff_ = T(0);
@@ -481,7 +488,7 @@ namespace quantModeling::scripting
         const Scenario<T> *scenario_ = nullptr;
         std::size_t event_index_ = 0;
         T payoff_{};
-        std::vector<T> baseline_;
+        std::vector<double> baseline_;
         bool has_baseline_ = false;
         bool suppress_payoff_ = false;
         T suppressed_ = T(0);
