@@ -35,6 +35,7 @@ struct QmFrame
     void *cell;
     void *hint; // the path's mc::GridHint: its last grid indices
     const double *gS; // the strike nodes' slope coefficients (GridView::slope)
+    double *lpil;     // the forward curve's pillars' adjoints, this path's (#361)
 };
 
 namespace quantModeling::gpu::detail

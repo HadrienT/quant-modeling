@@ -1266,6 +1266,24 @@ Measured under ncu, one V100, the page's requests (Sobol, the forward curve):
 Both now fit 128 registers uncapped; no library script takes the capped
 entry any more (`QM_SCRIPT_ADJOINT_CAPPED=1` forces it for its test). On
 `qm_gpu_risk_bench` (Philox, flat rate) european-call under SLV went 17.9 ->
-16.2 ms, the rest within noise, the gaps to the tape unchanged. What remains
-of the curve's cost is the risks per pillar themselves: eight accumulations
-into `lth[8 + slot]` per step and per date, a dynamic index, so local memory.
+16.2 ms, the rest within noise, the gaps to the tape unchanged.
+
+- **Lot 3, the pillars' adjoints apart.** What remained of the curve's cost
+  was the risks per pillar: each step and each date adds coefficient times
+  adjoint into `lth[pillar0 + slot]`, the slot being the row's data. Measured
+  on phoenix: without those accumulations 13.67 ms; with them at a fixed
+  index 13.83 ms and 1.0 M local loads; at the data's index 16.3 ms and
+  12.6 M. An index known only at run time put the whole `lth` array in local
+  memory, the model's parameters' adjoints with it, which every step updates.
+  The pillars' adjoints now have their own array (`QmFrame::lpil`, declared
+  only when the layout has pillars: an unused `lpil[1]` cost 10-25 % on the
+  flat-rate bench cases), and `lth` keeps only constant indices, in registers.
+
+| adjoint, the page's requests | lot 2 | lot 3 |
+|---|---|---|
+| phoenix-autocall, SLV smoothed | 16.3 ms, 12.6 M local loads | **14.95 ms**, 9.5 M |
+| athena-autocall, SLV smoothed | 24.6 ms, 18.8 M | **21.8 ms**, 12.6 M |
+| european-call (each launch) | 13.4 / 4.2 / 8.1 ms | 12.9 / 3.8 / 7.6 ms |
+
+Responses unchanged to rounding (npv identical, risks within 5e-13 of the
+risk, far less of the largest); the flat-rate bench cases unchanged.

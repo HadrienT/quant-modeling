@@ -92,6 +92,7 @@ struct QmFrame
     void *cell;             // the adjoint's backward sweep: the grid cell of the step
     void *hint;             // the path's last grid indices, for the lookups (not read here)
     const double *gS;       // the strike nodes' slope coefficients (not read here)
+    double *lpil;           // the forward curve's pillars' adjoints, this path's
 };
 
 extern "C" __device__ double qm_grid_vol(const QmFrame *f, double spot, double t);
@@ -123,8 +124,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
 
         struct Emit
         {
-            int K = 0;            ///< tangent directions
-            int local_thetas = 0; ///< parameters below this accumulate in f->lth
+            int K = 0;             ///< tangent directions
+            int local_thetas = 0;  ///< parameters below this accumulate in f->lth ...
+            int pillar0 = 1 << 30; ///< ... those from this one (the curve's pillars) in f->lpil
         };
 
         std::string slot(const Emit &e, std::int32_t index, std::int32_t tag)
@@ -299,11 +301,14 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                     case Op::CurveAccum: // coefficient x adjoint into the pillar's scalar parameter
                     {
                         const int base = static_cast<int>(in.x);
-                        if (base < 0 || base >= e.local_thetas)
+                        if (base != e.pillar0 || base >= e.local_thetas)
                             throw InvalidInput("script IR: the forward curve's pillars are the adjoint's scalar "
                                                "parameters");
-                        o << "if (" << c << " >= 0.0) { const int p_ = " << base << " + static_cast<int>(" << c
-                          << "); f->lth[p_] += " << x(in.c) << " * " << a << "; }";
+                        // Their own array (#361): an index known only at run
+                        // time puts the whole array in local memory, and
+                        // f->lth, the model's parameters, stays in registers.
+                        o << "if (" << c << " >= 0.0) f->lpil[static_cast<int>(" << c << ")] += " << x(in.c)
+                          << " * " << a << ";";
                         break;
                     }
 
@@ -366,7 +371,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                 if (out.cls == Op::State)
                     o << slot(e, out.index, out.tag) << (out.add ? " += " : " = ") << x(out.value) << ";\n";
                 else if (out.cls == Op::Theta && out.index < e.local_thetas) // a scalar parameter's adjoint
-                    o << "f->lth[" << out.index << "] += " << x(out.value) << ";\n";
+                    o << (out.index < e.pillar0 ? "f->lth[" : "f->lpil[")
+                      << (out.index < e.pillar0 ? out.index : out.index - e.pillar0) << "] += " << x(out.value)
+                      << ";\n";
                 else if (out.cls == Op::Theta)
                     o << "qm_theta_add(f, " << out.index << ", " << x(out.value) << ");\n";
                 else
@@ -459,6 +466,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         constant(src, "qm_step_cols", l.step_cols);
         constant(src, "qm_event_cols", l.event_cols);
         constant(src, "qm_n_risks", l.n_risks);
+        // The forward curve's pillars: the last n_pillars risks, whose
+        // adjoints the path keeps apart (f->lpil, #361).
+        constant(src, "qm_n_pillars", l.n_pillars);
         // The bridge survivals' running products: state a step both reads
         // and overwrites, which the adjoint checkpoints with the model's.
         constant(src, "qm_surv0", l.surv0());
@@ -513,6 +523,7 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
             {
                 const ir::PathProgram adj = ir::adjoint(primal);
                 e.local_thetas = l.n_risks;
+                e.pillar0 = l.n_risks - l.n_pillars;
                 function(src, "qm_init", primal.init, e);
                 function(src, "qm_step", primal.step, e);
                 events(src, "qm_event", primal.events, e);
@@ -524,10 +535,14 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                 for (const ir::Block &b : adj.events)
                     out.grid_writes_event = std::max(out.grid_writes_event, grid_writes(b, l.n_risks));
                 src << "extern \"C\" __device__ double qm_drive(const void *unit, void *draws, double *st, double "
-                       "*ast, double *lth);\n"
+                       "*ast, double *lth, double *lpil);\n"
                     << "extern \"C\" __device__ double qm_path(const void *unit, void *draws)\n{\n"
-                    << "    double st[" << ns << "];\n    double ast[" << ns << "];\n    double lth[" << l.n_risks
-                    << "];\n    return qm_drive(unit, draws, st, ast, lth);\n}\n";
+                    << "    double st[" << ns << "];\n    double ast[" << ns << "];\n    double lth["
+                    << std::max(1, e.pillar0) << "];\n";
+                if (l.n_pillars > 0)
+                    src << "    double lpil[" << l.n_pillars << "];\n    return qm_drive(unit, draws, st, ast, lth, lpil);\n}\n";
+                else
+                    src << "    return qm_drive(unit, draws, st, ast, lth, nullptr);\n}\n";
                 break;
             }
         }

@@ -34,6 +34,7 @@ extern "C" __device__ int qm_factors();
 extern "C" __device__ int qm_step_cols();
 extern "C" __device__ int qm_event_cols();
 extern "C" __device__ int qm_n_risks();
+extern "C" __device__ int qm_n_pillars();
 extern "C" __device__ int qm_surv0();
 extern "C" __device__ int qm_n_surv();
 
@@ -587,9 +588,11 @@ extern "C" __device__ double qm_path(const void *unit, void *draws);
  * The draws are not stored: Philox and the Sobol point regenerate them.
  * The grid's adjoints go to the path's sparse trail as the steps reach its
  * cells; the scalar parameters' stay in `lth` for the path and close the
- * trail, parameters 0 to n_risks - 1.
+ * trail, parameters 0 to n_risks - 1 (the forward curve's pillars, the last
+ * ones, in `lpil`).
  */
-extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth)
+extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth,
+                                      double *lpil)
 {
     const PathUnit &u = *static_cast<const PathUnit *>(unit_);
     const mc::PathDraws &draws = *static_cast<const mc::PathDraws *>(draws_);
@@ -637,8 +640,14 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     for (int i = 0; i < n_state; ++i)
         ast[i] = 0.0;
     ast[qm_pay_slot()] = 1.0;
-    for (int p = 0; p < n_risks; ++p)
+    // The forward curve's pillars, the last risks, in their own array: their
+    // index is the step's data, and an index known only at run time would
+    // put the model's parameters' adjoints in local memory too (#361).
+    const int n_pillars = qm_n_pillars(), pillar0 = n_risks - n_pillars;
+    for (int p = 0; p < pillar0; ++p)
         lth[p] = 0.0;
+    for (int j = 0; j < n_pillars; ++j)
+        lpil[j] = 0.0;
     // the cell of a backward step, and the path's trail
     BackwardCell cell{};
     cell.trail.index = u.trail_index + row;
@@ -647,6 +656,7 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     cell.trail.cap = u.trail_cap;
     f.ast = ast;
     f.lth = lth;
+    f.lpil = lpil;
     f.cell = &cell;
     for (int s = u.n_steps - 1; s >= 0; --s)
     {
@@ -674,8 +684,10 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     }
     f.dat = u.baseline;
     qm_init_adjoint(&f);
-    for (int p = 0; p < n_risks; ++p)
+    for (int p = 0; p < pillar0; ++p)
         cell.trail.add(p, lth[p]);
+    for (int j = 0; j < n_pillars; ++j)
+        cell.trail.add(pillar0 + j, lpil[j]);
     u.trail_count[row] = cell.trail.n;
     return payoff;
 }
