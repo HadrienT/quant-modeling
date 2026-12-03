@@ -257,7 +257,15 @@ function productLines(m: Measured, p: ScriptedProduct): Line[] {
 		greeks.push(
 			"On the GPU they come from the same levels, each level's fine-minus-coarse adjoint [@burgosGiles].",
 		);
-	if (m.eps != null)
+	if (m.greeks_smoothing?.startsWith("knock-out"))
+		greeks.push(
+			`Each ${m.greeks_smoothing === "knock-out" ? "barrier date" : "early redemption"} is a knock-out the model conditions on [@glassermanStaum]: the step into the date is drawn on the surviving side and the path carries its survival probability${m.greeks_smoothing === "knock-out" ? "" : ", the redemption paid on the probability it loses"}, so this part of the payoff needs no smoothing. Under Heston and SLV, where the conditioned greeks have infinite variance once Feller fails, the greeks come from a second run on the barriers' thresholds smoothed over a half-width of ${m.eps} [@andreasenSavine].`,
+		);
+	if (m.eps != null && m.greeks_smoothing === "knock-out-separate")
+		greeks.push(
+			`The coupon barrier stays a comparison: for the greeks it is smoothed over a half-width of ${m.eps}, measured for this product [@andreasenSavine], in a second run; the price comes from the unsmoothed run.`,
+		);
+	if (m.eps != null && !m.greeks_smoothing?.startsWith("knock-out"))
 		greeks.push(
 			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${m.eps}, measured for this product [@andreasenSavine]; ${
 				m.greeks_smoothing === "joint"

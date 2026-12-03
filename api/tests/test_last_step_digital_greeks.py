@@ -20,8 +20,12 @@ def test_the_rewrite_smooths_each_last_step_digital():
     assert pt.smoothed_last_step(
         "pays (1 - lastStepDigital(max(k, 2), 1)) + lastStepDigital(k)", 0.5
     ) == ("pays (1 - smooth(spot(1) - (max(k, 2)), 0.5)) + smooth(spot() - (k), 0.5)")
-    assert (
-        pt.smoothed_last_step("pays lastStepCall(100)", 3) == "pays lastStepCall(100)"
+    # a call or a put: its payoff on the smoothed threshold (#370 L3)
+    assert pt.smoothed_last_step("pays lastStepCall(100)", 3) == (
+        "pays (spot() - (100)) * smooth(spot() - (100), 3)"
+    )
+    assert pt.smoothed_last_step("pays lastStepPut(k * s0, 1)", 0.5) == (
+        "pays ((k * s0) - spot(1)) * smooth((k * s0) - spot(1), 0.5)"
     )
     # comments are not code
     kept = "# lastStepDigital(K, as written\n"

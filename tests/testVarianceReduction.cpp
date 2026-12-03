@@ -176,10 +176,12 @@ namespace quantModeling
     {
         const Runs r = run_all("phoenix-autocall", []
                                { return std::make_unique<LocalVolSimModel<Real>>(100.0, 0.03, 0.01, kK, kT, skewed()); });
-        // Digital coupons and a knock-in: little linear in the spots (/ 1.3
-        // measured), much in the terminal value's stratum.
-        EXPECT_GT(variance_ratio(r.plain, r.control), 1.05) << r.control.diagnostics;
-        EXPECT_GT(variance_ratio(r.plain, r.both), 1.5) << r.both.diagnostics;
+        // Its redemptions are knock-outs the model conditions on (#370 L3):
+        // the path's spots no longer have the model's mean, so no spot
+        // control; the terminal value's stratum still captures the knock-in.
+        EXPECT_NE(r.control.diagnostics.find("no spot control: a knock-out conditions the step"), std::string::npos)
+            << r.control.diagnostics;
+        EXPECT_GT(variance_ratio(r.plain, r.strat), 1.5) << r.strat.diagnostics;
     }
 
     // The regression control does not bias: across seeds its estimate

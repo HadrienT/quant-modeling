@@ -225,7 +225,7 @@ namespace quantModeling
         // ── Generic control variates (blueprint/wp/19-gpu.md §2.5) ─────────
         mc::SpotControlSet controls;
         if (settings.mc_spot_control)
-            controls = mc::choose_spot_controls(product.timeline(), model);
+            controls = mc::choose_spot_controls(product.timeline(), product.defline(), model);
         // The product's own analytic control (WP 26 P2), after the spots:
         // one more regressor with its closed-form mean.
         int product_control = -1;

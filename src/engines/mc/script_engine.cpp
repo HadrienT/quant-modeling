@@ -71,7 +71,7 @@ namespace quantModeling
             std::string cv_off;
             if (settings.mc_spot_control)
             {
-                controls = mc::choose_spot_controls(product.timeline(), model);
+                controls = mc::choose_spot_controls(product.timeline(), product.defline(), model);
                 req.controls = controls.sel;
                 if (controls.sel.n == 0)
                     cv_off = " (no spot control: " + controls.why_none + ")";

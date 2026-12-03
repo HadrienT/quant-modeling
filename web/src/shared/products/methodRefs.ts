@@ -152,6 +152,12 @@ export const METHOD_REFS = {
 		label: "Andreasen & Savine (2021)",
 		cite: "Modern Computational Finance: Scripting for Derivatives and xVA, Wiley (the scripting language; fuzzy logic for discontinuous payoffs).",
 	},
+	glassermanStaum: {
+		kind: "paper",
+		label: "Glasserman & Staum (2001)",
+		cite: "Conditioning on one-step survival for barrier option simulations. Operations Research 49(6), 923–937.",
+		url: "https://doi.org/10.1287/opre.49.6.923.10018",
+	},
 	vibrato: {
 		kind: "paper",
 		label: "Giles (2009)",

@@ -131,7 +131,7 @@ namespace quantModeling
                 }
                 if (est == Estimator::Controls)
                 {
-                    controls = mc::choose_spot_controls(product.timeline(), *m);
+                    controls = mc::choose_spot_controls(product.timeline(), product.defline(), *m);
                     req.controls = controls.sel;
                 }
 

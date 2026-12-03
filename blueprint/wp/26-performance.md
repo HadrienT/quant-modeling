@@ -3136,7 +3136,7 @@ Tests:
 - `Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta`: the conditioned digital's β above 1.2, against below 0.8 for log-Euler; the same price; the coarse conditioning declined with a bridge survival; the device declines.
 - The bench's runs above.
 
-### 26.6 Autocall triggers: the redemption as a knock-out's rebate, no path splitting (#370, L1 and L2, 2026-12-03)
+### 26.6 Autocall triggers: the redemption as a knock-out's rebate, no path splitting (#370, L1 to L3, 2026-12-03)
 
 **The question.** An autocall's triggers are indicators at dates, as a daily barrier's are (§26.3). #370 proposed path splitting (Burgos & Giles 2012): at each date, the step into the date is split into its trigger and no-trigger branches, each drawn conditionally and weighted by its probability. It asked for two things to be measured first: the cost of splitting against the variance it removes, and how much the last date alone gives.
 
@@ -3196,8 +3196,56 @@ Tests:
   - the forms that stay thresholds (a sum, two fixings, the date's own spot, a variable set later).
 - `ScriptIrKnockOut` (the IR's engine against the tape, four models) and `GpuScriptsTest.KnockOutsGiveTheCpuNumbers`: a corridor and a rebate on a fixing still to come.
 
+**L3: the library's phoenix** (2026-12-03). `api/app/product_library/phoenix-autocall.qms`:
+- each early redemption is `knockOutAbove(autocall * s0, notional * (1 + coupon * (miss + 1)))`, and the `alive` flag is gone;
+- the coupon stays a comparison, paid on the surviving weight;
+- the last date is in closed form: `lastStepDigital` at the coupon barrier and at the protection, and the knock-in's share below the protection as E[S 1{S < K}] = K (1 − P(S > K)) − `lastStepPut(K)`.
+
+Its greeks have a new mode, `# greeks: knock-out-separate` (`product_templates.GREEKS_MODES`, `pricing_service._knock_out_library`):
+- the price comes from the conditioned run with no smoothing;
+- the greeks come from a second run with the comparisons (the coupon) smoothed at the product's eps, 1, and the knock-outs still conditioned;
+- under Heston and SLV (Feller) and rough Bergomi and Hull-White (no conditioning), that second run takes the knock-outs and the last step as their smoothed thresholds, as the `knock-out` mode does. For that, `smoothed_last_step` now also writes `lastStepCall` / `lastStepPut` as their payoff on the smoothed threshold, (K − S) smooth(K − S, eps).
+
+The eps of 1 is the one measured for the hard script. It now smooths only the coupon barrier, so its price bias can only be smaller.
+
+**Measured** (the Price page's route, `price_scripted_product`, SPY on 2026-11-25, eSSVI, `chain_iv`, 200,000 paths, Philox, greeks by AAD; the hard script is the one before L3):
+
+| Model | Writing | Price | Delta |
+|---|---|---|---|
+| SLV (`auto`) | hard | 1010.566 ± 0.211 | 0.072 ± 0.054 |
+| SLV (`auto`) | knock-out | 1010.534 ± 0.206 | 0.069 ± 0.021 |
+| local vol (multilevel QMC, 0.2 % target) | hard | 996.419 ± 0.441 | 0.33 ± 0.47 |
+| local vol (multilevel QMC, 0.2 % target) | knock-out | 996.646 ± 0.398 | 0.66 ± 0.072 |
+| Black-Scholes | hard | 1034.506 ± 0.021 | 0.0266 ± 0.0396 |
+| Black-Scholes | knock-out | 1034.512 ± 0.005 | 0.0178 ± 0.0003 |
+| Heston | hard | 1009.653 ± 0.259 | 0.064 ± 0.064 |
+| Heston | knock-out | 1009.663 ± 0.244 | 0.094 ± 0.014 |
+
+What it says:
+- The prices agree within their errors.
+- The delta's error falls 2.5 to 130 times. Under local vol it falls from larger than the delta itself to a tenth of it.
+- The price's error falls 4 times under Black-Scholes.
+- Under SLV and Heston, whose price runs are dominated by the variance's own noise, the price's error barely falls.
+- Local vol is priced to its 0.2 % target, so its error is the target's. Its remaining bias falls from 0.32 to 0.22.
+- Time, warm: the same, 0.4 s for both under local vol. The first call of each script compiles its kernel (NVRTC).
+
+**Spot controls are off under a conditioned knock-out.** `GenericVarianceReduction.AutocallUnderLocalVol`, which prices the library's phoenix, found it: with the spot controls (WP 19 §2.5) the price came out 50 to 70 high, more than 15 errors.
+- The conditioned step draws the path on the surviving side, so the path's spots no longer have the model's mean, and the controls' known means are wrong.
+- The library's barriers had the same bias since #369 when `control_variate` was ticked (off by default).
+- `mc::choose_spot_controls` now takes the product's defline, and returns no control when a monitor is a knock-out, with the reason in the diagnostics. This is on the CPU and the GPU route.
+- A knock-out priced as its threshold keeps its controls.
+- The stratified terminal value stays unbiased (increment-wise transforms of iid normals) and still divides the phoenix's variance by 3.6.
+
+Tests (`api/tests/test_knock_out_api.py`, `test_last_step_digital_greeks.py`, `tests/testVarianceReduction.cpp`):
+- the template's knock-out and its mode;
+- the phoenix's controls refused with their reason, its stratified run unbiased;
+- under Black-Scholes and local vol, the price against the hard script, with a smaller error, and the greeks with only the coupon smoothed;
+- under Heston, the greeks on the smoothed thresholds;
+- the rewrite of `lastStepCall` / `lastStepPut`.
+
+`methods.gen.json` (the Products page's measured "How it is implemented") still holds the hard script's run. `bench_products.py` reads today's market, and SPY's 2026-12-02 surface could not be built (see the PR). The panel's text for the `knock-out` modes is written (`web/src/shared/products/implementation.ts`), to be re-measured with `scripts/bench_products.py phoenix-autocall`.
+
 **Left:**
-- **L3: the library's phoenix** on the knock-out and its last date in closed form. Its greeks: the coupon stays an indicator, so their second run keeps the measured smoothing for it.
 - **L4: the coupon by Russian roulette in the greeks' run only.** Branch "paid" or "missed" with a fixed probability q, the step conditioned into the branch, weight p_branch / q. This removes the last smoothing, at the cost of the roulette's noise. Measure it against bump-and-reprice.
 
 ## 27. The adjoint's fold on the card: no host time between the launches (#361, 2026-11-24)

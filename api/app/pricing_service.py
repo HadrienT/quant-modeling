@@ -1101,7 +1101,7 @@ def _price_library_script(
 
     eps = template.eps
     asked = {"fuzzy", "default_eps"} & req.model_fields_set
-    if template.greeks == "knock-out":
+    if template.greeks in ("knock-out", "knock-out-separate"):
         return _knock_out_library(
             req, template, script, fields, start_today, bool(asked)
         )
@@ -1217,13 +1217,21 @@ def _knock_out_library(
        threshold prices it and the greeks come from a second run smoothed
        at the product's measured eps -- the library's behaviour before;
      - Heston and SLV, whose conditioned greeks have infinite variance where
-       Feller fails (#372): the price conditioned, the greeks smoothed."""
+       Feller fails (#372): the price conditioned, the greeks smoothed, the
+       knock-outs as their thresholds and the last step's quantities as
+       theirs (smoothed_last_step);
+     - `# greeks: knock-out-separate` (the phoenix, #370 L3): a script that
+       keeps comparisons besides its knock-outs (a coupon barrier). Its
+       greeks always come from a second run with those smoothed at eps; the
+       knock-outs stay conditioned there unless one of the two cases above
+       applies."""
     from . import product_templates as pt
 
     model = _resolved_model(req, script, fields, start_today)
     thresholds = model in pt.KNOCK_OUT_THRESHOLD_MODELS
-    smoothed_greeks = thresholds or model in pt.LAST_STEP_FALLBACK_MODELS
-    if asked or req.greeks_method != "aad" or not smoothed_greeks:
+    feller = model in pt.LAST_STEP_FALLBACK_MODELS
+    separate = template.greeks == "knock-out-separate"
+    if asked or req.greeks_method != "aad" or not (thresholds or feller or separate):
         return price_script(
             ScriptRequest(script=script, **fields, knock_outs_as_thresholds=thresholds),
             library=True,
@@ -1242,22 +1250,33 @@ def _knock_out_library(
         "model": priced.model_choice.model if priced.model_choice else model,
     }
     risks = price_script(
-        ScriptRequest(script=script, **smoothed, knock_outs_as_thresholds=True),
+        ScriptRequest(
+            script=pt.smoothed_last_step(script, template.eps) if feller else script,
+            **smoothed,
+            knock_outs_as_thresholds=thresholds or feller,
+        ),
         library=True,
         start_today=start_today,
         greeks_only=True,
     )
-    return _with_greeks_of(
-        priced,
-        risks,
-        f"greeks from a second run on the thresholds smoothed at eps {template.eps:g}: "
-        + (
-            "this model cannot condition its step on a knock-out"
-            if thresholds
-            else "under this model the conditioned greeks have infinite variance "
-            "where Feller fails"
-        ),
-    )
+    if thresholds or feller:
+        note = (
+            f"greeks from a second run on the thresholds smoothed at eps {template.eps:g}: "
+            + (
+                "this model cannot condition its step on a knock-out"
+                if thresholds
+                else "under this model the conditioned greeks have infinite variance "
+                "where Feller fails"
+            )
+        )
+    else:
+        note = (
+            f"greeks from a second run with the comparisons smoothed at eps "
+            f"{template.eps:g}, the knock-outs still conditioned: smoothing would "
+            "move the price by more than half an error, so the price is the "
+            "unsmoothed run's"
+        )
+    return _with_greeks_of(priced, risks, note)
 
 
 def _price_parts(req, template, script: str, parts, fields: dict) -> PricingResponse:
