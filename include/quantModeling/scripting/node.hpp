@@ -196,6 +196,8 @@ namespace quantModeling::scripting
         /// Black's formula (models/equity/last_step_black.hpp). A literal
         /// strike keeps the model's own expectation, in `slot` alone.
         std::size_t var_slot = unindexed;
+        std::ptrdiff_t level_ref = -1;     ///< KnockOut: the event of the fixing the level multiplies, -1: none
+        std::ptrdiff_t level_ref_var = -1; ///< KnockOut: the variable that holds that fixing
 
         /// knockOutAbove(L) / knockOutBelow(L) (issue #369) parse to
         /// `#knockout = #knockout * <this node>`, kind KnockOut, `above` the
@@ -203,7 +205,11 @@ namespace quantModeling::scripting
         /// multiplies every payment from the first knock-out's date on
         /// (scripting/visitors/knock_outs.hpp). The level is an expression in
         /// `arguments[0]` until ScriptedProduct resolves it to a number --
-        /// it must be known today -- and moves it to `level`. A rebate,
+        /// it must be known today -- and moves it to `level`; or, issue #370
+        /// L2, to a number times a fixing still to come (`autocall * s0`,
+        /// s0 = spot() once on an earlier future date): then `level` is the
+        /// factor, `level_ref` the fixing's event and `level_ref_var` its
+        /// variable. A rebate,
         /// knockOutAbove(L, R), is `arguments[1]` until prepare_knock_outs
         /// turns it into a payment (issue #370).
         static constexpr const char *kKnockOutVariable = "#knockout";

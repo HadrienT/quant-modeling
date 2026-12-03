@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "quantModeling/aad/number.hpp"
@@ -53,18 +54,31 @@ namespace quantModeling::mc
 {
 
     /// The knock-outs of one event on one asset, as a corridor in the spot.
+    /// A side's level may be a factor times the spot at an earlier event of
+    /// the path (`lo_ref`, `hi_ref` >= 0: a fixing still to come, #370 L2).
     struct KnockOutCorridor
     {
         double lo = 0.0;                                     ///< knocked out at or below; 0: none
         double hi = std::numeric_limits<double>::infinity(); ///< knocked out at or above; inf: none
         std::ptrdiff_t slot = -1;                            ///< the first KnockOut slot, -1: none
+        std::ptrdiff_t lo_ref = -1, hi_ref = -1;             ///< the event whose spot the level multiplies
 
         bool active() const { return slot >= 0; }
     };
 
+    /// The tightest level on each side. The levels of one side are all
+    /// numbers, or all factors of the same fixing: otherwise the tightest
+    /// would depend on the path.
     inline KnockOutCorridor knock_out_corridor(const SampleDef &def, std::size_t asset = 0)
     {
         KnockOutCorridor c;
+        bool any_lo = false, any_hi = false;
+        const auto same_kind = [](bool any, std::ptrdiff_t have, std::ptrdiff_t ref)
+        {
+            if (any && have != ref)
+                throw InvalidInput("knockOutAbove() / knockOutBelow(): the levels of one side at one date are all "
+                                   "numbers, or all multiples of the same fixing");
+        };
         for (std::size_t k = 0; k < def.monitors.size(); ++k)
         {
             const StepMonitor &m = def.monitors[k];
@@ -73,11 +87,28 @@ namespace quantModeling::mc
             if (c.slot < 0)
                 c.slot = static_cast<std::ptrdiff_t>(k);
             if (m.above)
-                c.hi = std::min(c.hi, m.level);
+            {
+                same_kind(any_hi, c.hi_ref, m.ref);
+                c.hi = std::min(c.hi, m.level), c.hi_ref = m.ref, any_hi = true;
+            }
             else
-                c.lo = std::max(c.lo, m.level);
+            {
+                same_kind(any_lo, c.lo_ref, m.ref);
+                c.lo = std::max(c.lo, m.level), c.lo_ref = m.ref, any_lo = true;
+            }
         }
         return c;
+    }
+
+    /// ln of the fixings the corridor's levels multiply, read off the path
+    /// (its earlier events' spots); 0 for a side whose level is a number.
+    template <class T, class Path>
+    std::pair<T, T> knock_out_log_refs(const KnockOutCorridor &c, const Path &path, std::size_t asset = 0)
+    {
+        using std::log;
+        const auto at = [&](std::ptrdiff_t e)
+        { return e >= 0 ? T(log(path[static_cast<std::size_t>(e)].spots[asset])) : T(0.0); };
+        return {at(c.lo_ref), at(c.hi_ref)};
     }
 
     inline bool asks_knock_out(const SampleDef &def)
@@ -172,24 +203,29 @@ namespace quantModeling::mc
      * @param z         the unconditioned draw; replaced by the conditioned one
      */
     template <class T>
-    T condition_on_survival(const KnockOutCorridor &c, const T &log_start, const T &mean, const T &sd, T &z)
+    T condition_on_survival(const KnockOutCorridor &c, const T &log_start, const T &mean, const T &sd, T &z,
+                            const std::pair<T, T> &log_refs = {T(0.0), T(0.0)})
     {
         using knock_out_detail::inverse_normal_of;
         using knock_out_detail::ncdf;
         using std::log;
 
         const bool has_lo = c.lo > 0.0, has_hi = std::isfinite(c.hi);
+        // A level on a fixing still to come: ln factor + ln fixing, as the
+        // IR adds them.
+        const auto log_level = [](double level, std::ptrdiff_t ref, const T &log_ref)
+        { return ref >= 0 ? T(log(level) + log_ref) : T(log(level)); };
         // N(dl), N(du) and their complements, each by its own N (no 1 - x).
         T A = T(0.0), Ac = T(1.0), B = T(1.0), Bc = T(0.0);
         if (has_lo)
         {
-            const T dl = (log(c.lo) - log_start - mean) / sd;
+            const T dl = (log_level(c.lo, c.lo_ref, log_refs.first) - log_start - mean) / sd;
             A = ncdf(dl);
             Ac = ncdf(T(-dl));
         }
         if (has_hi)
         {
-            const T du = (log(c.hi) - log_start - mean) / sd;
+            const T du = (log_level(c.hi, c.hi_ref, log_refs.second) - log_start - mean) / sd;
             B = ncdf(du);
             Bc = ncdf(T(-du));
         }

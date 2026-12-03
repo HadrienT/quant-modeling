@@ -177,8 +177,9 @@ namespace quantModeling::scripting
 
         if (a.knock_outs_on_thresholds)
             out.push_back({"knock_outs_as_thresholds", "info",
-                           "A knock-out level depends on a fixing still to come (a forward start), so the model "
-                           "cannot condition its steps on it: the knock-outs are priced as the thresholds they "
+                           "A knock-out level depends on the path other than as a number times one fixing "
+                           "still to come (a sum, two fixings, a variable set later), so the model cannot "
+                           "condition its steps on it: the knock-outs are priced as the thresholds they "
                            "stand for, the spot tested at each date. Their greeks are those of a hard threshold: "
                            "turn on Fuzzy to smooth them."});
 

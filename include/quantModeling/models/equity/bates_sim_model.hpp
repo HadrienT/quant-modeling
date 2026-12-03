@@ -224,7 +224,7 @@ namespace quantModeling
                             double mean, sd;
                             mc::qe_variance_step(hp, 1.0, rk, q_, v, dt, z_spot, mean, sd);
                             double z = z_vol_indep;
-                            survival = mc::condition_on_survival(ko, log(S), mean, sd, z);
+                            survival = mc::condition_on_survival(ko, log(S), mean, sd, z, mc::knock_out_log_refs<T>(ko, path));
                             S = S * exp(mean + sd * z);
                             stepped = true;
                         }
@@ -233,7 +233,7 @@ namespace quantModeling
                         const T mean = (rk - q_ - 0.5 * v_plus) * dt;
                         const T sd = sqrt_v_plus * sqdt;
                         T z(z_spot);
-                        survival = mc::condition_on_survival(ko, T(log(S)), mean, sd, z);
+                        survival = mc::condition_on_survival(ko, T(log(S)), mean, sd, z, mc::knock_out_log_refs<T>(ko, path));
                         // heston_log_return's grouping, as the IR's step
                         S = S * exp(mc::heston_log_return(rk, q_, lambda_, k, v_plus, sqrt_v_plus, sqdt, dt, z));
                         mc::heston_variance_step(hp, v, v_plus, sqrt_v_plus, sqdt, dt, z, z_vol_indep);

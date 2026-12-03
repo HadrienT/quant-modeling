@@ -440,7 +440,7 @@ namespace quantModeling::scripting::ir
                     has_knock_out_ = true;
                     if (quantities_.size() <= n.slot)
                         quantities_.resize(n.slot + 1);
-                    quantities_[n.slot] = StepMonitor{n.level, n.asset, n.above, n.kind};
+                    quantities_[n.slot] = StepMonitor{n.level, n.asset, n.above, n.kind, n.level_ref, n.level_ref_var};
                     push(b_.value(Op::Surv, i));
                     return;
                 }

@@ -204,6 +204,9 @@ namespace quantModeling
             // an autocall: the redemption as the rebate (#370)
             "2026-12-01\n    knockOutAbove(105, 1050)\n    m = 1\n"
             "2027-03-01\n    knockOutAbove(105, 1000 + 50 * (m + 1))\n2027-06-01\n    pays 900 + lastStepCall(100)\n",
+            // levels on a fixing still to come, both sides (#370 L2)
+            "2026-09-01\n    s1 = spot()\n2026-12-01\n    knockOutAbove(1.15 * s1, 1100)\n"
+            "2027-03-01\n    knockOutAbove(1.15 * s1)\n    knockOutBelow(0.7 * s1)\n2027-06-01\n    pays max(spot() - s1, 0)\n",
         };
         for (const Dyn dyn : {Dyn::BlackScholes, Dyn::LocalVol, Dyn::Heston, Dyn::SLV})
             for (const std::string &source : scripts)

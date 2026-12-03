@@ -274,8 +274,10 @@ probability, so write the payments as if the path were alive, with no flag:
 an up-and-out call on daily closes is
 `schedule(...)` + `knockOutAbove(1.3 * s0)` on each close, then
 `pays max(spot() - s0, 0)` at expiry. Same price as the `alive` flag, a smaller
-error, and smooth greeks with no Fuzzy. L must be known today: a number, a term,
-or a fixing already taken (`s0` struck on the valuation date). Above and Below
+error, and smooth greeks with no Fuzzy. L is a number, a term, a fixing already
+taken, or such a number times one fixing still to come (`1.3 * s0` with
+`s0 = spot()` once on an earlier date: a forward start); anything else (a sum
+with a fixing, two fixings) is priced as the hard threshold. Above and Below
 on the same dates make a corridor. A rebate, knockOutAbove(L, R), pays R at
 the date where the path is knocked out: an autocall is
 `knockOutAbove(autocall * s0, notional * (1 + coupon))`, the coupons below it

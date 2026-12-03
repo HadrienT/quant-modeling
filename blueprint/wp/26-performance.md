@@ -3136,7 +3136,7 @@ Tests:
 - `Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta`: the conditioned digital's β above 1.2, against below 0.8 for log-Euler; the same price; the coarse conditioning declined with a bridge survival; the device declines.
 - The bench's runs above.
 
-### 26.6 Autocall triggers: the redemption as a knock-out's rebate, no path splitting (#370, L1, 2026-12-03)
+### 26.6 Autocall triggers: the redemption as a knock-out's rebate, no path splitting (#370, L1 and L2, 2026-12-03)
 
 **The question.** An autocall's triggers are indicators at dates, as a daily barrier's are (§26.3). #370 proposed path splitting (Burgos & Giles 2012): at each date, the step into the date is split into its trigger and no-trigger branches, each drawn conditionally and weighted by its probability. It asked for two things to be measured first: the cost of splitting against the variance it removes, and how much the last date alone gives.
 
@@ -3180,8 +3180,23 @@ Tests:
 - `ScriptIrKnockOut` (the IR's engine on the CPU against the tape) and `GpuScriptsTest.KnockOutsGiveTheCpuNumbers`: an autocall with rebates.
 - `api/app/assistant/prompt.py`: an autocall example, checked against the parser.
 
+**L2: a level on a fixing still to come** (2026-12-03). The library's s0 is struck on 2027-01-04, after today, so `autocall * s0` was not known today, and every knock-out fell back to its threshold (§26.4, L2). A level may now be a number times one such fixing.
+- **What counts as such a fixing:** a variable set once, at the top of a future date strictly before the knock-out, to `spot()`.
+- **The resolution.** `LevelFolder` folds the level to a factor and the fixing's event and variable (`NodeStepQuantity::level_ref`, `level_ref_var`, then `StepMonitor::ref`, `ref_var`). `KnownToday` applies the same rules before indexing. A product of two fixings, a sum with one, or a division by one stays a threshold.
+- **The CPU models** (Black-Scholes, local vol, Heston, SLV) read ln S_ref off their own path, the earlier event's spot (`mc::knock_out_log_refs`). `condition_on_survival` takes ln factor + ln S_ref as the side's log level. The fixing is a number of the path, so the adjoint carries the barrier's move with the spot.
+- **The levels of one side at one date** are all numbers, or all factors of the same fixing (`knock_out_corridor`); otherwise the tightest level would depend on the path.
+- **The IR** reads the fixing's variable from the path's state. The step row has two more columns, the side's flag, and the level is `select(rel, ln factor + Log(fixing), ln factor)`, with the fixing read as 1 where unused, so it stays finite. One such fixing per script, otherwise `path_program_unsupported`.
+- **Bits:** CPU and IR compute the log level with the same operations, so they agree to the bit.
+
+Tests:
+- `tests/testKnockOut.cpp`:
+  - a forward-start up-and-out (strike and barrier on next month's close) conditioned, against the hard script under Black-Scholes, local vol and Heston, with a smaller error;
+  - its adjoint delta against the bump;
+  - a phoenix struck next month against the hard script;
+  - the forms that stay thresholds (a sum, two fixings, the date's own spot, a variable set later).
+- `ScriptIrKnockOut` (the IR's engine against the tape, four models) and `GpuScriptsTest.KnockOutsGiveTheCpuNumbers`: a corridor and a rebate on a fixing still to come.
+
 **Left:**
-- **L2: levels relative to a fixing still to come.** The library's s0 is fixed on 2027-01-04, after today, so `autocall * s0` is not known today and every knock-out falls back to its threshold (§26.4, L2).
 - **L3: the library's phoenix** on the knock-out and its last date in closed form. Its greeks: the coupon stays an indicator, so their second run keeps the measured smoothing for it.
 - **L4: the coupon by Russian roulette in the greeks' run only.** Branch "paid" or "missed" with a fixed probability q, the step conditioned into the branch, weight p_branch / q. This removes the last smoothing, at the cost of the roulette's noise. Measure it against bump-and-reprice.
 

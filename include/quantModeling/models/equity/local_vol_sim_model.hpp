@@ -255,7 +255,7 @@ namespace quantModeling
                     const T S_start = conditioned ? T(S_before * exp(step_drift * w + vol_sqrt_dt * a)) : S_before;
                     const T mean = step_drift * rest, sd = vol_sqrt_dt * sqrt(rest);
                     T z((gaussians[k] - a) / sqrt(rest));
-                    survival = mc::condition_on_survival(ko, T(log(S_start)), mean, sd, z);
+                    survival = mc::condition_on_survival(ko, T(log(S_start)), mean, sd, z, mc::knock_out_log_refs<T>(ko, path));
                     if (conditioned)
                         S = S_start * exp(mean + sd * z);
                     else // the plain step on the conditioned draw: the IR's step, bit for bit

@@ -23,7 +23,11 @@
 //    script with a smaller error, under Black-Scholes and local vol; as the
 //    threshold it is the hard script on the same draws; its adjoint delta
 //    is the bumped price's; it reads nothing of the date's step and is the
-//    only knock-out of its date.
+//    only knock-out of its date;
+//  - a level on a fixing still to come (#370 L2), `1.2 * s1` with s1 struck
+//    after today: conditioned on, against the hard script under Black-
+//    Scholes, local vol, Heston and SLV; its adjoint delta, the level moving
+//    with the spot, is the bumped price's; a phoenix struck next month.
 
 #include <gtest/gtest.h>
 
@@ -131,9 +135,11 @@ namespace quantModeling
         /// memory coupons above 70 %, capital at risk below 60 % at expiry.
         /// The autocall as a knock-out with its redemption as the rebate,
         /// or the library's hard script (an `alive` flag).
-        std::string phoenix(bool conditioned)
+        std::string phoenix(bool conditioned, bool forward_start = false)
         {
-            std::string s = "2024-06-03\n    s0 = spot()\n    miss = 0\n    alive = 1\n";
+            // struck today (a fixing taken), or a month later (#370 L2)
+            std::string s = std::string(forward_start ? kMonths[0] : "2024-06-03") +
+                            "\n    s0 = spot()\n    miss = 0\n    alive = 1\n";
             const std::string coupon = "        if spot() >= 0.7 * s0 then\n            pays 50 * (miss + 1)\n"
                                        "            miss = 0\n        else\n            miss = miss + 1\n"
                                        "        endIf\n";
@@ -198,13 +204,17 @@ namespace quantModeling
                          .analysis()
                          .knock_outs_on_thresholds);
 
-        // A spot still to be simulated, a variable set after the date: the
-        // model cannot condition on them -- every knock-out is its
-        // threshold (no model quantity left), the analysis says so, and the
-        // price is the hard script's (the same draws, the same bits).
-        for (const std::string src : {"2025-01-03\n    s1 = spot()\n2025-06-03\n    knockOutAbove(1.2 * s1)\n"
-                                      "    pays max(spot() - s1, 0)\n",
-                                      "2025-01-03\n    knockOutAbove(b)\n2025-06-03\n    b = 120\n    pays 1\n"})
+        // A variable set after the date, a fixing still to come other than
+        // as a factor, two of them, the date's own spot: the model cannot
+        // condition on them -- every knock-out is its threshold (no model
+        // quantity left), the analysis says so, and the price is the hard
+        // script's (the same draws, the same bits). A number times a fixing
+        // still to come is conditioned on (#370 L2, below).
+        for (const std::string src :
+             {"2025-01-03\n    knockOutAbove(b)\n2025-06-03\n    b = 120\n    pays 1\n",
+              "2025-01-03\n    s1 = spot()\n2025-06-03\n    knockOutAbove(s1 + 20)\n    pays max(spot() - s1, 0)\n",
+              "2025-01-03\n    s1 = spot()\n2025-06-03\n    knockOutAbove(s1 * s1 / 100)\n    pays 1\n",
+              "2025-01-03\n    s1 = spot()\n    knockOutAbove(1.2 * s1)\n2025-06-03\n    pays 1\n"})
         {
             ScriptedProduct<Real> forward(src, ctx());
             EXPECT_TRUE(forward.analysis().knock_outs_on_thresholds) << src;
@@ -215,11 +225,11 @@ namespace quantModeling
                                     { return a.code == "knock_outs_as_thresholds"; }))
                 << src;
         }
-        ScriptedProduct<Real> forward("2025-01-03\n    s1 = spot()\n2025-06-03\n    knockOutAbove(1.2 * s1)\n"
+        ScriptedProduct<Real> forward("2025-01-03\n    s1 = spot()\n2025-06-03\n    knockOutAbove(s1 + 20)\n"
                                       "    pays max(spot() - s1, 0)\n",
                                       ctx());
         ScriptedProduct<Real> hard("2025-01-03\n    s1 = spot()\n2025-06-03\n"
-                                   "    if spot() < 1.2 * s1 then pays max(spot() - s1, 0) endIf\n",
+                                   "    if spot() < s1 + 20 then pays max(spot() - s1, 0) endIf\n",
                                    ctx());
         BlackScholesSimModel<Real> m1(S0, r, q, vol), m2(S0, r, q, vol);
         EXPECT_EQ(simulate<Real>(forward, m1, settings(20000)).npv(), simulate<Real>(hard, m2, settings(20000)).npv());
@@ -538,6 +548,96 @@ namespace quantModeling
             src += std::string(d) + "\n    knockOutAbove(100, 1050 + 50 * n)\n    n = n + 1\n";
         src += std::string(kMonths[11]) +
                "\n    pays 1200 * lastStepDigital(100) + 1000 * (1 - lastStepDigital(100)) - 10 * lastStepPut(60)\n";
+        const auto run = [&](double s)
+        {
+            Tape tape;
+            TapeSwitch guard(tape);
+            ScriptedProduct<Number> prod(src, ctx());
+            BlackScholesSimModel<Number> model{Number(s), Number(r), Number(q), Number(vol)};
+            return simulate_aad(prod, model, 50000, 11);
+        };
+        const AADSimulResults res = run(S0);
+        ASSERT_EQ(res.risk_labels[0], "spot");
+        const double h = 1e-3;
+        const double bumped = (run(S0 + h).price - run(S0 - h).price) / (2.0 * h);
+        EXPECT_NEAR(res.risks[0], bumped, 2e-4 * std::abs(bumped) + 1e-6)
+            << "adjoint " << res.risks[0] << " +- " << res.risk_std_errors[0] << ", price " << res.price;
+        EXPECT_GT(std::abs(res.risks[0]), 10.0 * res.risk_std_errors[0]);
+    }
+
+    namespace
+    {
+        /// An up-and-out call struck on a date still to come (kMonths[1]):
+        /// strike s1, barrier 1.2 s1 on the monthly closes after it.
+        std::string forward_up_and_out(bool conditioned)
+        {
+            std::string s = std::string(kMonths[1]) + "\n    s1 = spot()\n    alive = 1\n";
+            for (std::size_t m = 2; m < 12; ++m)
+                s += std::string(kMonths[m]) + (conditioned ? "\n    knockOutAbove(1.2 * s1)\n"
+                                                            : "\n    if spot() >= 1.2 * s1 then alive = 0 endIf\n");
+            return s + (conditioned ? "    pays max(spot() - s1, 0)\n" : "    if alive = 1 then pays max(spot() - s1, 0) endIf\n");
+        }
+    } // namespace
+
+    TEST(KnockOut, ALevelOnAFixingStillToComeIsConditionedOn)
+    {
+        ScriptedProduct<Real> soft(forward_up_and_out(true), ctx());
+        EXPECT_FALSE(soft.analysis().knock_outs_on_thresholds);
+        std::size_t n = 0;
+        for (const SampleDef &d : soft.defline())
+            for (const StepMonitor &m : d.monitors)
+                if (m.kind == StepQuantity::KnockOut)
+                {
+                    ++n;
+                    EXPECT_DOUBLE_EQ(m.level, 1.2);
+                    EXPECT_EQ(m.ref, 0); // s1's date, the first event
+                    EXPECT_GE(m.ref_var, 0);
+                }
+        EXPECT_EQ(n, 10u);
+
+        ScriptedProduct<Real> hard(forward_up_and_out(false), ctx());
+        {
+            BlackScholesSimModel<Real> m1(S0, r, q, vol), m2(S0, r, q, vol);
+            const auto a = simulate<Real>(soft, m1, settings());
+            const auto b = simulate<Real>(hard, m2, settings(200000, 7));
+            EXPECT_NEAR(a.npv(), b.npv(), 4.0 * std::hypot(a.std_error(), b.std_error()));
+            EXPECT_LT(a.std_error(), b.std_error());
+            EXPECT_GT(a.npv(), 0.5);
+        }
+        {
+            LocalVolSimModel<Real> m1(S0, r, q, kK, kT, skew(), 1.0 / 52.0), m2(S0, r, q, kK, kT, skew(), 1.0 / 52.0);
+            const auto a = simulate<Real>(soft, m1, settings(100000));
+            const auto b = simulate<Real>(hard, m2, settings(100000, 7));
+            EXPECT_NEAR(a.npv(), b.npv(), 4.0 * std::hypot(a.std_error(), b.std_error()));
+            EXPECT_LT(a.std_error(), b.std_error());
+        }
+        const double v0 = 0.04, kappa = 1.5, theta = 0.05, xi = 0.3, rho = -0.7;
+        {
+            BatesSimModel<Real> m1(S0, r, q, v0, kappa, theta, xi, rho, 0.0, 0.0, 0.0, 1.0 / 52.0),
+                m2(S0, r, q, v0, kappa, theta, xi, rho, 0.0, 0.0, 0.0, 1.0 / 52.0);
+            const auto a = simulate<Real>(soft, m1, settings(100000));
+            const auto b = simulate<Real>(hard, m2, settings(100000, 7));
+            EXPECT_NEAR(a.npv(), b.npv(), 4.0 * std::hypot(a.std_error(), b.std_error())) << "Heston";
+        }
+    }
+
+    TEST(KnockOut, ThePhoenixStruckNextMonthAgreesWithTheHardScript)
+    {
+        ScriptedProduct<Real> soft(phoenix(true, true), ctx());
+        ScriptedProduct<Real> hard(phoenix(false, true), ctx());
+        EXPECT_FALSE(soft.analysis().knock_outs_on_thresholds);
+        BlackScholesSimModel<Real> m1(S0, r, q, vol), m2(S0, r, q, vol);
+        const auto a = simulate<Real>(soft, m1, settings());
+        const auto b = simulate<Real>(hard, m2, settings(200000, 7));
+        EXPECT_NEAR(a.npv(), b.npv(), 4.0 * std::hypot(a.std_error(), b.std_error()));
+        EXPECT_LT(a.std_error(), b.std_error());
+    }
+
+    // The barrier 1.2 s1 moves with the spot: the adjoint carries it
+    // through the fixing, and agrees with the bumped prices.
+    TEST(KnockOut, TheAdjointDeltaOfAForwardStartBarrierIsTheBumpedPrices)
+    {
+        const std::string src = forward_up_and_out(true);
         const auto run = [&](double s)
         {
             Tape tape;

@@ -183,7 +183,7 @@ namespace quantModeling
                             const double L = mc::leverage_staircase(leverage_grid(), S, t);
                             mc::qe_variance_step(heston(), L, rk, q_, v, dt, z_spot, mean, sd);
                             double z = z_indep;
-                            survival = mc::condition_on_survival(ko, log(S), mean, sd, z);
+                            survival = mc::condition_on_survival(ko, log(S), mean, sd, z, mc::knock_out_log_refs<T>(ko, path));
                             S = S * exp(mean + sd * z);
                             stepped = true;
                         }
@@ -195,7 +195,7 @@ namespace quantModeling
                         const T mean = (rk - q_ - 0.5 * Lp * Lp * v_plus) * dt;
                         const T sd = Lp * sqrt_v_plus * std::sqrt(dt);
                         T z(z_spot);
-                        survival = mc::condition_on_survival(ko, T(log(S)), mean, sd, z);
+                        survival = mc::condition_on_survival(ko, T(log(S)), mean, sd, z, mc::knock_out_log_refs<T>(ko, path));
                         // slv_step on the conditioned draw: the IR's step
                         mc::slv_step(leverage_grid(), heston(), rk, q_, S, v, t, dt, z, z_indep);
                         stepped = true;

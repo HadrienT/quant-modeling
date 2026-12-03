@@ -104,6 +104,12 @@ namespace quantModeling::scripting::ir
         /// reaches a knock-out date), has_lo, ln lo, has_hi, ln hi -- the
         /// corridor of that date, finite even where absent.
         int ko_col0 = -1;
+        /// A knock-out level on a fixing still to come (#370 L2): the script
+        /// variable that holds the fixing, read from the state; the step row
+        /// then has two more columns, lo_rel and hi_rel (1 where that side's
+        /// level is its ln factor plus ln of the fixing). One such variable
+        /// a script. -1: every level a number.
+        int ko_ref_var = -1;
         /// Multilevel's coarse path conditioned on the fine one (Giles &
         /// Szpruch 2012; WP 26 §26.2): the step also reads `draw(factors)`,
         /// the part a of its draw the fine path's first sub-step carries,
