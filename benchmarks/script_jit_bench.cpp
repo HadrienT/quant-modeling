@@ -5,7 +5,9 @@
 // benchmarks/perf_matrix.py writes them, priced by the script engine on one
 // V100 with Philox and antithetic pairs -- the configuration P0 measured at
 // 2.0x to 4.8x the hand-written reference. For each: the interpreter
-// (QM_SCRIPT_JIT=0) and the compiled script, same paths, same bits; the
+// (QM_SCRIPT_JIT=0) and the compiled script, same paths -- the compiled
+// kernel contracts FMAs, the interpreter does not, so their npv differ by
+// rounding: the relative gap is printed (issue #419, lead 6); the
 // median of five timed runs after a warm-up (the warm-up pays the
 // compilation, reported separately).
 //
@@ -156,7 +158,7 @@ int main(int argc, char **argv)
     if (g_terms)
         std::printf("The scripts' numbers are kernel parameters (terms), not constants\n");
     std::printf("%-11s %9s  %12s %12s %8s  %10s  %s\n", "case", "paths", "interp (ms)", "compiled (ms)", "speedup",
-                "compile ms", "same bits");
+                "compile ms", "npv rel gap");
     for (const Case &c : cases)
     {
         if (!only.empty() && only != c.name)
@@ -164,9 +166,9 @@ int main(int argc, char **argv)
         const int paths = static_cast<int>(c.paths * scale);
         const Timing a = run(c, false, paths, device);
         const Timing b = run(c, true, paths, device);
-        const bool same = std::memcmp(&a.npv, &b.npv, sizeof a.npv) == 0 && std::memcmp(&a.se, &b.se, sizeof a.se) == 0;
-        std::printf("%-11s %9d  %12.2f %12.2f %7.2fx  %10.0f  %s  (npv %.6f, se %.2e)\n", c.name, paths, a.median_ms,
-                    b.median_ms, a.median_ms / b.median_ms, b.warm_ms - b.median_ms, same ? "yes" : "NO", b.npv, b.se);
+        const double gap = a.npv != 0.0 ? std::fabs(b.npv - a.npv) / std::fabs(a.npv) : std::fabs(b.npv - a.npv);
+        std::printf("%-11s %9d  %12.2f %12.2f %7.2fx  %10.0f  %11.1e  (npv %.17g, se %.17g)\n", c.name, paths,
+                    a.median_ms, b.median_ms, a.median_ms / b.median_ms, b.warm_ms - b.median_ms, gap, b.npv, b.se);
         if (b.diagnostics.find("compiled script") == std::string::npos)
             std::printf("    not compiled: %s\n", b.diagnostics.c_str());
     }

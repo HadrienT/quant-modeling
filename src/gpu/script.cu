@@ -182,6 +182,9 @@ namespace quantModeling::gpu
             v.heston = dm.heston;
             v.grid = {mem.put(dm.K), static_cast<int>(dm.K.size()), mem.put(dm.T_grid),
                       static_cast<int>(dm.T_grid.size()), mem.put(dm.grid)};
+            // the strike nodes' slope coefficients, computed once (issue #419)
+            v.grid.slope = mem.put(mc::GridView<Real>{dm.K.data(), static_cast<int>(dm.K.size()), nullptr, 0, nullptr}
+                                       .node_slopes());
             v.t = mem.put(dm.t);
             v.draws = mem.put(dm.draws);
             v.event = mem.put(dm.event);
@@ -220,6 +223,17 @@ namespace quantModeling::gpu
             }
             mem.flush();
             return v;
+        }
+
+        /// The logical blocks of `threads_per_block` threads the card runs at
+        /// once at full occupancy: a launch's lower bound for a full wave.
+        uint64_t wave_blocks(int device, std::size_t threads_per_block)
+        {
+            int sms = 0, threads = 0;
+            detail::check(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device), "cudaDeviceGetAttribute");
+            detail::check(cudaDeviceGetAttribute(&threads, cudaDevAttrMaxThreadsPerMultiProcessor, device),
+                          "cudaDeviceGetAttribute");
+            return std::max<uint64_t>(1, static_cast<uint64_t>(sms) * static_cast<uint64_t>(threads) / threads_per_block);
         }
 
         /// What a request's draws need on the device; `blocks_per_launch`
@@ -309,11 +323,24 @@ namespace quantModeling::gpu
                 // 18.8 ms above it (one V100, 2026-11-23, issue #350).
                 constexpr std::size_t kOneLaunchBytes = std::size_t{8} << 30;
                 const bool one_launch = n_blocks <= per_launch && n_blocks * per_block <= kOneLaunchBytes;
+                // Nor does kScratchBytes take a launch below one wave of the
+                // card (its threads at full occupancy): the local-vol adjoint
+                // of the page's european call at 1 008 steps (241 MB a block,
+                // 32 blocks just above the budget) ran eight launches of 4
+                // blocks, 11.7 ms of adjoint and 11.1 ms of fold each, where
+                // the budget held 29 (one V100, 2026-12-02, issue #419). Two
+                // launches of 16 now: the page's call on AAPL went from 265.6
+                // to 163.1 ms, the same response to the bit.
                 if (!one_launch)
-                    per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(1, kScratchBytes / per_block));
+                    per_launch = std::min<uint64_t>(
+                        per_launch, std::max<uint64_t>({1, kScratchBytes / per_block, wave_blocks(device, threads_per_block)}));
                 if (s.blocks_per_launch > 0)
                     per_launch = std::min(per_launch, s.blocks_per_launch);
-                s.blocks_per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
+                per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
+                // The fewest launches that cap allows, of equal size: a short
+                // last launch costs as long as a full one below a wave.
+                const uint64_t n_launches = (std::max<uint64_t>(n_blocks, 1) + per_launch - 1) / per_launch;
+                s.blocks_per_launch = (std::max<uint64_t>(n_blocks, 1) + n_launches - 1) / n_launches;
             }
             if (req.sobol)
             {
@@ -397,7 +424,19 @@ namespace quantModeling::gpu
          * that share its parameter: __match_any_sync's groups, each summed
          * by a loop of its own, diverged -- the groups ran one after the
          * other, and paths collide often (7.7 -> 5.0 ms under SLV, 17.1 ->
-         * 7.0 ms a launch under local vol).
+         * 7.0 ms a launch under local vol). The groups now come from one
+         * __match_any_sync before the loop, which keeps only the value's
+         * shuffle, added when the group's mask has bit j: the same lanes in
+         * the same order j, so the same bits (issue #419). 100 000 Philox
+         * paths, one V100, 2026-12-02: 15.05 -> 13.09 ms a launch (european
+         * call, page's local vol grid), 6.24 -> 5.35 (phoenix, page's SLV),
+         * 13.60 -> 10.95 (european call, 30 x 12 local vol); 27 % fewer
+         * instructions. In a launch under one wave the match's latency
+         * costs more than the shuffles it saves (10.4 -> 11.1 ms, 4 logical
+         * blocks), which draw_setup no longer makes: the page's european
+         * call on AAPL, 163.1 -> 151.9 ms. Looping only over the lanes that share their
+         * parameter (a ballot) was slower, 20.8 ms: nearly every lane shares
+         * one, and a loop over a mask no longer unrolls.
          */
         __global__ void fold_trails(const std::int32_t *index, const double *value, const std::int32_t *count,
                                     long rows, int cap, int n_params, GridOrder order, long n_warps,
@@ -427,19 +466,17 @@ namespace quantModeling::gpu
                 const bool next = e + 1 < n;
                 const std::int32_t p1 = next ? index[static_cast<long>(e + 1) * rows + t] : -1;
                 const double v1 = next ? value[static_cast<long>(e + 1) * rows + t] : 0.0;
+                // the lanes on my parameter, as a bit mask: the loop keeps
+                // only the value's shuffle, the index's and its compare are gone
+                const unsigned same = __match_any_sync(kAll, p);
                 double sum = 0.0;
-                int lead = -1;
                 for (int j = 0; j < LB::kWarpSize; ++j)
                 {
-                    const std::int32_t pj = __shfl_sync(kAll, p, j);
                     const double vj = __shfl_sync(kAll, v, j);
-                    if (pj == p)
-                    {
+                    if ((same >> j) & 1u)
                         sum += vj;
-                        lead = lead < 0 ? j : lead;
-                    }
                 }
-                if (p >= 0 && lane == lead)
+                if (p >= 0 && lane == __ffs(static_cast<int>(same)) - 1)
                     row[order.slot(p)] += sum;
                 p = p1;
                 v = v1;
@@ -603,6 +640,7 @@ namespace quantModeling::gpu
             u.grid_T = v.grid.T_grid;
             u.grid_nK = v.grid.nK;
             u.grid_nT = v.grid.nT;
+            u.grid_slope = v.grid.slope;
             u.grid0 = l.th_grid;
             u.controls = req.controls;
             // On a forward curve (WP 32 F4) the host's rows: the curve's
@@ -834,7 +872,8 @@ namespace quantModeling::gpu
             compiled_kernels(req, PathKernel::Price,
                              controlled ? "qm_script_controlled"
                              : req.model->kind == DeviceModel::Kind::SLV ||
-                                     req.model->kind == DeviceModel::Kind::Heston
+                                     req.model->kind == DeviceModel::Kind::Heston ||
+                                     (req.model->kind == DeviceModel::Kind::BlackScholes && req.sobol != nullptr)
                                  ? "qm_script_plain_r64"
                                  : "qm_script_plain");
         out.events_note = k.note;
@@ -930,7 +969,19 @@ namespace quantModeling::gpu
         // 2026-11-16): without compilation the risks take the CPU tape.
         ScriptGpuRequest unmirrored = req;
         unmirrored.antithetic = false;
-        const CompiledKernels compiled = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint");
+        CompiledKernels compiled = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint");
+        // Above 128 registers a thread the adjoint holds one block a
+        // multiprocessor: its entry capped at two, the same code (issue #361).
+        bool capped = false;
+        if (compiled.ok() && jit::registers(compiled.fns.front()) > 128)
+        {
+            CompiledKernels r128 = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint_r128");
+            if (r128.ok())
+            {
+                compiled = std::move(r128);
+                capped = true;
+            }
+        }
         if (!compiled.ok())
             throw InvalidInput("GPU: the per-path adjoint runs in the kernels compiled from the IR (" + compiled.note +
                                ")");
@@ -1110,7 +1161,7 @@ namespace quantModeling::gpu
                               "cudaMemcpy");
                 detail::check(cudaMemcpyAsync(d_first, h_first.data(), nbatch, cudaMemcpyHostToDevice), "cudaMemcpy");
                 fold_slices<<<static_cast<unsigned>((np + 255) / 256), 256>>>(d_rows, n_params, n_batches, d_slice, d_n,
-                                                                            d_first, rqmc, d_shift, d_s1, d_s1n, d_s2);
+                                                                              d_first, rqmc, d_shift, d_s1, d_s1n, d_s2);
                 detail::check(cudaGetLastError(), "fold_slices launch");
             };
             void *fn = compiled.on(req, device);
@@ -1200,7 +1251,8 @@ namespace quantModeling::gpu
         }
 
         ScriptAdjointGpuResult res;
-        res.note = "adjoint kernel, " + compiled.note;
+        res.note = std::string(capped ? "adjoint kernel (capped at 128 registers), " : "adjoint kernel, ") +
+                   compiled.note;
         res.risks.assign(np, 0.0);
         res.risk_std_errors.assign(np, 0.0);
         std::vector<WelfordAccumulator> block_price;

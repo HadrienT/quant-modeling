@@ -122,6 +122,11 @@ namespace quantModeling
         /// every usable one. The result is the same bits for any count
         /// (blueprint/wp/19-gpu.md §7), so the default only makes it faster.
         int mc_gpus = 0;
+        /// The first of those GPUs: a script's plain GPU run uses cards
+        /// mc_first_gpu, mc_first_gpu + 1, ... (wrapping round). The
+        /// discretisation bias's two runs use it to run side by side, one
+        /// per card (issue #419); the result is the same bits on any card.
+        int mc_first_gpu = 0;
         /// Sobol only: randomise each replicate by Owen's nested scrambling
         /// (hash-based, utils/sobol.hpp) instead of the digital shift.
         bool mc_sobol_owen = false;

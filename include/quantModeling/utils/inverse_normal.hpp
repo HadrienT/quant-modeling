@@ -35,14 +35,18 @@ namespace quantModeling
      * and R's qnorm.c reproduce them; the paper's hash sums of their
      * mantissas check the transcription.
      *
-     * On the GPU: called, not inlined, and its polynomials fused
-     * (utils/fused.hpp, WP 26 P1h): the script kernels are bound by the
-     * instruction cache.
+     * On the GPU: inlined. It was a call, not inlined, while the device ran
+     * AS 241 (its polynomials fused, utils/fused.hpp, WP 26 P1h), for the
+     * script kernels' instruction cache. Since the device calls CUDA's
+     * normcdfinv, inlining it is the faster: Pricing page on AAPL,
+     * phoenix-autocall 114.2 -> 108.2 ms and athena-autocall 134.9 -> 128.3
+     * (SLV, Sobol), the others within +-2 %, the same bits (one V100,
+     * 2026-12-02, lead 7 of issue #419).
      *
      * @param p probability in (0, 1); 0 and 1 give -inf and +inf, NaN gives
      *          NaN.
      */
-    QM_HOST_DEVICE QM_DEVICE_NOINLINE inline double inverse_normal_cdf(double p)
+    QM_HOST_DEVICE inline double inverse_normal_cdf(double p)
     {
 #ifdef __CUDA_ARCH__
         // On the device, CUDA's own inverse (libdevice, within a few ulps):

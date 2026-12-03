@@ -34,6 +34,7 @@ struct QmFrame
     int nK, nT, grid0, reserved;
     void *cell;
     void *hint; // the path's mc::GridHint: its last grid indices
+    const double *gS; // the strike nodes' slope coefficients (GridView::slope)
 };
 
 namespace quantModeling::gpu::detail
@@ -150,6 +151,7 @@ namespace quantModeling::gpu::detail
         const Real *grid_K = nullptr; ///< local vol's or the leverage's strikes and times
         const Real *grid_T = nullptr;
         int grid_nK = 0, grid_nT = 0, grid0 = 0;
+        const double *grid_slope = nullptr; ///< GridView::slope
 
         mc::SpotControls controls;
 
