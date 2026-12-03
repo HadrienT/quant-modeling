@@ -642,9 +642,11 @@ namespace quantModeling
     // Lot L5: models nobody wrote a derivative for. SLV's risks -- its eight
     // parameters and every point of the leverage -- and Black-Scholes's on
     // three assets (ten parameters, past the duals' eight) equal the CPU
-    // tape's. Smoothed too: a smoothed script's events take an adjoint past
-    // 128 registers a thread, which runs capped at two blocks a
-    // multiprocessor (issue #361) -- some products here do.
+    // tape's. Smoothed too. Since #361 lot 2 (the market's values computed
+    // once, ahead of the regions) no library script's adjoint passes 128
+    // registers a thread under SLV, so none takes the entry capped at two
+    // blocks a multiprocessor: GpuRisksTest.TheCappedAdjointMatchesTheTape
+    // runs it on purpose.
     TEST_F(GpuRisksTest, SlvRisksMatchTheTape)
     {
         int compared = 0, capped = 0;
@@ -674,7 +676,39 @@ namespace quantModeling
                 ++compared;
             }
         EXPECT_GT(compared, 40);
-        EXPECT_GT(capped, 0) << "no smoothed script took the capped adjoint";
+        EXPECT_EQ(capped, 0) << "a library script's adjoint passes 128 registers again";
+    }
+
+    // The entry capped at 128 registers (issue #361), taken on purpose: the
+    // same code at two blocks a multiprocessor, the tape's risks.
+    TEST_F(GpuRisksTest, TheCappedAdjointMatchesTheTape)
+    {
+        setenv("QM_SCRIPT_ADJOINT_CAPPED", "1", 1);
+        int compared = 0;
+        for (const auto &s : library())
+        {
+            if (s.name != "phoenix-autocall" && s.name != "up-and-out-call")
+                continue;
+            ScriptSettings ss;
+            ss.fuzzy = true;
+            const ScriptedProduct<Real> product(s.source, kCtx, ss);
+            SLVSimModel<Real> slv(100.0, 0.03, 0.01, 0.04, 1.5, 0.05, 0.6, -0.7, kK, kT, skewed<Real>());
+            std::string why;
+            const auto gpu = simulate_script_aad_gpu(product, slv, kPaths, kSeed, why);
+            ASSERT_TRUE(gpu.has_value()) << s.name << ": " << why;
+            EXPECT_NE(gpu->diagnostics.find("capped at 128 registers"), std::string::npos) << gpu->diagnostics;
+            const ScriptedProduct<aad::Number> tape_product(s.source, kCtx, ss);
+            SLVSimModel<aad::Number> tape_slv(aad::Number(100.0), aad::Number(0.03), aad::Number(0.01),
+                                              aad::Number(0.04), aad::Number(1.5), aad::Number(0.05),
+                                              aad::Number(0.6), aad::Number(-0.7), kK, kT, skewed<aad::Number>());
+            const AADSimulResults cpu =
+                simulate_aad(tape_product, tape_slv, kPaths, kSeed, first_aad_payoff, RngKind::Philox);
+            EXPECT_NEAR(gpu->price, cpu.price, 1e-9 * std::max(1.0, std::abs(cpu.price))) << s.name;
+            expect_same_risks(*gpu, cpu, 1e-8, s.name + " capped");
+            ++compared;
+        }
+        unsetenv("QM_SCRIPT_ADJOINT_CAPPED");
+        EXPECT_EQ(compared, 2);
     }
 
     TEST_F(GpuRisksTest, ThreeAssetRisksMatchTheTape)

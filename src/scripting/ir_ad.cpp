@@ -376,6 +376,18 @@ namespace quantModeling::scripting::ir
             {
                 return b_.value(Op::And, b_.value(Op::Gt, v, zero()), b_.value(Op::Lt, v, b_.constant(1.0)));
             }
+            /// Source value i in the reverse sweep: a data column read again
+            /// where it is used (#361) -- the copy the forward sweep read at
+            /// the top of the block would otherwise stay live, in a register,
+            /// across the whole sweep (a pillar's slot and coefficient, read
+            /// by its CurveAccum at the very end), and the device code cannot
+            /// reload it itself, the data and the adjoints it writes being
+            /// two pointers it cannot prove apart.
+            std::int32_t reread(std::int32_t i)
+            {
+                const Inst &in = code(i);
+                return in.op == Op::Data ? b_.raw(Op::Data, in.a) : r_[i];
+            }
 
             /// After a region [head, end]: the adjoints its two sides left
             /// different become phis; those of the region's own values end.
@@ -609,7 +621,7 @@ namespace quantModeling::scripting::ir
                             b_.raw(Op::GridLevAccum, a, A, B);
                             break;
                         case Op::CurveShift: // the pillar's adjoint, through the row's slot and coefficient
-                            b_.raw(Op::CurveAccum, a, r_[in.a], r_[in.b], in.x);
+                            b_.raw(Op::CurveAccum, a, reread(in.a), reread(in.b), in.x);
                             break;
                         default: // nothing flows into constants, data, logic
                             break;

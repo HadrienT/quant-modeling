@@ -782,7 +782,7 @@ namespace quantModeling::scripting::ir
         p.init = init_block(p.layout);
         p.step = step_block(p.layout);
         for (const Block &b : script.blocks)
-            p.events.push_back(bind_event(b, p.layout));
+            p.events.push_back(hoist_invariants(bind_event(b, p.layout)));
         return p;
     }
 

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <string>
@@ -516,6 +517,108 @@ namespace quantModeling
                 << (smooth ? "C1" : "linear") << " ramp, Black-Scholes gamma " << bs_gamma;
             EXPECT_LT(gamma.std_error(), 0.1 * bs_gamma); // so that a factor 2 cannot hide in the error
         }
+    }
+
+    // #361 lot 2: a path-level block's market computations leave the
+    // regions. A fuzzy if whose two branches each read exp(theta dat) (a
+    // date's discount factor on a forward curve) computes it once, ahead of
+    // the if; the value keeps its bits, the adjoint its value to rounding.
+    namespace
+    {
+        ir::Block discount_in_both_branches()
+        {
+            using ir::Op;
+            ir::Builder b;
+            const std::int32_t s = b.input(Op::State, 0), th = b.input(Op::Theta, 0), dat = b.input(Op::Data, 0);
+            const std::int32_t degree = b.value(Op::Up, s, -1, 0.5);
+            const std::int32_t fi = b.raw(Op::FuzzyIf, degree, -1);
+            b.open_scope();
+            const std::int32_t t = b.mul(s, b.value(Op::Exp, b.mul(th, dat)));
+            b.close_scope();
+            const std::int32_t fe = b.raw(Op::FuzzyElse, fi);
+            b.at(fi).c = fe;
+            b.open_scope();
+            const std::int32_t e = b.add(s, b.value(Op::Exp, b.mul(th, dat)));
+            b.close_scope();
+            const std::int32_t end = b.raw(Op::FuzzyEnd, fi);
+            b.at(fe).c = end;
+            const std::int32_t phi = b.raw(Op::FuzzyPhi, t, e, fi);
+            ir::Block out = b.take();
+            out.outs.push_back({Op::State, 0, ir::kPrimal, phi, false});
+            return out;
+        }
+
+        std::size_t first(const ir::Block &b, ir::Op op)
+        {
+            for (std::size_t k = 0; k < b.code.size(); ++k)
+                if (b.code[k].op == op)
+                    return k;
+            return b.code.size();
+        }
+    } // namespace
+
+    TEST(ScriptIrHoist, TheBranchesDiscountFactorIsComputedOnceAheadOfTheIf)
+    {
+        const ir::Block src = discount_in_both_branches();
+        const ir::Block hoisted = ir::hoist_invariants(src);
+        const auto exps = [](const ir::Block &b)
+        { return std::count_if(b.code.begin(), b.code.end(), [](const ir::Inst &in)
+                               { return in.op == ir::Op::Exp; }); };
+        ASSERT_EQ(exps(src), 2);
+        EXPECT_EQ(exps(hoisted), 1);
+        EXPECT_LT(first(hoisted, ir::Op::Exp), first(hoisted, ir::Op::FuzzyIf));
+
+        const ir::Block adj_src = ir::adjoint(src), adj_hoisted = ir::adjoint(hoisted);
+        const double theta[1] = {-0.03}, data[1] = {0.75};
+        // else alone, blended, then alone
+        for (const double s0 : {-1.0, -0.2, 0.1, 0.4, 2.0})
+        {
+            double prices[2], ds[2], dth[2];
+            for (int h = 0; h < 2; ++h)
+            {
+                const ir::Block &primal = h ? hoisted : src, &adj = h ? adj_hoisted : adj_src;
+                std::vector<double> val(std::max(primal.code.size(), adj.code.size()));
+                double state[1] = {s0}, state_adjoint[1] = {1.0}, theta_adjoint[1] = {0.0};
+                ir::Frame f;
+                f.state = state;
+                f.theta = theta;
+                f.data = data;
+                ir::run_block(primal, f, val.data());
+                prices[h] = state[0];
+                state[0] = s0; // the adjoint recomputes from the checkpointed state
+                f.state_adjoint = state_adjoint;
+                f.theta_adjoint = theta_adjoint;
+                ir::run_block(adj, f, val.data());
+                ds[h] = state_adjoint[0];
+                dth[h] = theta_adjoint[0];
+            }
+            EXPECT_EQ(prices[0], prices[1]) << "s = " << s0; // the same bits
+            EXPECT_NEAR(ds[1], ds[0], 1e-14 * std::abs(ds[0])) << "s = " << s0;
+            EXPECT_NEAR(dth[1], dth[0], 1e-14 * std::abs(dth[0])) << "s = " << s0;
+            EXPECT_NE(dth[0], 0.0) << "s = " << s0;
+        }
+    }
+
+    TEST(ScriptIrHoist, ABlockWithNothingInsideARegionIsUnchanged)
+    {
+        using ir::Op;
+        ir::Builder b;
+        const std::int32_t s = b.input(Op::State, 0);
+        const std::int32_t df = b.value(Op::Exp, b.mul(b.input(Op::Theta, 0), b.input(Op::Data, 0)));
+        const std::int32_t cond = b.value(Op::Gt, s, b.constant(1.0));
+        const std::int32_t if_id = b.raw(Op::If, cond);
+        b.open_scope();
+        const std::int32_t t = b.mul(s, df);
+        b.close_scope();
+        const std::int32_t else_id = b.raw(Op::Else, if_id);
+        const std::int32_t end = b.raw(Op::EndIf, if_id);
+        b.at(if_id).b = else_id;
+        b.at(if_id).c = end;
+        b.at(else_id).c = end;
+        const std::int32_t phi = b.raw(Op::Phi, t, s, if_id);
+        ir::Block src = b.take();
+        src.outs.push_back({Op::State, 0, ir::kPrimal, phi, false});
+        EXPECT_EQ(ir::hoist_invariants(src), src);
     }
 
 } // namespace quantModeling

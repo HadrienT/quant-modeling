@@ -168,6 +168,134 @@ namespace quantModeling::scripting::ir
         return id;
     }
 
+    // ── path-invariant values out of the regions ───────────────────────────
+
+    namespace
+    {
+        /// Operations whose value depends only on their operands: safe to
+        /// compute ahead of the region that reads them.
+        bool pure(Op op)
+        {
+            switch (op)
+            {
+                case Op::Add:
+                case Op::Sub:
+                case Op::Mul:
+                case Op::Div:
+                case Op::Pow:
+                case Op::Neg:
+                case Op::Min:
+                case Op::Max:
+                case Op::Log:
+                case Op::Exp:
+                case Op::Sqrt:
+                case Op::Abs:
+                case Op::Ncdf:
+                case Op::InvNcdf:
+                case Op::Smooth:
+                case Op::Eq:
+                case Op::Ne:
+                case Op::Gt:
+                case Op::Ge:
+                case Op::Lt:
+                case Op::Le:
+                case Op::And:
+                case Op::Or:
+                case Op::Not:
+                case Op::Select:
+                case Op::Up:
+                case Op::Tent:
+                case Op::CurveShift:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    } // namespace
+
+    Block hoist_invariants(const Block &b)
+    {
+        const auto n = static_cast<std::int32_t>(b.code.size());
+        // invariant: no path in it; market: reads the market (Data, Theta).
+        std::vector<char> invariant(static_cast<std::size_t>(n), 0), market(invariant), hoist(invariant);
+        const auto operands_of = [&](const Inst &in, auto &&f)
+        {
+            const unsigned ops = value_operands(in.op);
+            if ((ops & 1u) && in.a >= 0)
+                f(in.a);
+            if ((ops & 2u) && in.b >= 0)
+                f(in.b);
+            if ((ops & 4u) && in.c >= 0)
+                f(in.c);
+        };
+        bool inside = false; // a value to move sits inside a region
+        int depth = 0;
+        for (std::int32_t k = 0; k < n; ++k)
+        {
+            const Inst &in = b.code[static_cast<std::size_t>(k)];
+            const auto i = static_cast<std::size_t>(k);
+            switch (in.op)
+            {
+                case Op::If:
+                case Op::FuzzyIf:
+                    ++depth;
+                    continue;
+                case Op::EndIf:
+                case Op::FuzzyEnd:
+                    --depth;
+                    continue;
+                case Op::Const:
+                case Op::Param:
+                    invariant[i] = 1;
+                    continue;
+                case Op::Data:
+                case Op::Theta:
+                    invariant[i] = market[i] = 1;
+                    continue;
+                default:
+                    break;
+            }
+            if (!pure(in.op))
+                continue;
+            bool inv = true, mkt = in.op == Op::CurveShift;
+            operands_of(in,
+                        [&](std::int32_t o)
+                        {
+                            inv = inv && invariant[static_cast<std::size_t>(o)];
+                            mkt = mkt || market[static_cast<std::size_t>(o)];
+                        });
+            invariant[i] = inv;
+            market[i] = inv && mkt;
+            hoist[i] = market[i];
+            inside = inside || (hoist[i] && depth > 0);
+        }
+        if (!inside)
+            return b;
+        // What a moved value reads moves with it (it is invariant too).
+        for (std::int32_t k = n - 1; k >= 0; --k)
+            if (hoist[static_cast<std::size_t>(k)])
+                operands_of(b.code[static_cast<std::size_t>(k)],
+                            [&](std::int32_t o)
+                            { hoist[static_cast<std::size_t>(o)] = 1; });
+
+        Rebuilder r(b);
+        for (std::int32_t k = 0; k < n; ++k)
+            if (hoist[static_cast<std::size_t>(k)])
+                r.copy(k);
+        for (std::int32_t k = 0; k < n; ++k)
+            if (!hoist[static_cast<std::size_t>(k)])
+                r.copy(k);
+        Block out = r.b.take();
+        for (const Out &o : b.outs)
+            out.outs.push_back({o.cls, o.index, o.tag, r[o.value], o.add});
+        out.max_spot = b.max_spot;
+        out.max_df = b.max_df;
+        out.max_surv = b.max_surv;
+        out.max_fwd = b.max_fwd;
+        out.quantities = b.quantities;
+        return out;
+    }
+
     // ── dead code ──────────────────────────────────────────────────────────
 
     void remove_dead_code(Block &b)

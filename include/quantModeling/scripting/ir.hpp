@@ -449,6 +449,28 @@ namespace quantModeling::scripting::ir
     void remove_dead_code(Block &b);
 
     /**
+     * @brief Moves a path-level block's path-invariant computations ahead of
+     *        its regions (#361, lot 2).
+     *
+     * A value is path-invariant when it is a constant, a term, a data
+     * column or a parameter, or a pure operation on path-invariant values.
+     * Those that compute something from the market (they read `Data`,
+     * `Theta` or `CurveShift`: a date's discount factor on a forward curve,
+     * exp(theta dat + pillar shifts)) are computed once, at the top of the
+     * block, rather than in each branch of each `if` that reads them; the
+     * Builder's sharing then merges the branches' copies, and the adjoint
+     * walks their chain back once, after the regions, instead of once per
+     * branch. Plain reads stay where they are (hoisting a load only
+     * lengthens its life).
+     *
+     * The values are the same operations on the same operands: a price
+     * keeps its bits. The adjoint adds the branches' adjoints before the
+     * chain rather than after, which may move its last bits. A block with
+     * nothing to move inside a region is returned unchanged.
+     */
+    Block hoist_invariants(const Block &b);
+
+    /**
      * @brief The script's events as IR, from the tree the front-end passes
      *        left (variable indexing, domains, df and barrier lookups) --
      *        what scripting::compile_script reads.
