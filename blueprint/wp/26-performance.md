@@ -3136,6 +3136,55 @@ Tests:
 - `Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta`: the conditioned digital's β above 1.2, against below 0.8 for log-Euler; the same price; the coarse conditioning declined with a bridge survival; the device declines.
 - The bench's runs above.
 
+### 26.6 Autocall triggers: the redemption as a knock-out's rebate, no path splitting (#370, L1, 2026-12-03)
+
+**The question.** An autocall's triggers are indicators at dates, as a daily barrier's are (§26.3). #370 proposed path splitting (Burgos & Giles 2012): at each date, the step into the date is split into its trigger and no-trigger branches, each drawn conditionally and weighted by its probability. It asked for two things to be measured first: the cost of splitting against the variance it removes, and how much the last date alone gives.
+
+**Measured** (`qm_mlmc_conditional_bench 200000 6 {euler|before} phoenix`). The setup:
+- the skewed local vol of §26, PCG32, fixed levels 0..6;
+- the library's `phoenix-autocall` with its levels on 100: autocall 100, coupon barrier 70 with memory, protection 60, two years, semi-annual;
+- the coarse path conditioned on the fine one in every smoothed row;
+- cost = (Σ √(V_l C_l))².
+
+The first three rows are the bench's cases. They were first measured on a temporary patch, then with L1's `knockOutAbove(L, R)`: the same numbers to the last digit. The last row needs the weight in the script, so it was measured on the patch only (the comment on #370).
+
+| Writing | Price, log-Euler | β, cost: log-Euler | β, cost: Milstein before dates |
+|---|---|---|---|
+| hard (the library's) | 979.47 ± 0.48 | 0.55, 29.5 M | 0.95, 8.36 M |
+| last date by `lastStepDigital` / `lastStepPut` | 979.45 ± 0.46 | 0.59, 20.8 M (÷1.4) | 0.99, 5.33 M (÷1.6) |
+| + the autocall as `knockOutAbove(100, redemption)` | 979.27 ± 0.41 | 0.59, **11.8 M (÷2.5)** | **1.31, 2.35 M (÷3.6)** |
+| the same without memory, the coupon in closed form too | | 0.59, ÷1.08 more | 1.44, ÷1.14 more |
+
+What it says:
+1. **The autocall trigger needs no splitting.** Its branch ends the product, and its payment is known before the step. So it is a knock-out whose rebate is paid at the date with the probability of the knocked-out side. Unbiased, one path, no extra draw. It is most of the gain.
+2. **The last date alone** (the European knock-in at the protection) gives ÷1.4 to ÷1.6.
+3. **The coupon barrier is not worth splitting.** Without memory, its coupon given survival has a closed form, which is the best a split could do with no cost and no roulette noise: 8 to 14 % more. The memory makes the split necessary, and its branches or Russian roulette would cost more than that.
+4. **β reaches 1.3 only with Milstein before the dates** (§26.5: CPU only, not the default route). Under log-Euler the gain is a constant ÷2.5.
+5. **The rebate must be paid on the weight's difference.** The first attempt paid R · d / (1 − d) from `lastStepDigital` on the weighted payment, and it was biased (−2 % on level 0, worse on the finer levels). A path whose survival falls below 1e-14 is dead (§26.4), and its rebate, almost R, went with it.
+
+**L1: the language.** `knockOutAbove(L, R)` / `knockOutBelow(L, R)`. The rebate R is paid at the date where the path is knocked out:
+- `prepare_knock_outs` writes `#knockout_before = #knockout` before the knock-out and `pays R * (#knockout_before - #knockout)` after it, outside the payments it weights. Given the path before the step, w_before − w_before p = w_before (1 − p): R times the probability of the knocked-out side.
+- R is evaluated at the front of the date, before its other statements, so it reads the dates before (an autocall's missed coupons).
+- R cannot read the date's `spot()`, `fwd()` or a model quantity: those are the conditioned step's.
+- A knock-out with a rebate is the only knock-out of its date: a corridor's two sides would each need their own probability.
+- As the threshold (`knock_outs_as_thresholds`, or a level not known today), the same two statements pay R where the threshold sets the weight to 0: the hard script on the same draws. Under `fuzzy`, the rebate is smoothed with the threshold.
+- The statements are ordinary ones, so the interpreter, the tape, the IR and the compiled kernels need nothing new.
+
+Tests:
+- `tests/testKnockOut.cpp`:
+  - the writer's fixed point and the refusals;
+  - one date against the closed form;
+  - a quarterly phoenix with memory against the hard script, with a smaller error, under Black-Scholes and local vol;
+  - as the threshold, the hard script to 1e-10;
+  - the adjoint delta of an autocall with its last date in closed form against the bump, with no smoothing.
+- `ScriptIrKnockOut` (the IR's engine on the CPU against the tape) and `GpuScriptsTest.KnockOutsGiveTheCpuNumbers`: an autocall with rebates.
+- `api/app/assistant/prompt.py`: an autocall example, checked against the parser.
+
+**Left:**
+- **L2: levels relative to a fixing still to come.** The library's s0 is fixed on 2027-01-04, after today, so `autocall * s0` is not known today and every knock-out falls back to its threshold (§26.4, L2).
+- **L3: the library's phoenix** on the knock-out and its last date in closed form. Its greeks: the coupon stays an indicator, so their second run keeps the measured smoothing for it.
+- **L4: the coupon by Russian roulette in the greeks' run only.** Branch "paid" or "missed" with a fixed probability q, the step conditioned into the branch, weight p_branch / q. This removes the last smoothing, at the cost of the roulette's noise. Measure it against bump-and-reprice.
+
 ## 27. The adjoint's fold on the card: no host time between the launches (#361, 2026-11-24)
 
 **What §25 found.** At 1M paths on the page's SLV grid, about 220 ms of a 550 ms call went between the adjoint's launches. Each launch:

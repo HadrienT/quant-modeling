@@ -63,7 +63,8 @@ namespace quantModeling::scripting
                         NodeConst level;
                         level.value = w->level;
                         out += pad(depth) + w->function() + "(" +
-                               (w->arguments.empty() ? expr(level) : expr(*w->arguments[0])) + ")\n";
+                               (w->arguments.empty() ? expr(level) : expr(*w->arguments[0])) +
+                               (w->arguments.size() > 1 ? ", " + expr(*w->arguments[1]) : std::string()) + ")\n";
                     }
                     return; // the weight's start at 1, written by no one
                 }

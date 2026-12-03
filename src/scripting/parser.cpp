@@ -325,7 +325,9 @@ namespace quantModeling::scripting
     // model computes while it draws the step into the date conditioned on
     // survival (Glasserman & Staum 2001); every payment from this date on is
     // multiplied by the weight (visitors/knock_outs.hpp). L is any
-    // expression known today: ScriptedProduct resolves it.
+    // expression known today: ScriptedProduct resolves it. An optional
+    // second argument, knockOutAbove(L, R), is a rebate R paid at the date
+    // if the path is knocked out there (issue #370).
     ExprTree Parser::parse_knock_out()
     {
         const Token &tok = current();
@@ -337,6 +339,13 @@ namespace quantModeling::scripting
         weight->kind = StepQuantity::KnockOut;
         weight->above = above;
         weight->arguments.push_back(parse_expr());
+        // knockOutAbove(L, rebate) (issue #370): the rebate is paid at the
+        // date where the path is knocked out (prepare_knock_outs).
+        if (check(TokenKind::Comma))
+        {
+            advance();
+            weight->arguments.push_back(parse_expr());
+        }
         expect(TokenKind::RParen, (std::string("')' to close '") + name + "(...)'").c_str());
 
         auto target = std::make_unique<NodeVar>();

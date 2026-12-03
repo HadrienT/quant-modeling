@@ -37,6 +37,21 @@
  *    -- the weight of a date applies to that date's payments too, whatever
  *    the order written -- starts the weight at 1 on the first date, and
  *    multiplies every `pays` from the first knock-out's date on by it;
+ *  - a rebate, knockOutAbove(L, R) (issue #370): R is paid at the date if
+ *    the path is knocked out there. Given the path before the step, that
+ *    happens with probability 1 - p, so the conditioned path pays
+ *    R (w_before - w_before p) = R (#knockout_before - #knockout), a
+ *    payment the pass writes right after the knock-out and does not weight
+ *    again. Unbiased, one path, no extra draw: an autocall's redemption,
+ *    known before the step, is such a rebate (the measurement against
+ *    splitting the path at the date is on #370). The weight's difference,
+ *    not R (1 - p) / p on the weighted payment: a path whose p underflows
+ *    is dead (knock_out.hpp), and its rebate, almost R, must stay. R is
+ *    evaluated at the front of the date, before its other statements, and
+ *    may not read the date's spot (the conditioned one); the knock-out is
+ *    the only one of its date, a corridor's two sides would need the
+ *    probability of each. As the threshold (as_thresholds) the same two
+ *    statements pay R where the threshold sets the weight to 0;
  *  - resolve_knock_out_levels(), once the historical fixings are replayed:
  *    the model needs the level before it simulates, so it must be known
  *    today -- numbers, variables set on past dates (`s0 = spot()` on a fixing
@@ -97,6 +112,74 @@ namespace quantModeling::scripting
             auto v = std::make_unique<NodeVar>();
             v->name = NodeStepQuantity::kKnockOutVariable;
             return v;
+        }
+
+        /// Whether a rebate reads what the conditioned step changes: the
+        /// date's spot, a forward on it, a model quantity.
+        class ReadsTheStep final : public ConstVisitor
+        {
+          public:
+            bool found = false;
+            void visit(const NodeSpot &) override { found = true; }
+            void visit(const NodeFwd &) override { found = true; }
+            void visit(const NodeStepQuantity &) override { found = true; }
+        };
+
+        inline ExprTree variable(const char *name)
+        {
+            auto v = std::make_unique<NodeVar>();
+            v->name = name;
+            return v;
+        }
+        template <class N>
+        ExprTree collect(std::unique_ptr<N> inner)
+        {
+            auto c = std::make_unique<NodeCollect>();
+            c->arguments.push_back(std::move(inner));
+            return c;
+        }
+
+        /// knockOutAbove(L, R) on this event: `#knockout_before = #knockout`
+        /// before it, `pays R * (#knockout_before - #knockout)` after it.
+        inline void expand_rebate(Event &event)
+        {
+            std::size_t n = 0, at = 0;
+            NodeStepQuantity *with_rebate = nullptr;
+            for (std::size_t i = 0; i < event.statements.size(); ++i)
+                if (NodeStepQuantity *w = statement_weight(event.statements[i]))
+                {
+                    ++n;
+                    if (w->arguments.size() > 1)
+                        with_rebate = w, at = i;
+                }
+            if (with_rebate == nullptr)
+                return;
+            if (n > 1)
+                throw InvalidInput("a knockOutAbove() / knockOutBelow() with a rebate is the only knock-out of its "
+                                   "date: the rebate needs the probability of its own side");
+            ExprTree rebate = std::move(with_rebate->arguments[1]);
+            with_rebate->arguments.pop_back();
+            ReadsTheStep reads;
+            rebate->accept(reads);
+            if (reads.found)
+                throw InvalidInput("the rebate of knockOutAbove() / knockOutBelow() is known before the date: it "
+                                   "cannot read the date's spot(), fwd() or a model quantity");
+
+            auto save = std::make_unique<NodeAssign>();
+            save->arguments.push_back(variable(NodeStepQuantity::kKnockOutBeforeVariable));
+            save->arguments.push_back(variable(NodeStepQuantity::kKnockOutVariable));
+            auto removed = std::make_unique<NodeSub>();
+            removed->arguments.push_back(variable(NodeStepQuantity::kKnockOutBeforeVariable));
+            removed->arguments.push_back(variable(NodeStepQuantity::kKnockOutVariable));
+            auto amount = std::make_unique<NodeMult>();
+            amount->arguments.push_back(std::move(rebate));
+            amount->arguments.push_back(std::move(removed));
+            auto pays = std::make_unique<NodePays>();
+            pays->arguments.push_back(std::move(amount));
+
+            auto &st = event.statements;
+            st.insert(st.begin() + static_cast<std::ptrdiff_t>(at) + 1, collect(std::move(pays)));
+            st.insert(st.begin() + static_cast<std::ptrdiff_t>(at), collect(std::move(save)));
         }
 
         /// pays X -> pays #knockout * X, inside ifs too.
@@ -201,6 +284,9 @@ namespace quantModeling::scripting
             for (ExprTree &statement : events[i].statements)
                 if (statement)
                     statement->accept(weigh);
+        // After the weighting: the rebate is paid on the weight it removes.
+        for (Event &event : events)
+            expand_rebate(event);
         if (!as_thresholds)
             return true;
         for (Event &event : events)

@@ -203,8 +203,13 @@ namespace quantModeling::scripting
         /// multiplies every payment from the first knock-out's date on
         /// (scripting/visitors/knock_outs.hpp). The level is an expression in
         /// `arguments[0]` until ScriptedProduct resolves it to a number --
-        /// it must be known today -- and moves it to `level`.
+        /// it must be known today -- and moves it to `level`. A rebate,
+        /// knockOutAbove(L, R), is `arguments[1]` until prepare_knock_outs
+        /// turns it into a payment (issue #370).
         static constexpr const char *kKnockOutVariable = "#knockout";
+        /// knockOutAbove(L, R) (issue #370): the weight before the date's
+        /// knock-out, so that the rebate R is paid on what it removes.
+        static constexpr const char *kKnockOutBeforeVariable = "#knockout_before";
 
         bool computed_strike() const { return !arguments.empty() && kind != StepQuantity::KnockOut; }
 
