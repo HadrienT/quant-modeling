@@ -109,13 +109,13 @@ namespace quantModeling
     }
 
     // A fuzzy if picks its mode from its degree and blends as the
-    // interpreter, without a bare product either.
+    // interpreter, in plain operators (issue #361, lot 1).
     TEST(ScriptCudaCodegen, FuzzyIfsGenerate)
     {
         const std::string src = source_of("2027-06-01\n    if spot() > 100 then pays 1 else pays 0 endIf\n", true);
         EXPECT_NE(src.find("qm_up("), std::string::npos) << src;
         EXPECT_NE(src.find("<= 0.0 ? 1 : ("), std::string::npos) << src;
-        EXPECT_EQ(src.find(" * "), std::string::npos) << src;
+        EXPECT_EQ(src.find("_rn("), std::string::npos) << src;
     }
 
     // What cannot be generated is refused with a reason (the interpreter
