@@ -1287,3 +1287,13 @@ entry any more (`QM_SCRIPT_ADJOINT_CAPPED=1` forces it for its test). On
 
 Responses unchanged to rounding (npv identical, risks within 5e-13 of the
 risk, far less of the largest); the flat-rate bench cases unchanged.
+
+- **Lot 4 set aside: nothing to take.** It was to blend, after a smoothed
+  `if`, only the variables a branch changes. The lowering already blends
+  only those either block writes (the interpreter's `affectedVars`, which
+  the CPU's bits require), and none of phoenix's 18 blends has two equal
+  sides. Issue #361 is closed with lots 1 to 3.
+- **The remaining CPU/GPU gap under SLV is conditioning, not a bug.** Below
+  Feller (2kθ < ξ²) the variance parameters' risks differ from the tape by
+  up to 1.3e-8 of the largest risk; one ulp on θ moves the GPU's own risks
+  by 2.1e-8, and with Feller held the gap is 3.9e-15 (issue #311).
