@@ -4,12 +4,13 @@
 Three levels (CLAUDE.md, "Tests: three levels"):
 
   level 1, while developing (default): the C++ tests whose sources depend on a
-      changed file (Ninja's recorded dependencies) or that read a changed data
-      file at run time (a directory CMakeLists.txt hands them in a *_DIR
-      definition: the script library, tests/data), the GPU tests only when the
-      change reaches them (all of them when it reaches the CUDA code), the API
-      tests that import a changed module (all of them when none does), and the
-      front end's typecheck, lint and vitest when web/ changed;
+      changed file (Ninja's recorded dependencies, plus the header named like a
+      changed .cpp) or that read a changed data file at run time (a directory
+      CMakeLists.txt hands them in a *_DIR definition: the script library,
+      tests/data), the GPU tests only when the change reaches them (all of them
+      when it reaches src/gpu/ or the compiled-script kernel), the API tests
+      that import a changed module (all of them when none does, as for a
+      router), and the front end's typecheck, lint and vitest when web/ changed;
   level 2, before opening a PR (--pr): the whole CPU suite, the whole GPU suite
       when the change reaches the CUDA code (the CI has no GPU), the whole
       pytest when the API, the bindings or the library changed;
