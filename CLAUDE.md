@@ -195,6 +195,7 @@ The project's "JIRA" is the repository's **GitHub Issues**. `gh` is authenticate
 
 - **At the start of a session**: `gh issue list --state open`.
 - **Issue handled** → `gh issue close <n> --comment "done in <sha>"`.
+- **Waiting on a PR's CI**: hand it to the `ci-watcher` subagent (`.claude/agents/ci-watcher.md`, Haiku) with the PR number rather than polling `gh` in the main session; it reports "green" or the failing job with the useful lines of its log, and never pushes or merges.
 - **Never** a markdown handoff file between sessions. A task that outlives the session is
   an issue.
 - Large pieces of **design** live in `blueprint/wp/*.md`; the issue points to them, it does
