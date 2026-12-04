@@ -16,12 +16,32 @@ Three levels (CLAUDE.md, "Tests: three levels"):
   level 3, the CI: everything but the GPU, as before.
 
     scripts/test_affected.py [--pr] [--base origin/main] [--build-dir build-cuda]
-                             [--range A..B] [--dry-run]
+                             [--range A..B | --files F...] [--dry-run]
+                             [--verbose]
 
 --range lists the files changed by a commit range instead of the working tree
 against --base (to check what a past change would have run); --dry-run prints
 the selection without building or running. The C++ selection reads the
 dependencies of an up-to-date build: the script builds the test targets first.
+
+Output (issue #434): the build, ctest, pytest and the front end's checks write
+their whole output to a log, <build dir>/test-runs/<timestamp>.log (latest.log
+points at the newest; scripts/test_watch.py follows it from another
+terminal), and the terminal gets one line per step as it ends:
+
+    == CPU suite (all): 1638 passed, 0 failed, 3 skipped, 1 min 34 s
+    == GPU suite (all): 114 passed, 1 failed, exit 8, 29 min 00 s
+       FAILED GpuExposureTest.CvaMatchesCpu (Failed)
+         <that test's whole output>
+    full log: build-cuda/test-runs/20261204-173200.log
+    result: FAILED (GPU suite (all)), exit 8
+
+Every failure is printed in full, never cut: a failed test's whole output, a
+failed build's compiler messages, the type checker's or the linter's whole
+report. A step that fails without a failure this script can read prints its
+whole output (less ctest's lines for tests that passed). --verbose streams
+every step's output to the terminal as well, as the script used to.
+The exit status is the first failing step's, 0 when everything passed.
 """
 
 from __future__ import annotations
@@ -29,9 +49,14 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from typing import TextIO
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_RE = re.compile(r"^\s*TEST(?:_F|_P)?\(\s*(\w+)\s*,", re.MULTILINE)
@@ -46,7 +71,7 @@ def data_dirs() -> dict[str, str]:
     CMakeLists.txt passes them in (QM_PRODUCT_LIBRARY_DIR -> the script
     library): no compiler dependency records them, so a change there is
     found by the macro's name instead."""
-    text = (ROOT / "CMakeLists.txt").read_text()
+    text = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     return {
         m.group(1): m.group(2).rstrip("/") + "/" for m in DATA_DIR_RE.finditer(text)
     }
@@ -65,14 +90,16 @@ def data_readers(changed: list[str]) -> set[str]:
     readers = set()
     for f in (ROOT / "tests").rglob("*"):
         if f.suffix in (".cpp", ".hpp", ".h", ".cu") and f.is_file():
-            text = f.read_text(errors="replace")
+            text = f.read_text(encoding="utf-8", errors="replace")
             if any(m in text for m in macros):
                 readers.add(str(f))
     return readers
 
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, **kw)
+    return subprocess.run(
+        cmd, cwd=ROOT, text=True, encoding="utf-8", capture_output=True, **kw
+    )
 
 
 def changed_files(base: str, rng: str | None) -> list[str]:
@@ -109,8 +136,17 @@ def suites_of(sources: list[str]) -> list[str]:
     for s in sources:
         p = ROOT / s
         if p.exists():
-            names.update(TEST_RE.findall(p.read_text(errors="replace")))
+            names.update(
+                TEST_RE.findall(p.read_text(encoding="utf-8", errors="replace"))
+            )
     return sorted(names)
+
+
+def suite_filter(suites: list[str]) -> str:
+    """The ctest -R pattern for these gtest suites. A value-parameterised
+    suite's tests are named Instantiation/Suite.Test/Param, hence the
+    optional prefix."""
+    return r"^([^./]+/)?(" + "|".join(suites) + r")\."
 
 
 def paired_headers(src_cpp: str) -> set[str]:
@@ -159,6 +195,33 @@ def reaches_kernels(build: Path, changed: list[str]) -> bool:
     return any(ninja_deps(build, t) & absolute for t in targets)
 
 
+def script_tests(changed: list[str]) -> set[str]:
+    """The tests of the repository's scripts (scripts/tests/) a change
+    reaches: a changed test itself, for scripts/<name>.py the tests named
+    test_<name>*.py or that load "<name>", all of them when a helper of the
+    test directory changed."""
+    folder = ROOT / "scripts" / "tests"
+    if not folder.is_dir():
+        return set()
+    every = {t.relative_to(ROOT).as_posix() for t in folder.glob("test_*.py")}
+    picked = set()
+    for c in changed:
+        p = Path(c)
+        if c.startswith("scripts/tests/"):
+            if p.name.startswith("test_") and p.suffix == ".py":
+                picked.add(c)
+            elif p.suffix == ".py":  # conftest, helpers
+                picked |= every
+        elif c.startswith("scripts/") and p.suffix == ".py" and len(p.parts) == 2:
+            picked |= {
+                t.relative_to(ROOT).as_posix()
+                for t in folder.glob("test_*.py")
+                if t.name.startswith(f"test_{p.stem}")
+                or f'"{p.stem}"' in t.read_text(encoding="utf-8", errors="replace")
+            }
+    return {t for t in picked if (ROOT / t).exists()}
+
+
 def python_selection(changed: list[str], level2: bool) -> tuple[list[str], bool]:
     """(API test files, run-all)."""
     api = [c for c in changed if c.startswith("api/")]
@@ -168,7 +231,7 @@ def python_selection(changed: list[str], level2: bool) -> tuple[list[str], bool]
     if any(c.startswith("bindings/") for c in changed):
         return [], True
     tests = ROOT / "api" / "tests"
-    picked = set()
+    picked = set(script_tests(changed))
     for c in api:
         p = Path(c)
         if (
@@ -192,7 +255,7 @@ def python_selection(changed: list[str], level2: bool) -> tuple[list[str], bool]
             t.relative_to(ROOT).as_posix()
             for t in tests.rglob("test_*.py")
             if t.name.startswith(f"test_{short}")
-            or pat.search(t.read_text(errors="replace"))
+            or pat.search(t.read_text(encoding="utf-8", errors="replace"))
         }
         if not hits:
             # No test imports it (a router reached through the app's client):
@@ -202,7 +265,535 @@ def python_selection(changed: list[str], level2: bool) -> tuple[list[str], bool]
     return sorted(picked), False
 
 
-def main() -> int:
+# ---------------------------------------------------------------------------
+# Running the steps: whole output to the log, a compact report to the terminal
+# ---------------------------------------------------------------------------
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+KEEP_LOGS = 50  # runs kept in <build dir>/test-runs (a --pr run is ~370 KB)
+INDENT = "     "  # a failure's output, under its "FAILED" line
+
+
+@dataclass
+class Step:
+    name: str
+    kind: str  # build, ctest, pytest, vitest, tsc, eslint: how to read its output
+    cmd: list[str]
+
+
+@dataclass
+class Failure:
+    title: str  # "FAILED Suite.Test (Failed)"; empty for a block of output alone
+    output: list[str]  # printed in full under the title
+
+
+@dataclass
+class Outcome:
+    counts: str  # "1638 passed, 0 failed, 3 skipped", "ok, 4 warnings"
+    failures: list[Failure]
+
+
+def duration(seconds: float) -> str:
+    s = int(round(seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s // 3600} h {s % 3600 // 60:02d} min"
+
+
+def trim(lines: list[str]) -> list[str]:
+    """Without the blank lines at both ends."""
+    lo, hi = 0, len(lines)
+    while lo < hi and not lines[lo].strip():
+        lo += 1
+    while hi > lo and not lines[hi - 1].strip():
+        hi -= 1
+    return lines[lo:hi]
+
+
+# ctest --output-on-failure prints each failed test's output right under its
+# result line, up to the next line ctest prints itself.
+CTEST_RESULT_RE = re.compile(
+    r"^\s*\d+/\d+ Test\s+#\d+: (\S+) \.*\s*(?:\*\*\*)?(.*?)\s+[\d.]+ sec\s*$"
+)
+CTEST_OWN_RE = re.compile(
+    r"^\s*Start\s+\d+: |^\s*\d+/\d+ Test\s+#|^\d+% tests passed|^Total Test time|"
+    r"^The following tests|^Label Time Summary|^No tests were found|"
+    r"^Errors while running CTest"
+)
+CTEST_LISTED_RE = re.compile(r"^\s*\d+ - (\S+) \((.+)\)\s*$")
+CTEST_TOTAL_RE = re.compile(r"^\d+% tests passed(?:, \d+ tests? failed)? out of (\d+)")
+
+
+def ctest_passed(status: str) -> bool:
+    return status == "Passed"
+
+
+def ctest_skipped(status: str) -> bool:
+    return status.startswith("Skipped") or status.startswith("Not Run (Disabled)")
+
+
+def parse_ctest(lines: list[str], rc: int) -> Outcome:
+    status: dict[str, str] = {}
+    output: dict[str, list[str]] = {}
+    listed: list[tuple[str, str]] = []  # "The following tests FAILED:"
+    current = None
+    in_list = False
+    total = None
+    no_tests = False
+    for line in lines:
+        if m := CTEST_RESULT_RE.match(line):
+            name, st = m.group(1), m.group(2)
+            status[name] = st
+            current = None if ctest_passed(st) or ctest_skipped(st) else name
+            if current:
+                output[current] = []
+            in_list = False
+            continue
+        if CTEST_OWN_RE.match(line):
+            current = None
+            in_list = line.startswith("The following tests FAILED")
+            no_tests = no_tests or line.startswith("No tests were found")
+            if m := CTEST_TOTAL_RE.match(line):
+                total = int(m.group(1))
+            continue
+        if current:
+            output[current].append(line)
+        elif in_list:
+            if m := CTEST_LISTED_RE.match(line):
+                listed.append((m.group(1), m.group(2)))
+            else:
+                in_list = False
+    failed = list(listed)
+    seen = {n for n, _ in failed}
+    failed += [
+        (n, st)
+        for n, st in status.items()
+        if n not in seen and not ctest_passed(st) and not ctest_skipped(st)
+    ]
+    passed = sum(ctest_passed(st) for st in status.values())
+    skipped = sum(ctest_skipped(st) for st in status.values())
+    if no_tests:
+        counts = "no test matched the selection"
+    else:
+        counts = f"{passed} passed, {len(failed)} failed"
+        if skipped:
+            counts += f", {skipped} skipped"
+        if total is not None and total != passed + len(failed) + skipped:
+            counts += (
+                f" (ctest counted {total}: "
+                f"{total - passed - len(failed) - skipped} result(s) unread, see the log)"
+            )
+    failures = [
+        Failure(f"FAILED {n} ({why})", trim(output.get(n, []))) for n, why in failed
+    ]
+    if rc != 0 and not failures:
+        # Failed without a failed test: say what ctest said, less the tests
+        # that passed.
+        kept = [
+            l
+            for l in lines
+            if not re.match(r"^\s*Start\s+\d+: ", l)
+            and not (
+                (m := CTEST_RESULT_RE.match(l))
+                and (ctest_passed(m.group(2)) or ctest_skipped(m.group(2)))
+            )
+        ]
+        failures = [Failure("output (no failed test named in it):", trim(kept))]
+    return Outcome(counts, failures)
+
+
+PYTEST_FINAL_RE = re.compile(
+    r"^=*\s*((?:\d+ [a-z]+|no tests ran)(?:, \d+ [a-z]+)*) in [\d.]+s\b"
+)
+PYTEST_SECTION_RE = re.compile(r"^=+ (.+?) =+$")
+PYTEST_KEPT = ("ERRORS", "FAILURES", "short test summary info")
+
+
+def parse_pytest(lines: list[str], rc: int) -> Outcome:
+    final = None
+    for line in reversed(lines):
+        if m := PYTEST_FINAL_RE.match(line):
+            final = line
+            n = {
+                word.rstrip("s") if word in ("errors", "warnings") else word: int(k)
+                for k, word in re.findall(r"(\d+) ([a-z]+)", m.group(1))
+            }
+            break
+    if final is None:
+        counts = "no pytest summary line"
+    else:
+        counts = f"{n.get('passed', 0)} passed, {n.get('failed', 0)} failed"
+        for key, label in (
+            ("error", "error(s)"),
+            ("skipped", "skipped"),
+            ("xfailed", "xfailed"),
+            ("xpassed", "xpassed"),
+            ("deselected", "deselected"),
+        ):
+            if n.get(key):
+                counts += f", {n[key]} {label}"
+    # The failures' sections in full (tracebacks, then the short summary),
+    # not the warnings summary between them.
+    detail: list[str] = []
+    titles: list[str] = []
+    keep = False
+    in_short = False
+    for line in lines:
+        if m := PYTEST_SECTION_RE.match(line):
+            keep = m.group(1) in PYTEST_KEPT
+            in_short = m.group(1) == "short test summary info"
+        if keep and line is not final:
+            detail.append(line)
+            if in_short and line.startswith(("FAILED ", "ERROR ")):
+                titles.append(line)
+    failures = [Failure(t, []) for t in titles]
+    if detail:
+        failures.append(Failure("", trim(detail)))
+    elif rc != 0:
+        failures.append(Failure("output (no failure section in it):", trim(lines)))
+    return Outcome(counts, failures)
+
+
+VITEST_TESTS_RE = re.compile(r"^\s*Tests\s+(.+?)\s+\(\d+\)\s*$")
+VITEST_FILES_RE = re.compile(r"^\s*Test Files\s+(.+?)\s+\(\d+\)\s*$")
+VITEST_ERRORS_RE = re.compile(r"^\s*Errors\s+(\d+) errors?")
+VITEST_BANNER_RE = re.compile(r"^⎯+ (Failed Tests|Failed Suites|Unhandled Errors?)\b")
+
+
+def parse_vitest(lines: list[str], rc: int) -> Outcome:
+    tests = files = None
+    errors = 0
+    start = end = None
+    for i, line in enumerate(lines):
+        if start is None and VITEST_BANNER_RE.match(line):
+            start = i
+        elif m := VITEST_FILES_RE.match(line):
+            files = dict(
+                (w, int(k)) for k, w in re.findall(r"(\d+) ([a-z]+)", m.group(1))
+            )
+            end = end if end is not None else i
+        elif m := VITEST_TESTS_RE.match(line):
+            tests = dict(
+                (w, int(k)) for k, w in re.findall(r"(\d+) ([a-z]+)", m.group(1))
+            )
+        elif m := VITEST_ERRORS_RE.match(line):
+            errors = int(m.group(1))
+    if tests is None:
+        counts = "no vitest summary line"
+    else:
+        counts = f"{tests.get('passed', 0)} passed, {tests.get('failed', 0)} failed"
+        for key in ("skipped", "todo"):
+            if tests.get(key):
+                counts += f", {tests[key]} {key}"
+    if files and files.get("failed") and not (tests or {}).get("failed"):
+        counts += f", {files['failed']} test file(s) failed"
+    if errors:
+        counts += f", {errors} error(s)"
+    failures: list[Failure] = []
+    if start is not None:
+        detail = trim(lines[start : end if end is not None and end > start else None])
+        failures = [
+            Failure("FAILED " + m.group(1).strip(), [])
+            for l in detail
+            if (m := re.match(r"^\s*FAIL\s+(.+)$", l))
+        ]
+        failures.append(Failure("", detail))
+    elif rc != 0:
+        failures = [Failure("output (no failure section in it):", trim(lines))]
+    return Outcome(counts, failures)
+
+
+def parse_tsc(lines: list[str], rc: int) -> Outcome:
+    errors = sum(bool(re.search(r"\berror TS\d+:", l)) for l in lines)
+    if rc == 0:
+        return Outcome("ok", [])
+    return Outcome(f"{errors} error(s)", [Failure("", trim(lines))])
+
+
+ESLINT_RE = re.compile(r"✖ (\d+) problems? \((\d+) errors?, (\d+) warnings?\)")
+
+
+def parse_eslint(lines: list[str], rc: int) -> Outcome:
+    found = next((m for l in lines if (m := ESLINT_RE.search(l))), None)
+    errors, warnings = (int(found.group(2)), int(found.group(3))) if found else (0, 0)
+    if rc == 0:
+        return Outcome("ok" + (f", {warnings} warning(s)" if warnings else ""), [])
+    return Outcome(
+        f"{errors} error(s), {warnings} warning(s)", [Failure("", trim(lines))]
+    )
+
+
+NINJA_STATUS_RE = re.compile(r"^\[\d+/\d+\] ")
+
+
+def parse_build(lines: list[str], rc: int) -> Outcome:
+    steps = sum(bool(NINJA_STATUS_RE.match(l)) for l in lines)
+    if rc == 0:
+        if any("ninja: no work to do" in l for l in lines):
+            return Outcome("up to date", [])
+        return Outcome(f"ok, {steps} step(s)", [])
+    # Ninja prints a command's output under its "[n/m] ..." status line, and
+    # a failed command's under "FAILED: <target>" (its command line, then
+    # every message the compiler gave, up to the next status line). Those
+    # blocks are the failure, whole; the warnings of the commands that
+    # succeeded are not.
+    blocks: list[list[str]] = []
+    ninja: list[str] = []
+    current = None
+    for l in lines:
+        if NINJA_STATUS_RE.match(l):
+            current = None
+        elif l.startswith("FAILED: "):
+            current = [l]
+            blocks.append(current)
+        elif l.startswith("ninja: "):
+            current = None
+            if not l.startswith("ninja: build stopped"):
+                ninja.append(l)
+        elif current is not None:
+            current.append(l)
+    if blocks:
+        failures = [Failure(b[0], trim(b[1:])) for b in blocks]
+        if ninja:
+            failures.append(Failure("", ninja))
+        return Outcome(f"{len(blocks)} command(s) failed", failures)
+    # No failed command (CMake could not configure, a target is unknown):
+    # everything but the status lines.
+    kept = [l for l in lines if not NINJA_STATUS_RE.match(l)]
+    return Outcome("FAILED", [Failure("", trim(kept))])
+
+
+PARSERS = {
+    "build": parse_build,
+    "ctest": parse_ctest,
+    "pytest": parse_pytest,
+    "vitest": parse_vitest,
+    "tsc": parse_tsc,
+    "eslint": parse_eslint,
+}
+
+
+def report(step: Step, lines: list[str], rc: int, seconds: float) -> list[str]:
+    """The step's lines of the summary: one line, then every failure in full."""
+    outcome = PARSERS[step.kind](lines, rc)
+    head = f"== {step.name}: {outcome.counts}"
+    if rc != 0:
+        head += f", exit {rc}"
+    out = [f"{head}, {duration(seconds)}"]
+    for f in outcome.failures:
+        if f.title:
+            out.append("   " + f.title)
+        out += [INDENT + l if l.strip() else "" for l in f.output]
+    return out
+
+
+class RunLog:
+    """<build dir>/test-runs/<timestamp>.log, the format scripts/test_watch.py
+    reads: a "# ... started <iso time> ..." header, the plan ("== step: cmd"),
+    each step under "== step", a "# summary" section, "exit <status>"."""
+
+    def __init__(self, build: Path, argv: list[str]):
+        runs = build / "test-runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = runs / f"{stamp}.log"
+        k = 1
+        while path.exists():
+            path = runs / f"{stamp}-{k}.log"
+            k += 1
+        self.path = path
+        self.file = path.open("w", encoding="utf-8")
+        tmp = runs / f".latest-{os.getpid()}"
+        tmp.unlink(missing_ok=True)
+        tmp.symlink_to(path.name)
+        os.replace(tmp, runs / "latest.log")
+        for old in sorted(runs.glob("2*.log"))[:-KEEP_LOGS]:
+            old.unlink(missing_ok=True)
+        branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+        started = datetime.now().astimezone().isoformat(timespec="seconds")
+        self.write(
+            f"# test_affected.py {' '.join(argv)} -- started {started} on {branch}"
+        )
+
+    def write(self, line: str) -> None:
+        self.file.write(line + "\n")
+        self.file.flush()
+
+    def shown(self) -> str:
+        try:
+            return self.path.relative_to(ROOT).as_posix()
+        except ValueError:
+            return str(self.path)
+
+    def close(self, summary: list[str], status: int) -> None:
+        self.write("")
+        self.write("# summary")
+        for line in summary:
+            self.write(line)
+        self.write(f"exit {status}")
+        self.file.close()
+
+
+class Console:
+    """Where the script's own lines go: the terminal and the log. A terminal
+    that goes away (`| head`, a closed ssh session) stops the terminal's
+    lines, not the run: the log is still written to its end."""
+
+    def __init__(self, log: RunLog | None, verbose: bool, out: TextIO = sys.stdout):
+        self.log, self.verbose, self.out = log, verbose, out
+        self.failed: list[str] = []  # the steps that failed, in order
+        self.current: str | None = None  # the step running
+        self.live = out.isatty() and not verbose  # a "running ..." line to overwrite
+
+    def show(self, text: str, end: str = "\n") -> None:
+        """To the terminal only."""
+        try:
+            self.out.write(text + end)
+            self.out.flush()
+        except (BrokenPipeError, ValueError):
+            self.lose_terminal()
+
+    def lose_terminal(self) -> None:
+        if self.out is sys.stdout:
+            # Python flushes sys.stdout again on exit: point it at nothing.
+            try:
+                fd = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(fd, sys.stdout.fileno())
+                os.close(fd)
+            except (OSError, ValueError):
+                pass
+        self.out = open(os.devnull, "w")
+        self.live = False
+
+    def say(self, line: str = "") -> None:
+        """To the terminal and to the log."""
+        self.show(line)
+        if self.log:
+            self.log.write(line)
+
+    def note(self, line: str) -> None:
+        """To the log; to the terminal only under --verbose or without a log."""
+        if self.verbose or not self.log:
+            self.show(line)
+        if self.log:
+            self.log.write(line)
+
+    def running(self, name: str) -> None:
+        if self.live:
+            self.show(f"   {name} ...", end="")
+
+    def done(self) -> None:
+        if self.live:
+            self.show("\r\x1b[K", end="")
+
+
+def stop(proc: subprocess.Popen) -> None:
+    """Stop a step that is still running: SIGTERM, SIGKILL if it lingers.
+    It shares the script's process group, so a Ctrl-C or a kill of the group
+    reaches its own children (ctest's tests, npm's tsc) directly."""
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
+def interrupt_on(*signums: int) -> None:
+    """SIGTERM and SIGHUP end the run as Ctrl-C does: the step stopped, the
+    log closed with its summary and "exit 130"."""
+
+    def handler(signum, frame):
+        raise KeyboardInterrupt(signal.Signals(signum).name)
+
+    for signum in signums:
+        signal.signal(signum, handler)
+
+
+def run_step(step: Step, console: Console) -> tuple[int, list[str], float]:
+    """Run one step: every line to the log as it comes (test_watch.py follows
+    it), to the terminal too under --verbose; return (status, lines, time)."""
+    assert console.log is not None
+    console.note("")
+    console.note(f"== {step.name}")
+    console.running(step.name)
+    start = time.monotonic()
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    try:
+        proc = subprocess.Popen(
+            step.cmd,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+    except OSError as e:  # the program is missing: a failed step, said so
+        console.done()
+        line = f"cannot run {step.cmd[0]}: {e}"
+        console.log.write(line)
+        return 127, [line], time.monotonic() - start
+    console.current = step.name
+    lines: list[str] = []
+    try:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            if console.verbose:
+                console.show(raw, end="")
+            line = ANSI_RE.sub("", raw.rstrip("\n").rstrip("\r"))
+            lines.append(line)
+            console.log.write(line)
+        rc = proc.wait()
+    except BaseException:
+        stop(proc)
+        console.done()
+        raise
+    console.current = None
+    console.done()
+    return rc, lines, time.monotonic() - start
+
+
+def execute(steps: list[Step], console: Console) -> tuple[int, list[str]]:
+    """Run the steps in order, each reported as it ends; return (the first
+    failing step's status or 0, the summary lines)."""
+    status = 0
+    summary: list[str] = []
+    for step in steps:
+        rc, lines, seconds = run_step(step, console)
+        part = report(step, lines, rc, seconds)
+        for line in part:
+            console.show(line)
+        summary += part
+        if rc != 0:
+            status = status or rc
+            console.failed.append(step.name)
+    return status, summary
+
+
+def finish(console: Console, summary: list[str], status: int) -> int:
+    tail = []
+    if console.log:
+        tail.append(f"full log: {console.log.shown()}")
+    if status == 0:
+        tail.append("result: all passed")
+    else:
+        what = ", ".join(console.failed)
+        tail.append(f"result: FAILED ({what}), exit {status}")
+    for line in tail:
+        console.show(line)
+    if console.log:
+        console.log.close(summary + tail, status)
+    return status
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -223,10 +814,38 @@ def main() -> int:
         "--files", nargs="+", help="these files as the change (to check a selection)"
     )
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--verbose",
+        "-v",
+        action="store_true",
+        help="stream every step's output to the terminal too (it always goes to the log)",
+    )
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("NPROC", "16")))
-    args = ap.parse_args()
+    argv = sys.argv[1:] if argv is None else argv
+    args = ap.parse_args(argv)
 
     build = ROOT / args.build_dir
+    interrupt_on(signal.SIGTERM, signal.SIGHUP)
+    # The tools print UTF-8 (vitest's ⎯, eslint's ✖): a terminal that cannot
+    # show a character gets a "?", not a crash of the run.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    log = None if args.dry_run else RunLog(build, argv)
+    console = Console(log, args.verbose)
+    summary: list[str] = []
+    try:
+        status = plan_and_run(args, build, console, summary)
+    except KeyboardInterrupt:
+        where = f" during {console.current}" if console.current else ""
+        console.say(f"interrupted{where}")
+        console.failed.append(f"interrupted{where}")
+        status = 130
+    if args.dry_run:
+        return status
+    return finish(console, summary, status)
+
+
+def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int:
     changed = sorted(args.files) if args.files else changed_files(args.base, args.rng)
     data = tuple(data_dirs().values())
     cpp_changed = [
@@ -235,124 +854,124 @@ def main() -> int:
         if c.startswith(("include/", "src/", "tests/", "cmake/") + data)
         or c in ("CMakeLists.txt", "CMakePresets.json", "vcpkg.json")
     ]
-    print(
+    console.say(
         f"{len(changed)} changed file(s); build dir {args.build_dir}; level {'2 (--pr)' if args.pr else '1'}"
     )
 
     has_gpu_build = (build / "CMakeFiles" / "quantModeling_gpu_tests.dir").exists()
-    steps: list[tuple[str, list[str]]] = []
+    # --no-tests=error: a selection that matches no test is a selection bug,
+    # not a pass.
+    ctest = ["ctest", "--test-dir", args.build_dir, "--no-tests=error"]
+    steps: list[Step] = []
     if cpp_changed:
         targets = ["quantModeling_tests"] + (
             ["quantModeling_gpu_tests"] if has_gpu_build else []
         )
         if not args.dry_run:
-            print("building", " ".join(targets), "...")
-            b = run(
-                ["cmake", "--build", str(build), "--target", *targets, f"-j{args.jobs}"]
+            b = Step(
+                f"build ({' '.join(targets)})",
+                "build",
+                [
+                    "cmake",
+                    "--build",
+                    str(build),
+                    "--target",
+                    *targets,
+                    f"-j{args.jobs}",
+                ],
             )
-            if b.returncode != 0:
-                print(b.stdout[-4000:], b.stderr[-4000:])
-                return b.returncode
+            console.note(f"== {b.name}: {' '.join(b.cmd)}")
+            status, part = execute([b], console)
+            summary += part
+            if status != 0:
+                return status
         cpu_sources, cpu_all = affected_tests(build, "quantModeling_tests.dir", changed)
         if args.pr or cpu_all:
-            print(
+            console.say(
                 "CPU: the whole suite ("
                 + ("level 2" if args.pr else "a build file changed")
                 + ")"
             )
             steps.append(
-                (
+                Step(
                     "CPU suite (all)",
-                    [
-                        "ctest",
-                        "--test-dir",
-                        args.build_dir,
-                        "-LE",
-                        "gpu",
-                        f"-j{args.jobs}",
-                        "--output-on-failure",
-                    ],
+                    "ctest",
+                    ctest + ["-LE", "gpu", f"-j{args.jobs}", "--output-on-failure"],
                 )
             )
         elif cpu_sources:
             suites = suites_of(cpu_sources)
-            print(
+            console.say(
                 f"CPU: {len(cpu_sources)} test file(s), {len(suites)} suite(s): {' '.join(cpu_sources)}"
             )
             steps.append(
-                (
+                Step(
                     "CPU suites",
-                    [
-                        "ctest",
-                        "--test-dir",
-                        args.build_dir,
+                    "ctest",
+                    ctest
+                    + [
                         "-LE",
                         "gpu",
                         "-R",
-                        "^(" + "|".join(suites) + r")\.",
+                        suite_filter(suites),
                         f"-j{args.jobs}",
                         "--output-on-failure",
                     ],
                 )
             )
         else:
-            print("CPU: no test depends on the change")
+            console.say("CPU: no test depends on the change")
         if has_gpu_build:
             # In series: the cards are shared (and with AgenticEnv's llama-server).
             # The CI has no GPU: what is selected here is never run elsewhere.
-            gpu_cmd = [
-                "ctest",
-                "--test-dir",
-                args.build_dir,
-                "-L",
-                "gpu",
-                "-j1",
-                "--output-on-failure",
-            ]
+            gpu_cmd = ctest + ["-L", "gpu", "-j1", "--output-on-failure"]
             gpu_sources, gpu_all = affected_tests(
                 build, "quantModeling_gpu_tests.dir", changed
             )
             if gpu_all or reaches_kernels(build, changed):
-                print("GPU: the change reaches the CUDA code -- the whole GPU suite")
-                steps.append(("GPU suite (all)", gpu_cmd))
+                console.say(
+                    "GPU: the change reaches the CUDA code -- the whole GPU suite"
+                )
+                steps.append(Step("GPU suite (all)", "ctest", gpu_cmd))
             elif gpu_sources:
                 suites = suites_of(gpu_sources)
-                print(f"GPU: {len(gpu_sources)} test file(s): {' '.join(gpu_sources)}")
+                console.say(
+                    f"GPU: {len(gpu_sources)} test file(s): {' '.join(gpu_sources)}"
+                )
                 steps.append(
-                    ("GPU suites", gpu_cmd + ["-R", "^(" + "|".join(suites) + r")\."])
+                    Step("GPU suites", "ctest", gpu_cmd + ["-R", suite_filter(suites)])
                 )
             else:
-                print("GPU: no GPU test depends on the change")
+                console.say("GPU: no GPU test depends on the change")
     py_tests, py_all = python_selection(changed, args.pr)
     python = str(ROOT / ".venv" / "bin" / "python")
     if py_all:
-        steps.append(("pytest (all)", [python, "-m", "pytest", "-q"]))
+        steps.append(Step("pytest (all)", "pytest", [python, "-m", "pytest", "-q"]))
     elif py_tests:
-        print(f"pytest: {' '.join(py_tests)}")
-        steps.append(("pytest", [python, "-m", "pytest", "-q", *py_tests]))
+        console.say(f"pytest: {' '.join(py_tests)}")
+        steps.append(
+            Step("pytest", "pytest", [python, "-m", "pytest", "-q", *py_tests])
+        )
 
     web = [c for c in changed if c.startswith("web/")]
     if web:
         npm = ["npm", "--prefix", "web", "run", "-s"]
-        print("web: typecheck, lint and vitest")
+        console.say("web: typecheck, lint and vitest")
         steps += [
-            ("web typecheck", npm + ["typecheck"]),
-            ("web lint", npm + ["lint"]),
-            ("web tests", npm + ["test"]),
+            Step("web typecheck", "tsc", npm + ["typecheck"]),
+            Step("web lint", "eslint", npm + ["lint"]),
+            Step("web tests", "vitest", npm + ["test"]),
         ]
 
     if not steps:
-        print("nothing to run")
+        console.say("nothing to run")
         return 0
-    for name, cmd in steps:
-        print(f"== {name}: {' '.join(cmd)}")
+    for s in steps:
+        console.note(f"== {s.name}: {' '.join(s.cmd)}")
     if args.dry_run:
         return 0
-    status = 0
-    for name, cmd in steps:
-        print(f"\n== {name}", flush=True)
-        r = subprocess.run(cmd, cwd=ROOT)
-        status = status or r.returncode
+    status, part = execute(steps, console)
+    summary += part
     return status
 
 

@@ -1,0 +1,38 @@
+
+ RUN  v3.2.7 /repo/web
+
+ ❯ src/shared/sample.test.ts (2 tests | 1 failed) 16ms
+   ✓ tmp > passes 2ms
+   × tmp > fails 9ms
+     → expected { a: 1 } to deeply equal { a: 2 }
+ ✓ src/shared/format/number.test.ts (8 tests) 11ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/shared/sample.test.ts > tmp > fails
+AssertionError: expected { a: 1 } to deeply equal { a: 2 }
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[32m-   "a": 2,[39m
+[31m+   "a": 1,[39m
+[2m  }[22m
+
+ ❯ src/shared/sample.test.ts:4:38
+      2| describe("tmp", () => {
+      3|   it("passes", () => expect(1).toBe(1));
+      4|   it("fails", () => expect({ a: 1 }).toEqual({ a: 2 }));
+       |                                      ^
+      5| });
+      6| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 9 passed (10)
+   Start at  17:37:23
+   Duration  1.56s (transform 299ms, setup 1.09s, collect 67ms, tests 27ms, environment 939ms, prepare 249ms)
+

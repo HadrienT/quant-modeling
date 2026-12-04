@@ -1,0 +1,75 @@
+Test project /repo/build-cuda
+          Start  183: ThreadPool.WorkerThreadsReportDistinctNonZeroThreadNum
+          Start  189: ThreadPool.ActiveWaitAllWithoutWorkersRunsEverythingOnTheCaller
+          Start  180: ThreadPool.SpawnTaskReturnsTheComputedResult
+          Start  187: ThreadPool.StopThenStartAgainWorks
+          Start  181: ThreadPool.ActiveWaitDrainsTheQueueWithZeroWorkerThreads
+          Start  188: ThreadPool.ActiveWaitAllFinishesEveryTaskBeforeRethrowingTheFirstError
+          Start  190: ThreadPool.RunInChunksCoversTheRangeOnceWithOrWithoutWorkers
+          Start  179: ThreadPool.StartCreatesTheRequestedThreadCount
+          Start  182: ThreadPool.ThreadNumIsZeroOnTheCallingThread
+          Start  186: ThreadPool.AnOnDemandPoolNeverAskedForStartsNothing
+          Start  185: ThreadPool.SpawnTaskStartsAnOnDemandPool
+          Start  184: ThreadPool.StartOnDemandCreatesNoThreadUntilAWorkerIsNeeded
+          Start   76: Mlmc.TheAdaptiveRunReachesItsTarget
+          Start   86: Mlmc.MilsteinCostGrowsAsEpsToTheMinusTwo
+          Start   85: Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta
+          Start  731: ExposureRegression.TheDifferentialFitKeepsTheMartingaleOfThePlainOne
+   1/1526 Test  #183: ThreadPool.WorkerThreadsReportDistinctNonZeroThreadNum ......................................   Passed    0.02 sec
+   2/1526 Test  #189: ThreadPool.ActiveWaitAllWithoutWorkersRunsEverythingOnTheCaller .............................   Passed    0.02 sec
+   3/1526 Test  #180: ThreadPool.SpawnTaskReturnsTheComputedResult ................................................   Passed    0.02 sec
+   4/1526 Test  #187: ThreadPool.StopThenStartAgainWorks ..........................................................   Passed    0.02 sec
+   5/1526 Test  #181: ThreadPool.ActiveWaitDrainsTheQueueWithZeroWorkerThreads ....................................   Passed    0.02 sec
+   6/1526 Test  #190: ThreadPool.RunInChunksCoversTheRangeOnceWithOrWithoutWorkers ................................   Passed    0.02 sec
+          Start  848: XvaReport.TheErrorOfEachAdjustmentIsItsDispersionBetweenSeeds
+          Start   84: Mlmc.MilsteinLevelsDecayAsTheSquareOfTheStep
+          Start  287: BarrierMonitoring.SkewedLocalVolMatchesTheHandWrittenEngine
+          Start 1343: RainbowMC.WorstOfPutExceedsBestOfPut
+  33/1526 Test #1455: ScriptBatch.StratifiedAndImportanceSampling .................................................   Passed    8.71 sec
+          Start  481: LookbackMC.FloatingStrikeIgnoresExtremumField
+  34/1526 Test #1452: ScriptBatch.BlackScholesPhiloxAntithetic ....................................................   Passed    8.59 sec
+          Start 1247: AutocallMC.ContinuousKnockInIsTheDownAndInClosedForm
+  35/1526 Test   #85: Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta ..................................***Failed   21.29 sec
+Note: Google Test filter = Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from Mlmc
+[ RUN      ] Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta
+/repo/tests/testMlmc.cpp:458: Failure
+Value of: m->describe_device(d)
+  Actual: true
+Expected: false
+
+[  FAILED  ] Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta (21273 ms)
+[----------] 1 test from Mlmc (21273 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (21274 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta
+
+ 1 FAILED TEST
+
+          Start  524: BarrierMC.BrownianBridgeLowersThanDiscrete
+  36/1526 Test #1459: ScriptBatch.FuzzyLocalVolAndHestonPhilox ....................................................   Passed    8.53 sec
+          Start 1123: LocalVolMC.ThePriceCarriesItsDiscretisationBias
+1521/1526 Test  #108: Mlmc.WithoutACudaDeviceTheMultilevelRouteStaysOnTheCpuAndSaysSo .............................***Skipped   0.02 sec
+1522/1526 Test  #388: ScriptFuzzy.DigitalPriceStaysCloseToHard ....................................................   Passed    0.04 sec
+1523/1526 Test  #385: ScriptFuzzy.NoConditionsMeansIdenticalToHard ................................................   Passed    0.04 sec
+1524/1526 Test  #817: ExposureProgram.WithoutADeviceAutoRunsOnTheCpuAndSaysWhy ....................................***Skipped   0.03 sec
+1525/1526 Test #1384: PhiloxVanillaTest.DeviceRoutingWithoutGpu ...................................................***Skipped   0.03 sec
+1526/1526 Test  #391: ScriptFuzzy.Deterministic ...................................................................   Passed    0.05 sec
+
+99% tests passed, 1 tests failed out of 1526
+
+Total Test time (real) =  94.36 sec
+
+The following tests did not run:
+	108 - Mlmc.WithoutACudaDeviceTheMultilevelRouteStaysOnTheCpuAndSaysSo (Skipped)
+	817 - ExposureProgram.WithoutADeviceAutoRunsOnTheCpuAndSaysWhy (Skipped)
+	1384 - PhiloxVanillaTest.DeviceRoutingWithoutGpu (Skipped)
+
+The following tests FAILED:
+	 85 - Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta (Failed)
+Errors while running CTest

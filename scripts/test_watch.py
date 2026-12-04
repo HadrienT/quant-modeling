@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Follow a test run from another terminal, without touching it.
 
-    scripts/test_watch.py                # the latest run (scripts/test_run.sh)
+    scripts/test_watch.py                # the latest run of test_affected.py
     scripts/test_watch.py path/to.log    # any test_affected.py log
     scripts/test_watch.py --once         # print the summary once and exit
 
 Every few seconds: the phases test_affected.py announced, the one running
 with its progress (ctest's n/m, pytest's percentage), the time since the
 run started, and every failure as soon as it is printed. It only reads the
-log; it stops by itself when the run's "exit <status>" line appears.
+log; it stops by itself when the run's "exit <status>" line appears, and then
+prints the run's summary (the "# summary" section test_affected.py writes).
 """
 
 from __future__ import annotations
@@ -33,22 +34,34 @@ FAIL = re.compile(
 
 
 def default_log() -> Path:
-    for build in ("build-cuda", "build"):
-        p = ROOT / build / "test-runs" / "latest.log"
-        if p.exists():
-            return p
-    sys.exit("no run yet: start one with scripts/test_run.sh")
+    """The newest run of any build directory (build-cuda, build, ...)."""
+    logs = [p for p in ROOT.glob("build*/test-runs/latest.log") if p.exists()]
+    if not logs:
+        sys.exit("no run yet: start one with scripts/test_affected.py")
+    return max(logs, key=lambda p: p.resolve().stat().st_mtime)
 
 
 def summary(log: Path) -> tuple[str, bool]:
-    lines = log.read_text(errors="replace").splitlines()
-    planned, phases, failures = [], [], []
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    planned, phases, failures, report = [], [], [], []
+    in_report = False
     progress: dict[str, str] = {}
     done = None
     header = lines[0] if lines and lines[0].startswith("#") else ""
     m = re.search(r"started (\S+)", header)
     started = datetime.fromisoformat(m.group(1)).timestamp() if m else None
     for line in lines:
+        if re.fullmatch(r"exit -?\d+", line):
+            done = line.split()[1]
+            continue
+        if line == "# summary":
+            in_report = True
+        if in_report:
+            # test_affected.py's own report: its "== step: ..." lines are
+            # results, not the plan.
+            if line != "# summary":
+                report.append(line)
+            continue
         if m := PLANNED.match(line):
             planned.append(m.group(1))
         elif m := PHASE.match(line):
@@ -57,8 +70,6 @@ def summary(log: Path) -> tuple[str, bool]:
             progress[phases[-1]] = f"{m.group(1)}/{m.group(2)}"
         elif phases and (m := PYTEST_PCT.search(line)):
             progress[phases[-1]] = f"{m.group(1)} %"
-        elif line.startswith("exit "):
-            done = line.split()[1]
         if FAIL.search(line) and "0 failed" not in line:
             failures.append(line.strip())
         if re.search(r"tests passed out of|passed|Tests\s+\d+ passed", line) and phases:
@@ -80,7 +91,10 @@ def summary(log: Path) -> tuple[str, bool]:
         else:
             mark = "waiting"
         out.append(f"  {mark:8s} {name:22s} {progress.get(name, '')}")
-    if failures:
+    if report:
+        out.append("summary:")
+        out += ["  " + r if r else "" for r in report]
+    elif failures:
         out.append(f"failures ({len(failures)}):")
         out += ["  " + f for f in failures[-15:]]
     return "\n".join(out), done is not None
