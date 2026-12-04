@@ -1230,3 +1230,70 @@ Tests: parsing and writing back a computed strike; a computed constant equals th
 - *The library's digitals* carry `# eps: 3` and `# greeks: last-step`. Under Heston, SLV and rough Bergomi, the price comes from `lastStepDigital` and the greeks from a second run where each `lastStepDigital(K)` is written as `smooth(spot() − (K), 3)`: the fuzzy threshold the library used before #365 (`product_templates.smoothed_last_step`). Under the other models, nothing changes.
 
 **What should replace it.** Numerical smoothing along the path's *global* Brownian direction (#374, lead 1; Bayer, Ben Hammouda & Tempone). The conditional variance there is the integrated variance over the whole horizon, which stays away from zero, so both the infinite variance and rough Bergomi's zero go away. Smoothing along the last step's increment, the direction #374 measures first, is `lastStepDigital` itself and fails the same way.
+
+### 14.19 The generated adjoint's register pressure (issue #361, 2026-12-03)
+
+The Pricing page's smoothed SLV greeks run on the market's forward curve
+(WP 32), and there the generated adjoint took 223 registers a thread: each
+date's discount factor, exp(theta dat + pillar shifts), is path-invariant
+but was recomputed in each branch of each smoothed `if`, and its adjoint
+walked back once per branch, keeping its values live through the whole
+reverse sweep.
+
+- **Lot 1, plain operators.** The CUDA backend writes `+ - *` instead of
+  `__dadd_rn` / `__dmul_rn`, so that the device compiler may contract FMAs
+  (the CPU/GPU tolerance, not the bits, since 2026-11-16).
+- **Lot 2, path-invariant values out of the regions** (`hoist_invariants`,
+  ir.hpp). Each bound event's computations on the market (they read `Data`,
+  `Theta` or `CurveShift`) move ahead of its regions; the Builder's sharing
+  merges the branches' copies. The adjoint needed no change for them: a
+  value defined before a region already gets its adjoint through the
+  region's phis, so the chain is walked back once. The adjoint also reads a
+  pillar's slot and coefficient again where its `CurveAccum` uses them,
+  rather than keeping the copies loaded at the top of the block live in 16
+  registers (the device compiler cannot reload them itself: the data and the
+  adjoints it writes are two pointers it cannot prove apart). Plain reads
+  are not moved. Prices keep their bits; the adjoint adds the branches'
+  adjoints before the chain, which moves the risks by rounding only.
+
+Measured under ncu, one V100, the page's requests (Sobol, the forward curve):
+
+| adjoint | before | after | without the curve |
+|---|---|---|---|
+| phoenix-autocall, SLV smoothed | 18.9 ms, 32.5 M local loads | **16.2 ms**, 12.6 M | 13.75 ms, 4.1 M |
+| athena-autocall, SLV smoothed | 27.1 ms, 43.7 M | **24.6 ms**, 18.8 M | 20.3 ms, 6.2 M |
+
+Both now fit 128 registers uncapped; no library script takes the capped
+entry any more (`QM_SCRIPT_ADJOINT_CAPPED=1` forces it for its test). On
+`qm_gpu_risk_bench` (Philox, flat rate) european-call under SLV went 17.9 ->
+16.2 ms, the rest within noise, the gaps to the tape unchanged.
+
+- **Lot 3, the pillars' adjoints apart.** What remained of the curve's cost
+  was the risks per pillar: each step and each date adds coefficient times
+  adjoint into `lth[pillar0 + slot]`, the slot being the row's data. Measured
+  on phoenix: without those accumulations 13.67 ms; with them at a fixed
+  index 13.83 ms and 1.0 M local loads; at the data's index 16.3 ms and
+  12.6 M. An index known only at run time put the whole `lth` array in local
+  memory, the model's parameters' adjoints with it, which every step updates.
+  The pillars' adjoints now have their own array (`QmFrame::lpil`, declared
+  only when the layout has pillars: an unused `lpil[1]` cost 10-25 % on the
+  flat-rate bench cases), and `lth` keeps only constant indices, in registers.
+
+| adjoint, the page's requests | lot 2 | lot 3 |
+|---|---|---|
+| phoenix-autocall, SLV smoothed | 16.3 ms, 12.6 M local loads | **14.95 ms**, 9.5 M |
+| athena-autocall, SLV smoothed | 24.6 ms, 18.8 M | **21.8 ms**, 12.6 M |
+| european-call (each launch) | 13.4 / 4.2 / 8.1 ms | 12.9 / 3.8 / 7.6 ms |
+
+Responses unchanged to rounding (npv identical, risks within 5e-13 of the
+risk, far less of the largest); the flat-rate bench cases unchanged.
+
+- **Lot 4 set aside: nothing to take.** It was to blend, after a smoothed
+  `if`, only the variables a branch changes. The lowering already blends
+  only those either block writes (the interpreter's `affectedVars`, which
+  the CPU's bits require), and none of phoenix's 18 blends has two equal
+  sides. Issue #361 is closed with lots 1 to 3.
+- **The remaining CPU/GPU gap under SLV is conditioning, not a bug.** Below
+  Feller (2kθ < ξ²) the variance parameters' risks differ from the tape by
+  up to 1.3e-8 of the largest risk; one ulp on θ moves the GPU's own risks
+  by 2.1e-8, and with Feller held the gap is 3.9e-15 (issue #311).

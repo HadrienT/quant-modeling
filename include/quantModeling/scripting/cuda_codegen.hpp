@@ -21,15 +21,13 @@
  * steps (src/gpu/script_jit.*), so the device compiler sees the model and
  * the script together and keeps the path's state in registers.
  *
- * Same bits as the hand-written path on the GPU, by construction:
+ * The interpreter's numbers within the CPU/GPU tolerance (2026-11-16), no
+ * longer its bits:
  *  - the IR holds the interpreter's and the models' operations in their
  *    order, per path, and the generator writes them one for one;
- *  - no FMA contraction on either side: the interpreter (script.cu) and the
- *    compiled kernels are built with --fmad=false, and sums, differences and
- *    products go through __dadd_rn, __dsub_rn and __dmul_rn besides. With
- *    contraction the bits would depend on how the optimiser sees the code
- *    (measured: Heston moved in the last bit once the kernel was
- *    specialised);
+ *  - as plain operators, compiled with FMA contraction (issue #419 lead 6,
+ *    #361 lot 1): the device compiler fuses and schedules them as it sees
+ *    fit, so the last bits depend on the optimiser;
  *  - the fuzzy ramps and blends written as the interpreter writes them;
  *  - constants as hexadecimal floating literals, exact to the bit.
  *
