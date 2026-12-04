@@ -29,7 +29,7 @@ This repository is not alone on the server; four sibling repositories, each with
 |---|---|
 | `~/data-ingest` | **All market data ingestion** (Airflow → Postgres). quant-modeling only reads this database (`PGHOST=data-ingest-postgres` through the Docker network `dataplatform`). Missing data is fixed there, not here |
 | `~/quant-platform` ([GitHub](https://github.com/HadrienT/quant-platform)) | **Destination of logs, audit events and telemetry**: Kafka, append-only audit Postgres, OpenTelemetry Collector → Prometheus / Loki / Tempo, Grafana. Producer ↔ platform contract: `~/quant-platform/docs/contract.md`. On this side, the producer is `api/app/audit/` (`emit()`, `record_fallback()`), design in `blueprint/wp/18-observability.md` |
-| `~/AgenticEnv` | the local RAG's `llama-server`; no longer used by this repository (the scripting assistant moved to the Anthropic API, see below) |
+| `~/AgenticEnv` | the MCP servers Claude sessions use here (`codeintel`, `cppdev`, `kbase`, `qmharness`; see "C++ navigation and builds" below). Its `llama-server` no longer serves this repository: the scripting assistant moved to the Anthropic API (see below) |
 | `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) | **Backtest engine** in C++, shipped as the `quantbacktest` wheel. It consumes the `quantModeling` library at a pinned commit; only the database reads, the router, the audit and the `/backtest` page remain here (`api/app/backtest/`, `web/src/features/backtest/`; strategy tab live, hedging and risk model to do, `blueprint/wp/24-backtest.md`). Boundary: `~/quant-backtest/docs/contract.md`. No backtest computation in this repository |
 
 Connection to `quant-platform` (WP 18, done): in **production**, audit events go to its
@@ -141,6 +141,43 @@ minutes, pytest 2.5, and each run rebuilds), and the CI runs everything anyway.
 One build tree on the server: `build-cuda/` holds the CPU tests too, and the
 script uses it when it exists, so the library is not compiled twice; the
 CPU-only build is the CI's.
+
+## C++ navigation and builds: the `codeintel` and `cppdev` MCP tools
+
+`.mcp.json` (per machine, not tracked) starts AgenticEnv's MCP servers. Their tools are
+deferred: load them with `ToolSearch` (`select:mcp__codeintel__code_outline,...`) before
+the first call. Pass `root` = the repository's absolute path, and leave out `build_dir`
+and `preset` (both default to `build-cuda/`). Positions are the 1-based line and column of
+the symbol's name.
+
+**`codeintel`** answers C++ questions from clangd's index of `build-cuda/`. Use it instead
+of reading a whole file or grepping for a C++ symbol: it costs a fraction of the tokens,
+and it tells overloads apart and ignores comments.
+
+- `code_outline`: a header's classes, methods and signatures, with line ranges. Read it
+  before a large header, then read only the lines you need.
+- `code_find_symbol` to find where something is; `code_definition` and `code_signature`
+  for the exact declaration and its doc comment.
+- `code_references` (exhaustive: see `total_found`), `code_implementations` (every class
+  deriving an interface), `code_callers` / `code_callees`: run them before changing a
+  signature or an interface, to know every site.
+- `code_registry_matrix` with no arguments: the (instrument, model, engine) pricers that
+  `src/pricers/registry.cpp` registers.
+- `code_includes` with `direction: "included_by"`: the files a header change reaches.
+
+Check `index.complete`. `false` means clangd was still loading or re-indexing when it
+answered (after a branch switch, or a change to a widely included header), so the answer
+may miss files: call again. Each call starts clangd, so it takes 3 to 4 s (8 s for
+`code_implementations`). `grep` stays the tool for text: strings, comments, CMake, Python.
+
+**`cppdev`**: `cpp_build` (a `target`) and `cpp_test` (`filter` and `label` are ctest
+regexes) replace Bash `cmake --build` and `ctest` for one target or a test selection.
+They run at `nice -n 15`, with `-j 24` for builds and `-j 16` for tests, and `gpu` tests run
+alone at `-j1`. Their output is structured: every error, at most 20 warnings, and only the
+failed tests. Check that `total` is not 0: a filter that matches nothing still reports
+`ok` (AgenticEnv#102). `cpp_targets` lists no targets under Ninja (same issue).
+`scripts/test_affected.py` stays the way to run the tests a change affects (a
+`cpp.affected` tool is AgenticEnv#98), and the CUDA tools are AgenticEnv#99.
 
 ## Tracking work: GitHub Issues, no handoff markdown
 
