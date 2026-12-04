@@ -81,5 +81,24 @@ ncu --kernel-name regex:<kernel> --launch-skip 4 --launch-count 1 \
     --section SourceCounters --section MemoryWorkloadAnalysis <binary> <args>
 ```
 
-`--launch-skip` avoids the warm-up launches. `nsys` is installed but cannot
-import its reports on this server (missing importer).
+`--launch-skip` avoids the warm-up launches. By default `--kernel-name`
+matches the function's base name, without its template arguments; with
+`--kernel-name-base demangled` it matches the whole demangled name, which spells
+them `work<(int)1000>` (what `cuda_kernel_metrics` uses, to pick one
+instantiation). The `cppdev` MCP's
+`cuda_kernel_metrics` runs this command and summarises it; `cuda_profile` runs
+nsys:
+
+```bash
+nsys profile --trace=cuda --sample=none --output /tmp/run <binary> <args>
+# Debian's nsight-systems does not find its importer: nsys leaves
+# /tmp/run.qdstrm. Import it, then read the summaries:
+/usr/lib/nsight-systems/host-linux-x64/QdstrmImporter -i /tmp/run.qdstrm
+nsys stats --report cuda_gpu_kern_sum,cuda_gpu_mem_time_sum /tmp/run.nsys-rep
+```
+
+Registers, stack and shared memory of every kernel of a binary:
+`cuobjdump --dump-resource-usage build-cuda/libquantModeling.a`; spills only
+appear when a file is compiled with `--resource-usage` (`cuda_resources` with
+`source`). The script kernels compiled at run time have no static resources:
+profile them with ncu.

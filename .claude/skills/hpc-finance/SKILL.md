@@ -52,34 +52,78 @@ not move. A change with only one of them is not done.
 
 ## The loop (every optimization, no shortcut)
 
+The `cppdev` MCP server's `cuda_*` tools run each GPU step below and return a
+short structured result instead of raw nvcc, nsys or ncu output. Load them with
+`ToolSearch` (`select:mcp__cppdev__cuda_bench,...`) and pass `root` = this
+repository's absolute path; they work on `build-cuda/`. They all run at
+`nice -n 15`, and GPU runs from every session go one at a time (a host-wide
+lock): a tool may wait for another session's run before it starts.
+
+| Step | Tool | What it gives |
+|---|---|---|
+| build | `cuda_build` (`target`) | nvcc/ptxas/nvlink errors whole, the outermost template instantiation, at most 20 warnings |
+| measure, prove | `cuda_bench` | median times, result values and risk dumps of the five GPU benchmarks below, compared to a saved run |
+| where the time goes | `cuda_profile` (`binary`, `args`) | nsys: top kernels by GPU time, launches, transfers, CUDA API calls |
+| why a kernel is slow | `cuda_kernel_metrics` (`binary`, `kernel`, `args`) | ncu on one launch: SM/memory throughput, occupancy and its limiter, compute/memory/latency-bound, ncu's rules by estimated gain |
+| registers, spills | `cuda_resources` (`binary` or `source`) | per kernel: registers, register cap, stack, shared/local memory, blocks per SM allowed by registers; `source` recompiles one `.cu` for exact spills |
+| tests a change affects | `cpp_affected` (`pr`) | `scripts/test_affected.py`'s selection, built and run: counts per step, every failed test in full, the log's path |
+| tests | `cuda_test` (`filter`) | `ctest -L gpu -j1`: counts, GPU load, the whole output of failed tests only, `out_of_memory` flagged |
+| memory, races | `cuda_sanitize` (`filter`, `tool`) | compute-sanitizer memcheck, racecheck, initcheck or synccheck on one test or a few (never the suite), findings by kernel and line |
+
+Without the MCP server (no `.mcp.json`), run the same programs by hand: the
+commands are in [cuda-patterns.md](cuda-patterns.md).
+
 1. **Measure the baseline** on the real workload, and keep the output:
-   - GPU: `build-cuda/qm_gpu_bench`, `qm_gpu_exposure_bench`, `qm_gpu_vr_bench`,
-     `qm_gpu_risk_bench`, `qm_gpu_table_bench`, `qm_gpu_owen_bench`,
-     `qm_gpu_rng_bench` (our generators against cuRAND).
+   - GPU: `cuda_bench` with `save_as: "<lot>-before"` runs `qm_gpu_bench`,
+     `qm_gpu_vr_bench`, `qm_gpu_risk_bench` (GPU only, its risk vectors
+     dumped), `qm_gpu_exposure_bench` and `qm_script_jit_bench`, about 1.5 min
+     together; `benches` picks some of them. It refuses to time while a GPU
+     stays busy, and `repeat: 2` checks that the results are the same bits run
+     after run (rule 1). `qm_gpu_table_bench`, `qm_gpu_owen_bench` and
+     `qm_gpu_rng_bench` (our generators against cuRAND) run by hand.
    - CPU: `quantModeling_bench` (google-benchmark, `cmake --preset release`),
      `build/qm_xva_aad_bench`. The `cppdev` MCP's `cpp_bench` compares a run
      against a reference.
-   - Note the GPU memory in use (`nvidia-smi`): the LLM changes what fits.
+   - Note the GPU memory in use: `cuda_bench` and `cuda_test` report each
+     card's load and the processes holding memory on it.
 2. **Find the bottleneck with a profiler, not by reading code.**
-   `ncu --kernel-name regex:<kernel> --launch-skip 4 --launch-count 1 --section
-   SpeedOfLight --section Occupancy --section WarpStateStats --section
-   SourceCounters <binary> <args>`. Classify: memory-bound, latency-bound (low
-   memory *and* compute throughput, warps stalled), or compute-bound. On this
-   server `nsys` cannot import its reports; use `ncu`. CPU: `perf stat` /
-   `perf record`, `-fopt-info-vec-missed` for vectorization.
+   `cuda_profile` first: which kernels take the GPU time, how many launches,
+   how much goes to transfers. Then `cuda_kernel_metrics` on the kernel that
+   dominates. Its `kernel` is a regex on the demangled name with template
+   arguments as ncu prints them (`logical_block_kernel<.*VanillaPhilox`,
+   `work<\(int\)1000>`), the names `cuda_profile` lists. It skips 4 launches
+   (warm-up) by default: lower `launch_skip` for a kernel launched fewer times.
+   It works on the run-time-compiled script kernels too (`qm_script_plain`).
+   It returns the classification: memory-bound, latency-bound (low memory
+   *and* compute throughput, warps stalled), or compute-bound, and what limits
+   the occupancy. `cuda_resources` adds the registers, the register cap and the
+   spills (`source: "src/gpu/script.cu"` for exact spill counts, ~10-60 s).
+   The full `.nsys-rep` and `.ncu-rep` stay in `build-cuda/cppdev/reports/`
+   for the Nsight GUIs. CPU: `perf stat` / `perf record`,
+   `-fopt-info-vec-missed` for vectorization.
 3. **Change one thing.** See [cuda-patterns.md](cuda-patterns.md) and
    [cpu-patterns.md](cpu-patterns.md) for what to try for each diagnosis.
 4. **Prove nothing moved** — see [numerics.md](numerics.md) for tolerances:
-   - same seed, same result: compare full-precision outputs before/after
-     (the benchmarks print 17 digits); a change of layout or launch keeps the
-     bits, a change of arithmetic (FMA, a reordered sum, another libm) stays
-     within the CPU/GPU tolerance of rule 1 and says so;
-   - `ctest --test-dir build-cuda -L gpu` and `ctest --test-dir build -j16`
-     (or `scripts/make.sh`); `scripts/make_asan.sh` when memory handling changed;
+   - same seed, same result: `cuda_bench` with `compare_to: "<lot>-before"`
+     compares every printed result (17 digits) and every number of the risk
+     dumps **exactly**, and lists each one that moved (`value_changes`,
+     `dump_changes`), next to the timings and their regressions. A change of
+     layout or launch keeps the bits; a change of arithmetic (FMA, a reordered
+     sum, another libm) stays within the CPU/GPU tolerance of rule 1 and says
+     so;
+   - `cpp_affected` (`scripts/test_affected.py` as data: each step's counts,
+     every failed test in full, the log's path) for the tests the change
+     reaches, `pr: true` before the pull request (the whole CPU suite, and the
+     whole GPU suite when the CUDA code changed); `cuda_test` for the GPU
+     suite alone; `scripts/make_asan.sh` when host memory handling changed,
+     `cuda_sanitize` (memcheck, then racecheck when shared memory or
+     warp-level code changed) on the GPU tests of the code you touched;
    - `qmharness` MCP: `qm_run` before and after, then `qm_compare` (golden
      prices, cross-engine, invariants, convergence slope, greeks, determinism).
 5. **Re-profile** to confirm the diagnosis changed as predicted (e.g. excessive
-   sectors gone), then **record the gain** in the commit message and in a code
+   sectors gone): `cuda_kernel_metrics` again, `cuda_resources` with
+   `compare_to` (registers, spills, cap and occupancy changes flagged). Then
+   **record the gain** in the commit message and in a code
    comment near the change: workload, before → after, device, date.
 6. **At the end of a lot, rerun the whole matrix**
    (`.venv/bin/python benchmarks/perf_matrix.py`, ~10 min, nothing else
@@ -90,8 +134,9 @@ not move. A change with only one of them is not done.
    looked at it.
 
 GPU tests that fail with `out of memory` while the LLM is loaded are an
-environment limit, not a regression: check the failing test does not depend on
-the changed files (`ninja -t deps <object>`), and say so explicitly.
+environment limit, not a regression (`cuda_test` flags them `out_of_memory`):
+check the failing test does not depend on the changed files
+(`ninja -t deps <object>`), and say so explicitly.
 
 ## What already works here (keep it)
 
