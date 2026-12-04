@@ -1,0 +1,30 @@
+.FEs.                                                                    [100%]
+==================================== ERRORS ====================================
+__________________________ ERROR at setup of test_err __________________________
+
+    @pytest.fixture
+>   def boom(): raise RuntimeError("fixture boom")
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   RuntimeError: fixture boom
+
+test_x.py:7: RuntimeError
+=================================== FAILURES ===================================
+___________________________________ test_bad ___________________________________
+
+    def test_bad():
+        x = {"a": 1}
+>       assert x["a"] == 2, "nope"
+E       AssertionError: nope
+E       assert 1 == 2
+
+test_x.py:5: AssertionError
+=============================== warnings summary ===============================
+test_x.py::test_warns
+  test_x.py:13: DeprecationWarning: old api
+    warnings.warn("old api", DeprecationWarning)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test_x.py::test_bad - AssertionError: nope
+ERROR test_x.py::test_err - RuntimeError: fixture boom
+1 failed, 2 passed, 1 skipped, 1 warning, 1 error in 0.02s

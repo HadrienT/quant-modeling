@@ -98,7 +98,7 @@ against the parser and fails if they no longer pass.
 | `cmake --preset release` | `-march=native` + google-benchmark benchmarks |
 | `build/qm_xva_aad_bench [paths] [threads]` | cost of CVA sensitivities by adjoint differentiation against one valuation (WP 23, work package X8) |
 | `cmake --preset cuda && cmake --build build-cuda` | CUDA backend (WP 19, both V100s) in `build-cuda/`; nvcc uses `g++-13` as host (CUDA 12.4 rejects gcc 14). `ctest --test-dir build-cuda -L gpu` for the GPU tests only (CI has no GPU and does not build them); `build-cuda/qm_gpu_bench` for the time-to-error benchmark, `qm_gpu_vr_bench` for generic variance reduction, `qm_gpu_risk_bench` for GPU risks against the CPU tape (work package G3), `qm_gpu_exposure_bench` for the exposure and CVA of a netting set (WP 23, work package X7), `qm_script_jit_bench` for scripts compiled at run time (NVRTC + nvJitLink) against the interpreter (WP 26, P1b; `QM_SCRIPT_JIT=0` turns the compilation off). On the Python side: `QM_ENABLE_CUDA=1 scripts/run_api.sh` (or `scripts/dev_install.sh`, `scripts/build_wheel.sh`) for a module with GPU; the production image does so by default (`QM_CUDA=ON`) |
-| `scripts/test_affected.py` | the tests a change can affect (level 1, below); `--pr` for level 2; `--dry-run` prints the selection; `--files f1 f2` or `--range A..B` to check what a change would run |
+| `scripts/test_affected.py` | the tests a change can affect (level 1, below); `--pr` for level 2; `--dry-run` prints the selection; `--files f1 f2` or `--range A..B` to check what a change would run. Prints a compact summary (one line per step, every failure in full) and writes the whole output to `<build dir>/test-runs/<timestamp>.log` (`latest.log`); `--verbose` streams it too. `scripts/test_watch.py` follows a run from another terminal |
 | `scripts/build_wheel.sh` | pybind11 wheel in `dist/` |
 | `scripts/install_quantbacktest.sh` | builds and installs the `quantbacktest` wheel (backtest engine, repository `~/quant-backtest`) at the commit pinned in `api/quantbacktest.pin`; no effect if that commit is already installed. Also read by both Docker images and by CI: **bumping the engine version means changing this one file**. `NPROC=n` bounds the compilations (16 by default) |
 | `scripts/run_api.sh` | venv + wheel + pinned `quantbacktest` wheel + `uvicorn --reload` |
@@ -137,6 +137,15 @@ minutes, pytest 2.5, and each run rebuilds), and the CI runs everything anyway.
    the bindings or the library changed. ASan (`scripts/make_asan.sh`) when memory
    handling changed.
 3. **The CI**: everything but the GPU, unchanged.
+
+**The output of `test_affected.py` is already compact: do not filter it** (no
+`| tail`, `| grep`, nor a background run read from its end). It prints one line
+per step (`== CPU suite (all): 1638 passed, 0 failed, 1 min 34 s`), each failure
+in full under it (the failed test's whole output, the failed build command's
+every message, the type checker's or the linter's report), the path of the full
+log and a `result:` line; the exit status is the first failing step's. A filter
+can cut a failure's detail, which is why the script never does. The full log is
+for what the summary leaves out on purpose (the tests that passed, the warnings).
 
 One build tree on the server: `build-cuda/` holds the CPU tests too, and the
 script uses it when it exists, so the library is not compiled twice; the
