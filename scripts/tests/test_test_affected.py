@@ -483,3 +483,99 @@ def test_api_and_script_changes_select_both():
     # Level 2: the whole pytest, whose testpaths hold the scripts' tests.
     _, run_all = ta.python_selection(["api/app/routers/site.py"], True)
     assert run_all
+
+
+# --------------------------------------------------------------------- ninja
+# Issue #439: two ninja versions on the server wiped each other's build log,
+# and every build after rebuilt the whole library.
+
+
+def fake_build(tmp_path, script: str) -> Path:
+    """A build directory whose CMakeCache.txt names a fake ninja, and a
+    different `ninja` first in PATH that must never run."""
+    build = tmp_path / "build"
+    build.mkdir(parents=True)
+    program = tmp_path / "cache-bin" / "ninja"
+    program.parent.mkdir()
+    program.write_text("#!/bin/sh\n" + script)
+    program.chmod(0o755)
+    (build / "CMakeCache.txt").write_text(
+        "CMAKE_GENERATOR:INTERNAL=Ninja\n" f"CMAKE_MAKE_PROGRAM:FILEPATH={program}\n"
+    )
+    return build
+
+
+def path_ninja(tmp_path, monkeypatch) -> Path:
+    other = tmp_path / "path-bin"
+    other.mkdir()
+    marker = tmp_path / "path-ninja-ran"
+    (other / "ninja").write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    (other / "ninja").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{other}:{__import__('os').environ['PATH']}")
+    return marker
+
+
+DEPS = """\
+echo 'CMakeFiles/t.dir/tests/a.cpp.o: #deps 2, deps mtime 1 (VALID)'
+echo '    /repo/tests/a.cpp'
+echo '    /repo/include/a.hpp'
+echo ''
+"""
+
+
+def test_ninja_comes_from_the_cmake_cache_not_from_path(tmp_path, monkeypatch):
+    build = fake_build(tmp_path, DEPS)
+    marker = path_ninja(tmp_path, monkeypatch)
+    assert ta.make_program(build) == str(tmp_path / "cache-bin" / "ninja")
+    deps = ta.ninja_deps(build, "CMakeFiles/t.dir/tests/a.cpp.o")
+    assert deps == {"/repo/tests/a.cpp", "/repo/include/a.hpp"}
+    assert not marker.exists()
+
+
+def test_a_build_log_version_warning_is_an_error(tmp_path):
+    build = fake_build(
+        tmp_path,
+        "echo 'ninja: warning: build log version is too new; starting over' >&2\n"
+        + DEPS,
+    )
+    try:
+        ta.ninja_deps(build, "x.o")
+    except ta.NinjaError as e:
+        assert "build log version is too new" in str(e)
+        assert "#439" in str(e)
+    else:
+        raise AssertionError("the warning was ignored")
+
+
+def test_a_cache_naming_a_missing_ninja_says_how_to_reconfigure(tmp_path):
+    build = fake_build(tmp_path, DEPS)
+    (tmp_path / "cache-bin" / "ninja").unlink()
+    try:
+        ta.make_program(build)
+    except ta.NinjaError as e:
+        assert "-DCMAKE_MAKE_PROGRAM=/usr/bin/ninja" in str(e)
+    else:
+        raise AssertionError("a missing ninja was accepted")
+
+
+def test_the_build_plan_counts_steps_and_gives_the_first_reasons(tmp_path):
+    build = fake_build(
+        tmp_path,
+        """\
+echo 'ninja explain: command line not found in log for src/a.cpp.o' >&2
+echo 'ninja explain: src/a.cpp.o is dirty' >&2
+echo 'ninja explain: output src/b.cpp.o older than most recent input include/b.hpp (1 vs 2)' >&2
+echo '[1/3] Building CXX object src/a.cpp.o'
+echo '[2/3] Building CXX object src/b.cpp.o'
+echo '[3/3] Linking CXX executable t'
+""",
+    )
+    plan = ta.build_plan(build, ["t"])
+    assert plan == [
+        "ninja plans 3 step(s)",
+        "  command line not found in log for src/a.cpp.o",
+        "  output src/b.cpp.o older than most recent input include/b.hpp (1 vs 2)",
+    ]
+    assert ta.build_plan(fake_build(tmp_path / "up", ""), ["t"]) == [
+        "ninja plans 0 step(s)"
+    ]
