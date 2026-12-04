@@ -1,17 +1,17 @@
 {
- "measured_at": "2026-11-23T21:14:38+00:00",
+ "measured_at": "2026-12-04T10:05:29+00:00",
  "machine": {
   "cpu": "56 x Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
   "gpus": [
    "Tesla V100-PCIE-16GB",
    "Tesla V100-PCIE-16GB"
   ],
-  "commit": "5d81e8c"
+  "commit": "8308ff7"
  },
  "target": {
   "mode": "relative",
   "value": 0.001,
-  "budget_s": 60.0
+  "budget_s": 8.0
  },
  "products": [
   {
@@ -1152,7 +1152,7 @@
    "slug": "phoenix-autocall",
    "market": "SPY",
    "eps": 1.0,
-   "greeks_smoothing": "separate",
+   "greeks_smoothing": "knock-out-separate",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -1160,19 +1160,19 @@
    "steps_per_year": 252,
    "variance_scheme": "qe",
    "multilevel": false,
-   "diagnostics": "SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 2048 points, dim=2028) + Brownian bridge + compiled script (NVRTC, cached) | steps halved, discretisation bias estimated from the unhalved run | scripted, 4 events, hard | model slv (100x105 leverage, 252 steps/yr, variance by QE) | priced to a precision: bias_floor (26008 paths, target 1.013)",
-   "npv": 1010.5115340505882,
-   "std_error": 0.6776107152292858,
-   "bias": 0.969623681119856,
-   "wall_seconds": 0.133,
+   "diagnostics": "SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 1024 points, dim=2028) + Brownian bridge + compiled script (NVRTC, cached) | the unhalved run on a second GPU, side by side | steps halved, discretisation bias estimated from the unhalved run | scripted, 4 events, hard | model slv (100x186 leverage, 252 steps/yr, variance by QE) | priced to a precision: target_reached (16384 paths, target 1.022)",
+   "npv": 1021.1961983834005,
+   "std_error": 0.5543547695339013,
+   "bias": 0.2675959926854148,
+   "wall_seconds": 0.292,
    "precision": {
-    "target": 1.0125136150977496,
-    "stopped": "bias_floor",
-    "paths": 26008,
-    "paths_needed": 26008,
-    "achieved_error": 1.1829312593646193,
-    "seconds": 0.133,
-    "note": "the time-step bias 0.9696, resolved at 26008 paths, is at least target/sqrt(2) = 0.716: finer steps or multilevel would lower it, not paths"
+    "target": 1.0222144467769272,
+    "stopped": "target_reached",
+    "paths": 16384,
+    "paths_needed": 12349,
+    "achieved_error": 0.5543547695339013,
+    "seconds": 0.292,
+    "note": ""
    }
   },
   {
