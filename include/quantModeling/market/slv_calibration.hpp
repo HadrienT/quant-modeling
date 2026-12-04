@@ -55,6 +55,25 @@ namespace quantModeling
         /// meaningless. 0 restores the nearest-strike average.
         Real kernel_scale = 1.5;
         Time kernel_min_time = 0.25;
+        /// Each column regularised in ln K (#431): Tikhonov with an H^1
+        /// penalty (Saporito, Yang & Zubelli 2017, eq. 3.16), the misfit of
+        /// each strike weighed by the sampling variance of its kernel
+        /// estimate, alpha set by Morozov's discrepancy principle so that
+        /// chi^2 = tikhonov_tau * (strikes with data). The penalty on each
+        /// strike interval is inversely proportional to its effective
+        /// particles: strong in the wings, light where the mass is (price
+        /// cost on a flat 25 % surface, Feller ratio 0.17: about -0.35 % on
+        /// the ATM call; testSLVSimModel). Without it, the
+        /// leverage climbs to its cap within a few strikes where E[v|S]
+        /// collapses (a short-dated upper wing when Feller fails), and the
+        /// pathwise greeks, which read its slope at every step, have
+        /// unbounded variance (Glasserman 2003 §7.2.2, condition A4).
+        /// 0 turns it off (the kernel's raw estimate, as before #431).
+        Real tikhonov_tau = 1.0;
+        /// A strike whose kernel estimate rests on fewer effective particles
+        /// ((sum w)^2 / sum w^2) carries no weight: its sampling variance is
+        /// itself unknown.
+        Real tikhonov_min_particles = 10.0;
     };
 
     /**
