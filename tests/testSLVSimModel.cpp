@@ -319,9 +319,10 @@ namespace quantModeling
         {
             Real roughness, price, delta, delta_se;
         };
-        const auto run = [&](Real kernel_scale)
+        const auto run = [&](Real kernel_scale, Real tikhonov_tau = SLVCalibrationSettings{}.tikhonov_tau)
         {
             SLVCalibrationSettings settings;
+            settings.tikhonov_tau = tikhonov_tau;
             settings.n_particles = 50000;
             settings.seed = 3;
             settings.kernel_scale = kernel_scale;
@@ -361,11 +362,120 @@ namespace quantModeling
 
         EXPECT_LT(kernel.roughness, 0.1 * bucket.roughness);
         EXPECT_LT(kernel.delta_se, 0.5 * bucket.delta_se);
-        // Same marginals targeted: the price stays the flat-vol call's.
+        // Same marginals targeted: the price stays the flat-vol call's. The
+        // band holds three things: the particle method's own bias here
+        // (Feller ratio 0.17; measured -0.8 to -1.3 % at 200 000 paths over
+        // calibration seeds 3 to 5), the column regularisation of #431
+        // (below) and the Monte Carlo error of 20 000 paths (about 1 %).
         const Real expected = bs_call(s0, 100.0, r, q, flat_vol, Tm);
-        EXPECT_NEAR(kernel.price, expected, 0.02 * expected);
+        EXPECT_NEAR(kernel.price, expected, 0.025 * expected);
+        // What the regularisation costs in price, on the same draws: measured
+        // -0.32 to -0.41 % over calibration seeds 3 to 5, against a delta
+        // error two to five times smaller.
+        const Outcome unregularised = run(1.5, 0.0);
+        EXPECT_NEAR(kernel.price, unregularised.price, 0.006 * expected);
+        EXPECT_LT(kernel.delta_se, unregularised.delta_se);
         EXPECT_GT(kernel.delta, 0.3);
         EXPECT_LT(kernel.delta, 0.9);
+    }
+
+    // ── #431: where E[v|S] collapses (a short-dated upper wing, Feller badly
+    // broken, a strongly negative rho), the raw leverage climbs to its cap
+    // within a few strikes, and the pathwise delta, which multiplies the
+    // leverage's slope at every step, has unbounded variance (Glasserman
+    // 2003 §7.2.2, A4): on SPY 2026-12-03 a vanilla call's delta came out
+    // 15 900 +- 18 700 on one seed. Each column is now regularised in ln K
+    // (Tikhonov, alpha by the discrepancy principle). The adjoint delta must
+    // agree with a bump of the spot on the same leverage and the same draws,
+    // seed after seed, with a small error. ─────────────────────────────────
+
+    TEST(SLVSimModel, RegularisedLeverageGivesADeltaThatAgreesWithTheBump)
+    {
+        const Real s0 = 100.0, r = 0.03, q = 0.01, Tm = 1.0;
+        const HestonParams heston{/*v0=*/0.03, /*kappa=*/3.0, /*theta=*/0.05,
+                                  /*xi=*/1.3, /*rho=*/-0.7}; // Feller ratio 0.18
+        std::vector<Real> K_grid, T_grid;
+        for (int i = 0; i < 100; ++i)
+            K_grid.push_back(s0 * std::exp(-0.55 + 1.1 * static_cast<Real>(i) / 99.0));
+        for (Real t : {0.01, 0.02, 0.04, 0.08, 0.15, 0.25, 0.5, 0.75, 1.0, 1.5})
+            T_grid.push_back(t);
+        // A skew whose upper wing turns up, steeper at short maturities, as
+        // an equity index's Dupire surface does.
+        std::vector<Real> sigma_loc;
+        for (Real K : K_grid)
+            for (Real t : T_grid)
+            {
+                const Real x = std::log(K / s0), c = 1.0 / std::sqrt(std::max(t, 0.02));
+                sigma_loc.push_back(std::clamp(0.15 - 0.25 * c * x + 1.2 * c * x * x, 0.08, 0.9));
+            }
+
+        const auto delta_of = [&](const SLVLeverageGrid &g, unsigned long long seed)
+        {
+            Tape tape;
+            TapeSwitch guard(tape);
+            std::vector<Number> lev;
+            for (Real l : g.leverage)
+                lev.emplace_back(l);
+            EuroCallT<Number> product(s0, Tm);
+            SLVSimModel<Number> model{Number(s0), Number(r), Number(q), Number(heston.v0),
+                                      Number(heston.kappa), Number(heston.theta), Number(heston.xi),
+                                      Number(heston.rho), g.K_grid, g.T_grid, lev, 1.0 / 50};
+            const AADSimulResults res = simulate_aad(product, model, 20000, seed);
+            return std::pair{res.risks[0], res.risk_std_errors[0]};
+        };
+        const auto price_at = [&](const SLVLeverageGrid &g, Real spot, unsigned long long seed)
+        {
+            SLVSimModel<Real> model(spot, r, q, heston.v0, heston.kappa, heston.theta, heston.xi, heston.rho,
+                                    g.K_grid, g.T_grid, g.leverage, 1.0 / 50);
+            EuroCallT<Real> product(s0, Tm);
+            PricingSettings ps;
+            ps.mc_paths = 200000;
+            ps.mc_seed = seed;
+            return simulate<Real>(product, model, ps).npv();
+        };
+
+        SLVCalibrationSettings settings;
+        settings.seed = 5;
+        settings.tikhonov_tau = 0.0;
+        const SLVLeverageGrid raw = calibrate_slv_leverage(s0, r, q, heston, K_grid, T_grid, sigma_loc, settings);
+        settings.tikhonov_tau = 1.0;
+        const SLVLeverageGrid reg = calibrate_slv_leverage(s0, r, q, heston, K_grid, T_grid, sigma_loc, settings);
+
+        const auto max_slope = [&](const SLVLeverageGrid &g)
+        {
+            const std::size_t nT = g.T_grid.size();
+            Real m = 0.0;
+            for (std::size_t i = 0; i + 1 < g.K_grid.size(); ++i)
+                for (std::size_t j = 0; j < nT; ++j)
+                    m = std::max(m, std::abs(g.leverage[(i + 1) * nT + j] - g.leverage[i * nT + j]) /
+                                        std::log(g.K_grid[i + 1] / g.K_grid[i]));
+            return m;
+        };
+        // The case reproduces the cliff: the raw leverage reaches its cap.
+        EXPECT_GT(raw.clamped_mass, 0.0);
+        EXPECT_GT(max_slope(raw), 100.0);
+        // Regularised, it stays inside its bounds and its slope is an order
+        // of magnitude smaller (measured: 404 -> 24).
+        EXPECT_EQ(reg.clamped_mass, 0.0);
+        EXPECT_LT(max_slope(reg), 0.15 * max_slope(raw));
+
+        // The bump: central, 1 % of the spot, on common random numbers and
+        // the same leverage (sticky strike, as the adjoint holds it).
+        const Real h = 0.01 * s0;
+        const Real bump = (price_at(reg, s0 + h, 21) - price_at(reg, s0 - h, 21)) / (2.0 * h);
+        Real worst_raw_se = 0.0;
+        for (unsigned long long seed : {1ull, 2ull, 3ull, 4ull})
+        {
+            const auto [d_reg, se_reg] = delta_of(reg, seed);
+            // Measured 0.006 against the raw leverage's 0.02 to 0.46.
+            EXPECT_LT(se_reg, 0.015) << "seed " << seed;
+            // The bump's own error (200 000 paths, common draws) is about
+            // 0.002: 4 errors of the adjoint and that much on top.
+            EXPECT_NEAR(d_reg, bump, 4.0 * se_reg + 0.005) << "seed " << seed;
+            worst_raw_se = std::max(worst_raw_se, delta_of(raw, seed).second);
+        }
+        // The raw leverage's delta is the one that was broken.
+        EXPECT_GT(worst_raw_se, 0.1);
     }
 
 } // namespace quantModeling

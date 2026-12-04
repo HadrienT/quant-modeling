@@ -58,9 +58,17 @@ namespace quantModeling
         /// 2012). The particles are sorted by spot, so each strike reads only
         /// those within h of it. A strike no particle reaches takes the
         /// nearest estimate; all NaN when no particle reaches any strike.
+        ///
+        /// `var_out` (when given) is the estimate's own sampling variance,
+        /// the Nadaraya-Watson sandwich sum w^2 (v - m)^2 / (sum w)^2, and
+        /// `n_eff_out` its effective sample size (sum w)^2 / sum w^2: 0 where
+        /// no particle reached the strike (the filled-in estimates carry no
+        /// data of their own).
         void kernel_conditional_variance(const std::vector<Real> &K_grid, const std::vector<Real> &S,
                                          const std::vector<Real> &v, Real variance_floor, Real h,
-                                         std::vector<std::size_t> &order, std::vector<Real> &out)
+                                         std::vector<std::size_t> &order, std::vector<Real> &out,
+                                         std::vector<Real> *var_out = nullptr,
+                                         std::vector<Real> *n_eff_out = nullptr)
         {
             const std::size_t N = S.size();
             const std::size_t nK = K_grid.size();
@@ -75,16 +83,27 @@ namespace quantModeling
                 const Real K = K_grid[i];
                 while (lo < N && S[order[lo]] < K - h)
                     ++lo;
-                Real w_sum = 0.0, wv_sum = 0.0;
+                Real w_sum = 0.0, wv_sum = 0.0, w2 = 0.0, w2v = 0.0, w2v2 = 0.0;
                 for (std::size_t k = lo; k < N && S[order[k]] <= K + h; ++k)
                 {
                     const std::size_t p = order[k];
                     const Real x = (S[p] - K) / h;
                     const Real w = (1.0 - x * x) * (1.0 - x * x);
+                    const Real vp = std::max(v[p], variance_floor);
                     w_sum += w;
-                    wv_sum += w * std::max(v[p], variance_floor);
+                    wv_sum += w * vp;
+                    w2 += w * w;
+                    w2v += w * w * vp;
+                    w2v2 += w * w * vp * vp;
                 }
                 out[i] = w_sum > 0.0 ? wv_sum / w_sum : std::numeric_limits<Real>::quiet_NaN();
+                if (var_out)
+                {
+                    const Real m = out[i];
+                    (*var_out)[i] = w_sum > 0.0 ? std::max(w2v2 - 2.0 * m * w2v + m * m * w2, 0.0) / (w_sum * w_sum)
+                                                : 0.0;
+                    (*n_eff_out)[i] = w2 > 0.0 ? w_sum * w_sum / w2 : 0.0;
+                }
             }
             std::size_t first = 0;
             while (first < nK && std::isnan(out[first]))
@@ -96,6 +115,100 @@ namespace quantModeling
             for (std::size_t i = first + 1; i < nK; ++i)
                 if (std::isnan(out[i]))
                     out[i] = out[i - 1];
+        }
+
+        /// y solving (D + alpha A) y = D l, A the first-difference (H^1)
+        /// operator on the knots x: sum_k (y_{k+1} - y_k)^2 / (x_{k+1} - x_k).
+        /// Tridiagonal, by the Thomas algorithm (D + alpha A is symmetric
+        /// positive definite once one weight is positive).
+        void tikhonov_solve(const std::vector<Real> &x, const std::vector<Real> &D, const std::vector<Real> &g,
+                            const std::vector<Real> &l, Real alpha, std::vector<Real> &y, std::vector<Real> &c_prime)
+        {
+            const std::size_t n = x.size();
+            y.resize(n);
+            c_prime.resize(n);
+            const auto c = [&](std::size_t k)
+            { return alpha * g[k] / (x[k + 1] - x[k]); }; // coupling k, k+1
+            Real denom = D[0] + (n > 1 ? c(0) : 0.0);
+            c_prime[0] = n > 1 ? -c(0) / denom : 0.0;
+            y[0] = D[0] * l[0] / denom;
+            for (std::size_t k = 1; k < n; ++k)
+            {
+                const Real sub = -c(k - 1);
+                const Real diag = D[k] + c(k - 1) + (k + 1 < n ? c(k) : 0.0);
+                denom = diag - sub * c_prime[k - 1];
+                c_prime[k] = k + 1 < n ? -c(k) / denom : 0.0;
+                y[k] = (D[k] * l[k] - sub * y[k - 1]) / denom;
+            }
+            for (std::size_t k = n - 1; k-- > 0;)
+                y[k] -= c_prime[k] * y[k + 1];
+        }
+
+        /// One leverage column regularised in the log-strike (#431): the
+        /// Tikhonov problem of Saporito, Yang & Zubelli (2017, eq. 3.16,
+        /// alpha_1 = 0),
+        ///
+        ///     min_y  sum_i (y_i - l_i)^2 / Var(l_i)  +  alpha |y|_{H^1(ln K)}^2,
+        ///
+        /// each strike's misfit weighed by the sampling variance of its raw
+        /// estimate l_i = sigma_loc / sqrt(E[v|S]), with alpha set by
+        /// Morozov's discrepancy principle: the largest smoothing whose
+        /// misfit chi^2 stays at the number of strikes the estimate rests on,
+        /// that is within the estimate's own noise. No tuning on the result:
+        /// alpha follows from the particles' scatter, column by column.
+        ///
+        /// D_i = 1 / Var(l_i) (0: no data at that strike). Returns l itself
+        /// when fewer than two strikes carry data.
+        void regularise_column(const std::vector<Real> &x, const std::vector<Real> &D, const std::vector<Real> &n_eff,
+                               std::vector<Real> &l, Real tau, std::vector<Real> &y, std::vector<Real> &scratch,
+                               std::vector<Real> &g)
+        {
+            const std::size_t n = x.size();
+            std::size_t n_data = 0;
+            Real d_mean = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+                if (D[i] > 0.0)
+                    ++n_data, d_mean += D[i];
+            if (n_data < 2)
+                return;
+            d_mean /= static_cast<Real>(n_data);
+            // The penalty of each interval, inversely proportional to the
+            // particles there (normalised to 1 at the densest): smoothing
+            // where the estimate is fragile, little where the distribution's
+            // mass is.
+            g.resize(n - 1);
+            Real n_max = 1.0;
+            for (std::size_t i = 0; i < n; ++i)
+                n_max = std::max(n_max, n_eff[i]);
+            for (std::size_t k = 0; k + 1 < n; ++k)
+                g[k] = n_max / std::max(std::min(n_eff[k], n_eff[k + 1]), 1.0);
+            Real c_mean = 0.0;
+            for (std::size_t k = 0; k + 1 < n; ++k)
+                c_mean += 1.0 / (x[k + 1] - x[k]);
+            c_mean /= static_cast<Real>(n - 1);
+            const Real scale = d_mean / c_mean; // alpha where the two terms weigh alike
+            const Real target = tau * static_cast<Real>(n_data);
+            const auto chi2 = [&](Real alpha)
+            {
+                tikhonov_solve(x, D, g, l, alpha, y, scratch);
+                Real s = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                    s += D[i] * (y[i] - l[i]) * (y[i] - l[i]);
+                return s;
+            };
+            // chi^2 grows with alpha, from 0 (y = l on the data) to the misfit
+            // of the weighted constant.
+            Real lo = -12.0, hi = 12.0; // log10(alpha / scale)
+            if (chi2(scale * std::pow(10.0, hi)) <= target)
+                lo = hi;
+            else
+                for (int it = 0; it < 60; ++it)
+                {
+                    const Real mid = 0.5 * (lo + hi);
+                    (chi2(scale * std::pow(10.0, mid)) <= target ? lo : hi) = mid;
+                }
+            tikhonov_solve(x, D, g, l, scale * std::pow(10.0, lo), y, scratch);
+            l = y;
         }
     } // namespace
 
@@ -159,6 +272,13 @@ namespace quantModeling
 
         std::vector<std::size_t> order;      // particles sorted by spot, for the kernel
         std::vector<Real> kernel_v(nK, 0.0); // E[v | S = K_i] by kernel regression
+        // The Tikhonov regularisation of each column (#431) needs the kernel
+        // estimate's sampling variance.
+        const bool regularise = settings.tikhonov_tau > 0.0 && settings.kernel_scale > 0.0;
+        std::vector<Real> kernel_var(nK, 0.0), kernel_neff(nK, 0.0), weight(nK, 0.0), log_K(nK);
+        std::vector<Real> reg_y, reg_scratch, reg_g;
+        for (std::size_t i = 0; i < nK; ++i)
+            log_K[i] = std::log(K_grid[i]);
         std::size_t clamped_particles = 0;
         Time t_prev = 0.0;
         for (std::size_t j = 0; j < nT; ++j)
@@ -214,13 +334,15 @@ namespace quantModeling
                     ++count[b];
                 }
                 const bool kernel = settings.kernel_scale > 0.0;
+                Real h = 0.0;
                 if (kernel)
                 {
                     const Real sigma_atm = sigma_at(nearest_bucket(K_grid, s0), t_now);
-                    const Real h = settings.kernel_scale * sigma_atm * s0 *
-                                   std::sqrt(std::max(t_now, settings.kernel_min_time)) *
-                                   std::pow(static_cast<Real>(N), -0.2);
-                    kernel_conditional_variance(K_grid, S, v, settings.variance_floor, h, order, kernel_v);
+                    h = settings.kernel_scale * sigma_atm * s0 *
+                        std::sqrt(std::max(t_now, settings.kernel_min_time)) * std::pow(static_cast<Real>(N), -0.2);
+                    kernel_conditional_variance(K_grid, S, v, settings.variance_floor, h, order, kernel_v,
+                                                regularise ? &kernel_var : nullptr,
+                                                regularise ? &kernel_neff : nullptr);
                 }
 
                 std::vector<Real> column(nK);
@@ -233,12 +355,30 @@ namespace quantModeling
                     Real mean_v = count[i] > 0 ? v_sum[i] / static_cast<Real>(count[i]) : heston.theta;
                     if (kernel && !std::isnan(kernel_v[i]))
                         mean_v = kernel_v[i];
-                    Real L = sigma_at(i, t_now) / std::sqrt(std::max(mean_v, settings.variance_floor));
-                    if (L <= settings.leverage_floor || L >= settings.leverage_cap)
-                        clamped_particles += count[i];
-                    L = std::clamp(L, settings.leverage_floor, settings.leverage_cap);
+                    const Real m = std::max(mean_v, settings.variance_floor);
+                    const Real L = std::clamp(sigma_at(i, t_now) / std::sqrt(m), settings.leverage_floor,
+                                              settings.leverage_cap);
                     column[i] = L;
+                    if (regularise)
+                    {
+                        // Var(L) by the delta method on L = sigma / sqrt(m):
+                        // (L / 2m)^2 Var(m). A strike resting on too few
+                        // particles (or none) carries no weight.
+                        const Real var_L = 0.25 * L * L * kernel_var[i] / (m * m);
+                        weight[i] = kernel_neff[i] >= settings.tikhonov_min_particles && var_L > 0.0
+                                        ? 1.0 / var_L
+                                        : 0.0;
+                    }
                 }
+                if (regularise)
+                {
+                    regularise_column(log_K, weight, kernel_neff, column, settings.tikhonov_tau, reg_y, reg_scratch, reg_g);
+                    for (Real &L : column)
+                        L = std::clamp(L, settings.leverage_floor, settings.leverage_cap);
+                }
+                for (std::size_t i = 0; i < nK; ++i)
+                    if (column[i] <= settings.leverage_floor || column[i] >= settings.leverage_cap)
+                        clamped_particles += count[i];
                 times.push_back(t_now);
                 columns.push_back(column);
                 prev_column = std::move(column);

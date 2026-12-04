@@ -345,12 +345,14 @@ static py::dict calibrate_slv_leverage_impl(double spot, double rate, double div
                                             std::size_t n_particles, int seed,
                                             const std::vector<double> &forward_times,
                                             const std::vector<double> &forwards,
-                                            const std::vector<double> &forward_dfs)
+                                            const std::vector<double> &forward_dfs,
+                                            double tikhonov_tau)
 {
     using namespace quantModeling;
     const HestonParams h = heston_from_py(heston);
     SLVCalibrationSettings settings;
     settings.n_particles = n_particles;
+    settings.tikhonov_tau = tikhonov_tau;
     settings.seed = static_cast<std::uint64_t>(seed > 0 ? seed : 1);
 
     SLVLeverageGrid grid;
@@ -665,9 +667,12 @@ void register_market(py::module_ &m)
           py::arg("T_grid"), py::arg("sigma_loc_flat"), py::arg("n_particles") = 50000,
           py::arg("seed") = 1, py::arg("forward_times") = std::vector<double>{},
           py::arg("forwards") = std::vector<double>{}, py::arg("forward_dfs") = std::vector<double>{},
+          py::arg("tikhonov_tau") = quantModeling::SLVCalibrationSettings{}.tikhonov_tau,
           "Leverage L(K, T) such that Heston dynamics times L reproduce the "
           "given Dupire grid's marginals (particle method, "
-          "market/slv_calibration.hpp). Same K-major layout as sigma_loc_flat.");
+          "market/slv_calibration.hpp). Same K-major layout as sigma_loc_flat. "
+          "tikhonov_tau: each column regularised in ln K, chi^2 = tau * strikes "
+          "(Morozov's discrepancy principle); 0 for the kernel's raw estimate.");
     m.def("calibrate_rough_bergomi", &calibrate_rough_bergomi_impl, py::arg("targets"), py::arg("ttm"),
           py::arg("total_variance"), py::arg("n_paths") = 20000, py::arg("steps_per_year") = 400,
           py::arg("seed") = 1,

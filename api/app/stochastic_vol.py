@@ -241,7 +241,9 @@ def store_key(market: LocalVolMarket) -> str:
             # stored before it held a column over a surface interval.
             # 3: E[v|S] by kernel regression, smooth in the spot; the
             # nearest-strike average before it was noisy strike to strike.
-            "leverage": 3,
+            # 4: each column regularised in ln K, Tikhonov with alpha by
+            # the discrepancy principle (#431).
+            "leverage": 4,
             "particles": SLV_PARTICLES,
             "seed": SLV_SEED,
             "ticker": market.ticker,
