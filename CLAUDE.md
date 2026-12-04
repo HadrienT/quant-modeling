@@ -28,65 +28,30 @@ This repository is not alone on the server; four sibling repositories, each with
 | Repository | Role for quant-modeling |
 |---|---|
 | `~/data-ingest` | **All market data ingestion** (Airflow → Postgres). quant-modeling only reads this database (`PGHOST=data-ingest-postgres` through the Docker network `dataplatform`). Missing data is fixed there, not here |
-| `~/quant-platform` ([GitHub](https://github.com/HadrienT/quant-platform)) | **Destination of logs, audit events and telemetry**: Kafka, append-only audit Postgres, OpenTelemetry Collector → Prometheus / Loki / Tempo, Grafana. Producer ↔ platform contract: `~/quant-platform/docs/contract.md`. On this side, the producer is `api/app/audit/` (`emit()`, `record_fallback()`), design in `blueprint/wp/18-observability.md` |
+| `~/quant-platform` ([GitHub](https://github.com/HadrienT/quant-platform)) | **Destination of logs, audit events and telemetry** (Kafka, append-only audit Postgres, OpenTelemetry, Grafana). Contract: `~/quant-platform/docs/contract.md`; the producer here is `api/app/audit/` |
 | `~/AgenticEnv` | the MCP servers Claude sessions use here (`codeintel`, `cppdev`, `kbase`, `qmharness`; see "C++ navigation and builds" below). Its `llama-server` no longer serves this repository: the scripting assistant moved to the Anthropic API (see below) |
 | `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) | **Backtest engine** in C++, shipped as the `quantbacktest` wheel. It consumes the `quantModeling` library at a pinned commit; only the database reads, the router, the audit and the `/backtest` page remain here (`api/app/backtest/`, `web/src/features/backtest/`; strategy tab live, hedging and risk model to do, `blueprint/wp/24-backtest.md`). Boundary: `~/quant-backtest/docs/contract.md`. No backtest computation in this repository |
 
-Connection to `quant-platform` (WP 18, done): in **production**, audit events go to its
-Kafka (`QM_AUDIT_SINK=kafka`, `kafka:9092`) and metrics / traces to its OTel Collector
-(`otel-collector:4318`), through the `dataplatform` network; if the platform is absent,
-events wait in `LOG_DIR/spool` and leave on their own, and the site never depends on it.
-In **dev**, the transport stays the spool: `dataplatform` leads to the **production**
-platform, whose audit database is append-only, so never send a test event there (use a
-disposable broker for experiments). Each pricing emits a `pricing.valuation`
-(`api/app/valuation.py`) that `POST /api/admin/replay/{id}` can replay, as it does an `xva.valuation`
-(`api/app/xva_record.py`; not that of a portfolio's netting set, whose portfolio is
-not recorded). Any new log or
-business event goes through `api/app/audit/` (`emit()`, `record_fallback()`), any new
-metric through `api/app/telemetry.py`; never a ticker, a user or an IP as a label.
-Application logs go to stdout and to `LOG_DIR/api.jsonl` (`api/app/logging_utils.py`), with
-the `trace_id`. Operations: `deploy/RUNBOOK.md` §9.
+Any new log or business event goes through `api/app/audit/` (`emit()`, `record_fallback()`),
+any new metric through `api/app/telemetry.py`, never with a ticker, a user or an IP as a
+label. **In dev, never send a test event to the platform**: the `dataplatform` network leads
+to production, whose audit database is append-only. Transport, replay of valuations and the
+rest: the `audit-telemetry` skill.
 
 ## Market data
 
-Market data comes from **the Postgres database fed by `~/data-ingest`** (prices, option
-chains, dividend yields, FRED curves, ICE BofA credit spreads, XBRL facts from S&P 500
-10-Ks / 10-Qs, traded swaps and swaptions published by DTCC (SOFR, €STR, Euribor), traded
-FX options published by DTCC, historical default rates by rating published by ESMA). **Any
-new data path goes through the database, with no fallback to Yahoo Finance**: data that is
-absent or too old there is an explicit error (script pricing paths go through
-`api/app/market_snapshot.py`, which does not import `yfinance`). The live Yahoo fallbacks
-the older endpoints had (`vol_surface.py`, `routers/local_vol_pricing.py`, `routers/simulation.py`)
-were **removed by the maintainer on 2026-11-26** (WP 31: Yahoo's data is not trusted); the API
-no longer depends on `yfinance` and a test checks that importing it never loads it. Option
-surfaces come from `market_snapshot`, whose source `QM_OPTION_DATA` chooses: `chain_iv`
-(`options.chain_iv`, the quotes `data-ingest` cleans at ingestion; production's default since
-2026-11-26, set in `docker-compose.prod.yml`) or `legacy` (`options.chain_snapshot`, Yahoo's IVs;
-the code's default, for dev and tests, and the rollback). Under `chain_iv` a product is priced on
-the market's forward curve, every date its own forward and discount, and a closed form on its forward and discount at its expiry (WP 32; several underlyings and Hull-White keep the flat carry at the product's maturity, WP 31 L6), and an empty `rate` means the market's. The implied-vol
-surface is `QM_VOL_SURFACE`: `essvi` in production (WP 30 E2, E4), `svi` the code's default and
-the rollback. The `notebooks/` directory is a personal
-sandbox, out of scope. No more BigQuery: the project is entirely off cloud.
+Market data comes only from **the Postgres database fed by `~/data-ingest`**. **No fallback
+to Yahoo Finance**, live or otherwise: data that is absent or too old there is an explicit
+error, and missing data is fixed in `data-ingest`. Sources, `market_snapshot.py`, the
+`QM_OPTION_DATA` and `QM_VOL_SURFACE` switches and the forward curve: the `market-data`
+skill. The `notebooks/` directory is a personal sandbox, out of scope.
 
 ## Scripting assistant
 
-**Scripting assistant** (`api/app/assistant/`, route `POST /api/assistant/scripting/chat`,
-chat of the `/scripting` page): it calls **Claude Haiku 5.5** through the Anthropic API with
-the official `anthropic` SDK (`assistant/llm.py`, issue #337). Configuration:
-`ANTHROPIC_API_KEY` in `.env` (a secret, never committed; empty = the assistant says it is
-not configured), `QM_LLM_MODEL` (default `claude-haiku-5-5`), `QM_LLM_EFFORT` (default
-`medium`), `QM_LLM_MAX_TOKENS` (default 16000, thinking included). No `temperature` (400 on
-this model). Only the question, the history, the editor's script and its last error are
-sent. Production is public and every question is billed: a visitor who is not logged
-in gets **10 questions per day** (`assistant/quota.py`, in-memory counter per IP hash, plus
-a global cap; `QM_ASSISTANT_ANON_DAILY` and `QM_ASSISTANT_ANON_DAILY_TOTAL`), after which
-the route answers 429 with the code `anonymous_quota_exhausted` and the page suggests
-logging in. A logged-in user (JWT) is not counted, and one of the two slots is reserved for
-them. Any script written by the model is checked by the real parser before being offered.
-`GET /api/assistant/status` (public, cached 15 s) says whether a key is configured and
-accepted (`GET /v1/models/{id}`, free) and with which model; the page shows it. The prompt describes the language: **when the language changes
-(new function, new syntax), update `assistant/prompt.py`**. `pytest` validates its examples
-against the parser and fails if they no longer pass.
+The chat of the `/scripting` page (`api/app/assistant/`) calls Claude Haiku through the
+Anthropic API; configuration, quota and status route: the `scripting-assistant` skill. Its
+prompt describes the scripting language: **when the language changes (new function, new
+syntax), update `assistant/prompt.py`**. `pytest` validates its examples against the parser.
 
 ## Commands
 
@@ -96,14 +61,13 @@ against the parser and fails if they no longer pass.
 | `ctest --test-dir build --output-on-failure -j16` | C++ tests, or `scripts/make.sh`, which chains all three. Each `TEST()` runs in its own process (`gtest_discover_tests`), so `-j` parallelizes with no shared state; 16 measured at ~1.7 GB above what already runs on the machine (`NPROC=n scripts/make.sh` to change) |
 | `cmake --preset asan` then `ctest --test-dir build-asan -j8` | sanitizers (address + UB), or `scripts/make_asan.sh`. ASan roughly triples memory per process; 8 measured at ~8.4 GB above the baseline, a more significant share of the margin than with the default preset (`NPROC=n scripts/make_asan.sh` to change) |
 | `cmake --preset release` | `-march=native` + google-benchmark benchmarks |
-| `build/qm_xva_aad_bench [paths] [threads]` | cost of CVA sensitivities by adjoint differentiation against one valuation (WP 23, work package X8) |
-| `cmake --preset cuda && cmake --build build-cuda` | CUDA backend (WP 19, both V100s) in `build-cuda/`; nvcc uses `g++-13` as host (CUDA 12.4 rejects gcc 14). `ctest --test-dir build-cuda -L gpu` for the GPU tests only (CI has no GPU and does not build them); `build-cuda/qm_gpu_bench` for the time-to-error benchmark, `qm_gpu_vr_bench` for generic variance reduction, `qm_gpu_risk_bench` for GPU risks against the CPU tape (work package G3), `qm_gpu_exposure_bench` for the exposure and CVA of a netting set (WP 23, work package X7), `qm_script_jit_bench` for scripts compiled at run time (NVRTC + nvJitLink) against the interpreter (WP 26, P1b; `QM_SCRIPT_JIT=0` turns the compilation off). On the Python side: `QM_ENABLE_CUDA=1 scripts/run_api.sh` (or `scripts/dev_install.sh`, `scripts/build_wheel.sh`) for a module with GPU; the production image does so by default (`QM_CUDA=ON`) |
-| `scripts/test_affected.py` | the tests a change can affect (level 1, below); `--pr` for level 2; `--dry-run` prints the selection; `--files f1 f2` or `--range A..B` to check what a change would run. Prints a compact summary (one line per step, every failure in full) and writes the whole output to `<build dir>/test-runs/<timestamp>.log` (`latest.log`); `--verbose` streams it too. `scripts/test_watch.py` follows a run from another terminal |
+| `cmake --preset cuda && cmake --build build-cuda` | CUDA backend (WP 19, both V100s) in `build-cuda/`; nvcc uses `g++-13` as host (CUDA 12.4 rejects gcc 14). `ctest --test-dir build-cuda -L gpu` for the GPU tests only (CI has no GPU and does not build them). The benchmarks (`qm_gpu_bench` and the others): the `hpc-finance` skill. `QM_SCRIPT_JIT=0` turns off the run-time compilation of scripts (NVRTC + nvJitLink). On the Python side: `QM_ENABLE_CUDA=1 scripts/run_api.sh` (or `scripts/dev_install.sh`, `scripts/build_wheel.sh`) for a module with GPU; the production image does so by default (`QM_CUDA=ON`) |
+| `scripts/test_affected.py` | the tests a change can affect (level 1, below); `--pr` for level 2; `--dry-run` prints the selection; `--files f1 f2` or `--range A..B` to check what a change would run; `--verbose` streams every step's output. `scripts/test_watch.py` follows a run from another terminal |
 | `scripts/build_wheel.sh` | pybind11 wheel in `dist/` |
 | `scripts/install_quantbacktest.sh` | builds and installs the `quantbacktest` wheel (backtest engine, repository `~/quant-backtest`) at the commit pinned in `api/quantbacktest.pin`; no effect if that commit is already installed. Also read by both Docker images and by CI: **bumping the engine version means changing this one file**. `NPROC=n` bounds the compilations (16 by default) |
 | `scripts/run_api.sh` | venv + wheel + pinned `quantbacktest` wheel + `uvicorn --reload` |
 | `pytest` | Python tests of the API (`api/tests/`: scripting assistant with the real parser and a fake LLM, market snapshot, audit trail, Kafka producer on a fake broker, valuation replay), from the root (`pytest.ini`). Run by CI (`pytest` job, with the real wheel) |
-| `uv venv .venv-ml && uv pip install --python .venv-ml/bin/python -r ml/requirements.txt`, then `.venv-ml/bin/python -m pytest ml/tests` | training side of the ML project (WP 25): CPU PyTorch, in a separate environment, never in the API's or the production image. The C++ only reads the weight files (`ml::Mlp`). CI job `pytest-ml`. `cd ml && ../.venv-ml/bin/python -m qmml.make_fixture ../tests/data` regenerates the set of cases shared with `tests/testMlp.cpp` |
+| ML training side (WP 25) | separate `.venv-ml` environment, CI job `pytest-ml`; commands in `blueprint/wp/25-ml.md` (ADR-M3 section) |
 | `docker compose up --build` | full stack (API + front end with HMR) |
 | `cd web && npm run dev` | front end only |
 | `cd web && npx tsc --noEmit` | front-end typecheck |
@@ -121,16 +85,9 @@ Copy `.env.placeholder` to `.env`.
 Running everything after every change is slow (the GPU suite alone takes 4 to 7
 minutes, pytest 2.5, and each run rebuilds), and the CI runs everything anyway.
 
-1. **While developing**: `scripts/test_affected.py`. From the files changed
-   against `origin/main` it runs the C++ tests whose sources depend on them
-   (Ninja's recorded dependencies, plus the header named like a changed `.cpp`)
-   or read them at run time (the script library and `tests/data`, found by the
-   `QM_*_DIR` definitions `CMakeLists.txt` hands the tests), the GPU tests that
-   depend on them (all of them when the change reaches
-   `src/gpu/` or the compiled-script kernel), the API tests that import a changed
-   module (all of them when none does, as for a router), and the front end's
-   typecheck, lint and vitest when `web/` changed. A build file change runs the
-   whole CPU suite.
+1. **While developing**: `scripts/test_affected.py`: the C++, GPU, API and front-end
+   tests the files changed against `origin/main` can affect (selection rules in the
+   script's docstring). A build file change runs the whole CPU suite.
 2. **Before opening a PR**: `scripts/test_affected.py --pr`: the whole CPU suite,
    the whole GPU suite when the change reaches the GPU code -- **the CI has no
    GPU, nothing else will run those tests** --, the whole pytest when the API,
@@ -139,13 +96,10 @@ minutes, pytest 2.5, and each run rebuilds), and the CI runs everything anyway.
 3. **The CI**: everything but the GPU, unchanged.
 
 **The output of `test_affected.py` is already compact: do not filter it** (no
-`| tail`, `| grep`, nor a background run read from its end). It prints one line
-per step (`== CPU suite (all): 1638 passed, 0 failed, 1 min 34 s`), each failure
-in full under it (the failed test's whole output, the failed build command's
-every message, the type checker's or the linter's report), the path of the full
-log and a `result:` line; the exit status is the first failing step's. A filter
-can cut a failure's detail, which is why the script never does. The full log is
-for what the summary leaves out on purpose (the tests that passed, the warnings).
+`| tail`, `| grep`, nor a background run read from its end). It prints one line per
+step and every failure in full; a filter can cut a failure's detail. The full log
+(`<build dir>/test-runs/latest.log`) is for what the summary leaves out on purpose
+(the tests that passed, the warnings).
 
 One build tree on the server: `build-cuda/` holds the CPU tests too, and the
 script uses it when it exists, so the library is not compiled twice; the
@@ -231,7 +185,7 @@ a book's name or layout away.
 
 - **Language: English by default.** Everything you produce is in English: code, identifiers, comments, commit messages, PRs, issues, documentation and interface text. The only exception is the conversation: reply in the language the maintainer writes in, so in French when they write in French. `blueprint/` and `etc/` are historically in French: new content there is in English too.
 - **Commits: go through a branch, never directly on `main`.** End messages with
-  `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`.
+  `Co-Authored-By: Claude <model> <noreply@anthropic.com>`, naming the model in use.
 - **C++**: `clang-format --style=file`, **version 18** (the one used by CI, job
   `format-check`; pre-commit is pinned to the same). A badly formatted file fails CI; the
   pre-commit hook (below) prevents it. To reformat everything by hand:
@@ -254,20 +208,9 @@ a book's name or layout away.
 
 ## Deployment
 
-The project is **self-hosted**, not on Google Cloud: GCP's cost was the reason for the move.
-The target: `docker-compose.prod.yml` on the personal server, exposed over HTTPS by a
-**Cloudflare tunnel** (no open port).
-
-Two directories, one git repository (`git worktree`): `~/quant-modeling` is **development**
-(branches, commits, PRs; this is where Claude sessions work); `~/quant-modeling-prod` is
-**the live site, always on `main`**, and is only used for `./scripts/deploy.sh` (which does
-the `git pull` of `main`, rebuilds the image and restarts). Normal flow: branch → PR → merge
-into `main` → deploy from the production directory. There is no deployment branch any more
-(`web/14-deploy` and `web/rewrite` were deleted). Never edit or commit from
-`~/quant-modeling-prod`. Full procedure in `deploy/RUNBOOK.md`, design in
-`blueprint/wp/14-deploy-selfhost.md`. `web/Dockerfile.prod` is the foundation (multi-stage:
-C++ wheel → Vite build → nginx + uvicorn).
-
-Beware of the classic Vite trap: `VITE_*` variables are **inlined at build time**, not read
-at runtime. Changing `VITE_API_BASE` requires rebuilding the image, or going through the
-runtime injection mechanism described in the deployment work package.
+Self-hosted (`docker-compose.prod.yml` behind a Cloudflare tunnel), not on Google Cloud.
+`~/quant-modeling` is **development** (branches, commits, PRs: Claude sessions work here);
+`~/quant-modeling-prod` is **the live site, always on `main`**, a worktree of the same
+repository used only for `./scripts/deploy.sh`. **Never edit or commit from
+`~/quant-modeling-prod`.** Flow: branch → PR → merge into `main` → deploy. Image, `VITE_*`
+build variables and the rest: the `deploy` skill and `deploy/RUNBOOK.md`.
