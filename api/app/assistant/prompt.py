@@ -48,6 +48,22 @@ EXAMPLES: dict[str, str] = {
         "    knockOutAbove(130)\n"
         "    pays max(spot() - 100, 0)\n"
     ),
+    "Autocall on 100, redeemed at 1000 plus 5 % a half-year above 100, capital at risk below 60": (
+        "2027-03-10\n"
+        "    knockOutAbove(100, 1050)\n"
+        "2027-09-10\n"
+        "    knockOutAbove(100, 1100)\n"
+        "2028-03-10\n"
+        "    if spot() >= 100 then\n"
+        "        pays 1150\n"
+        "    else\n"
+        "        if spot() >= 60 then\n"
+        "            pays 1000\n"
+        "        else\n"
+        "            pays 10 * spot()\n"
+        "        endIf\n"
+        "    endIf\n"
+    ),
     "European call, strike 100, smooth for exact gamma (last-step expectation)": (
         "2027-09-10\n" "    pays lastStepCall(100)\n"
     ),
@@ -224,8 +240,9 @@ Statements (nothing else exists):
   pays expr                         record a cash flow at the CURRENT event date
   if cond then ... [else ...] endIf conditional; blocks are delimited by
                                     the keywords, not by indentation
-  knockOutAbove(L)                  the path is knocked out if spot() >= L at
-  knockOutBelow(L)                  this date (<= L for Below); see below
+  knockOutAbove(L[, R])             the path is knocked out if spot() >= L at
+  knockOutBelow(L[, R])             this date (<= L for Below), paying the
+                                    rebate R if given; see below
 
 Expressions: numbers, variables, spot(), df(DATE), fwd(DATE), yf(DATE, DATE),
 fwdRate(DATE, DATE), survivalAbove(L),
@@ -257,9 +274,16 @@ probability, so write the payments as if the path were alive, with no flag:
 an up-and-out call on daily closes is
 `schedule(...)` + `knockOutAbove(1.3 * s0)` on each close, then
 `pays max(spot() - s0, 0)` at expiry. Same price as the `alive` flag, a smaller
-error, and smooth greeks with no Fuzzy. L must be known today: a number, a term,
-or a fixing already taken (`s0` struck on the valuation date). Above and Below
-on the same dates make a corridor. Knock-ins: write the knock-out and subtract
+error, and smooth greeks with no Fuzzy. L is a number, a term, a fixing already
+taken, or such a number times one fixing still to come (`1.3 * s0` with
+`s0 = spot()` once on an earlier date: a forward start); anything else (a sum
+with a fixing, two fixings) is priced as the hard threshold. Above and Below
+on the same dates make a corridor. A rebate, knockOutAbove(L, R), pays R at
+the date where the path is knocked out: an autocall is
+`knockOutAbove(autocall * s0, notional * (1 + coupon))`, the coupons below it
+written as if alive. R is evaluated before the date's other statements and
+cannot read the date's spot(); a knock-out with a rebate is the only one of
+its date. Knock-ins: write the knock-out and subtract
 it from the vanilla in a separate script. It runs under Black-Scholes, local
 vol, Heston and SLV, on the CPU and the GPU; not with lastStep*() on the same date,
 controlPays or exercise(). Under Heston or SLV whose variance breaks Feller its

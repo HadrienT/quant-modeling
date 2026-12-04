@@ -230,3 +230,112 @@ def test_parts_are_read_with_their_signs_and_must_span_the_scripts_dates():
     )
     with pytest.raises(ValueError, match="first and last dates"):
         pt.parse("shark-fin", bad)
+
+
+# ── the phoenix: autocall triggers as knock-outs with a rebate (#370 L3) ────
+
+
+def _phoenix_hard(response, model: str):
+    """The phoenix as its hard script before #370: an alive flag, the
+    redemption and the last date as comparisons, on the same terms and
+    dates as the knock-out script the response priced."""
+    import re
+
+    from app.schemas import ScriptRequest
+
+    from test_script_model_choice import SNAP
+
+    script = response.script
+    dates = re.findall(r"^(\d{4}-\d{2}-\d{2}.*)$", script, flags=re.M)
+    head = script[: script.index("\n" + dates[1])].replace(
+        "    miss = 0", "    miss = 0\n    alive = 1"
+    )
+    hard = (
+        head
+        + "\n"
+        + dates[1]
+        + """
+    if alive = 1 then
+        if spot() >= autocall * s0 then
+            pays notional * (1 + coupon * (miss + 1))
+            alive = 0
+        else
+            if spot() >= coupon_barrier * s0 then
+                pays notional * coupon * (miss + 1)
+                miss = 0
+            else
+                miss = miss + 1
+            endIf
+        endIf
+    endIf
+
+"""
+        + dates[2]
+        + """
+    if alive = 1 then
+        if spot() >= coupon_barrier * s0 then
+            pays notional * (1 + coupon * (miss + 1))
+        else
+            if spot() < protection * s0 then
+                pays notional * spot() / s0
+            else
+                pays notional
+            endIf
+        endIf
+    endIf
+"""
+    )
+    return pricing_service.price_script(
+        ScriptRequest(
+            script=hard,
+            model=model,
+            ticker="TEST",
+            rate=0.03,
+            valuation_date=SNAP,
+            n_paths=8000,
+            seed=5,
+            device="cpu",
+            greeks_method="none",
+        ),
+        library=True,
+        start_today=True,
+    )
+
+
+def test_the_library_phoenix_is_a_knock_out_with_its_redemption_as_rebate():
+    from app import product_templates as pt
+
+    t = pt.get("phoenix-autocall")
+    assert t.greeks == "knock-out-separate" and t.eps == 1
+    assert "knockOutAbove(autocall * s0, notional * (1 + coupon * (miss + 1)))" in (
+        t.script
+    )
+    assert "alive" not in t.script and "lastStepPut(protection * s0)" in t.script
+    with pytest.raises(ValueError, match="knock-out-separate"):
+        pt.parse("phoenix-autocall", t.text.replace("# eps: 1\n", ""))
+
+
+@pytest.mark.parametrize("model", ["black_scholes", "local_vol"])
+def test_the_phoenix_prices_its_hard_script_and_smooths_only_the_coupon(
+    store, model
+):  # noqa: F811
+    r = _library("phoenix-autocall", model, maturity=2, n_paths=8000)
+    assert "comparisons smoothed at eps 1, the knock-outs still conditioned" in (
+        r.diagnostics
+    )
+    assert r.greeks.delta is not None and r.risks
+    hard = _phoenix_hard(r, model)
+    err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5
+    assert abs(r.npv - hard.npv) < 4 * err, (r.npv, hard.npv, err)
+    assert r.mc_std_error < hard.mc_std_error
+
+
+def test_the_phoenix_under_heston_takes_its_greeks_on_smoothed_thresholds(
+    store,
+):  # noqa: F811
+    r = _library("phoenix-autocall", "heston", maturity=2, n_paths=8000)
+    assert "thresholds smoothed at eps 1" in r.diagnostics
+    assert r.greeks.delta is not None and r.risks
+    hard = _phoenix_hard(r, "heston")
+    err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5
+    assert abs(r.npv - hard.npv) < 4 * err, (r.npv, hard.npv, err)

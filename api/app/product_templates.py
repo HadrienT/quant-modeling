@@ -25,7 +25,12 @@ header the site reads:
                                        them from the threshold smoothed at eps;
                                        or "knock-out", for a script on
                                        knockOutAbove / Below: the same, the
-                                       thresholds the knock-outs stand for)
+                                       thresholds the knock-outs stand for;
+                                       or "knock-out-separate", for one that
+                                       also keeps comparisons: as
+                                       "knock-out", with its greeks from a
+                                       second run smoothed at eps under
+                                       every model)
     # curve: sofr                      (optional, rates only: the USD SOFR
                                        curve of the traded swaps, Hull-White
                                        calibrated to the traded swaptions)
@@ -164,13 +169,13 @@ def parse(slug: str, text: str) -> Template:
             (sign, "\n".join(lines).strip("\n") + "\n") for sign, lines in parts
         ),
     )
-    if t.greeks not in ("joint", "separate", "last-step", "knock-out"):
+    if t.greeks not in GREEKS_MODES:
+        raise ValueError(f"{slug}: greeks must be one of {', '.join(GREEKS_MODES)}")
+    if t.greeks.startswith("knock-out") and (
+        t.eps is None or "knockOut" not in t.script
+    ):
         raise ValueError(
-            f"{slug}: greeks must be 'joint', 'separate', 'last-step' or 'knock-out'"
-        )
-    if t.greeks == "knock-out" and (t.eps is None or "knockOut" not in t.script):
-        raise ValueError(
-            f"{slug}: greeks 'knock-out' needs eps and knockOutAbove / knockOutBelow"
+            f"{slug}: greeks '{t.greeks}' needs eps and knockOutAbove / knockOutBelow"
         )
     if t.greeks == "last-step" and (t.eps is None or "lastStepDigital" not in t.script):
         raise ValueError(f"{slug}: greeks 'last-step' needs eps and lastStepDigital")
@@ -478,26 +483,42 @@ LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi")
 KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white")
 
 
+#: The library's greeks modes (Template.greeks).
+GREEKS_MODES = ("joint", "separate", "last-step", "knock-out", "knock-out-separate")
+
+
 def smoothed_last_step(script: str, eps: float) -> str:
     """The script with each lastStepDigital(K[, i]) written as the threshold
     it stands for, smoothed over [K - eps, K + eps] like fuzzy's call spread:
-    smooth(spot([i]) - (K), eps). Its price moves by O(eps^2); its pathwise
-    greeks stay bounded whatever the model's last step. Comments are left
-    as they are."""
+    smooth(spot([i]) - (K), eps); and each lastStepCall / lastStepPut as its
+    payoff on that smoothed threshold, (S - K) smooth(S - K, eps) and
+    (K - S) smooth(K - S, eps), whose gamma the same width bounds. Its price
+    moves by O(eps^2); its pathwise greeks stay bounded whatever the model's
+    last step. Comments are left as they are."""
     lines = []
     for line in script.splitlines(keepends=True):
         code, hash_, comment = line.partition("#")
-        lines.append(_smooth_digitals(code, eps) + hash_ + comment)
+        for name, form in _LAST_STEP_SMOOTHED.items():
+            code = _smooth_last_step(code, eps, name, form)
+        lines.append(code + hash_ + comment)
     return "".join(lines)
 
 
-def _smooth_digitals(code: str, eps: float) -> str:
-    out, pos, name = [], 0, "lastStepDigital("
+#: Each last-step quantity's threshold form: S the spot, K the level.
+_LAST_STEP_SMOOTHED = {
+    "lastStepDigital(": "smooth({S} - ({K}), {e})",
+    "lastStepCall(": "({S} - ({K})) * smooth({S} - ({K}), {e})",
+    "lastStepPut(": "(({K}) - {S}) * smooth(({K}) - {S}, {e})",
+}
+
+
+def _smooth_last_step(code: str, eps: float, name: str, form: str) -> str:
+    out, pos = [], 0
     while (start := code.find(name, pos)) >= 0:
         i, depth, commas = start + len(name), 1, []
         while depth:
             if i >= len(code):
-                raise ValueError("lastStepDigital: unbalanced parentheses")
+                raise ValueError(f"{name[:-1]}: unbalanced parentheses")
             c = code[i]
             depth += (c == "(") - (c == ")")
             if c == "," and depth == 1:
@@ -507,6 +528,6 @@ def _smooth_digitals(code: str, eps: float) -> str:
         bounds = [first - 1, *commas, i - 1]
         parts = [code[a + 1 : b].strip() for a, b in zip(bounds, bounds[1:])]
         spot = f"spot({parts[1]})" if len(parts) > 1 else "spot()"
-        out.append(code[pos:start] + f"smooth({spot} - ({parts[0]}), {eps:g})")
+        out.append(code[pos:start] + form.format(S=spot, K=parts[0], e=f"{eps:g}"))
         pos = i
     return "".join(out) + code[pos:]

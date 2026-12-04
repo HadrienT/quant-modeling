@@ -58,7 +58,9 @@ namespace quantModeling::scripting
             // default so that two calls with the same strike share a slot.
             // A survival and a knock-out (#369) keep their side.
             const bool sided = n.kind == StepQuantity::Survival || n.kind == StepQuantity::KnockOut;
-            const StepMonitor want{n.level, n.asset, sided ? n.above : true, n.kind};
+            const bool ko = n.kind == StepQuantity::KnockOut;
+            const StepMonitor want{n.level, n.asset, sided ? n.above : true, n.kind, ko ? n.level_ref : -1,
+                                   ko ? n.level_ref_var : -1};
             const auto it = std::find(current_->begin(), current_->end(), want);
             n.slot = static_cast<std::size_t>(it - current_->begin());
             if (it == current_->end())

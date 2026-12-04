@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <string>
 
+#include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
 #include <vector>
 #include "quantModeling/utils/variance_reduction/multi_control.hpp"
@@ -49,12 +50,25 @@ namespace quantModeling::mc
         std::string why_none; ///< empty when controls were chosen
     };
 
-    /// Choose the controls for a product whose events fall at `times`, on
-    /// `model` (an ISimulationModel, after init()).
+    /// Choose the controls for a product whose events fall at `times` and
+    /// observe `defline`, on `model` (an ISimulationModel, after init()).
+    /// None for a product with a knock-out the model conditions on (#369):
+    /// its step into the date is drawn on the surviving side, so the path's
+    /// spots are not the model's and their mean is not the martingale's
+    /// (the price would be biased, #370 L3).
     template <class Model>
-    SpotControlSet choose_spot_controls(const std::vector<Time> &times, const Model &model)
+    SpotControlSet choose_spot_controls(const std::vector<Time> &times, const std::vector<SampleDef> &defline,
+                                        const Model &model)
     {
         SpotControlSet out;
+        for (const SampleDef &def : defline)
+            for (const StepMonitor &m : def.monitors)
+                if (m.kind == StepQuantity::KnockOut)
+                {
+                    out.why_none = "a knock-out conditions the step into its dates, so the path's spots do not "
+                                   "have the model's mean";
+                    return out;
+                }
         const int n_events = static_cast<int>(times.size());
         const int n_assets = static_cast<int>(model.n_underlyings());
         if (n_events == 0 || n_assets == 0)

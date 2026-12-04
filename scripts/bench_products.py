@@ -9,7 +9,7 @@ For each product of api/app/product_library (the Products page's catalog):
 2. the timed run: the page's default market (SPY, or AAPL, MSFT, GOOGL, AMZN
    for several underlyings; USD rates), model 'auto', the price only, to a
    precision target of 0.1 % of the price (the page's default target) under
-   a 60 s budget (the schema's maximum). The precision engine
+   the page's default 8 s budget (the schema caps it at 18 s). The precision engine
    (api/app/precision.py) runs a pilot, picks the paths and names the rule
    that stopped it; the error it reports includes the time-step bias when
    the model can estimate it. A product the page prices by multilevel QMC
@@ -57,7 +57,7 @@ SINGLE_TICKER = "SPY"
 MULTI_TICKERS = ["AAPL", "MSFT", "GOOGL", "AMZN"]
 RATE = 0.04
 TARGET = 0.001  # 0.1 % of the price
-BUDGET_S = 60.0
+BUDGET_S = 8.0  # the page's default (scripted.ts, schemas.PrecisionTarget)
 WARMUP_PATHS = 8192
 SWAPTIONS = {"european-swaption", "bermudan-swaption"}
 #: The multilevel engine's own line in the diagnostics (mlqmc.hpp describe()).

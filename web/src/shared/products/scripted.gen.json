@@ -1159,7 +1159,8 @@
 		"category": "Structured notes",
 		"underlyings": 1,
 		"sources": [
-			"Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010"
+			"Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010",
+			"Glasserman & Staum, Conditioning on One-Step Survival for Barrier Option Simulations, Operations Research 49(6), 2001"
 		],
 		"summary": "Semi-annual coupons paid when the stock is above the coupon barrier, with missed coupons caught up; redeemed early above the autocall level; capital at risk below the protection barrier at maturity.",
 		"params": [
@@ -1194,7 +1195,7 @@
 				"label": "Protection barrier at maturity, % of the initial level"
 			}
 		],
-		"script": "# Below the protection barrier at maturity the capital is repaid in\n# proportion to the fall (European knock-in).\n\n2027-01-04\n    notional = 1000\n    coupon = 0.05\n    autocall = 1.0\n    coupon_barrier = 0.7\n    protection = 0.6\n    s0 = spot()\n    miss = 0\n    alive = 1\n\n2027-07-06  2028-01-04  2028-07-06\n    if alive = 1 then\n        if spot() >= autocall * s0 then\n            pays notional * (1 + coupon * (miss + 1))\n            alive = 0\n        else\n            if spot() >= coupon_barrier * s0 then\n                pays notional * coupon * (miss + 1)\n                miss = 0\n            else\n                miss = miss + 1\n            endIf\n        endIf\n    endIf\n\n2029-01-04\n    if alive = 1 then\n        if spot() >= coupon_barrier * s0 then\n            pays notional * (1 + coupon * (miss + 1))\n        else\n            if spot() < protection * s0 then\n                pays notional * spot() / s0\n            else\n                pays notional\n            endIf\n        endIf\n    endIf\n",
+		"script": "# Each early redemption is a knock-out whose rebate is the redemption\n# (knockOutAbove(L, R), #370): the step into the date is drawn below the\n# autocall level, the path carries its survival probability, and the\n# redemption is paid on the probability it loses. The coupon, paid on the\n# surviving weight, stays a comparison. At maturity the payoff is written\n# over the model's last step (lastStepDigital, lastStepPut): the coupon and\n# par above the coupon barrier, par above the protection, and below it the\n# capital in proportion to the fall (a European knock-in),\n#   E[S 1{S < K}] = K (1 - P(S > K)) - E[max(K - S, 0)].\n# The same price as the hard script, with a smaller error.\n#\n# The greeks come from a second run in which the coupon's comparison is\n# smoothed at eps; under Heston and SLV, where the conditioned greeks fail\n# (Feller broken), the knock-outs and the last step are the smoothed\n# thresholds they stand for.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.05\n    autocall = 1.0\n    coupon_barrier = 0.7\n    protection = 0.6\n    s0 = spot()\n    miss = 0\n\n2027-07-06  2028-01-04  2028-07-06\n    knockOutAbove(autocall * s0, notional * (1 + coupon * (miss + 1)))\n    if spot() >= coupon_barrier * s0 then\n        pays notional * coupon * (miss + 1)\n        miss = 0\n    else\n        miss = miss + 1\n    endIf\n\n2029-01-04\n    pays notional * (1 + coupon * (miss + 1)) * lastStepDigital(coupon_barrier * s0) + notional * (lastStepDigital(protection * s0) - lastStepDigital(coupon_barrier * s0)) + notional / s0 * (protection * s0 * (1 - lastStepDigital(protection * s0)) - lastStepPut(protection * s0))\n",
 		"maturity": 2.0014
 	},
 	{

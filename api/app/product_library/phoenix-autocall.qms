@@ -2,6 +2,7 @@
 # category: Structured notes
 # underlyings: 1
 # source: Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010
+# source: Glasserman & Staum, Conditioning on One-Step Survival for Barrier Option Simulations, Operations Research 49(6), 2001
 # summary: Semi-annual coupons paid when the stock is above the coupon barrier, with missed coupons caught up; redeemed early above the autocall level; capital at risk below the protection barrier at maturity.
 # param: notional = 1000 | amount | Notional
 # param: coupon = 0.05 | percent | Coupon per period, % of notional
@@ -9,10 +10,23 @@
 # param: coupon_barrier = 0.7 | percent | Coupon barrier, % of the initial level
 # param: protection = 0.6 | percent | Protection barrier at maturity, % of the initial level
 # eps: 1
-# greeks: separate
+# greeks: knock-out-separate
 #
-# Below the protection barrier at maturity the capital is repaid in
-# proportion to the fall (European knock-in).
+# Each early redemption is a knock-out whose rebate is the redemption
+# (knockOutAbove(L, R), #370): the step into the date is drawn below the
+# autocall level, the path carries its survival probability, and the
+# redemption is paid on the probability it loses. The coupon, paid on the
+# surviving weight, stays a comparison. At maturity the payoff is written
+# over the model's last step (lastStepDigital, lastStepPut): the coupon and
+# par above the coupon barrier, par above the protection, and below it the
+# capital in proportion to the fall (a European knock-in),
+#   E[S 1{S < K}] = K (1 - P(S > K)) - E[max(K - S, 0)].
+# The same price as the hard script, with a smaller error.
+#
+# The greeks come from a second run in which the coupon's comparison is
+# smoothed at eps; under Heston and SLV, where the conditioned greeks fail
+# (Feller broken), the knock-outs and the last step are the smoothed
+# thresholds they stand for.
 
 2027-01-04
     notional = 1000
@@ -22,32 +36,15 @@
     protection = 0.6
     s0 = spot()
     miss = 0
-    alive = 1
 
 2027-07-06  2028-01-04  2028-07-06
-    if alive = 1 then
-        if spot() >= autocall * s0 then
-            pays notional * (1 + coupon * (miss + 1))
-            alive = 0
-        else
-            if spot() >= coupon_barrier * s0 then
-                pays notional * coupon * (miss + 1)
-                miss = 0
-            else
-                miss = miss + 1
-            endIf
-        endIf
+    knockOutAbove(autocall * s0, notional * (1 + coupon * (miss + 1)))
+    if spot() >= coupon_barrier * s0 then
+        pays notional * coupon * (miss + 1)
+        miss = 0
+    else
+        miss = miss + 1
     endIf
 
 2029-01-04
-    if alive = 1 then
-        if spot() >= coupon_barrier * s0 then
-            pays notional * (1 + coupon * (miss + 1))
-        else
-            if spot() < protection * s0 then
-                pays notional * spot() / s0
-            else
-                pays notional
-            endIf
-        endIf
-    endIf
+    pays notional * (1 + coupon * (miss + 1)) * lastStepDigital(coupon_barrier * s0) + notional * (lastStepDigital(protection * s0) - lastStepDigital(coupon_barrier * s0)) + notional / s0 * (protection * s0 * (1 - lastStepDigital(protection * s0)) - lastStepPut(protection * s0))

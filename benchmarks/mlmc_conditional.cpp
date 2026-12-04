@@ -2,7 +2,8 @@
 // for the payoffs Giles & Szpruch (2012, §3.2-3.5) treat with a conditional
 // expectation: a digital, a barrier, a vanilla for reference. Each is written
 // twice, with the hard payoff and with the library's conditional primitive
-// (lastStepDigital, lastStepCall, survivalBelow, knockOutAbove) -- the latter run with each
+// (lastStepDigital, lastStepCall, survivalBelow, knockOutAbove; the phoenix
+// autocall's triggers, #370) -- the latter run with each
 // level on its own steps, then with the coarse path conditioned on the fine
 // one (Giles & Szpruch's variants, WP 26 §26) -- and priced on fixed levels
 // 0..L with the same number of paths each, so that every level's V_l and
@@ -29,6 +30,33 @@
 #include "quantModeling/scripting/script_model_factory.hpp"
 
 namespace qm = quantModeling;
+
+// The library's phoenix-autocall (issue #370), its levels on an initial level
+// of 100: autocall 100, coupon barrier 70 with memory, protection 60, two
+// years, semi-annual. The autocall as a knock-out whose rebate is the
+// redemption, paid at the date on the weight it removes.
+#define PHOENIX_INIT "2026-01-02\n    miss = 0\n    alive = 1\n"
+#define PHOENIX_OBS_HARD                                                                                 \
+    "2026-07-01  2027-01-01  2027-07-01\n    if alive = 1 then\n        if spot() >= 100 then\n"         \
+    "            pays 1000 * (1 + 0.05 * (miss + 1))\n            alive = 0\n        else\n"             \
+    "            if spot() >= 70 then\n                pays 50 * (miss + 1)\n                miss = 0\n" \
+    "            else\n                miss = miss + 1\n            endIf\n"                             \
+    "        endIf\n    endIf\n"
+#define PHOENIX_OBS_KO                                                                             \
+    "2026-07-01  2027-01-01  2027-07-01\n    knockOutAbove(100, 1000 * (1 + 0.05 * (miss + 1)))\n" \
+    "    if spot() >= 70 then\n        pays 50 * (miss + 1)\n        miss = 0\n"                   \
+    "    else\n        miss = miss + 1\n    endIf\n"
+#define PHOENIX_FINAL_HARD                                                                                               \
+    "2028-01-01\n    if alive = 1 then\n        if spot() >= 70 then\n            pays 1000 * (1 + 0.05 * (miss + 1))\n" \
+    "        else\n            if spot() < 60 then\n                pays 10 * spot()\n            else\n"                \
+    "                pays 1000\n            endIf\n        endIf\n    endIf\n"
+// the last date in closed form: the coupon above 70, par above 60, the
+// share below
+#define PHOENIX_FINAL_CF(indent)                                                                        \
+    indent "pays 1000 * (1 + 0.05 * (miss + 1)) * lastStepDigital(70) + 1000 * (lastStepDigital(60) - " \
+           "lastStepDigital(70)) + 10 * (60 * (1 - lastStepDigital(60)) - lastStepPut(60))\n"
+#define PHOENIX_FINAL_SMOOTH "2028-01-01\n    if alive = 1 then\n" PHOENIX_FINAL_CF("        ") "    endIf\n"
+#define PHOENIX_FINAL_KO "2028-01-01\n" PHOENIX_FINAL_CF("    ")
 
 namespace
 {
@@ -97,6 +125,7 @@ int main(int argc, char **argv)
     // products' names and estimators.
     const std::string scheme = argc > 3 ? argv[3] : "euler";
     const std::string only = argc > 4 ? argv[4] : "";
+    std::setvbuf(stdout, nullptr, _IOLBF, 0); // a long run shows each product as it ends
     const qm::ValuationContext ctx{qm::Date::from_iso("2025-12-31")};
 
     const Case cases[] = {
@@ -126,6 +155,11 @@ int main(int argc, char **argv)
          "2026-01-01\n    k = 100\nschedule(2026-01-02, 2026-12-31, 1D, US, F)\n    knockOutAbove(130)\n"
          "2027-01-01\n    knockOutAbove(130)\n    pays max(spot() - k, 0)\n",
          4},
+        {"phoenix autocall", "hard", PHOENIX_INIT PHOENIX_OBS_HARD PHOENIX_FINAL_HARD, 99},
+        {"phoenix autocall", "last date lastStepDigital / lastStepPut",
+         PHOENIX_INIT PHOENIX_OBS_HARD PHOENIX_FINAL_SMOOTH, 99},
+        {"phoenix autocall", "knockOutAbove(100, redemption), last date lastStep*",
+         PHOENIX_INIT PHOENIX_OBS_KO PHOENIX_FINAL_KO, 99},
     };
 
     std::printf("Local vol (%s), %s, PCG32, %lld paths a level\n",

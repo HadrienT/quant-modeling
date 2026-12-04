@@ -43,7 +43,10 @@ namespace quantModeling
     ///    before the step. The model then draws that step conditioned on
     ///    survival (Glasserman & Staum 2001): z from the normal truncated to
     ///    the safe side. Several knock-outs on one asset at one date make a
-    ///    corridor: the first slot holds its probability, the others 1.
+    ///    corridor: the first slot holds its probability, the others 1. With
+    ///    `ref` >= 0 (issue #370 L2) the level is `level` times the spot of
+    ///    `asset` at the earlier event `ref` of the same path: a barrier on a
+    ///    fixing still to come (`autocall * s0`, s0 struck after today).
     enum class StepQuantity : unsigned char
     {
         Survival,
@@ -63,6 +66,11 @@ namespace quantModeling
         std::size_t asset = 0;
         bool above = true; ///< Survival and KnockOut only
         StepQuantity kind = StepQuantity::Survival;
+        /// KnockOut only: the level is `level` times the spot at this event
+        /// (-1: `level` itself), and `ref_var` the script variable that holds
+        /// that spot (the IR's paths read it from their state).
+        std::ptrdiff_t ref = -1;
+        std::ptrdiff_t ref_var = -1;
 
         bool operator==(const StepMonitor &) const = default;
     };

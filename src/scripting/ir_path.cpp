@@ -1,5 +1,6 @@
 #include "quantModeling/scripting/ir_path.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
+#include "quantModeling/models/equity/knock_out.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,18 @@ namespace quantModeling::scripting::ir
             return why;
         if (script.has_knock_out && n_assets != 1)
             return "knockOutAbove() / knockOutBelow() cover one underlying";
+        if (script.has_knock_out)
+        {
+            std::ptrdiff_t ref_var = -1;
+            for (const Block &b : script.blocks)
+                for (const StepMonitor &q : b.quantities)
+                    if (q.kind == StepQuantity::KnockOut && q.ref_var >= 0)
+                    {
+                        if (ref_var >= 0 && q.ref_var != ref_var)
+                            return "knockOutAbove() / knockOutBelow() on more than one fixing still to come";
+                        ref_var = q.ref_var;
+                    }
+        }
         if (!script.has_bridge)
             return why;
         if (n_assets != 1)
@@ -138,6 +151,16 @@ namespace quantModeling::scripting::ir
             l.knock_out = true;
             l.ko_col0 = l.step_cols;
             l.step_cols += 5;
+            for (const Block &b : script.blocks)
+                for (const StepMonitor &q : b.quantities)
+                    if (q.kind == StepQuantity::KnockOut && q.ref_var >= 0)
+                    {
+                        if (l.ko_ref_var >= 0 && q.ref_var != l.ko_ref_var)
+                            throw InvalidInput("script IR: knock-outs on more than one fixing still to come");
+                        l.ko_ref_var = static_cast<int>(q.ref_var);
+                    }
+            if (l.ko_ref_var >= 0)
+                l.step_cols += 2;
         }
         if (half)
         {
@@ -483,8 +506,23 @@ namespace quantModeling::scripting::ir
             {
                 const std::int32_t zero = b.constant(0.0), one = b.constant(1.0), half = b.constant(0.5);
                 const std::int32_t has_lo = data(l.ko_col0 + 1), has_hi = data(l.ko_col0 + 3);
-                const std::int32_t dl = b.div(b.sub(b.sub(data(l.ko_col0 + 2), ls), mean), sd);
-                const std::int32_t du = b.div(b.sub(b.sub(data(l.ko_col0 + 4), ls), mean), sd);
+                std::int32_t ln_lo = data(l.ko_col0 + 2), ln_hi = data(l.ko_col0 + 4);
+                if (l.ko_ref_var >= 0)
+                {
+                    // A level on a fixing still to come (#370 L2): ln factor
+                    // + ln fixing, as mc::condition_on_survival; the fixing
+                    // read as 1 where the side does not use it (finite).
+                    const std::int32_t fixing = b.input(Op::State, l.var0() + l.ko_ref_var);
+                    const auto on_fixing = [&](std::int32_t rel, std::int32_t ln_level)
+                    {
+                        const std::int32_t ln_ref = b.value(Op::Log, b.select(rel, fixing, one));
+                        return b.select(rel, b.add(ln_level, ln_ref), ln_level);
+                    };
+                    ln_lo = on_fixing(data(l.ko_col0 + 5), ln_lo);
+                    ln_hi = on_fixing(data(l.ko_col0 + 6), ln_hi);
+                }
+                const std::int32_t dl = b.div(b.sub(b.sub(ln_lo, ls), mean), sd);
+                const std::int32_t du = b.div(b.sub(b.sub(ln_hi, ls), mean), sd);
                 const auto N = [&](std::int32_t x)
                 { return b.value(Op::Ncdf, x); };
                 const std::int32_t A = b.select(has_lo, N(dl), zero), Ac = b.select(has_lo, N(b.neg(dl)), one);
@@ -949,25 +987,23 @@ namespace quantModeling::scripting::ir
                     continue;
                 const Block &block =
                     script.blocks[static_cast<std::size_t>(script.event_block[static_cast<std::size_t>(m.event[s])])];
-                double lo = 0.0, hi = std::numeric_limits<double>::infinity();
-                bool any = false;
-                for (const StepMonitor &q : block.quantities)
-                    if (q.kind == StepQuantity::KnockOut)
-                    {
-                        any = true;
-                        if (q.above)
-                            hi = std::min(hi, q.level);
-                        else
-                            lo = std::max(lo, q.level);
-                    }
-                if (!any)
+                SampleDef def;
+                def.monitors = block.quantities;
+                const mc::KnockOutCorridor c = mc::knock_out_corridor(def);
+                if (!c.active())
                     continue;
+                const double lo = c.lo, hi = c.hi;
                 double *row = d.step_rows.data() + s * cols + l.ko_col0;
                 row[0] = 1.0;
                 row[1] = lo > 0.0 ? 1.0 : 0.0;
                 row[2] = lo > 0.0 ? std::log(lo) : 0.0;
                 row[3] = std::isfinite(hi) ? 1.0 : 0.0;
                 row[4] = std::isfinite(hi) ? std::log(hi) : 0.0;
+                if (l.ko_ref_var >= 0)
+                {
+                    row[5] = lo > 0.0 && c.lo_ref >= 0 ? 1.0 : 0.0;
+                    row[6] = std::isfinite(hi) && c.hi_ref >= 0 ? 1.0 : 0.0;
+                }
             }
         }
 

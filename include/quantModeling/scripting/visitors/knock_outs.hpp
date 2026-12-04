@@ -37,6 +37,21 @@
  *    -- the weight of a date applies to that date's payments too, whatever
  *    the order written -- starts the weight at 1 on the first date, and
  *    multiplies every `pays` from the first knock-out's date on by it;
+ *  - a rebate, knockOutAbove(L, R) (issue #370): R is paid at the date if
+ *    the path is knocked out there. Given the path before the step, that
+ *    happens with probability 1 - p, so the conditioned path pays
+ *    R (w_before - w_before p) = R (#knockout_before - #knockout), a
+ *    payment the pass writes right after the knock-out and does not weight
+ *    again. Unbiased, one path, no extra draw: an autocall's redemption,
+ *    known before the step, is such a rebate (the measurement against
+ *    splitting the path at the date is on #370). The weight's difference,
+ *    not R (1 - p) / p on the weighted payment: a path whose p underflows
+ *    is dead (knock_out.hpp), and its rebate, almost R, must stay. R is
+ *    evaluated at the front of the date, before its other statements, and
+ *    may not read the date's spot (the conditioned one); the knock-out is
+ *    the only one of its date, a corridor's two sides would need the
+ *    probability of each. As the threshold (as_thresholds) the same two
+ *    statements pay R where the threshold sets the weight to 0;
  *  - resolve_knock_out_levels(), once the historical fixings are replayed:
  *    the model needs the level before it simulates, so it must be known
  *    today -- numbers, variables set on past dates (`s0 = spot()` on a fixing
@@ -97,6 +112,74 @@ namespace quantModeling::scripting
             auto v = std::make_unique<NodeVar>();
             v->name = NodeStepQuantity::kKnockOutVariable;
             return v;
+        }
+
+        /// Whether a rebate reads what the conditioned step changes: the
+        /// date's spot, a forward on it, a model quantity.
+        class ReadsTheStep final : public ConstVisitor
+        {
+          public:
+            bool found = false;
+            void visit(const NodeSpot &) override { found = true; }
+            void visit(const NodeFwd &) override { found = true; }
+            void visit(const NodeStepQuantity &) override { found = true; }
+        };
+
+        inline ExprTree variable(const char *name)
+        {
+            auto v = std::make_unique<NodeVar>();
+            v->name = name;
+            return v;
+        }
+        template <class N>
+        ExprTree collect(std::unique_ptr<N> inner)
+        {
+            auto c = std::make_unique<NodeCollect>();
+            c->arguments.push_back(std::move(inner));
+            return c;
+        }
+
+        /// knockOutAbove(L, R) on this event: `#knockout_before = #knockout`
+        /// before it, `pays R * (#knockout_before - #knockout)` after it.
+        inline void expand_rebate(Event &event)
+        {
+            std::size_t n = 0, at = 0;
+            NodeStepQuantity *with_rebate = nullptr;
+            for (std::size_t i = 0; i < event.statements.size(); ++i)
+                if (NodeStepQuantity *w = statement_weight(event.statements[i]))
+                {
+                    ++n;
+                    if (w->arguments.size() > 1)
+                        with_rebate = w, at = i;
+                }
+            if (with_rebate == nullptr)
+                return;
+            if (n > 1)
+                throw InvalidInput("a knockOutAbove() / knockOutBelow() with a rebate is the only knock-out of its "
+                                   "date: the rebate needs the probability of its own side");
+            ExprTree rebate = std::move(with_rebate->arguments[1]);
+            with_rebate->arguments.pop_back();
+            ReadsTheStep reads;
+            rebate->accept(reads);
+            if (reads.found)
+                throw InvalidInput("the rebate of knockOutAbove() / knockOutBelow() is known before the date: it "
+                                   "cannot read the date's spot(), fwd() or a model quantity");
+
+            auto save = std::make_unique<NodeAssign>();
+            save->arguments.push_back(variable(NodeStepQuantity::kKnockOutBeforeVariable));
+            save->arguments.push_back(variable(NodeStepQuantity::kKnockOutVariable));
+            auto removed = std::make_unique<NodeSub>();
+            removed->arguments.push_back(variable(NodeStepQuantity::kKnockOutBeforeVariable));
+            removed->arguments.push_back(variable(NodeStepQuantity::kKnockOutVariable));
+            auto amount = std::make_unique<NodeMult>();
+            amount->arguments.push_back(std::move(rebate));
+            amount->arguments.push_back(std::move(removed));
+            auto pays = std::make_unique<NodePays>();
+            pays->arguments.push_back(std::move(amount));
+
+            auto &st = event.statements;
+            st.insert(st.begin() + static_cast<std::ptrdiff_t>(at) + 1, collect(std::move(pays)));
+            st.insert(st.begin() + static_cast<std::ptrdiff_t>(at), collect(std::move(save)));
         }
 
         /// pays X -> pays #knockout * X, inside ifs too.
@@ -201,6 +284,9 @@ namespace quantModeling::scripting
             for (ExprTree &statement : events[i].statements)
                 if (statement)
                     statement->accept(weigh);
+        // After the weighting: the rebate is paid on the weight it removes.
+        for (Event &event : events)
+            expand_rebate(event);
         if (!as_thresholds)
             return true;
         for (Event &event : events)
@@ -212,7 +298,18 @@ namespace quantModeling::scripting
 
     namespace knock_out_detail
     {
-        /// Folds a knock-out level to a number (see resolve_knock_out_levels).
+        /// A knock-out level: `value`, times the spot at event `ref` when
+        /// ref >= 0 (a fixing still to come, issue #370 L2), held by the
+        /// script variable `var`.
+        struct Level
+        {
+            double value = 0.0;
+            std::ptrdiff_t ref = -1;
+            std::ptrdiff_t var = -1;
+        };
+
+        /// Folds a knock-out level to a number, or a number times one fixing
+        /// still to come (see resolve_knock_out_levels).
         class LevelFolder final : public ConstVisitor
         {
           public:
@@ -226,13 +323,13 @@ namespace quantModeling::scripting
             /// The event of the knock-out being resolved.
             std::size_t event = 0;
 
-            double fold(const Node &n)
+            Level fold(const Node &n)
             {
                 n.accept(*this);
                 return value_;
             }
 
-            void visit(const NodeConst &n) override { value_ = n.value; }
+            void visit(const NodeConst &n) override { value_ = {n.value}; }
             void visit(const NodeVar &n) override
             {
                 if (n.index < more_.size() && more_[n.index])
@@ -242,13 +339,25 @@ namespace quantModeling::scripting
                 {
                     if (it->second.second > event)
                         unknown("'" + n.name + "' is set after this date");
+                    // `s0 = spot()` on an earlier future date: the fixing
+                    // the model reads off its own path.
+                    if (const auto *spot = dynamic_cast<const NodeSpot *>(it->second.first))
+                    {
+                        if (it->second.second == event)
+                            unknown("'" + n.name + "' is the date's own spot");
+                        if (spot->index != 0)
+                            unknown("'" + n.name + "' is the spot of another underlying");
+                        value_ = {1.0, static_cast<std::ptrdiff_t>(it->second.second),
+                                  static_cast<std::ptrdiff_t>(n.index)};
+                        return;
+                    }
                     if (++depth_ > 64)
                         unknown("'" + n.name + "' is defined in terms of itself");
                     value_ = fold(*it->second.first);
                     --depth_;
                     return;
                 }
-                value_ = n.index < baseline_.size() ? baseline_[n.index] : 0.0;
+                value_ = {n.index < baseline_.size() ? baseline_[n.index] : 0.0};
             }
             void visit(const NodeAdd &n) override
             {
@@ -260,15 +369,21 @@ namespace quantModeling::scripting
                 binary(n, [](double a, double b)
                        { return a - b; });
             }
+            /// A fixing times a number: the one product a fixing may enter.
             void visit(const NodeMult &n) override
             {
-                binary(n, [](double a, double b)
-                       { return a * b; });
+                const Level a = fold(*n.arguments[0]), b = fold(*n.arguments[1]);
+                if (a.ref >= 0 && b.ref >= 0)
+                    unknown("it multiplies two fixings still to come");
+                value_ = {a.value * b.value, a.ref >= 0 ? a.ref : b.ref, a.ref >= 0 ? a.var : b.var};
             }
+            /// A fixing divided by a number.
             void visit(const NodeDiv &n) override
             {
-                binary(n, [](double a, double b)
-                       { return a / b; });
+                const Level a = fold(*n.arguments[0]), b = fold(*n.arguments[1]);
+                if (b.ref >= 0)
+                    unknown("it divides by a fixing still to come");
+                value_ = {a.value / b.value, a.ref, a.var};
             }
             void visit(const NodePow &n) override
             {
@@ -286,35 +401,44 @@ namespace quantModeling::scripting
                        { return std::max(a, b); });
             }
             void visit(const NodeUplus &n) override { value_ = fold(*n.arguments[0]); }
-            void visit(const NodeUminus &n) override { value_ = -fold(*n.arguments[0]); }
-            void visit(const NodeLog &n) override { value_ = std::log(fold(*n.arguments[0])); }
-            void visit(const NodeExp &n) override { value_ = std::exp(fold(*n.arguments[0])); }
-            void visit(const NodeSqrt &n) override { value_ = std::sqrt(fold(*n.arguments[0])); }
-            void visit(const NodeAbs &n) override { value_ = std::abs(fold(*n.arguments[0])); }
+            void visit(const NodeUminus &n) override { value_ = {-number(*n.arguments[0])}; }
+            void visit(const NodeLog &n) override { value_ = {std::log(number(*n.arguments[0]))}; }
+            void visit(const NodeExp &n) override { value_ = {std::exp(number(*n.arguments[0]))}; }
+            void visit(const NodeSqrt &n) override { value_ = {std::sqrt(number(*n.arguments[0]))}; }
+            void visit(const NodeAbs &n) override { value_ = {std::abs(number(*n.arguments[0]))}; }
             void visit(const NodeSpot &) override { unknown("it reads a spot still to be simulated"); }
             void visit(const NodeDf &) override { unknown("it reads df()"); }
             void visit(const NodeFwd &) override { unknown("it reads fwd()"); }
             void visit(const NodeStepQuantity &) override { unknown("it reads a model quantity"); }
 
           private:
+            /// A node that must fold to a number, not a fixing.
+            double number(const Node &n)
+            {
+                const Level v = fold(n);
+                if (v.ref >= 0)
+                    unknown("a fixing still to come enters it other than as a factor");
+                return v.value;
+            }
             template <class F>
             void binary(const Node &n, F f)
             {
-                const double a = fold(*n.arguments[0]);
-                const double b = fold(*n.arguments[1]);
-                value_ = f(a, b);
+                const double a = number(*n.arguments[0]);
+                const double b = number(*n.arguments[1]);
+                value_ = {f(a, b)};
             }
             [[noreturn]] static void unknown(const std::string &why)
             {
                 throw InvalidInput("the level of knockOutAbove() / knockOutBelow() must be known today (numbers, "
-                                   "terms, fixings already taken): " +
+                                   "terms, fixings already taken), or such a number times one fixing still to "
+                                   "come (`barrier * s0`, s0 = spot() on an earlier date): " +
                                    why);
             }
 
             const std::vector<double> &baseline_;
             const std::map<std::size_t, std::pair<const Node *, std::size_t>> &once_;
             const std::vector<char> &more_;
-            double value_ = 0.0;
+            Level value_;
             int depth_ = 0;
         };
 
@@ -363,11 +487,14 @@ namespace quantModeling::scripting
             {
                 if (n.kind != StepQuantity::KnockOut || n.arguments.empty())
                     return visit_children(n);
-                const double level = folder_.fold(*n.arguments[0]);
-                if (!(level > 0.0) || !std::isfinite(level))
-                    throw InvalidInput(std::string(n.function()) + "(L): L must be a positive number, got " +
-                                       std::to_string(level));
-                n.level = level;
+                const Level level = folder_.fold(*n.arguments[0]);
+                if (!(level.value > 0.0) || !std::isfinite(level.value))
+                    throw InvalidInput(std::string(n.function()) + "(L): L must be a positive number" +
+                                       (level.ref >= 0 ? " times the fixing" : "") + ", got " +
+                                       std::to_string(level.value));
+                n.level = level.value;
+                n.level_ref = level.ref;
+                n.level_ref_var = level.var;
                 n.arguments.clear();
             }
 
@@ -391,27 +518,78 @@ namespace quantModeling::scripting
             };
             std::map<std::string, Assigned> assigned;
             std::size_t event = 0;
-            bool known = true;
-            int depth = 0;
 
-            void visit(const NodeSpot &) override { known = false; }
-            void visit(const NodeDf &) override { known = false; }
-            void visit(const NodeFwd &) override { known = false; }
-            void visit(const NodeStepQuantity &) override { known = false; }
+            /// LevelFolder's rules: whether n folds to a number (0), to a
+            /// number times one fixing still to come (1), or neither (-1).
+            int fold(const Node &n)
+            {
+                n.accept(*this);
+                return kind_;
+            }
+
+            void visit(const NodeConst &) override { kind_ = 0; }
+            void visit(const NodeSpot &) override { kind_ = -1; }
+            void visit(const NodeDf &) override { kind_ = -1; }
+            void visit(const NodeFwd &) override { kind_ = -1; }
+            void visit(const NodeStepQuantity &) override { kind_ = -1; }
             void visit(const NodeVar &n) override
             {
                 const auto it = assigned.find(n.name);
                 if (it == assigned.end())
-                    return; // set on past dates only, or never
-                const Assigned &a = it->second;
-                if (a.future_other > 0 || a.future_top > 1 || a.event > event || ++depth > 64)
                 {
-                    known = false;
+                    kind_ = 0; // set on past dates only, or never
                     return;
                 }
-                a.rhs->accept(*this);
-                --depth;
+                const Assigned &a = it->second;
+                if (a.future_other > 0 || a.future_top > 1 || a.event > event || depth_ > 64)
+                {
+                    kind_ = -1;
+                    return;
+                }
+                if (const auto *spot = dynamic_cast<const NodeSpot *>(a.rhs))
+                {
+                    kind_ = a.event < event && spot->index == 0 ? 1 : -1;
+                    return;
+                }
+                ++depth_;
+                kind_ = fold(*a.rhs);
+                --depth_;
             }
+            void visit(const NodeMult &n) override
+            {
+                const int x = fold(*n.arguments[0]), y = fold(*n.arguments[1]);
+                kind_ = x < 0 || y < 0 || x + y > 1 ? -1 : x + y;
+            }
+            void visit(const NodeDiv &n) override
+            {
+                const int x = fold(*n.arguments[0]), y = fold(*n.arguments[1]);
+                kind_ = x < 0 || y != 0 ? -1 : x;
+            }
+            void visit(const NodeUplus &n) override { kind_ = fold(*n.arguments[0]); }
+            // The other operations: their operands must be numbers.
+            void visit(const NodeAdd &n) override { numbers(n); }
+            void visit(const NodeSub &n) override { numbers(n); }
+            void visit(const NodePow &n) override { numbers(n); }
+            void visit(const NodeMin &n) override { numbers(n); }
+            void visit(const NodeMax &n) override { numbers(n); }
+            void visit(const NodeUminus &n) override { numbers(n); }
+            void visit(const NodeLog &n) override { numbers(n); }
+            void visit(const NodeExp &n) override { numbers(n); }
+            void visit(const NodeSqrt &n) override { numbers(n); }
+            void visit(const NodeAbs &n) override { numbers(n); }
+
+          private:
+            void numbers(const Node &n)
+            {
+                int k = 0;
+                for (const ExprTree &c : n.arguments)
+                    if (c && fold(*c) != 0)
+                        k = -1;
+                kind_ = k;
+            }
+
+            int kind_ = 0;
+            int depth_ = 0;
         };
 
         /// The future events' assignments, by name (see KnownToday).
@@ -475,8 +653,7 @@ namespace quantModeling::scripting
                 if (const NodeStepQuantity *w = statement_weight(statement); w != nullptr && !w->arguments.empty())
                 {
                     check.event = i;
-                    w->arguments[0]->accept(check);
-                    if (!check.known)
+                    if (check.fold(*w->arguments[0]) < 0)
                         return false;
                 }
         return true;

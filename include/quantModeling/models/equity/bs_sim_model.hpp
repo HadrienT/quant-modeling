@@ -196,7 +196,7 @@ namespace quantModeling
                     {
                         using std::log;
                         T z(gaussians[g++]);
-                        survival = mc::condition_on_survival(ko, T(log(S_before)), st.drift, st.vol_sqrt_dt, z);
+                        survival = mc::condition_on_survival(ko, T(log(S_before)), st.drift, st.vol_sqrt_dt, z, mc::knock_out_log_refs<T>(ko, path));
                         S *= exp(st.drift + st.vol_sqrt_dt * z);
                     }
                     else
