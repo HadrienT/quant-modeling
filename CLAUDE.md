@@ -57,7 +57,7 @@ syntax), update `assistant/prompt.py`**. `pytest` validates its examples against
 
 | | |
 |---|---|
-| `cmake --preset default && cmake --build build` | C++ build (Ninja, Release, tests ON). Links with `mold` when it is installed (it is on the server; `QM_USE_MOLD=OFF` forces GNU ld); the CI and the production image keep GNU ld |
+| `cmake --preset default && cmake --build build` | C++ build (Ninja, Release, tests ON). Links with `mold` when it is installed (it is on the server; `QM_USE_MOLD=OFF` forces GNU ld); the CI and the production image keep GNU ld. One ninja, the system's (`/usr/bin/ninja`, as in CI and Docker): two versions wipe each other's `.ninja_log` and the next build rebuilds everything (#439), so `dev_install.sh` removes pip's |
 | `ctest --test-dir build --output-on-failure -j16` | C++ tests, or `scripts/make.sh`, which chains all three. Each `TEST()` runs in its own process (`gtest_discover_tests`), so `-j` parallelizes with no shared state; 16 measured at ~1.7 GB above what already runs on the machine (`NPROC=n scripts/make.sh` to change) |
 | `cmake --preset asan` then `ctest --test-dir build-asan -j8` | sanitizers (address + UB), or `scripts/make_asan.sh`. ASan roughly triples memory per process; 8 measured at ~8.4 GB above the baseline, a more significant share of the margin than with the default preset (`NPROC=n scripts/make_asan.sh` to change) |
 | `cmake --preset release` | `-march=native` + google-benchmark benchmarks |
@@ -137,10 +137,13 @@ may miss files: call again. Each call starts clangd, so it takes 3 to 4 s (8 s f
 regexes) replace Bash `cmake --build` and `ctest` for one target or a test selection.
 They run at `nice -n 15`, with `-j 24` for builds and `-j 16` for tests, and `gpu` tests run
 alone at `-j1`. Their output is structured: every error, at most 20 warnings, and only the
-failed tests. Check that `total` is not 0: a filter that matches nothing still reports
-`ok` (AgenticEnv#102). `cpp_targets` lists no targets under Ninja (same issue).
-`scripts/test_affected.py` stays the way to run the tests a change affects (a
-`cpp.affected` tool is AgenticEnv#98), and the CUDA tools are AgenticEnv#99.
+failed tests; a filter that matches no test returns `ok: false` with a note. `cpp_targets`
+lists `build-cuda/`'s targets. `cpp_affected` (`pr: true` before a PR) runs
+`scripts/test_affected.py` and returns it as data: counts per step, every failed test
+with its whole output, and the log path. Use it in place of running the script in Bash;
+its output needs no `tail` or `grep` either. For GPU work, the `cuda_*` tools
+(`cuda_build`, `cuda_test`, `cuda_sanitize`, `cuda_resources`, `cuda_profile`,
+`cuda_kernel_metrics`, `cuda_bench`): the `hpc-finance` skill says when to use each.
 
 ## Tracking work: GitHub Issues, no handoff markdown
 

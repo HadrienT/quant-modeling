@@ -115,10 +115,81 @@ def changed_files(base: str, rng: str | None) -> list[str]:
     return sorted(set(tracked) | set(untracked))
 
 
+class NinjaError(RuntimeError):
+    """The build directory's ninja cannot be used safely: missing, or it
+    found a build log another ninja version wrote (issue #439)."""
+
+
+MAKE_PROGRAM_RE = re.compile(r"^CMAKE_MAKE_PROGRAM:\w+=(.+)$", re.MULTILINE)
+# Ninja 1.12 meets 1.13's log (v7): "build log version is too new; starting
+# over", and it deletes the log, so the next build rebuilds everything. Any
+# "build log version" warning means two ninjas share this build directory.
+LOG_VERSION_RE = re.compile(r"build log version", re.IGNORECASE)
+
+
+def make_program(build: Path) -> str:
+    """The ninja the build directory was configured with (CMakeCache.txt's
+    CMAKE_MAKE_PROGRAM), the one `cmake --build` runs: never the one PATH
+    finds first, which can be another version (issue #439)."""
+    cache = build / "CMakeCache.txt"
+    if not cache.is_file():
+        raise NinjaError(f"{cache} not found: configure {build.name} first")
+    m = MAKE_PROGRAM_RE.search(cache.read_text(encoding="utf-8", errors="replace"))
+    if not m:
+        raise NinjaError(f"no CMAKE_MAKE_PROGRAM in {cache}")
+    program = m.group(1).strip()
+    if not Path(program).is_file():
+        raise NinjaError(
+            f"{build.name} was configured with {program}, which no longer exists: "
+            f"reconfigure it with `cmake -S . -B {build.name} "
+            "-DCMAKE_MAKE_PROGRAM=/usr/bin/ninja`"
+        )
+    return program
+
+
+def ninja(build: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run the build directory's own ninja; a build log warning is an error."""
+    proc = run([make_program(build), "-C", str(build), *args])
+    bad = [l for l in proc.stderr.splitlines() if LOG_VERSION_RE.search(l)]
+    if bad:
+        raise NinjaError(
+            f"{bad[0].strip()} -- another ninja version wrote {build.name}/.ninja_log "
+            "(issue #439): use only the CMAKE_MAKE_PROGRAM of its CMakeCache.txt"
+        )
+    return proc
+
+
 def ninja_deps(build: Path, target: str) -> set[str]:
     """Absolute paths a target's object was built from (`ninja -t deps`)."""
-    out = run(["ninja", "-C", str(build), "-t", "deps", target]).stdout
+    out = ninja(build, "-t", "deps", target).stdout
     return {line.strip() for line in out.splitlines()[1:] if line.startswith("    ")}
+
+
+EXPLAIN_RE = re.compile(r"^ninja explain: (.*)$")
+PLANNED_RE = re.compile(r"^\[\d+/(\d+)\]")
+
+
+def build_plan(build: Path, targets: list[str], shown: int = 10) -> list[str]:
+    """What the build is about to do and why (`ninja -n -d explain`), for the
+    log: the number of planned steps and the first reasons, so that an
+    unexpected rebuild says why (issue #439)."""
+    proc = ninja(build, "-n", "-d", "explain", *targets)
+    planned = 0
+    for line in proc.stdout.splitlines():
+        m = PLANNED_RE.match(line)
+        if m:
+            planned = int(m.group(1))
+    reasons = []
+    for line in proc.stderr.splitlines():
+        m = EXPLAIN_RE.match(line)
+        # "X is dirty" lines only repeat the cause given above them.
+        if m and not m.group(1).endswith(" is dirty"):
+            reasons.append(m.group(1))
+    out = [f"ninja plans {planned} step(s)"]
+    out += [f"  {r}" for r in reasons[:shown]]
+    if len(reasons) > shown:
+        out.append(f"  ... and {len(reasons) - shown} more reason(s)")
+    return out
 
 
 def test_objects(build: Path, target_dir: str) -> dict[str, str]:
@@ -836,6 +907,10 @@ def main(argv: list[str] | None = None) -> int:
     summary: list[str] = []
     try:
         status = plan_and_run(args, build, console, summary)
+    except NinjaError as e:
+        console.say(f"ninja: {e}")
+        console.failed.append("ninja")
+        status = 2
     except KeyboardInterrupt:
         where = f" during {console.current}" if console.current else ""
         console.say(f"interrupted{where}")
@@ -882,6 +957,8 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
                 ],
             )
             console.note(f"== {b.name}: {' '.join(b.cmd)}")
+            for line in build_plan(build, targets):
+                console.note(f"   {line}")
             status, part = execute([b], console)
             summary += part
             if status != 0:

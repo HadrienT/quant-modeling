@@ -136,7 +136,8 @@ commands are in [cuda-patterns.md](cuda-patterns.md).
 GPU tests that fail with `out of memory` while the LLM is loaded are an
 environment limit, not a regression (`cuda_test` flags them `out_of_memory`):
 check the failing test does not depend on the changed files
-(`ninja -t deps <object>`), and say so explicitly.
+(`/usr/bin/ninja -C build-cuda -t deps <object>`: the build tree's own ninja,
+issue #439), and say so explicitly.
 
 ## What already works here (keep it)
 

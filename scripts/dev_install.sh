@@ -48,11 +48,22 @@ fi
 # in vcpkg's own python port, whose find_package(Python) wrapper then fights the
 # venv interpreter ("missing: Development.Module"). scripts/make.sh keeps vcpkg
 # for the full C++ build, which does not touch pybind11.
+#
+# No pip `ninja` (issue #439): one ninja for the repository, the system's
+# (apt ninja-build, as in CI and the Docker images). The pip one was a newer
+# version whose build log the system ninja deletes on sight, and the reverse,
+# so every build after a switch rebuilt the whole library.
 "${PIP[@]}" install \
   "scikit-build-core>=0.10.2" \
   "pybind11>=3.0.1" \
-  "cmake>=3.20" \
-  ninja
+  "cmake>=3.20"
+if "${PIP[@]}" show ninja >/dev/null 2>&1; then
+  if [[ "${PIP[0]}" == uv ]]; then uv pip uninstall ninja; else "${PIP[@]}" uninstall -y ninja; fi
+fi
+if ! command -v ninja >/dev/null; then
+  echo "ninja not found: sudo apt-get install ninja-build" >&2
+  exit 1
+fi
 
 # Point CMake at the pip pybind11's config package explicitly (no vcpkg to
 # provide it, and scikit-build-core does not add it on its own).
