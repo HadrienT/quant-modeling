@@ -109,6 +109,23 @@ namespace quantModeling
             }
         };
 
+        /// Fills the strikes no particle reached (NaN) with the nearest
+        /// estimate; leaves all NaN when none was reached.
+        void fill_unreached(std::vector<Real> &out)
+        {
+            const std::size_t nK = out.size();
+            std::size_t first = 0;
+            while (first < nK && std::isnan(out[first]))
+                ++first;
+            if (first == nK)
+                return;
+            for (std::size_t i = 0; i < first; ++i)
+                out[i] = out[first];
+            for (std::size_t i = first + 1; i < nK; ++i)
+                if (std::isnan(out[i]))
+                    out[i] = out[i - 1];
+        }
+
         /// E[v | S = K_i] at every strike: a quartic-kernel average of the
         /// particles' floored variance, bandwidth h (Guyon & Henry-Labordere
         /// 2012). Each strike reads only the cells within h of it. A strike
@@ -159,16 +176,114 @@ namespace quantModeling
                     (*n_eff_out)[i] = w2 > 0.0 ? w_sum * w_sum / w2 : 0.0;
                 }
             } });
-            std::size_t first = 0;
-            while (first < nK && std::isnan(out[first]))
-                ++first;
-            if (first == nK)
-                return;
-            for (std::size_t i = 0; i < first; ++i)
-                out[i] = out[first];
-            for (std::size_t i = first + 1; i < nK; ++i)
-                if (std::isnan(out[i]))
-                    out[i] = out[i - 1];
+            fill_unreached(out);
+        }
+
+        /// E[v | S = K_i] at every strike by Muguruza's exact conditional
+        /// estimator (2019, eq. 5): particle u's log-spot at the step's end,
+        /// given its state at the step's start and its variance increment,
+        /// is N(mean[u], sd[u]^2), so
+        ///
+        ///     E[v | S = K] = sum_u v_u phi(d_u) / sd_u  /  sum_u phi(d_u) / sd_u,
+        ///     d_u = (ln K - mean[u]) / sd_u.
+        ///
+        /// Each particle scatters onto the strikes within 8 sd of its mean.
+        /// The sums are accumulated over fixed blocks of particles and
+        /// reduced in block order: the same bits on any number of threads.
+        /// `var_out` and `n_eff_out` as kernel_conditional_variance's, with
+        /// these weights. `uniform_step`: log_K's spacing when it is uniform,
+        /// else 0.
+        void exact_conditional_variance(const std::vector<Real> &log_K, Real uniform_step, const std::vector<Real> &mean,
+                                        const std::vector<Real> &sd, const std::vector<Real> &v, Real variance_floor,
+                                        std::vector<Real> &out, std::vector<Real> &acc, ThreadPool *pool,
+                                        std::vector<Real> *var_out = nullptr, std::vector<Real> *n_eff_out = nullptr)
+        {
+            constexpr std::size_t block = 1024;
+            constexpr std::size_t n_sums = 5; // w, w v, w^2, w^2 v, w^2 v^2
+            constexpr Real cutoff = 6.0;      // a weight of e^-18 left out
+            const std::size_t nK = log_K.size(), N = mean.size();
+            const std::size_t n_blocks = (N + block - 1) / block;
+            acc.assign(n_blocks * nK * n_sums, 0.0);
+            // Without a pool run_in_chunks hands over [0, N) at once: the
+            // blocks are cut here, so each always has its own accumulator.
+            run_in_chunks(pool, N, block, [&](std::size_t first, std::size_t last)
+                          {
+                for (std::size_t u = first; u < last; ++u)
+                {
+                    Real *a = acc.data() + (u / block) * nK * n_sums;
+                    const Real m = mean[u], s = sd[u];
+                    const Real vu = std::max(v[u], variance_floor);
+                    std::size_t i_lo, i_hi; // the strikes within cutoff sd: [i_lo, i_hi)
+                    if (uniform_step > 0.0)
+                    {
+                        const Real x_lo = (m - cutoff * s - log_K.front()) / uniform_step;
+                        const Real x_hi = (m + cutoff * s - log_K.front()) / uniform_step;
+                        i_lo = x_lo <= 0.0 ? 0 : std::min(nK, static_cast<std::size_t>(std::ceil(x_lo)));
+                        i_hi = x_hi < 0.0 ? 0 : std::min(nK, static_cast<std::size_t>(x_hi) + 1);
+                    }
+                    else
+                    {
+                        const auto lo = std::lower_bound(log_K.begin(), log_K.end(), m - cutoff * s);
+                        i_lo = static_cast<std::size_t>(lo - log_K.begin());
+                        i_hi = static_cast<std::size_t>(std::upper_bound(lo, log_K.end(), m + cutoff * s) -
+                                                        log_K.begin());
+                    }
+                    if (i_lo >= i_hi)
+                        continue;
+                    const auto add = [&](std::size_t i, Real w)
+                    {
+                        Real *ai = a + i * n_sums;
+                        ai[0] += w;
+                        ai[1] += w * vu;
+                        ai[2] += w * w;
+                        ai[3] += w * w * vu;
+                        ai[4] += w * w * vu * vu;
+                    };
+                    const Real delta = uniform_step / s;
+                    if (uniform_step > 0.0 && delta < 4.0) // ratio stays below e^{8 delta}
+                    {
+                        // On a grid uniform in ln K the Gaussian is a
+                        // geometric recurrence: w_{i+1} = w_i r_i, r_{i+1}
+                        // = r_i e^{-delta^2}. Three exponentials a particle
+                        // in place of one a strike (the calibration's cost
+                        // at 1/504 on two threads, with the 6 sd cutoff: 18.6 s to
+                        // 12.7 s, the kernel's 10.7 s).
+                        const Real d0 = (log_K[i_lo] - m) / s;
+                        Real w = std::exp(-0.5 * d0 * d0) / s;
+                        Real ratio = std::exp(-d0 * delta - 0.5 * delta * delta);
+                        const Real c = std::exp(-delta * delta);
+                        for (std::size_t i = i_lo; i < i_hi; ++i)
+                        {
+                            add(i, w);
+                            w *= ratio;
+                            ratio *= c;
+                        }
+                    }
+                    else
+                        for (std::size_t i = i_lo; i < i_hi; ++i)
+                        {
+                            const Real d = (log_K[i] - m) / s;
+                            add(i, std::exp(-0.5 * d * d) / s);
+                        }
+                } });
+            run_in_chunks(pool, nK, nK / 16 + 1, [&](std::size_t i_first, std::size_t i_last)
+                          {
+                for (std::size_t i = i_first; i < i_last; ++i)
+                {
+                    Real s[n_sums] = {0.0, 0.0, 0.0, 0.0, 0.0};
+                    for (std::size_t b = 0; b < n_blocks; ++b)
+                        for (std::size_t k = 0; k < n_sums; ++k)
+                            s[k] += acc[(b * nK + i) * n_sums + k];
+                    out[i] = s[0] > 0.0 ? s[1] / s[0] : std::numeric_limits<Real>::quiet_NaN();
+                    if (var_out)
+                    {
+                        const Real mi = out[i];
+                        (*var_out)[i] = s[0] > 0.0 ? std::max(s[4] - 2.0 * mi * s[3] + mi * mi * s[2], 0.0) / (s[0] * s[0])
+                                                   : 0.0;
+                        (*n_eff_out)[i] = s[2] > 0.0 ? s[0] * s[0] / s[2] : 0.0;
+                    }
+                } });
+            fill_unreached(out);
         }
 
         /// y solving (D + alpha A) y = D l, A the first-difference (H^1)
@@ -342,6 +457,18 @@ namespace quantModeling
         std::vector<Real> reg_y, reg_scratch, reg_g;
         for (std::size_t i = 0; i < nK; ++i)
             log_K[i] = std::log(K_grid[i]);
+        // Muguruza's estimator needs the spot's conditional spread: none
+        // when the spot and its variance are perfectly correlated.
+        const Real rho_perp = std::sqrt(std::max(1.0 - heston.rho * heston.rho, 0.0));
+        const bool exact = settings.kernel_scale > 0.0 &&
+                           settings.estimator == SLVConditionalEstimator::exact_gaussian && (rho_perp > 1e-6 || settings.exact_min_sd > 0.0);
+        // The surfaces' grids are uniform in ln K (build_local_vol_grid):
+        // the estimator then steps each Gaussian by recurrence.
+        Real uniform_log_step = (log_K.back() - log_K.front()) / static_cast<Real>(nK - 1);
+        for (std::size_t i = 0; i + 1 < nK; ++i)
+            if (std::abs(log_K[i + 1] - log_K[i] - uniform_log_step) > 1e-9 * uniform_log_step)
+                uniform_log_step = 0.0;
+        std::vector<Real> cond_mean(exact ? N : 0), cond_sd(exact ? N : 0), exact_acc;
         std::size_t clamped_particles = 0;
         Time t_prev = 0.0;
         for (std::size_t j = 0; j < nT; ++j)
@@ -375,10 +502,18 @@ namespace quantModeling
                         philox_uniform_pair(settings.seed, p, substep, u_spot, u_indep);
                         const double z_spot = inverse_normal_cdf(u_spot);
                         const double z_indep = inverse_normal_cdf(u_indep);
-                        const Real dW_vol = heston.rho * z_spot + std::sqrt(1.0 - heston.rho * heston.rho) * z_indep;
 
-                        const Real log_return = (mu - 0.5 * Lp * Lp * v_plus) * dt + Lp * sqrt_v_plus * sqdt * z_spot;
-                        S[p] *= std::exp(log_return);
+                        const Real dW_vol = heston.rho * z_spot + rho_perp * z_indep;
+                        const Real drift = (mu - 0.5 * Lp * Lp * v_plus) * dt;
+                        const Real diffusion = Lp * sqrt_v_plus * sqdt;
+                        if (exact)
+                        {
+                            // z_spot given the variance's draw dW_vol:
+                            // N(rho dW_vol, 1 - rho^2).
+                            cond_mean[p] = std::log(S[p]) + drift + diffusion * heston.rho * dW_vol;
+                            cond_sd[p] = std::hypot(diffusion * rho_perp, settings.exact_min_sd);
+                        }
+                        S[p] *= std::exp(drift + diffusion * z_spot);
                         v[p] = v[p] + heston.kappa * (heston.theta - v_plus) * dt +
                                heston.xi * sqrt_v_plus * sqdt * dW_vol;
                         cells.cell[p] = ParticleCells::cell_of(K_grid, S[p]);
@@ -405,7 +540,12 @@ namespace quantModeling
                 }
                 const bool kernel = settings.kernel_scale > 0.0;
                 Real h = 0.0;
-                if (kernel)
+                if (exact)
+                    exact_conditional_variance(log_K, uniform_log_step, cond_mean, cond_sd, v, settings.variance_floor, kernel_v,
+                                               exact_acc, threads > 1 ? &pool : nullptr,
+                                               regularise ? &kernel_var : nullptr,
+                                               regularise ? &kernel_neff : nullptr);
+                else if (kernel)
                 {
                     const Real sigma_atm = sigma_at(nearest_bucket(K_grid, s0), t_now);
                     h = settings.kernel_scale * sigma_atm * s0 *

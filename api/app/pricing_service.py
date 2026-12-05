@@ -81,7 +81,7 @@ def _multilevel(req, model: str) -> Dict:
 #: is held over each step, and on SPY's 2026-11-19 fit (129 time columns,
 #: dense at the short end) 64 a year put a 1y put 2 % above 504 a year, 128
 #: a year 0.65 %, 252 within its noise. Since #432 SLV takes the step its
-#: leverage was calibrated on, stochastic_vol.SLV_STEPS_PER_YEAR (252 too).
+#: leverage was calibrated on, stochastic_vol.SLV_STEPS_PER_YEAR (504).
 #: Local vol keeps 252 (WP 26 §9.3).
 DEFAULT_STEPS_PER_YEAR = 252
 HESTON_STEPS_PER_YEAR = 64

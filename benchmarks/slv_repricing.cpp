@@ -22,6 +22,10 @@
 //
 // Keys (defaults in brackets): paths [1048576] seed [7] threads [16]
 // particles [50000] cseed [1] tau [1.0] kernel [1.5]
+// estimator [kernel]  E[v | S] by kernel regression, or exact (Muguruza 2019,
+//                     SLVConditionalEstimator::exact_gaussian)
+// min_sd [0.004]      exact: the conditional Gaussians' least log-spot sd
+// flat_dk [1.6]       case=flat: the strike grid's spacing, from 40 to 200
 // max_dt [0.02]       the calibration's Euler substep and leverage spacing
 //                     (SLVCalibrationSettings, what production calibrates on)
 // price_dt [1/252]    the pricing's Euler step, LV and SLV alike (the API's
@@ -30,7 +34,7 @@
 // scheme [qe]         the SLV pricing's variance scheme, euler or qe (the
 //                     API prices SLV with QE, pricing_service.py)
 // lv [1] (0 skips the LV run) csv [none] (one row per option, appended:
-// market, particles, cseed, max_dt, price_dt, kernel, tau, T, z, k, iv,
+// market, particles, cseed, max_dt, price_dt, kernel, estimator, tau, T, z, k, iv,
 // LV-surface bp, SLV-LV bp, its se, SLV-surface bp, clamped mass).
 //
 // Out-of-the-money options (puts below the forward, calls above) at
@@ -89,7 +93,7 @@ namespace
         }
     };
 
-    Market flat_market()
+    Market flat_market(Real dK)
     {
         Market m;
         m.name = "flat 25 %, Feller 0.17";
@@ -99,8 +103,8 @@ namespace
         m.flat_vol = 0.25;
         m.heston = HestonParams{0.06, 2.0, 0.06, 1.2, -0.5};
         m.curve = ForwardCurve::flat(m.spot, m.rate, m.dividend);
-        for (int i = 0; i <= 100; ++i)
-            m.K_grid.push_back(40.0 + 1.6 * static_cast<Real>(i));
+        for (Real K = 40.0; K <= 200.0 + 1e-9; K += dK)
+            m.K_grid.push_back(K);
         for (int j = 1; j <= 20; ++j)
             m.T_grid.push_back(0.05 * static_cast<Real>(j));
         m.sigma_loc.assign(m.K_grid.size() * m.T_grid.size(), m.flat_vol);
@@ -298,7 +302,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "1.0"}, {"kernel", "1.5"}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}};
+    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "1.0"}, {"kernel", "1.5"}, {"estimator", "kernel"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -310,7 +314,7 @@ int main(int argc, char **argv)
         }
         kv[a.substr(0, eq)] = a.substr(eq + 1);
     }
-    const Market m = kv["case"] == "flat" ? flat_market() : read_fixture(kv["case"]);
+    const Market m = kv["case"] == "flat" ? flat_market(std::stod(kv["flat_dk"])) : read_fixture(kv["case"]);
     const std::vector<Option> opts = options_of(m);
     const Vanillas product(opts);
 
@@ -319,6 +323,13 @@ int main(int argc, char **argv)
     cal.seed = std::stoull(kv["cseed"]);
     cal.tikhonov_tau = std::stod(kv["tau"]);
     cal.kernel_scale = std::stod(kv["kernel"]);
+    if (kv["estimator"] != "kernel" && kv["estimator"] != "exact")
+    {
+        std::fprintf(stderr, "estimator=%s: kernel or exact\n", kv["estimator"].c_str());
+        return 2;
+    }
+    cal.exact_min_sd = std::stod(kv["min_sd"]);
+    cal.estimator = kv["estimator"] == "exact" ? SLVConditionalEstimator::exact_gaussian : SLVConditionalEstimator::kernel;
     cal.max_dt = std::stod(kv["max_dt"]);
     cal.threads = static_cast<std::size_t>(std::stoul(kv["cthreads"]));
     const Time price_dt = std::stod(kv["price_dt"]);
@@ -338,9 +349,9 @@ int main(int argc, char **argv)
     const HestonParams &h = m.heston;
     std::printf("%s: spot %.2f, Heston v0 %.4f kappa %.3f theta %.4f xi %.3f rho %.3f (Feller ratio %.3f)\n",
                 m.name.c_str(), m.spot, h.v0, h.kappa, h.theta, h.xi, h.rho, 2 * h.kappa * h.theta / (h.xi * h.xi));
-    std::printf("calibration: %zu particles, seed %llu, max_dt %.4f, kernel %.2f, tau %.2f; pricing: %d paths, "
+    std::printf("calibration: %zu particles, seed %llu, max_dt %.4f, kernel %.2f, estimator %s, tau %.2f; pricing: %d paths, "
                 "step %.5f, SLV variance %s, Sobol RQMC, %zu options\n",
-                cal.n_particles, static_cast<unsigned long long>(cal.seed), cal.max_dt, cal.kernel_scale, cal.tikhonov_tau, ps.mc_paths, price_dt, kv["scheme"].c_str(), opts.size());
+                cal.n_particles, static_cast<unsigned long long>(cal.seed), cal.max_dt, cal.kernel_scale, kv["estimator"].c_str(), cal.tikhonov_tau, ps.mc_paths, price_dt, kv["scheme"].c_str(), opts.size());
 
     const auto t0 = std::chrono::steady_clock::now();
     const SLVLeverageGrid g =
@@ -414,9 +425,9 @@ int main(int argc, char **argv)
         std::printf("%7.3f %+5.1f %9.2f %+6.3f %7.2f | %15s | %15s | %+7.1f (%4.1f)\n", o.T, o.z, o.K, o.k,
                     100 * o.iv, lv_col, cal_col, tot, tot_se);
         if (csv)
-            std::fprintf(csv, "%s,%zu,%llu,%g,%g,%g,%g,%.6f,%.2f,%.6f,%.6f,%.3f,%.3f,%.3f,%.3f,%.6f\n", m.name.c_str(),
+            std::fprintf(csv, "%s,%zu,%llu,%g,%g,%g,%s,%g,%.6f,%.2f,%.6f,%.6f,%.3f,%.3f,%.3f,%.3f,%.6f\n", m.name.c_str(),
                          cal.n_particles, static_cast<unsigned long long>(cal.seed), cal.max_dt, price_dt,
-                         cal.kernel_scale, cal.tikhonov_tau, o.T, o.z, o.k, o.iv, lv_bp, cal_bp, cal_se, tot, g.clamped_mass);
+                         cal.kernel_scale, kv["estimator"].c_str(), cal.tikhonov_tau, o.T, o.z, o.k, o.iv, lv_bp, cal_bp, cal_se, tot, g.clamped_mass);
     }
     if (csv)
         std::fclose(csv);

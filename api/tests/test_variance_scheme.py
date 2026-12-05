@@ -62,8 +62,9 @@ def test_default_steps_per_year_by_model():
     assert ps._steps_per_year(req, "heston", one_year, today) == 64
     # at least 32 steps over a short life
     assert ps._steps_per_year(req, "heston", short, today) == 325
-    # SLV holds its leverage over a step: 252 (WP 26 §20); local vol too
-    assert ps._steps_per_year(req, "slv", one_year, today) == 252
+    # SLV prices on the step its leverage was calibrated on: 504 (#432)
+    assert ps._steps_per_year(req, "slv", one_year, today) == 504
+    # local vol keeps 252 (WP 26 §9.3)
     assert ps._steps_per_year(req, "local_vol", one_year, today) == 252
     # an explicit request wins
     assert (

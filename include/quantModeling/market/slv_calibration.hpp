@@ -36,6 +36,22 @@ namespace quantModeling
         Real clamped_mass = 0.0;
     };
 
+    /// How the particle method estimates E[v_t | S_t = K] (#432, lot 2).
+    enum class SLVConditionalEstimator
+    {
+        /// Nadaraya-Watson on the particles' spots, quartic kernel and
+        /// Guyon & Henry-Labordere's bandwidth (kernel_scale).
+        kernel,
+        /// Muguruza (2019, eq. 5): given its state at the step's start and
+        /// the variance's own increment, a particle's log-spot at the step's
+        /// end is Gaussian, so each particle weighs in at K by that Gaussian's
+        /// density (its spread held above exact_min_sd). Rao-Blackwellised:
+        /// on SPY 2026-12-04 at 1/504, vanillas within 8.2 implied-vol bp
+        /// rms of the surface, 26 at worst; the kernel's 8.6 and 30
+        /// (benchmarks/slv_repricing.cpp, #432 lot 2).
+        exact_gaussian,
+    };
+
     struct SLVCalibrationSettings
     {
         std::size_t n_particles = 50000;
@@ -51,13 +67,15 @@ namespace quantModeling
         /// on (#432: SPY 2026-12-04, calibrated at 0.02 and priced at 1/252,
         /// the vanillas sat 45 implied-vol bp low on average, 134 at worst,
         /// against the plain Dupire grid; on the same step, 12 and 73;
-        /// benchmarks/slv_repricing.cpp).
+        /// benchmarks/slv_repricing.cpp). What is left is the scheme's
+        /// own weak error, first order in the step: at 1/504, 4 and 34.
         Time max_dt = 1.0 / 50.0;
         Real variance_floor = 1e-8;
         Real leverage_floor = 1e-3; ///< guards a near-empty bucket's estimate
         Real leverage_cap = 5.0;    ///< guards a near-empty bucket's estimate
-        /// E[v_t | S_t = K] is a kernel regression on the particles (quartic
-        /// kernel), with Guyon & Henry-Labordere's bandwidth
+        /// SLVConditionalEstimator::kernel: E[v_t | S_t = K] is a kernel
+        /// regression on the particles (quartic kernel), with Guyon &
+        /// Henry-Labordere's bandwidth
         /// h = kernel_scale * sigma_ATM(t) * s0 * sqrt(max(t, kernel_min_time)) * N^(-1/5).
         /// A nearest-strike average is noisy from one strike to the next (a
         /// few hundred particles each), and the pathwise greeks of SLV read
@@ -65,10 +83,22 @@ namespace quantModeling
         /// meaningless. 0 restores the nearest-strike average.
         Real kernel_scale = 1.5;
         Time kernel_min_time = 0.25;
+        /// The estimator of E[v | S]; kernel_scale = 0 still selects the
+        /// nearest-strike average whatever this says.
+        SLVConditionalEstimator estimator = SLVConditionalEstimator::exact_gaussian;
+        /// exact_gaussian: the least standard deviation, in log-spot, of a
+        /// particle's conditional Gaussian. A particle whose variance sits
+        /// at the floor has a spread far below the strikes' spacing: its
+        /// weight phi / sd is huge on the rare strike it lands on and zero
+        /// elsewhere, so the estimate is unbiased only on average and misses
+        /// the low variances in a typical draw (Feller ratio 0.17: every
+        /// leverage too low, the vanillas 250 bp under the surface). The
+        /// floor convolves each particle's density with N(0, sd_min^2); the
+        /// bench is flat between 0.002 and 0.004 and worse at 0.008.
+        Real exact_min_sd = 0.004;
         /// Each column regularised in ln K (#431): Tikhonov with an H^1
         /// penalty (Saporito, Yang & Zubelli 2017, eq. 3.16), the misfit of
-        /// each strike weighed by the sampling variance of its kernel
-        /// estimate, alpha set by Morozov's discrepancy principle so that
+        /// each strike weighed by the sampling variance of its estimate, alpha set by Morozov's discrepancy principle so that
         /// chi^2 = tikhonov_tau * (strikes with data). The penalty on each
         /// strike interval is inversely proportional to its effective
         /// particles: strong in the wings, light where the mass is (price
@@ -78,9 +108,9 @@ namespace quantModeling
         /// collapses (a short-dated upper wing when Feller fails), and the
         /// pathwise greeks, which read its slope at every step, have
         /// unbounded variance (Glasserman 2003 §7.2.2, condition A4).
-        /// 0 turns it off (the kernel's raw estimate, as before #431).
+        /// 0 turns it off (the raw estimate, as before #431).
         Real tikhonov_tau = 1.0;
-        /// A strike whose kernel estimate rests on fewer effective particles
+        /// A strike whose estimate rests on fewer effective particles
         /// ((sum w)^2 / sum w^2) carries no weight: its sampling variance is
         /// itself unknown.
         Real tikhonov_min_particles = 10.0;
@@ -104,8 +134,7 @@ namespace quantModeling
      *
      * E[v_t | S_t = S] has no closed form, so this is calibrated by the
      * particle method (Guyon & Henry-Labordere 2012's "smile calibration
-     * problem solved", with their kernel regression of E[v|S] and their
-     * bandwidth, SLVCalibrationSettings::kernel_scale): simulate n_particles
+     * problem solved"): simulate n_particles
      * forward through the T_grid one column at a time, using the leverage
      * already calibrated at the *previous* column held constant over the
      * step (the standard resolution of the method's chicken-and-egg
@@ -113,8 +142,10 @@ namespace quantModeling
      * j, which needs L over the step *into* column j; using column j-1's
      * already-known L is exact in the limit T_grid -> 0 and is what makes
      * the forward sweep well-defined at all), then estimate E[v|S] at every
-     * strike of K_grid by a quartic-kernel average of the particles' v
-     * (strikes no particle's kernel reaches take the nearest estimate).
+     * strike of K_grid from the particles' v, by Muguruza's conditional
+     * Gaussians or Guyon & Henry-Labordere's kernel
+     * (SLVCalibrationSettings::estimator; strikes no particle reaches take
+     * the nearest estimate).
      *
      * `sigma_loc` must be on the *same* (K_grid, T_grid) as the leverage
      * grid this returns -- typically market::build_local_vol_grid's own

@@ -59,13 +59,18 @@ SLV_SEED = 1
 #: the particles' scheme, so a price on another step leaves the surface.
 #: Calibrated at 0.02 and priced at 1/252, SPY's vanillas of 2026-12-04 sat
 #: 45 implied-vol bp low on average (134 at worst) against the plain Dupire
-#: grid; on the same step, 12 (73 at worst; issue #432,
+#: grid; on the same step, 12 (73 at worst). What is left is the scheme's
+#: weak error, first order in the step: at 1/504 with Muguruza's estimator,
+#: 4 (34 at worst), and within 8 bp rms of the surface (26 at worst) where
+#: 1/252 left 16 (49). Twice the cost of a price at 1/252 (issue #432,
 #: benchmarks/slv_repricing.cpp).
-SLV_STEPS_PER_YEAR = 252
+SLV_STEPS_PER_YEAR = 504
 _CACHE_SIZE = 16
 #: Bumped whenever the calibration changes (targets, fit, leverage), so a
 #: stored result of the previous method is never served.
-METHOD = 3  # 2: E[v|S] of the floored variance (#113); 3: the pricing step (#432)
+# 2: E[v|S] of the floored variance (#113); 3: the pricing step (#432);
+# 4: Muguruza's estimator at 1/504 (#432)
+METHOD = 4
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
