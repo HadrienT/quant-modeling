@@ -22,9 +22,11 @@
 //
 // Keys (defaults in brackets): paths [1048576] seed [7] threads [16]
 // particles [50000] cseed [1] tau [1.0] kernel [1.5]
-// estimator [kernel]  E[v | S] by kernel regression, or exact (Muguruza 2019,
+// estimator [exact]   E[v | S] by kernel regression, or exact (Muguruza 2019,
 //                     SLVConditionalEstimator::exact_gaussian)
 // min_sd [0.004]      exact: the conditional Gaussians' least log-spot sd
+// cdevice [cpu]       where the calibration's particles run, cpu or gpu
+// dump [none]         a file the leverage is written to, one value a line
 // flat_dk [1.6]       case=flat: the strike grid's spacing, from 40 to 200
 // max_dt [0.02]       the calibration's Euler substep and leverage spacing
 //                     (SLVCalibrationSettings, what production calibrates on)
@@ -302,7 +304,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "1.0"}, {"kernel", "1.5"}, {"estimator", "kernel"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}};
+    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "1.0"}, {"kernel", "1.5"}, {"estimator", "exact"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"cdevice", "cpu"}, {"dump", ""}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -329,6 +331,12 @@ int main(int argc, char **argv)
         return 2;
     }
     cal.exact_min_sd = std::stod(kv["min_sd"]);
+    if (kv["cdevice"] != "cpu" && kv["cdevice"] != "gpu")
+    {
+        std::fprintf(stderr, "cdevice=%s: cpu or gpu\n", kv["cdevice"].c_str());
+        return 2;
+    }
+    cal.device = kv["cdevice"] == "gpu" ? SLVCalibrationDevice::gpu : SLVCalibrationDevice::cpu;
     cal.estimator = kv["estimator"] == "exact" ? SLVConditionalEstimator::exact_gaussian : SLVConditionalEstimator::kernel;
     cal.max_dt = std::stod(kv["max_dt"]);
     cal.threads = static_cast<std::size_t>(std::stoul(kv["cthreads"]));
@@ -360,8 +368,15 @@ int main(int argc, char **argv)
     std::size_t at_bound = 0;
     for (Real L : g.leverage)
         at_bound += L <= cal.leverage_floor * (1 + 1e-12) || L >= cal.leverage_cap * (1 - 1e-12);
-    std::printf("leverage: %.2f s, clamped mass %.4f, points at floor/cap %.4f\n", cal_sec, g.clamped_mass,
-                static_cast<double>(at_bound) / static_cast<double>(g.leverage.size()));
+    std::printf("leverage: %.2f s%s, clamped mass %.4f, points at floor/cap %.4f\n", cal_sec, g.on_gpu ? " (GPU)" : "",
+                g.clamped_mass, static_cast<double>(at_bound) / static_cast<double>(g.leverage.size()));
+    if (!kv["dump"].empty())
+    {
+        FILE *f = std::fopen(kv["dump"].c_str(), "w");
+        for (Real L : g.leverage)
+            std::fprintf(f, "%.17g\n", L);
+        std::fclose(f);
+    }
 
     // As scripting/script_model_factory.hpp: a flat curve is its scalars; on
     // another one, the models' rate and dividend are parallel shifts, zero.

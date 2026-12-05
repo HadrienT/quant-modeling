@@ -5,6 +5,7 @@
 #include "quantModeling/gpu/exposure.hpp"
 #include "quantModeling/gpu/paths.hpp"
 #include "quantModeling/gpu/script.hpp"
+#include "quantModeling/gpu/slv_calibration.hpp"
 #include "quantModeling/gpu/rng.hpp"
 #include "quantModeling/gpu/vanilla_bs.hpp"
 
@@ -121,6 +122,12 @@ namespace quantModeling::gpu
     std::vector<double> philox_uniforms(uint64_t, uint64_t, uint32_t, uint32_t, int)
     {
         throw GpuUnavailable("GPU requested, but this server has no usable CUDA device (the pricing library was built without the CUDA backend: QM_ENABLE_CUDA=ON)");
+    }
+
+    std::unique_ptr<slv::ParticleBackend> make_slv_particles(const slv::ParticleSetup &, int)
+    {
+        throw GpuUnavailable("GPU requested, but this server has no usable CUDA device (the pricing library was built "
+                             "without the CUDA backend: QM_ENABLE_CUDA=ON)");
     }
 
 } // namespace quantModeling::gpu

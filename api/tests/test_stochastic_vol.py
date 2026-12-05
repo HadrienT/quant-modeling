@@ -174,5 +174,7 @@ def test_the_leverage_is_calibrated_on_the_step_slv_is_priced_on(monkeypatch):
     monkeypatch.setattr(sv.qm, "calibrate_slv_leverage", leverage)
     sv._calibrate(_market())
     assert seen["max_dt"] == 1.0 / sv.SLV_STEPS_PER_YEAR
+    # the GPU when the server has one, else the CPU (#432 lot 3)
+    assert seen["device"] == "auto"
     req = SimpleNamespace(steps_per_year=None)
     assert pricing_service._steps_per_year(req, "slv") == sv.SLV_STEPS_PER_YEAR

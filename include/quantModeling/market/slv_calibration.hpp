@@ -34,6 +34,8 @@ namespace quantModeling
         /// points says little, since most clamped points are in the tails no
         /// particle reaches (issue #113).
         Real clamped_mass = 0.0;
+        /// The particles ran on a GPU (SLVCalibrationSettings::device).
+        bool on_gpu = false;
     };
 
     /// How the particle method estimates E[v_t | S_t = K] (#432, lot 2).
@@ -52,6 +54,14 @@ namespace quantModeling
         exact_gaussian,
     };
 
+    /// Where the particles run (#432, lot 3).
+    enum class SLVCalibrationDevice
+    {
+        cpu,
+        gpu,       ///< gpu_device, or gpu::GpuUnavailable
+        automatic, ///< gpu_device when it can run them (exact estimator), else the CPU
+    };
+
     struct SLVCalibrationSettings
     {
         std::size_t n_particles = 50000;
@@ -60,6 +70,18 @@ namespace quantModeling
         std::uint64_t seed = 1;
         /// Threads stepping the particles; 0: the hardware's, at most 16.
         std::size_t threads = 1;
+        /// The GPU steps the particles and forms the exact estimator's sums
+        /// by strike; the columns stay on the host. SPY 2026-12-04, 50 000
+        /// particles at 1/504: 0.70 s on one V100, 7.4 s on 16 threads,
+        /// 12.7 s on 2 (2026-12-05). The same bits run after run, but not
+        /// the CPU's: the device's libm moves a draw by a few ulps, and the
+        /// Euler variance amplifies that where it nears zero (Feller ratio
+        /// 0.18): two particles a few ulps apart part ways. The CPU itself
+        /// does so: its v0 moved by 1e-14 leaves the leverage 1e-11 away
+        /// over the first 0.2 year, 3e-3 at 4 years -- another set of
+        /// particles, its repricing the same within 0.1 bp.
+        SLVCalibrationDevice device = SLVCalibrationDevice::cpu;
+        int gpu_device = 0;
         /// Euler substep inside one surface interval, and the spacing of the
         /// returned leverage's columns. The leverage is the fixed point of
         /// the particles' scheme: priced on another step, its marginals are

@@ -1,59 +1,28 @@
 #include "quantModeling/market/slv_calibration.hpp"
 
-#include "quantModeling/utils/inverse_normal.hpp"
-#include "quantModeling/utils/philox.hpp"
+#include "quantModeling/gpu/slv_calibration.hpp"
+#include "quantModeling/market/slv_particle_backend.hpp"
+#include "quantModeling/market/slv_particles.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <thread>
 
 namespace quantModeling
 {
     namespace
     {
-        /// Piecewise-linear interpolation of one T-column of the local-vol
-        /// (or leverage) grid, flat-extrapolated at the ends -- same
-        /// bracketing convention as GridLocalVol::value() and
-        /// mc::local_vol_bilinear() (models/equity/path_steps.hpp), collapsed to one dimension
-        /// because a column is exactly what this calibration ever looks up
-        /// (K at a fixed, already-selected T index).
         Real interp_1d(const std::vector<Real> &K_grid, const std::vector<Real> &column, Real S)
         {
-            const int n = static_cast<int>(K_grid.size());
-            S = std::clamp(S, K_grid.front(), K_grid.back());
-            auto it = std::lower_bound(K_grid.begin(), K_grid.end(), S);
-            int i1 = static_cast<int>(it - K_grid.begin());
-            if (i1 >= n)
-                i1 = n - 1;
-            int i0 = (i1 > 0) ? i1 - 1 : 0;
-            if (i0 == i1)
-            {
-                if (i1 > 0)
-                    i0 = i1 - 1;
-                else
-                    i1 = 1;
-            }
-            const Real K0 = K_grid[static_cast<std::size_t>(i0)];
-            const Real K1 = K_grid[static_cast<std::size_t>(i1)];
-            const Real w = (K1 - K0 > 1e-12) ? (S - K0) / (K1 - K0) : 0.0;
-            return (1.0 - w) * column[static_cast<std::size_t>(i0)] +
-                   w * column[static_cast<std::size_t>(i1)];
+            return slv::interp_column(K_grid.data(), column.data(), K_grid.size(), S);
         }
 
-        /// Index of the K_grid point nearest S -- the bucket a particle at
-        /// S is assigned to (a Voronoi cell around each grid point).
         std::size_t nearest_bucket(const std::vector<Real> &K_grid, Real S)
         {
-            auto it = std::lower_bound(K_grid.begin(), K_grid.end(), S);
-            if (it == K_grid.begin())
-                return 0;
-            if (it == K_grid.end())
-                return K_grid.size() - 1;
-            const std::size_t hi = static_cast<std::size_t>(it - K_grid.begin());
-            const std::size_t lo = hi - 1;
-            return (S - K_grid[lo] <= K_grid[hi] - S) ? lo : hi;
+            return slv::nearest_index(K_grid.data(), K_grid.size(), S);
         }
 
         /// The particles counted into the cells of K_grid: cell c holds the
@@ -179,110 +148,156 @@ namespace quantModeling
             fill_unreached(out);
         }
 
-        /// E[v | S = K_i] at every strike by Muguruza's exact conditional
-        /// estimator (2019, eq. 5): particle u's log-spot at the step's end,
-        /// given its state at the step's start and its variance increment,
-        /// is N(mean[u], sd[u]^2), so
-        ///
-        ///     E[v | S = K] = sum_u v_u phi(d_u) / sd_u  /  sum_u phi(d_u) / sd_u,
-        ///     d_u = (ln K - mean[u]) / sd_u.
-        ///
-        /// Each particle scatters onto the strikes within 8 sd of its mean.
-        /// The sums are accumulated over fixed blocks of particles and
-        /// reduced in block order: the same bits on any number of threads.
-        /// `var_out` and `n_eff_out` as kernel_conditional_variance's, with
-        /// these weights. `uniform_step`: log_K's spacing when it is uniform,
-        /// else 0.
-        void exact_conditional_variance(const std::vector<Real> &log_K, Real uniform_step, const std::vector<Real> &mean,
-                                        const std::vector<Real> &sd, const std::vector<Real> &v, Real variance_floor,
-                                        std::vector<Real> &out, std::vector<Real> &acc, ThreadPool *pool,
-                                        std::vector<Real> *var_out = nullptr, std::vector<Real> *n_eff_out = nullptr)
+        /**
+         * The particles on the CPU's threads. The exact estimator's sums
+         * (Muguruza 2019, eq. 5): particle u's log-spot at the step's end,
+         * given its state at the step's start and its variance increment,
+         * is N(mean[u], sd[u]^2), so
+         *
+         *     E[v | S = K] = sum_u v_u phi(d_u) / sd_u  /  sum_u phi(d_u) / sd_u,
+         *     d_u = (ln K - mean[u]) / sd_u.
+         *
+         * Each particle scatters onto the strikes within slv::exact_cutoff
+         * sd of its mean. The sums are formed over blocks of exact_block
+         * particles in particle order and folded in block order: the same
+         * bits on any number of threads, and the GPU's order.
+         */
+        class CpuParticles final : public slv::ParticleBackend
         {
-            constexpr std::size_t block = 1024;
-            constexpr std::size_t n_sums = 5; // w, w v, w^2, w^2 v, w^2 v^2
-            constexpr Real cutoff = 6.0;      // a weight of e^-18 left out
-            const std::size_t nK = log_K.size(), N = mean.size();
-            const std::size_t n_blocks = (N + block - 1) / block;
-            acc.assign(n_blocks * nK * n_sums, 0.0);
-            // Without a pool run_in_chunks hands over [0, N) at once: the
-            // blocks are cut here, so each always has its own accumulator.
-            run_in_chunks(pool, N, block, [&](std::size_t first, std::size_t last)
-                          {
-                for (std::size_t u = first; u < last; ++u)
-                {
-                    Real *a = acc.data() + (u / block) * nK * n_sums;
-                    const Real m = mean[u], s = sd[u];
-                    const Real vu = std::max(v[u], variance_floor);
-                    std::size_t i_lo, i_hi; // the strikes within cutoff sd: [i_lo, i_hi)
-                    if (uniform_step > 0.0)
+          public:
+            CpuParticles(const slv::ParticleSetup &setup, std::size_t threads)
+                : setup_(setup), S(setup.n_particles, setup.s0), v(setup.n_particles, setup.v0), cond_mean(setup.exact ? setup.n_particles : 0), cond_sd(setup.exact ? setup.n_particles : 0), threads_(threads), chunk_(setup.n_particles / (4 * threads) + 1)
+            {
+                cells.cell.resize(setup.n_particles);
+                if (threads > 1)
+                    pool_.start(threads - 1);
+            }
+
+            ThreadPool *pool() { return threads_ > 1 ? &pool_ : nullptr; }
+
+            void step(const std::vector<double> &prev_column, double mu, double dt, std::uint32_t substep) override
+            {
+                const double sqdt = std::sqrt(std::max(dt, 0.0));
+                const auto &K_grid = setup_.K_grid;
+                run_in_chunks(pool(), S.size(), chunk_, [&](std::size_t first, std::size_t last)
+                              {
+                    for (std::size_t p = first; p < last; ++p)
                     {
-                        const Real x_lo = (m - cutoff * s - log_K.front()) / uniform_step;
-                        const Real x_hi = (m + cutoff * s - log_K.front()) / uniform_step;
-                        i_lo = x_lo <= 0.0 ? 0 : std::min(nK, static_cast<std::size_t>(std::ceil(x_lo)));
-                        i_hi = x_hi < 0.0 ? 0 : std::min(nK, static_cast<std::size_t>(x_hi) + 1);
-                    }
-                    else
-                    {
-                        const auto lo = std::lower_bound(log_K.begin(), log_K.end(), m - cutoff * s);
-                        i_lo = static_cast<std::size_t>(lo - log_K.begin());
-                        i_hi = static_cast<std::size_t>(std::upper_bound(lo, log_K.end(), m + cutoff * s) -
-                                                        log_K.begin());
-                    }
-                    if (i_lo >= i_hi)
-                        continue;
-                    const auto add = [&](std::size_t i, Real w)
-                    {
-                        Real *ai = a + i * n_sums;
-                        ai[0] += w;
-                        ai[1] += w * vu;
-                        ai[2] += w * w;
-                        ai[3] += w * w * vu;
-                        ai[4] += w * w * vu * vu;
-                    };
-                    const Real delta = uniform_step / s;
-                    if (uniform_step > 0.0 && delta < 4.0) // ratio stays below e^{8 delta}
-                    {
-                        // On a grid uniform in ln K the Gaussian is a
-                        // geometric recurrence: w_{i+1} = w_i r_i, r_{i+1}
-                        // = r_i e^{-delta^2}. Three exponentials a particle
-                        // in place of one a strike (the calibration's cost
-                        // at 1/504 on two threads, with the 6 sd cutoff: 18.6 s to
-                        // 12.7 s, the kernel's 10.7 s).
-                        const Real d0 = (log_K[i_lo] - m) / s;
-                        Real w = std::exp(-0.5 * d0 * d0) / s;
-                        Real ratio = std::exp(-d0 * delta - 0.5 * delta * delta);
-                        const Real c = std::exp(-delta * delta);
-                        for (std::size_t i = i_lo; i < i_hi; ++i)
+                        const double Lp = interp_1d(K_grid, prev_column, S[p]);
+                        double m = 0.0, sd = 1.0;
+                        slv::euler_step(setup_.params, Lp, mu, dt, sqdt, p, substep, setup_.exact, S[p], v[p], m, sd);
+                        if (setup_.exact)
                         {
-                            add(i, w);
-                            w *= ratio;
-                            ratio *= c;
+                            cond_mean[p] = m;
+                            cond_sd[p] = sd;
                         }
-                    }
-                    else
-                        for (std::size_t i = i_lo; i < i_hi; ++i)
-                        {
-                            const Real d = (log_K[i] - m) / s;
-                            add(i, std::exp(-0.5 * d * d) / s);
-                        }
-                } });
-            run_in_chunks(pool, nK, nK / 16 + 1, [&](std::size_t i_first, std::size_t i_last)
-                          {
-                for (std::size_t i = i_first; i < i_last; ++i)
-                {
-                    Real s[n_sums] = {0.0, 0.0, 0.0, 0.0, 0.0};
-                    for (std::size_t b = 0; b < n_blocks; ++b)
-                        for (std::size_t k = 0; k < n_sums; ++k)
-                            s[k] += acc[(b * nK + i) * n_sums + k];
-                    out[i] = s[0] > 0.0 ? s[1] / s[0] : std::numeric_limits<Real>::quiet_NaN();
-                    if (var_out)
+                        cells.cell[p] = ParticleCells::cell_of(K_grid, S[p]);
+                    } });
+            }
+
+            void exact_sums(std::vector<double> &sums) override
+            {
+                constexpr std::size_t block = slv::exact_block;
+                constexpr std::size_t n_sums = slv::n_exact_sums;
+                const auto &log_K = setup_.log_K;
+                const auto &K_grid = setup_.K_grid;
+                const double uniform_step = setup_.uniform_log_step, floor = setup_.params.variance_floor;
+                const std::size_t nK = log_K.size(), N = S.size();
+                const std::size_t n_blocks = (N + block - 1) / block;
+                acc_.assign(n_blocks * nK * n_sums, 0.0);
+                // Without a pool run_in_chunks hands over [0, N) at once: the
+                // blocks are cut here, so each always has its own accumulator.
+                run_in_chunks(pool(), N, block, [&](std::size_t first, std::size_t last)
+                              {
+                    for (std::size_t u = first; u < last; ++u)
                     {
-                        const Real mi = out[i];
-                        (*var_out)[i] = s[0] > 0.0 ? std::max(s[4] - 2.0 * mi * s[3] + mi * mi * s[2], 0.0) / (s[0] * s[0])
-                                                   : 0.0;
-                        (*n_eff_out)[i] = s[2] > 0.0 ? s[0] * s[0] / s[2] : 0.0;
-                    }
-                } });
+                        double *a = acc_.data() + (u / block) * nK * n_sums;
+                        const double vu = std::max(v[u], floor);
+                        double *ab = a + slv::nearest_index(K_grid.data(), nK, S[u]) * n_sums;
+                        if (!setup_.exact)
+                        {
+                            ab[slv::sum_bucket_v] += vu;
+                            ab[slv::sum_bucket_n] += 1.0;
+                            continue;
+                        }
+                        const double m = cond_mean[u], s = cond_sd[u];
+                        std::size_t i_lo = 0, i_hi = 0;
+                        slv::exact_window(log_K.data(), nK, uniform_step, m, s, i_lo, i_hi);
+                        const auto add = [&](std::size_t i, double w)
+                        {
+                            double *ai = a + i * n_sums;
+                            ai[slv::sum_w] += w;
+                            ai[slv::sum_wv] += w * vu;
+                            ai[slv::sum_w2] += w * w;
+                            ai[slv::sum_w2v] += w * w * vu;
+                            ai[slv::sum_w2v2] += w * w * vu * vu;
+                        };
+                        const double delta = uniform_step / s;
+                        if (uniform_step > 0.0 && delta < 4.0 && i_lo < i_hi) // ratio stays below e^{8 delta}
+                        {
+                            // On a grid uniform in ln K the Gaussian is a
+                            // geometric recurrence: w_{i+1} = w_i r_i, r_{i+1}
+                            // = r_i e^{-delta^2}. Three exponentials a
+                            // particle in place of one a strike (the
+                            // calibration's cost at 1/504 on two threads,
+                            // with the 6 sd cutoff: 18.6 s to 12.7 s, the
+                            // kernel's 10.7 s).
+                            const double d0 = (log_K[i_lo] - m) / s;
+                            double w = std::exp(-0.5 * d0 * d0) / s;
+                            double ratio = std::exp(-d0 * delta - 0.5 * delta * delta);
+                            const double c = std::exp(-delta * delta);
+                            for (std::size_t i = i_lo; i < i_hi; ++i)
+                            {
+                                add(i, w);
+                                w *= ratio;
+                                ratio *= c;
+                            }
+                        }
+                        else
+                            for (std::size_t i = i_lo; i < i_hi; ++i)
+                                add(i, slv::exact_weight(log_K[i], m, s));
+                        ab[slv::sum_bucket_v] += vu;
+                        ab[slv::sum_bucket_n] += 1.0;
+                    } });
+                sums.assign(nK * n_sums, 0.0);
+                run_in_chunks(pool(), nK, nK / 16 + 1, [&](std::size_t i_first, std::size_t i_last)
+                              {
+                    for (std::size_t i = i_first; i < i_last; ++i)
+                        for (std::size_t b = 0; b < n_blocks; ++b)
+                            for (std::size_t k = 0; k < n_sums; ++k)
+                                sums[i * n_sums + k] += acc_[(b * nK + i) * n_sums + k]; });
+            }
+
+            const slv::ParticleSetup setup_;
+            std::vector<double> S, v, cond_mean, cond_sd;
+            ParticleCells cells; ///< by strike cell, for the kernel estimator
+
+          private:
+            std::size_t threads_, chunk_;
+            ThreadPool pool_;
+            std::vector<double> acc_;
+        };
+
+        /// E[v | S = K_i] from the exact estimator's sums, with its sampling
+        /// variance and effective particles (as kernel_conditional_variance's).
+        void exact_estimate(const std::vector<double> &sums, std::vector<Real> &out, std::vector<Real> *var_out,
+                            std::vector<Real> *n_eff_out)
+        {
+            constexpr std::size_t n_sums = slv::n_exact_sums;
+            for (std::size_t i = 0; i < out.size(); ++i)
+            {
+                const double *s = sums.data() + i * n_sums;
+                out[i] = s[slv::sum_w] > 0.0 ? s[slv::sum_wv] / s[slv::sum_w] : std::numeric_limits<Real>::quiet_NaN();
+                if (var_out)
+                {
+                    const Real mi = out[i];
+                    (*var_out)[i] = s[slv::sum_w] > 0.0
+                                        ? std::max(s[slv::sum_w2v2] - 2.0 * mi * s[slv::sum_w2v] + mi * mi * s[slv::sum_w2], 0.0) /
+                                              (s[slv::sum_w] * s[slv::sum_w])
+                                        : 0.0;
+                    (*n_eff_out)[i] = s[slv::sum_w2] > 0.0 ? s[slv::sum_w] * s[slv::sum_w] / s[slv::sum_w2] : 0.0;
+                }
+            }
             fill_unreached(out);
         }
 
@@ -381,228 +396,263 @@ namespace quantModeling
         }
     } // namespace
 
+    namespace
+    {
+        SLVLeverageGrid calibrate(Real s0, Real r, Real q, const HestonParams &heston, const std::vector<Real> &K_grid,
+                                  const std::vector<Real> &T_grid, const std::vector<Real> &sigma_loc,
+                                  const SLVCalibrationSettings &settings, const ForwardCurve *forwards);
+    } // namespace
+
     SLVLeverageGrid calibrate_slv_leverage(
         Real s0, Real r, Real q, const HestonParams &heston,
         const std::vector<Real> &K_grid, const std::vector<Real> &T_grid,
         const std::vector<Real> &sigma_loc,
         const SLVCalibrationSettings &settings, const ForwardCurve *forwards)
     {
-        if (K_grid.size() < 2 || T_grid.size() < 2)
-            throw InvalidInput("calibrate_slv_leverage: K_grid and T_grid need at least 2 points each");
-        if (sigma_loc.size() != K_grid.size() * T_grid.size())
-            throw InvalidInput("calibrate_slv_leverage: sigma_loc size must equal K_grid.size() * T_grid.size()");
-        if (settings.n_particles == 0)
-            throw InvalidInput("calibrate_slv_leverage: need at least one particle");
-
-        const std::size_t nK = K_grid.size();
-        const std::size_t nT = T_grid.size();
-        const std::size_t N = settings.n_particles;
-
-        // The leverage is calibrated -- and returned -- at every substep of
-        // max_dt, not only at the surface's maturities: SLV holds a column
-        // over the interval after it (mc::leverage_staircase), and E[v | S]
-        // moves within a surface interval of a quarter or half a year, so a
-        // leverage held that long carried the wrong variance (issue #227: a
-        // skewed surface's one-year 90 put 4.7 % off; with a column every
-        // 0.02 year, 0.08 %). The target sigma_loc at a substep is the
-        // surface's, linear in time between its columns as LocalVolSimModel
-        // reads it (column 0 before the first maturity).
-        const auto sigma_at = [&](std::size_t i, Time t)
+        if (settings.device != SLVCalibrationDevice::automatic)
+            return calibrate(s0, r, q, heston, K_grid, T_grid, sigma_loc, settings, forwards);
+        try
         {
-            if (t <= T_grid.front())
-                return sigma_loc[i * nT];
-            if (t >= T_grid.back())
-                return sigma_loc[i * nT + nT - 1];
-            std::size_t j = 1;
-            while (T_grid[j] < t)
-                ++j;
-            const Real w = (t - T_grid[j - 1]) / (T_grid[j] - T_grid[j - 1]);
-            return (1.0 - w) * sigma_loc[i * nT + j - 1] + w * sigma_loc[i * nT + j];
-        };
-
-        std::vector<Time> times;    // the returned grid's maturities: every substep
-        std::vector<Real> leverage; // K-major over `times`, filled column by column below
-        std::vector<std::vector<Real>> columns;
-        std::vector<Real> prev_column(nK); // leverage at the previous substep
-
-        // Bootstrap: every particle starts exactly at s0, so the only
-        // leverage value the very first step ever reads is L(s0, ~0), a
-        // single scalar -- there is no distribution to bucket yet.
-        std::vector<Real> col0(nK);
-        for (std::size_t i = 0; i < nK; ++i)
-            col0[i] = sigma_loc[i * nT + 0];
-        const Real L0 = interp_1d(K_grid, col0, s0) /
-                        std::sqrt(std::max(heston.v0, settings.variance_floor));
-        std::fill(prev_column.begin(), prev_column.end(), L0);
-
-        std::vector<Real> S(N, s0), v(N, heston.v0);
-        ParticleCells cells; // particles by strike cell, for the buckets and the kernel
-        cells.cell.resize(N);
-        // The particles' draws are a pure function of (seed, particle,
-        // substep), Philox: the same leverage on any number of threads.
-        ThreadPool pool;
-        const std::size_t threads =
-            settings.threads == 0 ? std::min<std::size_t>(16, std::max(1u, std::thread::hardware_concurrency()))
-                                  : settings.threads;
-        if (threads > 1)
-            pool.start(threads - 1);
-        const std::size_t chunk = N / (4 * threads) + 1;
-        std::uint32_t substep = 0; // the draws' counter block
-
-        std::vector<Real> kernel_v(nK, 0.0); // E[v | S = K_i] by kernel regression
-        // The Tikhonov regularisation of each column (#431) needs the kernel
-        // estimate's sampling variance.
-        const bool regularise = settings.tikhonov_tau > 0.0 && settings.kernel_scale > 0.0;
-        std::vector<Real> kernel_var(nK, 0.0), kernel_neff(nK, 0.0), weight(nK, 0.0), log_K(nK);
-        std::vector<Real> reg_y, reg_scratch, reg_g;
-        for (std::size_t i = 0; i < nK; ++i)
-            log_K[i] = std::log(K_grid[i]);
-        // Muguruza's estimator needs the spot's conditional spread: none
-        // when the spot and its variance are perfectly correlated.
-        const Real rho_perp = std::sqrt(std::max(1.0 - heston.rho * heston.rho, 0.0));
-        const bool exact = settings.kernel_scale > 0.0 &&
-                           settings.estimator == SLVConditionalEstimator::exact_gaussian && (rho_perp > 1e-6 || settings.exact_min_sd > 0.0);
-        // The surfaces' grids are uniform in ln K (build_local_vol_grid):
-        // the estimator then steps each Gaussian by recurrence.
-        Real uniform_log_step = (log_K.back() - log_K.front()) / static_cast<Real>(nK - 1);
-        for (std::size_t i = 0; i + 1 < nK; ++i)
-            if (std::abs(log_K[i + 1] - log_K[i] - uniform_log_step) > 1e-9 * uniform_log_step)
-                uniform_log_step = 0.0;
-        std::vector<Real> cond_mean(exact ? N : 0), cond_sd(exact ? N : 0), exact_acc;
-        std::size_t clamped_particles = 0;
-        Time t_prev = 0.0;
-        for (std::size_t j = 0; j < nT; ++j)
+            return calibrate(s0, r, q, heston, K_grid, T_grid, sigma_loc, settings, forwards);
+        }
+        catch (const gpu::GpuUnavailable &)
         {
-            const Time t_target = T_grid[j];
-            const Time interval = t_target - t_prev;
-            const std::size_t n_sub = std::max<std::size_t>(
-                1, static_cast<std::size_t>(std::ceil(interval / settings.max_dt)));
-            const Real dt = interval / static_cast<Real>(n_sub);
-            const Real sqdt = std::sqrt(std::max(dt, 0.0));
+            // A CUDA error midway (the card is shared with the assistant's
+            // LLM): the CPU from the start.
+            SLVCalibrationSettings on_cpu = settings;
+            on_cpu.device = SLVCalibrationDevice::cpu;
+            return calibrate(s0, r, q, heston, K_grid, T_grid, sigma_loc, on_cpu, forwards);
+        }
+    }
 
-            for (std::size_t sub = 0; sub < n_sub; ++sub)
+    namespace
+    {
+        SLVLeverageGrid calibrate(Real s0, Real r, Real q, const HestonParams &heston, const std::vector<Real> &K_grid,
+                                  const std::vector<Real> &T_grid, const std::vector<Real> &sigma_loc,
+                                  const SLVCalibrationSettings &settings, const ForwardCurve *forwards)
+        {
+            if (K_grid.size() < 2 || T_grid.size() < 2)
+                throw InvalidInput("calibrate_slv_leverage: K_grid and T_grid need at least 2 points each");
+            if (sigma_loc.size() != K_grid.size() * T_grid.size())
+                throw InvalidInput("calibrate_slv_leverage: sigma_loc size must equal K_grid.size() * T_grid.size()");
+            if (settings.n_particles == 0)
+                throw InvalidInput("calibrate_slv_leverage: need at least one particle");
+
+            const std::size_t nK = K_grid.size();
+            const std::size_t nT = T_grid.size();
+            const std::size_t N = settings.n_particles;
+
+            // The leverage is calibrated -- and returned -- at every substep of
+            // max_dt, not only at the surface's maturities: SLV holds a column
+            // over the interval after it (mc::leverage_staircase), and E[v | S]
+            // moves within a surface interval of a quarter or half a year, so a
+            // leverage held that long carried the wrong variance (issue #227: a
+            // skewed surface's one-year 90 put 4.7 % off; with a column every
+            // 0.02 year, 0.08 %). The target sigma_loc at a substep is the
+            // surface's, linear in time between its columns as LocalVolSimModel
+            // reads it (column 0 before the first maturity).
+            const auto sigma_at = [&](std::size_t i, Time t)
             {
-                // The substep's carry rate: the curve's over it, or r − q (a
-                // flat curve's own, the same bits as its scalars).
-                const Time t0 = t_prev + dt * static_cast<Real>(sub);
-                const Time t1 = sub + 1 == n_sub ? t_target : t_prev + dt * static_cast<Real>(sub + 1);
-                const Real mu = !forwards             ? r - q
-                                : forwards->is_flat() ? forwards->flat_rate() - forwards->flat_dividend()
-                                : dt > 0.0            ? forwards->carry(t0, t1) / dt
-                                                      : 0.0;
-                const auto step = [&](std::size_t first, std::size_t last)
+                if (t <= T_grid.front())
+                    return sigma_loc[i * nT];
+                if (t >= T_grid.back())
+                    return sigma_loc[i * nT + nT - 1];
+                std::size_t j = 1;
+                while (T_grid[j] < t)
+                    ++j;
+                const Real w = (t - T_grid[j - 1]) / (T_grid[j] - T_grid[j - 1]);
+                return (1.0 - w) * sigma_loc[i * nT + j - 1] + w * sigma_loc[i * nT + j];
+            };
+
+            std::vector<Time> times;    // the returned grid's maturities: every substep
+            std::vector<Real> leverage; // K-major over `times`, filled column by column below
+            std::vector<std::vector<Real>> columns;
+            std::vector<Real> prev_column(nK); // leverage at the previous substep
+
+            // Bootstrap: every particle starts exactly at s0, so the only
+            // leverage value the very first step ever reads is L(s0, ~0), a
+            // single scalar -- there is no distribution to bucket yet.
+            std::vector<Real> col0(nK);
+            for (std::size_t i = 0; i < nK; ++i)
+                col0[i] = sigma_loc[i * nT + 0];
+            const Real L0 = interp_1d(K_grid, col0, s0) /
+                            std::sqrt(std::max(heston.v0, settings.variance_floor));
+            std::fill(prev_column.begin(), prev_column.end(), L0);
+
+            std::vector<Real> kernel_v(nK, 0.0); // E[v | S = K_i]
+            // The Tikhonov regularisation of each column (#431) needs the
+            // estimate's sampling variance.
+            const bool regularise = settings.tikhonov_tau > 0.0 && settings.kernel_scale > 0.0;
+            std::vector<Real> kernel_var(nK, 0.0), kernel_neff(nK, 0.0), weight(nK, 0.0), log_K(nK);
+            std::vector<Real> reg_y, reg_scratch, reg_g;
+            for (std::size_t i = 0; i < nK; ++i)
+                log_K[i] = std::log(K_grid[i]);
+            // Muguruza's estimator needs the spot's conditional spread: none
+            // when the spot and its variance are perfectly correlated.
+            const Real rho_perp = std::sqrt(std::max(1.0 - heston.rho * heston.rho, 0.0));
+            const bool exact = settings.kernel_scale > 0.0 &&
+                               settings.estimator == SLVConditionalEstimator::exact_gaussian &&
+                               (rho_perp > 1e-6 || settings.exact_min_sd > 0.0);
+            const bool kernel = settings.kernel_scale > 0.0;
+
+            // The particles: their draws are a pure function of (seed,
+            // particle, substep), Philox, so the same leverage on any number of
+            // threads; on a GPU, within its tolerance.
+            slv::ParticleSetup setup;
+            setup.n_particles = N;
+            setup.s0 = s0;
+            setup.v0 = heston.v0;
+            setup.params = slv::ParticleParams{heston.kappa, heston.theta, heston.xi, heston.rho, rho_perp,
+                                               settings.variance_floor, settings.exact_min_sd, settings.seed};
+            setup.K_grid = K_grid;
+            setup.log_K = log_K;
+            // The surfaces' grids are uniform in ln K (build_local_vol_grid):
+            // the estimator then finds each Gaussian's strikes directly.
+            setup.uniform_log_step = (log_K.back() - log_K.front()) / static_cast<Real>(nK - 1);
+            for (std::size_t i = 0; i + 1 < nK; ++i)
+                if (std::abs(log_K[i + 1] - log_K[i] - setup.uniform_log_step) > 1e-9 * setup.uniform_log_step)
+                    setup.uniform_log_step = 0.0;
+            setup.exact = exact;
+
+            std::unique_ptr<slv::ParticleBackend> gpu_particles;
+            if (settings.device != SLVCalibrationDevice::cpu && exact)
+            {
+                try
                 {
-                    for (std::size_t p = first; p < last; ++p)
+                    gpu_particles = gpu::make_slv_particles(setup, settings.gpu_device);
+                }
+                catch (const gpu::GpuUnavailable &)
+                {
+                    if (settings.device == SLVCalibrationDevice::gpu)
+                        throw;
+                }
+            }
+            else if (settings.device == SLVCalibrationDevice::gpu)
+                throw gpu::GpuUnavailable("the SLV calibration runs on the GPU with Muguruza's estimator only");
+            std::unique_ptr<CpuParticles> cpu_particles;
+            if (!gpu_particles)
+                cpu_particles = std::make_unique<CpuParticles>(
+                    setup, settings.threads == 0
+                               ? std::min<std::size_t>(16, std::max(1u, std::thread::hardware_concurrency()))
+                               : settings.threads);
+            slv::ParticleBackend &particles = gpu_particles ? *gpu_particles : *cpu_particles;
+
+            std::uint32_t substep = 0; // the draws' counter block
+            std::vector<double> sums;  // the estimator's sums by strike (slv::ExactSum)
+            std::size_t clamped_particles = 0;
+            Time t_prev = 0.0;
+            for (std::size_t j = 0; j < nT; ++j)
+            {
+                const Time t_target = T_grid[j];
+                const Time interval = t_target - t_prev;
+                const std::size_t n_sub = std::max<std::size_t>(
+                    1, static_cast<std::size_t>(std::ceil(interval / settings.max_dt)));
+                const Real dt = interval / static_cast<Real>(n_sub);
+
+                for (std::size_t sub = 0; sub < n_sub; ++sub)
+                {
+                    // The substep's carry rate: the curve's over it, or r − q (a
+                    // flat curve's own, the same bits as its scalars).
+                    const Time t0 = t_prev + dt * static_cast<Real>(sub);
+                    const Time t1 = sub + 1 == n_sub ? t_target : t_prev + dt * static_cast<Real>(sub + 1);
+                    const Real mu = !forwards             ? r - q
+                                    : forwards->is_flat() ? forwards->flat_rate() - forwards->flat_dividend()
+                                    : dt > 0.0            ? forwards->carry(t0, t1) / dt
+                                                          : 0.0;
+                    particles.step(prev_column, mu, dt, substep);
+                    ++substep;
+                    const Time t_now = sub + 1 == n_sub ? t_target : t_prev + dt * static_cast<Real>(sub + 1);
+
+                    // Bucket the particles by nearest strike, and read off each
+                    // bucket's mean variance as the E[v|S] estimate -- of the
+                    // variance the spot actually diffuses with, max(v, floor).
+                    // Full-truncation Euler lets v itself go negative, and
+                    // averaging the raw v understated E[v|S] wherever the Feller
+                    // condition fails (issue #113). The estimator, when asked
+                    // for, replaces the bucket's average.
+                    std::vector<Real> v_sum(nK, 0.0);
+                    std::vector<std::size_t> count(nK, 0);
+                    if (exact || !kernel)
                     {
-                        const Real Lp = interp_1d(K_grid, prev_column, S[p]);
-                        const Real v_plus = std::max(v[p], settings.variance_floor);
-                        const Real sqrt_v_plus = std::sqrt(v_plus);
-
-                        double u_spot, u_indep;
-                        philox_uniform_pair(settings.seed, p, substep, u_spot, u_indep);
-                        const double z_spot = inverse_normal_cdf(u_spot);
-                        const double z_indep = inverse_normal_cdf(u_indep);
-
-                        const Real dW_vol = heston.rho * z_spot + rho_perp * z_indep;
-                        const Real drift = (mu - 0.5 * Lp * Lp * v_plus) * dt;
-                        const Real diffusion = Lp * sqrt_v_plus * sqdt;
-                        if (exact)
+                        particles.exact_sums(sums);
+                        for (std::size_t i = 0; i < nK; ++i)
                         {
-                            // z_spot given the variance's draw dW_vol:
-                            // N(rho dW_vol, 1 - rho^2).
-                            cond_mean[p] = std::log(S[p]) + drift + diffusion * heston.rho * dW_vol;
-                            cond_sd[p] = std::hypot(diffusion * rho_perp, settings.exact_min_sd);
+                            v_sum[i] = sums[i * slv::n_exact_sums + slv::sum_bucket_v];
+                            count[i] = static_cast<std::size_t>(sums[i * slv::n_exact_sums + slv::sum_bucket_n]);
                         }
-                        S[p] *= std::exp(drift + diffusion * z_spot);
-                        v[p] = v[p] + heston.kappa * (heston.theta - v_plus) * dt +
-                               heston.xi * sqrt_v_plus * sqdt * dW_vol;
-                        cells.cell[p] = ParticleCells::cell_of(K_grid, S[p]);
+                        if (exact)
+                            exact_estimate(sums, kernel_v, regularise ? &kernel_var : nullptr,
+                                           regularise ? &kernel_neff : nullptr);
                     }
-                };
-                run_in_chunks(threads > 1 ? &pool : nullptr, N, chunk, step);
-                ++substep;
-                const Time t_now = sub + 1 == n_sub ? t_target : t_prev + dt * static_cast<Real>(sub + 1);
+                    else
+                    {
+                        CpuParticles &cpu = *cpu_particles;
+                        cpu.cells.fill(K_grid, cpu.S, cpu.v, settings.variance_floor);
+                        for (std::size_t p = 0; p < N; ++p)
+                        {
+                            const std::size_t b = cpu.cells.nearest(K_grid, p, cpu.S[p]);
+                            v_sum[b] += std::max(cpu.v[p], settings.variance_floor);
+                            ++count[b];
+                        }
+                        const Real sigma_atm = sigma_at(nearest_bucket(K_grid, s0), t_now);
+                        const Real h = settings.kernel_scale * sigma_atm * s0 *
+                                       std::sqrt(std::max(t_now, settings.kernel_min_time)) *
+                                       std::pow(static_cast<Real>(N), -0.2);
+                        kernel_conditional_variance(K_grid, cpu.cells, h, kernel_v, cpu.pool(),
+                                                    regularise ? &kernel_var : nullptr,
+                                                    regularise ? &kernel_neff : nullptr);
+                    }
 
-                // Bucket the particles by nearest strike, and read off each
-                // bucket's mean variance as the E[v|S] estimate -- of the
-                // variance the spot actually diffuses with, max(v, floor).
-                // Full-truncation Euler lets v itself go negative, and
-                // averaging the raw v understated E[v|S] wherever the Feller
-                // condition fails (issue #113).
-                cells.fill(K_grid, S, v, settings.variance_floor);
-                std::vector<Real> v_sum(nK, 0.0);
-                std::vector<std::size_t> count(nK, 0);
-                for (std::size_t p = 0; p < N; ++p)
-                {
-                    const std::size_t b = cells.nearest(K_grid, p, S[p]);
-                    v_sum[b] += std::max(v[p], settings.variance_floor);
-                    ++count[b];
-                }
-                const bool kernel = settings.kernel_scale > 0.0;
-                Real h = 0.0;
-                if (exact)
-                    exact_conditional_variance(log_K, uniform_log_step, cond_mean, cond_sd, v, settings.variance_floor, kernel_v,
-                                               exact_acc, threads > 1 ? &pool : nullptr,
-                                               regularise ? &kernel_var : nullptr,
-                                               regularise ? &kernel_neff : nullptr);
-                else if (kernel)
-                {
-                    const Real sigma_atm = sigma_at(nearest_bucket(K_grid, s0), t_now);
-                    h = settings.kernel_scale * sigma_atm * s0 *
-                        std::sqrt(std::max(t_now, settings.kernel_min_time)) * std::pow(static_cast<Real>(N), -0.2);
-                    kernel_conditional_variance(K_grid, cells, h, kernel_v, threads > 1 ? &pool : nullptr,
-                                                regularise ? &kernel_var : nullptr,
-                                                regularise ? &kernel_neff : nullptr);
-                }
-
-                std::vector<Real> column(nK);
-                for (std::size_t i = 0; i < nK; ++i)
-                {
-                    // An empty bucket (the grid's far tails): the long-run
-                    // variance, a defensible order of magnitude where no
-                    // particle carries weight. The kernel estimate, when
-                    // asked for, replaces the bucket's average.
-                    Real mean_v = count[i] > 0 ? v_sum[i] / static_cast<Real>(count[i]) : heston.theta;
-                    if (kernel && !std::isnan(kernel_v[i]))
-                        mean_v = kernel_v[i];
-                    const Real m = std::max(mean_v, settings.variance_floor);
-                    const Real L = std::clamp(sigma_at(i, t_now) / std::sqrt(m), settings.leverage_floor,
-                                              settings.leverage_cap);
-                    column[i] = L;
+                    std::vector<Real> column(nK);
+                    for (std::size_t i = 0; i < nK; ++i)
+                    {
+                        // An empty bucket (the grid's far tails): the long-run
+                        // variance, a defensible order of magnitude where no
+                        // particle carries weight. The kernel estimate, when
+                        // asked for, replaces the bucket's average.
+                        Real mean_v = count[i] > 0 ? v_sum[i] / static_cast<Real>(count[i]) : heston.theta;
+                        if (kernel && !std::isnan(kernel_v[i]))
+                            mean_v = kernel_v[i];
+                        const Real m = std::max(mean_v, settings.variance_floor);
+                        const Real L = std::clamp(sigma_at(i, t_now) / std::sqrt(m), settings.leverage_floor,
+                                                  settings.leverage_cap);
+                        column[i] = L;
+                        if (regularise)
+                        {
+                            // Var(L) by the delta method on L = sigma / sqrt(m):
+                            // (L / 2m)^2 Var(m). A strike resting on too few
+                            // particles (or none) carries no weight.
+                            const Real var_L = 0.25 * L * L * kernel_var[i] / (m * m);
+                            weight[i] = kernel_neff[i] >= settings.tikhonov_min_particles && var_L > 0.0
+                                            ? 1.0 / var_L
+                                            : 0.0;
+                        }
+                    }
                     if (regularise)
                     {
-                        // Var(L) by the delta method on L = sigma / sqrt(m):
-                        // (L / 2m)^2 Var(m). A strike resting on too few
-                        // particles (or none) carries no weight.
-                        const Real var_L = 0.25 * L * L * kernel_var[i] / (m * m);
-                        weight[i] = kernel_neff[i] >= settings.tikhonov_min_particles && var_L > 0.0
-                                        ? 1.0 / var_L
-                                        : 0.0;
+                        regularise_column(log_K, weight, kernel_neff, column, settings.tikhonov_tau, reg_y, reg_scratch, reg_g);
+                        for (Real &L : column)
+                            L = std::clamp(L, settings.leverage_floor, settings.leverage_cap);
                     }
+                    for (std::size_t i = 0; i < nK; ++i)
+                        if (column[i] <= settings.leverage_floor || column[i] >= settings.leverage_cap)
+                            clamped_particles += count[i];
+                    times.push_back(t_now);
+                    columns.push_back(column);
+                    prev_column = std::move(column);
                 }
-                if (regularise)
-                {
-                    regularise_column(log_K, weight, kernel_neff, column, settings.tikhonov_tau, reg_y, reg_scratch, reg_g);
-                    for (Real &L : column)
-                        L = std::clamp(L, settings.leverage_floor, settings.leverage_cap);
-                }
-                for (std::size_t i = 0; i < nK; ++i)
-                    if (column[i] <= settings.leverage_floor || column[i] >= settings.leverage_cap)
-                        clamped_particles += count[i];
-                times.push_back(t_now);
-                columns.push_back(column);
-                prev_column = std::move(column);
+                t_prev = t_target;
             }
-            t_prev = t_target;
-        }
 
-        const std::size_t nOut = times.size();
-        leverage.assign(nK * nOut, 0.0);
-        for (std::size_t c = 0; c < nOut; ++c)
-            for (std::size_t i = 0; i < nK; ++i)
-                leverage[i * nOut + c] = columns[c][i];
-        return SLVLeverageGrid{K_grid, times, leverage,
-                               static_cast<Real>(clamped_particles) / static_cast<Real>(N * nOut)};
-    }
+            const std::size_t nOut = times.size();
+            leverage.assign(nK * nOut, 0.0);
+            for (std::size_t c = 0; c < nOut; ++c)
+                for (std::size_t i = 0; i < nK; ++i)
+                    leverage[i * nOut + c] = columns[c][i];
+            return SLVLeverageGrid{K_grid, times, leverage,
+                                   static_cast<Real>(clamped_particles) / static_cast<Real>(N * nOut),
+                                   gpu_particles != nullptr};
+        }
+    } // namespace
 
 } // namespace quantModeling

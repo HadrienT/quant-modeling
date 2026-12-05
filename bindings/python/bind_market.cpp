@@ -347,7 +347,7 @@ static py::dict calibrate_slv_leverage_impl(double spot, double rate, double div
                                             const std::vector<double> &forwards,
                                             const std::vector<double> &forward_dfs,
                                             double tikhonov_tau, double max_dt,
-                                            std::size_t threads)
+                                            std::size_t threads, const std::string &device)
 {
     using namespace quantModeling;
     const HestonParams h = heston_from_py(heston);
@@ -359,6 +359,14 @@ static py::dict calibrate_slv_leverage_impl(double spot, double rate, double div
     settings.max_dt = max_dt;
     settings.threads = threads;
     settings.seed = static_cast<std::uint64_t>(seed > 0 ? seed : 1);
+    if (device == "cpu")
+        settings.device = SLVCalibrationDevice::cpu;
+    else if (device == "gpu")
+        settings.device = SLVCalibrationDevice::gpu;
+    else if (device == "auto")
+        settings.device = SLVCalibrationDevice::automatic;
+    else
+        throw std::invalid_argument("calibrate_slv_leverage: device must be cpu, gpu or auto");
 
     SLVLeverageGrid grid;
     {
@@ -373,6 +381,7 @@ static py::dict calibrate_slv_leverage_impl(double spot, double rate, double div
     out["leverage_flat"] = grid.leverage;
     out["n_particles"] = settings.n_particles;
     out["clamped_mass"] = grid.clamped_mass;
+    out["on_gpu"] = grid.on_gpu;
     // The clamp a bucket's estimate is held to where E[v|S] is unreliable:
     // a caller can count how much of the grid sits on it.
     out["leverage_floor"] = settings.leverage_floor;
@@ -675,15 +684,18 @@ void register_market(py::module_ &m)
           py::arg("tikhonov_tau") = quantModeling::SLVCalibrationSettings{}.tikhonov_tau,
           py::arg("max_dt") = quantModeling::SLVCalibrationSettings{}.max_dt,
           py::arg("threads") = quantModeling::SLVCalibrationSettings{}.threads,
+          py::arg("device") = "cpu",
           "Leverage L(K, T) such that Heston dynamics times L reproduce the "
           "given Dupire grid's marginals (particle method, "
           "market/slv_calibration.hpp). Same K-major layout as sigma_loc_flat. "
           "tikhonov_tau: each column regularised in ln K, chi^2 = tau * strikes "
-          "(Morozov's discrepancy principle); 0 for the kernel's raw estimate. "
+          "(Morozov's discrepancy principle); 0 for the raw estimate. "
           "max_dt: the particles' step and the returned columns' spacing; pass the "
           "step the SLV is priced on (1 / steps_per_year): the leverage is the "
           "fixed point of that scheme (#432). threads: the particles' threads, 0 for "
-          "the hardware's (at most 16); the leverage does not depend on it.");
+          "the hardware's (at most 16); the leverage does not depend on it. "
+          "device: cpu, gpu (GpuUnavailable when it cannot) or auto (the GPU when "
+          "it can, else the CPU); on_gpu in the result says which ran (#432).");
     m.def("calibrate_rough_bergomi", &calibrate_rough_bergomi_impl, py::arg("targets"), py::arg("ttm"),
           py::arg("total_variance"), py::arg("n_paths") = 20000, py::arg("steps_per_year") = 400,
           py::arg("seed") = 1,

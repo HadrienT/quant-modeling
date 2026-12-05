@@ -217,6 +217,7 @@ if(QM_ENABLE_CUDA)
           src/gpu/paths.cu
           src/gpu/script.cu
           src/gpu/exposure.cu
+          src/gpu/slv_calibration.cu
   )
   target_link_libraries(quantModeling PUBLIC CUDA::cudart_static)
   target_compile_options(quantModeling PRIVATE
@@ -547,6 +548,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuTwoCards.cpp
       tests/gpu/testGpuMlqmc.cpp
       tests/gpu/testGpuExposure.cpp
+      tests/gpu/testGpuSlvCalibration.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE

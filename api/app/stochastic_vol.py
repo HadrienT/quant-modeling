@@ -214,7 +214,10 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         n_particles=SLV_PARTICLES,
         seed=SLV_SEED,
         max_dt=1.0 / SLV_STEPS_PER_YEAR,
-        # The CPUs there are (at most 16): the same leverage on any count.
+        # The GPU when the server has one: 0.7 s against 12.7 on the
+        # production's two CPUs (SPY, #432 lot 3); else the CPUs there are
+        # (at most 16), the same leverage on any count.
+        device="auto",
         threads=0,
         # The particles step on the curve SLVSimModel prices on (WP 32 F5).
         **market.curve_kwargs(),
