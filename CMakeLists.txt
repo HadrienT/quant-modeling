@@ -332,6 +332,10 @@ if(QM_BUILD_CLI)
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
   target_link_libraries(qm_slv_repricing PRIVATE quantModeling)
+  # Issue #432 lot 5: SLV calibrated to a Heston surface prices exotics as
+  # Heston does (leverage 1 in theory).
+  add_executable(qm_slv_heston_exotics benchmarks/slv_heston_exotics.cpp)
+  target_link_libraries(qm_slv_heston_exotics PRIVATE quantModeling)
   # Issue #363: the multilevel corrections' variance decay, hard payoffs
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
@@ -381,6 +385,7 @@ if(QM_BUILD_TESTS)
     tests/testSABRSimModel.cpp
     tests/testVasicekSimModel.cpp
     tests/testSLVSimModel.cpp
+    tests/testSLVHestonExotics.cpp
     tests/testRoughBergomiSimModel.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
