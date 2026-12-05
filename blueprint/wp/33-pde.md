@@ -1,0 +1,184 @@
+# WP 33 — Finite-difference PDE engines: vanillas and simple products, then SLV calibration
+
+| | |
+|---|---|
+| **Status** | *In progress* (2026-12-05): scoped and decided (§3). Nothing is implemented yet. One issue per lot, listed in §5. |
+| **Depends on** | WP 30 (the local-vol grid, free of arbitrage), WP 31 (the market's forwards and projected discrete dividends), WP 32 (`ForwardCurve`; a new model takes it from day one), WP 17 (the tape, used as an oracle) |
+| **Unlocks** | a deterministic engine for vanillas, Americans and barriers under local vol, as the site's default; a forward Dupire solver for repricing the surface; SLV leverage calibration with no seed noise (#456) |
+
+## 1. Why
+
+The library prices everything that is not a closed form with Monte Carlo or a tree. A PDE gives three things these do not:
+- **no noise**: smooth Greeks, gamma included, read off the grid for free, which matters since second-order Greeks went on the Pricing page (#430);
+- **speed** on low-dimensional problems: a 1D vanilla or American takes about a millisecond;
+- **one forward solve for the whole surface**: the forward Dupire equation (Andreasen-Huge) prices every strike and maturity at once, and the forward Fokker-Planck equation of SLV gives E[v | S] with no particle noise.
+
+What exists today:
+
+| Piece | State |
+|---|---|
+| `engines/pde/european_vanilla.cpp` | The only PDE engine: Crank-Nicolson in 1D under Black-Scholes at constant vol. Its grid is fixed at ln(S/K) ∈ [−1, 1], so puts are up to 20 % off at high σ√T (#411). It has no Rannacher start, a uniform grid, and reads `vol_sigma()`, so it ignores the local-vol surface. |
+| Registry | It declares `EquityAmericanVanillaOption × BlackScholes × PDEFiniteDifference`, but the adapter throws (`equity_vanilla_american.cpp`). |
+| `models/equity/sabr_pde.hpp` | A second, isolated solver: forward Dupire in K for arbitrage-free SABR, Crank-Nicolson plus Rannacher, with a linear boundary instead of the paper's conservative flux. |
+| SLV | Calibrated by particles (#432, Muguruza's estimator), with seed noise of about ±0.5 % in price at 50,000 particles (#454). The leverage sits on the Dupire grid (K, T). |
+| Local vol | Priced by Monte Carlo only. A vanilla or an American under Dupire has no deterministic engine. |
+
+So the existing engine is not extended. A generic core replaces `european_vanilla.cpp`, and later the solver inside `sabr_pde`.
+
+## 2. Scope
+
+In scope, in this order (decision D3):
+
+| Phase | Content |
+|---|---|
+| **P0** | Generic 1D core: non-uniform grid, operators, time schemes, tridiagonal solver, product-agnostic boundaries, output interpolation, grid Greeks, discretisation-error estimate. European vanilla under Black-Scholes. Closes #411. |
+| **P1** | 1D products under Black-Scholes and Dupire on a `ForwardCurve`: European, digital, American, Bermudan, single and double barriers (continuous and discrete monitoring), discrete dividends end to end (proportional at the ex-date, shared with Monte Carlo). On the site, the PDE becomes the default engine of these products under local vol. |
+| **P2** | Forward Dupire solver: one solve gives C(K, T) over the whole surface. Uses: repricing of the surface, the Dupire grid's own error (6.6 bp rms today), a "target surface". `sabr_pde` moves onto the core with the conservative scheme. |
+| **P3** | 2D Heston, backward: ADI (Douglas, Craig-Sneyd, modified Craig-Sneyd, Hundsdorfer-Verwer), sinh grids in S and v, the v = 0 boundary, vanillas, barriers, Americans (Ikonen-Toivanen splitting). |
+| **P4** | SLV: (a) backward 2D pricing with the leverage, for exotics without MC noise; (b) the forward Fokker-Planck equation as the exact adjoint of the backward scheme, to calibrate the leverage (#456), with the Feller condition violated. |
+| **G** | GPU lot at P3/P4 (decision D4): batched tridiagonal solves, ADI lines in a batch, many strikes or bumps at once. |
+
+Out of scope:
+- **Asians and lookbacks**: they need an extra state variable, and Monte Carlo already prices them.
+- **PIDEs** (Merton, Kou, Bates jumps).
+- **Three or more dimensions** (Heston-Hull-White, rates plus SLV): the particles stay needed there, possibly with the 2D PDE as a control variate (Cozma et al. 2017).
+
+## 3. Decisions (maintainer, 2026-12-05)
+
+- **D1. Products reach the engine as a `PdeProblem` built by a visitor.** No engine branches on an instrument type. Compiling scripts (WP 16) to a `PdeProblem` comes later, once its format has settled through P1.
+- **D2. Discrete dividends are in P1, end to end: market data, curve and engine (§4.6).** The PDE and Monte Carlo share one model, a **proportional dividend at its projected ex-date**. Cash dividends (Bühler's pure process) are a later lot.
+- **D3. Phases run P0 → P1 → P2 → P3 → P4.** Products and the forward/backward duality are proven in 1D before 2D. #456 comes last.
+- **D4. CPU first; a GPU lot at P3/P4.** A single 1D PDE is bound by latency, so the GPU gains only on batches. This is an explicit exception to the "GPU first" priority of 2026-11-19, which is about Monte Carlo.
+- **D5. `sabr_pde` moves onto the shared core in P2**, with the conservative flux scheme of Hagan et al. (2014) and Le Floc'h & Kennedy (2017).
+- **D6. From P1, the Pricing page prices vanillas, Americans and barriers under local vol with the PDE by default.** The choice is made for the user and announced, and Monte Carlo stays selectable as a check.
+
+## 4. Design
+
+### 4.1 Three layers
+
+1. **The model gives the generator's coefficients.** In 1D, `IPdeModel1D` gives the variance a(t, x), the drift b(t, x) and the short rate r(t) on the grid's coordinate. Black-Scholes and Dupire implement it in P0/P1, and every PDE model takes a `ForwardCurve` from day one (WP 32's rule). In 2D, `IPdeModel2D` adds the second coordinate's coefficients and the correlation (Heston in P3, SLV in P4).
+2. **The instrument becomes a `PdeProblem` through a visitor**, as with Monte Carlo:
+   ```
+   PdeProblem {
+     terminal payoff g(x)
+     events: [(t_i, Event)]       // sorted; the time grid lands on every t_i exactly
+       Event = ExerciseFloor(g)   // American (every step) or Bermudan (at t_i)
+             | KnockOut(region, rebate)
+                                  // continuous: a Dirichlet boundary on the barrier node
+                                  // discrete: a projection at t_i
+             | CashDividend(D)    // later lot (§4.6): V(S, t_i^-) = V(S - D, t_i^+), interpolated
+     points of interest: strikes, barriers, spot   // where the grid concentrates and aligns
+   }
+   ```
+   The engine sees payoffs, events and points, never a `VanillaOption`. These are Savine's event dates, so a script compiler can target the same structure later.
+3. **The core** (`engines/pde/core/`): grid, operators, time stepping, solvers. It knows neither products nor models.
+
+### 4.2 Grid
+
+- **Coordinate.** x = ln(S/F(t)) in 1D. The forward curve removes the drift, so the grid does not move with the carry, and the coordinate matches the local-vol grid, which WP 30 builds in forward log-moneyness. A proportional dividend is a jump in F, so x does not jump and the dividend needs no event (§4.6).
+- **Domain.** x₀ ± k σ̄√T with k ≈ 6, where σ̄ is the surface's largest vol over the horizon (Kangro & Nicolaides 2000). This is the fix for #411.
+- **Concentration.** A sinh map around the points of interest. Barriers sit exactly on a node. The strike sits mid-cell, or the payoff is averaged over the cell (Pooley, Vetzal & Forsyth 2003).
+
+### 4.3 Boundaries
+
+"Linear in S" at both ends (Windcliff, Forsyth & Vetzal 2004): it depends on no product, so the engine stays generic. Dirichlet applies only on a barrier. In 2D, v = 0 takes the PDE itself (Ekström & Tysk 2010), which holds whether or not the Feller condition does, and v_max takes ∂V/∂v = 0.
+
+### 4.4 Time stepping
+
+- **Crank-Nicolson with a Rannacher restart** (two implicit half steps) at maturity **and after every event**, not only at maturity.
+- **TR-BDF2** (Le Floc'h 2014) is the alternative: it is L-stable, needs no restart, and gives a cleaner gamma on Americans.
+
+Both are implemented in P0. The default is picked on measurement: convergence order and the smoothness of gamma.
+
+The time grid lands on every event. A square-root time change (Reisinger & Whitley 2012) is the option to test against Rannacher.
+
+### 4.5 Americans
+
+- **1D:** Brennan-Schwartz by default. It is O(N) and exact when the exercise boundary is single (Jaillet, Lamberton & Lapeyre 1990). Policy iteration (Reisinger & Witte 2010) is the general solver.
+- **2D:** Ikonen-Toivanen splitting inside the ADI step (in 't Hout & Valkov 2016; Haentjens & in 't Hout 2013).
+
+### 4.6 Discrete dividends
+
+**Today.** The `ForwardCurve` has one pillar per option expiry, and ln F is linear in t between pillars. A dividend is therefore carry spread between the two expiries around its ex-date, not a jump on the ex-date. Vanillas are exact, because F(T) is right at every expiry. Products that observe or exercise between expiries (barriers, autocalls, Americans) are approximated, by about 0.3 % per quarter on SPY and more on a high-dividend stock.
+
+**Model (decision D2): a proportional dividend at the projected ex-date.**
+- The curve gets two pillars a second apart around each ex-date t_d. The forward jumps by F(t_d⁺)/F(t_d⁻) = 1 − D/F(t_d⁻). WP 32 F1 built and tested this pattern, and the pillars already reach the GPU.
+- **Monte Carlo needs no code change**: every model steps on the curve's carry.
+- **The PDE needs no dividend event**: on x = ln(S/F(t)), a proportional dividend moves F, not x.
+- An American exercises just before the ex-date as it should, because the exercise value reads S = F(t)·eˣ.
+- The forwards stay exactly those of `chain_iv`. Only the shape of the distribution differs from the cash dividends that `data-ingest`'s escrowed model assumes (the call/put IV gap was measured on that model in WP 31 §4.7).
+
+**Data.** `data-ingest` projects discrete dividends (last amount, same frequency) for the American branch of `options.chain_iv` (WP 31 L3), but keeps them in memory only. It will store the schedule the forwards used (data-ingest#41). The API reads it and adds the ex-date pillars. A ticker with no stored schedule (SPX and XSP by parity, the continuous-yield fallback) keeps today's curve, and the response says which one applied.
+
+**Later lot: cash dividends.**
+- The engine side is the jump condition V(S, t_d⁻) = V(S − D, t_d⁺), interpolated on the grid (Vellekoop & Nieuwenhuis 2006), as a `CashDividend` event.
+- The model side: with cash dividends, a local-vol surface in ln(K/F) is consistent only through the pure process X = (S − D(t)) / (F(t) − D(t)), where D(t) is the present value of the dividends still to come (Bühler 2010). The local-vol and SLV Monte Carlo models and their GPU kernels would then simulate X and rebuild S.
+- That lot changes PDE and MC together, so that they keep agreeing.
+
+### 4.7 Outputs
+
+- The price is interpolated at the spot (cubic in x).
+- Δ, Γ and Θ come off the grid. Vega and rho come from bumps in P0/P1 (a PDE solve is cheap).
+- **A discretisation-error estimate**: a second solve on a grid twice as coarse, with Richardson extrapolation as an option. It plays the role of Monte Carlo's standard error, so the page can show "PDE, error ≈ x bp" (rule: every displayed number is defensible).
+
+### 4.8 Forward equations (P2, P4)
+
+The forward operator is **the exact adjoint of the backward scheme** (Andreasen & Huge 2010; Itkin 2015; de Graaf, Kandhai & Reisinger 2016): the transposed matrices, with the factored ADI steps transposed in reverse order. Splitting the forward equation directly is unstable on a Dirac initial datum (in 't Hout & Wyns).
+
+The scheme brings:
+- mass conserved in the interior;
+- a stable start from the Dirac;
+- the work package's strongest test: Σᵢ pᵢ g(xᵢ) equals the backward price **to machine precision**.
+
+The boundary flux is conservative: mass and forward preserved, as in Hagan et al. (2014) and Le Floc'h & Kennedy (2017). `clamped_mass` stays the reported diagnostic.
+
+### 4.9 SLV calibration (P4)
+
+L²(t, x) = σ²_Dupire(t, x) · ∫p dv / ∫v p dv, built step by step on the forward solve. With ADI, p(t_n) depends on L(t_n) and L(t_{n−1}). The fixed point, or the lag of Saporito, Yang & Zubelli (2017, appendix A), is measured, not assumed.
+
+Feller is violated: SPY's ratio is 0.18. The density is singular at v = 0. The candidates are the dampened forward equation of Cozma, Mariapragassam & Reisinger (2017, §4), a grid stretched near 0, or Lucic's (2012) boundary conditions. The choice is made on measurement.
+
+The leverage is calibrated on the step it is priced on (#432, lot 1). PDE leverage priced by QE at 1/504 is compared against the particle leverage.
+
+### 4.10 AAD
+
+`Real = double`, and the tape (`aad/number.hpp`) stays the oracle. A whole PDE on the tape is N_t × N_x nodes per solve: possible in 1D, heavy in 2D. The adjoint of a tridiagonal solve is the transposed solve, so the adjoint of the scheme is written by hand where calibration needs it (P2, P4) and checked against the tape on small grids. Greeks in P0/P1 are grid Greeks and bumps.
+
+## 5. Lots
+
+| Lot | Content | Accepted when | Issue |
+|---|---|---|---|
+| **P0** | Core 1D (grid, operators, CN + Rannacher, TR-BDF2, tridiagonal, linear boundaries, interpolation, grid Greeks, error estimate); `IPdeModel1D` for Black-Scholes on a `ForwardCurve`; European vanilla through the registry; `european_vanilla.cpp` deleted | #411's table within 1e-4 relative of the closed form at 400×200, at every (σ, T) of the table; second order in space and in time measured in log-log; put-call parity to 1e-10; the error estimate brackets the true error on a grid of (σ, T, K); qmharness `lsm2001_euro_put_S36_v40_T2_pde` loses `known_issue` | #458 |
+| **P1** | `PdeProblem` and its visitor; Dupire on the WP 30 grid; digital, American, Bermudan, barriers (continuous and discrete); discrete dividends as ex-date pillars of the `ForwardCurve`, shared with Monte Carlo (the schedule from data-ingest#41); API engine choice, the default of D6, `page_requests.json` and warm-up | Longstaff-Schwartz 2001's American column (qmharness golden); `in + out = vanilla`; barriers against Reiner-Rubinstein under Black-Scholes (added in P1 as an analytic engine), discrete monitoring against Broadie-Glasserman-Kou; American ≥ European, monotone in the dividend; a Dupire vanilla reprices the surface within the grid's 6.6 bp floor; PDE and MC agree within MC's standard error on every product | #459 |
+| **P2** | Forward Dupire as the adjoint of P1's backward scheme; one solve for the whole C(K, T); `sabr_pde` on the core with the conservative flux | Σ p g = backward price to 1e-12 on every product of P1 without events; mass and forward conserved to 1e-12; `sabr_pde`'s tests unchanged or tighter | #460 |
+| **P3** | `IPdeModel2D`, Heston; Douglas, CS, MCS and HV; sinh grids; v = 0 boundary; vanillas, barriers, Americans | Vanillas against COS (`heston_cos.hpp`) within 1e-5 relative at a stated grid; second order measured; Americans against the literature's reference values (in 't Hout & Foulon 2010; Haentjens & in 't Hout 2013); Feller violated, the price still converges | #461 |
+| **P4** | SLV backward pricing with the leverage; forward Fokker-Planck as P3's adjoint; leverage calibration; Feller handling | Heston surface ⇒ leverage ≡ 1 and exotics price as Heston, well inside the 1.5 % of `testSLVHestonExotics`; SPY repricing (`slv_repricing`) no worse than the particles at 50,000; no seed noise in the leverage risks; under one second on the CPU at production size | #462 (and #456) |
+| **G** | GPU at P3/P4: batched tridiagonal (Thomas or PCR per thread, or cuSPARSE `gtsv2StridedBatch`), ADI lines in a batch, many strikes or bumps per launch | CPU/GPU within the WP 26 tolerances (1e-12 prices, 1e-10 risks); a measured gain on a batch at production size, recorded as `hpc-finance` requires | #463 |
+
+## 6. Oracles already in place
+
+- Closed forms: Black-Scholes and digital (`engines/analytic/`). No closed-form barrier exists yet: P1 adds Reiner-Rubinstein (continuous monitoring) and the Broadie-Glasserman-Kou shift for discrete monitoring as its oracle, as an analytic engine.
+- Heston: COS (`heston_cos.hpp`), QE Monte Carlo.
+- American: binomial and trinomial trees, LSM, AgenticEnv's golden cases from Longstaff & Schwartz (2001).
+- SLV: `tests/testSLVHestonExotics.cpp`, `benchmarks/slv_heston_exotics.cpp` and `benchmarks/slv_repricing.cpp`.
+- Every engine and model added here ships with its property test in `tests/` (convention).
+
+## 7. Risks
+
+1. **Dividend model mismatch.** `data-ingest` builds the forwards with cash dividends (an escrowed model), while P1 prices with proportional ones. The forwards agree exactly, but the distributions differ slightly. Measure the gap on an American and a barrier on a high-dividend stock. If it matters, the cash-dividend lot (§4.6) comes forward.
+2. **Gamma on Americans.** Rannacher restarts only after events, so the kink along the exercise boundary remains. If the measured gamma is noisy, TR-BDF2 becomes the default (§4.4).
+3. **The forward ADI's lag** (§4.9) may bias the leverage at short maturities. The particles showed their step error only before 0.15 years.
+4. **Feller violation** in P3 and P4: mass conservation must be checked on every run.
+5. **Site latency**: a PDE run is fast, but D6 changes the default route of three products, so warm-up and page requests move with it (issue #403).
+
+## 8. References (in the kbase unless stated)
+
+- Scheme, splitting, ADI: in 't Hout & Toivanen (2015); in 't Hout & Foulon (2010); Haentjens & in 't Hout (2011, 2013); in 't Hout & Welfert; Hundsdorfer & Verwer (2003).
+- Non-smooth data, time stepping: Pooley, Vetzal & Forsyth (2003); Giles & Carter (2006); Reisinger & Whitley (2012); Le Floc'h (2014, 2021).
+- Domain and boundaries: Kangro & Nicolaides (2000); Windcliff, Forsyth & Vetzal (2004); Ekström & Tysk (2010); Lucic (2012).
+- Americans: Brennan & Schwartz (1977); Jaillet, Lamberton & Lapeyre (1990); Forsyth & Vetzal (2002); Ikonen & Toivanen (2004); Reisinger & Witte (2010); in 't Hout & Valkov (2016).
+- Barriers and dividends: Zvan, Vetzal & Forsyth (2000); Vellekoop & Nieuwenhuis (2006); Bühler (2010), *Volatility and dividends* (not yet in the kbase).
+- Forward equations and SLV: Andreasen & Huge (2010, 2011); Itkin (2015); de Graaf, Kandhai & Reisinger (2016); Hagan et al. (2014); Le Floc'h & Kennedy (2017); Ren, Madan & Qian (2007); Engelmann, Koster & Oeltz (2011); Wyns & du Toit (2017); Tian et al. (2015); Saporito, Yang & Zubelli (2017); Cozma, Mariapragassam & Reisinger (2017).
+- GPU and AAD: Giles et al. (2014); Zhang, Cohen & Owens (2010); Capriotti, Jiang & Macrina (2015).
+
+The list to ingest is AgenticEnv#108.
