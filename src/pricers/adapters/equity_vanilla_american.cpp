@@ -1,5 +1,6 @@
 #include "quantModeling/pricers/adapters/equity_vanilla_american.hpp"
 
+#include "quantModeling/engines/pde/pde_engine_1d.hpp"
 #include "quantModeling/engines/tree/binomial.hpp"
 #include "quantModeling/engines/tree/trinomial.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
@@ -112,7 +113,8 @@ namespace quantModeling
             }
             case EngineKind::PDEFiniteDifference:
             {
-                throw UnsupportedInstrument("PDE finite difference method is only supported for European vanilla options");
+                PDEEngine1D pde_engine(ctx);
+                return price(opt, pde_engine);
             }
             default:
                 throw InvalidInput("Unsupported engine for American vanilla options");

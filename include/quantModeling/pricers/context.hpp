@@ -170,7 +170,7 @@ namespace quantModeling
         /// limit.
         std::optional<std::chrono::steady_clock::time_point> mc_deadline;
         /// Time stepping of the PDE engines (blueprint/wp/33-pde.md §4.4).
-        PdeScheme pde_scheme = PdeScheme::CrankNicolsonRannacher;
+        PdeScheme pde_scheme = PdeScheme::Auto;
     };
 
     struct MarketView

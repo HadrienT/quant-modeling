@@ -102,6 +102,82 @@ namespace quantModeling::pde
             }
             return u;
         }
+
+        /// Early exercise on the grid: the floor g(t, x) in units of U,
+        /// value(F(t) e^x) / P(t, T) with P(t, T) = DF(T) / DF(t). An
+        /// exercise reads the spot as F(t) e^x, so it sees the forward's
+        /// jumps (a proportional dividend) on the right side of the ex-date.
+        class ExerciseConstraint final : public IStepConstraint
+        {
+          public:
+            ExerciseConstraint(const PdeExercise &ex, const Grid1D &grid, const ForwardCurve &curve, Time T,
+                               LcpMethod method)
+                : ex_(ex), curve_(curve), T_(T), method_(method), ey_(grid.size()), g_(grid.size())
+            {
+                for (std::size_t i = 0; i < grid.size(); ++i)
+                    ey_[i] = std::exp(grid.x[i]);
+                if (method_ == LcpMethod::Auto)
+                {
+                    // Brennan-Schwartz needs one exercise boundary: take it
+                    // when the exercise value is monotone over the grid.
+                    const auto &g = floor(0.0);
+                    bool up = true, down = true;
+                    for (std::size_t i = 1; i < g.size(); ++i)
+                    {
+                        up = up && g[i] >= g[i - 1];
+                        down = down && g[i] <= g[i - 1];
+                    }
+                    method_ = (up || down) ? LcpMethod::BrennanSchwartz : LcpMethod::PolicyIteration;
+                    side_ = down ? ExerciseSide::Low : ExerciseSide::High;
+                }
+                else if (method_ == LcpMethod::BrennanSchwartz)
+                {
+                    const auto &g = floor(0.0);
+                    side_ = g.front() > g.back() ? ExerciseSide::Low : ExerciseSide::High;
+                }
+            }
+
+            /// The floor at time to maturity tau.
+            const std::vector<Real> &floor(Time tau)
+            {
+                if (tau == tau_cached_)
+                    return g_;
+                const Time t = std::max(T_ - tau, Time(0.0));
+                const Real F = curve_.forward(t);
+                const Real scale = curve_.discount(t) / curve_.discount(T_);
+                for (std::size_t i = 0; i < ey_.size(); ++i)
+                    g_[i] = scale * ex_.value(F * ey_[i]);
+                tau_cached_ = tau;
+                return g_;
+            }
+
+            void project(std::vector<Real> &u, Time tau)
+            {
+                const auto &g = floor(tau);
+                for (std::size_t i = 0; i < u.size(); ++i)
+                    u[i] = std::max(u[i], g[i]);
+            }
+
+            void solve(const Tridiagonal &A, Real scale, const std::vector<Real> &rhs, std::vector<Real> &x,
+                       Time tau) override
+            {
+                const auto &g = floor(tau);
+                if (method_ == LcpMethod::BrennanSchwartz)
+                    lcp_.brennan_schwartz(A, scale, rhs, g, side_, x);
+                else
+                    lcp_.policy_iteration(A, scale, rhs, g, x);
+            }
+
+          private:
+            const PdeExercise &ex_;
+            const ForwardCurve &curve_;
+            Time T_;
+            LcpMethod method_;
+            ExerciseSide side_ = ExerciseSide::Low;
+            std::vector<Real> ey_, g_;
+            Time tau_cached_ = -1.0;
+            LcpSolver lcp_;
+        };
     } // namespace
 
     PdeSolution1D solve_pde_1d(const PdeProblem1D &problem, const IPdeModel1D &model,
@@ -143,7 +219,47 @@ namespace quantModeling::pde
         sol.u = terminal_values(sol.grid, problem, FT, x_kinks);
 
         ModelOperator L(model, sol.grid, T);
-        march(sol.u, 0.0, T, settings.time_steps, settings.march, L);
+        std::optional<ExerciseConstraint> exercise;
+        if (problem.exercise)
+        {
+            if (!problem.exercise->value)
+                throw std::invalid_argument("solve_pde_1d: an exercise right needs its value");
+            exercise.emplace(*problem.exercise, sol.grid, curve, T, settings.lcp);
+        }
+
+        // The time grid lands on every event: the Bermudan dates, as times
+        // to maturity, cut [0, T] into segments that share the steps in
+        // proportion to their length, one step at least each.
+        std::vector<Time> cuts; // times to maturity, increasing, in (0, T]
+        if (exercise)
+            for (Time d : problem.exercise->dates)
+                if (d >= 0.0 && d < T)
+                    cuts.push_back(T - d);
+        std::sort(cuts.begin(), cuts.end());
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+        const bool at_today = !cuts.empty() && cuts.back() == T;
+        if (!at_today)
+            cuts.push_back(T);
+
+        IStepConstraint *every_step = (exercise && problem.exercise->continuous) ? &*exercise : nullptr;
+        MarchSettings march_settings = settings.march;
+        if (march_settings.scheme == PdeScheme::Auto)
+            march_settings.scheme = every_step != nullptr ? PdeScheme::TrBdf2 : PdeScheme::CrankNicolsonRannacher;
+        sol.scheme = march_settings.scheme;
+        Time tau = 0.0;
+        for (std::size_t k = 0; k < cuts.size(); ++k)
+        {
+            const Time next = cuts[k];
+            const auto steps = std::max<std::size_t>(
+                1, static_cast<std::size_t>(std::lround(static_cast<Real>(settings.time_steps) * (next - tau) / T)));
+            // Crank-Nicolson restarts after every event (§4.4): the floor
+            // leaves a kink, as the payoff does.
+            march(sol.u, tau, next, steps, march_settings, L, true, every_step);
+            const bool is_event = k + 1 < cuts.size() || at_today;
+            if (is_event)
+                exercise->project(sol.u, next);
+            tau = next;
+        }
 
         // Read at the spot node, x = 0, so y = e^x = S/S0 = 1 there:
         // V = DF U, dV/dS = DF U_y / S0, d2V/dS2 = DF U_yy / S0^2, and at

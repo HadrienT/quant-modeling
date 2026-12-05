@@ -72,6 +72,7 @@ target_sources(quantModeling
         src/engines/tree/binomial.cpp
         src/engines/tree/trinomial.cpp
         src/engines/pde/core/grid.cpp
+        src/engines/pde/core/lcp.cpp
         src/engines/pde/core/operator_1d.cpp
         src/engines/pde/core/time_stepping.cpp
         src/engines/pde/pde_model_1d.cpp

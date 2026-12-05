@@ -372,6 +372,12 @@ static py::dict price_american_vanilla_bs_mc(const quantModeling::AmericanVanill
     return pricing_result_to_dict(res);
 }
 
+static py::dict price_american_vanilla_bs_pde(const quantModeling::AmericanVanillaBSInput &in)
+{
+    auto res = quantModeling::price_american_vanilla_impl(in, quantModeling::EngineKind::PDEFiniteDifference);
+    return pricing_result_to_dict(res);
+}
+
 static py::dict price_american_vanilla_bs_trinomial(const quantModeling::AmericanVanillaBSInput &in)
 {
     auto res = quantModeling::price_american_vanilla_impl(in, quantModeling::EngineKind::TrinomialTree);
@@ -425,6 +431,17 @@ static py::dict price_digital_bs_analytic(const quantModeling::DigitalBSInput &i
     return pricing_result_to_dict(res);
 }
 
+static py::dict price_digital_bs_pde(const quantModeling::DigitalBSInput &in)
+{
+    quantModeling::PricingRequest request{
+        quantModeling::InstrumentKind::EquityDigitalOption,
+        quantModeling::ModelKind::BlackScholes,
+        quantModeling::EngineKind::PDEFiniteDifference,
+        quantModeling::PricingInput{in}};
+    auto res = quantModeling::default_registry().price(request);
+    return pricing_result_to_dict(res);
+}
+
 static py::dict price_lookback_bs_mc(const quantModeling::LookbackBSInput &in)
 {
     auto res = quantModeling::price_lookback_impl(in);
@@ -450,7 +467,7 @@ void register_pricing(py::module_ &m)
     m.def("price_vanilla_bs_mc", &price_vanilla_bs_mc,
           "Price vanilla option under Black-Scholes (Monte Carlo).");
     m.def("price_vanilla_bs_pde", &price_vanilla_bs_pde,
-          "Price vanilla option under Black-Scholes (PDE Crank-Nicolson, European only).");
+          "Price European vanilla option under Black-Scholes (PDE, blueprint/wp/33-pde.md).");
     m.def("price_vanilla_bs_binomial", &price_vanilla_bs_binomial,
           "Price European vanilla option under Black-Scholes (Binomial tree).");
     m.def("price_vanilla_bs_trinomial", &price_vanilla_bs_trinomial,
@@ -459,6 +476,8 @@ void register_pricing(py::module_ &m)
           "Price American vanilla option under Black-Scholes (Binomial tree).");
     m.def("price_american_vanilla_bs_mc", &price_american_vanilla_bs_mc,
           "Price American vanilla option under Black-Scholes (Monte-Carlo, Longstaff-Schwartz on a script).");
+    m.def("price_american_vanilla_bs_pde", &price_american_vanilla_bs_pde,
+          "Price American vanilla option under Black-Scholes (PDE with early exercise, TR-BDF2 by default).");
     m.def("price_american_vanilla_bs_trinomial", &price_american_vanilla_bs_trinomial,
           "Price American vanilla option under Black-Scholes (Trinomial tree).");
     m.def("price_asian_bs_analytic", &price_asian_bs_analytic,
@@ -475,6 +494,8 @@ void register_pricing(py::module_ &m)
           "Price barrier option under Black-Scholes (Monte Carlo, all four barrier types).");
     m.def("price_digital_bs_analytic", &price_digital_bs_analytic,
           "Price digital option under Black-Scholes (analytic, Cash-or-Nothing / Asset-or-Nothing).");
+    m.def("price_digital_bs_pde", &price_digital_bs_pde,
+          "Price digital option under Black-Scholes (PDE, Cash-or-Nothing / Asset-or-Nothing).");
     m.def("price_lookback_bs_mc", &price_lookback_bs_mc,
           "Price lookback option under Black-Scholes (Monte Carlo).");
     m.def("price_basket_bs_mc", &price_basket_bs_mc,

@@ -120,6 +120,8 @@ namespace quantModeling
         bool is_call;
         DigitalPayoffType payoff_type = DigitalPayoffType::CashOrNothing;
         Real cash_amount = 1.0; ///< used only for CashOrNothing
+        int pde_space_steps = 400;
+        int pde_time_steps = 200;
     };
 
     struct LookbackBSInput

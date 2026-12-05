@@ -86,7 +86,7 @@ class VanillaRequest(BaseModel):
     seed: int = 1
     mc_epsilon: float = 0.0
     tree_steps: int = Field(100, ge=10)
-    pde_space_steps: int = Field(100, ge=10)
+    pde_space_steps: int = Field(100, ge=16)
     pde_time_steps: int = Field(100, ge=10)
     device: ComputeDevice = Field(
         ComputeDevice.cpu,
@@ -108,7 +108,7 @@ class AmericanVanillaRequest(BaseModel):
     is_call: bool
     engine: AmericanEngineType = AmericanEngineType.binomial
     tree_steps: int = Field(100, ge=10)
-    pde_space_steps: int = Field(100, ge=10)
+    pde_space_steps: int = Field(100, ge=16)
     pde_time_steps: int = Field(100, ge=10)
     n_paths: int = Field(
         100_000,
