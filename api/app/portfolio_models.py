@@ -463,7 +463,8 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
                 T_grid=list(
                     sv.leverage_T_grid
                 ),  # the leverage's own time grid (issue #227)
-                steps_per_year=252,
+                # The step the leverage was calibrated on (#432).
+                steps_per_year=stochastic_vol.SLV_STEPS_PER_YEAR,
                 heston=sv.heston,
                 leverage_flat=list(sv.leverage_flat),
                 **common,

@@ -1,10 +1,13 @@
 #include "quantModeling/market/slv_calibration.hpp"
 
-#include "quantModeling/utils/rng.hpp"
+#include "quantModeling/utils/inverse_normal.hpp"
+#include "quantModeling/utils/philox.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <thread>
 
 namespace quantModeling
 {
@@ -53,43 +56,94 @@ namespace quantModeling
             return (S - K_grid[lo] <= K_grid[hi] - S) ? lo : hi;
         }
 
+        /// The particles counted into the cells of K_grid: cell c holds the
+        /// spots in [K_{c-1}, K_c) (cell 0 below K_0, cell nK from K_{nK-1}
+        /// up), contiguous, with their floored variance. O(N) per column,
+        /// where a sort by spot was O(N log N) and indirect: the calibration
+        /// on the pricing step has five times more columns (#432).
+        struct ParticleCells
+        {
+            std::vector<std::size_t> start; ///< cell c is [start[c], start[c+1])
+            std::vector<std::size_t> cell;  ///< per particle, in input order
+            std::vector<std::size_t> next;  ///< scratch: the next free slot per cell
+            std::vector<Real> S, v;         ///< spots and floored variances, cell by cell
+
+            /// The cell of a spot (cell[p] = cell_of(K_grid, S[p]) is set by
+            /// the caller, on any thread, before fill()).
+            static std::size_t cell_of(const std::vector<Real> &K_grid, Real S_p)
+            {
+                return static_cast<std::size_t>(std::upper_bound(K_grid.begin(), K_grid.end(), S_p) - K_grid.begin());
+            }
+
+            /// Counts the particles into their cells, cell[] already set.
+            void fill(const std::vector<Real> &K_grid, const std::vector<Real> &S_in, const std::vector<Real> &v_in,
+                      Real variance_floor)
+            {
+                const std::size_t nK = K_grid.size(), N = S_in.size();
+                start.assign(nK + 2, 0);
+                S.resize(N);
+                v.resize(N);
+                for (std::size_t p = 0; p < N; ++p)
+                    ++start[cell[p] + 1];
+                for (std::size_t c = 1; c < start.size(); ++c)
+                    start[c] += start[c - 1];
+                next.assign(start.begin(), start.end() - 1);
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    const std::size_t k = next[cell[p]]++;
+                    S[k] = S_in[p];
+                    v[k] = std::max(v_in[p], variance_floor);
+                }
+            }
+
+            /// The K_grid point nearest particle p (in input order): its
+            /// bucket, a Voronoi cell around each grid point.
+            std::size_t nearest(const std::vector<Real> &K_grid, std::size_t p, Real S_p) const
+            {
+                const std::size_t c = cell[p];
+                if (c == 0)
+                    return 0;
+                if (c == K_grid.size())
+                    return c - 1;
+                return (S_p - K_grid[c - 1] <= K_grid[c] - S_p) ? c - 1 : c;
+            }
+        };
+
         /// E[v | S = K_i] at every strike: a quartic-kernel average of the
         /// particles' floored variance, bandwidth h (Guyon & Henry-Labordere
-        /// 2012). The particles are sorted by spot, so each strike reads only
-        /// those within h of it. A strike no particle reaches takes the
-        /// nearest estimate; all NaN when no particle reaches any strike.
+        /// 2012). Each strike reads only the cells within h of it. A strike
+        /// no particle reaches takes the nearest estimate; all NaN when no
+        /// particle reaches any strike.
         ///
         /// `var_out` (when given) is the estimate's own sampling variance,
         /// the Nadaraya-Watson sandwich sum w^2 (v - m)^2 / (sum w)^2, and
         /// `n_eff_out` its effective sample size (sum w)^2 / sum w^2: 0 where
         /// no particle reached the strike (the filled-in estimates carry no
         /// data of their own).
-        void kernel_conditional_variance(const std::vector<Real> &K_grid, const std::vector<Real> &S,
-                                         const std::vector<Real> &v, Real variance_floor, Real h,
-                                         std::vector<std::size_t> &order, std::vector<Real> &out,
+        void kernel_conditional_variance(const std::vector<Real> &K_grid, const ParticleCells &cells, Real h,
+                                         std::vector<Real> &out, ThreadPool *pool,
                                          std::vector<Real> *var_out = nullptr,
                                          std::vector<Real> *n_eff_out = nullptr)
         {
-            const std::size_t N = S.size();
             const std::size_t nK = K_grid.size();
-            order.resize(N);
-            for (std::size_t p = 0; p < N; ++p)
-                order[p] = p;
-            std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
-                      { return S[a] < S[b]; });
-            std::size_t lo = 0;
-            for (std::size_t i = 0; i < nK; ++i)
+            const auto cell_of = [&](Real x)
+            { return ParticleCells::cell_of(K_grid, x); };
+            // Strike by strike, independent: in chunks on the pool.
+            run_in_chunks(pool, nK, nK / 16 + 1, [&](std::size_t i_first, std::size_t i_last)
+                          {
+            for (std::size_t i = i_first; i < i_last; ++i)
             {
                 const Real K = K_grid[i];
-                while (lo < N && S[order[lo]] < K - h)
-                    ++lo;
                 Real w_sum = 0.0, wv_sum = 0.0, w2 = 0.0, w2v = 0.0, w2v2 = 0.0;
-                for (std::size_t k = lo; k < N && S[order[k]] <= K + h; ++k)
+                const std::size_t k_end = cells.start[cell_of(K + h) + 1];
+                for (std::size_t k = cells.start[cell_of(K - h)]; k < k_end; ++k)
                 {
-                    const std::size_t p = order[k];
-                    const Real x = (S[p] - K) / h;
+                    const Real Sk = cells.S[k];
+                    if (Sk < K - h || Sk > K + h)
+                        continue;
+                    const Real x = (Sk - K) / h;
                     const Real w = (1.0 - x * x) * (1.0 - x * x);
-                    const Real vp = std::max(v[p], variance_floor);
+                    const Real vp = cells.v[k];
                     w_sum += w;
                     wv_sum += w * vp;
                     w2 += w * w;
@@ -104,7 +158,7 @@ namespace quantModeling
                                                 : 0.0;
                     (*n_eff_out)[i] = w2 > 0.0 ? w_sum * w_sum / w2 : 0.0;
                 }
-            }
+            } });
             std::size_t first = 0;
             while (first < nK && std::isnan(out[first]))
                 ++first;
@@ -267,10 +321,19 @@ namespace quantModeling
         std::fill(prev_column.begin(), prev_column.end(), L0);
 
         std::vector<Real> S(N, s0), v(N, heston.v0);
-        Pcg32 rng = RngFactory(settings.seed).make(0);
-        NormalBoxMuller bm_spot, bm_vol;
+        ParticleCells cells; // particles by strike cell, for the buckets and the kernel
+        cells.cell.resize(N);
+        // The particles' draws are a pure function of (seed, particle,
+        // substep), Philox: the same leverage on any number of threads.
+        ThreadPool pool;
+        const std::size_t threads =
+            settings.threads == 0 ? std::min<std::size_t>(16, std::max(1u, std::thread::hardware_concurrency()))
+                                  : settings.threads;
+        if (threads > 1)
+            pool.start(threads - 1);
+        const std::size_t chunk = N / (4 * threads) + 1;
+        std::uint32_t substep = 0; // the draws' counter block
 
-        std::vector<std::size_t> order;      // particles sorted by spot, for the kernel
         std::vector<Real> kernel_v(nK, 0.0); // E[v | S = K_i] by kernel regression
         // The Tikhonov regularisation of each column (#431) needs the kernel
         // estimate's sampling variance.
@@ -300,23 +363,29 @@ namespace quantModeling
                                 : forwards->is_flat() ? forwards->flat_rate() - forwards->flat_dividend()
                                 : dt > 0.0            ? forwards->carry(t0, t1) / dt
                                                       : 0.0;
-                for (std::size_t p = 0; p < N; ++p)
+                const auto step = [&](std::size_t first, std::size_t last)
                 {
-                    const Real Lp = interp_1d(K_grid, prev_column, S[p]);
-                    const Real v_plus = std::max(v[p], settings.variance_floor);
-                    const Real sqrt_v_plus = std::sqrt(v_plus);
+                    for (std::size_t p = first; p < last; ++p)
+                    {
+                        const Real Lp = interp_1d(K_grid, prev_column, S[p]);
+                        const Real v_plus = std::max(v[p], settings.variance_floor);
+                        const Real sqrt_v_plus = std::sqrt(v_plus);
 
-                    const double z_spot = bm_spot(rng);
-                    const double z_indep = bm_vol(rng);
-                    const Real dW_vol = heston.rho * z_spot +
-                                        std::sqrt(1.0 - heston.rho * heston.rho) * z_indep;
+                        double u_spot, u_indep;
+                        philox_uniform_pair(settings.seed, p, substep, u_spot, u_indep);
+                        const double z_spot = inverse_normal_cdf(u_spot);
+                        const double z_indep = inverse_normal_cdf(u_indep);
+                        const Real dW_vol = heston.rho * z_spot + std::sqrt(1.0 - heston.rho * heston.rho) * z_indep;
 
-                    const Real log_return =
-                        (mu - 0.5 * Lp * Lp * v_plus) * dt + Lp * sqrt_v_plus * sqdt * z_spot;
-                    S[p] *= std::exp(log_return);
-                    v[p] = v[p] + heston.kappa * (heston.theta - v_plus) * dt +
-                           heston.xi * sqrt_v_plus * sqdt * dW_vol;
-                }
+                        const Real log_return = (mu - 0.5 * Lp * Lp * v_plus) * dt + Lp * sqrt_v_plus * sqdt * z_spot;
+                        S[p] *= std::exp(log_return);
+                        v[p] = v[p] + heston.kappa * (heston.theta - v_plus) * dt +
+                               heston.xi * sqrt_v_plus * sqdt * dW_vol;
+                        cells.cell[p] = ParticleCells::cell_of(K_grid, S[p]);
+                    }
+                };
+                run_in_chunks(threads > 1 ? &pool : nullptr, N, chunk, step);
+                ++substep;
                 const Time t_now = sub + 1 == n_sub ? t_target : t_prev + dt * static_cast<Real>(sub + 1);
 
                 // Bucket the particles by nearest strike, and read off each
@@ -325,11 +394,12 @@ namespace quantModeling
                 // Full-truncation Euler lets v itself go negative, and
                 // averaging the raw v understated E[v|S] wherever the Feller
                 // condition fails (issue #113).
+                cells.fill(K_grid, S, v, settings.variance_floor);
                 std::vector<Real> v_sum(nK, 0.0);
                 std::vector<std::size_t> count(nK, 0);
                 for (std::size_t p = 0; p < N; ++p)
                 {
-                    const std::size_t b = nearest_bucket(K_grid, S[p]);
+                    const std::size_t b = cells.nearest(K_grid, p, S[p]);
                     v_sum[b] += std::max(v[p], settings.variance_floor);
                     ++count[b];
                 }
@@ -340,7 +410,7 @@ namespace quantModeling
                     const Real sigma_atm = sigma_at(nearest_bucket(K_grid, s0), t_now);
                     h = settings.kernel_scale * sigma_atm * s0 *
                         std::sqrt(std::max(t_now, settings.kernel_min_time)) * std::pow(static_cast<Real>(N), -0.2);
-                    kernel_conditional_variance(K_grid, S, v, settings.variance_floor, h, order, kernel_v,
+                    kernel_conditional_variance(K_grid, cells, h, kernel_v, threads > 1 ? &pool : nullptr,
                                                 regularise ? &kernel_var : nullptr,
                                                 regularise ? &kernel_neff : nullptr);
                 }

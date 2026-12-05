@@ -39,9 +39,19 @@ namespace quantModeling
     struct SLVCalibrationSettings
     {
         std::size_t n_particles = 50000;
+        /// The particles' draws are Philox on (seed, particle, substep): the
+        /// leverage does not depend on `threads`.
         std::uint64_t seed = 1;
+        /// Threads stepping the particles; 0: the hardware's, at most 16.
+        std::size_t threads = 1;
         /// Euler substep inside one surface interval, and the spacing of the
-        /// returned leverage's columns.
+        /// returned leverage's columns. The leverage is the fixed point of
+        /// the particles' scheme: priced on another step, its marginals are
+        /// no longer the surface's. Calibrate on the step SLVSimModel prices
+        /// on (#432: SPY 2026-12-04, calibrated at 0.02 and priced at 1/252,
+        /// the vanillas sat 45 implied-vol bp low on average, 134 at worst,
+        /// against the plain Dupire grid; on the same step, 12 and 73;
+        /// benchmarks/slv_repricing.cpp).
         Time max_dt = 1.0 / 50.0;
         Real variance_floor = 1e-8;
         Real leverage_floor = 1e-3; ///< guards a near-empty bucket's estimate

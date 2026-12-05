@@ -346,13 +346,18 @@ static py::dict calibrate_slv_leverage_impl(double spot, double rate, double div
                                             const std::vector<double> &forward_times,
                                             const std::vector<double> &forwards,
                                             const std::vector<double> &forward_dfs,
-                                            double tikhonov_tau)
+                                            double tikhonov_tau, double max_dt,
+                                            std::size_t threads)
 {
     using namespace quantModeling;
     const HestonParams h = heston_from_py(heston);
     SLVCalibrationSettings settings;
     settings.n_particles = n_particles;
     settings.tikhonov_tau = tikhonov_tau;
+    if (!(max_dt > 0.0))
+        throw std::invalid_argument("calibrate_slv_leverage: max_dt must be > 0");
+    settings.max_dt = max_dt;
+    settings.threads = threads;
     settings.seed = static_cast<std::uint64_t>(seed > 0 ? seed : 1);
 
     SLVLeverageGrid grid;
@@ -668,11 +673,17 @@ void register_market(py::module_ &m)
           py::arg("seed") = 1, py::arg("forward_times") = std::vector<double>{},
           py::arg("forwards") = std::vector<double>{}, py::arg("forward_dfs") = std::vector<double>{},
           py::arg("tikhonov_tau") = quantModeling::SLVCalibrationSettings{}.tikhonov_tau,
+          py::arg("max_dt") = quantModeling::SLVCalibrationSettings{}.max_dt,
+          py::arg("threads") = quantModeling::SLVCalibrationSettings{}.threads,
           "Leverage L(K, T) such that Heston dynamics times L reproduce the "
           "given Dupire grid's marginals (particle method, "
           "market/slv_calibration.hpp). Same K-major layout as sigma_loc_flat. "
           "tikhonov_tau: each column regularised in ln K, chi^2 = tau * strikes "
-          "(Morozov's discrepancy principle); 0 for the kernel's raw estimate.");
+          "(Morozov's discrepancy principle); 0 for the kernel's raw estimate. "
+          "max_dt: the particles' step and the returned columns' spacing; pass the "
+          "step the SLV is priced on (1 / steps_per_year): the leverage is the "
+          "fixed point of that scheme (#432). threads: the particles' threads, 0 for "
+          "the hardware's (at most 16); the leverage does not depend on it.");
     m.def("calibrate_rough_bergomi", &calibrate_rough_bergomi_impl, py::arg("targets"), py::arg("ttm"),
           py::arg("total_variance"), py::arg("n_paths") = 20000, py::arg("steps_per_year") = 400,
           py::arg("seed") = 1,

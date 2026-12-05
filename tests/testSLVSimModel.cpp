@@ -478,4 +478,71 @@ namespace quantModeling
         EXPECT_GT(worst_raw_se, 0.1);
     }
 
+    // ── #432: the leverage is the fixed point of the particles' scheme.
+    // Calibrated on a 0.02 step and priced on 1/252, the SLV left the
+    // surface it was calibrated to (SPY 2026-12-04: 45 implied-vol bp low on
+    // average against the plain Dupire grid, benchmarks/slv_repricing.cpp);
+    // on the pricing step, much less. Flat 25 % surface, Feller ratio 0.17:
+    // the one-year ATM call, priced on the same draws for both leverages,
+    // measured -69 bp (coarse) against -19 bp (same step) at 2^20 paths. ──
+
+    TEST(SLVSimModel, CalibratingOnThePricingStepKeepsTheSurface)
+    {
+        const Real s0 = 100.0, r = 0.03, q = 0.01, flat_vol = 0.25, Tm = 1.0, price_dt = 1.0 / 252.0;
+        const HestonParams heston{/*v0=*/0.06, /*kappa=*/2.0, /*theta=*/0.06,
+                                  /*xi=*/1.2, /*rho=*/-0.5}; // Feller ratio 0.17
+        std::vector<Real> K_grid, T_grid;
+        for (int i = 0; i <= 100; ++i)
+            K_grid.push_back(40.0 + 1.6 * static_cast<Real>(i));
+        for (int j = 1; j <= 20; ++j)
+            T_grid.push_back(0.05 * static_cast<Real>(j));
+        const std::vector<Real> sigma_loc(K_grid.size() * T_grid.size(), flat_vol);
+        const Real expected = bs_call(s0, s0, r, q, flat_vol, Tm);
+
+        const auto relative_error = [&](Time calibration_dt)
+        {
+            SLVCalibrationSettings settings;
+            settings.seed = 3;
+            settings.max_dt = calibration_dt;
+            settings.threads = 2;
+            const SLVLeverageGrid g = calibrate_slv_leverage(s0, r, q, heston, K_grid, T_grid, sigma_loc, settings);
+            SLVSimModel<Real> model{s0, r, q, heston.v0, heston.kappa, heston.theta, heston.xi, heston.rho,
+                                    g.K_grid, g.T_grid, g.leverage, price_dt};
+            EuroCallT<Real> call(s0, Tm);
+            PricingSettings ps;
+            ps.mc_paths = 1 << 17;
+            ps.mc_seed = 11;
+            return (simulate(call, model, ps).values[0] - expected) / expected;
+        };
+        const Real coarse = relative_error(1.0 / 50.0), same_step = relative_error(price_dt);
+        // In implied-vol bp, over calibration seeds 3 to 5 at 2^17 paths
+        // (se 7): -78, -77, -56 coarse against -28, -18, -4 on the same step
+        // (vega 0.39 a vol point, price 11.4: -56 bp is -1.9 %).
+        EXPECT_LT(coarse, -0.012) << "same step " << same_step;
+        EXPECT_LT(std::abs(same_step), 0.5 * std::abs(coarse)) << "coarse " << coarse;
+    }
+
+    // The particles' draws are Philox on (seed, particle, substep): the
+    // leverage is the same bits on any number of threads.
+    TEST(SLVSimModel, LeverageDoesNotDependOnTheThreadCount)
+    {
+        const HestonParams heston{0.04, 1.5, 0.05, 0.9, -0.7};
+        std::vector<Real> K_grid, T_grid{0.1, 0.2, 0.3};
+        for (int i = 0; i <= 40; ++i)
+            K_grid.push_back(60.0 + 2.0 * static_cast<Real>(i));
+        std::vector<Real> sigma_loc;
+        for (Real K : K_grid)
+            for (std::size_t j = 0; j < T_grid.size(); ++j)
+                sigma_loc.push_back(0.2 - 0.3 * std::log(K / 100.0));
+        SLVCalibrationSettings one, three;
+        one.n_particles = three.n_particles = 4000;
+        one.max_dt = three.max_dt = 0.01;
+        three.threads = 3;
+        const SLVLeverageGrid a = calibrate_slv_leverage(100.0, 0.02, 0.0, heston, K_grid, T_grid, sigma_loc, one);
+        const SLVLeverageGrid b = calibrate_slv_leverage(100.0, 0.02, 0.0, heston, K_grid, T_grid, sigma_loc, three);
+        EXPECT_EQ(a.T_grid, b.T_grid);
+        EXPECT_EQ(a.leverage, b.leverage);
+        EXPECT_EQ(a.clamped_mass, b.clamped_mass);
+    }
+
 } // namespace quantModeling

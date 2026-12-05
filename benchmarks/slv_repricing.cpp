@@ -26,6 +26,9 @@
 //                     (SLVCalibrationSettings, what production calibrates on)
 // price_dt [1/252]    the pricing's Euler step, LV and SLV alike (the API's
 //                     DEFAULT_STEPS_PER_YEAR)
+// cthreads [1]        the calibration's threads (0: the hardware's, at most 16)
+// scheme [qe]         the SLV pricing's variance scheme, euler or qe (the
+//                     API prices SLV with QE, pricing_service.py)
 // lv [1] (0 skips the LV run) csv [none] (one row per option, appended:
 // market, particles, cseed, max_dt, price_dt, kernel, tau, T, z, k, iv,
 // LV-surface bp, SLV-LV bp, its se, SLV-surface bp, clamped mass).
@@ -295,7 +298,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "1.0"}, {"kernel", "1.5"}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"lv", "1"}, {"csv", ""}};
+    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "1.0"}, {"kernel", "1.5"}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -317,7 +320,13 @@ int main(int argc, char **argv)
     cal.tikhonov_tau = std::stod(kv["tau"]);
     cal.kernel_scale = std::stod(kv["kernel"]);
     cal.max_dt = std::stod(kv["max_dt"]);
+    cal.threads = static_cast<std::size_t>(std::stoul(kv["cthreads"]));
     const Time price_dt = std::stod(kv["price_dt"]);
+    if (kv["scheme"] != "euler" && kv["scheme"] != "qe")
+    {
+        std::fprintf(stderr, "scheme=%s: euler or qe\n", kv["scheme"].c_str());
+        return 2;
+    }
 
     PricingSettings ps;
     ps.mc_paths = std::stoi(kv["paths"]);
@@ -330,9 +339,8 @@ int main(int argc, char **argv)
     std::printf("%s: spot %.2f, Heston v0 %.4f kappa %.3f theta %.4f xi %.3f rho %.3f (Feller ratio %.3f)\n",
                 m.name.c_str(), m.spot, h.v0, h.kappa, h.theta, h.xi, h.rho, 2 * h.kappa * h.theta / (h.xi * h.xi));
     std::printf("calibration: %zu particles, seed %llu, max_dt %.4f, kernel %.2f, tau %.2f; pricing: %d paths, "
-                "step %.5f, Sobol RQMC, %zu options\n",
-                cal.n_particles, static_cast<unsigned long long>(cal.seed), cal.max_dt, cal.kernel_scale,
-                cal.tikhonov_tau, ps.mc_paths, price_dt, opts.size());
+                "step %.5f, SLV variance %s, Sobol RQMC, %zu options\n",
+                cal.n_particles, static_cast<unsigned long long>(cal.seed), cal.max_dt, cal.kernel_scale, cal.tikhonov_tau, ps.mc_paths, price_dt, kv["scheme"].c_str(), opts.size());
 
     const auto t0 = std::chrono::steady_clock::now();
     const SLVLeverageGrid g =
@@ -352,6 +360,7 @@ int main(int argc, char **argv)
                           g.K_grid, g.T_grid, g.leverage, price_dt};
     if (on_curve)
         slv.set_forward_curve(*m.curve);
+    slv.set_variance_scheme(kv["scheme"] == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler);
     const Priced ps_slv = price(product, slv, ps, pool);
     std::optional<Priced> ps_lv;
     if (kv["lv"] != "0")
