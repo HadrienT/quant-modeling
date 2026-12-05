@@ -521,7 +521,11 @@ namespace quantModeling
     {
         const WingCase c;
         const SLVLeverageGrid raw = c.calibrate(SLVConditionalEstimator::exact_gaussian, 0.0);
-        const SLVLeverageGrid reg = c.calibrate(SLVConditionalEstimator::exact_gaussian, 1.0);
+        // The production default (0.5 since #432 lot 4): the delta is as
+        // good as at 1.0 (measured error 0.016 against the bump, se 0.008,
+        // at 1.0, 0.5 and 0.25 alike).
+        const SLVLeverageGrid reg =
+            c.calibrate(SLVConditionalEstimator::exact_gaussian, SLVCalibrationSettings{}.tikhonov_tau);
         // Measured 1.5e-6 of the particles at the cap, the kernel's 2e-4.
         EXPECT_LT(raw.clamped_mass, 1e-5);
         EXPECT_EQ(reg.clamped_mass, 0.0);

@@ -131,7 +131,15 @@ namespace quantModeling
         /// pathwise greeks, which read its slope at every step, have
         /// unbounded variance (Glasserman 2003 §7.2.2, condition A4).
         /// 0 turns it off (the raw estimate, as before #431).
-        Real tikhonov_tau = 1.0;
+        ///
+        /// 0.5 since #432 lot 4: at 1.0 the penalty flattened E[v|S] enough
+        /// to leave SPY's vanillas 8 to 11 bp low between 0.2 and 0.8 year,
+        /// a bias no step removed (2026-12-04, 1/504, Muguruza's estimator:
+        /// rms 8.2 bp against the surface at 1.0, 6.6 at 0.5, 6.3 at 0.25,
+        /// the Dupire grid alone 6.6). The leverage's rms second difference
+        /// in ln K goes 0.0038 -> 0.0067 (0.15 unregularised); the adjoint
+        /// delta's agreement with the bump does not move (testSLVSimModel).
+        Real tikhonov_tau = 0.5;
         /// A strike whose estimate rests on fewer effective particles
         /// ((sum w)^2 / sum w^2) carries no weight: its sampling variance is
         /// itself unknown.

@@ -63,14 +63,15 @@ SLV_SEED = 1
 #: weak error, first order in the step: at 1/504 with Muguruza's estimator,
 #: 4 (34 at worst), and within 8 bp rms of the surface (26 at worst) where
 #: 1/252 left 16 (49). Twice the cost of a price at 1/252 (issue #432,
-#: benchmarks/slv_repricing.cpp).
+#: benchmarks/slv_repricing.cpp). With the regularisation lightened (Tikhonov
+#: tau 1 -> 0.5, #432 lot 4): 6.6 bp rms, the Dupire grid's own error.
 SLV_STEPS_PER_YEAR = 504
 _CACHE_SIZE = 16
 #: Bumped whenever the calibration changes (targets, fit, leverage), so a
 #: stored result of the previous method is never served.
 # 2: E[v|S] of the floored variance (#113); 3: the pricing step (#432);
-# 4: Muguruza's estimator at 1/504 (#432)
-METHOD = 4
+# 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4)
+METHOD = 5
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.

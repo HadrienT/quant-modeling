@@ -21,7 +21,7 @@
 //                   the band their quotes covered.
 //
 // Keys (defaults in brackets): paths [1048576] seed [7] threads [16]
-// particles [50000] cseed [1] tau [1.0] kernel [1.5]
+// particles [50000] cseed [1] tau [0.5] kernel [1.5]
 // estimator [exact]   E[v | S] by kernel regression, or exact (Muguruza 2019,
 //                     SLVConditionalEstimator::exact_gaussian)
 // min_sd [0.004]      exact: the conditional Gaussians' least log-spot sd
@@ -304,7 +304,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "1.0"}, {"kernel", "1.5"}, {"estimator", "exact"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"cdevice", "cpu"}, {"dump", ""}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}};
+    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "0.5"}, {"kernel", "1.5"}, {"estimator", "exact"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"cdevice", "cpu"}, {"dump", ""}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
