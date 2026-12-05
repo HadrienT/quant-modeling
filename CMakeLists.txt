@@ -327,6 +327,10 @@ if(QM_BUILD_CLI)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
+  # Issue #432: the calibrated SLV's repricing of its own surface, split
+  # into the Dupire grid's error (LV) and the leverage calibration's.
+  add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
+  target_link_libraries(qm_slv_repricing PRIVATE quantModeling)
   # Issue #363: the multilevel corrections' variance decay, hard payoffs
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
