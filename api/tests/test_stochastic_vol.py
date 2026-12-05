@@ -149,3 +149,32 @@ def test_a_poor_fit_stored_before_the_rule_is_refused_too(monkeypatch):
     monkeypatch.setattr(sv.qm, "calibrate_heston", no_fit)
     with pytest.raises(sv.CalibrationUnavailable, match="15.0 vol points"):
         sv.calibrate(_market())
+
+
+def test_the_leverage_is_calibrated_on_the_step_slv_is_priced_on(monkeypatch):
+    """The leverage is the fixed point of the particles' scheme (#432): the
+    calibration's step is the one every SLV price runs on."""
+    from app import pricing_service
+
+    seen = {}
+
+    def leverage(*args, **kwargs):
+        seen.update(kwargs)
+        return dict(
+            K_grid=[1.0, 2.0],
+            T_grid=[0.5, 1.0],
+            leverage_flat=[1.0] * 4,
+            n_particles=1,
+            clamped_mass=0.0,
+            leverage_floor=1e-3,
+            leverage_cap=5.0,
+        )
+
+    monkeypatch.setattr(sv.qm, "calibrate_heston", lambda *a, **k: _fit(0.01))
+    monkeypatch.setattr(sv.qm, "calibrate_slv_leverage", leverage)
+    sv._calibrate(_market())
+    assert seen["max_dt"] == 1.0 / sv.SLV_STEPS_PER_YEAR
+    # the GPU when the server has one, else the CPU (#432 lot 3)
+    assert seen["device"] == "auto"
+    req = SimpleNamespace(steps_per_year=None)
+    assert pricing_service._steps_per_year(req, "slv") == sv.SLV_STEPS_PER_YEAR

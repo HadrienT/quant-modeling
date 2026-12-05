@@ -80,7 +80,9 @@ def _multilevel(req, model: str) -> Dict:
 #: (WP 26 §20). SLV keeps 252 although its variance is QE too: its leverage
 #: is held over each step, and on SPY's 2026-11-19 fit (129 time columns,
 #: dense at the short end) 64 a year put a 1y put 2 % above 504 a year, 128
-#: a year 0.65 %, 252 within its noise. Local vol keeps 252 (WP 26 §9.3).
+#: a year 0.65 %, 252 within its noise. Since #432 SLV takes the step its
+#: leverage was calibrated on, stochastic_vol.SLV_STEPS_PER_YEAR (504).
+#: Local vol keeps 252 (WP 26 §9.3).
 DEFAULT_STEPS_PER_YEAR = 252
 HESTON_STEPS_PER_YEAR = 64
 #: ...and at least this many over the product's life: at 64 a year a 0.1y
@@ -93,6 +95,10 @@ _SCRIPT_DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})\b", re.M)
 def _steps_per_year(req, model: str, script: str = "", valuation_date=None) -> int:
     if req.steps_per_year is not None:
         return req.steps_per_year
+    if model == "slv":  # the step its leverage was calibrated on (#432)
+        from .stochastic_vol import SLV_STEPS_PER_YEAR
+
+        return SLV_STEPS_PER_YEAR
     if model != "heston":
         return DEFAULT_STEPS_PER_YEAR
     steps = HESTON_STEPS_PER_YEAR
