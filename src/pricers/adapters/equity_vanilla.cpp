@@ -2,7 +2,7 @@
 
 #include "quantModeling/engines/analytic/black_scholes.hpp"
 #include "quantModeling/engines/mc/black_scholes.hpp"
-#include "quantModeling/engines/pde/european_vanilla.hpp"
+#include "quantModeling/engines/pde/pde_engine_1d.hpp"
 #include "quantModeling/engines/tree/binomial.hpp"
 #include "quantModeling/engines/tree/trinomial.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
@@ -56,7 +56,7 @@ namespace quantModeling
         }
         else if (use_pde)
         {
-            PDEEuropeanVanillaEngine pde_engine(ctx);
+            PDEEngine1D pde_engine(ctx);
             return price(opt, pde_engine);
         }
         else if (use_binomial)
