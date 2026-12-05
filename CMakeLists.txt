@@ -71,7 +71,12 @@ target_sources(quantModeling
         src/engines/mc/black_scholes.cpp
         src/engines/tree/binomial.cpp
         src/engines/tree/trinomial.cpp
-        src/engines/pde/european_vanilla.cpp
+        src/engines/pde/core/grid.cpp
+        src/engines/pde/core/operator_1d.cpp
+        src/engines/pde/core/time_stepping.cpp
+        src/engines/pde/pde_model_1d.cpp
+        src/engines/pde/pde_solver_1d.cpp
+        src/engines/pde/pde_engine_1d.cpp
         src/market/discount_curve.cpp
         src/market/forward_curve.cpp
         src/market/curve_bootstrap.cpp

@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "quantModeling/core/results.hpp"
+#include "quantModeling/engines/pde/core/scheme.hpp"
 #include "quantModeling/models/base.hpp"
 #include "quantModeling/market/discount_curve.hpp"
 
@@ -168,6 +169,8 @@ namespace quantModeling
         /// stops there, its bias target unreached and said so. Unset: no
         /// limit.
         std::optional<std::chrono::steady_clock::time_point> mc_deadline;
+        /// Time stepping of the PDE engines (blueprint/wp/33-pde.md §4.4).
+        PdeScheme pde_scheme = PdeScheme::CrankNicolsonRannacher;
     };
 
     struct MarketView
