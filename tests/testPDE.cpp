@@ -1,194 +1,232 @@
+// The 1D PDE engine (blueprint/wp/33-pde.md, lot P0, issue #458).
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/pde/pde_model_1d.hpp"
+#include "quantModeling/engines/pde/pde_solver_1d.hpp"
 #include "quantModeling/instruments/base.hpp"
+#include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/models/volatility.hpp"
 #include "quantModeling/pricers/registry.hpp"
 
 #include <cmath>
+#include <vector>
 
 namespace quantModeling
 {
     namespace
     {
-
-        constexpr Real S0 = 100.0;
-        constexpr Real K = 100.0;
-        constexpr Real T = 1.0;
-        constexpr Real r = 0.05;
-        constexpr Real q = 0.02;
-        constexpr Real sigma = 0.20;
-
-        // ── Helpers ─────────────────────────────────────────────────────────
-        PricingResult pricePDE(bool is_call, int M = 200, int N = 200,
-                               Real strike = K, Real maturity = T)
+        struct Case
         {
-            VanillaBSInput in{S0, strike, maturity, r, q, sigma, is_call};
-            in.pde_space_steps = M;
-            in.pde_time_steps = N;
+            Real S, K, T, r, q, sigma;
+            bool call;
+        };
 
-            PricingRequest request{
-                InstrumentKind::EquityVanillaOption,
-                ModelKind::BlackScholes,
-                EngineKind::PDEFiniteDifference,
-                PricingInput{in}};
-            return default_registry().price(request);
+        PricingResult price(const Case &c, EngineKind engine, int cells = 400, int steps = 200,
+                            PdeScheme scheme = PdeScheme::CrankNicolsonRannacher)
+        {
+            VanillaBSInput in{c.S, c.K, c.T, c.r, c.q, c.sigma, c.call};
+            in.pde_space_steps = cells;
+            in.pde_time_steps = steps;
+            PricingRequest request{InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, engine,
+                                   PricingInput{in}};
+            if (engine != EngineKind::PDEFiniteDifference)
+                return default_registry().price(request);
+            // The scheme is not a registry input: go through the solver.
+            const FlatVol vol(c.sigma);
+            const pde::LocalVolPdeModel1D model(ForwardCurve::flat(c.S, c.r, c.q), vol);
+            pde::PdeProblem1D problem;
+            problem.maturity = c.T;
+            problem.payoff = [c](Real s)
+            { return c.call ? std::max(s - c.K, 0.0) : std::max(c.K - s, 0.0); };
+            problem.kinks = {c.K};
+            pde::PdeSettings1D settings;
+            settings.space_intervals = static_cast<std::size_t>(cells);
+            settings.time_steps = static_cast<std::size_t>(steps);
+            settings.march.scheme = scheme;
+            const auto sol = pde::solve_pde_1d(problem, model, settings);
+            PricingResult out;
+            out.npv = sol.value;
+            out.greeks.delta = sol.delta;
+            out.greeks.gamma = sol.gamma;
+            out.greeks.theta = sol.theta;
+            return out;
         }
 
-        PricingResult priceAnalytic(bool is_call)
+        Real closed_form(const Case &c)
         {
-            VanillaBSInput in{S0, K, T, r, q, sigma, is_call};
-            PricingRequest request{
-                InstrumentKind::EquityVanillaOption,
-                ModelKind::BlackScholes,
-                EngineKind::Analytic,
-                PricingInput{in}};
-            return default_registry().price(request);
+            return price(c, EngineKind::Analytic).npv;
         }
 
+        const std::vector<PdeScheme> kSchemes = {PdeScheme::CrankNicolsonRannacher, PdeScheme::TrBdf2};
+
+        // Issue #411's table: Longstaff & Schwartz (2001), European column,
+        // r = 6 %, q = 0, where the old grid (ln(S/K) in [-1, 1]) was off by
+        // up to 20 %.
+        const std::vector<Case> kIssue411 = {
+            {100, 100, 1, 0.06, 0.0, 0.2, false},
+            {36, 40, 1, 0.06, 0.0, 0.4, false},
+            {36, 40, 2, 0.06, 0.0, 0.4, false},
+            {100, 100, 2, 0.06, 0.0, 0.4, false},
+            {100, 100, 1, 0.06, 0.0, 0.6, true},
+        };
+
+        // A spread of moneyness, maturity, vol and carry.
+        const std::vector<Case> kSpread = {
+            {100, 100, 1.0, 0.05, 0.02, 0.20, true},
+            {100, 80, 1.0, 0.05, 0.02, 0.20, false},
+            {100, 130, 0.5, 0.03, 0.00, 0.30, true},
+            {100, 100, 5.0, 0.04, 0.03, 0.25, false},
+            {100, 100, 0.05, 0.05, 0.00, 0.20, true},
+            {50, 60, 2.0, -0.01, 0.01, 0.50, false},
+        };
     } // namespace
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Convergence to BS analytic
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(PDEVanilla, CallConvergesToBS)
+    TEST(PDE1D, Issue411TableWithin1e4Relative)
     {
-        const Real ana = priceAnalytic(true).npv;
-        EXPECT_NEAR(pricePDE(true, 100, 100).npv, ana, 1e-2);
-        EXPECT_NEAR(pricePDE(true, 400, 400).npv, ana, 1e-3);
+        for (PdeScheme scheme : kSchemes)
+            for (const Case &c : kIssue411)
+            {
+                const Real ref = closed_form(c);
+                const Real pde = price(c, EngineKind::PDEFiniteDifference, 400, 200, scheme).npv;
+                EXPECT_NEAR(pde, ref, 1e-4 * ref)
+                    << "S=" << c.S << " K=" << c.K << " T=" << c.T << " sigma=" << c.sigma
+                    << " scheme=" << static_cast<int>(scheme);
+            }
     }
 
-    TEST(PDEVanilla, PutConvergesToBS)
+    TEST(PDE1D, RegistryRoutePricesTheSpread)
     {
-        const Real ana = priceAnalytic(false).npv;
-        EXPECT_NEAR(pricePDE(false, 100, 100).npv, ana, 1e-2);
-        EXPECT_NEAR(pricePDE(false, 400, 400).npv, ana, 1e-3);
-    }
-
-    TEST(PDEVanilla, ErrorFallsAtSecondOrderAsTheGridIsRefined)
-    {
-        // Crank-Nicolson is second order in time and in space: halving both
-        // steps divides the error by about four. A scheme that applied more
-        // than half a step of the operator on the right-hand side would not
-        // converge at all, and would blow up on the finer grids.
-        const Real ana = priceAnalytic(true).npv;
-        Real previous = std::abs(pricePDE(true, 50, 50).npv - ana);
-        for (const int steps : {100, 200, 400, 800})
+        for (const Case &c : kSpread)
         {
-            const Real error = std::abs(pricePDE(true, steps, steps).npv - ana);
-            const Real order = std::log2(previous / error);
-            EXPECT_GT(order, 1.7) << "steps=" << steps << " error=" << error;
-            EXPECT_LT(order, 2.3) << "steps=" << steps << " error=" << error;
-            previous = error;
+            const Real ref = closed_form(c);
+            VanillaBSInput in{c.S, c.K, c.T, c.r, c.q, c.sigma, c.call};
+            in.pde_space_steps = 400;
+            in.pde_time_steps = 200;
+            const PricingResult r = default_registry().price(PricingRequest{
+                InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, EngineKind::PDEFiniteDifference,
+                PricingInput{in}});
+            EXPECT_NEAR(r.npv, ref, 2e-4 * std::max(ref, 1.0)) << "K=" << c.K << " T=" << c.T;
+            EXPECT_NE(r.diagnostics.find("PDE"), std::string::npos);
         }
     }
 
-    TEST(PDEVanilla, StaysStableWhenSpaceIsMuchFinerThanTime)
+    // Space and time refined together: the error falls by about 4 per
+    // doubling (log-log slope 2).
+    TEST(PDE1D, SecondOrderInSpaceAndTime)
     {
-        // dt / dx^2 = 400 here: an explicit step would be far outside its
-        // stability region.
-        const Real ana = priceAnalytic(true).npv;
-        EXPECT_NEAR(pricePDE(true, 2000, 50).npv, ana, 5e-2);
+        for (PdeScheme scheme : kSchemes)
+            for (const Case &c : kSpread)
+            {
+                const Real ref = closed_form(c);
+                std::vector<Real> err;
+                for (int k = 0; k < 4; ++k)
+                    err.push_back(std::abs(
+                        price(c, EngineKind::PDEFiniteDifference, 100 << k, 50 << k, scheme).npv - ref));
+                const Real order = std::log2(err[1] / err[3]) / 2.0;
+                EXPECT_GT(order, 1.7) << "K=" << c.K << " T=" << c.T << " scheme=" << static_cast<int>(scheme)
+                                      << " errors " << err[0] << " " << err[1] << " " << err[2] << " "
+                                      << err[3];
+                EXPECT_LT(order, 2.5) << "K=" << c.K << " T=" << c.T << " scheme=" << static_cast<int>(scheme);
+            }
     }
 
-    TEST(PDEVanilla, PriceIsFinite)
+    // The operator annihilates 1 and e^x exactly, so C - P is the discounted
+    // forward minus the discounted strike to rounding.
+    TEST(PDE1D, PutCallParityToRounding)
     {
-        const Real pde = pricePDE(true, 100, 100).npv;
-        EXPECT_TRUE(std::isfinite(pde));
-        EXPECT_GT(pde, 0.0);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Call-put parity
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(PDEVanilla, CallPutParity)
-    {
-        const Real C = pricePDE(true, 100, 100).npv;
-        const Real P = pricePDE(false, 100, 100).npv;
-        const Real rhs = S0 * std::exp(-q * T) - K * std::exp(-r * T);
-        EXPECT_NEAR(C - P, rhs, 1e-2);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Greeks
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(PDEVanilla, DeltaPopulated)
-    {
-        const auto res = pricePDE(true, 100, 100);
-        EXPECT_TRUE(res.greeks.delta.has_value());
-        EXPECT_TRUE(res.greeks.gamma.has_value());
-    }
-
-    TEST(PDEVanilla, DeltaAndGammaMatchBS)
-    {
-        for (const bool is_call : {true, false})
+        for (const Case &c : kSpread)
         {
-            const auto ana = priceAnalytic(is_call);
-            const auto pde = pricePDE(is_call, 400, 400);
-            EXPECT_NEAR(*pde.greeks.delta, *ana.greeks.delta, 1e-3) << "is_call=" << is_call;
-            EXPECT_NEAR(*pde.greeks.gamma, *ana.greeks.gamma, 1e-4) << "is_call=" << is_call;
+            Case put = c, call = c;
+            put.call = false;
+            call.call = true;
+            const Real C = price(call, EngineKind::PDEFiniteDifference).npv;
+            const Real P = price(put, EngineKind::PDEFiniteDifference).npv;
+            const Real rhs = c.S * std::exp(-c.q * c.T) - c.K * std::exp(-c.r * c.T);
+            EXPECT_NEAR(C - P, rhs, 1e-10 * c.S) << "K=" << c.K << " T=" << c.T;
         }
     }
 
-    TEST(PDEVanilla, GammaPopulated)
+    TEST(PDE1D, ForwardContractIsExact)
     {
-        const auto res = pricePDE(true, 100, 100);
-        EXPECT_TRUE(res.greeks.gamma.has_value());
-        EXPECT_TRUE(std::isfinite(*res.greeks.gamma));
+        const FlatVol vol(0.3);
+        const ForwardCurve curve = ForwardCurve::flat(100.0, 0.05, 0.02);
+        const pde::LocalVolPdeModel1D model(curve, vol);
+        pde::PdeProblem1D problem;
+        problem.maturity = 2.0;
+        problem.payoff = [](Real s)
+        { return s; };
+        const auto sol = pde::solve_pde_1d(problem, model, pde::PdeSettings1D{});
+        EXPECT_NEAR(sol.value, curve.discount(2.0) * curve.forward(2.0), 1e-12 * 100.0);
+        EXPECT_NEAR(sol.delta, std::exp(-0.02 * 2.0), 1e-12);
+        EXPECT_NEAR(sol.gamma, 0.0, 1e-12);
     }
 
-    TEST(PDEVanilla, DeltaIsFinite)
+    TEST(PDE1D, GreeksMatchTheClosedForm)
     {
-        const auto res = pricePDE(true, 100, 100);
-        EXPECT_TRUE(std::isfinite(*res.greeks.delta));
+        for (const Case &c : kSpread)
+        {
+            if (c.T < 0.1)
+                continue; // gamma near expiry needs a finer grid than the default
+            const PricingResult ana = price(c, EngineKind::Analytic);
+            const PricingResult pde = price(c, EngineKind::PDEFiniteDifference, 800, 400);
+            EXPECT_NEAR(*pde.greeks.delta, *ana.greeks.delta, 1e-5) << "K=" << c.K << " T=" << c.T;
+            EXPECT_NEAR(*pde.greeks.gamma, *ana.greeks.gamma, 1e-5 * std::max(1.0, *ana.greeks.gamma * 1e2))
+                << "K=" << c.K << " T=" << c.T;
+            EXPECT_NEAR(*pde.greeks.theta, *ana.greeks.theta, 1e-3) << "K=" << c.K << " T=" << c.T;
+        }
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Basic properties
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(PDEVanilla, CallPricePositive)
+    // The engine's discretisation bias, (coarse - fine)/3, against the true
+    // error: same sign and within a factor of 2 where the error is resolved.
+    TEST(PDE1D, ErrorEstimateTracksTheTrueError)
     {
-        EXPECT_GT(pricePDE(true).npv, 0.0);
+        for (const Case &c : kSpread)
+            for (int cells : {100, 200, 400})
+            {
+                const Real ref = closed_form(c);
+                const PricingResult r = price(c, EngineKind::PDEFiniteDifference, cells, cells / 2);
+                // Through the registry: it is the engine that estimates.
+                VanillaBSInput in{c.S, c.K, c.T, c.r, c.q, c.sigma, c.call};
+                in.pde_space_steps = cells;
+                in.pde_time_steps = cells / 2;
+                const PricingResult e = default_registry().price(PricingRequest{
+                    InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes,
+                    EngineKind::PDEFiniteDifference, PricingInput{in}});
+                ASSERT_TRUE(e.discretisation_bias.has_value());
+                const Real truth = r.npv - ref;
+                const Real est = *e.discretisation_bias;
+                if (std::abs(truth) < 1e-7)
+                    continue;
+                EXPECT_LT(std::abs(est - truth), 0.5 * std::abs(truth) + 1e-7)
+                    << "K=" << c.K << " T=" << c.T << " cells=" << cells << " truth=" << truth
+                    << " est=" << est;
+            }
     }
 
-    TEST(PDEVanilla, PutPricePositive)
+    TEST(PDE1D, StableWhenSpaceIsMuchFinerThanTime)
     {
-        EXPECT_GT(pricePDE(false).npv, 0.0);
+        const Case c{100, 100, 1.0, 0.05, 0.02, 0.2, true};
+        const Real ref = closed_form(c);
+        for (PdeScheme scheme : kSchemes)
+        {
+            const PricingResult r = price(c, EngineKind::PDEFiniteDifference, 2000, 20, scheme);
+            EXPECT_NEAR(r.npv, ref, 5e-3 * ref) << "scheme=" << static_cast<int>(scheme);
+            EXPECT_GT(*r.greeks.gamma, 0.0);
+        }
     }
 
-    TEST(PDEVanilla, CallPriceLessThanSpot)
+    TEST(PDE1D, RefusesTooFewCellsOrSteps)
     {
-        EXPECT_LT(pricePDE(true, 100, 100).npv, S0 * 1.5);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  OTM / ITM sanity
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(PDEVanilla, DeepITMCallNearIntrinsic)
-    {
-        // K=50, S0=100 → call should be substantial
-        const Real npv = pricePDE(true, 100, 100, 50.0).npv;
-        EXPECT_GT(npv, 40.0) << "Deep ITM call should be worth at least ~40";
-    }
-
-    TEST(PDEVanilla, DeepOTMCallNearZero)
-    {
-        const Real npv = pricePDE(true, 100, 100, 200.0).npv;
-        EXPECT_LT(npv, 5.0);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Diagnostics
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(PDEVanilla, DiagnosticsContainPDE)
-    {
-        const auto res = pricePDE(true);
-        EXPECT_NE(res.diagnostics.find("PDE"), std::string::npos);
-        EXPECT_NE(res.diagnostics.find("Crank-Nicolson"), std::string::npos);
+        const Case c{100, 100, 1.0, 0.05, 0.02, 0.2, true};
+        EXPECT_THROW(price(c, EngineKind::PDEFiniteDifference, 2, 50), std::exception);
+        VanillaBSInput in{c.S, c.K, c.T, c.r, c.q, c.sigma, c.call};
+        in.pde_space_steps = 4;
+        in.pde_time_steps = 50;
+        EXPECT_THROW(default_registry().price(PricingRequest{InstrumentKind::EquityVanillaOption,
+                                                             ModelKind::BlackScholes,
+                                                             EngineKind::PDEFiniteDifference,
+                                                             PricingInput{in}}),
+                     std::exception);
     }
 
 } // namespace quantModeling
