@@ -3,6 +3,8 @@
 #define INSTRUMENT_BASE_HPP
 #include <quantModeling/core/types.hpp>
 
+#include <algorithm>
+
 #include <vector>
 namespace quantModeling
 {
@@ -38,7 +40,8 @@ namespace quantModeling
     enum class ExerciseType
     {
         European,
-        American
+        American,
+        Bermudan
     };
 
     struct IExercise
@@ -65,6 +68,21 @@ namespace quantModeling
             : d_{maturity} {}
 
         ExerciseType type() const override { return ExerciseType::American; }
+        const std::vector<Time> &dates() const override { return d_; }
+    };
+
+    /// Exercise on given dates only, the last one being the maturity.
+    struct BermudanExercise final : IExercise
+    {
+        std::vector<Time> d_;
+        /// `dates` in year fractions, sorted here; the last is the maturity.
+        explicit BermudanExercise(std::vector<Time> dates)
+            : d_(std::move(dates))
+        {
+            std::sort(d_.begin(), d_.end());
+        }
+
+        ExerciseType type() const override { return ExerciseType::Bermudan; }
         const std::vector<Time> &dates() const override { return d_; }
     };
 

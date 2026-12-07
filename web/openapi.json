@@ -320,7 +320,7 @@
           },
           "pde_space_steps": {
             "default": 100,
-            "minimum": 10.0,
+            "minimum": 16.0,
             "title": "Pde Space Steps",
             "type": "integer"
           },
@@ -15952,7 +15952,7 @@
           },
           "pde_space_steps": {
             "default": 100,
-            "minimum": 10.0,
+            "minimum": 16.0,
             "title": "Pde Space Steps",
             "type": "integer"
           },

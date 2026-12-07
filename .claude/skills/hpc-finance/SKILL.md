@@ -49,6 +49,14 @@ not move. A change with only one of them is not done.
    reproducibility, **measured** speed on our workload, deployment. Adopt it
    when it passes; when it only wins on speed, adopt its algorithm. Record the
    decision in libraries.md's table.
+8. **NVIDIA's skills (`cccl`, `compute-sanitizer-diagnose-cuda-bugs`) are
+   advice; these rules win.** Copied from NVIDIA/skills `75f335b`
+   (2026-12-07). This host stays on **CUDA 12.x / CCCL 2.x**: CUDA 13 drops
+   the V100 (Volta), so skip their CCCL 3.x material and never follow an
+   "upgrade CUDA" suggestion. CUB/Thrust `run_to_run` determinism only holds
+   for one launch configuration, which is weaker than rule 1: a CUB reduction
+   never replaces the logical-block tree for a price or a risk, and any
+   CUB/Thrust use on a pricing path goes through rule 7's checks first.
 
 ## The loop (every optimization, no shortcut)
 

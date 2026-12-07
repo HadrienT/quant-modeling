@@ -3,18 +3,38 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/pde/core/grid.hpp"
+#include "quantModeling/engines/pde/core/lcp.hpp"
 #include "quantModeling/engines/pde/core/time_stepping.hpp"
 #include "quantModeling/engines/pde/pde_model_1d.hpp"
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace quantModeling::pde
 {
     /**
-     * @brief A product as a 1D PDE sees it (blueprint/wp/33-pde.md §4.1).
-     *        P0 holds the terminal payoff only; events come with P1.
+     * @brief An early-exercise right: the holder may take value(S) instead
+     *        of holding on, at every instant up to maturity (American) or on
+     *        given dates (Bermudan).
+     */
+    struct PdeExercise
+    {
+        std::function<Real(Real)> value;
+        /// Every instant of (0, T]: a complementarity problem on every step.
+        bool continuous = false;
+        /// Bermudan dates in [0, T) (a date at T is the payoff's own): the
+        /// time grid lands on each, the values are floored there, and
+        /// Crank-Nicolson restarts with Rannacher's half steps.
+        std::vector<Time> dates;
+    };
+
+    /**
+     * @brief A product as a 1D PDE sees it (blueprint/wp/33-pde.md §4.1):
+     *        a terminal payoff, events, and the points the grid must
+     *        resolve. Built by the engine's visitor; the solver never sees an
+     *        instrument.
      */
     struct PdeProblem1D
     {
@@ -25,6 +45,8 @@ namespace quantModeling::pde
         /// the cells around them take the payoff's cell average
         /// (Pooley, Vetzal & Forsyth 2003).
         std::vector<Real> kinks;
+        /// Early exercise, if any.
+        std::optional<PdeExercise> exercise;
     };
 
     struct PdeSettings1D
@@ -44,6 +66,8 @@ namespace quantModeling::pde
         /// price error is 2.7e-4 at 0.1, 1.1e-4 at 0.5, 3.6e-5 at 1 and
         /// 4.9e-5 at 2.
         Real concentration = 1.0;
+        /// The complementarity solver of an early exercise (§4.5).
+        LcpMethod lcp = LcpMethod::Auto;
     };
 
     /// The solution at t = 0, with the grid's own Greeks at the spot.
@@ -54,7 +78,8 @@ namespace quantModeling::pde
         Real value = 0.0;    ///< V(0, S0) = DF(T) U(0, 0)
         Real delta = 0.0;
         Real gamma = 0.0;
-        Real theta = 0.0; ///< dV/dt at fixed S, per year
+        Real theta = 0.0;                   ///< dV/dt at fixed S, per year
+        PdeScheme scheme = PdeScheme::Auto; ///< the scheme Auto resolved to
     };
 
     PdeSolution1D solve_pde_1d(const PdeProblem1D &problem, const IPdeModel1D &model,

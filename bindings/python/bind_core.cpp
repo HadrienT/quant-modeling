@@ -205,7 +205,9 @@ void register_core(py::module_ &m)
         .def_readwrite("vol", &quantModeling::DigitalBSInput::vol)
         .def_readwrite("is_call", &quantModeling::DigitalBSInput::is_call)
         .def_readwrite("payoff_type", &quantModeling::DigitalBSInput::payoff_type)
-        .def_readwrite("cash_amount", &quantModeling::DigitalBSInput::cash_amount);
+        .def_readwrite("cash_amount", &quantModeling::DigitalBSInput::cash_amount)
+        .def_readwrite("pde_space_steps", &quantModeling::DigitalBSInput::pde_space_steps)
+        .def_readwrite("pde_time_steps", &quantModeling::DigitalBSInput::pde_time_steps);
 
     py::class_<quantModeling::LookbackBSInput>(m, "LookbackBSInput")
         .def(py::init<>())

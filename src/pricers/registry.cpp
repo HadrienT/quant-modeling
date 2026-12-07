@@ -187,6 +187,14 @@ namespace quantModeling
                 });
 
             r.register_pricer(
+                {InstrumentKind::EquityDigitalOption, ModelKind::BlackScholes, EngineKind::PDEFiniteDifference},
+                [](const PricingRequest &request)
+                {
+                    const auto &in = std::get<DigitalBSInput>(request.input);
+                    return price_equity_digital_bs(in, EngineKind::PDEFiniteDifference);
+                });
+
+            r.register_pricer(
                 {InstrumentKind::EquityLookbackOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
                 [](const PricingRequest &request)
                 {
