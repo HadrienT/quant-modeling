@@ -5,6 +5,8 @@
 
 #include "quantModeling/pricers/inputs.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/pricers/adapters/equity_barrier.hpp"
+#include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
 #include "quantModeling/pricers/adapters/equity_vanilla_lv.hpp"
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
@@ -500,6 +502,14 @@ void register_pricing(py::module_ &m)
           "Price lookback option under Black-Scholes (Monte Carlo).");
     m.def("price_basket_bs_mc", &price_basket_bs_mc,
           "Price basket option under correlated multi-asset Black-Scholes (Monte Carlo).");
+
+    m.def("price_pde_local_vol", [](const quantModeling::PdeLocalVolInput &in)
+          { return pricing_result_to_dict(quantModeling::price_pde_local_vol(in)); }, "Price a vanilla, digital, American, Bermudan or barrier option with the 1D PDE under local vol on a "
+                                                                                      "forward curve (blueprint/wp/33-pde.md P1).");
+    m.def("price_barrier_bs_analytic", [](const quantModeling::BarrierBSInput &in)
+          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or Broadie-Glasserman-Kou (dates).");
+    m.def("price_barrier_bs_pde", [](const quantModeling::BarrierBSInput &in)
+          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::PDEFiniteDifference)); }, "Barrier option under Black-Scholes, 1D PDE (continuous or on n_steps dates).");
 
     m.def("price_local_vol_mc", &price_local_vol_mc_impl,
           "Price a European vanilla option under a Dupire local-vol surface (C++ Euler-Maruyama MC).");

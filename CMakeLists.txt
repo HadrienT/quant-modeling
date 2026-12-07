@@ -63,6 +63,7 @@ target_sources(quantModeling
         src/market/calendars.cpp
         src/market/schedule.cpp
         src/engines/base.cpp
+        src/engines/analytic/barrier.cpp
         src/engines/analytic/black_scholes.cpp
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
@@ -78,6 +79,7 @@ target_sources(quantModeling
         src/engines/pde/pde_model_1d.cpp
         src/engines/pde/pde_solver_1d.cpp
         src/engines/pde/pde_engine_1d.cpp
+        src/engines/pde/pde_pricing.cpp
         src/market/discount_curve.cpp
         src/market/forward_curve.cpp
         src/market/curve_bootstrap.cpp
@@ -177,6 +179,7 @@ target_sources(quantModeling
         src/pricers/script_builders.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_vanilla_lv.cpp
+        src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_asian_lookback_script.cpp
         src/pricers/adapters/equity_multi_asset_script.cpp
         src/pricers/adapters/equity_realised_variance_script.cpp
@@ -434,6 +437,7 @@ if(QM_BUILD_TESTS)
     tests/testBinomial.cpp
     tests/testTrinomial.cpp
     tests/testPDE.cpp
+    tests/testPDEBarrier.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp

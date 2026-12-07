@@ -37,6 +37,24 @@ namespace quantModeling::pde
     Grid1D make_sinh_grid(Real lo, Real hi, Real center, Real alpha,
                           std::size_t intervals, Real anchor);
 
+    /**
+     * @brief Nodes concentrated around several centers, with several points
+     *        exactly on nodes (barriers, the spot), the ends included.
+     *
+     * The node density is sum_k 1 / sqrt(1 + ((x - c_k)/alpha)^2), so with
+     * one center the map is make_sinh_grid's. Its primitive
+     * J(x) = sum_k alpha asinh((x - c_k)/alpha) is cut at the anchors; each
+     * piece takes a share of the intervals in proportion to its J-length
+     * (largest remainders, one at least), and its nodes sit at equal steps
+     * of J. A node is therefore never moved on its own: the spacing changes
+     * smoothly except by a factor 1 + O(1/intervals) across an anchor.
+     *
+     * @param anchors  points of (lo, hi) to put on nodes; `spot` must be one.
+     *                 Grid1D::anchor is the spot's node.
+     */
+    Grid1D make_anchored_grid(Real lo, Real hi, const std::vector<Real> &centers, Real alpha,
+                              std::size_t intervals, std::vector<Real> anchors, Real spot);
+
 } // namespace quantModeling::pde
 
 #endif

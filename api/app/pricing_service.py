@@ -1042,11 +1042,20 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
     its closed form, engine='analytic')."""
     from . import product_templates
 
-    if req.precision is not None and req.engine != "analytic":
+    if req.precision is not None and req.engine == "mc":
         return precision.price_to_precision(
             req, price_scripted_product, _market_quotes(req)
         )
     template = product_templates.get(req.product)
+    if req.engine == "pde":
+        from . import pde_library
+
+        if req.model_overrides is not None and not req.model_overrides.is_empty():
+            raise ValueError(
+                "model_overrides edit a calibrated model of the Monte-Carlo "
+                "engine; engine='pde' prices on the market's local vol"
+            )
+        return pde_library.price(req)
     if req.engine == "analytic":
         if req.model_overrides is not None and not req.model_overrides.is_empty():
             raise ValueError(

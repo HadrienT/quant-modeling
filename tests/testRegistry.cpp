@@ -150,9 +150,10 @@ namespace quantModeling
     TEST(Registry, UnregisteredComboThrows)
     {
         VanillaBSInput in{S0, K, T, r, q, sigma, true};
-        // No BS+Analytic for Asian is registered (Asian analytic uses different path)
-        PricingRequest req{InstrumentKind::EquityBarrierOption,
-                           ModelKind::BlackScholes, EngineKind::Analytic,
+        // No lookback is priced by the PDE (WP 33 leaves path-dependent
+        // states to Monte Carlo).
+        PricingRequest req{InstrumentKind::EquityLookbackOption,
+                           ModelKind::BlackScholes, EngineKind::PDEFiniteDifference,
                            PricingInput{in}};
         EXPECT_THROW(default_registry().price(req), UnsupportedInstrument);
     }

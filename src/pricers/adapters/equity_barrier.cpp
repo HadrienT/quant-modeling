@@ -1,6 +1,10 @@
 #include "quantModeling/pricers/adapters/equity_barrier.hpp"
 #include "quantModeling/pricers/adapters/equity_barrier_lv.hpp"
 
+#include "quantModeling/engines/analytic/barrier.hpp"
+#include "quantModeling/engines/pde/pde_engine_1d.hpp"
+#include "quantModeling/models/equity/black_scholes.hpp"
+#include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
 
@@ -86,6 +90,45 @@ namespace quantModeling
         return price_barrier(terms_of(in.is_call, in.strike, in.barrier_type, in.barrier_level, in.rebate),
                              in.maturity, in.n_steps, in.brownian_bridge, 52, std::move(m), in.n_paths, in.seed,
                              in.compute_greeks);
+    }
+
+    PricingResult price_equity_barrier_bs(const BarrierBSInput &in, EngineKind engine)
+    {
+        const int dates = in.n_steps > 0 ? in.n_steps : std::max(1, static_cast<int>(std::lround(52.0 * in.maturity)));
+        if (engine == EngineKind::Analytic)
+        {
+            BarrierClosedFormTerms t;
+            t.type = in.barrier_type;
+            t.is_call = in.is_call;
+            t.spot = in.spot;
+            t.strike = in.strike;
+            t.barrier = in.barrier_level;
+            t.rebate = in.rebate;
+            t.maturity = in.maturity;
+            t.rate = in.rate;
+            t.dividend = in.dividend;
+            t.vol = in.vol;
+            PricingResult out;
+            out.npv = in.brownian_bridge ? reiner_rubinstein_barrier(t) : broadie_glasserman_kou_barrier(t, dates);
+            out.diagnostics = in.brownian_bridge ? "Reiner-Rubinstein closed form, continuous monitoring"
+                                                 : "Broadie-Glasserman-Kou closed form, " + std::to_string(dates) +
+                                                       " dates";
+            return out;
+        }
+        if (engine != EngineKind::PDEFiniteDifference)
+            throw UnsupportedInstrument("price_equity_barrier_bs: Analytic or PDEFiniteDifference");
+        auto payoff = std::make_shared<PlainVanillaPayoff>(in.is_call ? OptionType::Call : OptionType::Put, in.strike);
+        auto exercise = std::make_shared<EuropeanExercise>(in.maturity);
+        BarrierOption opt(payoff, exercise, in.barrier_type, in.barrier_level, in.rebate, 1.0);
+        opt.n_steps = dates;
+        opt.brownian_bridge = in.brownian_bridge;
+        PricingSettings settings;
+        settings.pde_space_steps = in.pde_space_steps;
+        settings.pde_time_steps = in.pde_time_steps;
+        auto model = std::make_shared<BlackScholesModel>(in.spot, in.rate, in.dividend, in.vol);
+        PricingContext ctx{MarketView{}, settings, model};
+        PDEEngine1D pde_engine(ctx);
+        return price(opt, pde_engine);
     }
 
 } // namespace quantModeling

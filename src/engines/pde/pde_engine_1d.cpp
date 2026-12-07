@@ -1,6 +1,7 @@
 #include "quantModeling/engines/pde/pde_engine_1d.hpp"
 
 #include "quantModeling/engines/pde/pde_model_1d.hpp"
+#include "quantModeling/engines/pde/pde_pricing.hpp"
 #include "quantModeling/engines/pde/pde_solver_1d.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/equity/local_vol_model.hpp"
@@ -25,50 +26,18 @@ namespace quantModeling
 
     void PDEEngine1D::solve(const pde::PdeProblem1D &problem, Real notional, const std::string &label)
     {
-        const auto &m = require_model<ILocalVolModel>("PDEEngine1D");
-        const pde::LocalVolPdeModel1D model(ForwardCurve::flat(m.spot0(), m.rate_r(), m.yield_q()), m.vol());
+        solve_legs({pde::PdeLeg{1.0, problem}}, notional, label);
+    }
 
+    void PDEEngine1D::solve_legs(const std::vector<pde::PdeLeg> &legs, Real notional, const std::string &label)
+    {
+        const auto &m = require_model<ILocalVolModel>("PDEEngine1D");
         pde::PdeSettings1D settings;
         settings.space_intervals = static_cast<std::size_t>(ctx_.settings.pde_space_steps);
         settings.time_steps = static_cast<std::size_t>(ctx_.settings.pde_time_steps);
         settings.march.scheme = ctx_.settings.pde_scheme;
-
-        const pde::PdeSolution1D fine = pde::solve_pde_1d(problem, model, settings);
-        const auto coarser = [&](std::size_t f)
-        {
-            pde::PdeSettings1D c = settings;
-            c.space_intervals = settings.space_intervals / f;
-            c.time_steps = settings.time_steps / f;
-            return pde::solve_pde_1d(problem, model, c).value;
-        };
-        const Real half = coarser(2);
-        const Real quarter = coarser(4);
-
-        // The discretisation bias of `fine`, Richardson-style: (half - fine)
-        // / (2^p - 1), with the order p measured from the three solves
-        // (2 for a smooth problem, about 1.5 with early exercise), held in
-        // [1, 2]. A ratio that does not show convergence takes p = 1, the
-        // larger estimate.
-        const Real d1 = half - fine.value, d2 = quarter - half;
-        Real order = 1.0;
-        if (d1 != 0.0 && d2 / d1 > 1.0)
-            order = std::clamp(std::log2(d2 / d1), Real(1.0), Real(2.0));
-        const Real bias = d1 / (std::exp2(order) - 1.0);
-
-        const Real N = notional;
-        PricingResult out;
-        out.npv = N * fine.value;
-        out.greeks.delta = N * fine.delta;
-        out.greeks.gamma = N * fine.gamma;
-        out.greeks.theta = N * fine.theta;
-        out.discretisation_bias = N * bias;
-        char order_text[16];
-        std::snprintf(order_text, sizeof order_text, "%.2f", order);
-        out.diagnostics = "PDE 1D " + label + ", " +
-                          (fine.scheme == PdeScheme::TrBdf2 ? "TR-BDF2" : "Crank-Nicolson + Rannacher") +
-                          " (cells=" + std::to_string(settings.space_intervals) +
-                          ", steps=" + std::to_string(settings.time_steps) + ", measured order " + order_text + ")";
-        res_ = out;
+        res_ = pde::price_local_vol_pde(legs, ForwardCurve::flat(m.spot0(), m.rate_r(), m.yield_q()), m.vol(),
+                                        settings, notional, label);
     }
 
     void PDEEngine1D::visit(const VanillaOption &opt)
@@ -145,6 +114,81 @@ namespace quantModeling
         p.kinks = {K};
         solve(p, opt.notional,
               std::string("digital ") + (cash ? "cash-or-nothing " : "asset-or-nothing ") + (call ? "call" : "put"));
+    }
+
+    void PDEEngine1D::visit(const BarrierOption &opt)
+    {
+        if (!opt.payoff || !opt.exercise)
+            throw InvalidInput("BarrierOption needs a payoff and an exercise");
+        if (opt.exercise->type() != ExerciseType::European || opt.exercise->dates().size() != 1)
+            throw UnsupportedInstrument("The PDE engine prices European barriers only");
+        const Real K = opt.payoff->strike();
+        if (!(K > 0.0))
+            throw InvalidInput("Strike K must be > 0");
+        if (!(opt.barrier > 0.0))
+            throw InvalidInput("Barrier level must be > 0");
+        if (!(opt.notional > 0.0))
+            throw InvalidInput("Notional must be > 0");
+        const Time T = opt.exercise->dates().front();
+        if (!(T > 0.0))
+            throw InvalidInput("Maturity T must be > 0");
+
+        pde::PdeProblem1D vanilla;
+        vanilla.maturity = T;
+        const auto payoff = opt.payoff;
+        vanilla.payoff = [payoff](Real S)
+        { return (*payoff)(S); };
+        vanilla.kinks = {K};
+
+        const bool up = opt.barrier_type == BarrierType::UpAndIn || opt.barrier_type == BarrierType::UpAndOut;
+        const bool in = opt.barrier_type == BarrierType::UpAndIn || opt.barrier_type == BarrierType::DownAndIn;
+        pde::PdeKnockOut ko;
+        if (up)
+            ko.upper = opt.barrier;
+        else
+            ko.lower = opt.barrier;
+        ko.rebate = opt.rebate;
+        // The Brownian bridge stands for continuous monitoring; without it,
+        // the barrier is read on n_steps equally spaced dates (weekly, 52 a
+        // year, when n_steps is 0), as the Monte Carlo route reads it.
+        ko.continuous = opt.brownian_bridge;
+        if (!ko.continuous)
+        {
+            const int n = opt.n_steps > 0 ? opt.n_steps : std::max(1, static_cast<int>(std::lround(52.0 * T)));
+            for (int i = 1; i <= n; ++i)
+                ko.dates.push_back(T * static_cast<Real>(i) / static_cast<Real>(n));
+        }
+
+        const char *kind = up ? (in ? "up-and-in" : "up-and-out") : (in ? "down-and-in" : "down-and-out");
+        const std::string label = std::string(kind) + (payoff->type() == OptionType::Call ? " call" : " put") +
+                                  (ko.continuous ? ", continuous" : ", " + std::to_string(ko.dates.size()) + " dates");
+
+        // Already through a continuous barrier: knocked (in or out) today.
+        const auto &m = require_model<ILocalVolModel>("PDEEngine1D");
+        const Real S0 = m.spot0();
+        const bool breached = up ? S0 >= opt.barrier : S0 <= opt.barrier;
+        if (breached && ko.continuous)
+        {
+            if (in)
+                solve(vanilla, opt.notional, label + " (already knocked in)");
+            else
+            {
+                PricingResult out;
+                out.npv = opt.notional * opt.rebate * std::exp(-m.rate_r() * T);
+                out.greeks.delta = out.greeks.gamma = 0.0;
+                out.diagnostics = "PDE 1D " + label + ": already knocked out, the rebate";
+                res_ = out;
+            }
+            return;
+        }
+        if (in)
+        {
+            solve_legs(pde::knock_in_legs(vanilla, ko), opt.notional, label);
+            return;
+        }
+        pde::PdeProblem1D p = vanilla;
+        p.knock_out = ko;
+        solve(p, opt.notional, label);
     }
 
 } // namespace quantModeling

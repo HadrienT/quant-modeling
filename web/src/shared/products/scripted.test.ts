@@ -5,7 +5,12 @@ import {
 	DEFAULT_PRODUCT_KEY,
 	resolveProductKey,
 } from "./catalog";
-import { ANALYTIC_SCRIPTED, SCRIPTED_PRODUCTS, scriptedKey } from "./scripted";
+import {
+	ANALYTIC_SCRIPTED,
+	PDE_SCRIPTED,
+	SCRIPTED_PRODUCTS,
+	scriptedKey,
+} from "./scripted";
 import { fieldsFromSchema } from "./zodFields";
 
 describe("scripted catalog entries", () => {
@@ -47,14 +52,34 @@ describe("scripted catalog entries", () => {
 		}
 		for (const p of CATALOG.filter((d) => d.enabled))
 			for (const e of p.engines)
-				expect(["analytic", "mc"], `${p.key}: ${e.key}`).toContain(e.key);
+				expect(["analytic", "mc", "pde"], `${p.key}: ${e.key}`).toContain(
+					e.key,
+				);
 		for (const slug of ANALYTIC_SCRIPTED) {
 			const d = CATALOG_BY_KEY.get(scriptedKey(slug))!;
-			expect(d.engines[0]!.key).toBe("analytic");
+			expect(d.engines[0]!.key).toBe(
+				PDE_SCRIPTED.has(slug) ? "pde" : "analytic",
+			);
 			expect(d.toRequest(d.defaults, "analytic")).toMatchObject({
 				engine: "analytic",
 			});
 			expect(d.toRequest(d.defaults, "mc")).not.toHaveProperty("engine");
+		}
+	});
+
+	it("opens the PDE's products on the PDE under local vol, Monte Carlo a tab away", () => {
+		for (const slug of PDE_SCRIPTED) {
+			const d = CATALOG_BY_KEY.get(scriptedKey(slug))!;
+			expect(d, slug).toBeDefined();
+			expect(d.engines[0]!.key, slug).toBe("pde");
+			expect(
+				d.engines.some((e) => e.key === "mc"),
+				slug,
+			).toBe(true);
+			expect(d.toRequest(d.defaults, "pde")).toMatchObject({
+				engine: "pde",
+				model: "auto",
+			});
 		}
 	});
 

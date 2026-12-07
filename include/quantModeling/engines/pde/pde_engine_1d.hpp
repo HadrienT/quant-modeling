@@ -2,17 +2,20 @@
 #define ENGINE_PDE_PDE_ENGINE_1D_HPP
 
 #include "quantModeling/engines/base.hpp"
+#include "quantModeling/instruments/equity/barrier.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
 
 #include <string>
+#include <vector>
 
 namespace quantModeling
 {
     namespace pde
     {
         struct PdeProblem1D;
-    }
+        struct PdeLeg;
+    } // namespace pde
 
     /**
      * @brief The 1D finite-difference engine (blueprint/wp/33-pde.md, P0 and
@@ -42,9 +45,13 @@ namespace quantModeling
 
         void visit(const VanillaOption &opt) override;
         void visit(const DigitalOption &opt) override;
+        /// Single barriers, out and in (in = vanilla - out), continuous
+        /// (brownian_bridge) or on n_steps dates.
+        void visit(const BarrierOption &opt) override;
 
       private:
         void solve(const pde::PdeProblem1D &problem, Real notional, const std::string &label);
+        void solve_legs(const std::vector<pde::PdeLeg> &legs, Real notional, const std::string &label);
     };
 } // namespace quantModeling
 

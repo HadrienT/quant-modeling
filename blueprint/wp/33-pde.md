@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-05): scoped and decided (§3). Nothing is implemented yet. One issue per lot, listed in §5. |
+| **Status** | *In progress* (2026-12-07). **P0 done** (#458, PR #465). **P1**: early exercise and digitals done (PR #466); barriers (single and double, continuous and discrete, in and out), the spot frame for them, proportional dividends as forward jumps in the PDE, Reiner-Rubinstein and Broadie-Glasserman-Kou as oracles, and the Pricing page's PDE default under local vol (D6) done in lot P1b (§9); the market's ex-date pillars (data-ingest#41's schedule into the API's curve) remain, #459. P2-P4 and G not started (#460-#463). |
 | **Depends on** | WP 30 (the local-vol grid, free of arbitrage), WP 31 (the market's forwards and projected discrete dividends), WP 32 (`ForwardCurve`; a new model takes it from day one), WP 17 (the tape, used as an oracle) |
 | **Unlocks** | a deterministic engine for vanillas, Americans and barriers under local vol, as the site's default; a forward Dupire solver for repricing the surface; SLV leverage calibration with no seed noise (#456) |
 
@@ -182,3 +182,13 @@ The leverage is calibrated on the step it is priced on (#432, lot 1). PDE levera
 - GPU and AAD: Giles et al. (2014); Zhang, Cohen & Owens (2010); Capriotti, Jiang & Macrina (2015).
 
 The list to ingest is AgenticEnv#108.
+
+## 9. Lot P1b: what was built and measured (2026-12-07)
+
+- **The spot frame.** A barrier fixed in S moves on x = ln(S/F(t)), so a problem with a knock-out is solved on x = ln(S/S0): the carry d ln F/dt enters as a drift, constant between the curve's pillars (the time grid lands on each), and a segment of the curve shorter than `kJumpSegment` (a proportional dividend's two pillars) moves the values by interpolation, linear in S. Problems without a knock-out keep ln(S/F(t)) and need nothing for a dividend. The model is still called on ln(S/F(t)), so local vol reads the same surface either way.
+- **Grid.** `make_anchored_grid`: the sinh density summed over several centres (strike, barriers), cut at anchors (spot, discrete barriers) so that each sits on a node; a continuous barrier is an end of the domain with the rebate as a Dirichlet row.
+- **Discrete monitoring** projects the values beyond a barrier onto the rebate on each date; the barrier node takes the mean of its two sides. Knock-ins are vanilla minus knock-out: in(g, R) = vanilla(g) - out(g - R, 0).
+- **Oracles.** `engines/analytic/barrier.hpp`: Reiner-Rubinstein (Haug's A-E, the knock-out's rebate paid at maturity) and Broadie-Glasserman-Kou; registered as Barrier x Black-Scholes x Analytic, with Barrier x Black-Scholes x PDE beside it.
+- **Measured** (`tests/testPDEBarrier.cpp`): the 16 single-barrier cases within 2e-4 of Reiner-Rubinstein at 800 x 400, second order in the grid; the double knock-out call within 2e-4 of Kunitomo-Ikeda; discrete down-and-out within 0.5 % of BGK. On a discrete up-and-out call BGK is 4.6 % off at 12 dates and 1.1 % at 52 (its known weakness when the payoff is large at the barrier); an exact simulation agrees with the PDE (3.0562 +- 0.0045 against 3.0606; 2.5940 +- 0.0041 against 2.5986). Under a skewed, term-structured local vol the continuous down-and-out matches Monte Carlo within its error. A European on a curve with a 3 % proportional dividend is Black on its forward to 2e-4 in both frames.
+- **Site (D6).** `api/app/pde_library.py` prices eleven library products (European, digital and American calls and puts, up-and-out call, double knock-out call, down-and-in put, one-touch, double no-touch) on the script's own dates: the closes are the monitoring dates, the American's weekly schedule its Bermudan dates. The Pricing page opens these on a "PDE (local vol)" tab, Monte Carlo the next tab; the model choice says so. Grid: 400 x 400 for a European; with dates, 800 cells and 16 steps a date (400 at least), measured to leave under 1e-4 against 1600 x 8000 on the daily barriers (400 x 400 left 0.9 %), 40 to 100 ms. `page_requests.json` is unchanged: the warm-up compiles Monte-Carlo kernels, and the PDE compiles nothing.
+- **Found on the way.** The library's Monte Carlo prices daily knock-outs high, 1.6 % on the double no-touch (15.354 +- 0.011 against 15.114 +- 0.035 by exact simulation and 15.126 by the PDE), 0.7 % on the double knock-out call: #467.

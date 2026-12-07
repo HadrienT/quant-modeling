@@ -7754,11 +7754,11 @@ export interface components {
             dividend: number;
             /**
              * Engine
-             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the at-the-money implied vol of the ticker's stored smile.
+             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the at-the-money implied vol of the ticker's stored smile. 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
              * @default mc
              * @enum {string}
              */
-            engine: "mc" | "analytic";
+            engine: "mc" | "analytic" | "pde";
             /**
              * Expiry
              * @description A swaption's (first) exercise, in years. None: one year.

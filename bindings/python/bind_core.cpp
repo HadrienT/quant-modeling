@@ -193,7 +193,9 @@ void register_core(py::module_ &m)
         .def_readwrite("compute_greeks", &quantModeling::BarrierBSInput::compute_greeks)
         .def_readwrite("n_paths", &quantModeling::BarrierBSInput::n_paths)
         .def_readwrite("seed", &quantModeling::BarrierBSInput::seed)
-        .def_readwrite("mc_epsilon", &quantModeling::BarrierBSInput::mc_epsilon);
+        .def_readwrite("mc_epsilon", &quantModeling::BarrierBSInput::mc_epsilon)
+        .def_readwrite("pde_space_steps", &quantModeling::BarrierBSInput::pde_space_steps)
+        .def_readwrite("pde_time_steps", &quantModeling::BarrierBSInput::pde_time_steps);
 
     py::class_<quantModeling::DigitalBSInput>(m, "DigitalBSInput")
         .def(py::init<>())
@@ -285,6 +287,70 @@ void register_core(py::module_ &m)
         .def_readwrite("seed", &quantModeling::LocalVolInput::seed)
         .def_readwrite("mc_antithetic", &quantModeling::LocalVolInput::mc_antithetic)
         .def_readwrite("compute_greeks", &quantModeling::LocalVolInput::compute_greeks);
+
+    // The 1D PDE under local vol on a forward curve (WP 33 P1). The surface's
+    // grid is flattened as LocalVolInput's; scheme is "auto", "cn" or "trbdf2".
+    using quantModeling::PdeLocalVolInput;
+    py::class_<PdeLocalVolInput>(m, "PdeLocalVolInput")
+        .def(py::init<>())
+        .def_readwrite("spot", &PdeLocalVolInput::spot)
+        .def_readwrite("rate", &PdeLocalVolInput::rate)
+        .def_readwrite("dividend", &PdeLocalVolInput::dividend)
+        .def_readwrite("forward_times", &PdeLocalVolInput::forward_times)
+        .def_readwrite("forwards", &PdeLocalVolInput::forwards)
+        .def_readwrite("forward_dfs", &PdeLocalVolInput::forward_dfs)
+        .def_property(
+            "K_grid", [](const PdeLocalVolInput &in)
+            { return in.surface.K_grid; },
+            [](PdeLocalVolInput &in, std::vector<double> v)
+            { in.surface.K_grid = std::move(v); })
+        .def_property(
+            "T_grid", [](const PdeLocalVolInput &in)
+            { return in.surface.T_grid; },
+            [](PdeLocalVolInput &in, std::vector<double> v)
+            { in.surface.T_grid = std::move(v); })
+        .def_property(
+            "sigma_loc_flat", [](const PdeLocalVolInput &in)
+            { return in.surface.sigma_loc_flat; },
+            [](PdeLocalVolInput &in, std::vector<double> v)
+            { in.surface.sigma_loc_flat = std::move(v); })
+        .def_readwrite("vol", &PdeLocalVolInput::vol)
+        .def_readwrite("is_call", &PdeLocalVolInput::is_call)
+        .def_readwrite("strike", &PdeLocalVolInput::strike)
+        .def_readwrite("maturity", &PdeLocalVolInput::maturity)
+        .def_readwrite("digital", &PdeLocalVolInput::digital)
+        .def_readwrite("fixed_payout", &PdeLocalVolInput::fixed_payout)
+        .def_readwrite("cash", &PdeLocalVolInput::cash)
+        .def_readwrite("notional", &PdeLocalVolInput::notional)
+        .def_readwrite("exercise", &PdeLocalVolInput::exercise)
+        .def_readwrite("exercise_dates", &PdeLocalVolInput::exercise_dates)
+        .def_readwrite("lower_barrier", &PdeLocalVolInput::lower_barrier)
+        .def_readwrite("upper_barrier", &PdeLocalVolInput::upper_barrier)
+        .def_readwrite("rebate", &PdeLocalVolInput::rebate)
+        .def_readwrite("knock_in", &PdeLocalVolInput::knock_in)
+        .def_readwrite("monitoring_dates", &PdeLocalVolInput::monitoring_dates)
+        .def_readwrite("space_steps", &PdeLocalVolInput::space_steps)
+        .def_readwrite("time_steps", &PdeLocalVolInput::time_steps)
+        .def_property(
+            "scheme",
+            [](const PdeLocalVolInput &in)
+            {
+                return std::string(in.scheme == quantModeling::PdeScheme::TrBdf2                   ? "trbdf2"
+                                   : in.scheme == quantModeling::PdeScheme::CrankNicolsonRannacher ? "cn"
+                                                                                                   : "auto");
+            },
+            [](PdeLocalVolInput &in, const std::string &s)
+            {
+                if (s == "auto")
+                    in.scheme = quantModeling::PdeScheme::Auto;
+                else if (s == "cn")
+                    in.scheme = quantModeling::PdeScheme::CrankNicolsonRannacher;
+                else if (s == "trbdf2")
+                    in.scheme = quantModeling::PdeScheme::TrBdf2;
+                else
+                    throw std::invalid_argument("scheme is 'auto', 'cn' or 'trbdf2'");
+            })
+        .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks);
 
     py::class_<quantModeling::RawOptionQuote>(m, "RawOptionQuote")
         .def(py::init<>())

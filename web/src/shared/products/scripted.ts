@@ -95,6 +95,25 @@ export const ANALYTIC_SCRIPTED = new Set([
 ]);
 
 /**
+ * Products the 1D PDE prices (engine 'pde', api/app/pde_library.py
+ * PDE_PRODUCTS): under the ticker's local vol, the page's default for them
+ * (blueprint/wp/33-pde.md, decision D6); Monte Carlo stays a tab away.
+ */
+export const PDE_SCRIPTED = new Set([
+	"european-call",
+	"european-put",
+	"digital-call",
+	"digital-put",
+	"american-call",
+	"american-put",
+	"up-and-out-call",
+	"double-barrier-call",
+	"down-and-in-put",
+	"one-touch",
+	"double-no-touch",
+]);
+
+/**
  * Library products the database cannot price yet, with the reason the page
  * gives: a quanto needs the foreign stock's dividend yield, stored for US
  * listings only (the fix belongs to data-ingest).
@@ -473,6 +492,9 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 		schema: z.object(shape),
 		defaults,
 		engines: [
+			...(PDE_SCRIPTED.has(p.slug)
+				? [{ key: "pde" as EngineKey, label: "PDE (local vol)" }]
+				: []),
 			...(ANALYTIC_SCRIPTED.has(p.slug)
 				? [
 						{
@@ -505,6 +527,8 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 		toRequest: (v, engine) => ({
 			...scriptedRequest(p, v),
 			...(engine === "analytic" ? { engine: "analytic" } : {}),
+			// the PDE prices under the market's local vol ('auto' resolves to it)
+			...(engine === "pde" ? { engine: "pde", model: "auto" } : {}),
 		}),
 	};
 }
