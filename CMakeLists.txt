@@ -135,6 +135,7 @@ target_sources(quantModeling
         src/market/vol_surface_pipeline.cpp
         src/market/sabr_calibration.cpp
         src/market/slv_calibration.cpp
+        src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
         src/market/calibration/levenberg_marquardt.cpp
@@ -444,6 +445,7 @@ if(QM_BUILD_TESTS)
     tests/testPDEBarrier.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
+    tests/testSLVPDE.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp

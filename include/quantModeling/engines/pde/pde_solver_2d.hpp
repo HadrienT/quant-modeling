@@ -4,9 +4,11 @@
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/pde/core/events.hpp"
 #include "quantModeling/engines/pde/core/grid.hpp"
+#include "quantModeling/engines/pde/pde_forward_1d.hpp"
 #include "quantModeling/engines/pde/pde_solver_1d.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/equity/heston.hpp"
+#include "quantModeling/models/volatility.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -102,6 +104,87 @@ namespace quantModeling::pde
      * is upwinded where central differences would lose monotonicity.
      */
     PdeSolution2D solve_pde_2d(const PdeProblem1D &problem, const PdeModel2D &model, const PdeSettings2D &settings);
+
+    struct SlvPdeSettings
+    {
+        std::size_t x_intervals = 200;
+        std::size_t v_intervals = 100;
+        /// Steps over [0, T]; the first two (after the Dirac) and the last
+        /// two are each two implicit half steps (forward_plan).
+        std::size_t time_steps = 200;
+        std::size_t rannacher_steps = 2;
+        Real domain_stddevs = 6.0;
+        Real x_concentration = 1.0;
+        Real v_max_factor = 5.0;
+        Real v_max_floor = 5.0;
+        Real v_concentration = 1.0 / 500.0;
+        /// L is held in [floor, cap], as the particles' (slv_calibration.hpp).
+        Real leverage_floor = 1e-3;
+        Real leverage_cap = 5.0;
+        /// E[v | x_i] = (sum_j v_j p_ij + eps vbar) / (sum_j p_ij + eps), eps
+        /// this share of the largest node mass: where the density has no
+        /// mass the conditional mean falls back on the unconditional one.
+        Real mass_regularisation = 1e-6;
+        /// 0: the leverage of a step from p(t_n) alone (the lag). k > 0:
+        /// k corrections, each re-reading it from (p(t_n) + p(t_n+1)) / 2 of
+        /// the previous pass and redoing the step (a fixed point, §4.9).
+        std::size_t corrector_iterations = 0;
+        /// The Douglas theta of the forward steps (the implicit half steps
+        /// after the Dirac and before T take 1).
+        Real douglas_theta = 0.5;
+        /// Douglas, or modified Craig-Sneyd (theta 1/3), whose transpose is
+        /// taken stage by stage: second order in time with the mixed term,
+        /// where Douglas is first order.
+        AdiScheme scheme = AdiScheme::ModifiedCraigSneyd;
+        /// Step ends t_k = T (k / N)^time_power: 1 uniform, 2 the
+        /// square-root time change of Reisinger & Whitley (2012), dense
+        /// where the density is still near its Dirac.
+        Real time_power = 1.0;
+    };
+
+    /**
+     * @brief The forward (Fokker-Planck) solve of the 2D model as the exact
+     *        adjoint of a Douglas ADI step (blueprint/wp/33-pde.md §4.8,
+     *        §4.9), and the SLV leverage built on it step by step.
+     *
+     * A backward Douglas step is M = P2 P1 (I + h A - theta h A1)
+     * - theta h P2 A2, P_k = (I - theta h A_k)^-1; the forward step applies
+     * M^T to the node masses p, from a Dirac at (S0, v0). Every operator
+     * annihilates 1 and e^x, so mass and forward are conserved to rounding,
+     * whether Feller holds or not (the v = 0 boundary's adjoint keeps the
+     * mass that reaches it).
+     *
+     * With a local vol, the leverage of step n, on (t_n, t_n+1], comes from
+     * p(t_n) (the lag of Saporito, Yang & Zubelli 2017, appendix A):
+     *   L^2(x_i) = sigma_Dupire^2(t_mid, S_i) sum_j p_ij / sum_j v_j p_ij.
+     * Without one, the model's own leverage hook (or 1) is used: a plain
+     * forward solve, the adjoint of backward_on_plan_2d.
+     */
+    struct SlvPdeCalibration
+    {
+        Grid1D xgrid, vgrid; ///< x = ln(S/F(t))
+        std::vector<PdeStep> plan;
+        /// leverage[n][i]: L on step n at x node i.
+        std::vector<std::vector<Real>> leverage;
+        /// The Douglas theta step n took, and whether it was a modified
+        /// Craig-Sneyd step instead.
+        std::vector<Real> theta;
+        std::vector<char> mcs;
+        std::vector<Real> p; ///< node masses at T, i + nx j
+        Real mass = 0.0, forward_ratio = 0.0;
+        /// Mass at T on nodes whose leverage sat on the floor or cap, summed
+        /// over the steps and divided by their count.
+        Real clamped_mass = 0.0;
+        std::size_t anchor_x = 0, anchor_v = 0;
+    };
+
+    SlvPdeCalibration solve_forward_2d(const PdeModel2D &model, Time T, const IVolatility *local_vol,
+                                       const SlvPdeSettings &settings = {});
+
+    /// The backward Douglas solve of u_T over the calibration's plan and
+    /// leverage: U(0) on its grid (units of the bond to T).
+    std::vector<Real> backward_on_plan_2d(const PdeModel2D &model, const SlvPdeCalibration &cal, Time T,
+                                          std::vector<Real> u_T);
 
 } // namespace quantModeling::pde
 

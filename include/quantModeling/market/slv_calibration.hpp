@@ -198,6 +198,44 @@ namespace quantModeling
         /// F5), as SLVSimModel steps on it; null: the flat r − q.
         const ForwardCurve *forwards = nullptr);
 
+    /// The settings of the PDE calibration (blueprint/wp/33-pde.md P4,
+    /// issue #456): the 2D forward grid and its steps.
+    struct SLVPdeCalibrationSettings
+    {
+        std::size_t x_intervals = 200;
+        std::size_t v_intervals = 100;
+        /// Steps a year (at least 50 in all), at t_k = T (k/N)^time_power.
+        /// Measured on SPY 2026-12-04 (benchmarks/slv_repricing.cpp, QE at
+        /// 1/504): uniform steps need 400 a year (4.2 s) for 8.4 bp rms;
+        /// the square-root time change (power 2) reaches 9.7 bp at 80 a year
+        /// in 0.86 s, 9.2 at 100 (1.1 s). The particles (50,000, GPU) give
+        /// 6.6 and 9.3 bp on seeds 1 and 2.
+        Real steps_per_year = 80.0;
+        Real leverage_floor = 1e-3;
+        Real leverage_cap = 5.0;
+        std::size_t corrector_iterations = 0;
+        Real douglas_theta = 0.5;
+        Real time_power = 2.0;
+    };
+
+    /**
+     * @brief The leverage by the forward Fokker-Planck PDE instead of
+     *        particles (pde::solve_forward_2d): deterministic, no seed.
+     *
+     * Same inputs as calibrate_slv_leverage (the Dupire grid, the Heston
+     * parameters, the curve) and the same output, read by SLVSimModel and
+     * the 2D PDE alike: K_grid the forward grid's spots S0 e^x, T_grid the
+     * steps' ends from 0 (column n holds the leverage of the step
+     * (T_n, T_n+1], as mc::leverage_staircase reads it; the last column
+     * repeats the one before). clamped_mass is the PDE's.
+     * Calibrated to the last of T_grid's times.
+     */
+    SLVLeverageGrid calibrate_slv_leverage_pde(Real s0, Real r, Real q, const HestonParams &heston,
+                                               const std::vector<Real> &K_grid, const std::vector<Real> &T_grid,
+                                               const std::vector<Real> &sigma_loc,
+                                               const SLVPdeCalibrationSettings &settings = {},
+                                               const ForwardCurve *forwards = nullptr);
+
 } // namespace quantModeling
 
 #endif

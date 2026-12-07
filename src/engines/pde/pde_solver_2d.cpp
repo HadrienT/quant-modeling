@@ -43,6 +43,8 @@ namespace quantModeling::pde
             /// Builds A1 and A0 at calendar time t (cached).
             void at(Time t)
             {
+                if (fixed_leverage_)
+                    return;
                 if (t == t_built_ || (!model_.leverage && t_built_ >= 0.0 && !time_dependent_coefficients()))
                     return;
                 t_built_ = t;
@@ -51,6 +53,11 @@ namespace quantModeling::pde
                     S_[i] = G * std::exp(xg_.x[i]);
                 if (model_.leverage)
                     model_.leverage(std::max(t, Time(0.0)), S_, lev_);
+                rebuild();
+            }
+
+            void rebuild()
+            {
                 Coefficients1D coef;
                 coef.resize(nx_);
                 for (std::size_t j = 0; j < nv_; ++j)
@@ -150,6 +157,116 @@ namespace quantModeling::pde
                 }
             }
 
+            // ── Transposes, for the forward (Fokker-Planck) solve ──────────
+
+            void apply0T(const std::vector<Real> &p, std::vector<Real> &out) const
+            {
+                out.assign(p.size(), 0.0);
+                if (model_.heston.rho == 0.0 || model_.heston.xi == 0.0)
+                    return;
+                for (std::size_t j = 1; j + 1 < nv_; ++j)
+                {
+                    const auto wv = d1_weights(vg_.x[j] - vg_.x[j - 1], vg_.x[j + 1] - vg_.x[j]);
+                    for (std::size_t i = 1; i + 1 < nx_; ++i)
+                    {
+                        const auto wx = d1_weights(xg_.x[i] - xg_.x[i - 1], xg_.x[i + 1] - xg_.x[i]);
+                        const Real c = mix_[i + nx_ * j] * p[i + nx_ * j];
+                        if (c == 0.0)
+                            continue;
+                        for (int l = -1; l <= 1; ++l)
+                            for (int k = -1; k <= 1; ++k)
+                                out[(i + k) + nx_ * (j + l)] += c * wv[l + 1] * wx[k + 1];
+                    }
+                }
+            }
+
+            void apply1T(const std::vector<Real> &p, std::vector<Real> &out) const
+            {
+                out.assign(p.size(), 0.0);
+                for (std::size_t j = 0; j < nv_; ++j)
+                {
+                    const Tridiagonal &A = L1_[j];
+                    for (std::size_t i = 0; i < nx_; ++i)
+                    {
+                        const Real pi = p[i + nx_ * j];
+                        if (i > 0)
+                            out[i - 1 + nx_ * j] += A.lower[i] * pi;
+                        out[i + nx_ * j] += A.diag[i] * pi;
+                        if (i + 1 < nx_)
+                            out[i + 1 + nx_ * j] += A.upper[i] * pi;
+                    }
+                }
+            }
+
+            void apply2T(const std::vector<Real> &p, std::vector<Real> &out) const
+            {
+                out.assign(p.size(), 0.0);
+                for (std::size_t i = 0; i < nx_; ++i)
+                {
+                    const Tridiagonal &A = L2_[i];
+                    for (std::size_t j = 0; j < nv_; ++j)
+                    {
+                        const Real pj = p[i + nx_ * j];
+                        if (j > 0)
+                            out[i + nx_ * (j - 1)] += A.lower[j] * pj;
+                        out[i + nx_ * j] += A.diag[j] * pj;
+                        if (j + 1 < nv_)
+                            out[i + nx_ * (j + 1)] += A.upper[j] * pj;
+                    }
+                }
+            }
+
+            /// (I + scale A1)^T x = rhs.
+            void solve1T(Real scale, const std::vector<Real> &rhs, std::vector<Real> &x)
+            {
+                x.resize(rhs.size());
+                line_in_.resize(nx_);
+                for (std::size_t j = 0; j < nv_; ++j)
+                {
+                    std::copy(rhs.begin() + nx_ * j, rhs.begin() + nx_ * (j + 1), line_in_.begin());
+                    solver_.solve_shifted(transposed(L1_[j]), scale, line_in_, line_out_);
+                    std::copy(line_out_.begin(), line_out_.end(), x.begin() + nx_ * j);
+                }
+            }
+
+            void solve2T(Real scale, const std::vector<Real> &rhs, std::vector<Real> &x)
+            {
+                x.resize(rhs.size());
+                line_in_.resize(nv_);
+                for (std::size_t i = 0; i < nx_; ++i)
+                {
+                    for (std::size_t j = 0; j < nv_; ++j)
+                        line_in_[j] = rhs[i + nx_ * j];
+                    solver_.solve_shifted(transposed(L2_[i]), scale, line_in_, line_out_);
+                    for (std::size_t j = 0; j < nv_; ++j)
+                        x[i + nx_ * j] = line_out_[j];
+                }
+            }
+
+            /// Replaces the leverage by `lev` on the x nodes (calibration):
+            /// A1 and A0 rebuilt with it, whatever the model's hook says.
+            void set_leverage(const std::vector<Real> &lev)
+            {
+                lev_ = lev;
+                fixed_leverage_ = true;
+                rebuild();
+            }
+
+            static Tridiagonal transposed(const Tridiagonal &A)
+            {
+                const std::size_t n = A.size();
+                Tridiagonal Tm(n);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    Tm.diag[i] = A.diag[i];
+                    if (i > 0)
+                        Tm.lower[i] = A.upper[i - 1];
+                    if (i + 1 < n)
+                        Tm.upper[i] = A.lower[i + 1];
+                }
+                return Tm;
+            }
+
           private:
             bool time_dependent_coefficients() const { return false; }
 
@@ -209,6 +326,7 @@ namespace quantModeling::pde
             std::vector<Real> lev_, S_, mix_;
             Real drift_ = 0.0;
             Time t_built_ = -1.0;
+            bool fixed_leverage_ = false;
             TridiagonalSolver solver_;
             std::vector<Real> line_in_, line_out_;
         };
@@ -523,6 +641,317 @@ namespace quantModeling::pde
             sol.dv0 = DF * (w[0] * u[i0 + nx * (j0 - 1)] + w[1] * u[i0 + nx * j0] + w[2] * u[i0 + nx * (j0 + 1)]);
         }
         return sol;
+    }
+
+    namespace
+    {
+        struct Grids2D
+        {
+            Grid1D xg, vg;
+        };
+
+        Grids2D forward_grids(const PdeModel2D &model, Time T, const SlvPdeSettings &st)
+        {
+            const auto &h = model.heston;
+            const Real vref = std::max({h.v0, h.theta, Real(1e-4)});
+            const Real sd = std::sqrt(vref * T);
+            Grids2D g;
+            g.xg = make_anchored_grid(-st.domain_stddevs * sd, st.domain_stddevs * sd, {0.0},
+                                      st.x_concentration * sd, st.x_intervals, {}, 0.0);
+            const Real vmax = std::max(st.v_max_factor * vref, st.v_max_floor);
+            if (!(h.v0 > 0.0 && h.v0 < vmax))
+                throw std::invalid_argument("solve_forward_2d: needs 0 < v0 < v_max");
+            g.vg = make_anchored_grid(0.0, vmax, {0.0}, st.v_concentration * vmax, st.v_intervals, {}, h.v0);
+            return g;
+        }
+
+        /// One backward Douglas step u <- M u, the operator built.
+        void douglas_backward(SplitOperator &A, std::vector<Real> &u, Real h, Real theta, std::vector<Real> &f0,
+                              std::vector<Real> &f1, std::vector<Real> &f2, std::vector<Real> &w)
+        {
+            const std::size_t N = u.size();
+            A.apply0(u, f0);
+            A.apply1(u, f1);
+            A.apply2(u, f2);
+            for (std::size_t k = 0; k < N; ++k)
+                w[k] = u[k] + h * (f0[k] + f1[k] + f2[k]) - theta * h * f1[k];
+            A.solve1(-theta * h, w, w);
+            for (std::size_t k = 0; k < N; ++k)
+                w[k] -= theta * h * f2[k];
+            A.solve2(-theta * h, w, u);
+        }
+
+        /// One forward step p <- M^T p.
+        void douglas_forward(SplitOperator &A, std::vector<Real> &p, Real h, Real theta, std::vector<Real> &q,
+                             std::vector<Real> &r, std::vector<Real> &f0, std::vector<Real> &f1,
+                             std::vector<Real> &f2, std::vector<Real> &g2)
+        {
+            const std::size_t N = p.size();
+            A.solve2T(-theta * h, p, q); // q = P2^T p
+            A.solve1T(-theta * h, q, r); // r = P1^T q
+            A.apply0T(r, f0);
+            A.apply1T(r, f1);
+            A.apply2T(r, f2);
+            A.apply2T(q, g2);
+            for (std::size_t k = 0; k < N; ++k)
+                p[k] = r[k] + h * (f0[k] + f1[k] + f2[k]) - theta * h * f1[k] - theta * h * g2[k];
+        }
+
+        /// One backward modified Craig-Sneyd step u <- M u (no early
+        /// exercise), the operator built:
+        ///   Y0 = (I + hA) u, Y1 = P1 (Y0 - th A1 u), Y2 = P2 (Y1 - th A2 u),
+        ///   Z0 = Y0 + C (Y2 - u), C = th A0 + (1/2 - th) h A,
+        ///   Z1 = P1 (Z0 - th A1 u), u <- P2 (Z1 - th A2 u),
+        /// P_k = (I - th A_k)^-1, th = theta h.
+        struct McsWork
+        {
+            std::vector<Real> a, b, c, d, e, f, g, w, y0, y2;
+            void resize(std::size_t N)
+            {
+                for (auto *v : {&a, &b, &c, &d, &e, &f, &g, &w, &y0, &y2})
+                    v->assign(N, 0.0);
+            }
+        };
+
+        void mcs_backward(SplitOperator &A, std::vector<Real> &u, Real h, Real theta, McsWork &W)
+        {
+            const std::size_t N = u.size();
+            const Real th = theta * h;
+            A.apply0(u, W.a);
+            A.apply1(u, W.b);
+            A.apply2(u, W.c);
+            for (std::size_t k = 0; k < N; ++k)
+                W.y0[k] = u[k] + h * (W.a[k] + W.b[k] + W.c[k]);
+            for (std::size_t k = 0; k < N; ++k)
+                W.w[k] = W.y0[k] - th * W.b[k];
+            A.solve1(-th, W.w, W.w);
+            for (std::size_t k = 0; k < N; ++k)
+                W.w[k] -= th * W.c[k];
+            A.solve2(-th, W.w, W.y2);
+            for (std::size_t k = 0; k < N; ++k)
+                W.d[k] = W.y2[k] - u[k];
+            A.apply0(W.d, W.e);
+            A.apply1(W.d, W.f);
+            A.apply2(W.d, W.g);
+            for (std::size_t k = 0; k < N; ++k)
+                W.w[k] = W.y0[k] + th * W.e[k] + (0.5 - theta) * h * (W.e[k] + W.f[k] + W.g[k]) - th * W.b[k];
+            A.solve1(-th, W.w, W.w);
+            for (std::size_t k = 0; k < N; ++k)
+                W.w[k] -= th * W.c[k];
+            A.solve2(-th, W.w, u);
+        }
+
+        /// Its transpose, p <- M^T p, by reverse accumulation through the
+        /// stages above.
+        void mcs_forward(SplitOperator &A, std::vector<Real> &p, Real h, Real theta, McsWork &W)
+        {
+            const std::size_t N = p.size();
+            const Real th = theta * h;
+            std::vector<Real> &bu = W.y0, &by0 = W.y2;
+            std::fill(bu.begin(), bu.end(), 0.0);
+            // u <- P2 (Z1 - th A2 u)
+            A.solve2T(-th, p, W.a); // a = P2^T p = bar Z1
+            A.apply2T(W.a, W.w);
+            for (std::size_t k = 0; k < N; ++k)
+                bu[k] -= th * W.w[k];
+            // Z1 = P1 (Z0 - th A1 u)
+            A.solve1T(-th, W.a, W.b); // b = bar Z0
+            A.apply1T(W.b, W.w);
+            for (std::size_t k = 0; k < N; ++k)
+                bu[k] -= th * W.w[k];
+            // Z0 = Y0 + C (Y2 - u): bar Y0 = b, bar Y2 = C^T b, bar u -= C^T b
+            A.apply0T(W.b, W.e);
+            A.apply1T(W.b, W.f);
+            A.apply2T(W.b, W.g);
+            for (std::size_t k = 0; k < N; ++k)
+            {
+                W.c[k] = th * W.e[k] + (0.5 - theta) * h * (W.e[k] + W.f[k] + W.g[k]); // C^T b = bar Y2
+                bu[k] -= W.c[k];
+                by0[k] = W.b[k];
+            }
+            // Y2 = P2 (Y1 - th A2 u)
+            A.solve2T(-th, W.c, W.d); // d = bar Y1
+            A.apply2T(W.d, W.w);
+            for (std::size_t k = 0; k < N; ++k)
+                bu[k] -= th * W.w[k];
+            // Y1 = P1 (Y0 - th A1 u)
+            A.solve1T(-th, W.d, W.e); // e = P1^T bar Y1
+            A.apply1T(W.e, W.w);
+            for (std::size_t k = 0; k < N; ++k)
+            {
+                bu[k] -= th * W.w[k];
+                by0[k] += W.e[k];
+            }
+            // Y0 = (I + hA) u
+            A.apply0T(by0, W.e);
+            A.apply1T(by0, W.f);
+            A.apply2T(by0, W.g);
+            for (std::size_t k = 0; k < N; ++k)
+                p[k] = bu[k] + by0[k] + h * (W.e[k] + W.f[k] + W.g[k]);
+        }
+    } // namespace
+
+    SlvPdeCalibration solve_forward_2d(const PdeModel2D &model, Time T, const IVolatility *local_vol,
+                                       const SlvPdeSettings &st)
+    {
+        if (!(T > 0.0))
+            throw std::invalid_argument("solve_forward_2d: T must be > 0");
+        SlvPdeCalibration cal;
+        const Grids2D g = forward_grids(model, T, st);
+        cal.xgrid = g.xg;
+        cal.vgrid = g.vg;
+        const Grid1D &xg = cal.xgrid, &vg = cal.vgrid;
+        const std::size_t nx = xg.size(), nv = vg.size(), N = nx * nv;
+        cal.anchor_x = xg.anchor;
+        cal.anchor_v = vg.anchor;
+        if (st.time_power == 1.0)
+            cal.plan = forward_plan({T}, st.time_steps, st.rannacher_steps);
+        else
+        {
+            // t_k = T (k/N)^power, the first and last `rannacher` steps
+            // split into two implicit half steps each.
+            const std::size_t n = std::max<std::size_t>(st.time_steps, 2 * st.rannacher_steps + 1);
+            for (std::size_t k = 0; k < n; ++k)
+            {
+                const Time t0 = T * std::pow(static_cast<Real>(k) / static_cast<Real>(n), st.time_power);
+                const Time t1 =
+                    k + 1 == n ? T : T * std::pow(static_cast<Real>(k + 1) / static_cast<Real>(n), st.time_power);
+                if (k < st.rannacher_steps || k + st.rannacher_steps >= n)
+                {
+                    const Time mid = 0.5 * (t0 + t1);
+                    cal.plan.push_back({t0, mid, 1.0});
+                    cal.plan.push_back({mid, t1, 1.0});
+                }
+                else
+                    cal.plan.push_back({t0, t1, 0.5});
+            }
+        }
+
+        PdeModel2D frozen = model;
+        frozen.leverage = nullptr; // the leverage is set step by step
+        SplitOperator A(frozen, xg, vg, T, false, false, false);
+        std::vector<Real> &p = cal.p;
+        p.assign(N, 0.0);
+        p[cal.anchor_x + nx * cal.anchor_v] = 1.0;
+        std::vector<Real> q(N), r(N), f0(N), f1(N), f2(N), g2(N), lev(nx, 1.0), S(nx);
+        McsWork mw;
+        mw.resize(N);
+        const Real eps_share = st.mass_regularisation;
+        Real clamped = 0.0;
+        for (const PdeStep &step : cal.plan)
+        {
+            const Time tm = 0.5 * (step.t0 + step.t1);
+            const Real F = model.curve.forward(tm);
+            for (std::size_t i = 0; i < nx; ++i)
+                S[i] = F * std::exp(xg.x[i]);
+            const auto leverage_from = [&](const std::vector<Real> &pp, bool count)
+            {
+                // E[v | x_i] from the masses pp, regularised toward the mean.
+                Real total = 0.0, vbar = 0.0, mmax = 0.0;
+                std::vector<Real> m(nx, 0.0), mv(nx, 0.0);
+                for (std::size_t j = 0; j < nv; ++j)
+                    for (std::size_t i = 0; i < nx; ++i)
+                    {
+                        const Real pk = std::max(pp[i + nx * j], Real(0.0));
+                        m[i] += pk;
+                        mv[i] += pk * vg.x[j];
+                    }
+                for (std::size_t i = 0; i < nx; ++i)
+                {
+                    total += m[i];
+                    vbar += mv[i];
+                    mmax = std::max(mmax, m[i]);
+                }
+                vbar = total > 0.0 ? vbar / total : model.heston.v0;
+                const Real eps = eps_share * mmax;
+                Real step_clamped = 0.0;
+                for (std::size_t i = 0; i < nx; ++i)
+                {
+                    const Real ev = std::max((mv[i] + eps * vbar) / (m[i] + eps), Real(1e-10));
+                    const Real sig = local_vol->value(S[i], tm);
+                    Real L = sig / std::sqrt(ev);
+                    if (L < st.leverage_floor || L > st.leverage_cap)
+                    {
+                        L = std::clamp(L, st.leverage_floor, st.leverage_cap);
+                        step_clamped += m[i];
+                    }
+                    lev[i] = L;
+                }
+                if (count)
+                    clamped += step_clamped;
+            };
+            const Real theta = step.theta >= 1.0 ? 1.0 : st.douglas_theta;
+            if (local_vol != nullptr)
+            {
+                leverage_from(p, st.corrector_iterations == 0);
+                if (st.corrector_iterations > 0)
+                {
+                    const std::vector<Real> p0 = p;
+                    std::vector<Real> mid(N);
+                    for (std::size_t it = 0; it < st.corrector_iterations; ++it)
+                    {
+                        p = p0;
+                        A.set_leverage(lev);
+                        if (st.scheme == AdiScheme::ModifiedCraigSneyd && step.theta < 1.0)
+                            mcs_forward(A, p, step.t1 - step.t0, 1.0 / 3.0, mw);
+                        else
+                            douglas_forward(A, p, step.t1 - step.t0, theta, q, r, f0, f1, f2, g2);
+                        for (std::size_t k = 0; k < N; ++k)
+                            mid[k] = 0.5 * (p0[k] + p[k]);
+                        leverage_from(mid, it + 1 == st.corrector_iterations);
+                    }
+                    p = p0;
+                }
+            }
+            else if (model.leverage)
+                model.leverage(tm, S, lev);
+            cal.leverage.push_back(lev);
+            cal.theta.push_back(theta);
+            const bool mcs = st.scheme == AdiScheme::ModifiedCraigSneyd && step.theta < 1.0;
+            cal.mcs.push_back(mcs);
+            A.set_leverage(lev);
+            if (mcs)
+                mcs_forward(A, p, step.t1 - step.t0, 1.0 / 3.0, mw);
+            else
+                douglas_forward(A, p, step.t1 - step.t0, theta, q, r, f0, f1, f2, g2);
+        }
+        cal.mass = 0.0;
+        cal.forward_ratio = 0.0;
+        for (std::size_t j = 0; j < nv; ++j)
+            for (std::size_t i = 0; i < nx; ++i)
+            {
+                cal.mass += p[i + nx * j];
+                cal.forward_ratio += p[i + nx * j] * std::exp(xg.x[i]);
+            }
+        cal.clamped_mass = clamped / static_cast<Real>(cal.plan.size());
+        return cal;
+    }
+
+    std::vector<Real> backward_on_plan_2d(const PdeModel2D &model, const SlvPdeCalibration &cal, Time T,
+                                          std::vector<Real> u)
+    {
+        const Grid1D &xg = cal.xgrid, &vg = cal.vgrid;
+        const std::size_t N = xg.size() * vg.size();
+        if (u.size() != N)
+            throw std::invalid_argument("backward_on_plan_2d: u_T must be on the grid");
+        PdeModel2D frozen = model;
+        frozen.leverage = nullptr;
+        SplitOperator A(frozen, xg, vg, T, false, false, false);
+        std::vector<Real> f0(N), f1(N), f2(N), w(N);
+        McsWork mw;
+        mw.resize(N);
+        for (std::size_t n = cal.plan.size(); n-- > 0;)
+        {
+            const PdeStep &step = cal.plan[n];
+            if (step.t1 > T)
+                continue;
+            A.set_leverage(cal.leverage[n]);
+            if (cal.mcs[n])
+                mcs_backward(A, u, step.t1 - step.t0, 1.0 / 3.0, mw);
+            else
+                douglas_backward(A, u, step.t1 - step.t0, cal.theta[n], f0, f1, f2, w);
+        }
+        return u;
     }
 
 } // namespace quantModeling::pde
