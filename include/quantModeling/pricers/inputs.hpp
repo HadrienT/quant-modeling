@@ -321,6 +321,23 @@ namespace quantModeling
     };
 
     /**
+     * @brief The same product as PdeLocalVolInput, under Heston or SLV, for
+     *        the 2D PDE (blueprint/wp/33-pde.md P3, P4). SLV when
+     *        leverage_flat is given: L(t, S) on (lev_K_grid, lev_T_grid),
+     *        K-major, read as the Monte Carlo reads it (bilinear in S, a
+     *        staircase in t: mc::leverage_staircase).
+     */
+    struct PdeStochVolInput
+    {
+        PdeLocalVolInput product; ///< its surface and vol are ignored
+        Real v0 = 0.04, kappa = 1.5, theta = 0.04, xi = 0.3, rho = -0.6;
+        std::vector<Real> lev_K_grid, lev_T_grid, leverage_flat;
+        int x_steps = 200;
+        int v_steps = 100;
+        int t_steps = 100;
+    };
+
+    /**
      * @brief Input for Dupire local-vol MC pricing (European vanilla).
      *
      * The local-vol surface is passed as a pre-evaluated grid so that the

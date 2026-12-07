@@ -17,6 +17,15 @@ namespace quantModeling
      */
     PricingResult price_pde_local_vol(const PdeLocalVolInput &in);
 
+    /**
+     * @brief The same products under Heston or SLV with the 2D PDE
+     *        (pde::solve_pde_2d, modified Craig-Sneyd): delta and gamma off
+     *        the grid, dV/dv0 in the diagnostics; discretisation_bias from a
+     *        solve on half the cells and steps, (half - fine) / 3 (second
+     *        order, measured in P3).
+     */
+    PricingResult price_pde_stoch_vol(const PdeStochVolInput &in);
+
 } // namespace quantModeling
 
 #endif

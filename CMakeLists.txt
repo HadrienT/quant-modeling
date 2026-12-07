@@ -72,6 +72,7 @@ target_sources(quantModeling
         src/engines/mc/black_scholes.cpp
         src/engines/tree/binomial.cpp
         src/engines/tree/trinomial.cpp
+        src/engines/pde/core/events.cpp
         src/engines/pde/core/grid.cpp
         src/engines/pde/core/lcp.cpp
         src/engines/pde/core/operator_1d.cpp
@@ -79,6 +80,7 @@ target_sources(quantModeling
         src/engines/pde/core/time_stepping.cpp
         src/engines/pde/pde_model_1d.cpp
         src/engines/pde/pde_solver_1d.cpp
+        src/engines/pde/pde_solver_2d.cpp
         src/engines/pde/pde_engine_1d.cpp
         src/engines/pde/pde_forward_1d.cpp
         src/engines/pde/pde_pricing.cpp
@@ -441,6 +443,7 @@ if(QM_BUILD_TESTS)
     tests/testPDE.cpp
     tests/testPDEBarrier.cpp
     tests/testPDEForward.cpp
+    tests/testPDEHeston.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp

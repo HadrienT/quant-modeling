@@ -2,6 +2,7 @@
 #define ENGINE_PDE_PDE_SOLVER_1D_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/pde/core/events.hpp"
 #include "quantModeling/engines/pde/core/grid.hpp"
 #include "quantModeling/engines/pde/core/lcp.hpp"
 #include "quantModeling/engines/pde/core/time_stepping.hpp"
@@ -30,30 +31,6 @@ namespace quantModeling::pde
         /// time grid lands on each, the values are floored there, and
         /// Crank-Nicolson restarts with Rannacher's half steps.
         std::vector<Time> dates;
-    };
-
-    /**
-     * @brief A knock-out: the product dies when the spot leaves
-     *        (lower, upper), and the rebate is paid at maturity instead.
-     *
-     * Continuous monitoring puts each barrier at an end of the domain, on a
-     * node, with the rebate as a Dirichlet value (blueprint/wp/33-pde.md
-     * §4.3). Discrete monitoring projects the values beyond a barrier onto
-     * the rebate on each date; the barrier is a node, which takes the mean of
-     * its two sides (it holds half a cell on each). Either way the grid is
-     * in the spot's frame, x = ln(S/S0), where a barrier stands still.
-     */
-    struct PdeKnockOut
-    {
-        Real lower = 0.0;                                   ///< none at 0
-        Real upper = std::numeric_limits<Real>::infinity(); ///< none at +inf
-        Real rebate = 0.0;                                  ///< paid at maturity
-        bool continuous = true;
-        /// Monitoring dates in [0, T] when not continuous.
-        std::vector<Time> dates;
-
-        bool has_lower() const { return lower > 0.0; }
-        bool has_upper() const { return std::isfinite(upper); }
     };
 
     /**

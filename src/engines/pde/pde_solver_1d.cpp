@@ -1,6 +1,7 @@
 #include "quantModeling/engines/pde/pde_solver_1d.hpp"
 
 #include "quantModeling/engines/pde/core/operator_1d.hpp"
+#include "quantModeling/engines/pde/core/events.hpp"
 #include "quantModeling/engines/pde/core/payoff.hpp"
 
 #include <algorithm>
@@ -168,52 +169,6 @@ namespace quantModeling::pde
             Time tau_cached_ = -1.0;
             LcpSolver lcp_;
         };
-        /// U(x) <- U(x + c) on the grid, linear in y = e^x (exact for the
-        /// linear-in-S tails). Beyond a Dirichlet end the value is the
-        /// rebate; beyond a free end, the last cell's line extended.
-        void shift_values(const Grid1D &grid, std::vector<Real> &u, Real c, const PdeKnockOut *ko)
-        {
-            const auto &x = grid.x;
-            const std::size_t n = x.size();
-            const std::vector<Real> old = u;
-            const bool dir_lo = ko != nullptr && ko->continuous && ko->has_lower();
-            const bool dir_hi = ko != nullptr && ko->continuous && ko->has_upper();
-            std::size_t k = 0;
-            for (std::size_t i = 0; i < n; ++i)
-            {
-                const Real xs = x[i] + c;
-                if ((xs < x[0] && dir_lo) || (xs > x[n - 1] && dir_hi))
-                {
-                    u[i] = ko->rebate;
-                    continue;
-                }
-                if ((dir_lo && i == 0) || (dir_hi && i + 1 == n))
-                    continue; // the barrier itself keeps its rebate
-                while (k + 2 < n && x[k + 1] < xs)
-                    ++k;
-                while (k > 0 && x[k] > xs)
-                    --k;
-                const Real y0 = std::exp(x[k]), y1 = std::exp(x[k + 1]), ys = std::exp(xs);
-                const Real w = (ys - y0) / (y1 - y0);
-                u[i] = old[k] + w * (old[k + 1] - old[k]);
-            }
-        }
-
-        /// A discrete knock-out's date: beyond a barrier, the rebate; on it,
-        /// the mean of both sides.
-        void knock_out(const Grid1D &grid, std::vector<Real> &u, const PdeKnockOut &ko, Real S0)
-        {
-            const Real xl = ko.has_lower() ? std::log(ko.lower / S0) : -std::numeric_limits<Real>::infinity();
-            const Real xu = ko.has_upper() ? std::log(ko.upper / S0) : std::numeric_limits<Real>::infinity();
-            for (std::size_t i = 0; i < u.size(); ++i)
-            {
-                const Real xi = grid.x[i];
-                if (xi < xl || xi > xu)
-                    u[i] = ko.rebate;
-                else if (xi == xl || xi == xu)
-                    u[i] = 0.5 * (u[i] + ko.rebate);
-            }
-        }
     } // namespace
 
     PdeSolution1D solve_pde_1d(const PdeProblem1D &problem, const IPdeModel1D &model,

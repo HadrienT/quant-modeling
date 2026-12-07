@@ -508,6 +508,9 @@ void register_pricing(py::module_ &m)
     m.def("price_pde_local_vol", [](const quantModeling::PdeLocalVolInput &in)
           { return pricing_result_to_dict(quantModeling::price_pde_local_vol(in)); }, "Price a vanilla, digital, American, Bermudan or barrier option with the 1D PDE under local vol on a "
                                                                                       "forward curve (blueprint/wp/33-pde.md P1).");
+    m.def("price_pde_stoch_vol", [](const quantModeling::PdeStochVolInput &in)
+          { return pricing_result_to_dict(quantModeling::price_pde_stoch_vol(in)); }, "The same products as price_pde_local_vol under Heston, or SLV with a leverage grid: the 2D ADI PDE "
+                                                                                      "(blueprint/wp/33-pde.md P3, P4).");
     m.def("price_barrier_bs_analytic", [](const quantModeling::BarrierBSInput &in)
           { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or Broadie-Glasserman-Kou (dates).");
     m.def("price_barrier_bs_pde", [](const quantModeling::BarrierBSInput &in)

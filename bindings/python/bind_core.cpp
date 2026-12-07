@@ -352,6 +352,23 @@ void register_core(py::module_ &m)
             })
         .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks);
 
+    // The same product under Heston or SLV, for the 2D PDE (WP 33 P3, P4).
+    using quantModeling::PdeStochVolInput;
+    py::class_<PdeStochVolInput>(m, "PdeStochVolInput")
+        .def(py::init<>())
+        .def_readwrite("product", &PdeStochVolInput::product)
+        .def_readwrite("v0", &PdeStochVolInput::v0)
+        .def_readwrite("kappa", &PdeStochVolInput::kappa)
+        .def_readwrite("theta", &PdeStochVolInput::theta)
+        .def_readwrite("xi", &PdeStochVolInput::xi)
+        .def_readwrite("rho", &PdeStochVolInput::rho)
+        .def_readwrite("lev_K_grid", &PdeStochVolInput::lev_K_grid)
+        .def_readwrite("lev_T_grid", &PdeStochVolInput::lev_T_grid)
+        .def_readwrite("leverage_flat", &PdeStochVolInput::leverage_flat)
+        .def_readwrite("x_steps", &PdeStochVolInput::x_steps)
+        .def_readwrite("v_steps", &PdeStochVolInput::v_steps)
+        .def_readwrite("t_steps", &PdeStochVolInput::t_steps);
+
     py::class_<quantModeling::RawOptionQuote>(m, "RawOptionQuote")
         .def(py::init<>())
         .def_readwrite("strike", &quantModeling::RawOptionQuote::strike)
