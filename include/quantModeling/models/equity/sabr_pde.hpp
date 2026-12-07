@@ -29,27 +29,20 @@ namespace quantModeling
      * so it is automatically free of butterfly and calendar arbitrage --
      * unlike the closed form, there is nothing to check afterward.
      *
-     * Deviation from the paper, recorded here rather than left silent: Hagan
-     * et al. solve the equivalent Fokker-Planck density PDE with a flux
-     * (moment-preserving) boundary condition that exactly conserves
-     * probability mass and the forward. This solves the Dupire price PDE
-     * above with the simpler linear (zero second-derivative) boundary
-     * condition at both ends instead -- the same simplification
-     * Andreasen & Huge's ZABR uses, and the one Le Floc'h & Kennedy ("Finite
-     * difference techniques for arbitrage-free SABR", 2015) present as a
-     * legitimate lighter-weight alternative. Ghost-point substitution of
-     * "zero second derivative" into the interior discretisation makes the
-     * diffusion term vanish exactly at the boundary nodes, so in this scheme
-     * that condition is equivalent to holding C fixed at its T=0 value at
-     * both edges of the grid -- reasonable as long as the grid extends far
-     * enough into each tail that the option is already close to its
-     * boundary limit there (intrinsic value on the left, zero on the right),
-     * which the strike-range heuristic below exists to guarantee. No
-     * Lamperti transform (accuracy refinement, not a correctness fix) in
-     * this first pass.
+     * Since WP 33 P2 (decision D5) this is the shared PDE core's forward
+     * solve (engines/pde/pde_forward_1d.hpp): SABR as its effective local
+     * vol, dF = D(F) sqrt(E(T, F)) dW, solved for the density on
+     * x = ln(F_T / f) from a Dirac at the forward, the forward operator the
+     * exact adjoint of the backward one. Its boundary nodes absorb the mass
+     * that reaches them, so probability and the forward are conserved to
+     * rounding, which is what Hagan et al.'s conservative flux achieves
+     * (Le Floc'h & Kennedy 2017); the calls are read off the density, each
+     * the exact backward price of that call on the same grid. The lower end
+     * is 1e-4 of the forward (or the strike margin above it): the mass that
+     * would be absorbed at 0 is absorbed there. No Lamperti transform.
      *
      * Numerical scheme: Crank-Nicolson with Rannacher start-up (the first
-     * settings.n_rannacher_steps steps run fully implicit instead), the
+     * settings.n_rannacher_steps half steps run fully implicit instead), the
      * standard fix (etc/roadmap.md already names it) for the oscillations
      * Crank-Nicolson produces on the non-smooth (kinked) terminal condition.
      */

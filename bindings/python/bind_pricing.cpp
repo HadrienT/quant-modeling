@@ -5,6 +5,8 @@
 
 #include "quantModeling/pricers/inputs.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/engines/pde/pde_forward_1d.hpp"
+#include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/pricers/adapters/equity_barrier.hpp"
 #include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
 #include "quantModeling/pricers/adapters/equity_vanilla_lv.hpp"
@@ -510,6 +512,47 @@ void register_pricing(py::module_ &m)
           { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or Broadie-Glasserman-Kou (dates).");
     m.def("price_barrier_bs_pde", [](const quantModeling::BarrierBSInput &in)
           { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::PDEFiniteDifference)); }, "Barrier option under Black-Scholes, 1D PDE (continuous or on n_steps dates).");
+
+    m.def(
+        "pde_local_vol_calls",
+        [](double spot, double rate, double dividend, const std::vector<double> &K_grid,
+           const std::vector<double> &T_grid, const std::vector<double> &sigma_loc_flat,
+           const std::vector<double> &maturities, const std::vector<double> &strikes,
+           const std::vector<double> &forward_times, const std::vector<double> &forwards,
+           const std::vector<double> &forward_dfs, std::size_t space_steps, std::size_t time_steps)
+        {
+            using namespace quantModeling;
+            const ForwardCurve curve = forward_times.empty()
+                                           ? ForwardCurve::flat(spot, rate, dividend)
+                                           : ForwardCurve::from_pillars(spot, forward_times, forwards, forward_dfs);
+            const GridLocalVol vol(K_grid, T_grid, sigma_loc_flat);
+            const pde::LocalVolPdeModel1D model(curve, vol);
+            pde::PdeForwardSettings s;
+            s.space_intervals = space_steps;
+            s.time_steps = time_steps;
+            const pde::PdeForwardSolution sol = pde::solve_forward_1d(model, maturities, s);
+            py::list calls, mass, fwd;
+            for (std::size_t k = 0; k < sol.maturities.size(); ++k)
+            {
+                calls.append(pde::forward_calls(sol, model, k, strikes));
+                mass.append(sol.mass(k));
+                fwd.append(sol.forward_ratio(k) * curve.forward(sol.maturities[k]));
+            }
+            py::dict out;
+            out["maturities"] = sol.maturities;
+            out["strikes"] = strikes;
+            out["calls"] = calls; // undiscounted E[(S_T - K)^+], one list per maturity
+            out["mass"] = mass;
+            out["forwards"] = fwd;
+            return out;
+        },
+        py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("K_grid"), py::arg("T_grid"),
+        py::arg("sigma_loc_flat"), py::arg("maturities"), py::arg("strikes"),
+        py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
+        py::arg("forward_dfs") = std::vector<double>{}, py::arg("space_steps") = 800,
+        py::arg("time_steps") = 400,
+        "Every call C(K, T) of a local-vol surface from one forward PDE solve (WP 33 P2): undiscounted, "
+        "with each maturity's mass and E[S_T] (the forward, to rounding).");
 
     m.def("price_local_vol_mc", &price_local_vol_mc_impl,
           "Price a European vanilla option under a Dupire local-vol surface (C++ Euler-Maruyama MC).");

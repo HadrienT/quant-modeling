@@ -75,10 +75,12 @@ target_sources(quantModeling
         src/engines/pde/core/grid.cpp
         src/engines/pde/core/lcp.cpp
         src/engines/pde/core/operator_1d.cpp
+        src/engines/pde/core/payoff.cpp
         src/engines/pde/core/time_stepping.cpp
         src/engines/pde/pde_model_1d.cpp
         src/engines/pde/pde_solver_1d.cpp
         src/engines/pde/pde_engine_1d.cpp
+        src/engines/pde/pde_forward_1d.cpp
         src/engines/pde/pde_pricing.cpp
         src/market/discount_curve.cpp
         src/market/forward_curve.cpp
@@ -438,6 +440,7 @@ if(QM_BUILD_TESTS)
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEBarrier.cpp
+    tests/testPDEForward.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp
