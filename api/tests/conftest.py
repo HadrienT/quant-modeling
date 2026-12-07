@@ -26,6 +26,18 @@ def _isolated_store_and_caches(tmp_path, monkeypatch):
             )
         except ImportError:
             pass
+    # The dividend schedule (WP 33 §4.6) is read beside the expiries: a test
+    # that fakes the expiries gets no dividend unless it fakes those too,
+    # rather than the real database's.
+    for root in ("app", "api.app"):
+        try:
+            monkeypatch.setattr(
+                importlib.import_module(f"{root}.db"),
+                "options_chain_iv_dividends",
+                lambda ticker, as_of: [],
+            )
+        except ImportError:
+            pass
     for storage, market_snapshot, stochastic_vol in trees:
         monkeypatch.setattr(
             storage, "_INSTANCE", storage.LocalJsonStorage(tmp_path / "store")

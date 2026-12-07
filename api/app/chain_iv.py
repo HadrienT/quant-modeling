@@ -237,6 +237,11 @@ class MarketCarry:
         return MarketCarry(horizon, z, c, r, r - c, typed_rate is not None)
 
 
+#: The two pillars of a dividend, in years: one second, as WP 32 F1 tested
+#: the pattern (the PDE treats a segment under 1e-5 years as a jump).
+DIVIDEND_GAP = 1.0 / (365.0 * 86400.0)
+
+
 @dataclass(frozen=True)
 class MarketCurve:
     """The market's forwards and discounts on a ticker's accepted expiries,
@@ -251,13 +256,20 @@ class MarketCurve:
     times: Tuple[float, ...]
     forwards: Tuple[float, ...]
     discounts: Tuple[float, ...]
+    #: The discrete dividends placed on the curve (WP 33 §4.6): (ttm, cash
+    #: amount, proportional drop D / F(t-)), each two pillars DIVIDEND_GAP
+    #: apart. Empty when the ticker has no stored schedule.
+    dividends: Tuple[Tuple[float, float, float], ...] = ()
 
     @staticmethod
     def of(
         expiries: Sequence["db.ChainIvExpiry"],
         spot: float,
         typed_rate: Optional[float],
+        dividends: Sequence[Tuple[float, float]] = (),
     ) -> "MarketCurve":
+        """`dividends`: the (ttm, cash amount) schedule the forwards were
+        computed with (options.chain_iv_dividends): see with_dividends."""
         points: Dict[float, Tuple[float, float]] = {}
         for e in expiries:
             s = e.spot if e.spot else spot
@@ -265,11 +277,98 @@ class MarketCurve:
         times = tuple(sorted(points))
         if not times:
             raise ValueError("no accepted expiry to read the forwards from")
-        return MarketCurve(
+        curve = MarketCurve(
             times,
             tuple(points[t][0] for t in times),
-            () if typed_rate is not None else tuple(points[t][1] for t in times),
+            tuple(points[t][1] for t in times),
         )
+        if dividends:
+            curve = curve.with_dividends(spot, dividends)
+        if typed_rate is not None:
+            curve = MarketCurve(curve.times, curve.forwards, (), curve.dividends)
+        return curve
+
+    def with_dividends(
+        self, spot: float, dividends: Sequence[Tuple[float, float]]
+    ) -> "MarketCurve":
+        """The curve with each dividend as a proportional jump of the
+        forward at its ex-date (blueprint/wp/33-pde.md §4.6, decision D2).
+
+        Between two expiries (the first from the spot at 0), ln F is a line
+        of slope c plus a drop ln(1 - delta_i) at each dividend inside, and
+        it still passes through both expiries' forwards: c is solved with
+        delta_i = D_i / F(t_i-), a fixed point that converges in a few
+        iterations (delta moves c by D/F times itself). Each dividend
+        becomes two pillars DIVIDEND_GAP apart, F(t-) then F(t+) =
+        F(t-)(1 - delta); their discounts are the curve's, log-linear. The
+        expiries' forwards and discounts are untouched, so every vanilla
+        reprices as before; the PDE and the Monte Carlo then see the drop
+        on the ex-date instead of a carry spread between the expiries.
+        Dividends after the last expiry are left out (the stored schedule
+        stops there)."""
+        divs = sorted((float(t), float(d)) for t, d in dividends if t > 0 and d > 0)
+        times = [0.0, *self.times]
+        fwds = [spot, *self.forwards]
+        dfs = [1.0, *self.discounts] if self.discounts else []
+        out_t, out_f, out_d, placed = [], [], [], []
+        for k in range(1, len(times)):
+            ta, tb = times[k - 1], times[k]
+            fa, fb = fwds[k - 1], fwds[k]
+            inside = [(t, d) for t, d in divs if ta < t < tb]
+            jumps: List[float] = [0.0] * len(inside)
+            c = math.log(fb / fa) / (tb - ta)
+
+            def before(c: float, jumps: List[float]) -> List[float]:
+                # F(t-) at each dividend, walking the pillars as placed below
+                out, log_f, last = [], math.log(fa), ta
+                for (t, _d), j in zip(inside, jumps):
+                    log_f += c * (t - last)
+                    out.append(math.exp(log_f))
+                    t_after = min(t + DIVIDEND_GAP, 0.5 * (t + tb))
+                    log_f += j + c * (t_after - t)
+                    last = t_after
+                return out
+
+            for _ in range(20):
+                f_before = before(c, jumps)
+                new = [
+                    math.log(max(1.0 - d / fm, 1e-6))
+                    for (_t, d), fm in zip(inside, f_before)
+                ]
+                c_new = (math.log(fb / fa) - sum(new)) / (tb - ta)
+                done = abs(c_new - c) <= 1e-16 * (1 + abs(c)) and new == jumps
+                jumps, c = new, c_new
+                if done:
+                    break
+            # the last c's F(t-): its jumps, D / F(t-), to rounding
+            jumps = [
+                math.log(max(1.0 - d / fm, 1e-6))
+                for (_t, d), fm in zip(inside, before(c, jumps))
+            ]
+            c = (math.log(fb / fa) - sum(jumps)) / (tb - ta)
+            log_f, last = math.log(fa), ta
+            for (t, d), j in zip(inside, jumps):
+                log_f += c * (t - last)
+                last = t
+                t_after = min(t + DIVIDEND_GAP, 0.5 * (t + tb))
+                for tt, lf in ((t, log_f), (t_after, log_f + j + c * (t_after - t))):
+                    out_t.append(tt)
+                    out_f.append(math.exp(lf))
+                    if dfs:
+                        w = (tt - ta) / (tb - ta)
+                        out_d.append(
+                            math.exp(
+                                (1 - w) * math.log(dfs[k - 1]) + w * math.log(dfs[k])
+                            )
+                        )
+                log_f += j + c * (t_after - t)
+                last = t_after
+                placed.append((t, d, 1.0 - math.exp(j)))
+            out_t.append(tb)
+            out_f.append(fb)
+            if dfs:
+                out_d.append(dfs[k])
+        return MarketCurve(tuple(out_t), tuple(out_f), tuple(out_d), tuple(placed))
 
     def kwargs(self) -> Dict[str, List[float]]:
         """The forward_times / forwards / forward_dfs arguments of the
@@ -284,3 +383,7 @@ class MarketCurve:
     def key(self) -> List[List[float]]:
         """What a cache key or an audit record keeps of it."""
         return [list(self.times), list(self.forwards), list(self.discounts)]
+
+    @property
+    def n_expiries(self) -> int:
+        return len(self.times) - 2 * len(self.dividends)
