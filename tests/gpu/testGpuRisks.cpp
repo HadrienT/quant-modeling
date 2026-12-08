@@ -642,14 +642,19 @@ namespace quantModeling
     // Lot L5: models nobody wrote a derivative for. SLV's risks -- its eight
     // parameters and every point of the leverage -- and Black-Scholes's on
     // three assets (ten parameters, past the duals' eight) equal the CPU
-    // tape's. Smoothed too. Since #361 lot 2 (the market's values computed
-    // once, ahead of the regions) no library script's adjoint passes 128
-    // registers a thread under SLV, so none takes the entry capped at two
-    // blocks a multiprocessor: GpuRisksTest.TheCappedAdjointMatchesTheTape
-    // runs it on purpose.
+    // tape's. Smoothed too. #361 lot 2 brought every library adjoint under
+    // 128 registers a thread under SLV; the conditioned knock-outs (#369,
+    // #370) took the four knock-out products back over it, and they take
+    // the entry capped at two blocks a multiprocessor. That is accepted
+    // (issue #448): capped, they run 3 to 7 % faster than uncapped, the same
+    // bits (one V100, Sobol, 2^18 paths, 2026-12-08: up-and-out 80.7 against
+    // 83.2 ms, double no-touch 38.9 against 41.6, phoenix 17.5 against
+    // 18.4; only the smoothed phoenix was 3 % slower, 19.0 against 18.5).
+    // What the test now guards: no script without a knock-out needs the cap.
     TEST_F(GpuRisksTest, SlvRisksMatchTheTape)
     {
         int compared = 0, capped = 0;
+        std::string capped_names;
         for (const bool fuzzy : {false, true})
             for (const auto &s : library())
             {
@@ -663,7 +668,12 @@ namespace quantModeling
                 const auto gpu = simulate_script_aad_gpu(product, slv, kPaths, kSeed, why);
                 ASSERT_TRUE(gpu.has_value()) << s.name << ": " << why;
                 EXPECT_NE(gpu->diagnostics.find("adjoint kernel"), std::string::npos) << gpu->diagnostics;
-                capped += gpu->diagnostics.find("capped at 128 registers") != std::string::npos;
+                const bool knock_out = s.source.find("knockOut") != std::string::npos;
+                if (gpu->diagnostics.find("capped at 128 registers") != std::string::npos && !knock_out)
+                {
+                    ++capped;
+                    capped_names += " " + s.name + (fuzzy ? " (fuzzy)" : "");
+                }
                 const ScriptedProduct<aad::Number> tape_product(s.source, kCtx, ss);
                 SLVSimModel<aad::Number> tape_slv(aad::Number(100.0), aad::Number(0.03), aad::Number(0.01),
                                                   aad::Number(0.04), aad::Number(1.5), aad::Number(0.05),
@@ -676,7 +686,7 @@ namespace quantModeling
                 ++compared;
             }
         EXPECT_GT(compared, 40);
-        EXPECT_EQ(capped, 0) << "a library script's adjoint passes 128 registers again";
+        EXPECT_EQ(capped, 0) << "a library script without a knock-out passes 128 registers:" << capped_names;
     }
 
     // The entry capped at 128 registers (issue #361), taken on purpose: the

@@ -179,6 +179,22 @@ namespace quantModeling
                 });
 
             r.register_pricer(
+                {InstrumentKind::EquityBarrierOption, ModelKind::BlackScholes, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                {
+                    const auto &in = std::get<BarrierBSInput>(request.input);
+                    return price_equity_barrier_bs(in, EngineKind::Analytic);
+                });
+
+            r.register_pricer(
+                {InstrumentKind::EquityBarrierOption, ModelKind::BlackScholes, EngineKind::PDEFiniteDifference},
+                [](const PricingRequest &request)
+                {
+                    const auto &in = std::get<BarrierBSInput>(request.input);
+                    return price_equity_barrier_bs(in, EngineKind::PDEFiniteDifference);
+                });
+
+            r.register_pricer(
                 {InstrumentKind::EquityDigitalOption, ModelKind::BlackScholes, EngineKind::Analytic},
                 [](const PricingRequest &request)
                 {

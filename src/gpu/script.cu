@@ -973,12 +973,15 @@ namespace quantModeling::gpu
         CompiledKernels compiled = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint");
         // Above 128 registers a thread the adjoint holds one block a
         // multiprocessor: its entry capped at two, the same code (issue #361).
-        // No library script needs it since #361 lot 2; a hand-written one
-        // may. QM_SCRIPT_ADJOINT_CAPPED=1 takes it always (its test).
+        // The library's knock-out products need it under SLV since the
+        // conditioned knock-outs (#369, #370), and are 3 to 7 % faster for
+        // it, the same bits (issue #448); a hand-written script may too. QM_SCRIPT_ADJOINT_CAPPED=1 takes it always (its test), 0
+        // never (to measure what the cap buys, issue #448).
         bool capped = false;
         const char *force_capped = std::getenv("QM_SCRIPT_ADJOINT_CAPPED");
         const bool force = force_capped && std::strcmp(force_capped, "1") == 0;
-        if (compiled.ok() && (force || jit::registers(compiled.fns.front()) > 128))
+        const bool never = force_capped && std::strcmp(force_capped, "0") == 0;
+        if (compiled.ok() && !never && (force || jit::registers(compiled.fns.front()) > 128))
         {
             CompiledKernels r128 = compiled_kernels(unmirrored, PathKernel::Adjoint, "qm_script_adjoint_r128");
             if (r128.ok())

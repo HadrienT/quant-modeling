@@ -1,0 +1,114 @@
+"""The Pricing page's PDE engine for library products (blueprint/wp/33-pde.md
+lot P1, decision D6): the products PDE_PRODUCTS lists, priced by the 1D
+finite-difference engine on the script's own dates.
+
+Properties: on typed inputs the European is Black-Scholes; the American,
+the barriers and the touches agree with the Monte Carlo of the same script
+within its error; on the market's curve and local vol (the synthetic chain
+of test_forward_curve) the European is the Monte Carlo's; the PDE refuses
+the models it does not price, and its choice is announced.
+"""
+
+import math
+
+import pytest
+from test_forward_curve import SNAP, store  # noqa: F401 (fixture)
+from test_scripted_typed import V, _bs_call
+
+from app import pde_library
+from app import pricing_service as ps
+from app import product_templates as pt
+from app.schemas import ScriptedProductRequest
+
+
+def _typed(product, **kw):
+    base = dict(
+        product=product,
+        valuation_date=V,
+        spot=80.0,
+        vol=0.3,
+        dividend=0.02,
+        rate=0.05,
+        n_paths=200_000,
+        seed=4,
+    )
+    return ScriptedProductRequest(**{**base, **kw})
+
+
+def test_every_pde_product_is_in_the_library_with_its_terms():
+    for slug, spec in pde_library.PDE_PRODUCTS.items():
+        names = {p.name for p in pt.get(slug).params}
+        for level in (spec.lower, spec.upper):
+            assert level is None or level in names, slug
+        if spec.payoff != "payout":
+            assert "strike" in names, slug
+        if spec.payoff != "vanilla":
+            assert "payout" in names, slug
+
+
+def test_the_typed_european_is_black_scholes():
+    pde = ps.price_scripted_product(
+        _typed("european-call", engine="pde", greeks_method="aad")
+    )
+    exact = ps.price_scripted_product(_typed("european-call", engine="analytic"))
+    T = float(exact.diagnostics.split("T = ")[1].split(" ")[0])
+    # The closed form's T is a day shorter (its probe starts a day later);
+    # the PDE prices to the script's last date from the valuation date.
+    T_pde = T + 1.0 / 365.0
+    assert pde.npv == pytest.approx(_bs_call(80, 80, 0.05, 0.02, 0.3, T_pde), rel=2e-4)
+    assert pde.mc_std_error == 0.0
+    assert pde.discretisation_bias is not None
+    assert abs(pde.discretisation_bias) < 1e-3 * pde.npv
+    assert pde.greeks.gamma is not None and pde.greeks.vega is not None
+    assert pde.model_choice.code == "pde_default"
+    assert "Monte Carlo stays available" in pde.model_choice.reason
+
+
+@pytest.mark.parametrize(
+    "product",
+    ["american-put", "up-and-out-call", "down-and-in-put", "one-touch"],
+)
+def test_the_pde_is_the_scripts_monte_carlo(product):
+    pde = ps.price_scripted_product(_typed(product, engine="pde", greeks_method="none"))
+    mc = ps.price_scripted_product(
+        _typed(product, model="black_scholes", greeks_method="none")
+    )
+    # Longstaff-Schwartz is a lower bound: the American only from above.
+    tol = 4 * mc.mc_std_error + 2e-3 * abs(pde.npv) + 1e-3
+    if product == "american-put":
+        assert mc.npv - 4 * mc.mc_std_error < pde.npv < mc.npv + 0.02 * pde.npv
+    else:
+        assert abs(pde.npv - mc.npv) < tol, (pde.npv, mc.npv, mc.mc_std_error)
+
+
+def test_the_double_no_touch_is_its_exact_simulation():
+    # The library's Monte Carlo conditions on both knock-outs of a close and
+    # comes out 1.6 % above (#467). The reference simulates
+    # Black-Scholes exactly on the script's 123 closes (numpy, 1,000,000
+    # paths, seed 7, 2026-12-07): 15.114 +- 0.035; a 1600 x 8000 PDE gives
+    # 15.1256.
+    pde = ps.price_scripted_product(
+        _typed("double-no-touch", engine="pde", greeks_method="none")
+    )
+    assert abs(pde.npv - 15.114) < 4 * 0.035
+    assert abs(pde.npv - 15.1256) < 0.01
+
+
+def test_the_pde_refuses_a_model_it_does_not_price():
+    with pytest.raises(ValueError, match="engine='mc'"):
+        ps.price_scripted_product(
+            _typed("european-call", engine="pde").model_copy(update={"model": "heston"})
+        )
+    with pytest.raises(ValueError, match="has no PDE"):
+        ps.price_scripted_product(_typed("asian-call", engine="pde"))
+
+
+def test_on_the_market_the_european_is_the_local_vol_monte_carlo(store):  # noqa: F811
+    req = dict(product="european-put", ticker="AAA", valuation_date=SNAP, maturity=0.75)
+    pde = ps.price_scripted_product(ScriptedProductRequest(**req, engine="pde"))
+    mc = ps.price_scripted_product(
+        ScriptedProductRequest(**req, model="local_vol", n_paths=200_000, seed=3)
+    )
+    assert pde.model_choice.model == "local_vol"
+    assert abs(pde.npv - mc.npv) < 4 * mc.mc_std_error + 1e-3 * pde.npv
+    assert math.isfinite(pde.greeks.gamma)

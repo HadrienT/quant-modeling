@@ -701,13 +701,17 @@ class ScriptedProductRequest(ScriptPricingInputs):
         le=30.0,
         description="A swaption's (first) exercise, in years. None: one year.",
     )
-    engine: Literal["mc", "analytic"] = Field(
+    engine: Literal["mc", "analytic", "pde"] = Field(
         "mc",
         description=(
             "'mc': the script under `model` (Monte-Carlo). 'analytic': the "
             "closed form, for the products that have one (the European and "
             "digital calls and puts, the forward): Black-Scholes at the "
-            "at-the-money implied vol of the ticker's stored smile."
+            "at-the-money implied vol of the ticker's stored smile. 'pde': "
+            "the 1D finite-difference PDE under local vol ('auto' or "
+            "'local_vol') or Black-Scholes, for the vanillas, digitals, "
+            "Americans and single-asset barriers (blueprint/wp/33-pde.md): "
+            "the Pricing page's default for them."
         ),
     )
 

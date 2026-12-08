@@ -1,0 +1,53 @@
+#include "quantModeling/engines/pde/core/events.hpp"
+
+namespace quantModeling::pde
+{
+    void shift_values(const Grid1D &grid, std::vector<Real> &u, Real c, const PdeKnockOut *ko, std::size_t offset,
+                      std::size_t stride)
+    {
+        const auto &x = grid.x;
+        const std::size_t n = x.size();
+        std::vector<Real> old(n);
+        for (std::size_t i = 0; i < n; ++i)
+            old[i] = u[offset + i * stride];
+        const bool dir_lo = ko != nullptr && ko->continuous && ko->has_lower();
+        const bool dir_hi = ko != nullptr && ko->continuous && ko->has_upper();
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            Real &ui = u[offset + i * stride];
+            const Real xs = x[i] + c;
+            if ((xs < x[0] && dir_lo) || (xs > x[n - 1] && dir_hi))
+            {
+                ui = ko->rebate;
+                continue;
+            }
+            if ((dir_lo && i == 0) || (dir_hi && i + 1 == n))
+                continue; // the barrier itself keeps its rebate
+            while (k + 2 < n && x[k + 1] < xs)
+                ++k;
+            while (k > 0 && x[k] > xs)
+                --k;
+            const Real y0 = std::exp(x[k]), y1 = std::exp(x[k + 1]), ys = std::exp(xs);
+            const Real w = (ys - y0) / (y1 - y0);
+            ui = old[k] + w * (old[k + 1] - old[k]);
+        }
+    }
+
+    void knock_out(const Grid1D &grid, std::vector<Real> &u, const PdeKnockOut &ko, Real S0, std::size_t offset,
+                   std::size_t stride)
+    {
+        const Real xl = ko.has_lower() ? std::log(ko.lower / S0) : -std::numeric_limits<Real>::infinity();
+        const Real xu = ko.has_upper() ? std::log(ko.upper / S0) : std::numeric_limits<Real>::infinity();
+        for (std::size_t i = 0; i < grid.size(); ++i)
+        {
+            Real &ui = u[offset + i * stride];
+            const Real xi = grid.x[i];
+            if (xi < xl || xi > xu)
+                ui = ko.rebate;
+            else if (xi == xl || xi == xu)
+                ui = 0.5 * (ui + ko.rebate);
+        }
+    }
+
+} // namespace quantModeling::pde

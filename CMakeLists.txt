@@ -63,6 +63,7 @@ target_sources(quantModeling
         src/market/calendars.cpp
         src/market/schedule.cpp
         src/engines/base.cpp
+        src/engines/analytic/barrier.cpp
         src/engines/analytic/black_scholes.cpp
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
@@ -71,13 +72,18 @@ target_sources(quantModeling
         src/engines/mc/black_scholes.cpp
         src/engines/tree/binomial.cpp
         src/engines/tree/trinomial.cpp
+        src/engines/pde/core/events.cpp
         src/engines/pde/core/grid.cpp
         src/engines/pde/core/lcp.cpp
         src/engines/pde/core/operator_1d.cpp
+        src/engines/pde/core/payoff.cpp
         src/engines/pde/core/time_stepping.cpp
         src/engines/pde/pde_model_1d.cpp
         src/engines/pde/pde_solver_1d.cpp
+        src/engines/pde/pde_solver_2d.cpp
         src/engines/pde/pde_engine_1d.cpp
+        src/engines/pde/pde_forward_1d.cpp
+        src/engines/pde/pde_pricing.cpp
         src/market/discount_curve.cpp
         src/market/forward_curve.cpp
         src/market/curve_bootstrap.cpp
@@ -129,6 +135,7 @@ target_sources(quantModeling
         src/market/vol_surface_pipeline.cpp
         src/market/sabr_calibration.cpp
         src/market/slv_calibration.cpp
+        src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
         src/market/calibration/levenberg_marquardt.cpp
@@ -177,6 +184,7 @@ target_sources(quantModeling
         src/pricers/script_builders.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_vanilla_lv.cpp
+        src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_asian_lookback_script.cpp
         src/pricers/adapters/equity_multi_asset_script.cpp
         src/pricers/adapters/equity_realised_variance_script.cpp
@@ -224,6 +232,7 @@ if(QM_ENABLE_CUDA)
           src/gpu/script.cu
           src/gpu/exposure.cu
           src/gpu/slv_calibration.cu
+          src/gpu/pde_adi.cu
   )
   target_link_libraries(quantModeling PUBLIC CUDA::cudart_static)
   target_compile_options(quantModeling PRIVATE
@@ -434,6 +443,10 @@ if(QM_BUILD_TESTS)
     tests/testBinomial.cpp
     tests/testTrinomial.cpp
     tests/testPDE.cpp
+    tests/testPDEBarrier.cpp
+    tests/testPDEForward.cpp
+    tests/testPDEHeston.cpp
+    tests/testSLVPDE.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp
@@ -560,6 +573,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuMlqmc.cpp
       tests/gpu/testGpuExposure.cpp
       tests/gpu/testGpuSlvCalibration.cpp
+      tests/gpu/testGpuPdeAdi.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
@@ -595,6 +609,9 @@ endif()
 # error, not paths per second. A command-line tool like the CLI: the wheel
 # build has neither.
 if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
+  # WP 33 lot G: a strip of strikes by the 2D ADI PDE, CPU against GPU.
+  add_executable(qm_gpu_pde_adi_bench benchmarks/gpu_pde_adi.cpp)
+  target_link_libraries(qm_gpu_pde_adi_bench PRIVATE quantModeling)
   add_executable(qm_gpu_bench benchmarks/gpu_time_to_error.cpp)
   target_link_libraries(qm_gpu_bench PRIVATE quantModeling)
   # Lot X7 of blueprint/wp/23-xva.md: the exposure of a netting set, time for

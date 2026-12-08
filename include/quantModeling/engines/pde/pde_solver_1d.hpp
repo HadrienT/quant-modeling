@@ -2,13 +2,16 @@
 #define ENGINE_PDE_PDE_SOLVER_1D_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/pde/core/events.hpp"
 #include "quantModeling/engines/pde/core/grid.hpp"
 #include "quantModeling/engines/pde/core/lcp.hpp"
 #include "quantModeling/engines/pde/core/time_stepping.hpp"
 #include "quantModeling/engines/pde/pde_model_1d.hpp"
 
 #include <cstddef>
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -47,7 +50,13 @@ namespace quantModeling::pde
         std::vector<Real> kinks;
         /// Early exercise, if any.
         std::optional<PdeExercise> exercise;
+        /// A knock-out, if any (not with early exercise).
+        std::optional<PdeKnockOut> knock_out;
     };
+
+    /// A segment of the forward curve shorter than this (years) is a jump
+    /// (a proportional dividend, WP 33 §4.6): about five minutes.
+    inline constexpr Time kJumpSegment = 1e-5;
 
     struct PdeSettings1D
     {
@@ -80,8 +89,22 @@ namespace quantModeling::pde
         Real gamma = 0.0;
         Real theta = 0.0;                   ///< dV/dt at fixed S, per year
         PdeScheme scheme = PdeScheme::Auto; ///< the scheme Auto resolved to
+        /// Whether the grid is x = ln(S/S0) (a knock-out) rather than
+        /// ln(S/F(t)).
+        bool spot_frame = false;
     };
 
+    /**
+     * @brief Solves the problem backward from maturity to today.
+     *
+     * Without a knock-out the grid is x = ln(S/F(t)): the carry is not a
+     * coefficient, and a proportional dividend (a jump of F) needs no event.
+     * With one, the grid is x = ln(S/S0), the carry d ln F/dt enters as a
+     * drift, constant between the curve's pillars (the time grid lands on
+     * each), and a jump of F (a segment of the curve shorter than
+     * kJumpSegment) moves the values by interpolation:
+     * U(t-, x) = U(t+, x + ln F(t+)/F(t-)).
+     */
     PdeSolution1D solve_pde_1d(const PdeProblem1D &problem, const IPdeModel1D &model,
                                const PdeSettings1D &settings);
 

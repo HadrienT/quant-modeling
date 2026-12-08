@@ -864,6 +864,24 @@ def options_chain_iv_expiries(ticker: str, as_of: date) -> List[ChainIvExpiry]:
     ]
 
 
+def options_chain_iv_dividends(ticker: str, as_of: date) -> List[Tuple[float, float]]:
+    """The discrete cash dividends a ticker's American forwards were computed
+    with on `as_of` (options.chain_iv_dividends, data-ingest#41): (ttm,
+    amount), in ex-date order. Empty when none is stored (an index priced by
+    parity, a ticker on the trailing yield) or the table does not exist."""
+    with _cursor() as cur:
+        cur.execute("SELECT to_regclass('options.chain_iv_dividends')")
+        if cur.fetchone()[0] is None:
+            return []
+        cur.execute(
+            "SELECT ttm, amount FROM options.chain_iv_dividends "
+            "WHERE ticker = %s AND date = %s AND ttm > 0 ORDER BY ttm",
+            (ticker.upper(), as_of),
+        )
+        rows = cur.fetchall()
+    return [(float(r[0]), float(r[1])) for r in rows]
+
+
 # ── prices.sp500_daily / prices.dividend_yields, for the vol-surface pipeline ──
 
 # A close or a trailing yield older than this is treated as absent rather

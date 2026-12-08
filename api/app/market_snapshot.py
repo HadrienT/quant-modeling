@@ -546,7 +546,10 @@ def _local_vol_market(
         else:
             years = DEFAULT_HORIZON_YEARS
         carry = chain_iv.MarketCarry.at(expiries, spot, max(years, 1.0 / 365.0), rate)
-        curve = chain_iv.MarketCurve.of(expiries, spot, typed_rate)
+        # The projected discrete dividends the forwards were built with:
+        # jumps of the forward at their ex-dates (WP 33 §4.6).
+        dividends = read_store(db.options_chain_iv_dividends, ticker, snap) or []
+        curve = chain_iv.MarketCurve.of(expiries, spot, typed_rate, dividends)
         rate, dividend = carry.rate, carry.dividend
         div_row = None
     else:
@@ -667,7 +670,7 @@ def _local_vol_market(
                 "severity": "info",
                 "message": (
                     f"The market's forward curve (options.chain_iv, "
-                    f"{len(curve.times)} expiries to {curve.times[-1]:.2f}y): a "
+                    f"{curve.n_expiries} expiries to {curve.times[-1]:.2f}y): a "
                     "simulation on one underlying reads every date's own forward "
                     "and discount, and a closed form the curve's at its expiry. "
                     f"Several underlyings and Hull-White take the flat carry at "
@@ -677,6 +680,35 @@ def _local_vol_market(
                 ),
             }
         )
+        if curve.dividends:
+            first_t, first_d, first_delta = curve.dividends[0]
+            warnings.append(
+                {
+                    "code": "discrete_dividends",
+                    "severity": "info",
+                    "message": (
+                        f"{len(curve.dividends)} projected dividends (the schedule "
+                        "the market's forwards were built with) drop the forward "
+                        "on their ex-dates, as proportional dividends: the first "
+                        f"{first_d:.4g} in {first_t:.3f}y, "
+                        f"{first_delta:.3%} of the forward. Barriers, Americans "
+                        "and every date between expiries see the drop; the "
+                        "expiries' forwards are unchanged."
+                    ),
+                }
+            )
+        else:
+            warnings.append(
+                {
+                    "code": "continuous_dividends",
+                    "severity": "info",
+                    "message": (
+                        "No discrete dividend schedule is stored for this "
+                        "underlying on this date: the carry between expiries is "
+                        "continuous."
+                    ),
+                }
+            )
         if carry.typed:
             warnings.append(
                 {

@@ -1,0 +1,206 @@
+#ifndef ENGINE_PDE_PDE_SOLVER_2D_HPP
+#define ENGINE_PDE_PDE_SOLVER_2D_HPP
+
+#include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/pde/core/events.hpp"
+#include "quantModeling/engines/pde/core/grid.hpp"
+#include "quantModeling/engines/pde/pde_forward_1d.hpp"
+#include "quantModeling/engines/pde/pde_solver_1d.hpp"
+#include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/models/equity/heston.hpp"
+#include "quantModeling/models/volatility.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <vector>
+
+namespace quantModeling::pde
+{
+    /**
+     * @brief A stochastic-volatility diffusion as the 2D PDE sees it
+     *        (blueprint/wp/33-pde.md §4.1): Heston's variance, and a
+     *        leverage L(t, S) on the spot's volatility (SLV, P4; 1 for
+     *        Heston):
+     *            dS/S = (r - q) dt + L(t, S) sqrt(v) dW1,
+     *            dv   = kappa (theta - v) dt + xi sqrt(v) dW2,  d<W1,W2> = rho dt,
+     *        the carry from the forward curve.
+     */
+    struct PdeModel2D
+    {
+        ForwardCurve curve = ForwardCurve::flat(100.0, 0.0, 0.0);
+        HestonParams heston;
+        /// L(t, S) on the spots S (sized as `out`); empty for L = 1. Read at
+        /// each step's midpoint, so that a leverage piecewise constant in
+        /// time (the SLV staircase) is exact between `breaks`.
+        std::function<void(Time t, const std::vector<Real> &S, std::vector<Real> &out)> leverage;
+        /// Times where the leverage jumps: the time grid lands on each.
+        std::vector<Time> breaks;
+    };
+
+    /// The splitting schemes of in 't Hout & Foulon (2010) and in 't Hout &
+    /// Welfert (2007), each with the theta they recommend.
+    enum class AdiScheme
+    {
+        Douglas,            ///< theta = 1/2
+        CraigSneyd,         ///< theta = 1/2
+        ModifiedCraigSneyd, ///< theta = 1/3 (default)
+        HundsdorferVerwer   ///< theta = 1/2 + sqrt(3)/6
+    };
+
+    struct PdeSettings2D
+    {
+        std::size_t x_intervals = 200;
+        std::size_t v_intervals = 100;
+        std::size_t time_steps = 100;
+        AdiScheme scheme = AdiScheme::ModifiedCraigSneyd;
+        /// Damping: the first steps (after maturity and after each event)
+        /// replaced by two implicit Douglas (theta = 1) half steps each
+        /// (Rannacher's idea for ADI, in 't Hout & Foulon 2010 §4).
+        std::size_t damping_steps = 2;
+        /// x's half-width in standard deviations of ln S at maturity, at the
+        /// larger of v0 and theta; the sinh alpha in the same units.
+        Real domain_stddevs = 6.0;
+        Real x_concentration = 1.0;
+        /// v's upper end: max(v_max_factor * max(v0, theta), v_max_floor).
+        /// The floor is in 't Hout & Foulon (2010)'s V = 5: measured on
+        /// 2026-12-08 with xi = 0.9 (Feller ratio 0.1), V = 1 cut the
+        /// variance's tail and moved out-of-the-money prices by 0.4 %;
+        /// V = 3 or 5 agree with COS (L = 20) within 1e-4.
+        Real v_max_factor = 5.0;
+        Real v_max_floor = 5.0;
+        /// The v grid's sinh alpha as a share of v_max: in 't Hout & Foulon
+        /// take V / 500.
+        Real v_concentration = 1.0 / 500.0;
+    };
+
+    struct PdeSolution2D
+    {
+        Grid1D xgrid, vgrid; ///< xgrid on ln(S/F(t)) or ln(S/S0) (spot_frame)
+        std::vector<Real> u; ///< U(0, x_i, v_j) at i + nx j
+        Real value = 0.0;    ///< V(0, S0, v0)
+        Real delta = 0.0;
+        Real gamma = 0.0;
+        Real dv0 = 0.0; ///< dV/dv0
+        bool spot_frame = false;
+    };
+
+    /**
+     * @brief The 2D backward solve of a PdeProblem1D's product under a
+     *        stochastic-volatility model (blueprint/wp/33-pde.md lot P3,
+     *        §4.3-§4.5): the payoff, early exercise (continuous or on dates,
+     *        by Ikonen & Toivanen's splitting inside each ADI step, as
+     *        Haentjens & in 't Hout 2015) and knock-outs (as in 1D, on the
+     *        spot), all events landed on by the time grid.
+     *
+     * Operator, on U the forward value (units of the bond to T), with
+     * x = ln(S/F(t)) (or ln(S/S0) with a knock-out, the carry then a drift):
+     *   A1 = (1/2) L^2 v (U_xx - U_x)            x-lines, the 1D martingale operator
+     *   A2 = (1/2) xi^2 v U_vv + kappa (theta - v) U_v     v-lines
+     *   A0 = rho xi L v U_xv                       explicit (9-point stencil)
+     * At v = 0 the PDE itself, kappa theta U_v (forward difference: Ekström
+     * & Tysk 2010), which holds whether Feller does or not; at v_max,
+     * U_v = 0; in x, linear in S (or the knock-out's rebate). The v drift
+     * is upwinded where central differences would lose monotonicity.
+     */
+    PdeSolution2D solve_pde_2d(const PdeProblem1D &problem, const PdeModel2D &model, const PdeSettings2D &settings);
+
+    struct SlvPdeSettings
+    {
+        std::size_t x_intervals = 200;
+        std::size_t v_intervals = 100;
+        /// Steps over [0, T]; the first two (after the Dirac) and the last
+        /// two are each two implicit half steps (forward_plan).
+        std::size_t time_steps = 200;
+        std::size_t rannacher_steps = 2;
+        Real domain_stddevs = 6.0;
+        Real x_concentration = 1.0;
+        Real v_max_factor = 5.0;
+        Real v_max_floor = 5.0;
+        Real v_concentration = 1.0 / 500.0;
+        /// L is held in [floor, cap], as the particles' (slv_calibration.hpp).
+        Real leverage_floor = 1e-3;
+        Real leverage_cap = 5.0;
+        /// E[v | x_i] = (sum_j v_j p_ij + eps vbar) / (sum_j p_ij + eps), eps
+        /// this share of the largest node mass: where the density has no
+        /// mass the conditional mean falls back on the unconditional one.
+        Real mass_regularisation = 1e-6;
+        /// 0: the leverage of a step from p(t_n) alone (the lag). k > 0:
+        /// k corrections, each re-reading it from (p(t_n) + p(t_n+1)) / 2 of
+        /// the previous pass and redoing the step (a fixed point, §4.9).
+        std::size_t corrector_iterations = 0;
+        /// The Douglas theta of the forward steps (the implicit half steps
+        /// after the Dirac and before T take 1).
+        Real douglas_theta = 0.5;
+        /// Douglas, or modified Craig-Sneyd (theta 1/3), whose transpose is
+        /// taken stage by stage: second order in time with the mixed term,
+        /// where Douglas is first order.
+        AdiScheme scheme = AdiScheme::ModifiedCraigSneyd;
+        /// Step ends t_k = T (k / N)^time_power: 1 uniform, 2 the
+        /// square-root time change of Reisinger & Whitley (2012), dense
+        /// where the density is still near its Dirac.
+        Real time_power = 1.0;
+    };
+
+    /**
+     * @brief The forward (Fokker-Planck) solve of the 2D model as the exact
+     *        adjoint of a Douglas ADI step (blueprint/wp/33-pde.md §4.8,
+     *        §4.9), and the SLV leverage built on it step by step.
+     *
+     * A backward Douglas step is M = P2 P1 (I + h A - theta h A1)
+     * - theta h P2 A2, P_k = (I - theta h A_k)^-1; the forward step applies
+     * M^T to the node masses p, from a Dirac at (S0, v0). Every operator
+     * annihilates 1 and e^x, so mass and forward are conserved to rounding,
+     * whether Feller holds or not (the v = 0 boundary's adjoint keeps the
+     * mass that reaches it).
+     *
+     * With a local vol, the leverage of step n, on (t_n, t_n+1], comes from
+     * p(t_n) (the lag of Saporito, Yang & Zubelli 2017, appendix A):
+     *   L^2(x_i) = sigma_Dupire^2(t_mid, S_i) sum_j p_ij / sum_j v_j p_ij.
+     * Without one, the model's own leverage hook (or 1) is used: a plain
+     * forward solve, the adjoint of backward_on_plan_2d.
+     */
+    struct SlvPdeCalibration
+    {
+        Grid1D xgrid, vgrid; ///< x = ln(S/F(t))
+        std::vector<PdeStep> plan;
+        /// leverage[n][i]: L on step n at x node i.
+        std::vector<std::vector<Real>> leverage;
+        /// The Douglas theta step n took, and whether it was a modified
+        /// Craig-Sneyd step instead.
+        std::vector<Real> theta;
+        std::vector<char> mcs;
+        std::vector<Real> p; ///< node masses at T, i + nx j
+        Real mass = 0.0, forward_ratio = 0.0;
+        /// Mass at T on nodes whose leverage sat on the floor or cap, summed
+        /// over the steps and divided by their count.
+        Real clamped_mass = 0.0;
+        std::size_t anchor_x = 0, anchor_v = 0;
+    };
+
+    SlvPdeCalibration solve_forward_2d(const PdeModel2D &model, Time T, const IVolatility *local_vol,
+                                       const SlvPdeSettings &settings = {});
+
+    /// The backward Douglas solve of u_T over the calibration's plan and
+    /// leverage: U(0) on its grid (units of the bond to T).
+    std::vector<Real> backward_on_plan_2d(const PdeModel2D &model, const SlvPdeCalibration &cal, Time T,
+                                          std::vector<Real> u_T);
+
+    /// A strip of European options of one maturity under one constant
+    /// operator (Heston, no leverage), on one grid concentrated at the spot:
+    /// the batch the GPU lot (G, #463) runs, `on_gpu` or by the CPU's own
+    /// steps on the same grid and plan. values[b] = V(0, S0, v0) of
+    /// strikes[b].
+    struct PdeStrip2D
+    {
+        Grid1D xgrid, vgrid;
+        std::vector<Real> values;
+        bool on_gpu = false;
+    };
+
+    PdeStrip2D solve_pde_2d_strip(const PdeModel2D &model, Time T, const std::vector<Real> &strikes, bool is_call,
+                                  const PdeSettings2D &settings, bool on_gpu, int device = 0);
+
+} // namespace quantModeling::pde
+
+#endif

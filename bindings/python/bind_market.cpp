@@ -676,6 +676,46 @@ void register_market(py::module_ &m)
           py::arg("steps_per_year") = 400, py::arg("seed") = 1,
           "Implied-vol errors of given rough Bergomi (H, eta, rho) on targets [(ttm, k, vol)] and a "
           "forward variance curve, on the calibration's paths: iv_rmse, iv_worst, n_quotes, iv_errors.");
+    m.def(
+        "calibrate_slv_leverage_pde",
+        [](double spot, double rate, double dividend, const std::map<std::string, double> &heston,
+           const std::vector<double> &K_grid, const std::vector<double> &T_grid,
+           const std::vector<double> &sigma_loc_flat, const std::vector<double> &forward_times,
+           const std::vector<double> &forwards, const std::vector<double> &forward_dfs, std::size_t x_intervals,
+           std::size_t v_intervals, double steps_per_year)
+        {
+            using namespace quantModeling;
+            const HestonParams h = heston_from_py(heston);
+            SLVPdeCalibrationSettings settings;
+            settings.x_intervals = x_intervals;
+            settings.v_intervals = v_intervals;
+            settings.steps_per_year = steps_per_year;
+            SLVLeverageGrid grid;
+            {
+                py::gil_scoped_release release;
+                const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
+                grid = calibrate_slv_leverage_pde(spot, rate, dividend, h, K_grid, T_grid, sigma_loc_flat, settings,
+                                                  curve ? &*curve : nullptr);
+            }
+            py::dict out;
+            out["K_grid"] = grid.K_grid;
+            out["T_grid"] = grid.T_grid;
+            out["leverage_flat"] = grid.leverage;
+            out["clamped_mass"] = grid.clamped_mass;
+            out["leverage_floor"] = settings.leverage_floor;
+            out["leverage_cap"] = settings.leverage_cap;
+            out["method"] = std::string("pde");
+            return out;
+        },
+        py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("K_grid"),
+        py::arg("T_grid"), py::arg("sigma_loc_flat"), py::arg("forward_times") = std::vector<double>{},
+        py::arg("forwards") = std::vector<double>{}, py::arg("forward_dfs") = std::vector<double>{},
+        py::arg("x_intervals") = quantModeling::SLVPdeCalibrationSettings{}.x_intervals,
+        py::arg("v_intervals") = quantModeling::SLVPdeCalibrationSettings{}.v_intervals,
+        py::arg("steps_per_year") = quantModeling::SLVPdeCalibrationSettings{}.steps_per_year,
+        "The SLV leverage by the forward Fokker-Planck PDE (WP 33 P4, #456): deterministic, no seed. The same "
+        "dict as calibrate_slv_leverage (its own K and T grids, a staircase in T).");
+
     m.def("calibrate_slv_leverage", &calibrate_slv_leverage_impl, py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("K_grid"),
           py::arg("T_grid"), py::arg("sigma_loc_flat"), py::arg("n_particles") = 50000,

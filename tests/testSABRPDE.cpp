@@ -35,7 +35,8 @@ namespace quantModeling
         for (std::size_t i = 0; i < strikes.size(); ++i)
         {
             const Real reference = black76_call_price(kForward, strikes[i], ttm, alpha, 1.0);
-            EXPECT_NEAR(result.call_prices[i], reference, 0.02) << "strike=" << strikes[i];
+            // 0.02 before the forward core (WP 33 P2): its worst is 8.6e-4.
+            EXPECT_NEAR(result.call_prices[i], reference, 0.002) << "strike=" << strikes[i];
         }
     }
 
@@ -49,7 +50,8 @@ namespace quantModeling
             for (std::size_t i = 0; i < strikes.size(); ++i)
             {
                 const Real reference = black76_call_price(kForward, strikes[i], ttm, 0.35, 1.0);
-                EXPECT_NEAR(result.call_prices[i], reference, 0.03) << "ttm=" << ttm << " strike=" << strikes[i];
+                // 0.03 before the forward core (WP 33 P2).
+                EXPECT_NEAR(result.call_prices[i], reference, 0.003) << "ttm=" << ttm << " strike=" << strikes[i];
             }
         }
     }

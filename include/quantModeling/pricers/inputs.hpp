@@ -7,6 +7,7 @@
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/instruments/equity/lookback.hpp"
 #include "quantModeling/pricers/context.hpp"
+#include <string>
 #include <vector>
 
 namespace quantModeling
@@ -107,6 +108,9 @@ namespace quantModeling
         bool compute_greeks = true;
         int seed = 1;
         Real mc_epsilon = 0.0;
+        /// The PDE engine's grid (EngineKind::PDEFiniteDifference).
+        int pde_space_steps = 800;
+        int pde_time_steps = 400;
     };
 
     struct DigitalBSInput
@@ -260,6 +264,77 @@ namespace quantModeling
         int n_paths = 200000;
         int seed = 1;
         bool mc_antithetic = true;
+    };
+
+    /**
+     * @brief A one-asset product for the 1D PDE under local vol on a
+     *        forward curve (blueprint/wp/33-pde.md P1, decision D6): a
+     *        vanilla or cash digital, European, American or Bermudan, with
+     *        an optional knock-out or knock-in on one or two barriers.
+     *
+     * The curve is (forward_times, forwards, forward_dfs) when given, the
+     * flat (rate, dividend) curve otherwise; a proportional dividend is a
+     * jump of the forwards (two pillars a moment apart). The surface is the
+     * K x T grid of LocalVolSurface, or the flat `vol` when empty.
+     */
+    struct PdeLocalVolInput
+    {
+        Real spot = 100.0;
+        Real rate = 0.0;
+        Real dividend = 0.0;
+        std::vector<Time> forward_times;
+        std::vector<Real> forwards;
+        std::vector<Real> forward_dfs;
+        LocalVolSurface surface;
+        Real vol = 0.2;
+
+        bool is_call = true;
+        Real strike = 100.0;
+        Time maturity = 1.0;
+        /// Pays `cash` when in the money instead of the vanilla payoff.
+        bool digital = false;
+        /// Pays `cash` at maturity whatever the spot (a touch or no-touch
+        /// with a barrier); the strike is then unused.
+        bool fixed_payout = false;
+        Real cash = 1.0;
+        Real notional = 1.0;
+
+        /// "european", "american" or "bermudan" (exercise_dates, before
+        /// maturity).
+        std::string exercise = "european";
+        std::vector<Time> exercise_dates;
+
+        /// 0 for none; both for a double barrier.
+        Real lower_barrier = 0.0;
+        Real upper_barrier = 0.0;
+        Real rebate = 0.0;
+        /// A knock-in (single barrier) rather than a knock-out.
+        bool knock_in = false;
+        /// Empty: continuous monitoring; otherwise the monitoring dates.
+        std::vector<Time> monitoring_dates;
+
+        int space_steps = 400;
+        int time_steps = 200;
+        PdeScheme scheme = PdeScheme::Auto;
+        /// Vega (local vol +-1 point) and rho (+-1 bp) by bumps.
+        bool compute_greeks = true;
+    };
+
+    /**
+     * @brief The same product as PdeLocalVolInput, under Heston or SLV, for
+     *        the 2D PDE (blueprint/wp/33-pde.md P3, P4). SLV when
+     *        leverage_flat is given: L(t, S) on (lev_K_grid, lev_T_grid),
+     *        K-major, read as the Monte Carlo reads it (bilinear in S, a
+     *        staircase in t: mc::leverage_staircase).
+     */
+    struct PdeStochVolInput
+    {
+        PdeLocalVolInput product; ///< its surface and vol are ignored
+        Real v0 = 0.04, kappa = 1.5, theta = 0.04, xi = 0.3, rho = -0.6;
+        std::vector<Real> lev_K_grid, lev_T_grid, leverage_flat;
+        int x_steps = 200;
+        int v_steps = 100;
+        int t_steps = 100;
     };
 
     /**
