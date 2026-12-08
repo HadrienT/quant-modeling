@@ -35,6 +35,7 @@ on speed, **adopt its algorithm** in our code and cite it.
 | Runtime compilation of scripts for the GPU | NVRTC | **adopted** (WP 26 P1b, approved 2026-11-10) | Removes the interpreter's dispatch and register pressure; link `libnvrtc_static` (runtime image has no toolkit) |
 | CPU linear algebra | Eigen | in use | `find_package(Eigen3)`, correlation factors, multi-asset models |
 | Unit tests, micro-benchmarks | GoogleTest, google-benchmark | in use | |
+| Batched tridiagonal solves of the 2D ADI PDE (WP 33 lot G) | cuSPARSE `gtsv2StridedBatch` / `gtsv2_nopivot` | **not adopted (not measured)** | A strip of problems shares one operator, so the Thomas factorisation of every line is done once on the host with the CPU's arithmetic and the GPU only substitutes (one thread a line, the batch fastest in memory): cuSPARSE refactorises at every call, wants each system contiguous (our x-lines are, our v-lines are strided), would add a library to the wheel, and its CR/PCR order would not be the CPU's Thomas (GPU = CPU within 6e-15 now). To measure against when the batch is small: at 64 problems the line solves are 76 % of the GPU time with 6,400 threads a launch (nsys, 2026-12-08) |
 
 ## Candidates to evaluate when the need comes
 

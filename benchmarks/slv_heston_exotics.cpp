@@ -24,7 +24,8 @@
 // Keys (defaults in brackets): paths [262144] a seed, seeds [8], particles
 // [50000], cseed [1] (the calibration's particles), max_dt [1/504] (the calibration's step, also the pricing's),
 // tau [the default], cdevice [gpu] (cpu or gpu), scheme [qe] (the pricing's
-// variance scheme, euler or qe), threads [16].
+// variance scheme, euler or qe), threads [16], calibrator [particles] (pde:
+// the forward Fokker-Planck PDE of WP 33 P4, pde_steps [80] a year).
 //
 // Products, s0 = 100, one year, daily fixings:
 //   call        European call, K = 100
@@ -96,7 +97,7 @@ namespace
 
     std::map<std::string, std::string> parse(int argc, char **argv)
     {
-        std::map<std::string, std::string> kv{{"case", "cui"}, {"paths", "262144"}, {"seeds", "8"}, {"particles", "50000"}, {"cseed", "1"}, {"max_dt", "0.001984126984126984"}, {"tau", ""}, {"cdevice", "gpu"}, {"scheme", "qe"}, {"threads", "16"}};
+        std::map<std::string, std::string> kv{{"case", "cui"}, {"paths", "262144"}, {"seeds", "8"}, {"particles", "50000"}, {"cseed", "1"}, {"max_dt", "0.001984126984126984"}, {"tau", ""}, {"cdevice", "gpu"}, {"scheme", "qe"}, {"threads", "16"}, {"calibrator", "particles"}, {"pde_steps", "80"}};
         for (int a = 1; a < argc; ++a)
         {
             const std::string s = argv[a];
@@ -144,7 +145,13 @@ int main(int argc, char **argv)
     if (!kv["tau"].empty())
         cal.tikhonov_tau = std::stod(kv["tau"]);
     cal.device = kv["cdevice"] == "gpu" ? SLVCalibrationDevice::gpu : SLVCalibrationDevice::cpu;
-    const SLVLeverageGrid g = calibrate_slv_leverage(kS0, 0.0, 0.0, h, K_grid, T_grid, sigma_loc, cal);
+    SLVPdeCalibrationSettings pde_cal;
+    pde_cal.steps_per_year = std::stod(kv["pde_steps"]);
+    const bool by_pde = kv["calibrator"] == "pde";
+    if (by_pde)
+        std::printf("calibrator: the forward PDE (#456), %g steps a year\n", pde_cal.steps_per_year);
+    const SLVLeverageGrid g = by_pde ? calibrate_slv_leverage_pde(kS0, 0.0, 0.0, h, K_grid, T_grid, sigma_loc, pde_cal)
+                                     : calibrate_slv_leverage(kS0, 0.0, 0.0, h, K_grid, T_grid, sigma_loc, cal);
     const auto t2 = std::chrono::steady_clock::now();
     std::printf("case %s: v0 %.4f kappa %.3f theta %.4f xi %.3f rho %.3f, Feller %.2f\n", kv["case"].c_str(), h.v0,
                 h.kappa, h.theta, h.xi, h.rho, 2.0 * h.kappa * h.theta / (h.xi * h.xi));

@@ -3,6 +3,7 @@
 #include "quantModeling/engines/pde/core/operator_1d.hpp"
 #include "quantModeling/engines/pde/core/payoff.hpp"
 #include "quantModeling/engines/pde/core/tridiagonal.hpp"
+#include "quantModeling/gpu/pde_adi.hpp"
 
 #include <algorithm>
 #include <array>
@@ -250,6 +251,42 @@ namespace quantModeling::pde
                 lev_ = lev;
                 fixed_leverage_ = true;
                 rebuild();
+            }
+
+            /// The operator as the GPU batch takes it (gpu/pde_adi.hpp).
+            void export_to(gpu::AdiOperator2D &o) const
+            {
+                o.nx = nx_;
+                o.nv = nv_;
+                const std::size_t N = nx_ * nv_;
+                o.l1_lo.resize(N), o.l1_di.resize(N), o.l1_up.resize(N);
+                o.l2_lo.resize(N), o.l2_di.resize(N), o.l2_up.resize(N);
+                for (std::size_t j = 0; j < nv_; ++j)
+                    for (std::size_t i = 0; i < nx_; ++i)
+                    {
+                        o.l1_lo[j * nx_ + i] = L1_[j].lower[i];
+                        o.l1_di[j * nx_ + i] = L1_[j].diag[i];
+                        o.l1_up[j * nx_ + i] = L1_[j].upper[i];
+                        o.l2_lo[i * nv_ + j] = L2_[i].lower[j];
+                        o.l2_di[i * nv_ + j] = L2_[i].diag[j];
+                        o.l2_up[i * nv_ + j] = L2_[i].upper[j];
+                    }
+                const bool mixed = !(model_.heston.rho == 0.0 || model_.heston.xi == 0.0);
+                o.mix.assign(N, 0.0);
+                if (mixed)
+                    o.mix = mix_;
+                o.wx.assign(3 * nx_, 0.0);
+                o.wv.assign(3 * nv_, 0.0);
+                for (std::size_t i = 1; i + 1 < nx_; ++i)
+                {
+                    const auto w = d1_weights(xg_.x[i] - xg_.x[i - 1], xg_.x[i + 1] - xg_.x[i]);
+                    std::copy(w.begin(), w.end(), o.wx.begin() + 3 * i);
+                }
+                for (std::size_t j = 1; j + 1 < nv_; ++j)
+                {
+                    const auto w = d1_weights(vg_.x[j] - vg_.x[j - 1], vg_.x[j + 1] - vg_.x[j]);
+                    std::copy(w.begin(), w.end(), o.wv.begin() + 3 * j);
+                }
             }
 
             static Tridiagonal transposed(const Tridiagonal &A)
@@ -952,6 +989,102 @@ namespace quantModeling::pde
                 douglas_backward(A, u, step.t1 - step.t0, cal.theta[n], f0, f1, f2, w);
         }
         return u;
+    }
+
+    PdeStrip2D solve_pde_2d_strip(const PdeModel2D &model, Time T, const std::vector<Real> &strikes, bool is_call,
+                                  const PdeSettings2D &settings, bool on_gpu, int device)
+    {
+        if (!(T > 0.0) || strikes.empty())
+            throw std::invalid_argument("solve_pde_2d_strip: needs T > 0 and strikes");
+        if (model.leverage)
+            throw std::invalid_argument("solve_pde_2d_strip: a constant operator only (no leverage)");
+        const auto &h = model.heston;
+        const Real FT = model.curve.forward(T), DF = model.curve.discount(T);
+        const Real vref = std::max({h.v0, h.theta, Real(1e-4)});
+        const Real sd = std::sqrt(vref * T);
+        Real lo = 0.0, hi = 0.0;
+        std::vector<Real> xk;
+        for (Real K : strikes)
+        {
+            if (!(K > 0.0))
+                throw std::invalid_argument("solve_pde_2d_strip: strikes must be > 0");
+            xk.push_back(std::log(K / FT));
+            lo = std::min(lo, xk.back());
+            hi = std::max(hi, xk.back());
+        }
+        PdeStrip2D out;
+        out.on_gpu = on_gpu;
+        out.xgrid = make_anchored_grid(lo - settings.domain_stddevs * sd, hi + settings.domain_stddevs * sd, {0.0},
+                                       settings.x_concentration * sd, settings.x_intervals, {}, 0.0);
+        const Real vmax = std::max(settings.v_max_factor * vref, settings.v_max_floor);
+        if (!(h.v0 > 0.0 && h.v0 < vmax))
+            throw std::invalid_argument("solve_pde_2d_strip: needs 0 < v0 < v_max");
+        out.vgrid = make_anchored_grid(0.0, vmax, {0.0}, settings.v_concentration * vmax, settings.v_intervals, {},
+                                       h.v0);
+        const Grid1D &xg = out.xgrid, &vg = out.vgrid;
+        const std::size_t nx = xg.size(), nv = vg.size(), N = nx * nv, B = strikes.size();
+        SplitOperator A(model, xg, vg, T, false, false, false);
+        A.at(T);
+
+        // The plan: damping half steps (Douglas, theta 1), then modified
+        // Craig-Sneyd, as solve_pde_2d marches a product without events.
+        std::vector<gpu::AdiStep> plan;
+        const Real dt = T / static_cast<Real>(std::max<std::size_t>(settings.time_steps, 1));
+        for (std::size_t k = 0; k < std::max<std::size_t>(settings.time_steps, 1); ++k)
+        {
+            if (k < settings.damping_steps)
+            {
+                plan.push_back({0.5 * dt, true, 1.0});
+                plan.push_back({0.5 * dt, true, 1.0});
+            }
+            else
+                plan.push_back({dt, false, 1.0 / 3.0});
+        }
+
+        // Terminal values, problem b at b + B k.
+        std::vector<Real> u(B * N);
+        for (std::size_t b = 0; b < B; ++b)
+        {
+            const Real K = strikes[b];
+            const auto g = [&](Real x)
+            { return std::max(is_call ? FT * std::exp(x) - K : K - FT * std::exp(x), Real(0.0)); };
+            const std::vector<Real> line = cell_average_payoff(xg, g, {xk[b]});
+            for (std::size_t j = 0; j < nv; ++j)
+                for (std::size_t i = 0; i < nx; ++i)
+                    u[b + B * (i + nx * j)] = line[i];
+        }
+
+        if (on_gpu)
+        {
+            gpu::AdiOperator2D op;
+            A.export_to(op);
+            gpu::adi_backward_batch(op, plan, u, B, device);
+        }
+        else
+        {
+            std::vector<Real> one(N), f0(N), f1(N), f2(N), w(N);
+            McsWork mw;
+            mw.resize(N);
+            for (std::size_t b = 0; b < B; ++b)
+            {
+                for (std::size_t k = 0; k < N; ++k)
+                    one[k] = u[b + B * k];
+                for (const gpu::AdiStep &st : plan)
+                {
+                    if (st.douglas)
+                        douglas_backward(A, one, st.dt, st.theta, f0, f1, f2, w);
+                    else
+                        mcs_backward(A, one, st.dt, st.theta, mw);
+                }
+                for (std::size_t k = 0; k < N; ++k)
+                    u[b + B * k] = one[k];
+            }
+        }
+        out.values.resize(B);
+        const std::size_t k0 = xg.anchor + nx * vg.anchor;
+        for (std::size_t b = 0; b < B; ++b)
+            out.values[b] = DF * u[b + B * k0];
+        return out;
     }
 
 } // namespace quantModeling::pde

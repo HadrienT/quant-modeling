@@ -232,6 +232,7 @@ if(QM_ENABLE_CUDA)
           src/gpu/script.cu
           src/gpu/exposure.cu
           src/gpu/slv_calibration.cu
+          src/gpu/pde_adi.cu
   )
   target_link_libraries(quantModeling PUBLIC CUDA::cudart_static)
   target_compile_options(quantModeling PRIVATE
@@ -572,6 +573,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuMlqmc.cpp
       tests/gpu/testGpuExposure.cpp
       tests/gpu/testGpuSlvCalibration.cpp
+      tests/gpu/testGpuPdeAdi.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
@@ -607,6 +609,9 @@ endif()
 # error, not paths per second. A command-line tool like the CLI: the wheel
 # build has neither.
 if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
+  # WP 33 lot G: a strip of strikes by the 2D ADI PDE, CPU against GPU.
+  add_executable(qm_gpu_pde_adi_bench benchmarks/gpu_pde_adi.cpp)
+  target_link_libraries(qm_gpu_pde_adi_bench PRIVATE quantModeling)
   add_executable(qm_gpu_bench benchmarks/gpu_time_to_error.cpp)
   target_link_libraries(qm_gpu_bench PRIVATE quantModeling)
   # Lot X7 of blueprint/wp/23-xva.md: the exposure of a netting set, time for

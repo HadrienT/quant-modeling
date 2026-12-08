@@ -186,6 +186,21 @@ namespace quantModeling::pde
     std::vector<Real> backward_on_plan_2d(const PdeModel2D &model, const SlvPdeCalibration &cal, Time T,
                                           std::vector<Real> u_T);
 
+    /// A strip of European options of one maturity under one constant
+    /// operator (Heston, no leverage), on one grid concentrated at the spot:
+    /// the batch the GPU lot (G, #463) runs, `on_gpu` or by the CPU's own
+    /// steps on the same grid and plan. values[b] = V(0, S0, v0) of
+    /// strikes[b].
+    struct PdeStrip2D
+    {
+        Grid1D xgrid, vgrid;
+        std::vector<Real> values;
+        bool on_gpu = false;
+    };
+
+    PdeStrip2D solve_pde_2d_strip(const PdeModel2D &model, Time T, const std::vector<Real> &strikes, bool is_call,
+                                  const PdeSettings2D &settings, bool on_gpu, int device = 0);
+
 } // namespace quantModeling::pde
 
 #endif
