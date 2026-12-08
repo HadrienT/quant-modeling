@@ -64,27 +64,29 @@ namespace quantModeling
     //  Convergence to BS analytic
     // ─────────────────────────────────────────────────────────────────────────
 
+    // Measured on 2026-12-08 after the fix of issue #410 (in-place backward
+    // sweep): ATM call error 4.7e-3, 2.4e-3, 1.2e-3, 5.9e-4 at 400 ... 3200
+    // steps, first order with a ratio of 2.00.
     TEST(TrinomialTree, EuroCallConvergesToBS)
     {
         const Real ana = priceAnalytic(true).npv;
-        const Real tree = priceTrinomial(true, 500).npv;
-        // Trinomial tree converges slower than binomial; allow 15% tolerance
-        EXPECT_NEAR(tree, ana, ana * 0.15);
+        EXPECT_NEAR(priceTrinomial(true, 800).npv, ana, 3e-3);
     }
 
     TEST(TrinomialTree, EuroPutConvergesToBS)
     {
         const Real ana = priceAnalytic(false).npv;
-        const Real tree = priceTrinomial(false, 500).npv;
-        EXPECT_NEAR(tree, ana, ana * 0.15);
+        EXPECT_NEAR(priceTrinomial(false, 800).npv, ana, 3e-3);
     }
 
-    TEST(TrinomialTree, ConvergenceDirection)
+    TEST(TrinomialTree, FirstOrderConvergenceMeasuredLogLog)
     {
-        // Verify the tree produces a reasonable price (within 15% of BS)
         const Real ana = priceAnalytic(true).npv;
-        const Real tree = priceTrinomial(true, 200).npv;
-        EXPECT_NEAR(tree, ana, ana * 0.15);
+        const Real e1 = std::abs(priceTrinomial(true, 400).npv - ana);
+        const Real e2 = std::abs(priceTrinomial(true, 800).npv - ana);
+        const Real e3 = std::abs(priceTrinomial(true, 1600).npv - ana);
+        EXPECT_NEAR(std::log2(e1 / e2), 1.0, 0.1);
+        EXPECT_NEAR(std::log2(e2 / e3), 1.0, 0.1);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -93,11 +95,10 @@ namespace quantModeling
 
     TEST(TrinomialTree, EuroCallPutParity)
     {
-        const Real C = priceTrinomial(true, 300).npv;
-        const Real P = priceTrinomial(false, 300).npv;
+        const Real C = priceTrinomial(true, 800).npv;
+        const Real P = priceTrinomial(false, 800).npv;
         const Real rhs = S0 * std::exp(-q * T) - K * std::exp(-r * T);
-        // Trinomial tree has larger discretisation error; allow 1.0 tolerance
-        EXPECT_NEAR(C - P, rhs, 1.0);
+        EXPECT_NEAR(C - P, rhs, 1e-3);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -159,8 +160,7 @@ namespace quantModeling
         const Real binomial = default_registry().price(req_bi).npv;
         const Real trinomial = priceTrinomial(true, 300).npv;
 
-        // Both should be reasonable approximations of BS
-        EXPECT_NEAR(binomial, trinomial, 1.5);
+        EXPECT_NEAR(binomial, trinomial, 5e-3);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -178,6 +178,56 @@ namespace quantModeling
     {
         const Real american = priceAmericanTrinomial(false, 200, 150.0).npv;
         EXPECT_GE(american, 50.0 - 0.1) << "Deep ITM American put should be >= intrinsic";
+    }
+
+    // Issue #410's cases: K = 40, r = 6 %, q = 0, sigma = 20 %, T = 1, S = 36
+    // (Longstaff & Schwartz 2001, Table 1; Hull 11e §11.5).
+    namespace
+    {
+        Real issue410(EngineKind engine, bool american, bool is_call, int steps)
+        {
+            if (american)
+            {
+                AmericanVanillaBSInput in{36.0, 40.0, 1.0, 0.06, 0.0, 0.2, is_call};
+                in.tree_steps = steps;
+                return default_registry()
+                    .price({InstrumentKind::EquityAmericanVanillaOption, ModelKind::BlackScholes, engine,
+                            PricingInput{in}})
+                    .npv;
+            }
+            VanillaBSInput in{36.0, 40.0, 1.0, 0.06, 0.0, 0.2, is_call};
+            in.tree_steps = steps;
+            return default_registry()
+                .price({InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, engine, PricingInput{in}})
+                .npv;
+        }
+    } // namespace
+
+    // Without dividends a call is never exercised early: the American call is
+    // the European one (it was 20 % above it before the fix).
+    TEST(TrinomialTree, AmericanCallWithoutDividendsIsEuropean)
+    {
+        const Real american = issue410(EngineKind::TrinomialTree, true, true, 1600);
+        EXPECT_NEAR(american, issue410(EngineKind::TrinomialTree, false, true, 1600), 1e-10);
+        EXPECT_NEAR(american, issue410(EngineKind::Analytic, false, true, 1), 2e-4);
+    }
+
+    TEST(TrinomialTree, EuropeanPutOffGridStrike)
+    {
+        EXPECT_NEAR(issue410(EngineKind::TrinomialTree, false, false, 1600),
+                    issue410(EngineKind::Analytic, false, false, 1), 2e-4);
+    }
+
+    // The American put against the CRR binomial at 3200 steps (4.48664;
+    // Longstaff & Schwartz's own finite-difference figure, 4.478, is a coarser
+    // grid). The error must shrink as the tree refines: it grew before the fix.
+    TEST(TrinomialTree, AmericanPutConvergesToTheBinomial)
+    {
+        const Real reference = issue410(EngineKind::BinomialTree, true, false, 3200);
+        const Real e200 = std::abs(issue410(EngineKind::TrinomialTree, true, false, 200) - reference);
+        const Real e1600 = std::abs(issue410(EngineKind::TrinomialTree, true, false, 1600) - reference);
+        EXPECT_LT(e1600, 5e-4);
+        EXPECT_LT(e1600, 0.25 * e200);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

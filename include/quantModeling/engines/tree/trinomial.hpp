@@ -13,11 +13,11 @@ namespace quantModeling
     /**
      * @brief Trinomial tree engine for vanilla options
      *
-     * Implements Boyle's trinomial tree model with:
-     * - N time steps (configurable, default 100)
-     * - Works with any ILocalVolModel (Black-Scholes, local vol surfaces, etc.)
-     * - Supports both American and European exercise styles
-     * - Three branches per node for better convergence
+     * Boyle's trinomial tree, in log space (dx = sigma sqrt(3 dt)):
+     * - N time steps (settings.tree_steps)
+     * - constant volatility: reads the model's vol_sigma(), flat r and q
+     * - European and American exercise
+     * - greeks by bumping (delta, gamma, vega, theta)
      */
     class TrinomialVanillaEngine final : public EngineBase
     {
