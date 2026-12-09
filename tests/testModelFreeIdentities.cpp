@@ -18,9 +18,9 @@
 //   with a dividend yield D = q S and theta = -W_2 it reads
 //   theta + (r - q) S Delta + sigma^2 S^2 Gamma / 2 - r V = 0, which any claim priced
 //   in this model satisfies away from its payoff dates and barriers.
-// - Implied-vol round trip, as Jaeckel, "Let's be rational", Wilmott 2015(75)
-//   (not in the kbase): sigma -> price -> sigma over a wide grid of moneyness and
-//   sigma sqrt(T). Our inverters promise a price residual, not Jaeckel's 1e-15 in
+// - jaeckel-2015-lets-be-rational, section 8: the implied-vol round trip
+//   sigma -> price -> sigma over a wide grid of moneyness and sigma sqrt(T).
+//   Our inverters promise a price residual, not Jaeckel's machine precision in
 //   sigma: black76_implied_vol stops at |price error| < 1e-10 DF F and
 //   bachelier_implied_vol at a relative step of 1e-14, and either returns NaN
 //   rather than a wrong number. The test holds them to that contract.

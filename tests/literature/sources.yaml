@@ -19,3 +19,6 @@ sources:
   - doc_key: breeden-litzenberger-1978-prices-state-contingent-claims
     citation: "Breeden, D.T. & Litzenberger, R.H. (1978). Prices of state-contingent claims implicit in option prices. Journal of Business 51(4), 621-651."
     url: https://doi.org/10.1086/296025
+  - doc_key: jaeckel-2015-lets-be-rational
+    citation: "Jäckel, P. (2015). Let's be rational. Wilmott 2015(75), 40-53."
+    url: https://doi.org/10.1002/wilm.10395
