@@ -1,0 +1,31 @@
+# Example golden-value cases for a European call under Black-Scholes (WP09 §3.1, §6).
+# Reference price cross-checked independently against `qmharness.oracles.analytic`
+# (Hull 11th ed., eq. 15.20-15.21) -- S=K=100, r=0.03, q=0, vol=0.20, T=1.0.
+#
+# `instrument`/`model`/`method` select a function through `api` in configs/qmharness.yaml.
+
+  - id: bs_call_atm_1y
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: call
+      spot: 100.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.0
+      vol: 0.20
+      maturity_years: 1.0
+    expected:
+      price: 9.4134
+    tolerance:
+      abs: 1.0e-4
+    source: "Hull, Options/Futures/Other Derivatives, 11th ed., eq. 15.20-15.21"
+    provenance:
+      doc_key: hull-options-futures-other-derivatives-11e
+      locator: eq. 15.20-15.21
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, call]

@@ -1,0 +1,1294 @@
+# American and European puts from Longstaff & Schwartz (2001), "Valuing American
+# Options by Simulation: A Simple Least-Squares Approach", Review of Financial Studies
+# 14(1), Table 1. K = 40, r = 0.06, no dividend. In the kbase as
+# `longstaff-schwartz-2001-lsm` (chunk 34 holds the table).
+#
+# - "Closed form European": Black-Scholes, published to 3 decimals -> tolerance 6e-4.
+# - "Finite difference American": implicit FD, 40,000 time steps a year and 1,000 price
+#   steps; the paper says implicit and explicit FD agree "within one cent", so 1e-2 is
+#   the tightest honest tolerance. A converged CRR tree sits 0.2 to 0.9 cent above it.
+# - LSM itself (100,000 paths, 50 exercise dates a year, as in the paper): within the FD
+#   cent plus 3 standard errors and LSM's small low bias -> 2e-2.
+#
+# The trinomial and PDE cases failed until #410 and #411 were fixed; they pass since.
+
+
+  - id: lsm2001_euro_put_S36_v20_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+    expected:
+      price: 3.844
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S36_v20_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+    expected:
+      price: 3.763
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S36_v40_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+    expected:
+      price: 6.711
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S36_v40_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+    expected:
+      price: 7.7
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S38_v20_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+    expected:
+      price: 2.852
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S38_v20_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+    expected:
+      price: 2.991
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S38_v40_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+    expected:
+      price: 5.834
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S38_v40_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+    expected:
+      price: 6.979
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S40_v20_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+    expected:
+      price: 2.066
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S40_v20_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+    expected:
+      price: 2.356
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S40_v40_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+    expected:
+      price: 5.06
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S40_v40_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+    expected:
+      price: 6.326
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S42_v20_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+    expected:
+      price: 1.465
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S42_v20_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+    expected:
+      price: 1.841
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S42_v40_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+    expected:
+      price: 4.379
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S42_v40_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+    expected:
+      price: 5.736
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S44_v20_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+    expected:
+      price: 1.017
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S44_v20_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+    expected:
+      price: 1.429
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S44_v40_T1_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+    expected:
+      price: 3.783
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_euro_put_S44_v40_T2_analytic
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: analytic
+    engine: analytic
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+    expected:
+      price: 5.202
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, literature]
+
+  - id: lsm2001_amer_put_S36_v20_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 4.478
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S36_v20_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 4.84
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S36_v40_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 7.101
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S36_v40_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 8.508
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S38_v20_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 3.25
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S38_v20_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 3.745
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S38_v40_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 6.148
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S38_v40_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 38.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 7.67
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S40_v20_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 2.314
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S40_v20_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 2.885
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S40_v40_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 5.312
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S40_v40_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 6.92
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S42_v20_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 1.617
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S42_v20_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 2.212
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S42_v40_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 4.582
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S42_v40_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 42.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 6.248
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S44_v20_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 1.11
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S44_v20_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 1.69
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S44_v40_T1_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 3.948
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S44_v40_T2_binomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: binomial
+    engine: binomial
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 5.647
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S36_v20_T1_trinomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: trinomial
+    engine: trinomial
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 4.478
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S40_v40_T2_trinomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: trinomial
+    engine: trinomial
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 6.92
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S44_v20_T1_trinomial
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: trinomial
+    engine: trinomial
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      tree_steps: 2000
+      compute_greeks: false
+    expected:
+      price: 1.11
+    tolerance:
+      abs: 0.01
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, tree, literature]
+
+  - id: lsm2001_amer_put_S36_v20_T1_lsm
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: monte_carlo
+    engine: monte_carlo
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      n_paths: 100000
+      exercise_per_year: 50
+      seed: 1
+      compute_greeks: false
+    expected:
+      price: 4.478
+    tolerance:
+      abs: 0.02
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, lsm, monte_carlo, literature]
+
+  - id: lsm2001_amer_put_S44_v40_T2_lsm
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: monte_carlo
+    engine: monte_carlo
+    inputs:
+      option_type: put
+      spot: 44.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      n_paths: 100000
+      exercise_per_year: 50
+      seed: 1
+      compute_greeks: false
+    expected:
+      price: 5.647
+    tolerance:
+      abs: 0.02
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, finite-difference American column
+      status: IND
+      checked: text
+    tags: [black_scholes, american, put, lsm, monte_carlo, literature]
+
+  - id: lsm2001_euro_put_S40_v20_T1_pde
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 40.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 1.0
+      pde_space_steps: 400
+      pde_time_steps: 400
+    expected:
+      price: 2.066
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, pde, literature]
+
+  - id: lsm2001_euro_put_S36_v40_T2_pde
+    family: golden
+    instrument: EquityEuropeanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 36.0
+      strike: 40.0
+      rate: 0.06
+      dividend: 0.0
+      vol: 0.4
+      maturity_years: 2.0
+      pde_space_steps: 400
+      pde_time_steps: 400
+    expected:
+      price: 7.7
+    tolerance:
+      abs: 0.0006
+    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), closed-form European column"
+    provenance:
+      doc_key: longstaff-schwartz-2001-lsm
+      locator: Table 1, closed-form European column
+      status: IND
+      checked: recomputed
+    tags: [black_scholes, european, put, pde, literature]
