@@ -435,15 +435,19 @@
 
 
 # Example 26.2: newly issued floating lookbacks, S = 50, sigma = 40 %, r = 10 %, T = 3
-# months: put 7.79, call 8.04, for a CONTINUOUSLY observed extremum. The module observes
-# it at `n_steps` dates, which lowers both prices by O(sigma sqrt(dt)). Broadie,
-# Glasserman & Kou (1998, Hull footnote 9; beta = 0.5826 also in kbase arxiv-1212.1377)
-# relate the two: the discrete maximum is the continuous one times exp(-beta sigma
-# sqrt(dt)), the discrete minimum the continuous one times exp(+beta sigma sqrt(dt)).
-# With c = beta sigma sqrt(T/m) and m = 1000 dates:
-#   put:  exp(-c) 7.79 - (1 - exp(-c)) S e^{-qT}
-#   call: exp(+c) 8.04 - (exp(+c) - 1) S e^{-qT}
-# Hull's rounding (half a cent) and the correction's O(dt) error -> tolerance 2e-2.
+# months: put 7.79, call 8.04, for a CONTINUOUSLY observed extremum (the closed form of
+# Goldman, Sosin & Gatto gives 7.7902 and 8.0371: tests/support/lookback_oracle.hpp).
+# The module observes it at `n_steps` dates, which lowers both prices by
+# O(sigma sqrt(dt)). The expected prices are the exact discrete ones at 1095 dates
+# (S0 included), from the Lindley-recursion oracle of tests/support/lookback_oracle.hpp
+# (checked against Broadie, Glasserman & Kou 1999, testBarrierLookbackLiterature.cpp),
+# run in Python with FFT convolutions at 20 and 40 points per date deviation and
+# Richardson (2026-12-09; the C++ oracle gives the same value to 1e-9 on the m = 73
+# case). 1095 dates fall every 2 hours of the script grid (2190 hours in 3 months);
+# 1000 would space them 2 or 3 hours apart. Until WP 34 lot 3 the cases pinned the
+# Broadie-Glasserman-Kou approximation of Hull's rounded prices at 1000 dates, with a
+# 0.02 tolerance (about 20 standard errors); the exact values differ from that
+# approximation by 2.5e-3 (put) and 1.1e-3 (call). Tolerance: Monte Carlo only.
 
   - id: hull_ex26_2_lookback_floating_put
     family: golden
@@ -460,18 +464,18 @@
       dividend: 0.0
       vol: 0.4
       maturity_years: 0.25
-      n_steps: 1000
+      n_steps: 1095
       seed: 1
     expected:
-      price: 7.5774538235563025
+      price: 7.589131916
     tolerance:
-      abs: 0.02
-    source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), Example 26.2, discrete-monitoring correction of Broadie-Glasserman-Kou (1998)"
+      std_errors: 3.5
+    source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), Example 26.2 (continuous prices); expected = exact discrete price at 1095 dates (tests/support/lookback_oracle.hpp)"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
-      locator: Example 26.2 (Broadie-Glasserman-Kou discrete-monitoring correction)
-      status: IND
-      checked: text
+      locator: Example 26.2 (continuous 7.79 / 8.04; discrete value recomputed)
+      status: RECOMP
+      checked: recomputed
     tags: [black_scholes, lookback, put, monte_carlo, literature]
 
   - id: hull_ex26_2_lookback_floating_call
@@ -489,16 +493,16 @@
       dividend: 0.0
       vol: 0.4
       maturity_years: 0.25
-      n_steps: 1000
+      n_steps: 1095
       seed: 1
     expected:
-      price: 7.885105384637056
+      price: 7.890696992
     tolerance:
-      abs: 0.02
-    source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), Example 26.2, discrete-monitoring correction of Broadie-Glasserman-Kou (1998)"
+      std_errors: 3.5
+    source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), Example 26.2 (continuous prices); expected = exact discrete price at 1095 dates (tests/support/lookback_oracle.hpp)"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
-      locator: Example 26.2 (Broadie-Glasserman-Kou discrete-monitoring correction)
-      status: IND
-      checked: text
+      locator: Example 26.2 (continuous 7.79 / 8.04; discrete value recomputed)
+      status: RECOMP
+      checked: recomputed
     tags: [black_scholes, lookback, call, monte_carlo, literature]

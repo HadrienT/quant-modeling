@@ -28,3 +28,24 @@ sources:
   - doc_key: andersen-lake-offengenden-2016-american-option-pricing
     citation: "Andersen, L., Lake, M. & Offengenden, D. (2016). High-performance American option pricing. Journal of Computational Finance 20(1), 39-87."
     url: https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2547027
+  - doc_key: fusai-et-al-2006-exact-analytical-solution-discrete
+    citation: "Fusai, G., Abrahams, I.D. & Sgarra, C. (2006). An exact analytical solution for discrete barrier options. Finance and Stochastics 10(1), 1-26."
+    url: https://openaccess.city.ac.uk/id/eprint/5994/
+  - doc_key: fusai-recchioni-2007-analysis-quadrature-methods-pricing
+    citation: "Fusai, G. & Recchioni, M.C. (2007). Analysis of quadrature methods for pricing discrete barrier options. Journal of Economic Dynamics and Control 31(3), 826-860."
+    url: https://doi.org/10.1016/j.jedc.2006.03.002
+  - doc_key: broadie-et-al-1997-continuity-correction-discrete-barrier
+    citation: "Broadie, M., Glasserman, P. & Kou, S. (1997). A continuity correction for discrete barrier options. Mathematical Finance 7(4), 325-349."
+    url: https://doi.org/10.1111/1467-9965.00035
+  - doc_key: broadie-et-al-1999-connecting-discrete-continuous-path
+    citation: "Broadie, M., Glasserman, P. & Kou, S.G. (1999). Connecting discrete and continuous path-dependent options. Finance and Stochastics 3(1), 55-82."
+    url: https://doi.org/10.1007/s007800050052
+  - doc_key: goldman-et-al-1979-path-dependent-options-buy
+    citation: "Goldman, M.B., Sosin, H.B. & Gatto, M.A. (1979). Path dependent options: buy at the low, sell at the high. Journal of Finance 34(5), 1111-1127."
+    url: https://doi.org/10.2307/2327238
+  - doc_key: conze-viswanathan-1991-path-dependent-options-case
+    citation: "Conze, A. & Viswanathan (1991). Path dependent options: the case of lookback options. Journal of Finance 46(5), 1893-1907."
+    url: https://doi.org/10.2307/2328577
+  - doc_key: pooley-vetzal-forsyth-2003-nonsmooth-payoffs
+    citation: "Pooley, D.M., Vetzal, K.R. & Forsyth, P.A. (2003). Convergence remedies for non-smooth payoffs in option pricing. Journal of Computational Finance 6(4), 25-40."
+    url: https://cs.uwaterloo.ca/~paforsyt/report.pdf
