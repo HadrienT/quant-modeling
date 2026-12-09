@@ -434,6 +434,7 @@ if(QM_BUILD_TESTS)
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp
     tests/testBarrierLookbackLiterature.cpp
+    tests/testAsianLiterature.cpp
     tests/testQuanto.cpp
     tests/testBSMC.cpp
     tests/testAsianOption.cpp

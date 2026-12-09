@@ -49,3 +49,9 @@ sources:
   - doc_key: pooley-vetzal-forsyth-2003-nonsmooth-payoffs
     citation: "Pooley, D.M., Vetzal, K.R. & Forsyth, P.A. (2003). Convergence remedies for non-smooth payoffs in option pricing. Journal of Computational Finance 6(4), 25-40."
     url: https://cs.uwaterloo.ca/~paforsyt/report.pdf
+  - doc_key: linetsky-2004-spectral-expansions-asian-average
+    citation: "Linetsky, V. (2004). Spectral expansions for Asian (average price) options. Operations Research 52(6), 856-867."
+    url: https://doi.org/10.1287/opre.1040.0113
+  - doc_key: cerny-kyriakou-2011-improved-convolution-algorithm-discretely
+    citation: "Černý, A. & Kyriakou, I. (2011). An improved convolution algorithm for discretely sampled Asian options. Quantitative Finance 11(3), 381-389."
+    url: https://doi.org/10.1080/14697680903397667
