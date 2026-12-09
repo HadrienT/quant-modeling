@@ -55,3 +55,12 @@ sources:
   - doc_key: cerny-kyriakou-2011-improved-convolution-algorithm-discretely
     citation: "Černý, A. & Kyriakou, I. (2011). An improved convolution algorithm for discretely sampled Asian options. Quantitative Finance 11(3), 381-389."
     url: https://doi.org/10.1080/14697680903397667
+  - doc_key: kahl-jackel-2005-not-so-complex-logarithms
+    citation: "Kahl, C. & Jäckel, P. (2005). Not-so-complex logarithms in the Heston model. Wilmott Magazine, September 2005, 94-103."
+    url: http://www.jaeckel.org/NotSoComplexLogarithmsInTheHestonModel.pdf
+  - doc_key: lewis-2001-simple-option-formula-general
+    citation: "Lewis, A.L. (2001). A simple option formula for general jump-diffusion and other exponential Lévy processes. SSRN 282110."
+    url: https://doi.org/10.2139/ssrn.282110
+  - doc_key: von-sydow-et-al-2015-benchop-benchmarking-project-option
+    citation: "von Sydow, L. et al. (2015). BENCHOP - The BENCHmarking project in Option Pricing. International Journal of Computer Mathematics 92(12), 2361-2379."
+    url: https://doi.org/10.1080/00207160.2015.1072172

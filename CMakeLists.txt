@@ -435,6 +435,7 @@ if(QM_BUILD_TESTS)
     tests/testAmericanOracle.cpp
     tests/testBarrierLookbackLiterature.cpp
     tests/testAsianLiterature.cpp
+    tests/testHestonLiterature.cpp
     tests/testQuanto.cpp
     tests/testBSMC.cpp
     tests/testAsianOption.cpp
