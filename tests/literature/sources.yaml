@@ -22,3 +22,9 @@ sources:
   - doc_key: jaeckel-2015-lets-be-rational
     citation: "Jäckel, P. (2015). Let's be rational. Wilmott 2015(75), 40-53."
     url: https://doi.org/10.1002/wilm.10395
+  - doc_key: ju-1998-pricing-american-option-approximating
+    citation: "Ju, N. (1998). Pricing an American option by approximating its early exercise boundary as a multipiece exponential function. Review of Financial Studies 11(3), 627-646."
+    url: https://doi.org/10.1093/rfs/11.3.627
+  - doc_key: andersen-lake-offengenden-2016-american-option-pricing
+    citation: "Andersen, L., Lake, M. & Offengenden, D. (2016). High-performance American option pricing. Journal of Computational Finance 20(1), 39-87."
+    url: https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2547027

@@ -5,8 +5,13 @@
 #
 # - "Closed form European": Black-Scholes, published to 3 decimals -> tolerance 6e-4.
 # - "Finite difference American": implicit FD, 40,000 time steps a year and 1,000 price
-#   steps; the paper says implicit and explicit FD agree "within one cent", so 1e-2 is
-#   the tightest honest tolerance. A converged CRR tree sits 0.2 to 0.9 cent above it.
+#   steps; the paper says implicit and explicit FD agree "within one cent". Measured
+#   against the Andersen-Lake-Offengenden oracle (tests/support/american_put_alo.hpp,
+#   converged to 1e-10), the column is low on 19 of 20 rows, by up to 0.0087 (S = 36,
+#   sigma = 0.2, T = 1: 4.478 printed, 4.48667 exact). 1e-2 is thus the tightest
+#   tolerance this reference allows, and the trees use up to 87 % of it for that
+#   reason, not their own error: testAmericanOracle.cpp holds the engines to the
+#   oracle instead (PDE 6e-5, CRR 8e-4, trinomial 1.5e-3).
 # - LSM itself (100,000 paths, 50 exercise dates a year, as in the paper): within the FD
 #   cent plus 3 standard errors and LSM's small low bias -> 2e-2.
 #

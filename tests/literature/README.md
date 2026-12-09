@@ -18,5 +18,11 @@ that misses its reference gets `known_issue: <issue URL>`, never a looser tolera
 the test then skips it with the issue, and fails once it passes again so that the
 flag is dropped.
 
+Each case prints a `[margin]` line (observed, error, tolerance, the share of the
+tolerance used, MC standard error) and records the same as JUnit properties: a case
+that passes only through a wide band shows it. When the band is the reference's own
+error, the case file says so and the engine is held to an oracle elsewhere (WP 34
+§2.1, step 6).
+
 Run only the corpus: `ctest --test-dir build-cuda -R Literature` (or `cpp_test` with
 `filter: Literature`).

@@ -1,0 +1,1102 @@
+# American calls and puts from Ju (1998), "Pricing an American Option by
+# Approximating Its Early Exercise Boundary as a Multipiece Exponential Function",
+# Review of Financial Studies 11(3), 627-646, Tables 1 and 2, "TRUE" column. In the
+# kbase as `ju-1998-pricing-american-option-approximating`.
+#
+# What the reference is worth: Ju's "TRUE" is a binomial tree with N = 10,000 steps
+# (p. 637), printed to 4 decimals. Against the Andersen-Lake-Offengenden oracle of
+# tests/support/american_put_alo.hpp (converged to 1e-10) the 40 values are off by
+# up to 3.1e-4 (puts) and 2.4e-4 (calls). The tolerance is therefore
+#   3.1e-4 (the reference) + 6e-5 (our PDE at 1000 x 1000, measured) + 5e-5 (rounding)
+#   -> 4.5e-4.
+# It is wide because the published reference is; the engines are held to 6e-5 against
+# the oracle in testAmericanOracle.cpp.
+#
+# Checks (WP 34 section 2.1): every TRUE value read from the PDF's text layer and
+# compared with the kbase transcription (40 of 40 equal); Table 2's page image re-read
+# for its header (K = 100, T = 3, sigma = 0.2, r = 0.08) and the definition of TRUE;
+# every value recomputed by the oracle (calls through McDonald-Schroder symmetry).
+
+# Table 1 (p. 638): American calls, K = 100, T = 0.5; row (S, sigma, r, delta).
+
+  - id: ju1998_call_S80_v20_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 80.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.2
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 0.2194
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (80, 0.2, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (80, 0.2, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S90_v20_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 90.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.2
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 1.3864
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (90, 0.2, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (90, 0.2, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S100_v20_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 100.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.2
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 4.7825
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (100, 0.2, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (100, 0.2, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S110_v20_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 110.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.2
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 11.0978
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (110, 0.2, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (110, 0.2, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S120_v20_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 120.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.2
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 20.0004
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (120, 0.2, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (120, 0.2, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S80_v40_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 80.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.4
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 2.6889
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (80, 0.4, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (80, 0.4, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S90_v40_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 90.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.4
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 5.7223
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (90, 0.4, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (90, 0.4, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S100_v40_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 100.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.4
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 10.2385
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (100, 0.4, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (100, 0.4, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S110_v40_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 110.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.4
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 16.1812
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (110, 0.4, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (110, 0.4, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S120_v40_r3_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 120.0
+      strike: 100.0
+      rate: 0.03
+      dividend: 0.07
+      vol: 0.4
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 23.3598
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (120, 0.4, 0.03, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (120, 0.4, 0.03, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S80_v30_r0_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 80.0
+      strike: 100.0
+      rate: 0.0
+      dividend: 0.07
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 1.0373
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (80, 0.3, 0.00, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (80, 0.3, 0.00, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S90_v30_r0_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 90.0
+      strike: 100.0
+      rate: 0.0
+      dividend: 0.07
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 3.1233
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (90, 0.3, 0.00, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (90, 0.3, 0.00, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S100_v30_r0_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 100.0
+      strike: 100.0
+      rate: 0.0
+      dividend: 0.07
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 7.0354
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (100, 0.3, 0.00, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (100, 0.3, 0.00, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S110_v30_r0_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 110.0
+      strike: 100.0
+      rate: 0.0
+      dividend: 0.07
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 12.9552
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (110, 0.3, 0.00, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (110, 0.3, 0.00, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S120_v30_r0_q7
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 120.0
+      strike: 100.0
+      rate: 0.0
+      dividend: 0.07
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 20.7173
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (120, 0.3, 0.00, 0.07), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (120, 0.3, 0.00, 0.07), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S80_v30_r7_q3
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 80.0
+      strike: 100.0
+      rate: 0.07
+      dividend: 0.03
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 1.6644
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (80, 0.3, 0.07, 0.03), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (80, 0.3, 0.07, 0.03), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S90_v30_r7_q3
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 90.0
+      strike: 100.0
+      rate: 0.07
+      dividend: 0.03
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 4.4947
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (90, 0.3, 0.07, 0.03), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (90, 0.3, 0.07, 0.03), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S100_v30_r7_q3
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 100.0
+      strike: 100.0
+      rate: 0.07
+      dividend: 0.03
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 9.2504
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (100, 0.3, 0.07, 0.03), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (100, 0.3, 0.07, 0.03), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S110_v30_r7_q3
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 110.0
+      strike: 100.0
+      rate: 0.07
+      dividend: 0.03
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 15.7977
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (110, 0.3, 0.07, 0.03), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (110, 0.3, 0.07, 0.03), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_call_S120_v30_r7_q3
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: call
+      spot: 120.0
+      strike: 100.0
+      rate: 0.07
+      dividend: 0.03
+      vol: 0.3
+      maturity_years: 0.5
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 23.7061
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 1, row (120, 0.3, 0.07, 0.03), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 1, row (120, 0.3, 0.07, 0.03), TRUE column"
+      status: IND
+      checked: both
+
+# Table 2 (p. 639): American puts, K = 100, T = 3, sigma = 0.2, r = 0.08; row (S, delta).
+
+  - id: ju1998_put_S80_q12
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 80.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.12
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 25.6577
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (80, 0.12), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (80, 0.12), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S90_q12
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 90.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.12
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 20.0832
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (90, 0.12), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (90, 0.12), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S100_q12
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 100.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.12
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 15.4981
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (100, 0.12), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (100, 0.12), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S110_q12
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 110.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.12
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 11.8032
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (110, 0.12), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (110, 0.12), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S120_q12
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 120.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.12
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 8.8856
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (120, 0.12), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (120, 0.12), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S80_q8
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 80.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.08
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 22.2050
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (80, 0.08), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (80, 0.08), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S90_q8
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 90.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.08
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 16.2071
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (90, 0.08), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (90, 0.08), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S100_q8
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 100.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.08
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 11.7037
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (100, 0.08), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (100, 0.08), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S110_q8
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 110.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.08
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 8.3671
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (110, 0.08), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (110, 0.08), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S120_q8
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 120.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.08
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 5.9299
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (120, 0.08), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (120, 0.08), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S80_q4
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 80.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.04
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 20.3500
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (80, 0.04), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (80, 0.04), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S90_q4
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 90.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.04
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 13.4968
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (90, 0.04), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (90, 0.04), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S100_q4
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 100.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.04
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 8.9438
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (100, 0.04), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (100, 0.04), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S110_q4
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 110.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.04
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 5.9119
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (110, 0.04), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (110, 0.04), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S120_q4
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 120.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.04
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 3.8975
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (120, 0.04), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (120, 0.04), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S80_q0
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 80.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 20.0000
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (80, 0.00), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (80, 0.00), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S90_q0
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 90.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 11.6974
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (90, 0.00), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (90, 0.00), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S100_q0
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 100.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 6.9320
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (100, 0.00), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (100, 0.00), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S110_q0
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 110.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 4.1550
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (110, 0.00), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (110, 0.00), TRUE column"
+      status: IND
+      checked: both
+
+  - id: ju1998_put_S120_q0
+    family: golden
+    instrument: EquityAmericanOption
+    model: black_scholes
+    method: pde
+    engine: pde
+    inputs:
+      option_type: put
+      spot: 120.0
+      strike: 100.0
+      rate: 0.08
+      dividend: 0.0
+      vol: 0.2
+      maturity_years: 3.0
+      pde_space_steps: 1000
+      pde_time_steps: 1000
+    expected:
+      price: 2.5102
+    tolerance:
+      abs: 4.5e-4
+    source: "Ju (1998), RFS 11(3), Table 2, row (120, 0.00), TRUE column (binomial, N = 10,000)"
+    provenance:
+      doc_key: ju-1998-pricing-american-option-approximating
+      locator: "Table 2, row (120, 0.00), TRUE column"
+      status: IND
+      checked: both
