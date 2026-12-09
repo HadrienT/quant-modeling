@@ -5,9 +5,55 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <utility>
 
 namespace quantModeling
 {
+    namespace
+    {
+        // One backward induction on a trinomial lattice in x = ln S, step
+        // dx = sigma sqrt(3 dt) (Boyle 1986 in the log-space form of Hull &
+        // White 1988 / Clewlow & Strickland 1998 §3.2): the three branches match
+        // the mean nu dt and the variance sigma^2 dt + nu^2 dt^2 of a step.
+        //
+        // Two buffers: node j at step i reads nodes j-1, j and j+1 of step i+1,
+        // so an in-place sweep would read node j-1 already overwritten with
+        // step i (issue #410: prices drifting away as steps grew, an American
+        // call without dividends 20 % above Black-Scholes).
+        Real trinomial_price(const VanillaOption &opt, Real S0, Real r, Real q, Real sigma, Real T, int steps,
+                             Real df, bool american)
+        {
+            const Real dt = T / steps;
+            const Real nu = r - q - 0.5 * sigma * sigma;
+            const Real dx = sigma * std::sqrt(3.0 * dt);
+            const Real second = (sigma * sigma * dt + nu * nu * dt * dt) / (dx * dx);
+            const Real pu = 0.5 * (second + nu * dt / dx);
+            const Real pd = 0.5 * (second - nu * dt / dx);
+            const Real pm = 1.0 - second;
+            if (!(pu >= 0.0 && pd >= 0.0 && pm >= 0.0))
+                throw InvalidInput(
+                    "Risk-neutral probabilities out of bounds. Check model parameters or reduce time step.");
+
+            const int width = 2 * steps + 1;
+            std::vector<Real> next(width), current(width);
+            for (int j = -steps; j <= steps; ++j)
+                next[j + steps] = (*opt.payoff)(S0 * std::exp(j * dx));
+
+            for (int i = steps - 1; i >= 0; --i)
+            {
+                for (int j = -i; j <= i; ++j)
+                {
+                    const int idx = j + steps;
+                    const Real continuation = df * (pu * next[idx + 1] + pm * next[idx] + pd * next[idx - 1]);
+                    current[idx] = american ? std::max(continuation, (*opt.payoff)(S0 * std::exp(j * dx)))
+                                            : continuation;
+                }
+                std::swap(current, next);
+            }
+            return next[steps];
+        }
+    } // namespace
+
     TrinomialVanillaEngine::TrinomialVanillaEngine(PricingContext ctx)
         : EngineBase(std::move(ctx)), steps_(ctx_.settings.tree_steps)
     {
@@ -26,202 +72,33 @@ namespace quantModeling
         const Real sigma = m.vol_sigma();
         const Real T = opt.exercise->dates().front();
         const bool is_american = opt.exercise->type() == ExerciseType::American;
-
-        // Time step
         const Real dt = T / steps_;
-
-        // Trinomial tree parameters (Boyle's approach)
-        const Real u = std::exp(sigma * std::sqrt(3.0 * dt));
-
-        // Drift and probabilities
-        const Real nu = r - q - 0.5 * sigma * sigma;
-        const Real dx = sigma * std::sqrt(3.0 * dt);
-
-        const Real pu = 0.5 * ((sigma * sigma * dt + nu * nu * dt * dt) / (dx * dx) + nu * dt / dx);
-        const Real pd = 0.5 * ((sigma * sigma * dt + nu * nu * dt * dt) / (dx * dx) - nu * dt / dx);
-        const Real pm = 1.0 - pu - pd;
-
         const Real df = m.discount_curve().discount(dt);
 
-        if (!(pu >= 0.0 && pu <= 1.0 && pd >= 0.0 && pd <= 1.0 && pm >= 0.0 && pm <= 1.0))
-            throw InvalidInput("Risk-neutral probabilities out of bounds. Check model parameters or reduce time step.");
+        const auto price = [&](Real spot, Real vol, Real maturity, int n)
+        { return trinomial_price(opt, spot, r, q, vol, maturity, n, df, is_american); };
 
-        // Tree values at maturity
-        const int max_nodes = 2 * steps_ + 1;
-        std::vector<Real> values(max_nodes);
-
-        // Initialize terminal values (at maturity, step N)
-        for (int j = -steps_; j <= steps_; ++j)
-        {
-            const Real ST = S0 * std::pow(u, j);
-            values[j + steps_] = (*opt.payoff)(ST);
-        }
-
-        // Backward induction through the tree
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = -i; j <= i; ++j)
-            {
-                const Real S = S0 * std::pow(u, j);
-
-                // Continuation value (risk-neutral expectation)
-                const int idx = j + steps_;
-                const Real continuation = df * (pu * values[idx + 1] + pm * values[idx] + pd * values[idx - 1]);
-
-                // For American: check early exercise, for European: use continuation
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values[idx] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values[idx] = continuation;
-                }
-            }
-        }
+        const Real v0 = price(S0, sigma, T, steps_);
 
         PricingResult out;
-        out.npv = opt.notional * values[steps_];
-
+        out.npv = opt.notional * v0;
         const char *exercise_label = is_american ? "American" : "European";
         out.diagnostics = std::string("Trinomial tree (Boyle) ") + exercise_label +
                           " vanilla (steps=" + std::to_string(steps_) + ")";
 
-        // Greeks via finite differences
+        // Greeks by bumping, each on its own tree.
         const Real dS = S0 * 0.01;
+        const Real v_up = price(S0 + dS, sigma, T, steps_);
+        const Real v_down = price(S0 - dS, sigma, T, steps_);
+        out.greeks.delta = opt.notional * (v_up - v_down) / (2.0 * dS);
+        out.greeks.gamma = opt.notional * (v_up - 2.0 * v0 + v_down) / (dS * dS);
 
-        // Recompute price at S0 + dS
-        std::vector<Real> values_up(max_nodes);
-        for (int j = -steps_; j <= steps_; ++j)
-        {
-            const Real ST = (S0 + dS) * std::pow(u, j);
-            values_up[j + steps_] = (*opt.payoff)(ST);
-        }
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = -i; j <= i; ++j)
-            {
-                const Real S = (S0 + dS) * std::pow(u, j);
-                const int idx = j + steps_;
-                const Real continuation = df * (pu * values_up[idx + 1] + pm * values_up[idx] + pd * values_up[idx - 1]);
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values_up[idx] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values_up[idx] = continuation;
-                }
-            }
-        }
-
-        // Recompute price at S0 - dS
-        std::vector<Real> values_down(max_nodes);
-        for (int j = -steps_; j <= steps_; ++j)
-        {
-            const Real ST = (S0 - dS) * std::pow(u, j);
-            values_down[j + steps_] = (*opt.payoff)(ST);
-        }
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = -i; j <= i; ++j)
-            {
-                const Real S = (S0 - dS) * std::pow(u, j);
-                const int idx = j + steps_;
-                const Real continuation = df * (pu * values_down[idx + 1] + pm * values_down[idx] + pd * values_down[idx - 1]);
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values_down[idx] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values_down[idx] = continuation;
-                }
-            }
-        }
-
-        // Delta and Gamma
-        out.greeks.delta = opt.notional * (values_up[steps_] - values_down[steps_]) / (2.0 * dS);
-        out.greeks.gamma = opt.notional * (values_up[steps_] - 2.0 * values[steps_] + values_down[steps_]) / (dS * dS);
-
-        // Vega: bump volatility
         const Real dsigma = 0.01;
-        const Real sigma_bump = sigma + dsigma;
-        const Real u_vega = std::exp(sigma_bump * std::sqrt(3.0 * dt));
-        const Real dx_vega = sigma_bump * std::sqrt(3.0 * dt);
-        const Real pu_vega = 0.5 * ((sigma_bump * sigma_bump * dt + nu * nu * dt * dt) / (dx_vega * dx_vega) + nu * dt / dx_vega);
-        const Real pd_vega = 0.5 * ((sigma_bump * sigma_bump * dt + nu * nu * dt * dt) / (dx_vega * dx_vega) - nu * dt / dx_vega);
-        const Real pm_vega = 1.0 - pu_vega - pd_vega;
+        out.greeks.vega = opt.notional * (price(S0, sigma + dsigma, T, steps_) - v0) / dsigma;
 
-        std::vector<Real> values_vega(max_nodes);
-        for (int j = -steps_; j <= steps_; ++j)
-        {
-            const Real ST = S0 * std::pow(u_vega, j);
-            values_vega[j + steps_] = (*opt.payoff)(ST);
-        }
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = -i; j <= i; ++j)
-            {
-                const Real S = S0 * std::pow(u_vega, j);
-                const int idx = j + steps_;
-                const Real continuation = df * (pu_vega * values_vega[idx + 1] + pm_vega * values_vega[idx] + pd_vega * values_vega[idx - 1]);
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values_vega[idx] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values_vega[idx] = continuation;
-                }
-            }
-        }
-        out.greeks.vega = opt.notional * (values_vega[steps_] - values[steps_]) / dsigma;
-
-        // Theta: approximate with one less time step
+        // Theta: the same tree one step shorter (same dt).
         if (steps_ > 1)
-        {
-            const Real T_minus_dt = T - dt;
-            const int steps_minus_1 = steps_ - 1;
-            const Real dt_theta = T_minus_dt / steps_minus_1;
-            const Real u_theta = std::exp(sigma * std::sqrt(3.0 * dt_theta));
-            const Real dx_theta = sigma * std::sqrt(3.0 * dt_theta);
-            const Real pu_theta = 0.5 * ((sigma * sigma * dt_theta + nu * nu * dt_theta * dt_theta) / (dx_theta * dx_theta) + nu * dt_theta / dx_theta);
-            const Real pd_theta = 0.5 * ((sigma * sigma * dt_theta + nu * nu * dt_theta * dt_theta) / (dx_theta * dx_theta) - nu * dt_theta / dx_theta);
-            const Real pm_theta = 1.0 - pu_theta - pd_theta;
-            const Real df_theta = m.discount_curve().discount(dt_theta);
-
-            const int max_nodes_theta = 2 * steps_minus_1 + 1;
-            std::vector<Real> values_theta(max_nodes_theta);
-            for (int j = -steps_minus_1; j <= steps_minus_1; ++j)
-            {
-                const Real ST = S0 * std::pow(u_theta, j);
-                values_theta[j + steps_minus_1] = (*opt.payoff)(ST);
-            }
-            for (int i = steps_minus_1 - 1; i >= 0; --i)
-            {
-                for (int j = -i; j <= i; ++j)
-                {
-                    const Real S = S0 * std::pow(u_theta, j);
-                    const int idx = j + steps_minus_1;
-                    const Real continuation = df_theta * (pu_theta * values_theta[idx + 1] + pm_theta * values_theta[idx] + pd_theta * values_theta[idx - 1]);
-                    if (is_american)
-                    {
-                        const Real exercise = (*opt.payoff)(S);
-                        values_theta[idx] = std::max(continuation, exercise);
-                    }
-                    else
-                    {
-                        values_theta[idx] = continuation;
-                    }
-                }
-            }
-            out.greeks.theta = -opt.notional * (values[steps_] - values_theta[steps_minus_1]) / dt;
-        }
+            out.greeks.theta = -opt.notional * (v0 - price(S0, sigma, T - dt, steps_ - 1)) / dt;
 
         res_ = out;
     }
