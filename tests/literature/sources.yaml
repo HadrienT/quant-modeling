@@ -10,3 +10,12 @@ sources:
   - doc_key: longstaff-schwartz-2001-lsm
     citation: "Longstaff, F.A. & Schwartz, E.S. (2001). Valuing American options by simulation: a simple least-squares approach. Review of Financial Studies 14(1), 113-147."
     url: https://escholarship.org/uc/item/43n1k4jb
+  - doc_key: merton-1973-theory-rational-option-pricing
+    citation: "Merton, R.C. (1973). Theory of rational option pricing. Bell Journal of Economics and Management Science 4(1), 141-183."
+    url: https://doi.org/10.2307/3003143
+  - doc_key: reiss-wystup-2001-computing-option-price-sensitivities
+    citation: "Reiss, O. & Wystup, U. (2001). Computing option price sensitivities using homogeneity and other tricks. Journal of Derivatives 9(2), 41-53."
+    url: https://doi.org/10.3905/jod.2001.319174
+  - doc_key: breeden-litzenberger-1978-prices-state-contingent-claims
+    citation: "Breeden, D.T. & Litzenberger, R.H. (1978). Prices of state-contingent claims implicit in option prices. Journal of Business 51(4), 621-651."
+    url: https://doi.org/10.1086/296025

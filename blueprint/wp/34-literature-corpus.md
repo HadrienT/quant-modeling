@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-09). Lot 0: corpus format, the C++ runner `testLiteratureCorpus` and the migration of the 64 literature cases of AgenticEnv (Hull 11e, Longstaff-Schwartz 2001) done; the 5 trinomial and PDE cases flagged for #410 and #411 pass since those fixes and lost the flag. Pointing qmharness at the repo (AgenticEnv side) remains. Lots 1 to 14 to do, one domain per lot, each reviewed before the next starts (decision D2). |
+| **Status** | *In progress* (2026-12-09). Lot 0: corpus format, the C++ runner `testLiteratureCorpus` and the migration of the 64 literature cases of AgenticEnv (Hull 11e, Longstaff-Schwartz 2001) done; the 5 trinomial and PDE cases flagged for #410 and #411 pass since those fixes and lost the flag. qmharness reads the corpus from the repo (AgenticEnv PR #113). Lot 1 (model-free identities) done: `testModelFreeIdentities` checks Merton's bounds, parity, strike convexity and homogeneity on the analytic, CRR, trinomial, PDE and Monte Carlo engines, Reiss-Wystup, Breeden-Litzenberger, the Black-Scholes PDE residual of vanilla, digital and barrier prices, and the Black-76 and Bachelier implied-vol round trips. It found no discrepancy. The trinomial tree satisfies parity only to its discretisation error, because it matches the log-price moments rather than the forward. Lots 2 to 14 to do, one domain per lot, each reviewed before the next starts (decision D2). |
 | **Depends on** | the kbase `quant` collection, where the papers were ingested on 2026-12-09; no other work package |
 | **Unlocks** | every engine checked by CI against a published value or an exact identity, with the source traced to a page or an equation; the discrepancies found become issues |
 | **Tracking** | #481 |
@@ -33,6 +33,17 @@ The survey's conclusion is the plan of this work package: two layers, and **the 
 | D3 | A library value that misses a published one is **never** fixed by loosening the tolerance. The case gets `known_issue` pointing at a GitHub issue, as #467 and #471 already do. | this WP, following the qmharness rule |
 | D4 | A closed form the library lacks (Stulz, Antonov-Spector at ρ = 0, Linetsky, Andersen-Lake-Offengenden) enters first as a **test oracle** in `tests/support/`. It moves into the library only when a product needs it, through its own issue. | this WP |
 | D5 | No value read by the vision model is pinned without a second check: the PDF page read again, or the value recomputed by an independent route (a closed form, a parity, a converged engine). The case records which check was made. | this WP |
+
+### 2.1 How a table value is checked (D5)
+
+No one reads the tables by hand: the maintainer decided on 2026-12-09 that the agent writing a lot does the checks itself, as safely as it can. Every value goes through these steps before it is pinned:
+
+1. **Read.** Take the value from the kbase text (`kb_get_section`). This is the vision model's transcription, the step that can be wrong.
+2. **Re-read the page.** Open the page image of the PDF itself (`/srv/knowledge/documents/oracles/<doc_key>.pdf`, the agent's file reader with `pages`). Compare digit by digit: the value, its row and column headers (the inputs), and the paper's setup paragraph (rate, dividend, day count, number of steps). Any difference means the value is not pinned until step 3 settles it.
+3. **Recompute** wherever an independent route exists: a closed form, an engine converged far below the printed digits, or the same value in a second paper. "Independent" excludes the engine the case tests: a case that checks the PDE is never confirmed by the PDE.
+4. **Values the manifest flags as unconfirmed** (the vision model and the text layer disagreed) need step 3. Re-reading the page is not enough for them.
+5. **Record** in `checked`: `pdf` (step 2), `recomputed` (step 3), `both`, or `text` for a value taken from the text layer of a born-digital PDF and re-read. A value that passed neither step 2 nor step 3 is not pinned. The lot report lists it.
+6. **When our engine disagrees** with a checked value, repeat step 2 for that value before opening the issue. Then the case gets `known_issue` (D3).
 
 ## 3. Corpus format
 
