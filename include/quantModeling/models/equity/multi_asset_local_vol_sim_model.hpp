@@ -136,11 +136,11 @@ namespace quantModeling
                 // forward of spot(0), as spot() is spot(0).
                 const SampleDef &def = defline_[static_cast<std::size_t>(event)];
                 smp.discounts.resize(def.discount_mats.size());
-                for (std::size_t k = 0; k < def.discount_mats.size(); ++k)
-                    smp.discounts[k] = exp(-r_ * (def.discount_mats[k] - t));
+                for (std::size_t j = 0; j < def.discount_mats.size(); ++j)
+                    smp.discounts[j] = exp(-r_ * (def.discount_mats[j] - t));
                 smp.forwards.resize(def.forward_mats.size());
-                for (std::size_t k = 0; k < def.forward_mats.size(); ++k)
-                    smp.forwards[k] = S[0] * exp((r_ - q_[0]) * (def.forward_mats[k] - t));
+                for (std::size_t j = 0; j < def.forward_mats.size(); ++j)
+                    smp.forwards[j] = S[0] * exp((r_ - q_[0]) * (def.forward_mats[j] - t));
             }
         }
 
