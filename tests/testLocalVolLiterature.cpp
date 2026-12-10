@@ -2,7 +2,7 @@
 //
 // Published values: BENCHOP-SLV (von Sydow et al. 2019, "BENCHOP-SLV: the
 // BENCHmarking project in Option Pricing -- Stochastic and Local
-// Volatility problems", Int. J. Comput. Math. 96(9), tables A3-A6): a
+// Volatility problems", Int. J. Comput. Math. 96(10), tables A3-A6): a
 // European call and a continuous double no-touch under Heston and under the
 // quadratic local-stochastic vol (QLSV) dS = f(S) sqrt(V) dW, f(s) = alpha
 // s^2 / 2, alpha = 0.02, with T = 1, r = 0, kappa = 2.58, eta = 0.043,
@@ -85,7 +85,7 @@ namespace quantModeling
         // checked: text). A3 is the Fourier-Gauss-Laguerre reference, A4-A6
         // ADI on 1514x758x757, 1486x744x743 and 2120x1061x1060 points.
         const BenchopCase kBenchopCases[] = {
-            {"A3", Model::Heston, Product::Call, {0.908502728459621, 9.046650119220969, 28.514786399298796}, 1e-14},
+            {"A3", Model::Heston, Product::Call, {0.908502728459621, 9.046650119220969, 28.514786399298796}, 1e-16},
             {"A4",
              Model::Heston,
              Product::DoubleNoTouch,

@@ -82,12 +82,12 @@ sources:
   - doc_key: bates-1996-jumps-stochastic-volatility-exchange
     citation: "Bates, D.S. (1996). Jumps and stochastic volatility: exchange rate processes implicit in Deutsche Mark options. Review of Financial Studies 9(1), 69-107."
     url: https://doi.org/10.1093/rfs/9.1.69
-  - doc_key: von-sydow-et-al-2019-benchopslv
-    citation: "von Sydow, L. et al. (2019). BENCHOP-SLV: the BENCHmarking project in Option Pricing - Stochastic and Local Volatility problems. International Journal of Computer Mathematics 96(9), 1910-1923."
-    url: https://ir.cwi.nl/pub/28249/28249.pdf
-    # The kbase holds the problem sheet (models, parameters, products) under this
-    # key. The reference values of tables A3-A6 (tests/testLocalVolLiterature.cpp)
-    # come from the journal article at the url: checked: text against its born-digital text layer.
+  - doc_key: von-sydow-et-al-2019-benchopslv-article
+    citation: "von Sydow, L. et al. (2019). BENCHOP-SLV: the BENCHmarking project in Option Pricing - Stochastic and Local Volatility problems. International Journal of Computer Mathematics 96(10), 1910-1923."
+    url: https://doi.org/10.1080/00207160.2018.1544368
+    # Reference values of tables A3-A6 (tests/testLocalVolLiterature.cpp), checked: text
+    # against the born-digital text layer. The problem sheet without values is
+    # von-sydow-et-al-2019-benchopslv in the kbase.
   - doc_key: gatheral-volatility-surface
     citation: "Gatheral, J. (2006). The Volatility Surface: A Practitioner's Guide. Wiley. Eq. (1.12): local variance is E[v_T | S_T = K]."
   - doc_key: brunick-shreve-2013-mimicking-ito-process-solution
