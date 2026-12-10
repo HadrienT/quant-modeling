@@ -34,11 +34,29 @@ namespace quantModeling
         }
 
         /// (1 - e^{-kΔ}(1 + kΔ)) / k² = ∫_0^Δ s e^{-ks} ds, stable as k → 0.
+        /// With x = kΔ it is Δ² g(x), g(x) = (1 - e^{-x}(1 + x)) / x², whose
+        /// numerator cancels as x → 0 (eps / x² relative, 8.7e-9 at x = 1e-4,
+        /// #529). For |x| <= 1, g by its series sum_n (n + 1) / (n + 2)! (-x)^n:
+        /// 22 terms leave 23 / 24! < 4e-23. Beyond, the numerator is at least
+        /// 1 - 2/e = 0.26 and the closed form loses less than a digit.
         Real first_moment_integral(Real k, Time delta)
         {
             const Real x = k * delta;
-            if (std::fabs(x) < 1e-4)
-                return delta * delta * (0.5 - x / 3.0 + x * x / 8.0);
+            if (std::fabs(x) <= 1.0)
+            {
+                constexpr int n_terms = 22;
+                Real c[n_terms];
+                Real factorial = 2.0; // (n + 2)! at n = 0
+                for (int n = 0; n < n_terms; ++n)
+                {
+                    c[n] = (n + 1) / factorial;
+                    factorial *= n + 3;
+                }
+                Real g = 0.0;
+                for (int n = n_terms - 1; n >= 0; --n)
+                    g = g * -x + c[n];
+                return delta * delta * g;
+            }
             return (1.0 - std::exp(-x) * (1.0 + x)) / (k * k);
         }
     } // namespace

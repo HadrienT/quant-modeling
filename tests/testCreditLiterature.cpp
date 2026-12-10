@@ -411,14 +411,14 @@ namespace quantModeling
             // Markit's criterion is that the value be smooth in the default
             // probability as lambda + f crosses zero. Sweep x = (lambda + f) Delta
             // over both signs and twelve decades, through the library's two
-            // series thresholds (1e-6 and 1e-4), and compare each piece with
+            // series thresholds (1e-6 and 1), and compare each piece with
             // the long double series. The relative error a double evaluation
             // of the closed form leaves is eps / x^2 for the first moment.
             const Real t0 = 0.0972602739726, t1 = 0.25616438356164, delta = t1 - t0;
             const Real s0 = 0.99853738025987, df0 = 0.98929526837792, f = -0.00028433979274;
             Real worst_prot = 0.0, worst_aod = 0.0, worst_x = 0.0, worst_band = 0.0;
             for (const Real sign : {-1.0, 1.0})
-                for (int e = -120; e <= -10; ++e)
+                for (int e = -120; e <= 5; ++e) // |x| up to 3.2: across the switch at 1
                 {
                     const Real x = sign * std::pow(10.0, e / 10.0);
                     const Real lambda = x / delta - f;
@@ -441,12 +441,10 @@ namespace quantModeling
                       << ", worst inside " << worst_band << "\n";
             EXPECT_LT(worst_prot, 1e-13);
             EXPECT_LT(worst_aod, 1e-13);
-            // Above the Taylor switch the closed form (1 - e^{-x}(1 + x)) / k^2
-            // cancels: eps / x^2 relative, 8.7e-9 at x = 1.26e-4, 8e-13 at
-            // x = 1.3e-2 (#529). Pinned so that
-            // a fix is noticed: then require 1e-13 here too.
-            EXPECT_LT(worst_band, 2e-8);
-            EXPECT_GT(worst_band, 1e-10) << "#529 looks fixed: tighten this band to 1e-13";
+            // Above 1e-4 the closed form (1 - e^{-x}(1 + x)) / k^2 cancelled,
+            // eps / x^2 relative, 8.7e-9 at x = 1.26e-4, until the series was
+            // carried to |x| <= 1 (#529).
+            EXPECT_LT(worst_band, 1e-13);
         }
 
         // ── ISDA Standard CDS Examples: the standard coupon schedule ─────────
