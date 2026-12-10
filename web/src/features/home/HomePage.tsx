@@ -1,15 +1,12 @@
-import { Suspense, lazy } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import { useNavPages } from "@/shared/session";
 import { Disclaimer, buttonVariants } from "@/shared/ui";
-import { ChartSkeleton } from "@/shared/ui/states";
 import { FeatureGrid } from "./FeatureGrid";
 import { HeroPrice } from "./HeroPrice";
+import HeroSurface from "./HeroSurface";
 import { SiteFigures } from "./SiteFigures";
 import { StartingPoints } from "./StartingPoints";
-
-const HeroSurface = lazy(() => import("./HeroSurface"));
 
 /**
  * The front door: what the site is, why it is different, where to start.
@@ -19,8 +16,8 @@ const HeroSurface = lazy(() => import("./HeroSurface"));
 export default function HomePage() {
 	const { isShown } = useNavPages();
 	return (
-		<div className="mx-auto flex max-w-page flex-col gap-10 py-4 sm:py-8">
-			<section className="grid grid-cols-1 items-center gap-8 lg:grid-cols-2">
+		<div className="mx-auto flex max-w-7xl flex-col gap-10 py-4 sm:py-8 lg:px-4">
+			<section className="grid grid-cols-1 items-center gap-6 lg:grid-cols-2">
 				<div className="flex flex-col gap-5">
 					<p className="font-mono text-xs tracking-widest text-accent uppercase">
 						Open-source derivatives pricing
@@ -60,11 +57,7 @@ export default function HomePage() {
 					</p>
 					<HeroPrice />
 				</div>
-				<Suspense
-					fallback={<ChartSkeleton className="!aspect-auto h-[380px]" />}
-				>
-					<HeroSurface />
-				</Suspense>
+				<HeroSurface />
 			</section>
 
 			<StartingPoints />

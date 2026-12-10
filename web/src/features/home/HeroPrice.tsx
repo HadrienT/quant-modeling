@@ -45,7 +45,7 @@ export function HeroPrice() {
 					{q.isLoading ? (
 						<Skeleton className="h-6 w-20" />
 					) : (
-						<span className="text-xl font-medium text-ink tabular-nums">
+						<span className="text-lg font-medium text-accent tabular-nums">
 							{f(mc?.npv, 4)}
 						</span>
 					)}
