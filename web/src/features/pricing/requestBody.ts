@@ -11,7 +11,9 @@ import { splitOverrides } from "./scripting/scenario";
  * library asks for its greeks by adjoint (AAD), as the scripting page does:
  * the API computes none unless asked (`greeks_method`, "none" by default).
  * A model scenario's edits ride in the values (scripting/scenario.ts) and
- * become `model_overrides`.
+ * become `model_overrides`. The second order (gamma, vanna, volga, issue
+ * 430) is asked of a Monte-Carlo script only, never of a rates product,
+ * whose greeks are the curve's.
  */
 export function pricingBody(
 	descriptor: ProductDescriptor,
@@ -19,10 +21,19 @@ export function pricingBody(
 	engine: string,
 	device: ComputeDevice,
 ): unknown {
-	const { form, overrides } = splitOverrides(values);
+	const { form: all, overrides } = splitOverrides(values);
+	const { second_order: secondOrder, ...form } = all;
 	const request = descriptor.toRequest(form, engine as EngineKey);
 	const scripted = descriptor.scripted
-		? { ...(request as object), greeks_method: "aad" }
+		? {
+				...(request as object),
+				greeks_method: "aad",
+				...(secondOrder === true &&
+				engine === "mc" &&
+				descriptor.scripted.market !== "rates"
+					? { second_order: true }
+					: {}),
+			}
 		: request;
 	const base = overrides
 		? { ...(scripted as object), model_overrides: overrides }

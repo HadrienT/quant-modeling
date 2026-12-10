@@ -1,4 +1,5 @@
 import type { PricingResult } from "@/shared/api";
+import { Badge } from "@/shared/ui";
 import { Uncertainty } from "@/shared/ui/density";
 
 type Greeks = PricingResult["greeks"];
@@ -47,7 +48,19 @@ export function SecondOrderRows({ greeks }: { greeks: Greeks }) {
 			</tr>
 			{rows.map((r) => (
 				<tr key={r.key} className="border-t border-hairline">
-					<td className="py-1 pr-2 text-ink">{r.name}</td>
+					<td className="py-1 pr-2 text-ink">
+						{r.name}
+						{/* an error as large as half the value: noise, said so (issue 430) */}
+						{Math.abs(greeks[r.key] ?? 0) <=
+							2 * (greeks[`${r.key}_std_error`] ?? 0) && (
+							<Badge tone="neutral" className="ml-2">
+								not significant
+							</Badge>
+						)}
+						<span className="block text-2xs text-ink-muted sm:hidden">
+							{r.unit}
+						</span>
+					</td>
 					<td className="px-2 py-1 text-right">
 						<Uncertainty
 							value={greeks[r.key] ?? 0}
@@ -55,7 +68,9 @@ export function SecondOrderRows({ greeks }: { greeks: Greeks }) {
 							magnitude="greek"
 						/>
 					</td>
-					<td className="py-1 pl-2 text-2xs text-ink-secondary">{r.unit}</td>
+					<td className="hidden py-1 pl-2 text-2xs text-ink-secondary sm:table-cell">
+						{r.unit}
+					</td>
 				</tr>
 			))}
 		</tbody>

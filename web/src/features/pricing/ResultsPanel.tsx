@@ -14,9 +14,11 @@ import {
 import { ErrorState, MetricRowSkeleton } from "@/shared/ui/states";
 import { GreeksTable } from "./GreeksTable";
 import { McAccuracy } from "./McAccuracy";
+import { MissingGreeks } from "./MissingGreeks";
 import { pricingBody } from "./requestBody";
 import { CurveRisks, PILLAR } from "./scripting/CurveRisks";
 import { ScriptGreeks } from "./scripting/ScriptGreeks";
+import { secondOrderRefusal } from "./scripting/secondOrderRefusal";
 
 type Result = NonNullable<ReturnType<typeof usePricing>["data"]> & {
 	model_choice?: {
@@ -60,11 +62,14 @@ export function ResultsPanel({
 	values,
 	engine,
 	device = "cpu",
+	onSecondOrder,
 }: {
 	descriptor: ProductDescriptor;
 	values: Record<string, unknown>;
 	engine: string;
 	device?: ComputeDevice;
+	/** turns gamma, vanna and volga on or off (issue 430) */
+	onSecondOrder?: (on: boolean) => void;
 }) {
 	const body = useMemo(
 		() => pricingBody(descriptor, values, engine, device),
@@ -135,6 +140,24 @@ export function ResultsPanel({
 				<ScriptGreeks
 					risks={r.risks ?? []}
 					names={underlyingNames(r, values)}
+					secondOrder={
+						r.second_order_method
+							? { greeks: r.greeks, method: r.second_order_method }
+							: undefined
+					}
+					footer={
+						isMc &&
+						descriptor.scripted &&
+						descriptor.scripted.market !== "rates" && (
+							<MissingGreeks
+								descriptor={descriptor}
+								asked={values.second_order === true}
+								priced={!!r.second_order_method}
+								refused={secondOrderRefusal(r.diagnostics ?? "")}
+								onSecondOrder={onSecondOrder}
+							/>
+						)
+					}
 				/>
 			) : (
 				<GreeksTable

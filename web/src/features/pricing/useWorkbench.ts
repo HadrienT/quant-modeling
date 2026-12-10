@@ -51,9 +51,16 @@ export function useWorkbench() {
 	// A model scenario edits the calibration of these inputs: any change of
 	// the inputs drops it (setValues, setProduct).
 	const overrides = decode<ModelOverrides | null>(search.ov, null);
+	// The second order (issue 430) rides in the priced values like a model
+	// scenario: requestBody turns it into `second_order`, and the form's own
+	// values, the link's `p`, stay the term sheet.
+	const secondOrder = search.so === true;
 	const pricedValues = useMemo(
-		() => withOverrides(values, overrides),
-		[values, search.ov], // eslint-disable-line react-hooks/exhaustive-deps
+		() => ({
+			...withOverrides(values, overrides),
+			...(secondOrder ? { second_order: true } : {}),
+		}),
+		[values, search.ov, secondOrder], // eslint-disable-line react-hooks/exhaustive-deps
 	);
 	// Auto by default: the GPU when the server has one and the run suits it,
 	// the CPU otherwise -- the response says where it ran.
@@ -127,6 +134,13 @@ export function useWorkbench() {
 		[navigate],
 	);
 
+	const setSecondOrder = useCallback(
+		(on: boolean) => {
+			navigate({ search: (prev) => ({ ...prev, so: on || undefined }) });
+		},
+		[navigate],
+	);
+
 	const setDiagnostics = useCallback(
 		(open: boolean) => {
 			navigate({
@@ -154,5 +168,7 @@ export function useWorkbench() {
 		setCompare,
 		diagnostics,
 		setDiagnostics,
+		secondOrder,
+		setSecondOrder,
 	};
 }
