@@ -25,4 +25,5 @@ export * from "./density";
 export { ComputeBreakdown, type ComputeTimings } from "./compute-breakdown";
 export { Disclaimer } from "./disclaimer";
 export { Segmented } from "./segmented";
+export { EnginePanel, ToggleChip } from "./engine-panel";
 export { Methodology, WarningList } from "./methodology";

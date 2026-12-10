@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { encodeScript, isRateScript } from "@/shared/xva";
+import { EventTimeline } from "./EventTimeline";
 type ValidateResult = {
 	events: Array<{ date: string; t: number }>;
 	variables: string[];
@@ -50,11 +51,14 @@ export function ValidationSummary({
 	const a = result.analysis;
 	const ev = result.events;
 	const depends = [
-		a.nonlinear_in_spot && "nonlinear in spot (smile)",
-		a.spot_threshold_test && "spot-level trigger (skew)",
-		a.path_dependent && "path-dependent (forward smile)",
-		a.n_underlyings > 1 && `${a.n_underlyings} underlyings`,
-	].filter(Boolean);
+		a.nonlinear_in_spot && { tag: "smile", why: "nonlinear in spot" },
+		a.spot_threshold_test && { tag: "skew", why: "a spot-level trigger" },
+		a.path_dependent && { tag: "forward smile", why: "path-dependent" },
+		a.n_underlyings > 1 && {
+			tag: `${a.n_underlyings} underlyings`,
+			why: "correlation",
+		},
+	].filter((d): d is { tag: string; why: string } => !!d);
 	const gap = spacing(ev);
 	const dates = (
 		<ul className="grid grid-cols-2 gap-x-4 font-mono text-ink-secondary sm:grid-cols-3">
@@ -66,19 +70,34 @@ export function ValidationSummary({
 		</ul>
 	);
 	return (
-		<div className="flex flex-col gap-1 rounded border border-hairline bg-surface-raised p-3 text-2xs">
-			<p className="text-ink-secondary">
-				<span className="text-ink">{ev.length} event(s)</span>
-				{ev.length > 0 && (
-					<>
-						{" · "}
-						<span className="font-mono">
-							{ev[0]!.date} → {ev[ev.length - 1]!.date}
-						</span>
-					</>
-				)}
-				{gap && ` · ${gap}`}
-			</p>
+		<div className="flex flex-col gap-2 border-b border-hairline bg-surface py-3 text-2xs lg:px-4">
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono">
+				<span className="text-good">✓ parsed</span>
+				<span className="text-ink-secondary">
+					{ev.length} event{ev.length === 1 ? "" : "s"}
+					{ev.length > 0 && ` · ${ev[0]!.date} → ${ev[ev.length - 1]!.date}`}
+					{gap && ` · ${gap}`}
+					{result.variables.length > 0 &&
+						` · ${result.variables.length} variable${result.variables.length === 1 ? "" : "s"}: ${result.variables.join(", ")}`}
+				</span>
+				<span className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
+					<span className="text-ink-muted">price depends on</span>
+					{depends.length ? (
+						depends.map((d) => (
+							<span
+								key={d.tag}
+								title={d.why}
+								className="rounded-xs border border-control-border px-1.5 text-ink-secondary"
+							>
+								{d.tag}
+							</span>
+						))
+					) : (
+						<span className="text-ink-secondary">forwards only</span>
+					)}
+				</span>
+			</div>
+			<EventTimeline events={ev} />
 			{ev.length <= INLINE_EVENTS ? (
 				dates
 			) : (
@@ -88,15 +107,6 @@ export function ValidationSummary({
 					</summary>
 					<div className="mt-1 max-h-40 overflow-y-auto">{dates}</div>
 				</details>
-			)}
-			<p className="text-ink-muted">
-				Price depends on:{" "}
-				{depends.length ? depends.join(" · ") : "nothing beyond forwards"}
-			</p>
-			{result.variables.length > 0 && (
-				<p className="font-mono break-words text-ink-secondary">
-					{result.variables.length} variable(s): {result.variables.join(", ")}
-				</p>
 			)}
 			{script && isRateScript(script, a.n_underlyings) && (
 				<p className="text-ink-secondary">

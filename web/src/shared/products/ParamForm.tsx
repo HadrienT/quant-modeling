@@ -2,7 +2,14 @@ import { type ReactNode, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TickerList, TickerSelect } from "@/shared/market";
-import { Input, Label, SectionLabel, Segmented, Select, cn } from "@/shared/ui";
+import {
+	EnginePanel,
+	Input,
+	Label,
+	SectionLabel,
+	Segmented,
+	Select,
+} from "@/shared/ui";
 import { TypedAssets } from "./TypedAssets";
 import type { ProductDescriptor } from "./types";
 import { fieldsFromSchema } from "./zodFields";
@@ -66,169 +73,143 @@ export function ParamForm({
 				const panel = g === "engine" && engine;
 				if (!fs.length && !(panel && engine.slot)) return null;
 				const number = String(groups.indexOf(g) + 1).padStart(2, "0");
-				return (
-					<fieldset
-						key={g}
-						className={cn(
-							"flex min-w-0 flex-col gap-2",
-							panel &&
-								"gap-0 rounded-md border border-accent-line bg-accent-soft/30",
-						)}
-					>
-						{panel ? (
-							<>
-								<legend className="sr-only">
-									{number} Engine · {engine.name}
-								</legend>
-								<div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-accent-line px-4 py-2.5 font-mono text-2xs tracking-wide uppercase">
-									<span className="text-accent">
-										{number} Engine · {engine.name}
-									</span>
-									{engine.summary && (
-										<span className="text-ink-secondary normal-case">
-											{engine.summary}
-										</span>
-									)}
-								</div>
-							</>
-						) : (
-							<legend className="mb-2">
-								<SectionLabel>
-									{number} {g}
-								</SectionLabel>
-							</legend>
-						)}
-						{panel && engine.slot && (
-							<div className="px-4 pt-3">{engine.slot}</div>
-						)}
+				const grid = (children: ReactNode) => (
+					<div className="grid grid-cols-2 gap-x-3 gap-y-3">{children}</div>
+				);
+				const items = fs.map((f) => {
+					const err = (errors as Record<string, { message?: string }>)[f.name]
+						?.message;
+					return (
 						<div
-							className={cn("grid grid-cols-2 gap-x-3 gap-y-3", panel && "p-4")}
+							key={f.name}
+							className={
+								f.widget || wide(f) || (f.kind === "enum" && segmented(f))
+									? "col-span-2 flex flex-col gap-1"
+									: "flex min-w-0 flex-col gap-1"
+							}
 						>
-							{fs.map((f) => {
-								const err = (errors as Record<string, { message?: string }>)[
-									f.name
-								]?.message;
-								return (
-									<div
-										key={f.name}
-										className={
-											f.widget || wide(f) || (f.kind === "enum" && segmented(f))
-												? "col-span-2 flex flex-col gap-1"
-												: "flex min-w-0 flex-col gap-1"
-										}
-									>
-										<Label htmlFor={`f-${f.name}`}>
-											{f.name === "is_call" ? "Option type" : f.label}
-											{f.unit ? `, ${f.unit}` : ""}
-										</Label>
-										{f.widget === "ticker" ? (
-											<TickerSelect
-												optionsOnly={optionsOnly}
-												value={String(watch(f.name as never) ?? "")}
-												onChange={(t) =>
-													setValue(f.name as never, t as never, {
-														shouldValidate: true,
-														shouldDirty: true,
-													})
-												}
-											/>
-										) : f.widget === "assets" ? (
-											<TypedAssets
-												value={String(watch(f.name as never) ?? "")}
-												count={f.count ?? 1}
-												onChange={(t) =>
-													setValue(f.name as never, t as never, {
-														shouldValidate: true,
-														shouldDirty: true,
-													})
-												}
-											/>
-										) : f.widget === "tickers" ? (
-											<TickerList
-												optionsOnly={optionsOnly}
-												value={String(watch(f.name as never) ?? "")}
-												count={f.count ?? 1}
-												onChange={(t) =>
-													setValue(f.name as never, t as never, {
-														shouldValidate: true,
-														shouldDirty: true,
-													})
-												}
-											/>
-										) : f.name === "is_call" ? (
-											<Segmented
-												label="Option type"
-												value={watch("is_call" as never) ? "call" : "put"}
-												options={[
-													{ value: "call", label: "Call" },
-													{ value: "put", label: "Put" },
-												]}
-												onChange={(v) =>
-													setValue(
-														"is_call" as never,
-														(v === "call") as never,
-														{
-															shouldValidate: true,
-															shouldDirty: true,
-														},
-													)
-												}
-											/>
-										) : f.kind === "boolean" ? (
-											<label className="flex h-control items-center gap-2 text-sm text-ink max-sm:h-control-lg">
-												<input
-													id={`f-${f.name}`}
-													type="checkbox"
-													{...register(f.name as never)}
-												/>
-												{f.label}
-											</label>
-										) : f.kind === "enum" && segmented(f) ? (
-											<Segmented
-												label={f.label}
-												fill
-												value={String(watch(f.name as never) ?? "")}
-												options={f.options!.map((o) => ({
-													value: o,
-													label: f.optionLabels?.[o] ?? o,
-												}))}
-												onChange={(v) =>
-													setValue(f.name as never, v as never, {
-														shouldValidate: true,
-														shouldDirty: true,
-													})
-												}
-											/>
-										) : f.kind === "enum" ? (
-											<Select
-												id={`f-${f.name}`}
-												className="w-full"
-												{...register(f.name as never)}
-											>
-												{f.options!.map((o) => (
-													<option key={o} value={o}>
-														{f.optionLabels?.[o] ?? o}
-													</option>
-												))}
-											</Select>
-										) : (
-											<Input
-												id={`f-${f.name}`}
-												type={f.kind === "number" ? "number" : "text"}
-												step={f.step}
-												{...register(f.name as never)}
-											/>
-										)}
-										{f.hint && !err && (
-											<span className="text-2xs text-ink-muted">{f.hint}</span>
-										)}
-										{err && (
-											<span className="text-2xs text-critical">{err}</span>
-										)}
-									</div>
-								);
-							})}
+							<Label htmlFor={`f-${f.name}`}>
+								{f.name === "is_call" ? "Option type" : f.label}
+								{f.unit ? `, ${f.unit}` : ""}
+							</Label>
+							{f.widget === "ticker" ? (
+								<TickerSelect
+									optionsOnly={optionsOnly}
+									value={String(watch(f.name as never) ?? "")}
+									onChange={(t) =>
+										setValue(f.name as never, t as never, {
+											shouldValidate: true,
+											shouldDirty: true,
+										})
+									}
+								/>
+							) : f.widget === "assets" ? (
+								<TypedAssets
+									value={String(watch(f.name as never) ?? "")}
+									count={f.count ?? 1}
+									onChange={(t) =>
+										setValue(f.name as never, t as never, {
+											shouldValidate: true,
+											shouldDirty: true,
+										})
+									}
+								/>
+							) : f.widget === "tickers" ? (
+								<TickerList
+									optionsOnly={optionsOnly}
+									value={String(watch(f.name as never) ?? "")}
+									count={f.count ?? 1}
+									onChange={(t) =>
+										setValue(f.name as never, t as never, {
+											shouldValidate: true,
+											shouldDirty: true,
+										})
+									}
+								/>
+							) : f.name === "is_call" ? (
+								<Segmented
+									label="Option type"
+									value={watch("is_call" as never) ? "call" : "put"}
+									options={[
+										{ value: "call", label: "Call" },
+										{ value: "put", label: "Put" },
+									]}
+									onChange={(v) =>
+										setValue("is_call" as never, (v === "call") as never, {
+											shouldValidate: true,
+											shouldDirty: true,
+										})
+									}
+								/>
+							) : f.kind === "boolean" ? (
+								<label className="flex h-control items-center gap-2 text-sm text-ink max-sm:h-control-lg">
+									<input
+										id={`f-${f.name}`}
+										type="checkbox"
+										{...register(f.name as never)}
+									/>
+									{f.label}
+								</label>
+							) : f.kind === "enum" && segmented(f) ? (
+								<Segmented
+									label={f.label}
+									fill
+									value={String(watch(f.name as never) ?? "")}
+									options={f.options!.map((o) => ({
+										value: o,
+										label: f.optionLabels?.[o] ?? o,
+									}))}
+									onChange={(v) =>
+										setValue(f.name as never, v as never, {
+											shouldValidate: true,
+											shouldDirty: true,
+										})
+									}
+								/>
+							) : f.kind === "enum" ? (
+								<Select
+									id={`f-${f.name}`}
+									className="w-full"
+									{...register(f.name as never)}
+								>
+									{f.options!.map((o) => (
+										<option key={o} value={o}>
+											{f.optionLabels?.[o] ?? o}
+										</option>
+									))}
+								</Select>
+							) : (
+								<Input
+									id={`f-${f.name}`}
+									type={f.kind === "number" ? "number" : "text"}
+									step={f.step}
+									{...register(f.name as never)}
+								/>
+							)}
+							{f.hint && !err && (
+								<span className="text-2xs text-ink-muted">{f.hint}</span>
+							)}
+							{err && <span className="text-2xs text-critical">{err}</span>}
 						</div>
+					);
+				});
+				return panel ? (
+					<EnginePanel
+						key={g}
+						title={`${number} Engine · ${engine.name}`}
+						summary={engine.summary}
+					>
+						{engine.slot}
+						{fs.length > 0 && grid(items)}
+					</EnginePanel>
+				) : (
+					<fieldset key={g} className="flex min-w-0 flex-col gap-2">
+						<legend className="mb-2">
+							<SectionLabel>
+								{number} {g}
+							</SectionLabel>
+						</legend>
+						{grid(items)}
 					</fieldset>
 				);
 			})}

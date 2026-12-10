@@ -1,4 +1,5 @@
-import { LabelText, Select } from "@/shared/ui";
+import { LabelText, Segmented, ToggleChip } from "@/shared/ui";
+import { SAMPLER_LABELS } from "./samplerLabels";
 
 export type Sampler = "pseudo" | "sobol" | "stratified";
 
@@ -34,25 +35,26 @@ const CHECKS: {
 }[] = [
 	{
 		key: "controlVariate",
-		label: "Spot control variates",
+		label: "Control variate",
 		title:
 			"Regresses the discounted spot at up to 8 event dates (known means) out of the payoff; the diagnostics give the variance removed.",
 	},
 	{
 		key: "antithetic",
-		label: "Antithetic pairs",
+		label: "Antithetic",
 		title:
 			"Pairs each path with its mirror. The pairs already cancel what is linear in the spot: the control variates do most without them.",
 	},
 	{
 		key: "importance",
-		label: "Importance sampling",
+		label: "Importance",
 		title:
 			"Drifts the paths toward where the payoff pays (rare events: a deep out-of-the-money digital) and weights them back; kept only when a pilot shows the variance falls.",
 	},
 ];
 
-/** Sampler and variance-reduction choices of the scripting page. */
+/** Sampler and variance-reduction choices of the scripting page: the
+ * sampler as joined segments, the reductions as toggle chips (skill §6.3). */
 export function VarianceReductionFields({
 	value,
 	onChange,
@@ -62,39 +64,40 @@ export function VarianceReductionFields({
 }) {
 	return (
 		<>
-			<label className="flex flex-col gap-1 text-sm">
+			<div className="flex flex-col gap-1">
 				<LabelText>Sampler</LabelText>
-				<Select
-					className="w-full"
+				<Segmented
+					label="Sampler"
+					fill
 					value={value.sampler}
-					onChange={(e) =>
-						onChange({ ...value, sampler: e.target.value as Sampler })
-					}
-				>
-					<option value="pseudo">Pseudo-random</option>
-					<option
-						value="sobol"
-						title="Sobol randomised quasi-Monte Carlo with a Brownian bridge"
-					>
-						Sobol + bridge
-					</option>
-					<option value="stratified">Stratified W(T)</option>
-				</Select>
-			</label>
-			{CHECKS.map((c) => (
-				<label
-					key={c.key}
-					className="flex items-center gap-2 text-sm"
-					title={c.title}
-				>
-					<input
-						type="checkbox"
-						checked={value[c.key]}
-						onChange={(e) => onChange({ ...value, [c.key]: e.target.checked })}
-					/>
-					{c.label}
-				</label>
-			))}
+					onChange={(sampler) => onChange({ ...value, sampler })}
+					options={(Object.keys(SAMPLER_LABELS) as Sampler[]).map((k) => ({
+						value: k,
+						label: SAMPLER_LABELS[k],
+						title:
+							k === "sobol"
+								? "Sobol randomised quasi-Monte Carlo with a Brownian bridge"
+								: k === "stratified"
+									? "Stratified on the terminal Brownian value"
+									: undefined,
+					}))}
+				/>
+			</div>
+			<div className="flex flex-col gap-1">
+				<LabelText>Variance reduction</LabelText>
+				<div className="flex flex-wrap gap-2">
+					{CHECKS.map((c) => (
+						<ToggleChip
+							key={c.key}
+							pressed={value[c.key]}
+							title={c.title}
+							onChange={(on) => onChange({ ...value, [c.key]: on })}
+						>
+							{c.label}
+						</ToggleChip>
+					))}
+				</div>
+			</div>
 		</>
 	);
 }

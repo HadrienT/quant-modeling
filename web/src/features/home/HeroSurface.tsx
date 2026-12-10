@@ -32,7 +32,7 @@ export default function HeroSurface() {
 	// Labels stay 11 px on screen whatever the figure's width: the viewBox
 	// scales the drawing, the font size undoes it.
 	const [box, { width }] = useMeasure<HTMLDivElement>();
-	const font = 11 * (width ? Math.max(1, 640 / width) : 1);
+	const font = width ? (11 * 640) / width : 11;
 	return (
 		<figure className="m-0 flex flex-col rounded-md border border-hairline bg-surface">
 			<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-hairline px-4 py-2.5 text-xs">

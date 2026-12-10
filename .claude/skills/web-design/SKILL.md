@@ -199,7 +199,15 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
    of at most 20 characters; keep option labels short ("Number of paths",
    "Precision target") and move the explanation to the field's hint.
 7. **Units after a comma**: `ParamForm` writes `label, unit`.
-8. Validation errors sit under their field in `text-critical`, with the reason,
+8. **Scripting's toolbar** carries the page's actions on a large screen:
+   the library, the product in one line with its sources, Validate (⌘S) and
+   Price (⌘↵, captured before the editor); on a phone they are the Run
+   panel's sticky bar. The editor sits under a file tab, the parser's strip
+   (status, "price depends on" tags, `EventTimeline`) under it.
+9. **Shared pieces**: `EnginePanel` (the framed section with its summary
+   header) and `ToggleChip` (variance reduction and any group of independent
+   switches) live in `shared/ui`; never rebuild them in a feature.
+10. Validation errors sit under their field in `text-critical`, with the reason,
    not a toast.
 
 ## 7. Results

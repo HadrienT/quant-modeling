@@ -1,17 +1,15 @@
 import { Button, SectionLabel } from "@/shared/ui";
-import { ComputeDevicePicker } from "../ComputeDevicePicker";
 import { ScriptingMarketFields } from "../ScriptingMarketFields";
 import type { ScriptingForm } from "../useScriptingForm";
-import { FuzzyFields } from "./FuzzyFields";
+import { EngineFields } from "./EngineFields";
 import { HullWhiteFields } from "./HullWhiteFields";
 import { ModelChoice } from "./ModelChoice";
 import { UnderlyingsFields } from "./UnderlyingsFields";
 
 /**
  * The Run tab of the scripting page: the model and market (01), the engine
- * (02), then Validate and Price, pinned to the bottom of the panel (the
- * side panel scrolls on a large screen, the page on a phone) so they stay
- * in reach while the settings scroll.
+ * panel (02). Validate and Price sit in the toolbar above the editor on a
+ * large screen, and are pinned to the bottom of the screen on a phone.
  */
 export function RunPanel({ s }: { s: ScriptingForm }) {
 	return (
@@ -24,7 +22,7 @@ export function RunPanel({ s }: { s: ScriptingForm }) {
 		>
 			<fieldset className="flex flex-col gap-4">
 				<legend className="mb-3">
-					<SectionLabel>01 Model and market</SectionLabel>
+					<SectionLabel>01 Market</SectionLabel>
 				</legend>
 				<ModelChoice
 					model={s.model}
@@ -40,12 +38,6 @@ export function RunPanel({ s }: { s: ScriptingForm }) {
 				{s.n > 1 && (
 					<UnderlyingsFields n={s.n} market={s.market} u={s.underlyings} />
 				)}
-			</fieldset>
-
-			<fieldset className="flex flex-col gap-4">
-				<legend className="mb-3">
-					<SectionLabel>02 Engine · Monte Carlo</SectionLabel>
-				</legend>
 				<ScriptingMarketFields
 					marketDriven={s.market || s.n > 1}
 					rateFromMarket={s.market && s.n <= 1}
@@ -61,25 +53,13 @@ export function RunPanel({ s }: { s: ScriptingForm }) {
 					onVolPct={s.setVolPct}
 					dayCount={s.dayCount}
 					onDayCount={s.setDayCount}
-					vr={s.vr}
-					onVr={s.setVr}
-					nPaths={s.nPaths}
-					onNPaths={s.setNPaths}
-					seed={s.seed}
-					onSeed={s.setSeed}
-				/>
-				<ComputeDevicePicker device={s.device} onChange={s.setDevice} />
-				<FuzzyFields
-					greeks={s.greeks}
-					onGreeks={s.setGreeks}
-					fuzzy={s.fuzzy}
-					onFuzzy={s.setFuzzy}
-					eps={s.defaultEps}
-					onEps={s.setDefaultEps}
 				/>
 			</fieldset>
 
-			<div className="sticky bottom-0 -mx-4 -mb-4 flex gap-2 border-t border-hairline bg-surface px-4 py-3">
+			<EngineFields s={s} />
+
+			{/* on a large screen the toolbar above the editor carries them */}
+			<div className="sticky bottom-0 -mx-4 -mb-4 flex gap-2 border-t border-hairline bg-surface px-4 py-3 lg:hidden">
 				<Button
 					type="button"
 					variant="secondary"

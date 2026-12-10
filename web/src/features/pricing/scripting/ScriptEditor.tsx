@@ -118,10 +118,8 @@ export function ScriptEditor({
 					}),
 					EditorView.theme({
 						"&": {
-							fontSize: "var(--text-2xs)",
-							border: "1px solid var(--color-hairline)",
-							borderRadius: "var(--radius-sm)",
-							backgroundColor: "var(--color-surface)",
+							fontSize: "var(--text-sm)",
+							backgroundColor: "var(--color-canvas)",
 						},
 						"&.cm-focused": {
 							outline: "2px solid var(--color-focus)",
@@ -129,13 +127,15 @@ export function ScriptEditor({
 						},
 						".cm-content": {
 							fontFamily: "var(--font-mono)",
-							padding: "8px 0",
+							padding: "12px 0",
 							minHeight: "16rem",
+							lineHeight: "1.7",
 						},
 						".cm-gutters": {
-							backgroundColor: "var(--color-surface)",
+							backgroundColor: "var(--color-canvas)",
 							color: "var(--color-ink-muted)",
-							borderRight: "1px solid var(--color-hairline)",
+							border: "none",
+							paddingLeft: "8px",
 						},
 						".cm-activeLine": {
 							backgroundColor: "var(--color-surface-raised)",
