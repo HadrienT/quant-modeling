@@ -215,29 +215,22 @@ namespace quantModeling
         }
     }
 
-    TEST(HestonEngines, CosDefaultTruncationIsTooNarrowForFatTails)
+    TEST(HestonEngines, CosDefaultsAreLewisOnEveryCase)
     {
-        // Issue #471. The default (160 terms, L = 10 at every maturity) is
-        // what the calibration and the closed forms use. Its range,
-        // x + c1 +- L sqrt(c2), is narrower than Fang & Oosterlee's rule, so
-        // on their own case (Feller violated, xi = 0.58) it misses by 3.0e-4
-        // at T = 1 whatever N, where the paper reports 6.2e-7 at N = 160
-        // (Table 4); L = 15 gives 1.8e-6, L = 20 1.1e-8, L = 30 4e-13 at
-        // N = 1024. Kahl-Jaeckel's case is 2.1e-4 off at N = 160 and 1.2e-3
-        // at N = 512 (the N = 160 value is a lucky cancellation). Lewis's
-        // and BENCHOP's cases, thinner tails, are within 5e-7.
+        // Issue #471. The defaults are what the calibration and the closed
+        // forms use. Their range was x + c1 +- 10 sqrt(c2), narrower than
+        // Fang & Oosterlee's rule: on their own case (Feller violated,
+        // xi = 0.58) it missed by 3.0e-4 at T = 1 whatever N, where the paper
+        // reports 6.2e-7 at N = 160 (Table 4), and Kahl-Jaeckel's case by
+        // 2.1e-4. The range is now (49)'s, sqrt(c2 + sqrt(c4)), at L = 14, and
+        // N doubles until the series' tail is below 1e-12.
         auto cos = [](const Case &c)
         { return heston_cos_price(forward(c.o), c.K, c.o.T, std::exp(-c.o.r * c.o.T), params(c.o), c.call); };
         for (const auto &c : all_cases())
         {
-            const double err = cos(c) - c.value;
-            record_margin("cos_default_" + c.id, cos(c), c.value, 5e-7);
-            if (c.id == "fang_oosterlee_T1")
-                EXPECT_NEAR(err, -3.04857501e-4, 1e-10) << "the known error moved, re-measure (#471)";
-            else if (c.id == "kahl_jaeckel")
-                EXPECT_NEAR(err, -2.0858784e-4, 1e-9) << "the known error moved, re-measure (#471)";
-            else
-                EXPECT_NEAR(err, 0.0, 5e-7) << c.id;
+            const double v = cos(c);
+            record_margin("cos_default_" + c.id, v, c.value, 1e-10);
+            EXPECT_NEAR(v, c.value, 1e-10) << c.id;
         }
     }
 

@@ -183,4 +183,25 @@ namespace quantModeling
         EXPECT_LT(call, kDiscount * kForward);
     }
 
+    TEST(HestonCOS, DefaultsHoldAFatTailWhereTheFellerBoundIsBrokenTenfold)
+    {
+        // Issue #471: SPY-like parameters, 2 kappa theta / xi^2 = 0.1. The old
+        // range c1 +- 10 sqrt(c2) cut the tail: 0.4 % low on the 80 put and
+        // 1.4 % on the 120 call whatever N. The defaults now match a range
+        // three times wider with 8192 terms, and the 2D PDE (#461, 800 x 400
+        // x 400, v_max 3) to its own error.
+        const HestonParams p{0.03, 1.0, 0.04, 0.9, -0.7};
+        const Real T = 1.0, F = 100.0 * std::exp(0.02 * T), df = std::exp(-0.03 * T);
+        HestonCOSSettings wide;
+        wide.truncation_L = 40.0;
+        wide.n_terms = 8192;
+        wide.max_terms = 8192;
+        const Real put = heston_cos_price(F, 80.0, T, df, p, false);
+        const Real call = heston_cos_price(F, 120.0, T, df, p, true);
+        EXPECT_NEAR(put, heston_cos_price(F, 80.0, T, df, p, false, wide), 1e-10);
+        EXPECT_NEAR(call, heston_cos_price(F, 120.0, T, df, p, true, wide), 1e-10);
+        EXPECT_NEAR(put, 1.426435, 1.5e-4);
+        EXPECT_NEAR(call, 0.385312, 1.5e-4);
+    }
+
 } // namespace quantModeling
