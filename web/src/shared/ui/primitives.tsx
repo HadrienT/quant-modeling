@@ -153,7 +153,9 @@ export function PanelHeader({
 	children,
 	className,
 }: {
-	label: string;
+	/** Upper-cased: wrap symbols whose case carries meaning (σ, r, K) in a
+	 * `normal-case` span. */
+	label: ReactNode;
 	children?: ReactNode;
 	className?: string;
 }) {
@@ -166,7 +168,7 @@ export function PanelHeader({
 		>
 			<SectionLabel>{label}</SectionLabel>
 			{children && (
-				<div className="flex min-w-0 items-center gap-2 font-mono text-2xs text-ink-secondary">
+				<div className="flex shrink-0 items-center gap-2 font-mono text-2xs whitespace-nowrap text-ink-secondary">
 					{children}
 				</div>
 			)}

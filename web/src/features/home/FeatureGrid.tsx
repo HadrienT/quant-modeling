@@ -14,7 +14,7 @@ import {
 	type LucideIcon,
 } from "lucide-react";
 import { useNavPages } from "@/shared/session";
-import { cn } from "@/shared/ui";
+import { SectionLabel, cn } from "@/shared/ui";
 
 type Feature = {
 	to:
@@ -97,71 +97,80 @@ const FEATURES: Feature[] = [
 ];
 
 /**
- * The tiles, by space (WP 28), follow the admin panel like the navigation
- * does: a page hidden from visitors has no tile for them, and an
- * administrator sees its tile faded and labelled. A space with no page left
- * does not render.
+ * The tiles, in the order of the spaces (WP 28), follow the admin panel like
+ * the navigation does: a page hidden from visitors has no tile for them, and
+ * an administrator sees its tile faded and labelled.
  */
 export function FeatureGrid() {
 	const { groups, isHidden } = useNavPages();
-	const spaces = groups
-		.map((g) => ({
-			...g,
-			features: g.pages.flatMap((p) => FEATURES.filter((f) => f.to === p.path)),
-		}))
-		.filter((g) => g.features.length > 0);
-	if (spaces.length === 0) return null;
+	const tiles = groups.flatMap((g) =>
+		g.pages.flatMap((p) =>
+			FEATURES.filter((f) => f.to === p.path).map((f) => ({
+				feature: f,
+				space: g.label,
+			})),
+		),
+	);
+	if (tiles.length === 0) return null;
 	return (
-		<section className="flex flex-col gap-6">
-			<h2 className="text-lg font-semibold text-ink">What you can do</h2>
-			{spaces.map((g) => (
-				<div
-					key={g.key}
-					className="grid grid-cols-1 gap-3 lg:grid-cols-[160px_1fr]"
-				>
-					<div className="flex flex-col gap-0.5">
-						<h3 className="text-sm font-semibold text-ink">{g.label}</h3>
-						<p className="text-xs text-ink-muted">{g.question}</p>
-					</div>
-					<ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-						{g.features.map((f) => (
-							<FeatureTile key={f.to} feature={f} hidden={isHidden(f.to)} />
-						))}
-					</ul>
-				</div>
-			))}
+		<section className="flex flex-col gap-3">
+			<div className="flex items-baseline justify-between gap-4">
+				<h2>
+					<SectionLabel>Modules</SectionLabel>
+				</h2>
+				<span className="hidden font-mono text-2xs text-ink-muted sm:inline">
+					⌘K to jump to any page
+				</span>
+			</div>
+			<ul className="grid grid-cols-1 gap-px border border-hairline bg-hairline sm:grid-cols-2 xl:grid-cols-3">
+				{tiles.map((t) => (
+					<FeatureTile
+						key={t.feature.to}
+						feature={t.feature}
+						space={t.space}
+						hidden={isHidden(t.feature.to)}
+					/>
+				))}
+			</ul>
 		</section>
 	);
 }
 
 function FeatureTile({
 	feature: f,
+	space,
 	hidden,
 }: {
 	feature: Feature;
+	space: string;
 	hidden: boolean;
 }) {
 	return (
-		<li>
+		<li className="flex bg-surface">
 			<Link
 				to={f.to}
 				title={hidden ? "Hidden from visitors" : undefined}
 				className={cn(
-					"group flex h-full flex-col gap-2 rounded-md border border-hairline bg-surface p-4 transition-colors hover:border-accent/60",
-					hidden && "border-dashed opacity-60",
+					"group flex min-h-32 w-full flex-col gap-2 p-4 transition-colors hover:bg-surface-raised sm:p-5",
+					hidden && "opacity-60",
 				)}
 			>
-				<span className="flex items-center gap-2 text-sm font-semibold text-ink">
-					<f.icon className="size-4 text-accent" aria-hidden="true" />
-					{f.title}
-					{hidden && (
-						<span className="ml-auto flex items-center gap-1 text-2xs font-normal text-ink-muted">
+				<span className="flex items-center justify-between gap-2 font-mono text-2xs tracking-wide uppercase">
+					<span className="text-accent">{space}</span>
+					{hidden ? (
+						<span className="flex items-center gap-1 text-ink-muted normal-case">
 							<EyeOff className="size-3" aria-hidden="true" />
 							Hidden from visitors
 						</span>
+					) : (
+						<f.icon
+							className="size-3.5 text-ink-muted transition-colors group-hover:text-accent"
+							aria-hidden="true"
+						/>
 					)}
 				</span>
-				<span className="text-xs leading-relaxed text-ink-secondary">
+				<span className="text-base font-semibold text-ink">{f.title}</span>
+				<span className="text-sm leading-relaxed text-ink-secondary">
 					{f.text}
 				</span>
 			</Link>

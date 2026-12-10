@@ -77,9 +77,7 @@ describe("home page links to hidden pages", () => {
 		);
 		renderHome();
 		await screen.findByRole("heading", { level: 1 });
-		await waitFor(() =>
-			expect(screen.queryByText("What you can do")).toBeNull(),
-		);
+		await waitFor(() => expect(screen.queryByText("Modules")).toBeNull());
 		expect(screen.queryByRole("link", { name: /Price an option/ })).toBeNull();
 	});
 
@@ -93,7 +91,7 @@ describe("home page links to hidden pages", () => {
 		);
 		renderHome();
 		const tile = await screen.findByRole("link", {
-			name: /xVA.*Hidden from visitors/,
+			name: /Hidden from visitors.*xVA/,
 		});
 		expect(tile).toBeVisible();
 	});

@@ -92,6 +92,8 @@ cannot read CSS variables).
 - **Section labels**: mono, `text-2xs`, upper case, `tracking-wide`,
   `text-ink-muted` (`CONTRACT`, `PRESENT VALUE · USD PER SHARE`). In a form they
   are numbered: `01 CONTRACT`, `02 MARKET`, `03 ENGINE · MONTE CARLO`.
+  Upper-casing changes symbols whose case carries meaning (σ becomes Σ, r and
+  K stop being variables): wrap them in a `normal-case` span.
 - **Field labels**: sentence case, `text-xs text-ink-secondary`, the unit after a
   comma: "Strike, % of spot", "Maturity, years", "Rate override, %". Never upper
   case, never a colon.
