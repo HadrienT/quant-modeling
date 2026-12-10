@@ -2,8 +2,8 @@
 
 Derivatives pricing library in **C++20**, exposed all the way to a usable product:
 `include/quantModeling` + `src` → **pybind11** bindings → **FastAPI** API →
-**React/Vite** front end. ~77,000 LOC of C++ (`include/` + `src/`), ~125 GoogleTest
-files (over 1,200 cases), GitHub Actions CI.
+**React/Vite** front end. ~77,000 LOC of C++ (`include/` + `src/`), ~175 GoogleTest
+files (about 1,900 cases), GitHub Actions CI.
 
 The C++ split is that of a desk library and must be preserved: **payoff**
 (`instruments/`), **model** (`models/`), **numerical method** (`engines/`),
@@ -29,7 +29,7 @@ This repository is not alone on the server; four sibling repositories, each with
 |---|---|
 | `~/data-ingest` | **All market data ingestion** (Airflow → Postgres). quant-modeling only reads this database (`PGHOST=data-ingest-postgres` through the Docker network `dataplatform`). Missing data is fixed there, not here |
 | `~/quant-platform` ([GitHub](https://github.com/HadrienT/quant-platform)) | **Destination of logs, audit events and telemetry** (Kafka, append-only audit Postgres, OpenTelemetry, Grafana). Contract: `~/quant-platform/docs/contract.md`; the producer here is `api/app/audit/` |
-| `~/AgenticEnv` | the MCP servers Claude sessions use here (`codeintel`, `cppdev`, `kbase`, `qmharness`; see "C++ navigation and builds" below). Its `llama-server` no longer serves this repository: the scripting assistant moved to the Anthropic API (see below) |
+| `~/AgenticEnv` | the MCP servers Claude sessions use here (`codeintel`, `cppdev`, `kbase`, `qmharness`; see "C++ navigation and builds" below) |
 | `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) | **Backtest engine** in C++, shipped as the `quantbacktest` wheel. It consumes the `quantModeling` library at a pinned commit; only the database reads, the router, the audit and the `/backtest` page remain here (`api/app/backtest/`, `web/src/features/backtest/`; strategy tab live, hedging and risk model to do, `blueprint/wp/24-backtest.md`). Boundary: `~/quant-backtest/docs/contract.md`. No backtest computation in this repository |
 
 Any new log or business event goes through `api/app/audit/` (`emit()`, `record_fallback()`),
@@ -42,7 +42,9 @@ rest: the `audit-telemetry` skill.
 
 Market data comes only from **the Postgres database fed by `~/data-ingest`**. **No fallback
 to Yahoo Finance**, live or otherwise: data that is absent or too old there is an explicit
-error, and missing data is fixed in `data-ingest`. Sources, `market_snapshot.py`, the
+error, and missing data is fixed in `data-ingest`. Yahoo IVs already stored in that
+database (`QM_OPTION_DATA=legacy`) are not a fallback: they remain the code's default for
+dev and tests, and production's rollback. Sources, `market_snapshot.py`, the
 `QM_OPTION_DATA` and `QM_VOL_SURFACE` switches and the forward curve: the `market-data`
 skill. The `notebooks/` directory is a personal sandbox, out of scope.
 
@@ -203,8 +205,8 @@ a book's name or layout away.
 - Any new engine or instrument comes with its test in `tests/`, preferably a *property* test
   (call-put parity, `in + out = vanilla`, monotonicity bounds, convergence order measured in
   log-log) rather than a simple numeric equality.
-- The rewritten front end is in `main`; the old code is gone (`web/src/` = `app/`,
-  `features/`, `shared/`). Rules checked by ESLint and `web/tests/discipline.test.ts`: a
+- The front end lives in `web/src/` (`app/`, `features/`, `shared/`). Rules checked by
+  ESLint and `web/tests/discipline.test.ts`: a
   feature does not import another feature, `shared/` imports neither `features/` nor `app/`,
   a file in `features/` does not exceed 230 lines (extract a component rather than raising
   the cap).

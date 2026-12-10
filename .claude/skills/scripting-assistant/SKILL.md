@@ -8,7 +8,6 @@ description: Use when working on the scripting assistant of quant-modeling (the 
 The chat of the `/scripting` page (`api/app/assistant/`, route
 `POST /api/assistant/scripting/chat`) calls **Claude Haiku 5.5** through the
 Anthropic API with the official `anthropic` SDK (`assistant/llm.py`, issue #337).
-It no longer uses AgenticEnv's `llama-server`.
 
 ## Configuration
 

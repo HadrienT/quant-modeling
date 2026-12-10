@@ -35,9 +35,8 @@ not move. A change with only one of them is not done.
 4. **The desk split holds.** Templates and compile-time flags are welcome in hot
    loops, but no engine branches on a product type and no instrument reads
    market data, whatever the speed-up.
-5. **The GPU is shared** with the scripting assistant's LLM (~13–14 GB of each
-   16 GB V100 are usually taken). Size launches from `free_memory()` (at most
-   half), give memory back (`StackLimitRestore`, RAII device arrays), and treat
+5. **The GPU is shared** with other processes on the server. Size launches
+   from `free_memory()` (at most half), give memory back (`StackLimitRestore`, RAII device arrays), and treat
    `out of memory` as an expected, user-facing error.
 6. **Ownership:** RAII for every device and host buffer (`DeviceArray`-style or
    `std::unique_ptr` with a deleter); no raw `cudaMalloc` whose `cudaFree` an
@@ -90,7 +89,7 @@ commands are in [cuda-patterns.md](cuda-patterns.md).
      after run (rule 1). `qm_gpu_table_bench`, `qm_gpu_owen_bench` and
      `qm_gpu_rng_bench` (our generators against cuRAND) run by hand.
    - CPU: `quantModeling_bench` (google-benchmark, `cmake --preset release`),
-     `build/qm_xva_aad_bench`. The `cppdev` MCP's `cpp_bench` compares a run
+     `build-cuda/qm_xva_aad_bench`. The `cppdev` MCP's `cpp_bench` compares a run
      against a reference.
    - Note the GPU memory in use: `cuda_bench` and `cuda_test` report each
      card's load and the processes holding memory on it.
@@ -141,12 +140,6 @@ commands are in [cuda-patterns.md](cuda-patterns.md).
    that never touched it on purpose (WP 26 §11), and no bench of those lots
    looked at it.
 
-GPU tests that fail with `out of memory` while the LLM is loaded are an
-environment limit, not a regression (`cuda_test` flags them `out_of_memory`):
-check the failing test does not depend on the changed files
-(`/usr/bin/ninja -C build-cuda -t deps <object>`: the build tree's own ninja,
-issue #439), and say so explicitly.
-
 ## What already works here (keep it)
 
 - Deterministic logical-block reduction: the same bits on one or two V100s.
@@ -160,8 +153,8 @@ issue #439), and say so explicitly.
 ## Known open leads (measure before starting)
 
 - `src/gpu/script.cu`: dual numbers in local memory (~13 KB per thread) —
-  occupancy and local-memory traffic; the OOM failures of `GpuRisksTest` when
-  the LLM is loaded come from the same stack.
+  occupancy and local-memory traffic; the OOM failures of `GpuRisksTest` come
+  from the same stack.
 - Exposure cube to the host (`cube_kernel`): outputs are still path-major for
   the host cube; synchronous pageable `cudaMemcpy`, no overlap with compute.
 - Per-request `cudaMalloc`/`cudaFree`: done for the scripts and the shared

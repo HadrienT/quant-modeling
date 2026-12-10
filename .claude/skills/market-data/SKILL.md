@@ -17,12 +17,9 @@ Data that is absent or too old is an **explicit error**, never a fallback.
 Script pricing paths go through `api/app/market_snapshot.py`, which does not
 import `yfinance`.
 
-The live Yahoo fallbacks the older endpoints had (`vol_surface.py`,
-`routers/local_vol_pricing.py`, `routers/simulation.py`) were removed by the
-maintainer on 2026-11-26 (WP 31 §5: Yahoo's data is not trusted). The API no
-longer depends on `yfinance`, and a test
-(`api/tests/test_audit.py::test_the_api_never_loads_yfinance`) checks that
-importing it never loads it.
+The API does not depend on `yfinance` (WP 31 §5: Yahoo's data is not trusted);
+`api/tests/test_audit.py::test_the_api_never_loads_yfinance` checks that
+importing the API never loads it.
 
 ## Option surfaces: `QM_OPTION_DATA`
 
@@ -47,5 +44,5 @@ rollback.
 
 ## Out of scope
 
-The `notebooks/` directory is a personal sandbox. No more BigQuery: the
-project is entirely off cloud.
+The `notebooks/` directory is a personal sandbox. The project uses no cloud
+service (no BigQuery).
