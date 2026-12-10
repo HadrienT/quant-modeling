@@ -521,15 +521,11 @@ namespace quantModeling
     TEST(CommodityGreeks, AgainstFiniteDifferencesOfTheEnginesOwnInputs)
     {
         // The engine's inputs are spot, rate, storage, convenience yield,
-        // vol and maturity, so its Greeks should be the derivatives of its
-        // price in those inputs (the Pricing page labels delta "per unit of
-        // spot"). Vega is; the others are not (#523):
-        // - delta and gamma are taken in the forward, dV/dF = DF N(d1), not in
-        //   the spot: dV/dS = (F / S) dV/dF;
-        // - theta subtracts r V where -dV/dT adds it (and leaves out the
-        //   forward's own drift in T);
-        // - rho holds the forward fixed, -T V, while F = S e^{(r + u - y) T}
-        //   moves with r.
+        // vol and maturity, so its Greeks are the derivatives of its price in
+        // those inputs, the spot held fixed (the Pricing page labels delta
+        // "per unit of spot"). Until #523 they were Black-76 forward Greeks,
+        // with theta's r V term of the wrong sign and rho holding F fixed
+        // (-16.3 for +55.3 on the call).
         const double S = 80.0, r = 0.05, u = 0.02, y = 0.03, sigma = 0.25, K = 82.0, T = 1.5; // carry 4 %
         for (bool call : {true, false})
         {
@@ -543,19 +539,18 @@ namespace quantModeling
             const double vega = (V(S, r, sigma + hv, T) - V(S, r, sigma - hv, T)) / (2 * hv);
             const double theta = -(V(S, r, sigma, T + hT) - V(S, r, sigma, T - hT)) / (2 * hT);
             const double rho = (V(S, r + hr, sigma, T) - V(S, r - hr, sigma, T)) / (2 * hr);
-            const double F = S * std::exp((r + u - y) * T);
 
+            EXPECT_NEAR(*res.greeks.delta, dS, 1e-8);
+            EXPECT_NEAR(*res.greeks.gamma, gS, 1e-6);
             EXPECT_NEAR(*res.greeks.vega, vega, 1e-6 * std::abs(vega));
-            // What the engine returns instead, pinned (#523):
-            EXPECT_NEAR(*res.greeks.delta * F / S, dS, 1e-8); // a forward delta
-            EXPECT_NEAR(*res.greeks.gamma * (F / S) * (F / S), gS, 1e-5);
-            EXPECT_GT(std::abs(*res.greeks.delta - dS), 1e-3);
-            EXPECT_GT(std::abs(*res.greeks.theta - theta), 0.1 * std::abs(r * res.npv));
-            EXPECT_GT(std::abs(*res.greeks.rho - rho), 1.0);
-            // The Black-76 PDE in calendar time with the forward fixed,
-            // theta_F + sigma^2 F^2 gamma_F / 2 - r V = 0, fails by 2 r V:
-            const double residual = *res.greeks.theta + 0.5 * sigma * sigma * F * F * *res.greeks.gamma - r * res.npv;
-            EXPECT_NEAR(residual, -2.0 * r * res.npv, 1e-12);
+            EXPECT_NEAR(*res.greeks.theta, theta, 1e-6 * std::max(1.0, std::abs(theta)));
+            EXPECT_NEAR(*res.greeks.rho, rho, 1e-6 * std::max(1.0, std::abs(rho)));
+            // The cost-of-carry Black-Scholes PDE in the spot:
+            // theta + b S delta + sigma^2 S^2 gamma / 2 - r V = 0 (theta = dV/dt).
+            const double b = r + u - y;
+            const double residual =
+                *res.greeks.theta + b * S * *res.greeks.delta + 0.5 * sigma * sigma * S * S * *res.greeks.gamma - r * res.npv;
+            EXPECT_NEAR(residual, 0.0, 1e-12 * std::max(1.0, res.npv));
         }
     }
 

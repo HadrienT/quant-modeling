@@ -63,13 +63,20 @@ namespace quantModeling
             out.npv = opt.notional * df * (K * norm_cdf(-d2) - F * norm_cdf(-d1));
         }
 
-        // Greeks (Black '76 sensitivities)
-        out.greeks.delta = opt.notional * df * (opt.is_call ? norm_cdf(d1) : norm_cdf(d1) - 1.0);
-        out.greeks.gamma = opt.notional * df * norm_pdf(d1) / (F * sigma * sqrt_T);
-        out.greeks.vega = opt.notional * df * F * norm_pdf(d1) * sqrt_T;
-        out.greeks.theta = opt.notional * (-df * F * norm_pdf(d1) * sigma / (2.0 * sqrt_T) -
-                                           r * out.npv / opt.notional);
-        out.greeks.rho = -T * out.npv;
+        // Greeks in the engine's own inputs, with the spot held fixed (#523):
+        // V = df * Black(F, K, sigma sqrt(T)) and F = S e^{b T}, b = r + u - y,
+        // so F moves with S, r and T. Black's forward Greeks are chained through
+        // dF/dS = F / S, dF/dr = T F and dF/dT = b F; df moves with r and T.
+        const Real dB_dF = opt.is_call ? norm_cdf(d1) : norm_cdf(d1) - 1.0;
+        const Real dB_dsd = F * norm_pdf(d1); // Black's vega in total stddev sigma sqrt(T)
+        const Real dF_dS = F / m.spot();
+        const Real price = out.npv / opt.notional;
+        out.greeks.delta = opt.notional * df * dB_dF * dF_dS;
+        out.greeks.gamma = opt.notional * df * norm_pdf(d1) / (F * sigma * sqrt_T) * dF_dS * dF_dS;
+        out.greeks.vega = opt.notional * df * dB_dsd * sqrt_T;
+        out.greeks.theta =
+            opt.notional * (r * price - df * (dB_dF * m.carry() * F + dB_dsd * sigma / (2.0 * sqrt_T)));
+        out.greeks.rho = opt.notional * (-T * price + df * dB_dF * T * F);
 
         out.diagnostics = "CommodityAnalyticEngine:Black76 (F=" +
                           std::to_string(F) + ", d1=" + std::to_string(d1) +
