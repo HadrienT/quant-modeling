@@ -16,8 +16,7 @@ Claude sessions work there). `~/quant-modeling-prod` is **the live site, always
 on `main`**, only used for `./scripts/deploy.sh` (which pulls `main`, rebuilds
 the image and restarts). Normal flow: branch → PR → merge into `main` → deploy
 from the production directory. Never edit or commit from
-`~/quant-modeling-prod`. There is no deployment branch any more (`web/14-deploy`
-and `web/rewrite` were deleted).
+`~/quant-modeling-prod`. There is no deployment branch: production deploys `main`.
 
 ## The image
 

@@ -66,12 +66,12 @@ The failing step is the last `##[group]Run <command>` before the
 the two. Read that range with `sed -n 'A,Bp' "$L"` when it is short, otherwise
 look for the cause, in this order, and keep at most ~40 lines per job:
 
-- C++ compile or link error: `grep -nE "error:|undefined reference|ld returned" job.log | head`,
+- C++ compile or link error: `grep -nE "error:|undefined reference|ld returned" "$L" | head`,
   then a few lines around the first error.
-- GoogleTest: `grep -nE "\[  FAILED  \]|Failure|Expected|Which is|actual" job.log | head -40`,
+- GoogleTest: `grep -nE "\[  FAILED  \]|Failure|Expected|Which is|actual" "$L" | head -40`,
   and the ctest summary (`tests failed out of`, the list after `The following tests FAILED`).
 - pytest: the `short test summary info` section and the first `E   ` lines of each failure
-  (`grep -nE "^FAILED|^ERROR|^E  " job.log | head -40`).
+  (`grep -nE "^FAILED|^ERROR|^E  " "$L" | head -40`).
 - clang-format (`format-check`): the file names in the diff it prints.
 - black / prettier (`format:check`, lines `[warn] <file>`) / eslint / tsc / vitest:
   the lines naming a file and a line number.
