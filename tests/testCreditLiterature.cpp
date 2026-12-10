@@ -788,7 +788,10 @@ namespace quantModeling
                 for (const Real rho : {0.2, 0.4, 0.6, 0.8, 0.95})
                 {
                     const Real debt = V - orc::black_cox_stock({V, sigma, r, 0.0, rho * P, r}, P, T);
-                    EXPECT_GT(debt, previous) << "rho=" << rho << " T=" << T;
+                    // Non-decreasing to rounding: at rho = 0.2 and T = 1 the
+                    // boundary (about 17 for V = 100) is out of reach and the
+                    // debt equals Merton's to 1e-14, either side by platform.
+                    EXPECT_GE(debt, previous - 1e-12) << "rho=" << rho << " T=" << T;
                     EXPECT_LT(debt, riskless) << "rho=" << rho << " T=" << T;
                     previous = debt;
                 }
