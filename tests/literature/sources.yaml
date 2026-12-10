@@ -187,3 +187,21 @@ sources:
   - doc_key: arxiv-2301.02800
     citation: "Choi, J. & Kwok, Y.K. (2023). Simulation schemes for the Heston model with Poisson conditioning; the discrete variance strike of eq. 49 (checked: recomputed)."
     url: https://arxiv.org/abs/2301.02800
+  - doc_key: clark-2011-foreign-exchange-option-pricing
+    citation: "Clark, I.J. (2011). Foreign Exchange Option Pricing: A Practitioner's Guide. Wiley (sections 3.5-3.10, Tables 3.3-3.8: the EURUSD 1Y market of 15 December 2008; Table 3.6's market strangle rows differ from Table 3.8's, the exact ones, by 1-2e-6)."
+    url: https://doi.org/10.1002/9781119208679
+  - doc_key: reiswich-wystup-2010-guide-fx-options-quoting
+    citation: "Reiswich, D. & Wystup, U. (2010). A guide to FX options quoting conventions. Journal of Derivatives 18(2), 58-68."
+    url: https://doi.org/10.3905/jod.2010.18.2.058
+  - doc_key: reiswich-wystup-2012-fx-volatility-smile-construction
+    citation: "Reiswich, D. & Wystup, U. (2012). FX volatility smile construction. Wilmott 2012(60), 58-69 (Tables 3-6; tau printed 0.0849 is 31/365, and Table 4's USDJPY ATM 90.86 is the pips, not the premium-adjusted, delta-neutral strike)."
+    url: https://doi.org/10.1002/wilm.10132
+  - doc_key: garman-kohlhagen-1983-foreign-currency-option-values
+    citation: "Garman, M.B. & Kohlhagen, S.W. (1983). Foreign currency option values. Journal of International Money and Finance 2(3), 231-237."
+    url: https://doi.org/10.1016/s0261-5606(83)80001-1
+  - doc_key: schwartz-smith-2000-short-term-variations-long
+    citation: "Schwartz, E. & Smith, J.E. (2000). Short-term variations and long-term dynamics in commodity prices. Management Science 46(7), 893-911 (Table 2 re-read on the page: mu_xi -1.25 % and -3.86 %; section 3.2's mu_phi drops lambda_chi's term of E*[chi_t])."
+    url: https://doi.org/10.1287/mnsc.46.7.893.12034
+  - doc_key: schwartz-1997-stochastic-behavior-commodity-prices
+    citation: "Schwartz, E.S. (1997). The stochastic behavior of commodity prices: implications for valuation and hedging. Journal of Finance 52(3), 923-973 (model 2, equations (14)-(20))."
+    url: https://doi.org/10.1111/j.1540-6261.1997.tb02721.x
