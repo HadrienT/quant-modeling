@@ -30,6 +30,7 @@ canvas https://claude.ai/artifact/EnUTLbhbJABcz68gPCjXpU): A "desk terminal", B
 | D3 | No decorative market data (ticker tape, live-quote widget) on the home page or in the chrome: vendor prices shown as decoration could read as redistributing them | maintainer, 2026-12-10 |
 | D4 | The workbench form has three fixed sections (Contract, Market, Engine) and one engine panel per engine; settings that do not apply are absent, rare ones under a closed "Advanced" row that summarises them | maintainer, 2026-12-10 (mockup "A · Engine panel") |
 | D5 | Fonts are self-hosted with `@fontsource` (Latin subset, weights 400/500/600 sans and 400/500 mono): the production CSP serves fonts from `'self'` only | lot 1 |
+| D7 | The phone is first-class: every page must look designed at 390 px (and hold at 360 px), not merely unbroken; rules in §5 of the skill (one column in order of use, sticky action, 40 px targets, 16 px inputs, nothing wider than the screen, no hover-only information) | maintainer, 2026-12-10 |
 | D6 | The rules live in a project skill, `web-design`, which Claude loads before any visual change, rather than in a document nobody opens; a departure from it is written into it in the same PR | maintainer, 2026-12-10 |
 
 ## 3. Tokens (lot 1)
@@ -61,7 +62,7 @@ surface every series colour passes 3:1 (3.7 to 6.0, `web/palette-report.txt`).
 | Lot | Content | Status |
 |---|---|---|
 | 1 | Guide (`web-design` skill) and tokens | Done |
-| 2 | `shared/ui` to the guide: control heights on `Input`, `Field`, `Combobox`, selects and `Button`; field labels in sentence case; `Segmented` at `h-control-sm` with the accent-soft selected state; panel header row; replace the three arbitrary page widths with `max-w-page` | To do |
+| 2 | `shared/ui` to the guide: control heights on `Input`, `Field`, `Combobox`, selects and `Button`; field labels in sentence case; `Segmented` at `h-control-sm` with the accent-soft selected state; panel header row; replace the three arbitrary page widths with `max-w-page`; the phone sizes of D7 in the components (40 px targets, 16 px input text, the header keeping the site's name) | To do |
 | 3 | Home page: hero with the headline price, the surface in the new look, the module grid, the code and test figures; no market tape (D3) | To do |
 | 4 | Pricing: the workbench form (D4), the product picker as a searchable list that becomes a picker above the form on a phone (#508), results as headline figure, error and bias rows, time split, sensitivity table, model `dl`, diagnostics tabs; the truncated selects (#510) | To do |
 | 5 | Scripting: the editor layout of the mockup (library picker in a toolbar, editor, parser status and event timeline, results under the editor, Run / Assistant / Reference panel) | To do |

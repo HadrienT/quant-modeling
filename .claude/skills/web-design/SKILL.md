@@ -115,13 +115,43 @@ cannot read CSS variables).
   or scroll instead of overflowing (the Scripting ticker bug, PR #507).
 - Every table sits in an `overflow-x-auto` box; on a phone it scrolls rather
   than pushing the page wider.
-- **Phone width (390 px) works for every page**: side columns stack, a long
-  catalogue becomes a searchable picker placed above the form (never a 1,300 px
-  list before the pricer, #508), toolbars wrap.
+- Phone width is not an afterthought: §5.
 - A feature file stays under 230 lines (`web/tests/discipline.test.ts`):
   extract a component rather than raise the cap.
 
-## 5. Forms: the workbench pattern
+## 5. Phone: as finished as the desktop
+
+A visitor often opens the site from a link on a phone first. A page that is
+merely "not broken" at 390 px is not done: it has to look designed there too.
+Check every change at 390 px, and at 360 px for anything dense.
+
+- **One column, in the order of use.** Side columns stack; what the user came
+  for comes first. A workbench reads: product picker, form, action, result; a
+  long catalogue becomes a searchable picker above the form (never a 1,300 px
+  list before the pricer, #508).
+- **The primary action stays reachable**: the form's action bar is sticky at the
+  bottom of the screen on a phone, full width, `h-control-lg`.
+- **Touch targets at least 40 px high** (`h-control-lg`) for buttons, tabs,
+  segments and list rows, with 8 px between neighbours; a 32 px desktop control
+  grows on a phone, it does not shrink.
+- **Inputs at 16 px text on a phone**, so iOS does not zoom into the field on
+  focus (`text-base` is 15 px). The `Input`, select and `Combobox` components set
+  it (WP 35 lot 2); never set it field by field.
+- **Nothing wider than the screen.** Tables scroll inside their box with the
+  first column kept visible, or drop to the two or three columns that matter
+  (#509); long values wrap or truncate with the full value in a title; charts
+  take the full width with fewer ticks and the legend below.
+- **No hover-only information**: anything in a tooltip is also reachable by a
+  tap (a disclosure or an info button).
+- **The header keeps the site's name** next to the mark, and the menu opens as a
+  full-height sheet with the same groups as the desktop navigation.
+- **Density relaxes, the look does not**: padding `p-4` instead of `p-5`, the
+  same tokens, the same mono figures, the same panels. The headline figure stays
+  large; secondary diagnostics collapse behind disclosures.
+- Engine tabs and segmented controls that do not fit become a horizontally
+  scrollable row, never two ragged lines.
+
+## 6. Forms: the workbench pattern
 
 Pricing, Scripting and any new pricer follow the same form, so a user learns it
 once (canvas artboards "A · Pricing" and "A · Engine panel").
@@ -148,7 +178,7 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
 5. Validation errors sit under their field in `text-critical`, with the reason,
    not a toast.
 
-## 6. Results
+## 7. Results
 
 1. **The headline figure first**: mono, large, accent, with its error and, for
    Monte Carlo, the time-step bias as its own row (statistical ± vs bias, two
@@ -169,7 +199,7 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
    **no decorative ticker tape or live-quote widget** on the home page or in
    the chrome (licensing caution, maintainer's decision of 2026-12-10).
 
-## 7. Charts and 3D
+## 8. Charts and 3D
 
 - One chart look across both engines (visx/SVG and lightweight-charts) and the
   three.js surfaces: axis labels mono `text-2xs` `ink-muted`, grid lines
@@ -181,7 +211,7 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
 - A marker the user placed or the current spot may use the accent; data never.
 - Holes are drawn as absence, never interpolated (WP 05).
 
-## 8. Never
+## 9. Never
 
 - A hex literal, an arbitrary Tailwind value, a new font or weight, a shadow, a
   gradient, a radius above 6 px.
@@ -194,7 +224,7 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
 - Restyling a `shared/ui` component inside a feature: change the component, or
   add a variant to it, so every page gets the change.
 
-## 9. Checking a change
+## 10. Checking a change
 
 1. `cd web && npx tsc --noEmit && npm run lint && npx vitest run tests/discipline.test.ts`.
 2. **Look at it.** Run the front end against the production API

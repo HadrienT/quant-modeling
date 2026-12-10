@@ -1,5 +1,5 @@
 // Screenshots of quant-modeling pages in both themes, desktop and phone width,
-// for the web-design skill's check (§9). Prints, per page, any element that
+// for the web-design skill's check (§10). Prints, per page, any element that
 // sticks out past the viewport's right edge.
 //
 //   node .claude/skills/web-design/capture.cjs <base url> <out dir> [/route ...]
