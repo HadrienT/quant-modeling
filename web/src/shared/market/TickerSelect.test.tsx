@@ -4,12 +4,13 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { makeQueryClient } from "@/shared/api";
 import { server } from "@/shared/test/msw-server";
+import type * as SharedUi from "@/shared/ui";
 import { TickerSelect } from "./TickerSelect";
 
 // The searchable popover is Radix + cmdk, which jsdom cannot open: render
 // the options it is given as a plain list instead.
 vi.mock("@/shared/ui", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@/shared/ui")>()),
+	...(await importOriginal<typeof SharedUi>()),
 	Combobox: ({ options }: { options: { value: string }[] }) => (
 		<ul aria-label="Tickers">
 			{options.map((o) => (
