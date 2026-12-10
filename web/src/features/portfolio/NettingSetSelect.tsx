@@ -1,4 +1,5 @@
 import type { Counterparty } from "@/shared/api";
+import { Select } from "@/shared/ui";
 
 /**
  * The netting set a derivative is traded under, among the portfolio's
@@ -16,9 +17,9 @@ export function NettingSetSelect({
 	label: string;
 }) {
 	return (
-		<select
+		<Select
 			aria-label={label}
-			className="h-9 max-w-full rounded-sm border border-hairline bg-surface px-2 text-sm text-ink"
+			className="max-w-full"
 			value={value ?? ""}
 			onChange={(e) => onChange(e.target.value || null)}
 		>
@@ -32,6 +33,6 @@ export function NettingSetSelect({
 					))}
 				</optgroup>
 			))}
-		</select>
+		</Select>
 	);
 }

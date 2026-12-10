@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ModelChoice } from "@/shared/api";
 import { formatDuration, formatNumber } from "@/shared/format";
-import { Badge } from "@/shared/ui";
+import { Badge, SectionLabel } from "@/shared/ui";
 import { MODEL_LABELS } from "./modelLabels";
 import { UnderlyingsUsed } from "./UnderlyingsUsed";
 
@@ -90,7 +90,7 @@ export function ModelDecision({ choice }: { choice: ModelChoice }) {
 			className="flex flex-col gap-3 rounded-md border border-hairline bg-surface p-4"
 		>
 			<div className="flex flex-wrap items-baseline gap-2">
-				<span className="text-2xs text-ink-muted uppercase">Priced under</span>
+				<SectionLabel>Priced under</SectionLabel>
 				<span className="font-medium text-ink">
 					{MODEL_LABELS[choice.model]}
 				</span>

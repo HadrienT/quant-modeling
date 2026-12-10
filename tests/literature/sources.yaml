@@ -125,6 +125,40 @@ sources:
   - doc_key: bergomi-2005-smile-dynamics-ii
     citation: "Bergomi, L. (2005). Smile dynamics II. Risk 18(10), 67-73."
     url: https://doi.org/10.2139/ssrn.1493302
+  # WP 34 lot 11 (tests/testRatesLiterature.cpp): rates and rate hybrids.
+  - doc_key: fusai-roncoroni-2008-implementing-models-quantitative-finance
+    citation: "Fusai, G. & Roncoroni, A. (2008). Implementing Models in Quantitative Finance: Methods and Cases. Springer (Tables 5.16, 5.17 and 6.25, CIR bond options; Table 6.25 checked: both)."
+    url: https://doi.org/10.1007/978-3-540-49959-6
+  - doc_key: hull-white-1990-pricing-interest-rate-derivative
+    citation: "Hull, J. & White, A. (1990). Pricing interest-rate-derivative securities. Review of Financial Studies 3(4), 573-592 (Tables 1-2, CIR rows, checked: both; five cells print a few 1e-3 high, and 3.32 contradicts its own implied volatility 14.65 %)."
+    url: https://doi.org/10.1093/rfs/3.4.573
+  - doc_key: hull-white-1996-using-hull-white-interest
+    citation: "Hull, J. & White, A. (1996). Using Hull-White interest rate trees. Journal of Derivatives 3(3), 26-36 (Exhibits 3, 5 and 10, checked: both)."
+    url: https://doi.org/10.3905/jod.1996.407949
+  - doc_key: rabinovitch-1989-pricing-stock-bond-options
+    citation: "Rabinovitch, R. (1989). Pricing stock and bond options when the default-free rate is stochastic. Journal of Financial and Quantitative Analysis 24(4), 447-457 (Table 1, checked: both; eq. (8)'s rho is the stock-bond correlation, though the text defines it with the short rate)."
+    url: https://doi.org/10.2307/2330978
+  - doc_key: henrard-2009-efficient-swaptions-price-hull
+    citation: "Henrard, M. (2009). Efficient swaptions price in Hull-White one factor model. arXiv:0901.1776 (Theorems 2 and 4, section 3.2)."
+    url: https://arxiv.org/abs/0901.1776
+  - doc_key: jamshidian-1989-exact-bond-option-formula
+    citation: "Jamshidian, F. (1989). An exact bond option formula. Journal of Finance 44(1), 205-209."
+    url: https://doi.org/10.1111/j.1540-6261.1989.tb02413.x
+  - doc_key: cox-et-al-1985-theory-term-structure-interest
+    citation: "Cox, J.C., Ingersoll, J.E. & Ross, S.A. (1985). A theory of the term structure of interest rates. Econometrica 53(2), 385-407."
+    url: https://doi.org/10.2307/1911242
+  - doc_key: vasicek-1977-equilibrium-characterization-term-structure
+    citation: "Vasicek, O. (1977). An equilibrium characterization of the term structure. Journal of Financial Economics 5(2), 177-188."
+    url: https://doi.org/10.1016/0304-405X(77)90016-2
+  - doc_key: ho-lee-1986-term-structure-movements-pricing
+    citation: "Ho, T.S.Y. & Lee, S.-B. (1986). Term structure movements and pricing interest rate contingent claims. Journal of Finance 41(5), 1011-1029."
+    url: https://doi.org/10.1111/j.1540-6261.1986.tb02528.x
+  - doc_key: brigo-mercurio-2006-interest-rate-models-theory
+    citation: "Brigo, D. & Mercurio, F. (2006). Interest Rate Models - Theory and Practice, 2nd ed. Springer (eq. 3.78, CIR bond options)."
+    url: https://doi.org/10.1007/978-3-540-34604-3
+  - doc_key: grzelak-oosterlee-2011-heston-model-stochastic-interest
+    citation: "Grzelak, L.A. & Oosterlee, C.W. (2011). On the Heston model with stochastic interest rates. SIAM Journal on Financial Mathematics 2(1), 255-286."
+    url: https://doi.org/10.1137/090756119
   # WP 34 lot 9 (tests/testMultiAssetLiterature.cpp): multi-asset options.
   - doc_key: choi-2018-sum-all-black-scholes
     citation: "Choi, J. (2018). Sum of all Black-Scholes-Merton models: an efficient pricing method for spread, basket, and Asian options. Journal of Futures Markets 38(6), 627-644 (Tables 4-9, checked: both)."
@@ -144,3 +178,63 @@ sources:
   - doc_key: deelstra-et-al-2004-pricing-arithmetic-basket-options
     citation: "Deelstra, G., Liinev, J. & Vanmaele, M. (2004). Pricing of arithmetic basket options by conditioning. Insurance: Mathematics and Economics 34(1), 55-77 (Table 2, checked: both; LBFA1 at T = 1, ATM, rho = 0.3, vol = 0.4 prints 11.3112 for 11.3113, and the MC column is off by up to 0.033)."
     url: https://doi.org/10.1016/j.insmatheco.2003.11.002
+  # WP 34 lot 10 (tests/testVolDerivativesLiterature.cpp): variance and volatility swaps.
+  - doc_key: broadie-jain-2008-effect-jumps-discrete-sampling
+    citation: "Broadie, M. & Jain, A. (2008). The effect of jumps and discrete sampling on volatility and variance swaps. International Journal of Theoretical and Applied Finance 11(8), 761-797 (Tables 2, 3, 5, 6, checked: both; five Table 5 misprints and the SVJ jump mean -0.1389, not -0.12)."
+    url: https://doi.org/10.1142/S0219024908005032
+  - doc_key: demeterfi-derman-kamal-zou-1999-volatility-swaps
+    citation: "Demeterfi, K., Derman, E., Kamal, M. & Zou, J. (1999). More than you ever wanted to know about volatility swaps. Goldman Sachs Quantitative Strategies Research Notes (Tables 1-2, checked: both; Table 1 at T = 90 / 365, Table 2's exact column wrong with skew)."
+  - doc_key: arxiv-2301.02800
+    citation: "Choi, J. & Kwok, Y.K. (2023). Simulation schemes for the Heston model with Poisson conditioning; the discrete variance strike of eq. 49 (checked: recomputed)."
+    url: https://arxiv.org/abs/2301.02800
+  - doc_key: clark-2011-foreign-exchange-option-pricing
+    citation: "Clark, I.J. (2011). Foreign Exchange Option Pricing: A Practitioner's Guide. Wiley (sections 3.5-3.10, Tables 3.3-3.8: the EURUSD 1Y market of 15 December 2008; Table 3.6's market strangle rows differ from Table 3.8's, the exact ones, by 1-2e-6)."
+    url: https://doi.org/10.1002/9781119208679
+  - doc_key: reiswich-wystup-2010-guide-fx-options-quoting
+    citation: "Reiswich, D. & Wystup, U. (2010). A guide to FX options quoting conventions. Journal of Derivatives 18(2), 58-68."
+    url: https://doi.org/10.3905/jod.2010.18.2.058
+  - doc_key: reiswich-wystup-2012-fx-volatility-smile-construction
+    citation: "Reiswich, D. & Wystup, U. (2012). FX volatility smile construction. Wilmott 2012(60), 58-69 (Tables 3-6; tau printed 0.0849 is 31/365, and Table 4's USDJPY ATM 90.86 is the pips, not the premium-adjusted, delta-neutral strike)."
+    url: https://doi.org/10.1002/wilm.10132
+  - doc_key: garman-kohlhagen-1983-foreign-currency-option-values
+    citation: "Garman, M.B. & Kohlhagen, S.W. (1983). Foreign currency option values. Journal of International Money and Finance 2(3), 231-237."
+    url: https://doi.org/10.1016/s0261-5606(83)80001-1
+  - doc_key: schwartz-smith-2000-short-term-variations-long
+    citation: "Schwartz, E. & Smith, J.E. (2000). Short-term variations and long-term dynamics in commodity prices. Management Science 46(7), 893-911 (Table 2 re-read on the page: mu_xi -1.25 % and -3.86 %; section 3.2's mu_phi drops lambda_chi's term of E*[chi_t])."
+    url: https://doi.org/10.1287/mnsc.46.7.893.12034
+  - doc_key: schwartz-1997-stochastic-behavior-commodity-prices
+    citation: "Schwartz, E.S. (1997). The stochastic behavior of commodity prices: implications for valuation and hedging. Journal of Finance 52(3), 923-973 (model 2, equations (14)-(20))."
+    url: https://doi.org/10.1111/j.1540-6261.1997.tb02721.x
+  # WP 34 lot 13 (tests/testCreditLiterature.cpp): credit.
+  - doc_key: o-kane-2008-modelling-single-name-multi
+    citation: "O'Kane, D. (2008). Modelling Single-name and Multi-name Credit Derivatives. Wiley (section 7.8, pp. 123-124, checked: both; the RPV01 4.2082 is the section 6.6.1 approximation, 4.6e-5 above the exact one; the replication spread 206.3 bp is protection / RPV01 of the seasoned trade, a new contract's being 215.4 bp; the survival column is not the bootstrap of the printed quotes at R = 40 % before 2Y)."
+    url: https://doi.org/10.1002/9781119201960
+  - doc_key: merton-1974-pricing-corporate-debt-risk
+    citation: "Merton, R.C. (1974). On the pricing of corporate debt: the risk structure of interest rates. Journal of Finance 29(2), 449-470 (Table 1 p. 457, read from the page and recomputed: R - r is rounded up to the next basis point in 59 of 60 cells)."
+    url: https://doi.org/10.1111/j.1540-6261.1974.tb03058.x
+  - doc_key: black-cox-1976-valuing-corporate-securities-effects
+    citation: "Black, F. & Cox, J.C. (1976). Valuing corporate securities: some effects of bond indenture provisions. Journal of Finance 31(2), 351-367 (eqs. (6)-(7))."
+    url: https://doi.org/10.1111/j.1540-6261.1976.tb01891.x
+  - doc_key: isda-cds-standard-model-examples
+    citation: "ISDA / Markit. Standard CDS Examples: supporting document for the implementation of the ISDA CDS Standard Model (Table 1, items 1-5, converter assumptions)."
+    url: https://www.cdsmodel.com/assets/cds-model/docs/Standard%20CDS%20Examples.pdf
+  - doc_key: isda-cds-standard-model-numerical-fix-2012
+    citation: "Markit (2012). ISDA CDS Standard Model: Numerical Fix (the test case of p. 5)."
+    url: https://www.cdsmodel.com/assets/cds-model/docs/20121115_ISDA%20CDS%20Standard%20Model%20-%20Numerical%20Fix.pdf
+  - doc_key: gregory-2020-xva-challenge
+    citation: "Gregory, J. (2020). The xVA Challenge: Counterparty Risk, Funding, Collateral, Capital and Initial Margin, 4th ed. Wiley (section 15.6.1 set-up; Table 21.4, p. 624, signs only, checked: text)."
+    url: https://doi.org/10.1002/9781119508991
+  - doc_key: brigo-masetti-2005-risk-neutral-pricing-counterparty
+    citation: "Brigo, D. & Masetti, M. (2005). Risk neutral pricing of counterparty risk. In Pykhtin (ed.), Counterparty Credit Risk Modelling, Risk Books (eqs. (5.4)-(5.5))."
+    url: https://www.ma.imperial.ac.uk/~dbrigo/chapter_counterparty_riskmag.pdf
+  - doc_key: sorensen-bollier-1994-pricing-swap-default-risk
+    citation: "Sorensen, E.H. & Bollier, T.F. (1994). Pricing swap default risk. Financial Analysts Journal 50(3), 23-33."
+    url: https://doi.org/10.2469/faj.v50.n3.23
+  - doc_key: burgard-kjaer-2011-pde-funding
+    citation: "Burgard, C. & Kjaer, M. (2011). Partial differential equation representations of derivatives with bilateral counterparty risk and funding costs. Journal of Credit Risk 7(3), 75-93 (section 5, eqs. (50)-(51))."
+    url: https://doi.org/10.21314/jcr.2011.131
+  - doc_key: piterbarg-2010-funding-beyond-discounting
+    citation: "Piterbarg, V. (2010). Funding beyond discounting: collateral agreements and derivatives pricing. Risk, February 2010 (eqs. (3.2) and (3.6))."
+  - doc_key: bcbs-cre99
+    citation: "Basel Committee on Banking Supervision, Basel Framework CRE99 (application guidance), CRE99.20-97: SA-CCR worked examples, BCBS 279 Annex 4 (kbase collection regulation; every value recomputed, checked: recomputed)."
+    url: https://www.bis.org/committees/bcbs/basel-framework/standard/cre/99/inforce/2023-01-01/published/2020-03-27

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { TickerSelect } from "@/shared/market";
-import { Button, Field } from "@/shared/ui";
+import { Button, Field, LabelText } from "@/shared/ui";
 import { Metric, MetricRow } from "@/shared/ui/density";
 import { ErrorState } from "@/shared/ui/states";
 import type { SimulationCalibrateResponse } from "@/shared/api/types";
@@ -43,7 +43,7 @@ export function CalibratePanel(sim: UseSimulation) {
 		<div className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas p-3">
 			<div className="flex flex-wrap items-end gap-3">
 				<div className="flex min-w-72 flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Ticker</span>
+					<LabelText>Ticker</LabelText>
 					<TickerSelect value={ticker} onChange={setTicker} />
 				</div>
 				<Field

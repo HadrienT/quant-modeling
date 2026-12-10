@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import { useNavPages } from "@/shared/session";
+import { SectionLabel, cn } from "@/shared/ui";
 
 /**
  * Three ways in, each one click from a result (WP 28): the link carries the
@@ -31,21 +32,35 @@ const STARTS = [
 	},
 ] as const;
 
+// One column per link shown, so a hidden page leaves no empty cell.
+const COLS: Record<number, string> = {
+	1: "",
+	2: "md:grid-cols-2",
+	3: "md:grid-cols-3",
+};
+
 export function StartingPoints() {
 	const { isShown } = useNavPages();
 	const starts = STARTS.filter((s) => isShown(s.link.to));
 	if (starts.length === 0) return null;
 	return (
-		<section className="flex flex-col gap-4">
-			<h2 className="text-lg font-semibold text-ink">Start here</h2>
-			<ol className="grid grid-cols-1 gap-3 md:grid-cols-3">
+		<section className="flex flex-col gap-3">
+			<h2>
+				<SectionLabel>Start here</SectionLabel>
+			</h2>
+			<ol
+				className={cn(
+					"grid grid-cols-1 gap-px border border-hairline bg-hairline",
+					COLS[starts.length],
+				)}
+			>
 				{starts.map((s) => (
-					<li key={s.key}>
+					<li key={s.key} className="flex bg-surface">
 						<Link
 							{...s.link}
-							className="group flex h-full flex-col gap-2 rounded-md border border-hairline bg-surface p-4 transition-colors hover:border-accent/60"
+							className="group flex w-full flex-col gap-2 p-4 transition-colors hover:bg-surface-raised"
 						>
-							<span className="text-2xs font-medium tracking-wide text-accent uppercase">
+							<span className="font-mono text-2xs tracking-wide text-accent uppercase">
 								{s.step}
 							</span>
 							<span className="flex items-start gap-2 text-sm font-semibold text-ink">

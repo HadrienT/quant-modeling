@@ -113,7 +113,7 @@ export function CounterpartiesTab({
 				>
 					<table className="w-full text-xs">
 						<thead>
-							<tr className="text-2xs text-ink-muted uppercase">
+							<tr className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 								<th className="p-2 text-left">Derivative</th>
 								<th className="p-2 text-left">Traded under</th>
 							</tr>

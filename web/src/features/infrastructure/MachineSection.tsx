@@ -52,7 +52,7 @@ export function MachineSection({
 								key={s.label}
 								className="flex flex-col gap-1 rounded-lg border border-hairline bg-surface-raised p-3"
 							>
-								<span className="flex items-center gap-1.5 text-2xs text-ink-muted uppercase">
+								<span className="flex items-center gap-1.5 font-mono text-2xs tracking-wide text-ink-muted uppercase">
 									<Icon className="size-3.5" />
 									{s.label}
 								</span>

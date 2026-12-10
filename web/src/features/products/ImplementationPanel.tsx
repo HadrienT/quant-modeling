@@ -53,7 +53,7 @@ function Body({ impl }: { impl: Implementation }) {
 		<>
 			{impl.sections.map((s) => (
 				<section key={s.title} className="flex flex-col gap-2">
-					<h3 className="text-2xs font-semibold tracking-wide text-ink-muted uppercase">
+					<h3 className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 						{s.title}
 					</h3>
 					<dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-[10rem_1fr]">
@@ -75,7 +75,7 @@ function Body({ impl }: { impl: Implementation }) {
 				diagnostics for that run.
 			</p>
 			<section className="flex flex-col gap-2">
-				<h3 className="text-2xs font-semibold tracking-wide text-ink-muted uppercase">
+				<h3 className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 					Appendix: references
 				</h3>
 				<ol className="flex flex-col gap-2 text-sm">

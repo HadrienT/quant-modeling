@@ -1,5 +1,5 @@
 import { signedMoney } from "@/shared/format";
-import { ComputeTime, EngineTag, Provenance } from "@/shared/ui";
+import { ComputeTime, EngineTag, Provenance, SectionLabel } from "@/shared/ui";
 
 /**
  * The value of a rates product with what it rests on: the engine, whether
@@ -30,9 +30,7 @@ export function RatesValueCard({
 		<div className="rounded-md border border-hairline bg-surface p-4">
 			<div className="flex items-baseline justify-between gap-4">
 				<div className="flex flex-col gap-1">
-					<span className="text-2xs text-ink-muted uppercase">
-						Present value
-					</span>
+					<SectionLabel>Present value</SectionLabel>
 					<span className="flex items-baseline gap-1.5">
 						<span className="font-mono text-xl text-ink">
 							{signedMoney(npv)}

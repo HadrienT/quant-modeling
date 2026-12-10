@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SimulationModel } from "@/shared/api/types";
-import { Button } from "@/shared/ui";
+import { Button, LabelText, Select } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { CalibratePanel } from "./CalibratePanel";
 import { ComparePanel } from "./ComparePanel";
@@ -58,7 +58,7 @@ export default function SimulationPage() {
 	} = sim;
 
 	return (
-		<div className="mx-auto flex max-w-6xl flex-col gap-6">
+		<div className="mx-auto flex max-w-page flex-col gap-6">
 			<header className="flex flex-col gap-1">
 				<h1 className="text-lg font-semibold text-ink">Simulation</h1>
 				<p className="text-sm text-ink-secondary">
@@ -88,11 +88,8 @@ export default function SimulationPage() {
 					<div className="flex flex-col gap-4 rounded-md border border-hairline bg-surface p-4">
 						<div className="flex flex-wrap items-center gap-4">
 							<label className="flex flex-col gap-1 text-sm">
-								<span className="text-2xs text-ink-muted uppercase">
-									Dynamics
-								</span>
-								<select
-									className="rounded border border-hairline bg-surface px-2 py-1"
+								<LabelText>Dynamics</LabelText>
+								<Select
 									value={model}
 									onChange={(e) => {
 										const next = e.target.value as SimulationModel;
@@ -108,7 +105,7 @@ export default function SimulationPage() {
 											{label}
 										</option>
 									))}
-								</select>
+								</Select>
 							</label>
 
 							<div className="flex gap-1 rounded-md border border-hairline p-0.5">

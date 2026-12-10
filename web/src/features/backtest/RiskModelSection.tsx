@@ -9,7 +9,7 @@ import {
 } from "@/shared/api";
 import { localRepository, serverRepository } from "@/shared/portfolio";
 import { useMe } from "@/shared/session";
-import { Button, Segmented } from "@/shared/ui";
+import { Button, LabelText, Segmented, Select } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { RiskModelResults } from "./RiskModelResults";
 
@@ -68,9 +68,9 @@ export function RiskModelSection() {
 			</p>
 			<div className="flex flex-wrap items-end gap-3 rounded-md border border-hairline bg-surface p-4">
 				<label className="flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Portfolio</span>
-					<select
-						className="min-w-64 rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>Portfolio</LabelText>
+					<Select
+						className="min-w-64"
 						value={selected}
 						onChange={(e) => setChoice(e.target.value)}
 					>
@@ -79,7 +79,7 @@ export function RiskModelSection() {
 								{o.label}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<Segmented
 					label="VaR confidence"

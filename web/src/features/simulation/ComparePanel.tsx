@@ -1,6 +1,6 @@
 import type { DistributionResponse } from "@/shared/api/types";
 import { TickerSelect } from "@/shared/market";
-import { Button } from "@/shared/ui";
+import { Button, LabelText, Select } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { DensityChart, SmileFitChart, useChartTheme } from "@/shared/viz";
 import { binCentres, pct, smileSeries } from "./distribution";
@@ -51,19 +51,18 @@ export function ComparePanel({
 		<div className="flex flex-col gap-4">
 			<div className="flex flex-wrap items-end gap-3 rounded-md border border-hairline bg-surface p-4">
 				<div className="flex min-w-72 flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Ticker</span>
+					<LabelText>Ticker</LabelText>
 					<TickerSelect value={sim.ticker} onChange={sim.setTicker} />
 				</div>
 				<label className="flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Against</span>
-					<select
-						className="rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>Against</LabelText>
+					<Select
 						value={cmp.other}
 						onChange={(e) => cmp.setOther(e.target.value as "heston" | "slv")}
 					>
 						<option value="slv">{NAMES.slv}</option>
 						<option value="heston">{NAMES.heston}</option>
-					</select>
+					</Select>
 				</label>
 				<Button onClick={run} disabled={cmp.isPending || !sim.ticker}>
 					{cmp.isPending ? "Simulating…" : "Compare"}

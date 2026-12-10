@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { formatNumber } from "@/shared/format";
-import { Button, Methodology } from "@/shared/ui";
+import { Button, Methodology, SectionLabel } from "@/shared/ui";
 import { SurfaceView } from "@/shared/viz";
 import { type MarketVega, useMarketVega, vegaSurface } from "./marketVega";
 import { MARKET_VEGA_DOC, MARKET_VEGA_LEAD } from "./marketVegaDoc";
@@ -50,10 +50,10 @@ function Result({ v }: { v: MarketVega }) {
 	return (
 		<div className="flex flex-col gap-3 rounded-md border border-hairline bg-surface p-4">
 			<div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-				<span className="text-2xs text-ink-muted uppercase">
+				<SectionLabel>
 					{v.ticker} chain of {v.snapshot} · on{" "}
 					{v.device === "gpu" ? "GPU" : "CPU"}
-				</span>
+				</SectionLabel>
 				<span className="text-sm text-ink">
 					Parallel vega{" "}
 					<span className="font-mono">

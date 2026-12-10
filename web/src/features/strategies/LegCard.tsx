@@ -1,6 +1,6 @@
 import { Trash2 } from "lucide-react";
 import type { Leg } from "@/shared/payoff";
-import { Input, cn } from "@/shared/ui";
+import { cn, Input, Select } from "@/shared/ui";
 
 export function LegCard({
 	leg,
@@ -44,8 +44,8 @@ export function LegCard({
 				>
 					{leg.direction}
 				</button>
-				<select
-					className="h-7 rounded-sm border border-hairline bg-surface px-1 text-xs text-ink"
+				<Select
+					className="h-7 px-1"
 					value={leg.kind}
 					onChange={(e) =>
 						onChange({ ...leg, kind: e.target.value as Leg["kind"] })
@@ -54,7 +54,7 @@ export function LegCard({
 					{["call", "put", "underlying", "forward"].map((k) => (
 						<option key={k}>{k}</option>
 					))}
-				</select>
+				</Select>
 				<button
 					type="button"
 					aria-label="Remove leg"

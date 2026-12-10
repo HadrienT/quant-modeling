@@ -5,7 +5,7 @@ import {
 	rateFxInstrument,
 	scriptInstrument,
 } from "@/shared/portfolio";
-import { Label } from "@/shared/ui";
+import { Label, Select } from "@/shared/ui";
 import { NettingSetSelect } from "./NettingSetSelect";
 import { RateFxFields, type RateFxTerms } from "./RateFxFields";
 import {
@@ -76,16 +76,16 @@ export function InstrumentPicker({
 
 	return (
 		<div className="flex flex-col gap-3">
-			<select
+			<Select
 				aria-label="Instrument type"
-				className="h-9 w-fit rounded-sm border border-hairline bg-surface px-2 text-sm text-ink"
+				className="w-fit"
 				value={kind}
 				onChange={(e) => setKind(e.target.value as Kind)}
 			>
 				<option value="equity">Stock / index</option>
 				<option value="script">Library product (equity or rates)</option>
 				<option value="rate_fx">Rate / FX trade (over the counter)</option>
-			</select>
+			</Select>
 			{kind === "equity" && (
 				<div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
 					<TickerPicker

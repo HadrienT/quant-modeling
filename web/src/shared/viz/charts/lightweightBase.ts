@@ -1,6 +1,17 @@
 import { type IChartApi, ColorType } from "lightweight-charts";
 import { chartTheme } from "../theme";
 
+/** The site's mono font as the canvas needs it: the resolved family list. */
+function monoFont(): string {
+	const v =
+		typeof document === "undefined"
+			? ""
+			: getComputedStyle(document.documentElement)
+					.getPropertyValue("--font-mono")
+					.trim();
+	return v || "ui-monospace, monospace";
+}
+
 /** Shared by the lightweight-charts wrappers: theme options and sizing. */
 export function baseOptions() {
 	const t = chartTheme();
@@ -8,7 +19,8 @@ export function baseOptions() {
 		layout: {
 			background: { type: ColorType.Solid, color: "transparent" },
 			textColor: t.inkMuted,
-			fontFamily: "var(--font-mono)",
+			// a canvas draws text with a font name, not a CSS variable
+			fontFamily: monoFont(),
 			fontSize: 10,
 		},
 		grid: {

@@ -5,7 +5,7 @@ import {
 	useLocalVolSurface,
 	useRawIvSurface,
 } from "@/shared/api";
-import { Badge, Metric, MetricRow } from "@/shared/ui";
+import { Badge, Metric, MetricRow, SectionLabel } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import {
 	SmileChart,
@@ -83,9 +83,9 @@ export function SurfaceDiagnostics({ ticker }: { ticker: string }) {
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="flex items-center gap-2">
-				<span className="text-2xs text-ink-muted uppercase">
+				<SectionLabel>
 					raw quotes → cleaning → smoothed IV → Dupire → local vol
-				</span>
+				</SectionLabel>
 			</div>
 
 			<div className="flex gap-1">
@@ -95,10 +95,10 @@ export function SurfaceDiagnostics({ ticker }: { ticker: string }) {
 						type="button"
 						onClick={() => setStage(s)}
 						className={
-							"rounded-sm border px-2 py-1 text-xs " +
+							"h-control-sm rounded-sm border px-2.5 text-xs whitespace-nowrap max-sm:h-control-lg " +
 							(stage === s
-								? "border-accent text-ink"
-								: "border-hairline text-ink-secondary")
+								? "border-accent bg-accent-soft font-semibold text-accent"
+								: "border-control-border text-ink-secondary hover:text-ink")
 						}
 					>
 						{s === "raw" ? "Raw" : s === "cleaned" ? "SVI" : "Dupire"}

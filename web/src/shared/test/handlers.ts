@@ -289,6 +289,11 @@ export const handlers = [
 	}),
 	// Every page shown, until a test hides some.
 	http.get("*/api/site/pages", () => HttpResponse.json({ hidden: [] })),
+	// The live figures are optional everywhere they appear: a test that
+	// needs them overrides this with server.use.
+	http.get("*/api/site/infrastructure", () =>
+		HttpResponse.json({ detail: "not in tests" }, { status: 503 }),
+	),
 
 	http.get("*/api/auth/me", ({ request }) => {
 		const auth = request.headers.get("Authorization");

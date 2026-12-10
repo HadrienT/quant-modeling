@@ -85,7 +85,7 @@ function Body({
 			<div className="overflow-x-auto rounded-md border border-hairline bg-surface">
 				<table className="w-full text-sm">
 					<thead>
-						<tr className="text-2xs text-ink-muted uppercase">
+						<tr className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 							<th className="p-2 text-left">Parameter</th>
 							<th className="p-2 text-left">Holder is</th>
 							<th className="p-2 text-right">Price change</th>

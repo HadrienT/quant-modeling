@@ -1,3 +1,4 @@
+import { SectionLabel } from "@/shared/ui";
 import { type CodeStats, useCodeStats } from "@/shared/api";
 import { REPOS, type RepoKey } from "./topology";
 
@@ -80,9 +81,9 @@ export function CodeSection() {
 				})}
 			</div>
 			<div className="flex flex-col gap-1">
-				<span className="text-2xs text-ink-muted uppercase">
+				<SectionLabel>
 					The C++ split: what a desk library keeps apart
-				</span>
+				</SectionLabel>
 				<div className="flex h-12 overflow-hidden rounded-md">
 					{cpp_split.map((x, i) => (
 						<div

@@ -66,7 +66,7 @@ Bound every launch by the device's own range (`std::min(per_launch, last - b)`).
 ## Memory and launches
 
 - Launch size from free memory (`free_memory(device) / 2`), never a hard-coded
-  default; the LLM shares the card.
+  default; other processes share the card.
 - `StackLimitRestore` around kernels with a large stack frame: the driver keeps
   `stack × resident threads` (2 048 × 80 SMs) reserved otherwise.
 - RAII for device memory; check every `cudaGetLastError()` after a launch.

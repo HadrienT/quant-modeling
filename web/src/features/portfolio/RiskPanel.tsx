@@ -40,12 +40,13 @@ export function RiskPanel({
 			<div className="overflow-x-auto rounded-md border border-hairline bg-surface">
 				<table className="w-full text-xs">
 					<thead>
-						<tr className="text-2xs text-ink-muted uppercase">
+						<tr className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 							<th className="p-2 text-left">Underlying</th>
 							<th className="p-2 text-right">Market value ({base})</th>
 							<th className="p-2 text-right">Unrealised ({base})</th>
 							{GREEKS.map((g) => (
-								<th key={g} className="p-2 text-right">
+								<th key={g} className="p-2 text-right normal-case">
+									{/* upper case would turn ρ into Ρ, a Latin-looking P */}
 									{SYMBOL[g]}
 								</th>
 							))}

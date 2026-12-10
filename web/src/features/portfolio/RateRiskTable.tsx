@@ -47,7 +47,7 @@ export function RateRiskTable({ rows }: { rows: RateSensitivities[] }) {
 			<div className="overflow-x-auto rounded-md border border-hairline bg-surface">
 				<table className="w-full text-xs">
 					<thead>
-						<tr className="text-2xs text-ink-muted uppercase">
+						<tr className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 							<th className="p-2 text-left">Rate / FX trade</th>
 							<th className="p-2 text-left">Currency</th>
 							{COLUMNS.map((c) => (

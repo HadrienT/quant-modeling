@@ -43,7 +43,9 @@ const ROWS: Array<{ term: string; body: string }> = [
 export function LanguageReference() {
 	return (
 		<div className="flex flex-col gap-3 rounded-md border border-hairline bg-surface p-4 text-sm">
-			<p className="text-2xs text-ink-muted uppercase">Language reference</p>
+			<p className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
+				Language reference
+			</p>
 			<dl className="flex flex-col gap-2">
 				{ROWS.map((row) => (
 					<div key={row.term}>

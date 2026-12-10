@@ -5,6 +5,8 @@ import { useNavPages } from "@/shared/session";
 import { Disclaimer, buttonVariants } from "@/shared/ui";
 import { ChartSkeleton } from "@/shared/ui/states";
 import { FeatureGrid } from "./FeatureGrid";
+import { HeroPrice } from "./HeroPrice";
+import { SiteFigures } from "./SiteFigures";
 import { StartingPoints } from "./StartingPoints";
 
 const HeroSurface = lazy(() => import("./HeroSurface"));
@@ -17,20 +19,19 @@ const HeroSurface = lazy(() => import("./HeroSurface"));
 export default function HomePage() {
 	const { isShown } = useNavPages();
 	return (
-		<div className="mx-auto flex max-w-6xl flex-col gap-14 py-4 sm:py-8">
-			<section className="grid grid-cols-1 items-center gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+		<div className="mx-auto flex max-w-page flex-col gap-10 py-4 sm:py-8">
+			<section className="grid grid-cols-1 items-center gap-8 lg:grid-cols-2">
 				<div className="flex flex-col gap-5">
-					<p className="text-xs font-medium tracking-wide text-accent uppercase">
+					<p className="font-mono text-xs tracking-widest text-accent uppercase">
 						Open-source derivatives pricing
 					</p>
-					<h1 className="text-3xl leading-tight font-semibold text-ink sm:text-4xl">
+					<h1 className="text-3xl leading-tight font-semibold tracking-tight text-ink sm:text-5xl sm:leading-[1.08]">
 						From a C++ pricing library to your browser.
 					</h1>
-					<p className="text-base leading-relaxed text-ink-secondary">
+					<p className="max-w-xl text-base leading-relaxed text-ink-secondary">
 						Closed forms and Monte Carlo, calibrated local and stochastic
-						volatility, a payoff scripting language and GPU Monte Carlo — each
-						one usable here, with the model and its inputs shown next to every
-						number.
+						volatility, a payoff scripting language and GPU Monte Carlo. Every
+						number comes with its model and its inputs.
 					</p>
 					{(isShown("/price") || isShown("/scripting")) && (
 						<div className="flex flex-wrap gap-2">
@@ -57,6 +58,7 @@ export default function HomePage() {
 					<p className="text-xs text-ink-muted">
 						No account needed. Signing in only keeps portfolios on the server.
 					</p>
+					<HeroPrice />
 				</div>
 				<Suspense
 					fallback={<ChartSkeleton className="!aspect-auto h-[380px]" />}
@@ -68,6 +70,8 @@ export default function HomePage() {
 			<StartingPoints />
 
 			<FeatureGrid />
+
+			<SiteFigures />
 
 			<Disclaimer />
 		</div>

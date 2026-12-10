@@ -8,7 +8,7 @@ import type {
 } from "@/shared/api";
 import { usePortfolioXva, usePortfolioXvaSensitivities } from "@/shared/api";
 import { RATINGS, netQuantities } from "@/shared/portfolio";
-import { Button, Label, Methodology, WarningList } from "@/shared/ui";
+import { Button, Label, Methodology, Select, WarningList } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import {
 	EquityMarketPanel,
@@ -17,9 +17,6 @@ import {
 	XvaResultHeader,
 	XvaResultTabs,
 } from "@/shared/xva";
-
-const box =
-	"h-9 rounded-sm border border-hairline bg-surface px-2 text-sm text-ink";
 const FUNDING_BP = [0, 25, 50, 100];
 const PATHS = [2000, 10000, 30000];
 
@@ -90,53 +87,46 @@ export function XvaTab({ pf }: { pf: Portfolio }) {
 			<div className="flex flex-wrap items-end gap-3 rounded-md border border-hairline bg-surface p-3">
 				<label className="flex min-w-60 flex-1 flex-col gap-1">
 					<Label>Netting set</Label>
-					<select
-						className={box}
-						value={id ?? ""}
-						onChange={(e) => setChosen(e.target.value)}
-					>
+					<Select value={id ?? ""} onChange={(e) => setChosen(e.target.value)}>
 						{traded.map((s) => (
 							<option key={s.id} value={s.id}>
 								{s.label} — {s.trades} trade{s.trades > 1 ? "s" : ""}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Bank&apos;s own rating</Label>
-					<select
-						className={box}
+					<Select
 						value={own}
 						onChange={(e) => setOwn(e.target.value as typeof own)}
 					>
 						{RATINGS.map((r) => (
 							<option key={r}>{r}</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Funding spread (bp)</Label>
-					<select
-						className={box}
+					<Select
 						value={funding}
 						onChange={(e) => setFunding(Number(e.target.value))}
 					>
 						{FUNDING_BP.map((b) => (
 							<option key={b}>{b}</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Paths</Label>
-					<select
-						className={box}
+					<Select
 						value={paths}
 						onChange={(e) => setPaths(Number(e.target.value))}
 					>
 						{PATHS.map((p) => (
 							<option key={p}>{p}</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<Button
 					size="sm"

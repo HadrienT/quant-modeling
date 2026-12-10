@@ -109,17 +109,17 @@ export function ScriptGreeks({
 			aria-label="Greeks"
 			className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-4"
 		>
-			<h2 className="text-2xs text-ink-muted uppercase">
+			<h2 className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 				Greeks · adjoint, same paths as the price
 			</h2>
 			<table className="w-full text-sm">
 				<thead>
-					<tr className="text-left text-2xs text-ink-muted uppercase">
+					<tr className="text-left font-mono text-2xs tracking-wide text-ink-muted uppercase">
 						<th className="py-1 pr-2 font-normal">Sensitivity to</th>
 						<th className="px-2 py-1 text-right font-normal">
 							Value ± std error
 						</th>
-						<th className="py-1 pl-2 font-normal">Unit</th>
+						<th className="hidden py-1 pl-2 font-normal sm:table-cell">Unit</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -135,6 +135,9 @@ export function ScriptGreeks({
 											not significant
 										</Badge>
 									)}
+									<span className="block text-2xs text-ink-muted sm:hidden">
+										{unit}
+									</span>
 								</td>
 								<td className="px-2 py-1 text-right">
 									<Uncertainty
@@ -143,7 +146,7 @@ export function ScriptGreeks({
 										magnitude="greek"
 									/>
 								</td>
-								<td className="py-1 pl-2 text-2xs text-ink-secondary">
+								<td className="hidden py-1 pl-2 text-2xs text-ink-secondary sm:table-cell">
 									{unit}
 								</td>
 							</tr>
@@ -164,7 +167,7 @@ export function ScriptGreeks({
 									magnitude="greek"
 								/>
 							</td>
-							<td className="py-1 pl-2 text-2xs text-ink-secondary">
+							<td className="hidden py-1 pl-2 text-2xs text-ink-secondary sm:table-cell">
 								per 1.00 of vol on every node (÷100 for one vol point); the sum
 								of the nodes&apos; adjoint risks
 							</td>

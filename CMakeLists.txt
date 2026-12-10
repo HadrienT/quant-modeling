@@ -440,6 +440,11 @@ if(QM_BUILD_TESTS)
     tests/testLocalVolLiterature.cpp
     tests/testSABRLiterature.cpp
     tests/testMultiAssetLiterature.cpp
+    tests/testVolDerivativesLiterature.cpp
+    tests/testRatesLiterature.cpp
+    tests/testFxCommodityLiterature.cpp
+    tests/testCreditLiterature.cpp
+    tests/testXvaLiterature.cpp
     tests/testQuanto.cpp
     tests/testBSMC.cpp
     tests/testAsianOption.cpp

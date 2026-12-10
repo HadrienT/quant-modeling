@@ -37,8 +37,8 @@ function Seg<T extends string>({
 					className={
 						"rounded-sm border px-2 py-0.5 text-xs " +
 						(o === value
-							? "border-accent text-ink"
-							: "border-hairline text-ink-secondary")
+							? "border-accent bg-accent-soft font-semibold text-accent"
+							: "border-control-border text-ink-secondary hover:text-ink")
 					}
 				>
 					{o}

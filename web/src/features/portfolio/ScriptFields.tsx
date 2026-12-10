@@ -5,7 +5,7 @@ import {
 	BOOKABLE_SCRIPTS as BOOKABLE,
 	type ScriptedProduct,
 } from "@/shared/products";
-import { Input, Label } from "@/shared/ui";
+import { Input, Label, Select } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { TickerPicker } from "./TickerPicker";
 
@@ -18,8 +18,6 @@ export type InitialScript = {
 };
 
 const GOVERNMENT = ["USD", "EUR", "JPY"] as const;
-const box =
-	"h-9 rounded-sm border border-hairline bg-surface px-2 text-sm text-ink";
 const DEBOUNCE_MS = 400;
 
 const slugOf = (key: string) => key.replace(/^script-/, "");
@@ -104,8 +102,7 @@ export function ScriptFields({
 			<div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
 				<label className="col-span-2 flex flex-col gap-1">
 					<Label>Product</Label>
-					<select
-						className={box}
+					<Select
 						value={slug}
 						onChange={(e) => {
 							const next = BOOKABLE.find((p) => p.slug === e.target.value)!;
@@ -118,7 +115,7 @@ export function ScriptFields({
 								{p.title}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				{!rates && (
 					<TickerPicker
@@ -130,15 +127,14 @@ export function ScriptFields({
 				{government && (
 					<label className="flex flex-col gap-1">
 						<Label>Government curve</Label>
-						<select
-							className={box}
+						<Select
 							value={currency}
 							onChange={(e) => setCurrency(e.target.value)}
 						>
 							{GOVERNMENT.map((c) => (
 								<option key={c}>{c}</option>
 							))}
-						</select>
+						</Select>
 					</label>
 				)}
 				{product.params.map((prm) => (

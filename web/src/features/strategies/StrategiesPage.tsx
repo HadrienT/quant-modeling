@@ -7,7 +7,7 @@ import {
 	evaluateStrategy,
 	preset,
 } from "@/shared/payoff";
-import { Button, Input, Label, copyText, toast } from "@/shared/ui";
+import { Button, copyText, Input, Label, Select, toast } from "@/shared/ui";
 import { LegCard } from "./LegCard";
 import { StrategyOutcome } from "./StrategyOutcome";
 
@@ -76,12 +76,11 @@ export default function StrategiesPage() {
 	const [hoveredLeg, setHoveredLeg] = useState<number | null>(null);
 
 	return (
-		<div className="mx-auto flex max-w-6xl flex-col gap-5">
+		<div className="mx-auto flex max-w-page flex-col gap-5">
 			<header className="flex items-center justify-between">
 				<h1 className="text-lg font-semibold text-ink">Strategy visualiser</h1>
 				<div className="flex items-center gap-2">
-					<select
-						className="h-8 rounded-sm border border-hairline bg-surface px-2 text-xs text-ink"
+					<Select
 						value=""
 						onChange={(e) => {
 							const legs = preset(e.target.value, state.mkt.spot);
@@ -94,7 +93,7 @@ export default function StrategiesPage() {
 								{p}
 							</option>
 						))}
-					</select>
+					</Select>
 					<Button
 						size="sm"
 						variant="secondary"

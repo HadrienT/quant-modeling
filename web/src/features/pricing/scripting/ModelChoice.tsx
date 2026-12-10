@@ -1,5 +1,6 @@
 import type { ModelRecommendation, ScriptModel } from "@/shared/api";
 import { TickerSelect } from "@/shared/market";
+import { LabelText, Select } from "@/shared/ui";
 import { MODEL_LABELS } from "./modelLabels";
 
 export type { ScriptModel };
@@ -22,11 +23,11 @@ export function ModelChoice(props: {
 	const rec = props.model === "auto" ? props.recommendation : null;
 	return (
 		<div className="flex flex-col gap-2">
-			<div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+			<div className="grid grid-cols-2 gap-4">
 				<label className="col-span-2 flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Model</span>
-					<select
-						className="rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>Model</LabelText>
+					<Select
+						className="w-full"
 						value={props.model}
 						onChange={(e) => props.onModel(e.target.value as ScriptModel)}
 					>
@@ -35,13 +36,13 @@ export function ModelChoice(props: {
 								{MODEL_LABELS[m]}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				{props.model !== "black_scholes" &&
 					props.model !== "hull_white" &&
 					!props.multi && (
-						<div className="flex min-w-72 flex-col gap-1 text-sm">
-							<span className="text-2xs text-ink-muted uppercase">Ticker</span>
+						<div className="col-span-2 flex flex-col gap-1 text-sm">
+							<LabelText>Ticker</LabelText>
 							<TickerSelect
 								value={props.ticker}
 								onChange={props.onTicker}

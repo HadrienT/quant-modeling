@@ -1,5 +1,5 @@
 import type { MarketId, MarketInfo, TickerInfo } from "@/shared/api";
-import { Combobox } from "@/shared/ui";
+import { Combobox, Segmented } from "@/shared/ui";
 
 const label = (m: TickerInfo) =>
 	m.kind === "index"
@@ -30,26 +30,17 @@ export function MarketTickerPicker({
 }) {
 	return (
 		<div className="flex flex-wrap items-center gap-2">
-			<div role="group" aria-label="Market" className="flex gap-1">
-				{markets.map((m) => (
-					<button
-						key={m.id}
-						type="button"
-						aria-pressed={m.id === market}
-						title={`${m.members} members · ${m.currency}`}
-						onClick={() => onMarket(m.id)}
-						className={
-							"rounded-sm border px-2 py-1 text-xs whitespace-nowrap " +
-							(m.id === market
-								? "border-accent text-ink"
-								: "border-hairline text-ink-secondary")
-						}
-					>
-						{m.name}
-					</button>
-				))}
-			</div>
-			<div className="w-72">
+			<Segmented
+				label="Market"
+				value={market}
+				onChange={onMarket}
+				options={markets.map((m) => ({
+					value: m.id,
+					label: m.name,
+					title: `${m.members} members · ${m.currency}`,
+				}))}
+			/>
+			<div className="w-full sm:w-72">
 				<Combobox
 					options={members.map((m) => ({ value: m.ticker, label: label(m) }))}
 					value={ticker || null}

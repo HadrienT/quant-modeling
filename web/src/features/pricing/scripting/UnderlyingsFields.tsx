@@ -1,5 +1,5 @@
 import { TickerList } from "@/shared/market";
-import { Field } from "@/shared/ui";
+import { Field, LabelText, Select } from "@/shared/ui";
 import {
 	PAYMENT_CURRENCIES,
 	tickerList,
@@ -19,9 +19,7 @@ export function UnderlyingsFields(props: {
 		const list = tickerList(u.tickers);
 		return (
 			<div className="flex flex-col gap-1">
-				<span className="text-2xs text-ink-muted uppercase">
-					Underlyings: a ticker or an exchange rate each
-				</span>
+				<LabelText>Underlyings: a ticker or an exchange rate each</LabelText>
 				<TickerList
 					value={u.tickers}
 					count={n}
@@ -30,9 +28,9 @@ export function UnderlyingsFields(props: {
 					optionsOnly
 				/>
 				<label className="flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Pays in</span>
-					<select
-						className="rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>Pays in</LabelText>
+					<Select
+						className="w-full"
 						value={u.currency}
 						onChange={(e) => u.setCurrency(e.target.value)}
 					>
@@ -42,7 +40,7 @@ export function UnderlyingsFields(props: {
 								{c}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<p className="text-2xs text-ink-muted">
 					{list.length < n
@@ -63,9 +61,7 @@ export function UnderlyingsFields(props: {
 	}
 	return (
 		<div className="flex flex-col gap-2">
-			<span className="text-2xs text-ink-muted uppercase">
-				Underlyings (typed, correlated Black-Scholes)
-			</span>
+			<LabelText>Underlyings (typed, correlated Black-Scholes)</LabelText>
 			{u.assets.slice(0, n).map((a, i) => (
 				<div
 					key={i}

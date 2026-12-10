@@ -2,10 +2,18 @@ import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { BookText, Copy, GitCompareArrows } from "lucide-react";
 import { CATALOG_BY_KEY, ParamForm, ProductPicker } from "@/shared/products";
-import { Button, Disclaimer, cn, copyText, toast } from "@/shared/ui";
+import {
+	Button,
+	Disclaimer,
+	SectionLabel,
+	cn,
+	copyText,
+	toast,
+} from "@/shared/ui";
 import { useNavPages } from "@/shared/session";
 import { AddToPortfolio } from "./AddToPortfolio";
 import { ComputeDevicePicker } from "./ComputeDevicePicker";
+import { EngineChoice } from "./EngineChoice";
 import { ResultsPanel } from "./ResultsPanel";
 import { ScriptedPanel } from "./ScriptedPanel";
 import { useWorkbench } from "./useWorkbench";
@@ -18,14 +26,14 @@ export default function PricingPage() {
 	const [showCompare, setShowCompare] = useState(!!wb.compare);
 
 	return (
-		<div className="mx-auto grid max-w-[1400px] grid-cols-1 gap-5 lg:grid-cols-[200px_minmax(320px,380px)_1fr]">
+		<div className="mx-auto grid max-w-page grid-cols-1 gap-5 lg:grid-cols-[220px_minmax(340px,400px)_minmax(0,1fr)]">
 			<aside className="lg:sticky lg:top-16 lg:self-start">
 				<ProductPicker selected={wb.productKey} onSelect={wb.setProduct} />
 			</aside>
 
 			<section className="flex flex-col gap-4">
 				<header className="flex items-center gap-2">
-					<h1 className="text-lg font-semibold text-ink">
+					<h1 className="text-xl font-semibold text-ink">
 						{wb.descriptor.label}
 					</h1>
 					<span className="ml-auto flex items-center gap-3">
@@ -49,23 +57,11 @@ export default function PricingPage() {
 				</header>
 
 				{wb.descriptor.engines.length > 1 && (
-					<div className="flex flex-wrap gap-1">
-						{wb.descriptor.engines.map((e) => (
-							<button
-								key={e.key}
-								type="button"
-								onClick={() => wb.setEngine(e.key)}
-								className={cn(
-									"rounded-sm border px-2 py-1 text-xs",
-									wb.engine === e.key
-										? "border-accent bg-accent/10 text-ink"
-										: "border-hairline text-ink-secondary hover:text-ink",
-								)}
-							>
-								{e.label}
-							</button>
-						))}
-					</div>
+					<EngineChoice
+						engines={wb.descriptor.engines}
+						value={wb.engine}
+						onChange={wb.setEngine}
+					/>
 				)}
 
 				{/* a closed form runs on no device: only Monte-Carlo chooses one */}
@@ -135,9 +131,11 @@ export default function PricingPage() {
 			<section className="flex flex-col gap-4">
 				<div className={cn(showCompare && "grid gap-4 xl:grid-cols-2")}>
 					<div>
-						<h2 className="mb-2 text-xs font-semibold text-ink-muted uppercase">
-							{showCompare ? "A · live · " : ""}
-							{wb.engine}
+						<h2 className="mb-2">
+							<SectionLabel>
+								{showCompare ? "A · live · " : ""}
+								{engineLabel(wb.descriptor, wb.engine)}
+							</SectionLabel>
 						</h2>
 						<ResultsPanel
 							descriptor={wb.descriptor}
@@ -169,8 +167,8 @@ export default function PricingPage() {
 					</div>
 					{showCompare && wb.compare && (
 						<div>
-							<h2 className="mb-2 text-xs font-semibold text-ink-muted uppercase">
-								B · frozen
+							<h2 className="mb-2">
+								<SectionLabel>B · frozen</SectionLabel>
 							</h2>
 							<ResultsPanel
 								descriptor={CATALOG_BY_KEY.get(wb.productKey) ?? wb.descriptor}
@@ -209,4 +207,11 @@ function hiddenEngineFields(engine: string): string[] {
 			.filter(([, engines]) => !engines.includes(engine))
 			.map(([name]) => name),
 	];
+}
+
+function engineLabel(
+	d: { engines: readonly { key: string; label: string }[] },
+	engine: string,
+): string {
+	return d.engines.find((e) => e.key === engine)?.label ?? engine;
 }

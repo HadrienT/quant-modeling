@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { usePricing } from "@/shared/api";
-import { Button, Field } from "@/shared/ui";
+import { Button, Field, LabelText, Select } from "@/shared/ui";
 import { ErrorState, MetricRowSkeleton } from "@/shared/ui/states";
 import { PriceResult } from "./dated-asian/PriceResult";
 import { monthlySchedule } from "./dated-asian/monthlySchedule";
@@ -139,9 +139,8 @@ export default function DatedAsianPreview() {
 					onChange={(e) => setSeed(e.target.value)}
 				/>
 				<label className="flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Day count</span>
-					<select
-						className="rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>Day count</LabelText>
+					<Select
 						value={dayCount}
 						onChange={(e) =>
 							setDayCount(e.target.value as (typeof DAY_COUNTS)[number])
@@ -152,18 +151,17 @@ export default function DatedAsianPreview() {
 								{d}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Sampler</span>
-					<select
-						className="rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>Sampler</LabelText>
+					<Select
 						value={sampler}
 						onChange={(e) => setSampler(e.target.value as "pseudo" | "sobol")}
 					>
 						<option value="pseudo">Pseudo-random</option>
 						<option value="sobol">Sobol RQMC</option>
-					</select>
+					</Select>
 				</label>
 				<label className="flex items-center gap-2 text-sm">
 					<input
@@ -183,9 +181,9 @@ export default function DatedAsianPreview() {
 				</label>
 
 				<div className="col-span-full flex flex-col gap-1">
-					<span className="text-2xs text-ink-muted uppercase">
+					<LabelText>
 						Fixing dates ({fixingDates.length}) — one ISO date per line
-					</span>
+					</LabelText>
 					<textarea
 						className="h-40 rounded border border-hairline bg-surface p-2 font-mono text-2xs"
 						value={fixingsText}

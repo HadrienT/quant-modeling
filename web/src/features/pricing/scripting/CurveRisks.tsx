@@ -61,12 +61,12 @@ export function CurveRisks({
 	if (all.length === 0) return null;
 	return (
 		<details className="text-sm">
-			<summary className="cursor-pointer text-2xs text-ink-muted uppercase select-none">
+			<summary className="cursor-pointer font-mono text-2xs tracking-wide text-ink-muted uppercase select-none">
 				Rho and dividend by expiry · {read.length} of {all.length} expiries
 			</summary>
 			<table className="mt-2 w-full">
 				<thead>
-					<tr className="text-left text-2xs text-ink-muted uppercase">
+					<tr className="text-left font-mono text-2xs tracking-wide text-ink-muted uppercase">
 						<th className="py-1 pr-2 font-normal">Expiry</th>
 						<th className="px-2 py-1 text-right font-normal">Zero rate</th>
 						<th className="px-2 py-1 text-right font-normal">Dividend yield</th>

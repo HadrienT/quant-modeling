@@ -1,5 +1,5 @@
 import type { Schemas } from "@/shared/api";
-import { Field } from "@/shared/ui";
+import { Field, LabelText, Select } from "@/shared/ui";
 
 export type HullWhiteInputs = Schemas["HullWhiteInputs"];
 
@@ -26,14 +26,14 @@ export function HullWhiteFields({
 	const set = (patch: Partial<HullWhiteInputs>) =>
 		onChange({ ...value, ...patch });
 	return (
-		<fieldset className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-			<legend className="col-span-full mb-1 text-2xs text-ink-muted uppercase">
+		<fieldset className="grid grid-cols-2 gap-3">
+			<legend className="col-span-full mb-1 font-mono text-2xs tracking-wide text-ink-muted uppercase">
 				Hull-White short rate
 			</legend>
 			<label className="flex flex-col gap-1 text-sm">
-				<span className="text-2xs text-ink-muted uppercase">Curve</span>
-				<select
-					className="rounded border border-hairline bg-surface px-2 py-1"
+				<LabelText>Curve</LabelText>
+				<Select
+					className="w-full"
 					value={value.currency}
 					onChange={(e) =>
 						set({ currency: e.target.value as HullWhiteInputs["currency"] })
@@ -44,7 +44,7 @@ export function HullWhiteFields({
 							{c} government
 						</option>
 					))}
-				</select>
+				</Select>
 			</label>
 			<Field
 				label="Mean reversion a"

@@ -54,7 +54,7 @@ export function HoldingsTable({
 			<div className="overflow-x-auto rounded-md border border-hairline bg-surface">
 				<table className="w-full text-xs">
 					<thead>
-						<tr className="text-2xs text-ink-muted uppercase">
+						<tr className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 							{HEAD.map((h, i) => (
 								<th key={i} className="p-2 text-right first:text-left">
 									{h}

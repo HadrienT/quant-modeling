@@ -76,12 +76,17 @@ export function ChartFrame({
 			<div className="flex items-start justify-between gap-3">
 				<div className="flex flex-col">
 					{title && (
-						<figcaption id={headingId} className="text-sm font-medium text-ink">
+						<figcaption
+							id={headingId}
+							className="text-sm font-semibold text-ink"
+						>
 							{title}
 						</figcaption>
 					)}
 					{subtitle && (
-						<span className="text-2xs text-ink-muted">{subtitle}</span>
+						<span className="font-mono text-2xs text-ink-muted">
+							{subtitle}
+						</span>
 					)}
 				</div>
 				<div className="flex items-center gap-1">

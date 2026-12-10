@@ -57,7 +57,7 @@ export function Nav() {
 					className="mr-3 flex items-center gap-2 text-sm font-semibold text-ink"
 				>
 					<span className="size-4 rounded-xs bg-accent" aria-hidden="true" />
-					<span className="hidden sm:inline">Quant Modeling</span>
+					<span className="whitespace-nowrap">Quant Modeling</span>
 				</Link>
 
 				<nav

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done: merged into `main` with the front-end rewrite (WP 00 to 14). |
+| **Status** | Done: merged into `main` with the front-end rewrite (WP 00 to 14). The token structure and the palette validation still hold; the surface, ink, accent, font and radius values below were replaced by those of [WP 35](35-visual-identity.md) on 2026-12-10, which is now the reference for values and for how to use them (`web-design` skill). |
 | **Dépend de** | [00](00-foundations.md) |
 | **Bloque** | 03 (dure), 05 et 06 (les moteurs de rendu lisent ces tokens) |
 | **Branche** | `web/01-design-system` |

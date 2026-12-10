@@ -1,4 +1,4 @@
-import { Field } from "@/shared/ui";
+import { Field, LabelText, Select } from "@/shared/ui";
 import {
 	type VarianceReduction,
 	VarianceReductionFields,
@@ -34,7 +34,7 @@ export function ScriptingMarketFields(props: {
 	onSeed: (v: string) => void;
 }) {
 	return (
-		<div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+		<div className="grid grid-cols-2 gap-4">
 			<Field
 				label="Valuation date"
 				type="date"
@@ -78,9 +78,9 @@ export function ScriptingMarketFields(props: {
 				/>
 			)}
 			<label className="flex flex-col gap-1 text-sm">
-				<span className="text-2xs text-ink-muted uppercase">Day count</span>
-				<select
-					className="rounded border border-hairline bg-surface px-2 py-1"
+				<LabelText>Day count</LabelText>
+				<Select
+					className="w-full"
 					value={props.dayCount}
 					onChange={(e) => props.onDayCount(e.target.value as DayCount)}
 				>
@@ -89,7 +89,7 @@ export function ScriptingMarketFields(props: {
 							{d}
 						</option>
 					))}
-				</select>
+				</Select>
 			</label>
 			<Field
 				label="Paths"
