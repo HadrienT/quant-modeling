@@ -70,7 +70,8 @@ def test_what_the_engine_gives_is_kept_and_only_the_rest_is_bumped():
 
 def test_a_digital_has_its_five_greeks_and_their_signs():
     body = price("option/digital", **BS)
-    assert body["bumped_greeks"] == ["delta", "gamma", "vega", "theta", "rho"]
+    # The analytic engine's own closed forms since #491: nothing is bumped.
+    assert body["bumped_greeks"] == []
     g = body["greeks"]
     assert g["delta"] > 0  # a call pays above the strike
     # At the money and slightly below the forward, more volatility lowers the
