@@ -1,4 +1,5 @@
 #include "quantModeling/models/rates/vasicek.hpp"
+#include "quantModeling/models/rates/vasicek_series.hpp"
 
 #include <cmath>
 
@@ -20,20 +21,20 @@ namespace quantModeling
     {
         if (tau <= 0.0)
             return 0.0;
-        return (1.0 - std::exp(-a_ * tau)) / a_;
+        return tau * vasicek_series::phi(a_ * tau);
     }
 
     // ── ln A(τ) ──────────────────────────────────────────────────────────────
     //
     //   ln A(τ) = (B(τ) − τ) · (a²b − σ²/2) / a²  −  σ² B(τ)² / (4a)
+    //           = b (B(τ) − τ) − σ² τ³ g2(aτ) / 2
     //
+    // The second form, by series below aτ = 1, keeps every digit as a → 0,
+    // where the first cancels two terms of size σ²τ²/(4a) (#516).
 
     Real VasicekModel::lnA(Real tau) const
     {
-        const Real Bval = B(tau);
-        const Real term1 = (Bval - tau) * (a_ * a_ * b_ - 0.5 * sigma_ * sigma_) / (a_ * a_);
-        const Real term2 = -sigma_ * sigma_ * Bval * Bval / (4.0 * a_);
-        return term1 + term2;
+        return vasicek_series::vasicek_ln_a(a_, b_, sigma_, tau);
     }
 
     // ── P(0, T) ──────────────────────────────────────────────────────────────

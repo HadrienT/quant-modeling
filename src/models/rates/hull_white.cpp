@@ -1,4 +1,5 @@
 #include "quantModeling/models/rates/hull_white.hpp"
+#include "quantModeling/models/rates/vasicek_series.hpp"
 
 #include <cmath>
 
@@ -20,18 +21,19 @@ namespace quantModeling
     {
         if (tau <= 0.0)
             return 0.0;
-        return (1.0 - std::exp(-a_ * tau)) / a_;
+        return tau * vasicek_series::phi(a_ * tau);
     }
 
-    // ── ln A(τ):  uses b = θ/a ──────────────────────────────────────────────
+    // ── ln A(τ):  Vasicek's with b = θ/a ────────────────────────────────────
+    //
+    //   ln A(τ) = (θ/a)(B(τ) − τ) − σ² τ³ g2(aτ) / 2 = θ τ² c1(aτ) − σ² τ³ g2(aτ) / 2,
+    //
+    // stable as a → 0, where it tends to −θτ²/2 + σ²τ³/6 (#516).
 
     Real HullWhiteModel::lnA(Real tau) const
     {
-        const Real b = theta_ / a_;
-        const Real Bval = B(tau);
-        const Real term1 = (Bval - tau) * (a_ * a_ * b - 0.5 * sigma_ * sigma_) / (a_ * a_);
-        const Real term2 = -sigma_ * sigma_ * Bval * Bval / (4.0 * a_);
-        return term1 + term2;
+        const Real x = a_ * tau;
+        return theta_ * tau * tau * vasicek_series::c1(x) - 0.5 * sigma_ * sigma_ * tau * tau * tau * vasicek_series::g2(x);
     }
 
     // ── P(0, T) ──────────────────────────────────────────────────────────────

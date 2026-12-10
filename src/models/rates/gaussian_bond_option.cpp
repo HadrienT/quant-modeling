@@ -25,8 +25,10 @@ namespace quantModeling
         const Real P0S = P0_bond;
         const Real P0T = P0_option;
 
-        const Real sigma_p = (sigma / a) * (1.0 - std::exp(-a * (T_bond - T_option))) *
-                             std::sqrt((1.0 - std::exp(-2.0 * a * T_option)) / (2.0 * a));
+        // sigma B(S - T) sqrt((1 - e^{-2aT}) / (2a)), in expm1 form so that a
+        // small a keeps every digit (#516).
+        const Real sigma_p = sigma * (-std::expm1(-a * (T_bond - T_option)) / a) *
+                             std::sqrt(-std::expm1(-2.0 * a * T_option) / (2.0 * a));
 
         const Real h = (1.0 / sigma_p) * std::log(P0S / (K * P0T)) + 0.5 * sigma_p;
 

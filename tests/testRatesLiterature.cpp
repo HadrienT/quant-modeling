@@ -41,6 +41,7 @@
 #include "quantModeling/models/rates/hull_white.hpp"
 #include "quantModeling/models/rates/hull_white_curve.hpp"
 #include "quantModeling/models/rates/vasicek.hpp"
+#include "quantModeling/models/rates/vasicek_sim_model.hpp"
 #include "quantModeling/pricers/adapters/rates_short_rate.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/inputs.hpp"
@@ -632,23 +633,30 @@ namespace quantModeling
             prev = gap;
         }
         EXPECT_NEAR(orc::vasicek_zcb(0.0, b, sigma, r0, T), holee, 1e-16);
-        // The library: exact at a = 1e-2, 1.5e-9 relative at 1e-4, 2.9e-4 at
-        // 1e-6 and not finite at 1e-8 (QuantLib's own test sits at a = 1.5e-8).
-        // VasicekSimModel and the constant-theta HullWhiteModel share the
-        // formula. Pinned: #516.
-        double rel[4];
-        const double as[4] = {1e-2, 1e-4, 1e-6, 1e-8};
-        for (int i = 0; i < 4; ++i)
+        // The library: every digit from a = 1e-2 down to 1e-12, where the
+        // direct formula lost 1.5e-9 at 1e-4, 2.9e-4 at 1e-6 and was not finite
+        // at 1e-8 (QuantLib's own test sits at a = 1.5e-8); #516. The
+        // constant-theta HullWhiteModel (theta = a b) and VasicekSimModel
+        // share the series.
+        for (const double a : {1e-2, 1e-4, 1e-6, 1e-8, 1e-12})
         {
-            const double lib = VasicekModel(as[i], b, sigma, r0).zcb_price(T);
-            const double exact = orc::vasicek_zcb(as[i], b, sigma, r0, T);
-            rel[i] = (lib - exact) / exact;
-            std::cout << "[holee] a=" << as[i] << std::setprecision(17) << " library=" << lib << " exact=" << exact
-                      << " rel=" << rel[i] << "\n";
+            const double exact = orc::vasicek_zcb(a, b, sigma, r0, T);
+            EXPECT_NEAR(VasicekModel(a, b, sigma, r0).zcb_price(T), exact, 1e-15 * exact) << "a=" << a;
+            EXPECT_NEAR(HullWhiteModel(a, sigma, r0, a * b).zcb_price(T), exact, 1e-15 * exact) << "a=" << a;
+            EXPECT_NEAR(VasicekSimModel<double>(r0, a, b, sigma).zcb_price(T), exact, 1e-15 * exact) << "a=" << a;
         }
-        EXPECT_LT(std::abs(rel[0]), 1e-13);
-        EXPECT_GT(std::abs(rel[2]), 1e-5);   // pinned: #516
-        EXPECT_FALSE(std::isfinite(rel[3])); // pinned: #516
+        // At a = 1e-12 the gap to Ho-Lee is the model's own, of order a b T^2.
+        EXPECT_NEAR(VasicekModel(1e-12, b, sigma, r0).zcb_price(T), holee, 1e-11 * holee);
+        // The bond option's sigma_p in expm1 form: exact against the oracle at
+        // a = 1e-9, where 1 - exp(.) lost digits as 1 / (a T).
+        {
+            const double Topt = 3.0, S = 7.0, K = 0.8, a = 1e-9;
+            const VasicekModel m(a, b, sigma, r0);
+            const double sp = orc::gaussian_bond_vol(a, sigma, Topt, S);
+            EXPECT_NEAR(sp, sigma * (S - Topt) * std::sqrt(Topt), 10.0 * a * S * sp); // Ho-Lee's, to order a
+            const double ref = orc::gaussian_zcb_option(false, K, m.zcb_price(Topt), m.zcb_price(S), sp);
+            EXPECT_NEAR(m.bond_option_price(false, K, Topt, S), ref, 1e-15);
+        }
         // The curve-fitted model's bond option at its smallest a against Ho-Lee's
         // variance sigma^2 (S - T)^2 T.
         const DiscountCurve curve = upward_curve();

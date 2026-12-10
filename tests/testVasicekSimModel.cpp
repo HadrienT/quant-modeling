@@ -5,6 +5,7 @@
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/rates/vasicek.hpp"
+#include "quantModeling/models/rates/vasicek_series.hpp"
 #include "quantModeling/models/rates/vasicek_sim_model.hpp"
 
 #include <cmath>
@@ -107,6 +108,70 @@ namespace quantModeling
             const Real expected = model.zcb_price(Tm);
             EXPECT_NEAR(res.npv(), expected, 4.0 * res.std_error())
                 << "maturity " << Tm;
+        }
+    }
+
+    TEST(VasicekSeries, MatchTheirClosedFormsInLongDoubleAndHoLeeAtZero)
+    {
+        // Both sides of the |x| = 1 switch; long double keeps ~19 digits, so
+        // the closed forms' cancellation at x = 1e-2 still leaves ~13.
+        namespace vs = vasicek_series;
+        for (const double x : {1e-2, 0.1, 0.5, 0.999, 1.001, 2.0, 5.0})
+        {
+            const long double X = x, u = -std::expm1(-X);
+            const long double c1 = (u / X - 1.0L) / X;
+            const long double c1_2 = (-std::expm1(-2.0L * X) / (2.0L * X) - 1.0L) / (2.0L * X);
+            const long double g2 = (u - X + 0.5L * u * u) / (X * X * X);
+            const long double k = (c1_2 - c1) / X;
+            EXPECT_NEAR(vs::c1(x), static_cast<double>(c1), 1e-13 * std::abs(static_cast<double>(c1))) << x;
+            EXPECT_NEAR(vs::g2(x), static_cast<double>(g2), 1e-12 * std::abs(static_cast<double>(g2))) << x;
+            EXPECT_NEAR(vs::k(x), static_cast<double>(k), 1e-12 * std::abs(static_cast<double>(k))) << x;
+        }
+        EXPECT_DOUBLE_EQ(vs::c1(0.0), -0.5);
+        EXPECT_DOUBLE_EQ(vs::g2(0.0), -1.0 / 3.0);
+        EXPECT_DOUBLE_EQ(vs::k(0.0), 1.0 / 6.0);
+        EXPECT_DOUBLE_EQ(vs::phi(0.0), 1.0);
+    }
+
+    // ── small mean reversion on daily steps (#516): the step's variance of
+    // the integrated rate, sigma^2 (dt - 2B + h) / a^2 written directly, lost
+    // digits as 1 / (a dt)^2 (1.5 % at a = 0.01, negative under the square
+    // root near a = 1e-4); by series it keeps them down to Ho-Lee ─────────────
+
+    TEST(VasicekSimModel, DailyStepsWithVanishingMeanReversionStayExact)
+    {
+        struct DailyUnitPayoff final : ISimulatableProduct<Real>
+        {
+            TimeLine tl_;
+            std::vector<SampleDef> dl_;
+            std::vector<std::string> labels_{"price"};
+            DailyUnitPayoff()
+            {
+                for (int d = 1; d <= 252; ++d)
+                    tl_.push_back(d / 252.0);
+                dl_.resize(tl_.size());
+            }
+            const TimeLine &timeline() const override { return tl_; }
+            const std::vector<SampleDef> &defline() const override { return dl_; }
+            const std::vector<std::string> &payoff_labels() const override { return labels_; }
+            std::size_t n_underlyings() const override { return 1; }
+            void payoffs(const Scenario<Real> &p, std::vector<Real> &out) const override
+            {
+                out.assign(1, 1.0 / p.back().numeraire);
+            }
+        };
+        const Real r0 = 0.03, b = 0.04, sigma = 0.2; // a large vol makes the convexity visible
+        for (const Real a : {1e-2, 1e-4, 1e-6})
+        {
+            DailyUnitPayoff product;
+            VasicekSimModel<Real> model(r0, a, b, sigma);
+            PricingSettings settings;
+            settings.mc_paths = 100000;
+            settings.mc_seed = 5;
+            settings.mc_antithetic = true;
+            const SimulationMCResult res = simulate<Real>(product, model, settings);
+            ASSERT_TRUE(std::isfinite(res.npv())) << "a=" << a;
+            EXPECT_NEAR(res.npv(), model.zcb_price(1.0), 4.0 * res.std_error()) << "a=" << a;
         }
     }
 

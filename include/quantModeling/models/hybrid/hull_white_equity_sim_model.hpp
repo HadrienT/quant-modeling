@@ -137,7 +137,7 @@ namespace quantModeling
             const Real a = rates_.mean_reversion();
             // y(v) at σ_r = 1
             const auto y_unit = [a](double v)
-            { return (1.0 - std::exp(-2.0 * a * v)) / (2.0 * a); };
+            { return -std::expm1(-2.0 * a * v) / (2.0 * a); };
             Time s = 0.0;
             for (const Time t : timeline_)
             {
