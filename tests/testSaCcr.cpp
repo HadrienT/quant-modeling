@@ -14,6 +14,27 @@ namespace quantModeling::sa_ccr
 {
     namespace
     {
+        /**
+         * The examples' unrounded values. CRE99 prints rounded figures, and
+         * its final EADs only as images; WP 34 lot 14 recomputed every
+         * example from CRE52's formulas in a separate Python script (D5
+         * check "recomputed"), which reproduces all the printed figures
+         * (569, 381, 5,406, 936, 1,879, multipliers 0.965 and 0.958). These
+         * pin the library to 1e-9 rather than to the half-unit of print.
+         */
+        constexpr Real kRel = 1e-9;
+        constexpr struct
+        {
+            Real delta_swaption = -0.2693952177105327;
+            Real ex1_add_on = 346.7643863838184, ex1_ead = 569.4701409373457;
+            Real ex2_add_on = 282.1288318596666, ex2_multiplier = 0.965208280997999,
+                 ex2_ead = 381.2383187469392;
+            Real ex3_add_on = 3841.1542731880104, ex3_ead = 5405.615982463214;
+            Real ex4_ead = 936.450505540879;
+            Real ex5_ir = 123.08914654705512, ex5_commodity = 1277.873233149517,
+                 ex5_multiplier = 0.958123327392663, ex5_ead = 1879.2126315015523;
+        } kRecomputed{};
+
         Trade rate_swap(const std::string &currency, Real notional, Time maturity, bool payer,
                         Real market_value)
         {
@@ -140,6 +161,7 @@ namespace quantModeling::sa_ccr
         EXPECT_DOUBLE_EQ(supervisory_delta(trades[0]), 1.0);
         EXPECT_DOUBLE_EQ(supervisory_delta(trades[1]), -1.0);
         EXPECT_NEAR(supervisory_delta(trades[2]), -0.2694, 5e-5); // CRE99: -0.2694
+        EXPECT_NEAR(supervisory_delta(trades[2]), kRecomputed.delta_swaption, 1e-12);
 
         NettingSet ns;
         ns.trades = trades;
@@ -151,6 +173,8 @@ namespace quantModeling::sa_ccr
         EXPECT_NEAR(e.add_ons.interest_rate, 347.0, 0.5);
         EXPECT_DOUBLE_EQ(e.add_ons.aggregate(), e.add_ons.interest_rate);
         EXPECT_NEAR(e.ead, 569.0, 0.5);
+        EXPECT_NEAR(e.add_ons.interest_rate, kRecomputed.ex1_add_on, kRel * kRecomputed.ex1_add_on);
+        EXPECT_NEAR(e.ead, kRecomputed.ex1_ead, kRel * kRecomputed.ex1_ead);
         EXPECT_FALSE(e.capped_at_unmargined);
     }
 
@@ -170,6 +194,9 @@ namespace quantModeling::sa_ccr
         // Out of the money: the multiplier is activated.
         EXPECT_NEAR(e.multiplier, 0.965, 5e-4);
         EXPECT_NEAR(e.ead, 381.0, 0.5);
+        EXPECT_NEAR(e.add_ons.credit, kRecomputed.ex2_add_on, kRel * kRecomputed.ex2_add_on);
+        EXPECT_NEAR(e.multiplier, kRecomputed.ex2_multiplier, kRel);
+        EXPECT_NEAR(e.ead, kRecomputed.ex2_ead, kRel * kRecomputed.ex2_ead);
     }
 
     TEST(SaCcrExamples, Example3Commodities)
@@ -183,6 +210,8 @@ namespace quantModeling::sa_ccr
         // forward scaled by sqrt(9/12)) plus Metals 1,800.
         EXPECT_NEAR(e.add_ons.commodity, 3841.0, 0.5);
         EXPECT_NEAR(e.ead, 5406.0, 0.5);
+        EXPECT_NEAR(e.add_ons.commodity, kRecomputed.ex3_add_on, kRel * kRecomputed.ex3_add_on);
+        EXPECT_NEAR(e.ead, kRecomputed.ex3_ead, kRel * kRecomputed.ex3_ead);
     }
 
     TEST(SaCcrExamples, Example4TwoAssetClassesAddUp)
@@ -194,6 +223,7 @@ namespace quantModeling::sa_ccr
         EXPECT_NEAR(e.add_ons.aggregate(), 629.0, 0.5); // 347 + 282, no diversification
         EXPECT_DOUBLE_EQ(e.multiplier, 1.0);
         EXPECT_NEAR(e.ead, 936.0, 0.5);
+        EXPECT_NEAR(e.ead, kRecomputed.ex4_ead, kRel * kRecomputed.ex4_ead);
     }
 
     TEST(SaCcrExamples, Example5MarginedNettingSet)
@@ -218,6 +248,10 @@ namespace quantModeling::sa_ccr
         EXPECT_NEAR(e.add_ons.aggregate(), 1401.0, 0.5);
         EXPECT_NEAR(e.multiplier, 0.958, 5e-4);
         EXPECT_NEAR(e.ead, 1879.0, 0.5);
+        EXPECT_NEAR(e.add_ons.interest_rate, kRecomputed.ex5_ir, kRel * kRecomputed.ex5_ir);
+        EXPECT_NEAR(e.add_ons.commodity, kRecomputed.ex5_commodity, kRel * kRecomputed.ex5_commodity);
+        EXPECT_NEAR(e.multiplier, kRecomputed.ex5_multiplier, kRel);
+        EXPECT_NEAR(e.ead, kRecomputed.ex5_ead, kRel * kRecomputed.ex5_ead);
         EXPECT_FALSE(e.capped_at_unmargined);
     }
 

@@ -221,3 +221,20 @@ sources:
   - doc_key: isda-cds-standard-model-numerical-fix-2012
     citation: "Markit (2012). ISDA CDS Standard Model: Numerical Fix (the test case of p. 5)."
     url: https://www.cdsmodel.com/assets/cds-model/docs/20121115_ISDA%20CDS%20Standard%20Model%20-%20Numerical%20Fix.pdf
+  - doc_key: gregory-2020-xva-challenge
+    citation: "Gregory, J. (2020). The xVA Challenge: Counterparty Risk, Funding, Collateral, Capital and Initial Margin, 4th ed. Wiley (section 15.6.1 set-up; Table 21.4, p. 624, signs only, checked: text)."
+    url: https://doi.org/10.1002/9781119508991
+  - doc_key: brigo-masetti-2005-risk-neutral-pricing-counterparty
+    citation: "Brigo, D. & Masetti, M. (2005). Risk neutral pricing of counterparty risk. In Pykhtin (ed.), Counterparty Credit Risk Modelling, Risk Books (eqs. (5.4)-(5.5))."
+    url: https://www.ma.imperial.ac.uk/~dbrigo/chapter_counterparty_riskmag.pdf
+  - doc_key: sorensen-bollier-1994-pricing-swap-default-risk
+    citation: "Sorensen, E.H. & Bollier, T.F. (1994). Pricing swap default risk. Financial Analysts Journal 50(3), 23-33."
+    url: https://doi.org/10.2469/faj.v50.n3.23
+  - doc_key: burgard-kjaer-2011-pde-funding
+    citation: "Burgard, C. & Kjaer, M. (2011). Partial differential equation representations of derivatives with bilateral counterparty risk and funding costs. Journal of Credit Risk 7(3), 75-93 (section 5, eqs. (50)-(51))."
+    url: https://doi.org/10.21314/jcr.2011.131
+  - doc_key: piterbarg-2010-funding-beyond-discounting
+    citation: "Piterbarg, V. (2010). Funding beyond discounting: collateral agreements and derivatives pricing. Risk, February 2010 (eqs. (3.2) and (3.6))."
+  - doc_key: bcbs-cre99
+    citation: "Basel Committee on Banking Supervision, Basel Framework CRE99 (application guidance), CRE99.20-97: SA-CCR worked examples, BCBS 279 Annex 4 (kbase collection regulation; every value recomputed, checked: recomputed)."
+    url: https://www.bis.org/committees/bcbs/basel-framework/standard/cre/99/inforce/2023-01-01/published/2020-03-27
