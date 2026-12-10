@@ -11,11 +11,18 @@ export const TIME_LIMIT = "time_limit";
 export function ModelWarnings({
 	warnings: all,
 	skip,
+	alertsOnly = false,
 }: {
 	warnings: Warning[];
 	skip?: string;
+	/** the information notes are shown in the model's list (ModelDecision) */
+	alertsOnly?: boolean;
 }) {
-	const warnings = skip ? all.filter((w) => !w.code.startsWith(skip)) : all;
+	const warnings = all.filter(
+		(w) =>
+			!(skip && w.code.startsWith(skip)) &&
+			!(alertsOnly && w.severity === "info"),
+	);
 	if (warnings.length === 0) return null;
 	return (
 		<ul className="flex flex-col gap-2">

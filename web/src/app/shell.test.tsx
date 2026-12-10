@@ -55,7 +55,8 @@ describe("app shell", () => {
 			await screen.findByRole("link", { name: /quant modeling/i }),
 		).toBeInTheDocument();
 		expect(await screen.findByText("content ok")).toBeInTheDocument();
-		expect(await screen.findByText(/API online/i)).toBeInTheDocument();
+		// The header's status light and the footer both say it.
+		expect(await screen.findAllByText(/API online/i)).toHaveLength(2);
 	});
 
 	it("shows the route error boundary instead of a blank screen", async () => {

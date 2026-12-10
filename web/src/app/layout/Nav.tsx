@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Command, Menu, Moon, Sun, X } from "lucide-react";
+import { Menu, Moon, Search, Sun, X } from "lucide-react";
 import { Button } from "@/shared/ui";
 import { setTheme, useTheme } from "@/app/theme";
 import { SessionMenu } from "@/features/auth";
 import { ContextChip } from "./ContextChip";
+import { ApiStatus } from "./ApiStatus";
 import { NavGroups } from "./NavGroups";
+import { SpaceTabs } from "./SpaceTabs";
 
 const CommandPalette = lazy(() => import("@/app/command/CommandPalette"));
 
@@ -54,9 +56,14 @@ export function Nav() {
 				<Link
 					to="/"
 					aria-label="Quant Modeling — home"
-					className="mr-3 flex items-center gap-2 text-sm font-semibold text-ink"
+					className="mr-4 flex items-center gap-2.5 text-sm font-semibold text-ink"
 				>
-					<span className="size-4 rounded-xs bg-accent" aria-hidden="true" />
+					<span
+						className="flex size-6.5 items-center justify-center rounded-sm bg-accent font-mono text-xs font-semibold text-accent-ink"
+						aria-hidden="true"
+					>
+						qm
+					</span>
 					<span className="whitespace-nowrap">Quant Modeling</span>
 				</Link>
 
@@ -66,19 +73,25 @@ export function Nav() {
 				>
 					<NavGroups layout="bar" />
 				</nav>
+				<SpaceTabs inline />
 
-				<div className="ml-auto flex items-center gap-1">
-					<ContextChip />
-					<Button
-						variant="ghost"
-						size="sm"
+				<div className="ml-auto flex items-center gap-2">
+					<button
+						type="button"
 						onClick={() => setPaletteOpen(true)}
-						className="gap-1.5 text-ink-muted"
-						aria-label="Open command palette"
+						aria-label="Search pages and products"
+						className="flex h-control-sm items-center gap-2 rounded-sm border border-hairline bg-surface px-2.5 text-xs text-ink-muted transition-colors hover:border-control-border hover:text-ink-secondary lg:w-60"
 					>
-						<Command className="size-3.5" />
-						<kbd className="hidden text-2xs sm:inline">⌘K</kbd>
-					</Button>
+						<Search className="size-3.5 shrink-0" aria-hidden="true" />
+						<span className="hidden flex-1 text-left lg:inline">
+							Product or page…
+						</span>
+						<kbd className="hidden rounded-xs border border-control-border px-1 font-mono text-2xs sm:inline">
+							⌘K
+						</kbd>
+					</button>
+					<ApiStatus />
+					<ContextChip />
 
 					<Button
 						variant="ghost"

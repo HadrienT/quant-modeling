@@ -1,15 +1,8 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { BookText, Copy, GitCompareArrows } from "lucide-react";
+import { BookText } from "lucide-react";
 import { CATALOG_BY_KEY, ParamForm, ProductPicker } from "@/shared/products";
-import {
-	Button,
-	Disclaimer,
-	SectionLabel,
-	cn,
-	copyText,
-	toast,
-} from "@/shared/ui";
+import { Disclaimer, SectionLabel, cn } from "@/shared/ui";
 import { useNavPages } from "@/shared/session";
 import { AddToPortfolio } from "./AddToPortfolio";
 import { ComputeDevicePicker } from "./ComputeDevicePicker";
@@ -17,6 +10,7 @@ import { EngineChoice } from "./EngineChoice";
 import { ResultsPanel } from "./ResultsPanel";
 import { ScriptedPanel } from "./ScriptedPanel";
 import { useWorkbench } from "./useWorkbench";
+import { WorkbenchActions } from "./WorkbenchActions";
 import { WorkbenchDiagnostics } from "./WorkbenchDiagnostics";
 
 /** The pricing workbench (WP 07). Files in this feature stay under ~200 lines. */
@@ -26,12 +20,16 @@ export default function PricingPage() {
 	const [showCompare, setShowCompare] = useState(!!wb.compare);
 
 	return (
-		<div className="mx-auto grid max-w-page grid-cols-1 gap-5 lg:grid-cols-[220px_minmax(340px,400px)_minmax(0,1fr)]">
-			<aside className="lg:sticky lg:top-16 lg:self-start">
-				<ProductPicker selected={wb.productKey} onSelect={wb.setProduct} />
+		// A workbench: full width, its three columns ruled from the header to the
+		// footer (the direction A mockup), so the page's own padding is undone.
+		<div className="grid grid-cols-1 gap-5 lg:-mx-4 lg:-my-5 lg:min-h-screen lg:grid-cols-[240px_minmax(360px,420px)_minmax(0,1fr)] lg:gap-0">
+			<aside className="lg:border-r lg:border-hairline lg:p-4">
+				<div className="lg:sticky lg:top-16">
+					<ProductPicker selected={wb.productKey} onSelect={wb.setProduct} />
+				</div>
 			</aside>
 
-			<section className="flex flex-col gap-4">
+			<section className="flex min-w-0 flex-col gap-4 lg:border-r lg:border-hairline lg:px-5 lg:pt-5">
 				<header className="flex items-center gap-2">
 					<h1 className="text-xl font-semibold text-ink">
 						{wb.descriptor.label}
@@ -64,10 +62,6 @@ export default function PricingPage() {
 					/>
 				)}
 
-				{/* a closed form runs on no device: only Monte-Carlo chooses one */}
-				{wb.descriptor.gpu && wb.engine === "mc" && (
-					<ComputeDevicePicker device={wb.device} onChange={wb.setDevice} />
-				)}
 				<ParamForm
 					key={`${wb.productKey}-${wb.engine}`}
 					descriptor={wb.descriptor}
@@ -75,63 +69,39 @@ export default function PricingPage() {
 					onChange={wb.setValues}
 					hide={hiddenEngineFields(wb.engine)}
 					optionsOnly
+					engine={
+						wb.engine === "mc"
+							? {
+									name: "Monte Carlo",
+									summary: mcSummary(wb.values, wb.device),
+									// a closed form runs on no device: only Monte Carlo
+									// chooses one
+									slot: wb.descriptor.gpu ? (
+										<ComputeDevicePicker
+											device={wb.device}
+											onChange={wb.setDevice}
+										/>
+									) : undefined,
+								}
+							: undefined
+					}
 				/>
 
-				<div className="flex gap-2">
-					<Button
-						size="sm"
-						variant="secondary"
-						title="Copy a link that reopens this workbench with the same product, engine and inputs"
-						onClick={() => {
-							void copyText(window.location.href).then((ok) =>
-								ok
-									? toast.success("Link copied — it reopens this exact setup")
-									: toast.error(
-											"Couldn't reach the clipboard (needs HTTPS or localhost) — copy the URL from the address bar",
-										),
-							);
-						}}
-					>
-						<Copy className="size-3.5" /> Copy link
-					</Button>
-					<Button
-						size="sm"
-						variant="ghost"
-						aria-pressed={showCompare}
-						title="Freeze the current inputs as scenario B, then keep editing to see how scenario A moves against it"
-						onClick={() => {
-							const next = !showCompare;
-							setShowCompare(next);
-							wb.setCompare(next ? wb.values : null);
-						}}
-					>
-						<GitCompareArrows className="size-3.5" /> A/B compare
-					</Button>
-					{showCompare && (
-						<Button
-							size="sm"
-							variant="ghost"
-							title="Re-freeze scenario B to the inputs shown now"
-							onClick={() => wb.setCompare(wb.values)}
-						>
-							Snapshot B
-						</Button>
-					)}
-				</div>
-				{showCompare && (
-					<p className="text-2xs text-ink-muted">
-						Scenario <span className="text-ink-secondary">B</span> is frozen at
-						the inputs from when you enabled compare. Edit the form to move{" "}
-						<span className="text-ink-secondary">A</span>; both are priced with
-						the same engine so you read off the effect of the change.
-					</p>
-				)}
+				<WorkbenchActions
+					comparing={showCompare}
+					onCompare={(next) => {
+						setShowCompare(next);
+						wb.setCompare(next ? wb.values : null);
+					}}
+					onSnapshot={() => wb.setCompare(wb.values)}
+				/>
 			</section>
 
-			<section className="flex flex-col gap-4">
+			<section className="flex min-w-0 flex-col gap-4 lg:p-5">
 				<div className={cn(showCompare && "grid gap-4 xl:grid-cols-2")}>
 					<div>
-						<h2 className="mb-2">
+						{/* the engine tab says what priced it; a comparison names its sides */}
+						<h2 className={showCompare ? "mb-2" : "sr-only"}>
 							<SectionLabel>
 								{showCompare ? "A · live · " : ""}
 								{engineLabel(wb.descriptor, wb.engine)}
@@ -207,6 +177,17 @@ function hiddenEngineFields(engine: string): string[] {
 			.filter(([, engines]) => !engines.includes(engine))
 			.map(([name]) => name),
 	];
+}
+
+const INT = new Intl.NumberFormat("en");
+
+/** The engine panel's header: what will run ("50,000 paths · auto"). */
+function mcSummary(values: Record<string, unknown>, device: string): string {
+	const what =
+		values.accuracy === "precision"
+			? "precision target"
+			: `${INT.format(Number(values.n_paths) || 0)} paths`;
+	return `${what} · ${device}`;
 }
 
 function engineLabel(

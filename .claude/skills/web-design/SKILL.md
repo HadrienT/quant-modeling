@@ -68,15 +68,20 @@ cannot read CSS variables).
    selected tab or segment, the focus ring, links, the engine panel's frame, and
    the one figure a page exists to show (the present value). A chart series, a
    bar or a heat map never uses it.
-2. **Data uses the series palette in its fixed order** (`series-1` first, never
+2. **Magnitudes use the amber sequential ramp** (`seq-0` to `seq-4`, read
+   through `sequentialColor`): from the background towards full contrast, so
+   `seq-4` stands out most in both themes. It is the mockups' surface colour
+   (a wireframe or a heat map), a ramp, not the flat accent: the flat accent
+   still never draws a series, a bar or a line.
+3. **Categories use the series palette in its fixed order** (`series-1` first, never
    cycled, never picked for looks), sequential and divergent ramps for
    magnitudes. In light mode series 3, 4 and 5 are below 3:1: label those lines
    directly, not only through a legend.
-3. **Status colours are reserved**: `good`, `warning`, `serious`, `critical`
+4. **Status colours are reserved**: `good`, `warning`, `serious`, `critical`
    only mean a state; `pnl-up` / `pnl-down` always come with a sign and an arrow.
    A negative greek is not an error: no red unless the sign itself is the point
    (a theta, a P&L).
-4. One accent per screen region. If two things compete for amber, one of them is
+5. One accent per screen region. If two things compete for amber, one of them is
    not the point of the screen.
 
 ## 3. Text and numbers
@@ -105,8 +110,13 @@ cannot read CSS variables).
 
 ## 4. Layout
 
-- The shell (header 48 px, sub-navigation, footer status line) lives in
-  `app/layout`; pages do not draw their own.
+- The shell lives in `app/layout`; pages do not draw their own. The header
+  (48 px) reads, left to right: the `qm` mono badge and the site's name, the
+  spaces (the current one a filled amber pill), then, from md up, the
+  current space's pages as underlined tabs after a hairline; on the right the
+  search field (opens the ⌘K palette, which finds pages and products), the
+  API status light, the theme switch and the account. Below md the space's
+  pages take their own row under the header.
 - Pages are dense: `gap-3`/`gap-4` inside panels, `gap-6` between sections,
   content `max-w-page` (1,400 px) centred; a workbench (Pricing, Scripting) uses the
   full width with fixed side columns.
@@ -176,15 +186,36 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
      closed state shows their current values in one mono line
      (`adjoint greeks · Philox · 1st order`).
 4. **A sticky action bar closes the form**: the primary action
-   (`h-control-lg`, accent, with its shortcut), then Copy link and A/B.
-5. Validation errors sit under their field in `text-critical`, with the reason,
+   (`h-control-lg`, accent, with its shortcut), then Copy link and A/B. The
+   Pricing workbench prices as the inputs change, so its bar has no Price
+   button (a button that does nothing would be a decoration); Scripting,
+   which prices on demand, has one.
+5. **The engine tabs** are one equal-width group: the engine's name over its
+   method in mono (`PDE` / `local vol`), the chosen one filled amber
+   (`bg-accent text-accent-ink`), like the current product in the catalogue
+   and the current space in the header.
+6. **Enums of two or three short options become segments by themselves**:
+   `ParamForm` draws a `Segmented fill` for any enum of at most three labels
+   of at most 20 characters; keep option labels short ("Number of paths",
+   "Precision target") and move the explanation to the field's hint.
+7. **Units after a comma**: `ParamForm` writes `label, unit`.
+8. **Scripting's toolbar** carries the page's actions on a large screen:
+   the library, the product in one line with its sources, Validate (⌘S) and
+   Price (⌘↵, captured before the editor); on a phone they are the Run
+   panel's sticky bar. The editor sits under a file tab, the parser's strip
+   (status, "price depends on" tags, `EventTimeline`) under it.
+9. **Shared pieces**: `EnginePanel` (the framed section with its summary
+   header) and `ToggleChip` (variance reduction and any group of independent
+   switches) live in `shared/ui`; never rebuild them in a feature.
+10. Validation errors sit under their field in `text-critical`, with the reason,
    not a toast.
 
 ## 7. Results
 
-1. **The headline figure first**: mono, large, accent, with its error and, for
-   Monte Carlo, the time-step bias as its own row (statistical ± vs bias, two
-   bars on one scale).
+1. **The headline figure first**: mono, large, accent (`Uncertainty
+   emphasis` draws it so), with its error and, for Monte Carlo, the error
+   budget (`ErrorBudget`): statistical ± and time-step bias as two bars on one
+   scale, `series-1` and `series-2`, then one sentence on what reduces each.
 2. A **time split bar** (market data, calibration, engine, other) with mono
    labels; a one-off cost (script compilation) is named.
 3. **Sensitivities as a table**: name, value (mono, right-aligned), ± 1σ (mono,
@@ -212,6 +243,10 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
   icons right), the same as any other panel.
 - A marker the user placed or the current spot may use the accent; data never.
 - Holes are drawn as absence, never interpolated (WP 05).
+- A small decorative-free model plot (the home page's SSVI surface) is an SVG
+  wireframe: grid lines in `axis`, the lines on the sequential ramp, labels
+  kept at 11 px on screen whatever the figure's width (scale the font size
+  by the viewBox ratio).
 
 ## 9. Never
 

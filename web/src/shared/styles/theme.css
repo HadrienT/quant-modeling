@@ -104,12 +104,14 @@
 	--color-diverge-mid: #7d8899;
 	--color-diverge-high: #d03b3b;
 
-	/* Sequential ramp — single hue, no rainbow (WP 01 §4) */
-	--color-seq-0: #cde2fb;
-	--color-seq-1: #7fb2ee;
-	--color-seq-2: #3987e5;
-	--color-seq-3: #1f5bb0;
-	--color-seq-4: #0d366b;
+	/* Sequential ramp — single hue, no rainbow (WP 01 §4). Amber, from the
+	   background towards full contrast: seq-4 stands out most on the page in
+	   both themes (WP 35 lot 7, the mockups' surface). */
+	--color-seq-0: #6b4a16;
+	--color-seq-1: #a8711f;
+	--color-seq-2: #f2a93b;
+	--color-seq-3: #f9c879;
+	--color-seq-4: #ffe2a8;
 }
 
 /* Explicit dark — the toggle wins over an OS light setting */
@@ -157,11 +159,11 @@
 	--color-diverge-mid: #9aa1a9;
 	--color-diverge-high: #c0392b;
 
-	--color-seq-0: #eaf2fd;
-	--color-seq-1: #a9cbf3;
-	--color-seq-2: #4f92e4;
-	--color-seq-3: #2a5fae;
-	--color-seq-4: #12386e;
+	--color-seq-0: #fbefd9;
+	--color-seq-1: #efc27a;
+	--color-seq-2: #c98a2b;
+	--color-seq-3: #8f5a0a;
+	--color-seq-4: #573400;
 }
 
 /* Follow the OS only when the user has not chosen explicitly */
@@ -200,11 +202,11 @@
 		--color-diverge-low: #2a78d6;
 		--color-diverge-mid: #9aa1a9;
 		--color-diverge-high: #c0392b;
-		--color-seq-0: #eaf2fd;
-		--color-seq-1: #a9cbf3;
-		--color-seq-2: #4f92e4;
-		--color-seq-3: #2a5fae;
-		--color-seq-4: #12386e;
+		--color-seq-0: #fbefd9;
+		--color-seq-1: #efc27a;
+		--color-seq-2: #c98a2b;
+		--color-seq-3: #8f5a0a;
+		--color-seq-4: #573400;
 	}
 }
 

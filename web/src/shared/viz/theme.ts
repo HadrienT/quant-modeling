@@ -27,7 +27,7 @@ function fallback(): ThemeTokens {
 		axis: "#2c333d",
 		accent: "#f2a93b",
 		series: [
-			"#3987e5",
+			"#f2a93b",
 			"#d95926",
 			"#199e70",
 			"#c98500",
@@ -36,7 +36,7 @@ function fallback(): ThemeTokens {
 			"#9085e9",
 			"#e66767",
 		],
-		sequential: ["#cde2fb", "#7fb2ee", "#3987e5", "#1f5bb0", "#0d366b"],
+		sequential: ["#6b4a16", "#a8711f", "#f2a93b", "#f9c879", "#ffe2a8"],
 		divergent: ["#2a78d6", "#d03b3b"],
 		diverneutral: "#7d8899",
 		status: {

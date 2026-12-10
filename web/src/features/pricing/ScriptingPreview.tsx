@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+import { Button } from "@/shared/ui";
 import { MetricRowSkeleton } from "@/shared/ui/states";
 import { LibraryPicker } from "./scripting/LibraryPicker";
 import { ModelDecision } from "./scripting/ModelDecision";
@@ -16,44 +18,104 @@ import { useScriptingForm } from "./useScriptingForm";
  * product catalog. Its product library (scripting/library/*.qms) writes the
  * structured products of Bouzoubaa & Osseiran as scripts.
  *
- * The layout of WP 35 lot 5: the library, the editor, the parser's status
- * and the results in the main column; the run settings, the assistant and
- * the language reference as tabs beside it.
+ * The layout of the direction A mockup (WP 35 lot 7): a toolbar (library,
+ * the product in one line, Validate and Price), then the editor, the
+ * parser's strip and the results in the main column; the run settings, the
+ * assistant and the language reference as tabs beside it.
  */
 export default function ScriptingPreview() {
 	const s = useScriptingForm();
+	// ⌘S validates, ⌘↵ prices, from anywhere on the page (the toolbar's hints)
+	const keys = useRef(s);
+	keys.current = s;
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (!(e.metaKey || e.ctrlKey)) return;
+			const action =
+				e.key.toLowerCase() === "s"
+					? keys.current.validateScript
+					: e.key === "Enter"
+						? keys.current.submit
+						: null;
+			if (!action) return;
+			// captured before the editor, which would add a blank line on ⌘↵
+			e.preventDefault();
+			e.stopPropagation();
+			action();
+		};
+		window.addEventListener("keydown", onKey, true);
+		return () => window.removeEventListener("keydown", onKey, true);
+	}, []);
+	const file = `${s.product.slug.replace(/-/g, "_")}.qms`;
 	return (
-		<div className="mx-auto flex max-w-page flex-col gap-5">
-			<header className="flex flex-col gap-1">
-				<h1 className="text-xl font-semibold text-ink">Payoff scripting</h1>
-				<p className="max-w-3xl text-sm text-ink-secondary">
-					Describe a product in text, or start from the library; it prices
-					through the same generic Monte-Carlo engine as every other product —
-					no dedicated payoff code.
-				</p>
-			</header>
+		// A workbench: full width, ruled like Pricing (the direction A mockup).
+		<div className="flex flex-col lg:-mx-4 lg:-my-5 lg:min-h-screen">
+			<h1 className="sr-only">Payoff scripting</h1>
+			<LibraryPicker
+				product={s.product}
+				onPick={s.pickProduct}
+				actions={
+					<>
+						<Button
+							variant="secondary"
+							disabled={s.validate.isPending}
+							onClick={s.validateScript}
+						>
+							{s.validate.isPending ? "Validating…" : "Validate"}
+							<kbd className="font-mono text-2xs text-ink-muted">⌘S</kbd>
+						</Button>
+						<Button size="lg" onClick={s.submit}>
+							{s.price.isFetching ? "Pricing…" : "Price"}
+							<kbd className="font-mono text-2xs opacity-70">⌘↵</kbd>
+						</Button>
+					</>
+				}
+			/>
 
-			<div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
-				<div className="flex min-w-0 flex-col gap-4">
-					<LibraryPicker product={s.product} onPick={s.pickProduct} />
+			<div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-0">
+				<div className="flex min-w-0 flex-col">
+					<div className="flex h-9 items-stretch border-b border-hairline bg-surface font-mono text-xs max-lg:mt-4 max-lg:border-x max-lg:border-t">
+						<span className="flex items-center gap-2 border-t-2 border-r border-t-accent border-r-hairline bg-canvas px-4">
+							{file}
+							{s.validate.data && !s.error && (
+								<span className="text-good" title="Parsed">
+									●
+								</span>
+							)}
+						</span>
+					</div>
 					<ScriptEditor
 						value={s.script}
 						onChange={s.setScript}
 						diagnostic={s.diagnostic}
+						className="max-lg:border-x max-lg:border-b max-lg:border-hairline"
 					/>
 					{s.validate.data && (
 						<ValidationSummary result={s.validate.data} script={s.script} />
 					)}
-					{s.price.isLoading && <MetricRowSkeleton />}
-					{s.error && <ScriptRejected error={s.error} />}
-					{s.r && <ScriptResult result={s.r} />}
-					{s.r?.model_choice && <ModelDecision choice={s.r.model_choice} />}
-					{s.r && (
-						<ModelWarnings warnings={s.r.warnings ?? []} skip={TIME_LIMIT} />
-					)}
+					<div className="flex flex-col gap-4 py-4 lg:px-4">
+						{s.price.isLoading && <MetricRowSkeleton />}
+						{s.error && <ScriptRejected error={s.error} />}
+						{s.r && <ScriptResult result={s.r} />}
+						{s.r?.model_choice && (
+							<ModelDecision
+								choice={s.r.model_choice}
+								notes={(s.r.warnings ?? []).filter(
+									(w) => w.severity === "info",
+								)}
+							/>
+						)}
+						{s.r && (
+							<ModelWarnings
+								warnings={s.r.warnings ?? []}
+								skip={TIME_LIMIT}
+								alertsOnly={!!s.r.model_choice}
+							/>
+						)}
+					</div>
 				</div>
 
-				<aside className="rounded-sm border border-hairline bg-surface p-4 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:self-start lg:overflow-y-auto">
+				<aside className="border-hairline bg-surface p-4 max-lg:rounded-md max-lg:border lg:sticky lg:top-12 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:border-l">
 					<AssistantSidebar
 						script={s.script}
 						error={s.error?.message ?? null}

@@ -275,9 +275,10 @@ function precisionInputs(
 		label: "Accuracy",
 		group: "engine",
 		optionLabels: {
-			paths: "A number of paths",
-			precision: "A precision (engine picks paths)",
+			paths: "Number of paths",
+			precision: "Precision target",
 		},
+		hint: "A precision target lets the engine pick the number of paths.",
 	};
 	fields.n_paths = { ...fields.n_paths, when: (v) => !toPrecision(v) };
 	const modes = market
@@ -290,10 +291,11 @@ function precisionInputs(
 		group: "engine",
 		when: toPrecision,
 		optionLabels: {
-			market: "Market: k × vega × ½ bid-ask",
-			relative: "A share of the price",
-			absolute: "In the price's units",
+			market: "Market",
+			relative: "% of price",
+			absolute: "Absolute",
 		},
+		hint: "Market: k × vega × half the bid-ask spread of the option chain.",
 	};
 	const when = (mode: string) => (v: Record<string, unknown>) =>
 		toPrecision(v) && v.precision_mode === mode;
@@ -462,9 +464,10 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 		});
 		if (marketRate)
 			fields.rate = {
-				label: "Rate override (empty: the market's)",
+				label: "Rate override",
 				unit: "%",
 				group: "market",
+				hint: "Empty: the market's rate.",
 			};
 		Object.assign(fields, {
 			model: {

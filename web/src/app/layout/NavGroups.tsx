@@ -59,7 +59,7 @@ function BarLink({ page }: { page: VisiblePage }) {
 			preload="intent"
 			title={page.hidden ? "Hidden from visitors" : undefined}
 			className="rounded-sm px-2.5 py-1 text-sm text-ink-secondary transition-colors hover:bg-surface-raised hover:text-ink"
-			activeProps={{ className: "bg-surface-raised !text-ink" }}
+			activeProps={{ className: "!bg-accent !text-accent-ink" }}
 		>
 			{page.hidden ? (
 				<span className="line-through opacity-60">
@@ -113,13 +113,18 @@ function GroupMenu({ group }: { group: VisibleGroup }) {
 				onClick={() => setOpen((o) => !o)}
 				className={cn(
 					"flex items-center gap-1 rounded-sm px-2.5 py-1 text-sm text-ink-secondary transition-colors hover:bg-surface-raised hover:text-ink",
-					(active || open) && "bg-surface-raised text-ink",
+					open && !active && "bg-surface-raised text-ink",
+					// The space of the page shown: the one filled amber pill of
+					// the bar (direction A, WP 35 lot 7).
+					active &&
+						"bg-accent text-accent-ink hover:bg-accent hover:text-accent-ink",
 				)}
 			>
 				{group.label}
 				<ChevronDown
 					className={cn(
-						"size-3.5 text-ink-muted transition-transform",
+						"size-3.5 transition-transform",
+						active ? "text-accent-ink" : "text-ink-muted",
 						open && "rotate-180",
 					)}
 					aria-hidden="true"

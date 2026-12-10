@@ -1,6 +1,5 @@
-import { Cpu, Zap } from "lucide-react";
 import { type ComputeDevice, useComputeDevices } from "@/shared/api";
-import { cn } from "@/shared/ui";
+import { Segmented } from "@/shared/ui";
 
 const CHOICES: { key: ComputeDevice; label: string }[] = [
 	{ key: "cpu", label: "CPU" },
@@ -31,48 +30,35 @@ export function ComputeDevicePicker({
 
 	return (
 		<div className="flex flex-col gap-1">
-			<span className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
-				Compute · Monte-Carlo
-			</span>
-			<div className="flex flex-wrap items-center gap-1">
-				{CHOICES.map((c) => {
-					const disabled = c.key === "gpu" && noGpu;
-					return (
-						<button
-							key={c.key}
-							type="button"
-							disabled={disabled}
-							onClick={() => onChange(c.key)}
-							title={
-								disabled
+			<span className="text-xs text-ink-secondary">Compute</span>
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+				<div className="min-w-0 flex-1 basis-48">
+					<Segmented
+						label="Compute"
+						fill
+						value={device}
+						onChange={onChange}
+						options={CHOICES.map((c) => {
+							const disabled = c.key === "gpu" && noGpu;
+							return {
+								value: c.key,
+								label: c.label,
+								disabled,
+								title: disabled
 									? why
 									: c.key === "auto"
 										? "GPU when the server has one, CPU otherwise"
 										: c.key === "gpu"
 											? gpus[0]
-											: `${q.data?.cpu ?? "CPU"} — one thread`
-							}
-							className={cn(
-								"inline-flex h-control-sm items-center gap-1 rounded-sm border px-2.5 text-xs max-sm:h-control-lg",
-								device === c.key
-									? "border-accent bg-accent-soft font-semibold text-accent"
-									: "border-control-border text-ink-secondary hover:text-ink",
-								disabled &&
-									"cursor-not-allowed opacity-50 hover:text-ink-secondary",
-							)}
-						>
-							{c.key === "cpu" && <Cpu className="size-3.5" />}
-							{c.key === "gpu" && <Zap className="size-3.5" />}
-							{c.label}
-						</button>
-					);
-				})}
-				<span className="text-2xs text-ink-muted">
-					{device === undefined
-						? "default: GPU for a multilevel price, CPU otherwise · "
-						: ""}
+											: `${q.data?.cpu ?? "CPU"} — one thread`,
+							};
+						})}
+					/>
+				</div>
+				<span className="font-mono text-2xs text-ink-muted">
+					{device === undefined ? "default: GPU for multilevel · " : ""}
 					{gpus.length > 0
-						? `${gpus.length} × ${gpus[0]}`
+						? `${gpus.length} × ${shortGpu(gpus[0]!)} ready`
 						: noGpu
 							? "no GPU on this server"
 							: ""}
@@ -80,4 +66,9 @@ export function ComputeDevicePicker({
 			</div>
 		</div>
 	);
+}
+
+/** "Tesla V100-PCIE-16GB" → "V100": the card, not its board variant. */
+function shortGpu(name: string): string {
+	return name.match(/[A-Z]\d{2,4}/)?.[0] ?? name;
 }

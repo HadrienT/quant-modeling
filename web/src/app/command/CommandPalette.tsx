@@ -4,13 +4,15 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Link2, Moon, Sun } from "lucide-react";
 import { toggleTheme, useTheme } from "@/app/theme";
+import { CATALOG, CATEGORY_LABELS } from "@/shared/products";
 import { useNavPages } from "@/shared/session";
 import { copyText, toast } from "@/shared/ui";
 
 /**
  * ⌘K palette (WP 03 §3) — the way to move fast across the four spaces (WP 28).
- * Lazy-loaded (it carries a search index). Ticker / product entries are
- * registered by their features later.
+ * Lazy-loaded (it carries a search index): the pages, then every priceable
+ * product, which opens on the Pricing workbench (WP 35 lot 7, the header's
+ * search field).
  */
 export default function CommandPalette({
 	open,
@@ -21,7 +23,8 @@ export default function CommandPalette({
 }) {
 	const navigate = useNavigate();
 	const theme = useTheme();
-	const { groups, standalone } = useNavPages();
+	const { groups, standalone, isShown } = useNavPages();
+	const products = isShown("/price") ? CATALOG.filter((p) => p.enabled) : [];
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
@@ -49,7 +52,7 @@ export default function CommandPalette({
 				>
 					<Command loop>
 						<Command.Input
-							placeholder="Go to a page, toggle the theme, copy the URL…"
+							placeholder="Go to a page or a product, toggle the theme…"
 							className="w-full border-b border-hairline bg-transparent px-4 py-3 text-sm text-ink outline-none placeholder:text-ink-muted"
 						/>
 						<Command.List className="max-h-80 overflow-y-auto p-1.5">
@@ -94,6 +97,34 @@ export default function CommandPalette({
 											{r.label}
 											<span className="ml-auto truncate text-xs text-ink-muted normal-case">
 												{r.hint}
+											</span>
+										</Item>
+									))}
+								</Command.Group>
+							)}
+
+							{products.length > 0 && (
+								<Command.Group
+									heading="Products"
+									className="px-1.5 py-1 text-2xs tracking-wide text-ink-muted uppercase"
+								>
+									{products.map((p) => (
+										<Item
+											key={p.key}
+											value={`product ${p.label} ${CATEGORY_LABELS[p.category]}`}
+											onSelect={() =>
+												run(() =>
+													navigate({
+														to: "/price",
+														search: { product: p.key },
+													}),
+												)
+											}
+										>
+											<ArrowRight className="size-3.5" />
+											{p.label}
+											<span className="ml-auto truncate text-xs text-ink-muted normal-case">
+												{CATEGORY_LABELS[p.category]}
 											</span>
 										</Item>
 									))}

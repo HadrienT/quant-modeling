@@ -85,9 +85,12 @@ describe("pages hidden by an administrator", () => {
 	it("drop out of the tab strip of their space (WP 28, U5)", async () => {
 		hide("/backtest");
 		renderAt("/xva");
-		const strip = await screen.findByRole("navigation", {
+		// The strip is drawn twice, in the header (md up) and on its own row
+		// (phone); CSS shows one, jsdom has both: check the header's.
+		const [strip] = await screen.findAllByRole("navigation", {
 			name: "Risk pages",
 		});
+		if (!strip) throw new Error("no tab strip");
 		await waitFor(() =>
 			expect(
 				within(strip).queryByRole("link", { name: "Backtest" }),
