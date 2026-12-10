@@ -144,3 +144,19 @@ sources:
   - doc_key: deelstra-et-al-2004-pricing-arithmetic-basket-options
     citation: "Deelstra, G., Liinev, J. & Vanmaele, M. (2004). Pricing of arithmetic basket options by conditioning. Insurance: Mathematics and Economics 34(1), 55-77 (Table 2, checked: both; LBFA1 at T = 1, ATM, rho = 0.3, vol = 0.4 prints 11.3112 for 11.3113, and the MC column is off by up to 0.033)."
     url: https://doi.org/10.1016/j.insmatheco.2003.11.002
+  # WP 34 lot 13 (tests/testCreditLiterature.cpp): credit.
+  - doc_key: o-kane-2008-modelling-single-name-multi
+    citation: "O'Kane, D. (2008). Modelling Single-name and Multi-name Credit Derivatives. Wiley (section 7.8, pp. 123-124, checked: both; the RPV01 4.2082 is the section 6.6.1 approximation, 4.6e-5 above the exact one; the replication spread 206.3 bp is protection / RPV01 of the seasoned trade, a new contract's being 215.4 bp; the survival column is not the bootstrap of the printed quotes at R = 40 % before 2Y)."
+    url: https://doi.org/10.1002/9781119201960
+  - doc_key: merton-1974-pricing-corporate-debt-risk
+    citation: "Merton, R.C. (1974). On the pricing of corporate debt: the risk structure of interest rates. Journal of Finance 29(2), 449-470 (Table 1 p. 457, read from the page and recomputed: R - r is rounded up to the next basis point in 59 of 60 cells)."
+    url: https://doi.org/10.1111/j.1540-6261.1974.tb03058.x
+  - doc_key: black-cox-1976-valuing-corporate-securities-effects
+    citation: "Black, F. & Cox, J.C. (1976). Valuing corporate securities: some effects of bond indenture provisions. Journal of Finance 31(2), 351-367 (eqs. (6)-(7))."
+    url: https://doi.org/10.1111/j.1540-6261.1976.tb01891.x
+  - doc_key: isda-cds-standard-model-examples
+    citation: "ISDA / Markit. Standard CDS Examples: supporting document for the implementation of the ISDA CDS Standard Model (Table 1, items 1-5, converter assumptions)."
+    url: https://www.cdsmodel.com/assets/cds-model/docs/Standard%20CDS%20Examples.pdf
+  - doc_key: isda-cds-standard-model-numerical-fix-2012
+    citation: "Markit (2012). ISDA CDS Standard Model: Numerical Fix (the test case of p. 5)."
+    url: https://www.cdsmodel.com/assets/cds-model/docs/20121115_ISDA%20CDS%20Standard%20Model%20-%20Numerical%20Fix.pdf
