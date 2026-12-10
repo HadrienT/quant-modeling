@@ -114,7 +114,7 @@ export function ScriptGreeks({
 			</h2>
 			<table className="w-full text-sm">
 				<thead>
-					<tr className="text-left text-2xs text-ink-muted uppercase">
+					<tr className="text-left font-mono text-2xs tracking-wide text-ink-muted uppercase">
 						<th className="py-1 pr-2 font-normal">Sensitivity to</th>
 						<th className="px-2 py-1 text-right font-normal">
 							Value ± std error

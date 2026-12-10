@@ -58,7 +58,7 @@ export default function SimulationPage() {
 	} = sim;
 
 	return (
-		<div className="mx-auto flex max-w-6xl flex-col gap-6">
+		<div className="mx-auto flex max-w-page flex-col gap-6">
 			<header className="flex flex-col gap-1">
 				<h1 className="text-lg font-semibold text-ink">Simulation</h1>
 				<p className="text-sm text-ink-secondary">

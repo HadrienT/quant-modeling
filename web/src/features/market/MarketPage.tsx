@@ -48,7 +48,7 @@ export default function MarketPage() {
 		navigate({ search: (prev) => ({ ...prev, ...patch }) });
 
 	return (
-		<div className="mx-auto flex max-w-6xl flex-col gap-4">
+		<div className="mx-auto flex max-w-page flex-col gap-4">
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<h1 className="text-lg font-semibold text-ink">Market data</h1>
 				{tab !== "rates" && tab !== "fx" && (

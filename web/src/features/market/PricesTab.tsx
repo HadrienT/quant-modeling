@@ -6,6 +6,7 @@ import {
 	Metric,
 	MetricRow,
 	NumberCell,
+	Segmented,
 } from "@/shared/ui";
 import { PriceSeriesChart } from "@/shared/viz";
 import { realizedVol } from "./realizedVol";
@@ -47,23 +48,12 @@ export function PricesTab({
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="flex flex-wrap items-center gap-3">
-				<div className="flex gap-1">
-					{RANGES.map((r) => (
-						<button
-							key={r}
-							type="button"
-							onClick={() => setRange(r)}
-							className={
-								"rounded-sm border px-2 py-1 text-xs " +
-								(range === r
-									? "border-accent text-ink"
-									: "border-hairline text-ink-secondary")
-							}
-						>
-							{r}
-						</button>
-					))}
-				</div>
+				<Segmented
+					label="Period"
+					value={range}
+					onChange={setRange}
+					options={RANGES.map((r) => ({ value: r, label: r }))}
+				/>
 				{stats && (
 					<Freshness
 						at={stats.asOf}

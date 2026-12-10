@@ -125,10 +125,10 @@ export function XvaControls({
 									aria-pressed={s.wrong_way_risk === view.wwr}
 									onClick={() => onChange({ wwr: s.wrong_way_risk })}
 									className={
-										"rounded-sm border px-2 py-1 text-xs " +
+										"h-control-sm rounded-sm border px-2.5 text-xs whitespace-nowrap max-sm:h-control-lg " +
 										(s.wrong_way_risk === view.wwr
-											? "border-accent text-ink"
-											: "border-hairline text-ink-secondary")
+											? "border-accent bg-accent-soft font-semibold text-accent"
+											: "border-control-border text-ink-secondary hover:text-ink")
 									}
 								>
 									{s.label}

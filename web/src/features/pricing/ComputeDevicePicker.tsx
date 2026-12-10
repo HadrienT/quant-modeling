@@ -31,7 +31,7 @@ export function ComputeDevicePicker({
 
 	return (
 		<div className="flex flex-col gap-1">
-			<span className="text-2xs font-semibold tracking-wide text-ink-muted uppercase">
+			<span className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 				Compute · Monte-Carlo
 			</span>
 			<div className="flex flex-wrap items-center gap-1">
@@ -53,10 +53,10 @@ export function ComputeDevicePicker({
 											: `${q.data?.cpu ?? "CPU"} — one thread`
 							}
 							className={cn(
-								"inline-flex items-center gap-1 rounded-sm border px-2 py-1 text-xs",
+								"inline-flex h-control-sm items-center gap-1 rounded-sm border px-2.5 text-xs max-sm:h-control-lg",
 								device === c.key
-									? "border-accent bg-accent/10 text-ink"
-									: "border-hairline text-ink-secondary hover:text-ink",
+									? "border-accent bg-accent-soft font-semibold text-accent"
+									: "border-control-border text-ink-secondary hover:text-ink",
 								disabled &&
 									"cursor-not-allowed opacity-50 hover:text-ink-secondary",
 							)}

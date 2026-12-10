@@ -89,15 +89,22 @@ export function SurfaceView({
 	}
 
 	return (
-		<figure className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-3">
+		<figure className="flex flex-col gap-2 rounded-sm border border-hairline bg-surface p-3">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<figcaption className="text-sm font-medium text-ink">
 					{title}
-					<span className="ml-2 text-2xs text-ink-muted">
-						{(holeFraction(grid) * 100).toFixed(0)}% holes shown as absence
-						{clippedCells > 0 &&
-							` · ${clippedCells} outlier${clippedCells === 1 ? "" : "s"} clipped to the display range`}
-					</span>
+					{(holeFraction(grid) > 0 || clippedCells > 0) && (
+						<span className="ml-2 text-2xs text-ink-muted">
+							{[
+								holeFraction(grid) > 0 &&
+									`${(holeFraction(grid) * 100).toFixed(0)}% holes shown as absence`,
+								clippedCells > 0 &&
+									`${clippedCells} outlier${clippedCells === 1 ? "" : "s"} clipped to the display range`,
+							]
+								.filter(Boolean)
+								.join(" · ")}
+						</span>
+					)}
 				</figcaption>
 				<div className="flex items-center gap-1">
 					{(

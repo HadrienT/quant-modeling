@@ -95,10 +95,10 @@ export function SurfaceDiagnostics({ ticker }: { ticker: string }) {
 						type="button"
 						onClick={() => setStage(s)}
 						className={
-							"rounded-sm border px-2 py-1 text-xs " +
+							"h-control-sm rounded-sm border px-2.5 text-xs whitespace-nowrap max-sm:h-control-lg " +
 							(stage === s
-								? "border-accent text-ink"
-								: "border-hairline text-ink-secondary")
+								? "border-accent bg-accent-soft font-semibold text-accent"
+								: "border-control-border text-ink-secondary hover:text-ink")
 						}
 					>
 						{s === "raw" ? "Raw" : s === "cleaned" ? "SVI" : "Dupire"}

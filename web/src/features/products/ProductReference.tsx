@@ -186,7 +186,7 @@ function Section({
 }) {
 	return (
 		<section className="flex flex-col gap-3">
-			<h2 className="text-2xs font-semibold tracking-wide text-ink-muted uppercase">
+			<h2 className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 				{title}
 			</h2>
 			<div>{children}</div>

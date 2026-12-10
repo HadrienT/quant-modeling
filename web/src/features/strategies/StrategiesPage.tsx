@@ -76,7 +76,7 @@ export default function StrategiesPage() {
 	const [hoveredLeg, setHoveredLeg] = useState<number | null>(null);
 
 	return (
-		<div className="mx-auto flex max-w-6xl flex-col gap-5">
+		<div className="mx-auto flex max-w-page flex-col gap-5">
 			<header className="flex items-center justify-between">
 				<h1 className="text-lg font-semibold text-ink">Strategy visualiser</h1>
 				<div className="flex items-center gap-2">

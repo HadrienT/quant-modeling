@@ -31,7 +31,7 @@ export default function CreditPage() {
 	}, [search.ticker]);
 
 	return (
-		<div className="mx-auto flex max-w-6xl flex-col gap-4">
+		<div className="mx-auto flex max-w-page flex-col gap-4">
 			<div className="flex flex-col gap-1">
 				<h1 className="text-lg font-semibold text-ink">Credit</h1>
 				<p className="text-sm text-ink-secondary">

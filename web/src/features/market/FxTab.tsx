@@ -30,10 +30,10 @@ function CcyToggle({
 						aria-pressed={c === value}
 						onClick={() => onChange(c)}
 						className={
-							"rounded-sm border px-2 py-1 text-xs disabled:opacity-30 " +
+							"h-control-sm rounded-sm border px-2.5 text-xs whitespace-nowrap disabled:opacity-30 max-sm:h-control-lg " +
 							(c === value
-								? "border-accent text-ink"
-								: "border-hairline text-ink-secondary")
+								? "border-accent bg-accent-soft font-semibold text-accent"
+								: "border-control-border text-ink-secondary hover:text-ink")
 						}
 					>
 						{c}

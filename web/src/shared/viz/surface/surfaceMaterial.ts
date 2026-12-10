@@ -26,7 +26,10 @@ export function buildLut(
 			const mid = tokens.diverneutral;
 			rgb = c < 0 ? mix(mid, low, -c) : mix(mid, high, c);
 		} else {
-			rgb = sequentialColor(t, tokens);
+			// The ramp's lightest fifth is left out: on the light theme it is
+			// the page's own colour, and a lit surface in it reads as a blank
+			// sheet (WP 35 lot 6).
+			rgb = sequentialColor(0.2 + 0.8 * t, tokens);
 		}
 		const [r, g, b] = parseRgb(rgb);
 		data[i * 4] = r;
