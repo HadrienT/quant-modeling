@@ -438,6 +438,7 @@ if(QM_BUILD_TESTS)
     tests/testHestonLiterature.cpp
     tests/testJumpLiterature.cpp
     tests/testLocalVolLiterature.cpp
+    tests/testSABRLiterature.cpp
     tests/testQuanto.cpp
     tests/testBSMC.cpp
     tests/testAsianOption.cpp

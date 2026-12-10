@@ -85,7 +85,9 @@ sources:
   - doc_key: von-sydow-et-al-2019-benchopslv-article
     citation: "von Sydow, L. et al. (2019). BENCHOP-SLV: the BENCHmarking project in Option Pricing - Stochastic and Local Volatility problems. International Journal of Computer Mathematics 96(10), 1910-1923."
     url: https://doi.org/10.1080/00207160.2018.1544368
-    # Reference values of tables A3-A6 (tests/testLocalVolLiterature.cpp), checked: text
+    # Reference values of tables A1-A2 (tests/testSABRLiterature.cpp; A1 checked: both,
+    # recomputed by Antonov-Spector to 2e-16; A2 checked: text) and A3-A6
+    # (tests/testLocalVolLiterature.cpp), checked: text
     # against the born-digital text layer. The problem sheet without values is
     # von-sydow-et-al-2019-benchopslv in the kbase.
   - doc_key: gatheral-volatility-surface
@@ -93,3 +95,33 @@ sources:
   - doc_key: brunick-shreve-2013-mimicking-ito-process-solution
     citation: "Brunick, G. & Shreve, S. (2013). Mimicking an Itô process by a solution of a stochastic differential equation. Annals of Applied Probability 23(4), 1584-1628 (Gyöngy's theorem extended to Heston)."
     url: https://arxiv.org/abs/1011.0111
+  - doc_key: antonov-spector-2012-advanced-analytics-sabr-model
+    citation: "Antonov, A. & Spector, M. (2012). Advanced analytics for the SABR model. SSRN 2026350 (exact zero-correlation price, eqs. 2.14-2.19)."
+    url: https://doi.org/10.2139/ssrn.2026350
+  - doc_key: antonov-et-al-2013-sabr-spreads-wings
+    citation: "Antonov, A., Konikov, M. & Spector, M. (2013). SABR spreads its wings. Risk, August 2013."
+    url: https://www.risk.net/2284866
+  - doc_key: cox-1996-constant-elasticity-variance-option
+    citation: "Cox, J.C. (1996). The constant elasticity of variance option pricing model. Journal of Portfolio Management 23(5), 15-17."
+    url: https://doi.org/10.3905/jpm.1996.015
+  - doc_key: schroder-1989-computing-constant-elasticity-variance
+    citation: "Schroder, M. (1989). Computing the constant elasticity of variance option pricing formula. Journal of Finance 44(1), 211-219."
+    url: https://doi.org/10.1111/j.1540-6261.1989.tb02414.x
+  - doc_key: hagan-2002-managing-smile-risk
+    citation: "Hagan, P.S., Kumar, D., Lesniewski, A.S. & Woodward, D.E. (2002). Managing smile risk. Wilmott, September 2002, 84-108."
+  - doc_key: hagan-kumar-2013-arbitrage-free-sabr
+    citation: "Hagan, P.S., Kumar, D., Lesniewski, A.S. & Woodward, D.E. (2014). Arbitrage-free SABR. Wilmott 2014(69), 60-75."
+  - doc_key: choi-et-al-2022-black-scholes-user-s
+    citation: "Choi, J., Kwak, M., Tee, C.W. & Wang, Y. (2022). A Black-Scholes user's guide to the Bachelier model. Journal of Futures Markets 42(5), 959-980."
+    url: https://arxiv.org/abs/2104.08686
+  - doc_key: schachermayer-teichmann-2008-how-close-are-option
+    citation: "Schachermayer, W. & Teichmann, J. (2008). How close are the option pricing formulas of Bachelier and Black-Merton-Scholes? Mathematical Finance 18(1), 155-170 (Proposition 2)."
+    url: https://arxiv.org/abs/0711.1272
+  - doc_key: arxiv-1911.13123
+    citation: "Choi, J. & Wu, L. (2021). The equivalent constant-elasticity-of-variance (CEV) volatility of the stochastic-alpha-beta-rho (SABR) model. Journal of Economic Dynamics and Control 128."
+    url: https://arxiv.org/abs/1911.13123
+  - doc_key: bayer-friz-gatheral-2016-pricing-rough-vol
+    citation: "Bayer, C., Friz, P. & Gatheral, J. (2016). Pricing under rough volatility. Quantitative Finance 16(6), 887-904."
+  - doc_key: bergomi-2005-smile-dynamics-ii
+    citation: "Bergomi, L. (2005). Smile dynamics II. Risk 18(10), 67-73."
+    url: https://doi.org/10.2139/ssrn.1493302
