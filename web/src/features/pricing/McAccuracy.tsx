@@ -1,6 +1,6 @@
 import type { PricingResult } from "@/shared/api";
 import { formatNumber } from "@/shared/format";
-import { DiscretisationBias } from "@/shared/ui/density";
+import { ErrorBudget } from "./ErrorBudget";
 import { TIME_LIMIT } from "./scripting/ModelWarnings";
 
 /** What stopped a pricing to a precision (PrecisionOutcome.stopped). */
@@ -37,9 +37,10 @@ export function McAccuracy({ r }: { r: PricingResult }) {
 					{w.message}
 				</p>
 			))}
-			<DiscretisationBias
+			<ErrorBudget
+				stdError={r.mc_std_error}
 				bias={r.discretisation_bias}
-				error={r.discretisation_bias_std_error}
+				biasError={r.discretisation_bias_std_error}
 				value={r.npv}
 			/>
 			{p && (

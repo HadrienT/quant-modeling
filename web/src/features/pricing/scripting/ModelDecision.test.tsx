@@ -34,7 +34,10 @@ describe("ModelDecision", () => {
 		expect(
 			screen.getByText("Stochastic-local vol (calibrated)"),
 		).toBeInTheDocument();
-		expect(screen.getByText("chosen automatically")).toBeInTheDocument();
+		expect(screen.getByText("AUTO")).toHaveAttribute(
+			"title",
+			"chosen automatically",
+		);
 		expect(
 			screen.getByText("The payoff carries state across dates."),
 		).toBeInTheDocument();
@@ -59,7 +62,7 @@ describe("ModelDecision", () => {
 				}}
 			/>,
 		);
-		expect(screen.getByText("chosen by hand")).toBeInTheDocument();
+		expect(screen.getByText("BY HAND")).toBeInTheDocument();
 		expect(screen.queryByText("Chosen by hand.")).not.toBeInTheDocument();
 	});
 });

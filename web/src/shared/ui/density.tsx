@@ -73,8 +73,9 @@ export function Uncertainty({
 		<span
 			className={cn(
 				"font-mono text-sm whitespace-nowrap tabular-nums",
-				emphasis && "text-2xl font-semibold tracking-tight",
-				noisy ? "text-warning" : "text-ink",
+				emphasis && "text-4xl font-medium tracking-tight",
+				// The figure a result exists to show: the accent (skill §2).
+				noisy ? "text-warning" : emphasis ? "text-accent" : "text-ink",
 				className,
 			)}
 			title={

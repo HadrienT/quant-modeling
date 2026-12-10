@@ -40,9 +40,9 @@ function renderWorkbench(search = "?product=script-european-call&engine=mc") {
 	);
 }
 
-/** The Diagnostics section is closed by default (WP 28, lot U3). */
-async function openDiagnostics() {
-	fireEvent.click(await screen.findByRole("button", { name: /^Diagnostics/ }));
+/** The Diagnostics tabs are closed by default (WP 28, lot U3). */
+async function openDiagnostics(tab = "Convergence") {
+	fireEvent.click(await screen.findByRole("tab", { name: tab }));
 }
 
 describe("pricing workbench", () => {
@@ -52,7 +52,8 @@ describe("pricing workbench", () => {
 			await screen.findByRole("heading", { name: /european call/i }),
 		).toBeInTheDocument();
 		// the price's own "± <std error>", not the convergence chart's slope
-		expect(await screen.findByText(/^± \d/)).toBeInTheDocument();
+		// (the error budget under it repeats it, on its bar)
+		expect((await screen.findAllByText(/^± \d/)).length).toBeGreaterThan(0);
 	});
 
 	it("shows the measured convergence, not a curve drawn from the result", async () => {
@@ -68,8 +69,8 @@ describe("pricing workbench", () => {
 	it("keeps the diagnostics closed until asked, and a link reopens them", async () => {
 		const { unmount } = renderWorkbench();
 		await screen.findByText(/computed in 3\.42 ms/);
-		const toggle = screen.getByRole("button", { name: /^Diagnostics/ });
-		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		const tab = screen.getByRole("tab", { name: "Convergence" });
+		expect(tab).toHaveAttribute("aria-selected", "false");
 		expect(screen.queryByText(/consistent with 1\/√N/)).toBeNull();
 		unmount();
 		renderWorkbench("?product=script-european-call&engine=mc&diag=true");
@@ -83,7 +84,7 @@ describe("pricing workbench", () => {
 		// a closed form runs on no device: the picker is not shown
 		await screen.findByText("Delta");
 		expect(screen.queryByText(/no GPU on this server/)).toBeNull();
-		expect(screen.queryByRole("button", { name: /^Diagnostics/ })).toBeNull();
+		expect(screen.queryByRole("tablist", { name: "Diagnostics" })).toBeNull();
 	});
 
 	it("says how long the pricing took on the server", async () => {
@@ -119,7 +120,7 @@ describe("pricing workbench", () => {
 		renderWorkbench(
 			"?product=script-european-call&engine=mc&p=eyJuX3BhdGhzIjoyMDAwMDAwMH0",
 		);
-		await openDiagnostics();
+		await openDiagnostics("CPU / GPU race");
 		fireEvent.click(await screen.findByRole("button", { name: /^Race/i }));
 		expect(await screen.findByText("300×")).toBeInTheDocument();
 		expect(screen.getByText(/price gap/)).toBeInTheDocument();

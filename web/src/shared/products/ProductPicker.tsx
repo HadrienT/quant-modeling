@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search } from "lucide-react";
+import { ChevronRight, Search } from "lucide-react";
 import { Combobox, SectionLabel, cn } from "@/shared/ui";
 import { CATALOG, CATEGORY_LABELS } from "./catalog";
 import type { ProductCategory } from "./types";
@@ -12,9 +12,11 @@ import type { ProductCategory } from "./types";
  *     products it documents without a pricing yet, marked as such.
  * A product's documentation is its sheet on the Products page, not a popover.
  *
- * On a large screen, the list with a filter box; below `lg`, a searchable
- * picker showing the current product, so the form is not pushed under the
- * whole catalogue on a phone (issue 508).
+ * On a large screen, the families with a filter box, each folded to its name
+ * and count except the current product's (the direction A mockup); a filter
+ * opens every family it matches. Below `lg`, a searchable picker showing the
+ * current product, so the form is not pushed under the whole catalogue on a
+ * phone (issue 508).
  */
 export function ProductPicker({
 	selected,
@@ -26,6 +28,8 @@ export function ProductPicker({
 	allowDisabled?: boolean;
 }) {
 	const [query, setQuery] = useState("");
+	// Families opened by hand; the current product's is always open.
+	const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
 	const listed = CATALOG.filter((p) => p.enabled || allowDisabled);
 	const q = query.trim().toLowerCase();
 	const matching = q
@@ -68,36 +72,75 @@ export function ProductPicker({
 				{cats.length === 0 && (
 					<p className="px-1 text-xs text-ink-muted">No product matches.</p>
 				)}
-				{cats.map((cat) => (
-					<div key={cat} className="flex flex-col gap-0.5">
-						<SectionLabel className="px-2">{CATEGORY_LABELS[cat]}</SectionLabel>
-						{matching
-							.filter((p) => p.category === cat)
-							.map((p) => {
-								const active = selected === p.key;
-								return (
-									<button
-										key={p.key}
-										type="button"
-										onClick={() => onSelect(p.key)}
-										aria-current={active ? "true" : undefined}
+				<div className="flex flex-col">
+					{cats.map((cat) => {
+						const items = matching.filter((p) => p.category === cat);
+						const holds = items.some((p) => p.key === selected);
+						const open = !!q || holds || opened.has(cat);
+						return (
+							<div key={cat} className="flex flex-col">
+								<button
+									type="button"
+									aria-expanded={open}
+									disabled={!!q || holds}
+									onClick={() =>
+										setOpened((o) => {
+											const next = new Set(o);
+											if (!next.delete(cat)) next.add(cat);
+											return next;
+										})
+									}
+									className="flex items-center gap-1 rounded-sm px-1 py-1.5 font-mono text-2xs tracking-wide text-ink-muted uppercase transition-colors hover:text-ink disabled:cursor-default disabled:hover:text-ink-muted"
+								>
+									<ChevronRight
 										className={cn(
-											"border-l-2 border-transparent px-2 py-1 text-left text-sm hover:text-ink",
-											p.enabled ? "text-ink-secondary" : "text-ink-muted",
-											active && "border-accent bg-surface-raised !text-ink",
+											"size-3 shrink-0 transition-transform",
+											open && "rotate-90",
 										)}
-									>
-										{p.label}
-										{!p.enabled && (
-											<span className="ml-1 text-2xs text-ink-muted">
-												· no pricing yet
-											</span>
-										)}
-									</button>
-								);
-							})}
-					</div>
-				))}
+										aria-hidden="true"
+									/>
+									<span className="text-left">{CATEGORY_LABELS[cat]}</span>
+									<span className="ml-auto pl-2">{items.length}</span>
+								</button>
+								{open && (
+									<div className="flex flex-col gap-px pb-2">
+										{items.map((p) => {
+											const active = selected === p.key;
+											return (
+												<button
+													key={p.key}
+													type="button"
+													onClick={() => onSelect(p.key)}
+													aria-current={active ? "true" : undefined}
+													className={cn(
+														"rounded-sm px-2 py-1 pl-5 text-left text-sm transition-colors",
+														active
+															? "bg-accent font-medium text-accent-ink"
+															: p.enabled
+																? "text-ink-secondary hover:bg-surface-raised hover:text-ink"
+																: "text-ink-muted hover:bg-surface-raised",
+													)}
+												>
+													{p.label}
+													{!p.enabled && (
+														<span
+															className={cn(
+																"ml-1 text-2xs",
+																active ? "text-accent-ink" : "text-ink-muted",
+															)}
+														>
+															· no pricing yet
+														</span>
+													)}
+												</button>
+											);
+										})}
+									</div>
+								)}
+							</div>
+						);
+					})}
+				</div>
 			</nav>
 		</>
 	);

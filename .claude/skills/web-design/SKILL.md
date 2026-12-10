@@ -186,15 +186,28 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
      closed state shows their current values in one mono line
      (`adjoint greeks · Philox · 1st order`).
 4. **A sticky action bar closes the form**: the primary action
-   (`h-control-lg`, accent, with its shortcut), then Copy link and A/B.
-5. Validation errors sit under their field in `text-critical`, with the reason,
+   (`h-control-lg`, accent, with its shortcut), then Copy link and A/B. The
+   Pricing workbench prices as the inputs change, so its bar has no Price
+   button (a button that does nothing would be a decoration); Scripting,
+   which prices on demand, has one.
+5. **The engine tabs** are one equal-width group: the engine's name over its
+   method in mono (`PDE` / `local vol`), the chosen one filled amber
+   (`bg-accent text-accent-ink`), like the current product in the catalogue
+   and the current space in the header.
+6. **Enums of two or three short options become segments by themselves**:
+   `ParamForm` draws a `Segmented fill` for any enum of at most three labels
+   of at most 20 characters; keep option labels short ("Number of paths",
+   "Precision target") and move the explanation to the field's hint.
+7. **Units after a comma**: `ParamForm` writes `label, unit`.
+8. Validation errors sit under their field in `text-critical`, with the reason,
    not a toast.
 
 ## 7. Results
 
-1. **The headline figure first**: mono, large, accent, with its error and, for
-   Monte Carlo, the time-step bias as its own row (statistical ± vs bias, two
-   bars on one scale).
+1. **The headline figure first**: mono, large, accent (`Uncertainty
+   emphasis` draws it so), with its error and, for Monte Carlo, the error
+   budget (`ErrorBudget`): statistical ± and time-step bias as two bars on one
+   scale, `series-1` and `series-2`, then one sentence on what reduces each.
 2. A **time split bar** (market data, calibration, engine, other) with mono
    labels; a one-off cost (script compilation) is named.
 3. **Sensitivities as a table**: name, value (mono, right-aligned), ± 1σ (mono,
