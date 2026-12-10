@@ -17,9 +17,9 @@ namespace quantModeling
      * Square-root diffusion — rates are always non-negative when the
      * Feller condition 2ab ≥ σ² is satisfied.
      *
-     * Closed-form for zero-coupon bond prices P(t, T | r).
-     * Bond option pricing uses Monte Carlo (chi-squared analytic
-     * formula not implemented).
+     * Closed forms for zero-coupon bond prices P(t, T | r) and for European
+     * options on them (CIR 1985, through the non-central chi-square; Brigo &
+     * Mercurio 2006 eq. 3.78), hence analytic caplets and caps.
      */
     struct CIRModel final : public IShortRateModel
     {
@@ -41,6 +41,9 @@ namespace quantModeling
 
         Real zcb_price(Time T) const override;
         Real zcb_price(Time t, Time T, Real r_t) const override;
+
+        /// European option on P(T_option, T_bond), strike K (Brigo-Mercurio 3.78).
+        Real bond_option_price(bool is_call, Real K, Time T_option, Time T_bond) const override;
 
         /// CIR Euler step with reflection to keep r ≥ 0.
         Real euler_step(Real r, Real t, Real dt, Real dW) const override;

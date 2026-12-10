@@ -44,6 +44,7 @@ target_sources(quantModeling
         src/aad/tape.cpp
         src/aad/number.cpp
         src/utils/stats.cpp
+        src/utils/special_functions.cpp
         src/utils/sobol_directions.cpp
         src/utils/brownian_pca.cpp
         src/core/date.cpp
@@ -442,6 +443,7 @@ if(QM_BUILD_TESTS)
     tests/testMultiAssetLiterature.cpp
     tests/testVolDerivativesLiterature.cpp
     tests/testRatesLiterature.cpp
+    tests/testSpecialFunctions.cpp
     tests/testFxCommodityLiterature.cpp
     tests/testCreditLiterature.cpp
     tests/testXvaLiterature.cpp

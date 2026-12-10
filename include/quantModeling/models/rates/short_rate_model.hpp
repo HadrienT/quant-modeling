@@ -50,7 +50,7 @@ namespace quantModeling
          * @brief European option on a ZCB: call/put on P(T_option, T_bond).
          *
          * Default implementation throws — override in models that have
-         * closed-form bond-option formulas (Vasicek, Hull-White).
+         * closed-form bond-option formulas (Vasicek, Hull-White, CIR).
          */
         virtual Real bond_option_price(bool /*is_call*/, Real /*K*/,
                                        Time /*T_option*/, Time /*T_bond*/) const
