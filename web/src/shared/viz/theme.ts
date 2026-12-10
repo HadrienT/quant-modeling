@@ -17,15 +17,15 @@ const listeners = new Set<() => void>();
 
 function fallback(): ThemeTokens {
 	return {
-		canvas: "#0b0e13",
-		surface: "#141922",
-		surfaceRaised: "#1b212c",
-		ink: "#f2f5f8",
-		inkSecondary: "#a9b4c2",
-		inkMuted: "#7d8899",
-		hairline: "#212936",
-		axis: "#38414f",
-		accent: "#3987e5",
+		canvas: "#0b0d10",
+		surface: "#111418",
+		surfaceRaised: "#171b21",
+		ink: "#e6e8eb",
+		inkSecondary: "#a8b0bc",
+		inkMuted: "#8a94a3",
+		hairline: "#222831",
+		axis: "#2c333d",
+		accent: "#f2a93b",
 		series: [
 			"#3987e5",
 			"#d95926",

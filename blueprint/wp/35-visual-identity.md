@@ -1,0 +1,71 @@
+# WP 35 — Visual identity: direction A, "desk terminal"
+
+| | |
+|---|---|
+| **Status** | *In progress* (2026-12-10). Lot 1 (design guide and tokens) done: the `web-design` skill (`.claude/skills/web-design/SKILL.md`, with `capture.cjs` for its screenshot check) states the direction and its rules; `theme.css` carries the new values in both themes (near-black surfaces, amber accent `#f2a93b` dark / `#9a5b00` light, IBM Plex Sans and Mono self-hosted, 2-6 px radii, control heights, page width); the series palette is unchanged and revalidated on the new surfaces. Lots 2 to 6 to do. |
+| **Depends on** | [01](01-design-system.md) (the token structure, the palette validation, the WebGL bridge), [03](03-app-shell.md) |
+| **Unlocks** | a site with one recognisable look, and a written guide so that later changes keep it |
+| **Tracking** | #513; the audit's bugs #508, #509, #510, #511 and #514 |
+
+## 1. Why
+
+The 2026-12-10 audit (Playwright, 13 pages, desktop and phone, both themes) found a
+site that works but reads as a default Tailwind theme: system font, the stock blue,
+small inconsistencies everywhere (field labels in upper case on one form and sentence
+case on the next, selects 32 px high beside 36 px inputs, product sidebars of 220 and
+260 px, two chart typographies), results pages built as stacks of identical prose
+cards, and a phone layout that puts a 1,300 px product list before the pricer. The
+Infrastructure page, built later, showed that the site can do much better.
+
+Three directions were mocked up on the home, Pricing and Scripting pages (design
+canvas https://claude.ai/artifact/EnUTLbhbJABcz68gPCjXpU): A "desk terminal", B
+"scientific editorial", C "showcase". The maintainer chose **A**.
+
+## 2. Decisions
+
+| # | Decision | Taken |
+|---|---|---|
+| D1 | Direction A: near-black surfaces, dense layouts, numbers in IBM Plex Mono, one amber accent | maintainer, 2026-12-10 |
+| D2 | The accent is for the interface only; data keeps the WP 01 series palette, which stays validated for colour blindness and contrast | lot 1 |
+| D3 | No decorative market data (ticker tape, live-quote widget) on the home page or in the chrome: vendor prices shown as decoration could read as redistributing them | maintainer, 2026-12-10 |
+| D4 | The workbench form has three fixed sections (Contract, Market, Engine) and one engine panel per engine; settings that do not apply are absent, rare ones under a closed "Advanced" row that summarises them | maintainer, 2026-12-10 (mockup "A · Engine panel") |
+| D5 | Fonts are self-hosted with `@fontsource` (Latin subset, weights 400/500/600 sans and 400/500 mono): the production CSP serves fonts from `'self'` only | lot 1 |
+| D6 | The rules live in a project skill, `web-design`, which Claude loads before any visual change, rather than in a document nobody opens; a departure from it is written into it in the same PR | maintainer, 2026-12-10 |
+
+## 3. Tokens (lot 1)
+
+| Role | Dark | Light | Contrast on surface (dark / light) |
+|---|---|---|---|
+| Canvas | `#0b0d10` | `#f4f4f2` | — |
+| Surface | `#111418` | `#fafaf9` | — |
+| Surface raised | `#171b21` | `#ffffff` | — |
+| Ink | `#e6e8eb` | `#0b0d10` | 15.0 / 18.6 |
+| Ink secondary | `#a8b0bc` | `#4b5563` | 8.4 / 7.2 |
+| Ink muted | `#8a94a3` | `#636c7a` | 6.0 / 5.1 |
+| Hairline | `#222831` | `#e2e2de` | 1.25 / 1.24 |
+| Axis | `#2c333d` | `#c4c3ba` | 1.45 / 1.70 |
+| Control border | `#3a424e` | `#c9c8c0` | 1.82 / 1.61 |
+| Accent | `#f2a93b` | `#9a5b00` | 9.3 / 5.2 |
+| Accent ink (text on accent) | `#0b0d10` | `#ffffff` | 9.7 / 5.4 |
+| Accent soft (selected segment) | `#2a2418` | `#fbefd9` | accent on it: 7.7 / 4.8 |
+| Accent line (selected border) | `#6b4a16` | `#e3c48a` | — |
+| Focus | `#ffc56b` | `#9a5b00` | 11.8 / 5.2 |
+
+Radii 2, 3, 4, 6 px (were 3, 5, 8, 12). Control heights `h-control-sm` 32 px,
+`h-control` 36 px, `h-control-lg` 40 px. Page width `max-w-page` 1,400 px. The series,
+status, P&L, divergent and sequential palettes are those of WP 01; on the new dark
+surface every series colour passes 3:1 (3.7 to 6.0, `web/palette-report.txt`).
+
+## 4. Lots
+
+| Lot | Content | Status |
+|---|---|---|
+| 1 | Guide (`web-design` skill) and tokens | Done |
+| 2 | `shared/ui` to the guide: control heights on `Input`, `Field`, `Combobox`, selects and `Button`; field labels in sentence case; `Segmented` at `h-control-sm` with the accent-soft selected state; panel header row; replace the three arbitrary page widths with `max-w-page` | To do |
+| 3 | Home page: hero with the headline price, the surface in the new look, the module grid, the code and test figures; no market tape (D3) | To do |
+| 4 | Pricing: the workbench form (D4), the product picker as a searchable list that becomes a picker above the form on a phone (#508), results as headline figure, error and bias rows, time split, sensitivity table, model `dl`, diagnostics tabs; the truncated selects (#510) | To do |
+| 5 | Scripting: the editor layout of the mockup (library picker in a toolbar, editor, parser status and event timeline, results under the editor, Run / Assistant / Reference panel) | To do |
+| 6 | The other pages and the charts: Market, Credit (the table on a phone, #509), Simulation, Products, About, Infrastructure; one chart look across visx, lightweight-charts and the 3D surfaces | To do |
+
+Each lot is one PR, checked with the skill's screenshot procedure in both themes at
+1440 and 390 px.

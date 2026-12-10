@@ -203,6 +203,9 @@ a book's name or layout away.
 - Any new engine or instrument comes with its test in `tests/`, preferably a *property* test
   (call-put parity, `in + out = vanilla`, monotonicity bounds, convergence order measured in
   log-log) rather than a simple numeric equality.
+- **Any visual change to the site** (component, page, form, table, chart, `theme.css`) follows the `web-design`
+  skill (WP 35, direction A): tokens only, the workbench form and result patterns, and a screenshot check in
+  both themes at 1440 and 390 px.
 - The rewritten front end is in `main`; the old code is gone (`web/src/` = `app/`,
   `features/`, `shared/`). Rules checked by ESLint and `web/tests/discipline.test.ts`: a
   feature does not import another feature, `shared/` imports neither `features/` nor `app/`,

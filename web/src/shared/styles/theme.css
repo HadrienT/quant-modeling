@@ -1,7 +1,10 @@
 @import "tailwindcss";
 
 /*
- * Single source of visual truth — blueprint WP 01.
+ * Single source of visual truth — blueprint WP 01, values from WP 35
+ * (direction A, "desk terminal"): near-black surfaces, one amber accent for
+ * the interface, the validated series palette for data. The rules for using
+ * these tokens are in .claude/skills/web-design/SKILL.md.
  * Dark is the default (ADR-009). Light is complete and maintained.
  * WebGL cannot read these variables: shared/styles/tokens.ts bridges them.
  * No hard-coded hex outside this file (enforced by a discipline test, WP 12).
@@ -13,10 +16,13 @@
  */
 
 @theme {
+	/* IBM Plex, self-hosted (@fontsource, imported in main.tsx): the CSP
+	 * allows fonts from 'self' only. */
 	--font-sans:
-		system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+		"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica,
+		Arial, sans-serif;
 	--font-mono:
-		"JetBrains Mono", ui-monospace, "SF Mono", "Menlo", "Consolas",
+		"IBM Plex Mono", ui-monospace, "SF Mono", "Menlo", "Consolas",
 		"Liberation Mono", monospace;
 
 	/* Restricted type scale — 5 sizes; density comes from line-height (WP 01 §5) */
@@ -33,24 +39,42 @@
 	--text-xl: 1.5rem;
 	--text-xl--line-height: 1.9rem;
 
-	--radius-xs: 3px;
-	--radius-sm: 5px;
-	--radius-md: 8px;
-	--radius-lg: 12px;
+	/* Crisp corners (WP 35): controls 3px, panels 4px, nothing rounder than 6px */
+	--radius-xs: 2px;
+	--radius-sm: 3px;
+	--radius-md: 4px;
+	--radius-lg: 6px;
+
+	/* Control heights (WP 35): every input, select, button and segmented
+	 * control of a form uses one of these, so rows line up. h-control-sm for
+	 * dense toolbars and segmented controls, h-control for form fields, h-control-lg
+	 * for a page's primary action. */
+	--spacing-control-sm: 2rem;
+	--spacing-control: 2.25rem;
+	--spacing-control-lg: 2.5rem;
+
+	/* Page width (WP 35): max-w-page for content pages; workbenches (Pricing,
+	 * Scripting) use the full width with fixed side columns. */
+	--container-page: 87.5rem;
 
 	/* ── Dark palette (default) ──────────────────────────────────────────── */
-	--color-canvas: #0b0e13;
-	--color-surface: #141922;
-	--color-surface-raised: #1b212c;
-	--color-ink: #f2f5f8;
-	--color-ink-secondary: #a9b4c2;
-	--color-ink-muted: #7d8899;
-	--color-hairline: #212936;
-	--color-axis: #38414f;
+	--color-canvas: #0b0d10;
+	--color-surface: #111418;
+	--color-surface-raised: #171b21;
+	--color-ink: #e6e8eb;
+	--color-ink-secondary: #a8b0bc;
+	--color-ink-muted: #8a94a3;
+	--color-hairline: #222831;
+	--color-axis: #2c333d;
+	--color-control-border: #3a424e;
 
-	--color-accent: #3987e5;
-	--color-accent-ink: #ffffff;
-	--color-focus: #7fb2ee;
+	/* The accent is for the interface only (selection, primary action, the
+	 * figure a page exists to show); data never uses it (WP 35). */
+	--color-accent: #f2a93b;
+	--color-accent-ink: #0b0d10;
+	--color-accent-soft: #2a2418;
+	--color-accent-line: #6b4a16;
+	--color-focus: #ffc56b;
 
 	/* Series palette — fixed order, never cycled (WP 01 §2) */
 	--color-series-1: #3987e5;
@@ -94,18 +118,21 @@
 :root[data-theme="light"] {
 	color-scheme: light;
 
-	--color-canvas: #f5f5f3;
-	--color-surface: #fbfaf9;
+	--color-canvas: #f4f4f2;
+	--color-surface: #fafaf9;
 	--color-surface-raised: #ffffff;
-	--color-ink: #0b0e13;
+	--color-ink: #0b0d10;
 	--color-ink-secondary: #4b5563;
-	--color-ink-muted: #6b7280;
-	--color-hairline: #e4e4e1;
-	--color-axis: #c3c2b7;
+	--color-ink-muted: #636c7a;
+	--color-hairline: #e2e2de;
+	--color-axis: #c4c3ba;
+	--color-control-border: #c9c8c0;
 
-	--color-accent: #2a78d6;
+	--color-accent: #9a5b00;
 	--color-accent-ink: #ffffff;
-	--color-focus: #2a78d6;
+	--color-accent-soft: #fbefd9;
+	--color-accent-line: #e3c48a;
+	--color-focus: #9a5b00;
 
 	--color-series-1: #2a78d6;
 	--color-series-2: #eb6834;
@@ -139,17 +166,20 @@
 	:root:not([data-theme="dark"]):not([data-theme="light"]) {
 		color-scheme: light;
 
-		--color-canvas: #f5f5f3;
-		--color-surface: #fbfaf9;
+		--color-canvas: #f4f4f2;
+		--color-surface: #fafaf9;
 		--color-surface-raised: #ffffff;
-		--color-ink: #0b0e13;
+		--color-ink: #0b0d10;
 		--color-ink-secondary: #4b5563;
-		--color-ink-muted: #6b7280;
-		--color-hairline: #e4e4e1;
-		--color-axis: #c3c2b7;
-		--color-accent: #2a78d6;
+		--color-ink-muted: #636c7a;
+		--color-hairline: #e2e2de;
+		--color-axis: #c4c3ba;
+		--color-control-border: #c9c8c0;
+		--color-accent: #9a5b00;
 		--color-accent-ink: #ffffff;
-		--color-focus: #2a78d6;
+		--color-accent-soft: #fbefd9;
+		--color-accent-line: #e3c48a;
+		--color-focus: #9a5b00;
 		--color-series-1: #2a78d6;
 		--color-series-2: #eb6834;
 		--color-series-3: #1baf7a;
