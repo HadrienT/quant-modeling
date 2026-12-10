@@ -12,14 +12,14 @@
  * of Albrecher, Mayer, Schoutens & Tistaert (2007) keeps phi continuous in u
  * (no branch cut crossed), as Kahl & Jaeckel (2005) and Lord & Kahl (2010)
  * show. The integral runs on panels [0,1], [1,2], [2,4], ... each integrated
- * by adaptive Gauss-Kronrod (7, 15) to 1e-15 relative, until a panel adds
- * nothing. Against Lewis's 18-digit reference prices it agrees to about
+ * by adaptive Gauss-Kronrod (7, 15) to 1e-13 relative, until a panel adds
+ * nothing (lewis_fourier.hpp). Against Lewis's 18-digit reference prices it agrees to about
  * 1e-12 (see the tests).
  */
-#include <algorithm>
+#include "lewis_fourier.hpp"
+
 #include <cmath>
 #include <complex>
-#include <functional>
 
 namespace quantModeling::test_support
 {
@@ -44,56 +44,10 @@ namespace quantModeling::test_support
 
         double call(double K) const
         {
-            const double k = std::log(S / K) + (r - q) * T;
-            const auto f = [&](double u)
-            {
-                const std::complex<double> w =
-                    std::exp(std::complex<double>(0.0, u * k)) * phi(std::complex<double>(u, -0.5));
-                return w.real() / (u * u + 0.25);
-            };
-            double integral = integrate(f, 0.0, 1.0);
-            for (double a = 1.0; a < 1e6; a *= 2.0)
-            {
-                const double piece = integrate(f, a, 2.0 * a);
-                integral += piece;
-                if (std::abs(piece) < 1e-17 * std::abs(integral))
-                    break;
-            }
-            return S * std::exp(-q * T) - std::sqrt(S * K) * std::exp(-0.5 * (r + q) * T) / M_PI * integral;
+            return lewis_call([this](std::complex<double> u)
+                              { return phi(u); }, S, K, r, q, T);
         }
 
         double put(double K) const { return call(K) - S * std::exp(-q * T) + K * std::exp(-r * T); }
-
-      private:
-        static double integrate(const std::function<double(double)> &f, double a, double b, int depth = 0)
-        {
-            // Gauss-Kronrod (7, 15) nodes and weights on [-1, 1].
-            static const double xk[8] = {0.991455371120812639, 0.949107912342758525, 0.864864423359769073,
-                                         0.741531185599394440, 0.586087235467691130, 0.405845151377397167,
-                                         0.207784955007898468, 0.000000000000000000};
-            static const double wk[8] = {0.022935322010529225, 0.063092092629978553, 0.104790010322250184,
-                                         0.140653259715525919, 0.169004726639267903, 0.190350578064785410,
-                                         0.204432940075298892, 0.209482141084727828};
-            static const double wg[4] = {0.129484966168869693, 0.279705391489276668, 0.381830050505118945,
-                                         0.417959183673469388};
-            const double c = 0.5 * (a + b), h = 0.5 * (b - a);
-            double kronrod = wk[7] * f(c), gauss = wg[3] * f(c);
-            for (int i = 0; i < 7; ++i)
-            {
-                const double s = f(c - h * xk[i]) + f(c + h * xk[i]);
-                kronrod += wk[i] * s;
-                if (i % 2 == 1)
-                    gauss += wg[i / 2] * s;
-            }
-            kronrod *= h;
-            gauss *= h;
-            // The Kronrod estimate is far better than |K - G|: stopping at
-            // 1e-13 leaves errors near rounding, and the absolute floor keeps
-            // panels whose value is rounding noise from recursing forever.
-            if (depth >= 20 || std::abs(kronrod - gauss) <= 1e-13 * std::abs(kronrod) ||
-                std::abs(kronrod - gauss) < 1e-16 * (b - a))
-                return kronrod;
-            return integrate(f, a, c, depth + 1) + integrate(f, c, b, depth + 1);
-        }
     };
 } // namespace quantModeling::test_support

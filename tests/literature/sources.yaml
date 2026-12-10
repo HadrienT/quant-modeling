@@ -64,3 +64,21 @@ sources:
   - doc_key: von-sydow-et-al-2015-benchop-benchmarking-project-option
     citation: "von Sydow, L. et al. (2015). BENCHOP - The BENCHmarking project in Option Pricing. International Journal of Computer Mathematics 92(12), 2361-2379."
     url: https://doi.org/10.1080/00207160.2015.1072172
+  - doc_key: dhalluin-forsyth-vetzal-2005-jump-diffusion
+    citation: "d'Halluin, Y., Forsyth, P.A. & Vetzal, K.R. (2005). Robust numerical methods for contingent claims under jump diffusion processes. IMA Journal of Numerical Analysis 25(1), 87-112."
+    url: https://cs.uwaterloo.ca/~paforsyt/jump.pdf
+  - doc_key: arxiv-1804.09043
+    citation: "Patel, K.S. & Mehra, M. (2018). Compact finite difference method for pricing European and American options under jump-diffusion models. arXiv:1804.09043."
+    url: https://arxiv.org/abs/1804.09043
+  - doc_key: kou-2002-jump-diffusion-model-option
+    citation: "Kou, S.G. (2002). A jump-diffusion model for option pricing. Management Science 48(8), 1086-1101."
+    url: https://doi.org/10.1287/mnsc.48.8.1086.166
+  - doc_key: kou-wang-2004-option-pricing-double-exponential
+    citation: "Kou, S.G. & Wang, H. (2004). Option pricing under a double exponential jump diffusion model. Management Science 50(9), 1178-1192."
+    url: https://doi.org/10.1287/mnsc.1030.0163
+  - doc_key: merton-1976-option-pricing-when-underlying
+    citation: "Merton, R.C. (1976). Option pricing when underlying stock returns are discontinuous. Journal of Financial Economics 3(1-2), 125-144."
+    url: https://doi.org/10.1016/0304-405X(76)90022-2
+  - doc_key: bates-1996-jumps-stochastic-volatility-exchange
+    citation: "Bates, D.S. (1996). Jumps and stochastic volatility: exchange rate processes implicit in Deutsche Mark options. Review of Financial Studies 9(1), 69-107."
+    url: https://doi.org/10.1093/rfs/9.1.69
