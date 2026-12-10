@@ -1,0 +1,12 @@
+# The documents the literature corpus cites (blueprint/wp/34-literature-corpus.md).
+# Each `doc_key` is the document's key in the kbase (AgenticEnv, collection quant):
+# `kb_search` with `doc_keys: [<doc_key>]` or `kb_get_section` reaches the page a
+# case's `provenance.locator` names. testLiteratureCorpus refuses a case whose
+# doc_key is not listed here.
+
+sources:
+  - doc_key: hull-options-futures-other-derivatives-11e
+    citation: "Hull, J.C. (2021). Options, Futures, and Other Derivatives, 11th ed. Pearson."
+  - doc_key: longstaff-schwartz-2001-lsm
+    citation: "Longstaff, F.A. & Schwartz, E.S. (2001). Valuing American options by simulation: a simple least-squares approach. Review of Financial Studies 14(1), 113-147."
+    url: https://escholarship.org/uc/item/43n1k4jb

@@ -1,0 +1,105 @@
+# WP 34 — Literature reference corpus: published values and identities as tests
+
+| | |
+|---|---|
+| **Status** | *In progress* (2026-12-09). Lot 0: corpus format, the C++ runner `testLiteratureCorpus` and the migration of the 64 literature cases of AgenticEnv (Hull 11e, Longstaff-Schwartz 2001) done; the 5 trinomial and PDE cases flagged for #410 and #411 pass since those fixes and lost the flag. Pointing qmharness at the repo (AgenticEnv side) remains. Lots 1 to 14 to do, one domain per lot, each reviewed before the next starts (decision D2). |
+| **Depends on** | the kbase `quant` collection, where the papers were ingested on 2026-12-09; no other work package |
+| **Unlocks** | every engine checked by CI against a published value or an exact identity, with the source traced to a page or an equation; the discrepancies found become issues |
+| **Tracking** | #481 |
+
+## 1. Why
+
+On 2026-12-05 a survey looked for every closed form, degenerate case and published reference value that bears on a product or model of the library. Its report sits in AgenticEnv (`documents/research/closed-form-oracles/report.md`). The papers it selected were then fetched and ingested in the kbase: 48 open copies on 2026-12-08, and 132 of the 191 paywalled ones on 2026-12-09. Their tables were read by a vision model and cross-checked against the text pipeline, and each paper's manifest entry says how many table values stayed unconfirmed.
+
+Until now the library used this literature in three ways, none of them enough:
+
+| Where | What | Limit |
+|---|---|---|
+| `~/AgenticEnv/benchmarks/golden/*.yaml` | about 160 qmharness cases (Hull 11e, Longstaff-Schwartz 2001, Heston after Cui et al. and Choi-Kwok) | outside this repository: **CI never runs them**; only the local Stop hook does |
+| `tests/*.cpp` | a few values copied by hand, a paper named in a comment | no locator (table, page), no provenance status, nothing that says which values come from where |
+| `tests/*.cpp` property tests | parity, monotonicity, convergence slopes | written case by case, not from the list of identities the literature gives |
+
+The survey's conclusion is the plan of this work package: two layers, and **the second matters more than the first**.
+
+1. **Published values (golden layer).** A value printed in a paper, pinned with its tolerance and its provenance. Worth it where the value is independent: Lewis's Heston prices, Andersen-Lake-Offengenden, Linetsky, Fusai-Abrahams-Sgarra, Broadie-Glasserman-Kou, Ju, Broadie-Jain, BENCHOP and BENCHOP-SLV, the Markit CDS examples.
+2. **Identities (property layer).** Two outputs of our own code that a paper proves equal, or a bound or a convergence order. They scale to models with no closed form: McDonald-Schroder put-call symmetry for every American engine, Carr-Lee put-call symmetry for barriers under Heston, Gyöngy for local vol and SLV, Hull-White and Romano-Touzi mixing for Heston, Jamshidian and Henrard for rates, Brigo-Masetti for the CVA of a swap.
+
+## 2. Decisions
+
+| # | Decision | Taken |
+|---|---|---|
+| D1 | The corpus lives **in this repository**, in `tests/literature/`, and CI runs it. qmharness reads it from here instead of keeping its own copy. The production cases (those that run through `api/app` on a stored market) stay in AgenticEnv for now. | maintainer, 2026-12-09 |
+| D2 | **One domain per lot**, each in its own PR, with a stop for review at each lot boundary. | maintainer, 2026-12-09 |
+| D3 | A library value that misses a published one is **never** fixed by loosening the tolerance. The case gets `known_issue` pointing at a GitHub issue, as #467 and #471 already do. | this WP, following the qmharness rule |
+| D4 | A closed form the library lacks (Stulz, Antonov-Spector at ρ = 0, Linetsky, Andersen-Lake-Offengenden) enters first as a **test oracle** in `tests/support/`. It moves into the library only when a product needs it, through its own issue. | this WP |
+| D5 | No value read by the vision model is pinned without a second check: the PDF page read again, or the value recomputed by an independent route (a closed form, a parity, a converged engine). The case records which check was made. | this WP |
+
+## 3. Corpus format
+
+One YAML file per source or per closely related group of sources, in `tests/literature/`. A case keeps the qmharness `CaseSpec` fields (so both readers share the files) and adds a mandatory `provenance` block:
+
+```yaml
+- id: ju1998_put_S100_q004
+  family: golden
+  instrument: EquityAmericanOption
+  model: black_scholes
+  method: pde
+  engine: pde
+  inputs: {option_type: put, spot: 100.0, strike: 100.0, rate: 0.08, dividend: 0.04, vol: 0.2, maturity_years: 3.0}
+  expected: {price: 8.9438}   # the "TRUE" column, as published
+  tolerance: {abs: 1.0e-4}    # the source's 4 decimals; tighter for a value printed with more digits
+  provenance:
+    doc_key: ju-1998-pricing-american-option-approximating
+    locator: "Table 2, row (100, 0.04), column TRUE"
+    status: IND        # IND | HAUG | ERRATUM | RECOMP | QL-HP | QL-REG | UNV (report §"ready values")
+    checked: pdf       # pdf | recomputed | both
+  known_issue: null
+  tags: [american, literature]
+```
+
+Rules enforced by the runner:
+- `provenance` is required, and `doc_key` must name a document of the kbase (checked against a list exported with the corpus).
+- `status: QL-REG` or `UNV` is refused in `family: golden`: such a value is a cross-engine check at most (the report's rule).
+- `checked` is required (D5).
+
+## 4. Runners
+
+| Reader | What it runs | Where |
+|---|---|---|
+| `tests/testLiteratureCorpus.cpp` (GoogleTest) | every case whose `(instrument, model, method)` has a C++ dispatch entry, i.e. every engine of the library, including those the Python bindings do not expose (Heston COS, SABR, short-rate models, credit, xVA) | `ctest`, so CI and `scripts/test_affected.py` |
+| qmharness (`qm_run`) | the cases its Python API table can price | local, the Stop hook |
+
+The C++ runner parses YAML with `yaml-cpp` (one line in `vcpkg.json`), creates one GoogleTest instance per case so that `gtest_discover_tests` gives each case its own ctest entry, and prices through `default_registry()` or through the engine's own entry point. A `known_issue` case that still fails is skipped with the issue in its message; one that now passes fails, asking for the `known_issue` to be dropped, so a fix never goes unnoticed.
+
+Identities are ordinary GoogleTest property tests in the domain's test file, each with the source (`doc_key`, equation or section) in a comment, and, where an identity holds on every engine, a parameterised suite over the registry's pairs.
+
+## 5. Lots
+
+Each lot: extract the domain's tables from the kbase (`kb_get_section`), check each value (D5), write the cases and the identity tests, run them, open an issue per discrepancy, and update this table. The source list of each lot is the survey's table for its area; the main independent values are named here.
+
+| Lot | Domain | Main published values | Main identities |
+|---|---|---|---|
+| 0 | Infrastructure | migration of the literature cases of AgenticEnv (Hull 11e, Longstaff-Schwartz 2001) | — |
+| 1 | Model-free identities on every engine | — | Merton 1973 bounds, parity and strike convexity; homogeneity and Reiss-Wystup; Breeden-Litzenberger; BS-PDE residual on Greeks; implied-vol round trip (Jäckel) |
+| 2 | Americans | Andersen-Lake-Offengenden 2016 (its Tables 1-2 give the early-exercise *premium*, American − European, not the price); Ju 1998 Tables 2 and 5 (prices and deltas); Broadie-Detemple 1996 grid; BENCHOP problem 1 | McDonald-Schroder symmetry on tree, PDE and LSM; call with q = 0 = European; perpetual limit; tree orders (CRR, Leisen-Reimer) |
+| 3 | Barriers, digitals, lookbacks | Fusai-Abrahams-Sgarra 2006 (exact discrete barrier, 10 to 10⁶ dates); Broadie-Glasserman-Kou 1997 and 1999; Kunitomo-Ikeda double barriers; BENCHOP barrier | in + out = vanilla; digital identities; Carr-Lee put-call symmetry; BGK shift order; Rannacher and Pooley-Vetzal-Forsyth slopes on the PDE |
+| 4 | Asians and single-asset exotics | Linetsky 2004 (the seven standard cases); Kim et al. 2016 (geometric under Heston) | one fixing = European; σ → 0; geometric ≤ arithmetic; Rogers-Shi and Curran bounds; discrete → continuous at O(1/N) |
+| 5 | Heston and stochastic-vol mixing | Lewis 18-digit prices; Kahl-Jäckel; Fang-Oosterlee COS; BENCHOP problem 4 | ξ → 0 = BS with integrated variance; Hull-White and Romano-Touzi mixing; Lewis = COS = Carr-Madan; ρ = 0 symmetric smile; #471 |
+| 6 | Jumps | BENCHOP problem 5; Patel-Mehra reference values (Merton European and American); Kou-Wang | λ = 0 gives the diffusion; Merton series = Fourier = MC |
+| 7 | Local vol and SLV | BENCHOP-SLV (QLSV and Heston calls and double no-touch, Feller violated) | Dupire on a flat surface; Gyöngy round trip Heston → Dupire → reprice; SLV with L ≡ 1 = Heston |
+| 8 | SABR, CEV, Bachelier, rough Bergomi | Antonov-Spector exact price at ρ = 0 (generated, D4) | β = 1 and β = 0 limits; ν → 0 = CEV; Schachermayer-Teichmann order 3; rough Bergomi E[V_t] = ξ₀(t) and H = ½ |
+| 9 | Multi-asset and quanto | Stulz 1982; Margrabe; BENCHOP spread | max + min parities; one asset = BS; ρ = 1 limits; Deelstra and comonotonic bounds; quanto limits |
+| 10 | Volatility derivatives | Broadie-Jain 2008 Tables 3 to 7; Demeterfi-Derman-Kamal-Zou Table 1 | strike replication; Heston K_var closed form; ATM IV ≤ vol strike ≤ √K_var |
+| 11 | Rates and hybrids | Henrard 2009, Jamshidian; Fusai-Roncoroni CIR bond options; BENCHOP-SLV Heston-Hull-White | curve repricing; Ho-Lee limit; caplet = bond put; cap − floor = swap; BS + HW = Black on the forward |
+| 12 | FX and commodity | Clark 2011 and Reiswich-Wystup conventions; Schwartz-Smith | Garman-Kohlhagen = BS with q = r_f; currency reversal; Schwartz-Smith → Black-76 |
+| 13 | Credit | ISDA CDS Standard Model examples; O'Kane §7.8 | credit triangle; bootstrap round trip; Merton structural parities; Black-Cox |
+| 14 | xVA and regulatory capital | Gregory 2020 §15.6 and Table 21.4 (as soft checks); BCBS SA-CCR worked examples (collection `regulation`) | normal exposure closed forms; option martingale CVA = LGD·V₀·PD; Brigo-Masetti swaption strip; Burgard-Kjaer and Piterbarg limits |
+
+The survey also lists what has **no** published oracle (mountain ranges, autocalls, correlation and dispersion swaps, Heston barriers): those keep only degenerate reductions and cross-engine checks, never a golden value.
+
+## 6. Acceptance
+
+- Every case and every identity test cites a kbase `doc_key` with a locator.
+- No value from a table read by the vision model is pinned without the check of D5.
+- CI runs the corpus; a lot is done when its cases pass or carry a `known_issue` with an open issue.
+- This work package's status row says which lots are done and which discrepancies they found.

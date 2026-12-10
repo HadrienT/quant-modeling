@@ -382,6 +382,7 @@ if(QM_BUILD_TESTS)
   enable_testing()
 
   find_package(GTest CONFIG REQUIRED)
+  find_package(yaml-cpp CONFIG REQUIRED)
 
   add_executable(quantModeling_tests
     tests/testAADNumber.cpp
@@ -429,6 +430,7 @@ if(QM_BUILD_TESTS)
     tests/testScriptSeasoned.cpp
     tests/testSimulationEngine.cpp
     tests/testBSAna.cpp
+    tests/testLiteratureCorpus.cpp
     tests/testQuanto.cpp
     tests/testBSMC.cpp
     tests/testAsianOption.cpp
@@ -540,12 +542,15 @@ if(QM_BUILD_TESTS)
     PRIVATE
       quantModeling
       GTest::gtest_main
+      yaml-cpp::yaml-cpp
   )
 
   # The script library (blueprint WP 19 lot G2 prices every product of it).
   target_compile_definitions(quantModeling_tests PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
     QM_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data"
+    # The literature reference corpus (blueprint WP 34).
+    QM_LITERATURE_DIR="${PROJECT_SOURCE_DIR}/tests/literature"
   )
 
   target_compile_options(quantModeling_tests PRIVATE
