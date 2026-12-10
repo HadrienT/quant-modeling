@@ -6,6 +6,7 @@ import { Disclaimer, SectionLabel, cn } from "@/shared/ui";
 import { useNavPages } from "@/shared/session";
 import { AddToPortfolio } from "./AddToPortfolio";
 import { ComputeDevicePicker } from "./ComputeDevicePicker";
+import { EngineAdvanced } from "./EngineAdvanced";
 import { EngineChoice } from "./EngineChoice";
 import { ResultsPanel } from "./ResultsPanel";
 import { ScriptedPanel } from "./ScriptedPanel";
@@ -76,12 +77,24 @@ export default function PricingPage() {
 									summary: mcSummary(wb.values, wb.device),
 									// a closed form runs on no device: only Monte Carlo
 									// chooses one
-									slot: wb.descriptor.gpu ? (
-										<ComputeDevicePicker
-											device={wb.device}
-											onChange={wb.setDevice}
-										/>
-									) : undefined,
+									slot: (
+										<>
+											{wb.descriptor.gpu && (
+												<ComputeDevicePicker
+													device={wb.device}
+													onChange={wb.setDevice}
+												/>
+											)}
+											{wb.descriptor.scripted &&
+												wb.descriptor.scripted.market !== "rates" && (
+													<EngineAdvanced
+														secondOrder={wb.secondOrder}
+														onSecondOrder={wb.setSecondOrder}
+														device={wb.device}
+													/>
+												)}
+										</>
+									),
 								}
 							: undefined
 					}
@@ -112,6 +125,7 @@ export default function PricingPage() {
 							values={wb.pricedValues}
 							engine={wb.engine}
 							device={wb.device}
+							onSecondOrder={wb.setSecondOrder}
 						/>
 						{wb.descriptor.scripted && (
 							<div className="mt-4">

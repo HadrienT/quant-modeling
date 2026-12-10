@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { PricingResult } from "@/shared/api";
 import { Badge } from "@/shared/ui";
 import { Uncertainty } from "@/shared/ui/density";
@@ -86,6 +87,7 @@ export function ScriptGreeks({
 	zeroDeltaNote,
 	secondOrder,
 	names = [],
+	footer,
 }: {
 	risks: Risk[];
 	/** the underlyings' tickers, spot(0) first, to name their greeks */
@@ -94,6 +96,8 @@ export function ScriptGreeks({
 	zeroDeltaNote?: string;
 	/** gamma, vanna and volga when the request asked for them, and how */
 	secondOrder?: { greeks: PricingResult["greeks"]; method: string };
+	/** what the table leaves out and how to get it (the Pricing page's) */
+	footer?: ReactNode;
 }) {
 	const grid = risks.filter((r) => GRID.test(r.label));
 	// An equity forward curve's pillars (a dividend yield among them) go to
@@ -197,6 +201,7 @@ export function ScriptGreeks({
 					correlated).
 				</p>
 			)}
+			{footer}
 		</section>
 	);
 }

@@ -159,4 +159,56 @@ describe("pricing workbench", () => {
 		// forward-start note any more)
 		expect(within(greeks).getByText(/Exactly zero/)).toHaveTextContent(/Delta/);
 	});
+
+	it("offers gamma, vanna and volga on a script, and asks for them in one click (issue 430)", async () => {
+		const bodies: { second_order?: boolean }[] = [];
+		server.use(
+			http.post("*/price/scripted-product", async ({ request }) => {
+				const body = (await request.json()) as { second_order?: boolean };
+				bodies.push(body);
+				return HttpResponse.json(
+					pricingResponse({
+						risks: [
+							{ label: "spot", value: 0.52, std_error: 0.003 },
+							{ label: "vol", value: 38.1, std_error: 0.2 },
+						],
+						warnings: [],
+						...(body.second_order
+							? {
+									greeks: {
+										...pricingResponse().greeks,
+										gamma: 0.0154,
+										gamma_std_error: 0.0001,
+										vanna: 0.0002,
+										vanna_std_error: 0.001,
+										volga: -1.4,
+										volga_std_error: 0.02,
+									},
+									second_order_method: "bump on the adjoint",
+								}
+							: {}),
+					}),
+				);
+			}),
+		);
+		renderWorkbench("?product=script-athena-autocall&engine=mc");
+		const greeks = await screen.findByRole("region", { name: "Greeks" });
+		expect(bodies[0]!.second_order).toBeUndefined();
+		expect(within(greeks).getByText(/Theta: not computed/)).toBeInTheDocument();
+		fireEvent.click(
+			within(greeks).getByRole("button", { name: "Compute them" }),
+		);
+		// the panel reloads: the region is a new element
+		const gamma = await screen.findByRole("row", { name: /^Gamma/ });
+		const after = screen.getByRole("region", { name: "Greeks" });
+		expect(bodies.at(-1)!.second_order).toBe(true);
+		expect(gamma).toHaveTextContent("±");
+		// a vanna inside its own error bar is said to be noise
+		expect(
+			within(after).getByRole("row", { name: /^Vanna/ }),
+		).toHaveTextContent("not significant");
+		expect(
+			within(after).getByRole("button", { name: /first order only/ }),
+		).toBeInTheDocument();
+	});
 });

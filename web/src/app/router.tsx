@@ -149,6 +149,8 @@ const priceRoute = createRoute({
 		device: z.enum(["cpu", "gpu", "auto"]).optional(),
 		// the Diagnostics section open (WP 28, lot U3)
 		diag: z.boolean().optional(),
+		// gamma, vanna and volga asked of a script (issue 430)
+		so: z.boolean().optional(),
 	}).parse,
 	component: PricingPage,
 });
