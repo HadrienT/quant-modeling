@@ -26,13 +26,14 @@ export function HullWhiteFields({
 	const set = (patch: Partial<HullWhiteInputs>) =>
 		onChange({ ...value, ...patch });
 	return (
-		<fieldset className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+		<fieldset className="grid grid-cols-2 gap-3">
 			<legend className="col-span-full mb-1 font-mono text-2xs tracking-wide text-ink-muted uppercase">
 				Hull-White short rate
 			</legend>
 			<label className="flex flex-col gap-1 text-sm">
 				<LabelText>Curve</LabelText>
 				<Select
+					className="w-full"
 					value={value.currency}
 					onChange={(e) =>
 						set({ currency: e.target.value as HullWhiteInputs["currency"] })

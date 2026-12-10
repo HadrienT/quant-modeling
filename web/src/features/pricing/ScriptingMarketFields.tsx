@@ -34,7 +34,7 @@ export function ScriptingMarketFields(props: {
 	onSeed: (v: string) => void;
 }) {
 	return (
-		<div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+		<div className="grid grid-cols-2 gap-4">
 			<Field
 				label="Valuation date"
 				type="date"
@@ -80,6 +80,7 @@ export function ScriptingMarketFields(props: {
 			<label className="flex flex-col gap-1 text-sm">
 				<LabelText>Day count</LabelText>
 				<Select
+					className="w-full"
 					value={props.dayCount}
 					onChange={(e) => props.onDayCount(e.target.value as DayCount)}
 				>

@@ -30,6 +30,7 @@ export function UnderlyingsFields(props: {
 				<label className="flex flex-col gap-1 text-sm">
 					<LabelText>Pays in</LabelText>
 					<Select
+						className="w-full"
 						value={u.currency}
 						onChange={(e) => u.setCurrency(e.target.value)}
 					>

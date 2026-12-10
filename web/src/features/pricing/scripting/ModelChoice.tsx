@@ -23,10 +23,11 @@ export function ModelChoice(props: {
 	const rec = props.model === "auto" ? props.recommendation : null;
 	return (
 		<div className="flex flex-col gap-2">
-			<div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+			<div className="grid grid-cols-2 gap-4">
 				<label className="col-span-2 flex flex-col gap-1 text-sm">
 					<LabelText>Model</LabelText>
 					<Select
+						className="w-full"
 						value={props.model}
 						onChange={(e) => props.onModel(e.target.value as ScriptModel)}
 					>
@@ -40,7 +41,7 @@ export function ModelChoice(props: {
 				{props.model !== "black_scholes" &&
 					props.model !== "hull_white" &&
 					!props.multi && (
-						<div className="flex min-w-72 flex-col gap-1 text-sm">
+						<div className="col-span-2 flex flex-col gap-1 text-sm">
 							<LabelText>Ticker</LabelText>
 							<TickerSelect
 								value={props.ticker}

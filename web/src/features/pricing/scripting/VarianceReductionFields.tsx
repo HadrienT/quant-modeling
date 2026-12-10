@@ -65,13 +65,19 @@ export function VarianceReductionFields({
 			<label className="flex flex-col gap-1 text-sm">
 				<LabelText>Sampler</LabelText>
 				<Select
+					className="w-full"
 					value={value.sampler}
 					onChange={(e) =>
 						onChange({ ...value, sampler: e.target.value as Sampler })
 					}
 				>
 					<option value="pseudo">Pseudo-random</option>
-					<option value="sobol">Sobol RQMC + bridge</option>
+					<option
+						value="sobol"
+						title="Sobol randomised quasi-Monte Carlo with a Brownian bridge"
+					>
+						Sobol + bridge
+					</option>
 					<option value="stratified">Stratified W(T)</option>
 				</Select>
 			</label>

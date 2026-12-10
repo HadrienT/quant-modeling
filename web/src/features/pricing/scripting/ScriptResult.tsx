@@ -20,26 +20,29 @@ export function ScriptResult({ result: r }: { result: PricingResult }) {
 	}, [r]);
 	return (
 		<div ref={ref} className="flex scroll-mt-20 flex-col gap-4">
-			<div className="rounded-md border border-hairline bg-surface p-4">
-				<div className="flex items-baseline justify-between gap-4">
+			<div className="rounded-sm border border-hairline bg-surface">
+				<div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-2">
 					<SectionLabel>Present value · on {deviceLabel(r)}</SectionLabel>
 					<ComputeTime computeMs={r.compute_ms} roundTripMs={r.round_trip_ms} />
 				</div>
-				<ComputeBreakdown timings={r.timings} engine="mc" />
-				<div className="mt-1">
+				<div className="flex flex-col gap-3 px-4 py-4">
 					<Uncertainty
 						value={r.npv}
 						stdError={r.mc_std_error}
 						magnitude="price"
 						emphasis
 					/>
+					<ComputeBreakdown timings={r.timings} engine="mc" />
+					<McAccuracy r={r} />
+					{r.diagnostics && (
+						<details className="text-2xs text-ink-muted">
+							<summary className="cursor-pointer select-none">
+								Engine details
+							</summary>
+							<p className="mt-1 font-mono break-words">{r.diagnostics}</p>
+						</details>
+					)}
 				</div>
-				<McAccuracy r={r} />
-				{r.diagnostics && (
-					<p className="mt-2 font-mono text-2xs text-ink-muted">
-						{r.diagnostics}
-					</p>
-				)}
 			</div>
 			{r.risks && r.risks.length > 0 && (
 				<ScriptGreeks
