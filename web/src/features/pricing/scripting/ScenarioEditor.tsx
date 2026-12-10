@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ModelChoice } from "@/shared/api";
 import { formatNumber } from "@/shared/format";
-import { Badge, Button } from "@/shared/ui";
+import { Badge, Button, SectionLabel } from "@/shared/ui";
 import {
 	type ModelOverrides,
 	type ScenarioField,
@@ -129,9 +129,7 @@ export function ScenarioEditor({
 			className="flex flex-col gap-3 rounded-md border border-hairline bg-surface p-4"
 		>
 			<div className="flex flex-wrap items-center gap-2">
-				<span className="text-2xs text-ink-muted uppercase">
-					Model parameters
-				</span>
+				<SectionLabel>Model parameters</SectionLabel>
 				{scenario ? (
 					<Badge tone="warning">Scenario — not market-consistent</Badge>
 				) : (

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { SectionLabel } from "@/shared/ui";
 import { deviceLabel, type PricingResult } from "@/shared/api";
 import { ComputeTime, Uncertainty } from "@/shared/ui/density";
 import { ComputeBreakdown } from "@/shared/ui/compute-breakdown";
@@ -21,9 +22,7 @@ export function ScriptResult({ result: r }: { result: PricingResult }) {
 		<div ref={ref} className="flex scroll-mt-20 flex-col gap-4">
 			<div className="rounded-md border border-hairline bg-surface p-4">
 				<div className="flex items-baseline justify-between gap-4">
-					<span className="text-2xs text-ink-muted uppercase">
-						Present value · on {deviceLabel(r)}
-					</span>
+					<SectionLabel>Present value · on {deviceLabel(r)}</SectionLabel>
 					<ComputeTime computeMs={r.compute_ms} roundTripMs={r.round_trip_ms} />
 				</div>
 				<ComputeBreakdown timings={r.timings} engine="mc" />

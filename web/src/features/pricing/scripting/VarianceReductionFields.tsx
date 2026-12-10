@@ -1,3 +1,5 @@
+import { LabelText, Select } from "@/shared/ui";
+
 export type Sampler = "pseudo" | "sobol" | "stratified";
 
 /** How a script's Monte-Carlo reduces its variance (blueprint WP 19 §2.5). */
@@ -61,9 +63,8 @@ export function VarianceReductionFields({
 	return (
 		<>
 			<label className="flex flex-col gap-1 text-sm">
-				<span className="text-2xs text-ink-muted uppercase">Sampler</span>
-				<select
-					className="rounded border border-hairline bg-surface px-2 py-1"
+				<LabelText>Sampler</LabelText>
+				<Select
 					value={value.sampler}
 					onChange={(e) =>
 						onChange({ ...value, sampler: e.target.value as Sampler })
@@ -72,7 +73,7 @@ export function VarianceReductionFields({
 					<option value="pseudo">Pseudo-random</option>
 					<option value="sobol">Sobol RQMC + bridge</option>
 					<option value="stratified">Stratified W(T)</option>
-				</select>
+				</Select>
 			</label>
 			{CHECKS.map((c) => (
 				<label

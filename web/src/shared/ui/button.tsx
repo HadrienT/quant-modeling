@@ -10,16 +10,17 @@ const button = cva(
 			variant: {
 				primary: "bg-accent text-accent-ink hover:brightness-110",
 				secondary:
-					"border border-hairline bg-surface-raised text-ink hover:bg-surface",
+					"border border-control-border bg-surface-raised text-ink hover:bg-surface",
 				ghost: "text-ink-secondary hover:bg-surface-raised hover:text-ink",
 				danger: "bg-critical text-accent-ink hover:brightness-110",
 				link: "text-accent underline-offset-4 hover:underline",
 			},
 			size: {
-				sm: "h-7 px-2.5 text-xs",
-				md: "h-9 px-3.5",
-				lg: "h-10 px-5",
-				icon: "size-9",
+				// On a phone every size is at least a 40 px touch target (§5)
+				sm: "h-control-sm px-2.5 text-xs max-sm:h-control-lg",
+				md: "h-control px-3.5 max-sm:h-control-lg",
+				lg: "h-control-lg px-5",
+				icon: "size-control max-sm:size-control-lg",
 			},
 		},
 		defaultVariants: { variant: "primary", size: "md" },

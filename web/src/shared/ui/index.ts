@@ -1,7 +1,18 @@
 export { cn } from "./cn";
 export { Button, buttonVariants, type ButtonProps } from "./button";
 export { Badge, type BadgeProps } from "./badge";
-export { Input, Label, Skeleton, Separator, Card } from "./primitives";
+export {
+	Input,
+	Select,
+	Label,
+	LabelText,
+	SectionLabel,
+	Skeleton,
+	Separator,
+	Card,
+	PanelHeader,
+	controlBox,
+} from "./primitives";
 export * from "./dialog";
 export * from "./popover";
 export * from "./tooltip";

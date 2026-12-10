@@ -48,7 +48,7 @@ export default tseslint.config(
 				"error",
 				{
 					labelComponents: ["Label"],
-					controlComponents: ["Input"],
+					controlComponents: ["Input", "Select"],
 					assert: "either",
 				},
 			],

@@ -109,7 +109,7 @@ export function ScriptGreeks({
 			aria-label="Greeks"
 			className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-4"
 		>
-			<h2 className="text-2xs text-ink-muted uppercase">
+			<h2 className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
 				Greeks · adjoint, same paths as the price
 			</h2>
 			<table className="w-full text-sm">

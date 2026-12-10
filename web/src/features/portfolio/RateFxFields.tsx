@@ -1,13 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RateFxDraft, RateFxSpec } from "@/shared/api";
 import { useRateFxQuote } from "@/shared/api";
-import { Input, Label } from "@/shared/ui";
+import { Input, Label, Select } from "@/shared/ui";
 import { PRODUCTS, type Product, plusYears } from "./rateFxTerms";
 
 export type RateFxTerms = { label: string; spec: RateFxSpec; value: number };
-
-const box =
-	"h-9 rounded-sm border border-hairline bg-surface px-2 text-sm text-ink";
 
 /**
  * The terms of a rate or FX trade. A rate left empty is set at the market of
@@ -80,8 +77,7 @@ export function RateFxFields({
 			<div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
 				<label className="flex flex-col gap-1">
 					<Label>Product</Label>
-					<select
-						className={box}
+					<Select
 						value={product}
 						onChange={(e) => {
 							setProduct(e.target.value as Product);
@@ -93,18 +89,17 @@ export function RateFxFields({
 								{p.label}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Side</Label>
-					<select
-						className={box}
+					<Select
 						value={payer ? "0" : "1"}
 						onChange={(e) => setPayer(e.target.value === "0")}
 					>
 						<option value="0">{meta.sides[0]}</option>
 						<option value="1">{meta.sides[1]}</option>
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Notional ({fx ? "EUR" : currency})</Label>
@@ -119,14 +114,13 @@ export function RateFxFields({
 				{!fx && (
 					<label className="flex flex-col gap-1">
 						<Label>Currency</Label>
-						<select
-							className={box}
+						<Select
 							value={currency}
 							onChange={(e) => setCurrency(e.target.value as "USD" | "EUR")}
 						>
 							<option>USD</option>
 							<option>EUR</option>
-						</select>
+						</Select>
 					</label>
 				)}
 				{optional && (

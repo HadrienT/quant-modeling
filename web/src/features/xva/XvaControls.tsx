@@ -1,6 +1,7 @@
 import type { XvaPortfolios, XvaRating } from "@/shared/api";
 import {
 	Segmented,
+	Select,
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
@@ -30,17 +31,17 @@ export function XvaControls({
 	) => (
 		<label className="flex items-center gap-2 text-xs text-ink-secondary">
 			{label}
-			<select
+			<Select
 				value={value}
 				onChange={(e) => set(e.target.value as XvaRating)}
-				className="h-7 rounded-sm border border-hairline bg-surface px-2 text-xs text-ink"
+				className="h-7"
 			>
 				{options.ratings.map((r) => (
 					<option key={r} value={r}>
 						{r}
 					</option>
 				))}
-			</select>
+			</Select>
 		</label>
 	);
 

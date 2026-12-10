@@ -8,7 +8,8 @@ import { TickerSelect } from "./TickerSelect";
 
 // The searchable popover is Radix + cmdk, which jsdom cannot open: render
 // the options it is given as a plain list instead.
-vi.mock("@/shared/ui", () => ({
+vi.mock("@/shared/ui", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/shared/ui")>()),
 	Combobox: ({ options }: { options: { value: string }[] }) => (
 		<ul aria-label="Tickers">
 			{options.map((o) => (

@@ -5,7 +5,7 @@ import {
 	useMarkets,
 	useTickers,
 } from "@/shared/api";
-import { Combobox } from "@/shared/ui";
+import { Combobox, Select } from "@/shared/ui";
 
 /** The exchange rates a script can read as an underlying (`FX:EUR`): the
  * dollar price of one unit of the currency (ECB reference rates). */
@@ -16,9 +16,6 @@ const FX = ["EUR", "GBP", "JPY", "CHF"].map((c) => ({
 
 const label = (m: TickerInfo) =>
 	m.name ? `${m.ticker} · ${m.name}` : m.ticker;
-
-const box =
-	"h-9 shrink-0 rounded-sm border border-hairline bg-surface px-2 text-xs text-ink";
 
 /**
  * A ticker chosen from the database's markets, as the backtest picks its
@@ -66,9 +63,10 @@ export function TickerSelect({
 
 	return (
 		<div className="flex min-w-0 items-center gap-1.5">
-			<select
+			<Select
 				aria-label="Market"
-				className={box}
+				className="shrink-0"
+
 				value={market}
 				onChange={(e) => setMarket(e.target.value as MarketId)}
 			>
@@ -77,7 +75,7 @@ export function TickerSelect({
 						{m.name}
 					</option>
 				))}
-			</select>
+			</Select>
 			<div className="min-w-0 flex-1">
 				<Combobox
 					options={options}

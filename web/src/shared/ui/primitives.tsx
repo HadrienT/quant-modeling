@@ -4,10 +4,19 @@ import {
 	type HTMLAttributes,
 	type InputHTMLAttributes,
 	type LabelHTMLAttributes,
+	type ReactNode,
+	type SelectHTMLAttributes,
 	forwardRef,
 } from "react";
 import * as SeparatorPrimitive from "@radix-ui/react-separator";
 import { cn } from "./cn";
+
+/* ── Form controls (WP 35, web-design skill §1 and §5) ─────────────────── */
+/** The box every input, select and combobox shares: one height, one border,
+ * one fill, so a select and the input beside it line up. On a phone it grows
+ * to a 40 px touch target with 16 px text (iOS zooms into smaller fields). */
+export const controlBox =
+	"h-control w-full min-w-0 rounded-sm border border-control-border bg-surface-raised px-3 text-sm text-ink transition-colors placeholder:text-ink-muted focus-visible:border-accent disabled:cursor-not-allowed disabled:opacity-50 max-sm:h-control-lg max-sm:text-field";
 
 /* ── Input ─────────────────────────────────────────────────────────────── */
 export const Input = forwardRef<
@@ -17,15 +26,28 @@ export const Input = forwardRef<
 	<input
 		ref={ref}
 		type={type}
-		className={cn(
-			"h-9 w-full rounded-sm border border-hairline bg-surface px-3 text-sm text-ink shadow-sm transition-colors placeholder:text-ink-muted focus-visible:border-accent disabled:cursor-not-allowed disabled:opacity-50",
-			type === "number" && "tabular-nums",
-			className,
-		)}
+		className={cn(controlBox, type === "number" && "tabular-nums", className)}
 		{...props}
 	/>
 ));
 Input.displayName = "Input";
+
+/* ── Select ────────────────────────────────────────────────────────────── */
+/** A native select in the control box. Auto width: it stretches in a form
+ * column (flex-col or grid cell) and keeps its own width in a row. For two to
+ * four exclusive options prefer `Segmented`; for a long searchable list,
+ * `Combobox`. */
+export const Select = forwardRef<
+	HTMLSelectElement,
+	SelectHTMLAttributes<HTMLSelectElement>
+>(({ className, ...props }, ref) => (
+	<select
+		ref={ref}
+		className={cn(controlBox, "w-auto px-2", className)}
+		{...props}
+	/>
+));
+Select.displayName = "Select";
 
 /* ── Label ─────────────────────────────────────────────────────────────── */
 export const Label = forwardRef<
@@ -42,6 +64,37 @@ export const Label = forwardRef<
 	/>
 ));
 Label.displayName = "Label";
+
+/** The field-label text inside a wrapping `<label>` (sentence case, the unit
+ * after a comma: "Strike, % of spot"). */
+export function LabelText({
+	className,
+	...props
+}: HTMLAttributes<HTMLSpanElement>) {
+	return (
+		<span
+			className={cn("text-xs font-medium text-ink-secondary", className)}
+			{...props}
+		/>
+	);
+}
+
+/** A section or block label: mono, small, upper case, muted
+ * ("CONTRACT", "PRESENT VALUE · USD PER SHARE"). Not for field labels. */
+export function SectionLabel({
+	className,
+	...props
+}: HTMLAttributes<HTMLSpanElement>) {
+	return (
+		<span
+			className={cn(
+				"font-mono text-2xs tracking-wide text-ink-muted uppercase",
+				className,
+			)}
+			{...props}
+		/>
+	);
+}
 
 /* ── Skeleton ──────────────────────────────────────────────────────────── */
 export function Skeleton({
@@ -80,7 +133,7 @@ export const Separator = forwardRef<
 );
 Separator.displayName = "Separator";
 
-/* ── Card ──────────────────────────────────────────────────────────────── */
+/* ── Card and panel header ─────────────────────────────────────────────── */
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
 	return (
 		<div
@@ -90,5 +143,33 @@ export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
 			)}
 			{...props}
 		/>
+	);
+}
+
+/** A panel's header row: the section label left, a mono summary or actions
+ * right, a hairline under it. Put it first inside a `Card` with `p-0`. */
+export function PanelHeader({
+	label,
+	children,
+	className,
+}: {
+	label: string;
+	children?: ReactNode;
+	className?: string;
+}) {
+	return (
+		<div
+			className={cn(
+				"flex min-h-control items-center justify-between gap-3 border-b border-hairline px-4 py-2",
+				className,
+			)}
+		>
+			<SectionLabel>{label}</SectionLabel>
+			{children && (
+				<div className="flex min-w-0 items-center gap-2 font-mono text-2xs text-ink-secondary">
+					{children}
+				</div>
+			)}
+		</div>
 	);
 }

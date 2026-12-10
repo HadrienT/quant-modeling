@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type MarketId, useMarkets, useTickers } from "@/shared/api";
-import { Combobox, Label } from "@/shared/ui";
+import { Combobox, Label, Select } from "@/shared/ui";
 
 /**
  * Market, then ticker — the listed names the database holds (the same
@@ -24,9 +24,9 @@ export function TickerPicker({
 		<div className="flex flex-col gap-1 sm:col-span-2">
 			<Label>{label}</Label>
 			<div className="flex flex-wrap items-center gap-1.5">
-				<select
+				<Select
 					aria-label="Market"
-					className="h-9 rounded-sm border border-hairline bg-surface px-2 text-sm text-ink"
+
 					value={market}
 					onChange={(e) => {
 						setMarket(e.target.value as MarketId);
@@ -38,7 +38,7 @@ export function TickerPicker({
 							{m.name} · {m.currency}
 						</option>
 					))}
-				</select>
+				</Select>
 				<div className="min-w-56 flex-1">
 					<Combobox
 						options={members.map((m) => ({

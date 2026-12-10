@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TickerList, TickerSelect } from "@/shared/market";
-import { Input, Label } from "@/shared/ui";
+import { Input, Label, Select } from "@/shared/ui";
 import { TypedAssets } from "./TypedAssets";
 import type { ProductDescriptor } from "./types";
 import { fieldsFromSchema } from "./zodFields";
@@ -140,9 +140,9 @@ export function ParamForm({
 												{f.label}
 											</label>
 										) : f.kind === "enum" ? (
-											<select
+											<Select
 												id={`f-${f.name}`}
-												className="h-9 rounded-sm border border-hairline bg-surface px-2 text-sm text-ink"
+
 												{...register(f.name as never)}
 											>
 												{f.options!.map((o) => (
@@ -150,7 +150,7 @@ export function ParamForm({
 														{f.optionLabels?.[o] ?? o}
 													</option>
 												))}
-											</select>
+											</Select>
 										) : (
 											<Input
 												id={`f-${f.name}`}

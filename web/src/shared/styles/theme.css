@@ -38,6 +38,9 @@
 	--text-lg--line-height: 1.6rem;
 	--text-xl: 1.5rem;
 	--text-xl--line-height: 1.9rem;
+	/* Form controls on a phone: 16 px, below which iOS zooms into the field */
+	--text-field: 1rem;
+	--text-field--line-height: 1.5rem;
 
 	/* Crisp corners (WP 35): controls 3px, panels 4px, nothing rounder than 6px */
 	--radius-xs: 2px;

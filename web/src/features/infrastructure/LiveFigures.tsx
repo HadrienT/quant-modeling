@@ -1,3 +1,4 @@
+import { SectionLabel } from "@/shared/ui";
 import type { InfrastructureResponse } from "@/shared/api";
 
 const COMPACT = new Intl.NumberFormat("en", {
@@ -17,7 +18,7 @@ function Tile({
 }) {
 	return (
 		<div className="flex flex-col gap-1 rounded-lg border border-hairline bg-surface p-4">
-			<span className="text-2xs text-ink-muted uppercase">{label}</span>
+			<SectionLabel>{label}</SectionLabel>
 			<span className="font-mono text-2xl font-semibold text-ink tabular-nums">
 				{value}
 			</span>

@@ -65,7 +65,9 @@ export function AssistantPanel({
 		<div className="flex flex-col gap-3 rounded-md border border-hairline bg-surface p-4">
 			<div className="flex items-center justify-between">
 				<div className="flex items-center gap-3">
-					<p className="text-2xs text-ink-muted uppercase">Assistant</p>
+					<p className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
+						Assistant
+					</p>
 					<AssistantStatus />
 				</div>
 				{chat.messages.length > 0 && (

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { TickerSelect } from "@/shared/market";
-import { Button, Field } from "@/shared/ui";
+import { Button, Field, LabelText, Select } from "@/shared/ui";
 import {
 	DEFAULT_FORM,
 	HEDGES,
@@ -54,9 +54,8 @@ export function HedgingControls({
 		<div className="flex flex-col gap-4 rounded-md border border-hairline bg-surface p-4">
 			<div className="flex flex-wrap items-end gap-3">
 				<label className="flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">World</span>
-					<select
-						className="rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>World</LabelText>
+					<Select
 						value={f.world}
 						onChange={(e) =>
 							setF((prev) => ({ ...prev, world: e.target.value as WorldKind }))
@@ -67,11 +66,11 @@ export function HedgingControls({
 								{w.label}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				{f.world === "ticker" && (
 					<div className="flex min-w-72 flex-col gap-1 text-sm">
-						<span className="text-2xs text-ink-muted uppercase">Ticker</span>
+						<LabelText>Ticker</LabelText>
 						<TickerSelect
 							value={String(f.ticker)}
 							onChange={(t) => setF((prev) => ({ ...prev, ticker: t }))}
@@ -100,9 +99,8 @@ export function HedgingControls({
 				{field("strikePct", "Strike % of spot")}
 				{field("maturity", "Maturity (years)")}
 				<label className="flex flex-col gap-1 text-sm">
-					<span className="text-2xs text-ink-muted uppercase">Option</span>
-					<select
-						className="rounded border border-hairline bg-surface px-2 py-1"
+					<LabelText>Option</LabelText>
+					<Select
 						value={f.isCall ? "call" : "put"}
 						onChange={(e) =>
 							setF((prev) => ({ ...prev, isCall: e.target.value === "call" }))
@@ -110,7 +108,7 @@ export function HedgingControls({
 					>
 						<option value="call">Call, bought</option>
 						<option value="put">Put, bought</option>
-					</select>
+					</Select>
 				</label>
 				{field("rebalances", "Rebalancings")}
 				{field("paths", `Paths (≤ ${cap.toLocaleString("en-US")})`)}
@@ -118,7 +116,7 @@ export function HedgingControls({
 				{field("seed", "Seed")}
 			</div>
 			<fieldset className="flex flex-col gap-1.5">
-				<legend className="mb-1 text-2xs text-ink-muted uppercase">
+				<legend className="mb-1 font-mono text-2xs tracking-wide text-ink-muted uppercase">
 					Hedges compared, on the same paths
 				</legend>
 				<div className="flex flex-wrap gap-x-5 gap-y-1.5">

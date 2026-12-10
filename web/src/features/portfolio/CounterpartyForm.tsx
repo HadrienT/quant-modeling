@@ -7,10 +7,7 @@ import {
 	SECTORS,
 	newNettingSet,
 } from "@/shared/portfolio";
-import { Button, Input, Label } from "@/shared/ui";
-
-const box =
-	"h-9 rounded-sm border border-hairline bg-surface px-2 text-sm text-ink";
+import { Button, Input, Label, Select } from "@/shared/ui";
 
 /** The amounts and the period of a collateral agreement. */
 const CSA_FIELDS: [keyof CsaTerms & string, string][] = [
@@ -72,8 +69,7 @@ export function CounterpartyForm({
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Rating</Label>
-					<select
-						className={box}
+					<Select
 						value={c.rating}
 						onChange={(e) =>
 							setC({ ...c, rating: e.target.value as Counterparty["rating"] })
@@ -82,12 +78,11 @@ export function CounterpartyForm({
 						{RATINGS.map((r) => (
 							<option key={r}>{r}</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Sector</Label>
-					<select
-						className={box}
+					<Select
 						value={c.sector}
 						onChange={(e) =>
 							setC({ ...c, sector: e.target.value as Counterparty["sector"] })
@@ -98,7 +93,7 @@ export function CounterpartyForm({
 								{s.label}
 							</option>
 						))}
-					</select>
+					</Select>
 				</label>
 				<label className="flex flex-col gap-1">
 					<Label>Recovery (%)</Label>

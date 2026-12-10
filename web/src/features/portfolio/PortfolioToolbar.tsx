@@ -1,7 +1,7 @@
 import { Download, Upload } from "lucide-react";
 import type { Portfolio, PortfolioCurrency } from "@/shared/api";
 import { CURRENCIES } from "@/shared/portfolio";
-import { Button, Input } from "@/shared/ui";
+import { Button, Input, Select } from "@/shared/ui";
 
 function download(name: string, blob: Blob) {
 	const a = document.createElement("a");
@@ -37,22 +37,20 @@ export function PortfolioToolbar({
 	onBaseCurrency: (c: PortfolioCurrency) => void;
 	onImport: (file: File) => void;
 }) {
-	const box =
-		"h-8 rounded-sm border border-hairline bg-surface px-2 text-xs text-ink";
 	return (
 		<div className="flex flex-wrap items-center gap-1.5">
 			{pf && (
-				<select
+				<Select
 					aria-label="Base currency"
 					title="Currency the portfolio is reported in (ECB rates)"
-					className={box}
+
 					value={pf.base_currency}
 					onChange={(e) => onBaseCurrency(e.target.value as PortfolioCurrency)}
 				>
 					{CURRENCIES.map((c) => (
 						<option key={c}>{c}</option>
 					))}
-				</select>
+				</Select>
 			)}
 			<Button
 				size="sm"

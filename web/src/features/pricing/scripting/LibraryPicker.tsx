@@ -1,3 +1,4 @@
+import { LabelText, Select } from "@/shared/ui";
 import { CATEGORY_ORDER, SCRIPT_LIBRARY, type LibraryProduct } from "./library";
 
 /** The product library, grouped by family, and what the chosen product is:
@@ -10,11 +11,8 @@ export function LibraryPicker(props: {
 	return (
 		<div className="flex flex-col gap-2">
 			<label className="flex flex-col gap-1">
-				<span className="text-2xs text-ink-muted uppercase">
-					Product library ({SCRIPT_LIBRARY.length} scripts)
-				</span>
-				<select
-					className="rounded border border-hairline bg-surface px-2 py-1 text-sm"
+				<LabelText>Product library ({SCRIPT_LIBRARY.length} scripts)</LabelText>
+				<Select
 					value={p.slug}
 					onChange={(e) => {
 						const next = SCRIPT_LIBRARY.find((x) => x.slug === e.target.value);
@@ -33,7 +31,7 @@ export function LibraryPicker(props: {
 							)}
 						</optgroup>
 					))}
-				</select>
+				</Select>
 			</label>
 			<div className="rounded border border-hairline bg-surface-raised p-3 text-2xs">
 				<p className="text-sm text-ink">{p.summary}</p>

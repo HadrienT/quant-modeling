@@ -1,5 +1,5 @@
 import type { SwaptionPricingResponse } from "@/shared/api";
-import { Badge } from "@/shared/ui";
+import { Badge, SectionLabel } from "@/shared/ui";
 
 type Swaption = SwaptionPricingResponse["swaption"];
 
@@ -20,7 +20,7 @@ export function RatesModelDecision({ swaption }: { swaption: Swaption }) {
 			className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-4"
 		>
 			<div className="flex flex-wrap items-baseline gap-2">
-				<span className="text-2xs text-ink-muted uppercase">Priced under</span>
+				<SectionLabel>Priced under</SectionLabel>
 				<span className="font-medium text-ink">{LABELS[swaption.model]}</span>
 				<Badge tone={auto ? "accent" : "neutral"}>
 					{auto ? "chosen automatically" : "chosen by hand"}

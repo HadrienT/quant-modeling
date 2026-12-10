@@ -15,7 +15,7 @@ export const TabsList = forwardRef<
 	<TabsPrimitive.List
 		ref={ref}
 		className={cn(
-			"inline-flex items-center gap-1 border-b border-hairline",
+			"flex max-w-full items-center gap-1 overflow-x-auto border-b border-hairline",
 			className,
 		)}
 		{...props}
@@ -30,7 +30,7 @@ export const TabsTrigger = forwardRef<
 	<TabsPrimitive.Trigger
 		ref={ref}
 		className={cn(
-			"-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm font-medium text-ink-secondary transition-colors hover:text-ink data-[state=active]:border-accent data-[state=active]:text-ink",
+			"-mb-px h-control shrink-0 border-b-2 border-transparent px-3 text-sm font-medium whitespace-nowrap text-ink-secondary transition-colors hover:text-ink data-[state=active]:border-accent data-[state=active]:text-ink max-sm:h-control-lg",
 			className,
 		)}
 		{...props}

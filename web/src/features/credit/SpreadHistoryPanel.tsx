@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type CreditSpreadsResponse, useSpreadHistory } from "@/shared/api";
-import { Segmented } from "@/shared/ui";
+import { Segmented, Select } from "@/shared/ui";
 import { PriceSeriesChart } from "@/shared/viz";
 
 const YEARS = [1, 3, 10, 40] as const;
@@ -26,18 +26,17 @@ export function SpreadHistoryPanel({ data }: { data: CreditSpreadsResponse }) {
 		<section className="flex flex-col gap-3">
 			<h2 className="text-sm font-semibold text-ink">History</h2>
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<select
+				<Select
 					aria-label="Series"
 					value={seriesId}
 					onChange={(e) => setSeriesId(e.target.value)}
-					className="rounded-sm border border-hairline bg-surface px-2 py-1 text-xs text-ink"
 				>
 					{options.map((o) => (
 						<option key={o.value} value={o.value}>
 							{o.label}
 						</option>
 					))}
-				</select>
+				</Select>
 				<Segmented
 					label="Window"
 					options={YEARS.map((y) => ({ value: y, label: `${y}Y` }))}

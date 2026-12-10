@@ -8,6 +8,7 @@ import {
 	Freshness,
 	NumberCell,
 	Provenance,
+	SectionLabel,
 	Uncertainty,
 } from "@/shared/ui";
 import { ErrorState, MetricRowSkeleton } from "@/shared/ui/states";
@@ -108,9 +109,7 @@ export function ResultsPanel({
 			<div className="rounded-md border border-hairline bg-surface p-4">
 				<div className="flex items-baseline justify-between gap-4">
 					<div className="flex flex-col gap-1">
-						<span className="text-2xs text-ink-muted uppercase">
-							Present value
-						</span>
+						<SectionLabel>Present value</SectionLabel>
 						<Uncertainty
 							value={r.npv}
 							stdError={isMc ? r.mc_std_error : null}
@@ -216,9 +215,7 @@ export function ResultsPanel({
 					<div className="grid grid-cols-2 gap-3 rounded-md border border-hairline bg-surface p-4 text-sm sm:grid-cols-4">
 						{Object.entries(r.bond_analytics).map(([k, v]) => (
 							<div key={k} className="flex flex-col">
-								<span className="text-2xs text-ink-muted uppercase">
-									{k.replace(/_/g, " ")}
-								</span>
+								<SectionLabel>{k.replace(/_/g, " ")}</SectionLabel>
 								<NumberCell value={v as number} magnitude="plain" />
 							</div>
 						))}

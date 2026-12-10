@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { SectionLabel } from "@/shared/ui";
 import { useInfrastructure } from "@/shared/api";
 import { CodeSection } from "./CodeSection";
 import { DataGraph } from "./DataGraph";
@@ -42,11 +43,9 @@ function Section({
 export default function InfrastructurePage() {
 	const q = useInfrastructure();
 	return (
-		<div className="mx-auto flex max-w-[1200px] flex-col gap-10 pb-10">
+		<div className="mx-auto flex max-w-page flex-col gap-10 pb-10">
 			<header className="flex flex-col gap-3">
-				<span className="text-2xs text-ink-muted uppercase">
-					Infrastructure
-				</span>
+				<SectionLabel>Infrastructure</SectionLabel>
 				<h1 className="text-2xl font-semibold text-ink">
 					Four repositories, one server, two GPUs
 				</h1>

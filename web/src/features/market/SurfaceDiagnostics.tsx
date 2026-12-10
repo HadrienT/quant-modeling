@@ -5,7 +5,7 @@ import {
 	useLocalVolSurface,
 	useRawIvSurface,
 } from "@/shared/api";
-import { Badge, Metric, MetricRow } from "@/shared/ui";
+import { Badge, Metric, MetricRow, SectionLabel } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import {
 	SmileChart,
@@ -83,9 +83,9 @@ export function SurfaceDiagnostics({ ticker }: { ticker: string }) {
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="flex items-center gap-2">
-				<span className="text-2xs text-ink-muted uppercase">
+				<SectionLabel>
 					raw quotes → cleaning → smoothed IV → Dupire → local vol
-				</span>
+				</SectionLabel>
 			</div>
 
 			<div className="flex gap-1">

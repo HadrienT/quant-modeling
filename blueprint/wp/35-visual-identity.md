@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-10). Lot 1 (design guide and tokens) done: the `web-design` skill (`.claude/skills/web-design/SKILL.md`, with `capture.cjs` for its screenshot check) states the direction and its rules; `theme.css` carries the new values in both themes (near-black surfaces, amber accent `#f2a93b` dark / `#9a5b00` light, IBM Plex Sans and Mono self-hosted, 2-6 px radii, control heights, page width); the series palette is unchanged and revalidated on the new surfaces. Lots 2 to 6 to do. |
+| **Status** | *In progress* (2026-12-10). Lot 1 (design guide and tokens) done: the `web-design` skill (`.claude/skills/web-design/SKILL.md`, with `capture.cjs` for its screenshot check) states the direction and its rules; `theme.css` carries the new values in both themes (near-black surfaces, amber accent `#f2a93b` dark / `#9a5b00` light, IBM Plex Sans and Mono self-hosted, 2-6 px radii, control heights, page width); the series palette is unchanged and revalidated on the new surfaces. Lot 2 (`shared/ui` to the guide) done: `controlBox` gives `Input`, the new `Select` (every native select of the site now uses it) and the `Combobox` trigger one height and border; `Button` sizes on the control heights; `Segmented` joined at `h-control-sm` with the accent-soft selected state, scrolling sideways on a phone; `LabelText` (sentence-case field labels), `SectionLabel` and `PanelHeader` added; the page widths are `max-w-page`; on a phone, controls are 40 px tall with 16 px input text and the header keeps the site's name. Lots 3 to 6 to do. |
 | **Depends on** | [01](01-design-system.md) (the token structure, the palette validation, the WebGL bridge), [03](03-app-shell.md) |
 | **Unlocks** | a site with one recognisable look, and a written guide so that later changes keep it |
 | **Tracking** | #513; the audit's bugs #508, #509, #510, #511 and #514 |
@@ -62,7 +62,7 @@ surface every series colour passes 3:1 (3.7 to 6.0, `web/palette-report.txt`).
 | Lot | Content | Status |
 |---|---|---|
 | 1 | Guide (`web-design` skill) and tokens | Done |
-| 2 | `shared/ui` to the guide: control heights on `Input`, `Field`, `Combobox`, selects and `Button`; field labels in sentence case; `Segmented` at `h-control-sm` with the accent-soft selected state; panel header row; replace the three arbitrary page widths with `max-w-page`; the phone sizes of D7 in the components (40 px targets, 16 px input text, the header keeping the site's name) | To do |
+| 2 | `shared/ui` to the guide: control heights on `Input`, `Field`, `Combobox`, selects and `Button`; field labels in sentence case; `Segmented` at `h-control-sm` with the accent-soft selected state; panel header row; replace the three arbitrary page widths with `max-w-page`; the phone sizes of D7 in the components (40 px targets, 16 px input text, the header keeping the site's name) | Done |
 | 3 | Home page: hero with the headline price, the surface in the new look, the module grid, the code and test figures; no market tape (D3) | To do |
 | 4 | Pricing: the workbench form (D4), the product picker as a searchable list that becomes a picker above the form on a phone (#508), results as headline figure, error and bias rows, time split, sensitivity table, model `dl`, diagnostics tabs; the truncated selects (#510) | To do |
 | 5 | Scripting: the editor layout of the mockup (library picker in a toolbar, editor, parser status and event timeline, results under the editor, Run / Assistant / Reference panel) | To do |
