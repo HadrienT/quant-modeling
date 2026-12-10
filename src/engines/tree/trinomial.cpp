@@ -13,8 +13,15 @@ namespace quantModeling
     {
         // One backward induction on a trinomial lattice in x = ln S, step
         // dx = sigma sqrt(3 dt) (Boyle 1986 in the log-space form of Hull &
-        // White 1988 / Clewlow & Strickland 1998 §3.2): the three branches match
-        // the mean nu dt and the variance sigma^2 dt + nu^2 dt^2 of a step.
+        // White 1988 / Clewlow & Strickland 1998 §3.2). The three branches
+        // sum to one, match the second moment sigma^2 dt + nu^2 dt^2 of a log
+        // step, and match the forward exactly (#484):
+        //   pu e^{dx} + pm + pd e^{-dx} = e^{(r - q) dt},
+        // so the discounted spot is a martingale on the lattice and European
+        // put-call parity holds to rounding, as on the CRR tree. Matching the
+        // log mean nu dt instead, as before, left E[S] off by O(dt^2) a step
+        // (parity off by 3.6e-8 at 400 steps). With pu + pd = m2 / dx^2:
+        //   pu = (expm1((r - q) dt) - (m2 / dx^2) expm1(-dx)) / (2 sinh dx).
         //
         // Two buffers: node j at step i reads nodes j-1, j and j+1 of step i+1,
         // so an in-place sweep would read node j-1 already overwritten with
@@ -27,8 +34,8 @@ namespace quantModeling
             const Real nu = r - q - 0.5 * sigma * sigma;
             const Real dx = sigma * std::sqrt(3.0 * dt);
             const Real second = (sigma * sigma * dt + nu * nu * dt * dt) / (dx * dx);
-            const Real pu = 0.5 * (second + nu * dt / dx);
-            const Real pd = 0.5 * (second - nu * dt / dx);
+            const Real pu = (std::expm1((r - q) * dt) - second * std::expm1(-dx)) / (2.0 * std::sinh(dx));
+            const Real pd = second - pu;
             const Real pm = 1.0 - second;
             if (!(pu >= 0.0 && pd >= 0.0 && pm >= 0.0))
                 throw InvalidInput(

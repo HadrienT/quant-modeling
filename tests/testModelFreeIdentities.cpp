@@ -25,12 +25,11 @@
 //   bachelier_implied_vol at a relative step of 1e-14, and either returns NaN
 //   rather than a wrong number. The test holds them to that contract.
 //
-// Tolerances: the analytic engine and the CRR tree satisfy parity, strike
-// convexity and homogeneity to rounding (the tree is linear in the payoff, its
-// discounted spot an exact martingale, and it is scale-free in S and K). The
-// trinomial tree matches the mean and variance of the log-price on a step (Boyle
-// in Hull-White's log form), not E[S(t+dt)] = S e^{(r-q)dt}, so its spot is a
-// martingale only to O(dt): it is held, as the PDE, to its own discretisation
+// Tolerances: the analytic engine and both trees satisfy parity, strike
+// convexity and homogeneity to rounding (a tree is linear in the payoff, its
+// discounted spot an exact martingale, and it is scale-free in S and K; the
+// trinomial matches E[S(t+dt)] = S e^{(r-q)dt} exactly since #484, its parity
+// gap fell from 3.6e-8 to 1e-13). The PDE is held to its own discretisation
 // error, measured against the closed form in the same test. Monte Carlo prices
 // every strike on the same paths, so convexity and homogeneity hold to rounding,
 // and parity to the noise of the discounted forward. Strike and spot derivatives
@@ -98,11 +97,11 @@ namespace quantModeling
         }
 
         // An engine's discretisation error on the two legs, measured against the
-        // closed form: what the PDE and the trinomial tree are allowed on an identity
-        // between them. Zero for the engines exact to rounding.
+        // closed form: what the PDE is allowed on an identity between them. Zero
+        // for the engines exact to rounding.
         Real discretisation_error(EngineKind e, const Market &m)
         {
-            if (e != EngineKind::PDEFiniteDifference && e != EngineKind::TrinomialTree)
+            if (e != EngineKind::PDEFiniteDifference)
                 return 0.0;
             const Real ec = std::abs(vanilla(e, m, true, m.S, m.K).npv - analytic(m, true, m.S, m.K));
             const Real ep = std::abs(vanilla(e, m, false, m.S, m.K).npv - analytic(m, false, m.S, m.K));
