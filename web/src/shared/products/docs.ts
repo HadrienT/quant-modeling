@@ -108,7 +108,7 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Analytic (Black-Scholes)",
 				detail:
-					"Closed-form Black-Scholes-Merton at the at-the-money implied vol of the ticker's stored smile. The option starts today, its strike a percentage of today's spot, $K=kS_0$: the price is the Black-Scholes formula, exact under the model, and its greeks are the formula's derivatives at that fixed strike.",
+					"Closed-form Black-Scholes-Merton at the implied vol of the ticker's stored smile at the option's own strike and expiry, $\\sigma(K,T)$, as a desk quotes a listed option: the price is then the market's. The option starts today, its strike a percentage of today's spot, $K=kS_0$; its greeks are the formula's derivatives at that fixed strike, its vol held there (sticky strike).",
 			},
 			{
 				engine: "Monte-Carlo (payoff script)",
@@ -272,6 +272,11 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 				url: "https://doi.org/10.2307/3003143",
 			},
 			{
+				kind: "paper",
+				label: "Breeden & Litzenberger (1978)",
+				cite: "Prices of State-Contingent Claims Implicit in Option Prices. Journal of Business 51(4), 621–651.",
+			},
+			{
 				kind: "note",
 				label: "Reiner & Rubinstein (1991)",
 				cite: "Breaking Down the Barriers. Risk 4(8), 28–35. (The eight single-barrier closed forms.)",
@@ -307,7 +312,7 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Analytic (only engine)",
 				detail:
-					"Cash-or-nothing call $=Qe^{-rT}N(d_2)$; asset-or-nothing call $=S_0e^{-qT}N(d_1)$ (and the put analogues). A vanilla call is asset-or-nothing minus $K\\times$ cash-or-nothing — the engine reuses the same $d_1,d_2$.",
+					"Cash-or-nothing call $=-Q\\,\\partial C/\\partial K$, the strike derivative of the market's call (Breeden-Litzenberger), each strike at the smile's own vol: $Qe^{-rT}N(d_2)-Q\\,\\mathcal{V}\\,\\partial\\sigma/\\partial K$, with $d_2$ and the vega $\\mathcal{V}$ at $\\sigma(K,T)$. The second term is the skew, which Black-Scholes at one vol misses (on SPY at the money on 2026-12-10, about 13 % of the payout). Typed with one flat vol, it is the plain $Qe^{-rT}N(d_2)$.",
 			},
 		],
 		notes: [
