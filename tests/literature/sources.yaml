@@ -125,6 +125,40 @@ sources:
   - doc_key: bergomi-2005-smile-dynamics-ii
     citation: "Bergomi, L. (2005). Smile dynamics II. Risk 18(10), 67-73."
     url: https://doi.org/10.2139/ssrn.1493302
+  # WP 34 lot 11 (tests/testRatesLiterature.cpp): rates and rate hybrids.
+  - doc_key: fusai-roncoroni-2008-implementing-models-quantitative-finance
+    citation: "Fusai, G. & Roncoroni, A. (2008). Implementing Models in Quantitative Finance: Methods and Cases. Springer (Tables 5.16, 5.17 and 6.25, CIR bond options; Table 6.25 checked: both)."
+    url: https://doi.org/10.1007/978-3-540-49959-6
+  - doc_key: hull-white-1990-pricing-interest-rate-derivative
+    citation: "Hull, J. & White, A. (1990). Pricing interest-rate-derivative securities. Review of Financial Studies 3(4), 573-592 (Tables 1-2, CIR rows, checked: both; five cells print a few 1e-3 high, and 3.32 contradicts its own implied volatility 14.65 %)."
+    url: https://doi.org/10.1093/rfs/3.4.573
+  - doc_key: hull-white-1996-using-hull-white-interest
+    citation: "Hull, J. & White, A. (1996). Using Hull-White interest rate trees. Journal of Derivatives 3(3), 26-36 (Exhibits 3, 5 and 10, checked: both)."
+    url: https://doi.org/10.3905/jod.1996.407949
+  - doc_key: rabinovitch-1989-pricing-stock-bond-options
+    citation: "Rabinovitch, R. (1989). Pricing stock and bond options when the default-free rate is stochastic. Journal of Financial and Quantitative Analysis 24(4), 447-457 (Table 1, checked: both; eq. (8)'s rho is the stock-bond correlation, though the text defines it with the short rate)."
+    url: https://doi.org/10.2307/2330978
+  - doc_key: henrard-2009-efficient-swaptions-price-hull
+    citation: "Henrard, M. (2009). Efficient swaptions price in Hull-White one factor model. arXiv:0901.1776 (Theorems 2 and 4, section 3.2)."
+    url: https://arxiv.org/abs/0901.1776
+  - doc_key: jamshidian-1989-exact-bond-option-formula
+    citation: "Jamshidian, F. (1989). An exact bond option formula. Journal of Finance 44(1), 205-209."
+    url: https://doi.org/10.1111/j.1540-6261.1989.tb02413.x
+  - doc_key: cox-et-al-1985-theory-term-structure-interest
+    citation: "Cox, J.C., Ingersoll, J.E. & Ross, S.A. (1985). A theory of the term structure of interest rates. Econometrica 53(2), 385-407."
+    url: https://doi.org/10.2307/1911242
+  - doc_key: vasicek-1977-equilibrium-characterization-term-structure
+    citation: "Vasicek, O. (1977). An equilibrium characterization of the term structure. Journal of Financial Economics 5(2), 177-188."
+    url: https://doi.org/10.1016/0304-405X(77)90016-2
+  - doc_key: ho-lee-1986-term-structure-movements-pricing
+    citation: "Ho, T.S.Y. & Lee, S.-B. (1986). Term structure movements and pricing interest rate contingent claims. Journal of Finance 41(5), 1011-1029."
+    url: https://doi.org/10.1111/j.1540-6261.1986.tb02528.x
+  - doc_key: brigo-mercurio-2006-interest-rate-models-theory
+    citation: "Brigo, D. & Mercurio, F. (2006). Interest Rate Models - Theory and Practice, 2nd ed. Springer (eq. 3.78, CIR bond options)."
+    url: https://doi.org/10.1007/978-3-540-34604-3
+  - doc_key: grzelak-oosterlee-2011-heston-model-stochastic-interest
+    citation: "Grzelak, L.A. & Oosterlee, C.W. (2011). On the Heston model with stochastic interest rates. SIAM Journal on Financial Mathematics 2(1), 255-286."
+    url: https://doi.org/10.1137/090756119
   # WP 34 lot 9 (tests/testMultiAssetLiterature.cpp): multi-asset options.
   - doc_key: choi-2018-sum-all-black-scholes
     citation: "Choi, J. (2018). Sum of all Black-Scholes-Merton models: an efficient pricing method for spread, basket, and Asian options. Journal of Futures Markets 38(6), 627-644 (Tables 4-9, checked: both)."
