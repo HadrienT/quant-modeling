@@ -125,3 +125,22 @@ sources:
   - doc_key: bergomi-2005-smile-dynamics-ii
     citation: "Bergomi, L. (2005). Smile dynamics II. Risk 18(10), 67-73."
     url: https://doi.org/10.2139/ssrn.1493302
+  # WP 34 lot 9 (tests/testMultiAssetLiterature.cpp): multi-asset options.
+  - doc_key: choi-2018-sum-all-black-scholes
+    citation: "Choi, J. (2018). Sum of all Black-Scholes-Merton models: an efficient pricing method for spread, basket, and Asian options. Journal of Futures Markets 38(6), 627-644 (Tables 4-9, checked: both)."
+    url: https://arxiv.org/abs/1805.03172
+  - doc_key: li-et-al-2010-multi-asset-spread-option
+    citation: "Li, M., Zhou, J. & Deng, S.-J. (2010). Multi-asset spread option pricing and hedging. Quantitative Finance 10(3), 305-324 (Table 1, checked: both; the table's sigma is 0.6, the text's 0.5)."
+    url: https://mpra.ub.uni-muenchen.de/8259/
+  - doc_key: milevsky-posner-1998-closed-form-approximation-valuing
+    citation: "Milevsky, M.A. & Posner, S.E. (1998). A closed-form approximation for valuing basket options. Journal of Derivatives 5(4), 54-61 (the G-7 basket, Exhibits 1-2)."
+    url: https://doi.org/10.3905/jod.1998.408005
+  - doc_key: margrabe-1978-value-option-exchange-one
+    citation: "Margrabe, W. (1978). The value of an option to exchange one asset for another. Journal of Finance 33(1), 177-186."
+    url: https://doi.org/10.1111/j.1540-6261.1978.tb03397.x
+  - doc_key: stulz-1982-options-minimum-or-maximum
+    citation: "Stulz, R.M. (1982). Options on the minimum or the maximum of two risky assets: analysis and applications. Journal of Financial Economics 10(2), 161-185."
+    url: https://doi.org/10.1016/0304-405X(82)90011-3
+  - doc_key: deelstra-et-al-2004-pricing-arithmetic-basket-options
+    citation: "Deelstra, G., Liinev, J. & Vanmaele, M. (2004). Pricing of arithmetic basket options by conditioning. Insurance: Mathematics and Economics 34(1), 55-77 (Table 2, checked: both; LBFA1 at T = 1, ATM, rho = 0.3, vol = 0.4 prints 11.3112 for 11.3113, and the MC column is off by up to 0.033)."
+    url: https://doi.org/10.1016/j.insmatheco.2003.11.002
