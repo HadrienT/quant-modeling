@@ -468,33 +468,21 @@ namespace quantModeling
         }
     }
 
-    TEST(JumpEngines, KouMonteCarloTruncatesTheJumpCount)
+    TEST(JumpEngines, KouMonteCarloStaysAMartingaleWhenLambdaTIsLarge)
     {
-        // Issue #496. The model applies at most
-        // max_jumps_per_step (10) jumps per step, and a European is one step
-        // of length T. At Kou-Wang (2004) Table 2's lambda = 7, T = 1, a
-        // count above 10 has probability 0.099. The compensator assumes every
-        // jump, so the truncated model is no longer a martingale: its mean is
-        // S0 e^{-lambda k T} sum_n P(N = n) (1 + k)^{min(n, 10)}, and the
-        // Monte Carlo lands on that mean, not on S0.
+        // Issue #496. A European is one step of length T, so at Kou-Wang
+        // (2004) Table 2's lambda = 7, T = 1 the jump count exceeds 10 with
+        // probability 0.099. The old fixed budget of 10 jumps per step cut
+        // it, and the deflated spot's mean fell to 99.799; the budget is now
+        // sized so that P(N > budget) < 1e-16.
         const KouOracle o{100.0, 0.05, 0.0, 1.0, 0.2, 7.0, 0.6, 25.0, 25.0};
-        const double k = o.k(), lt = o.lambda * o.T;
-        double w = std::exp(-lt), truncated = 0.0;
-        for (int n = 0; n < 200; ++n)
-        {
-            truncated += w * std::pow(1.0 + k, std::min(n, 10));
-            w *= lt / (n + 1.0);
-        }
-        truncated *= o.S * std::exp(-o.lambda * k * o.T);
         const auto r = kou_mc(o, Payoff::DeflatedSpot, 0.0, 400000, 31);
-        std::cout << "[known] kou deflated spot mc=" << r.npv() << " se=" << r.std_error()
-                  << " truncated_mean=" << truncated << " exact=100\n";
-        EXPECT_NEAR(r.npv(), truncated, 3.5 * r.std_error());
-        EXPECT_NEAR(truncated, 99.799022, 1e-6) << "the truncated mean moved, re-measure (#496)";
-        // The same cut on Kou-Wang's at-the-money European put.
+        record_margin("kou_martingale_lambda7", r.npv(), o.S, 3.5 * r.std_error(), r.std_error());
+        EXPECT_NEAR(r.npv(), o.S, 3.5 * r.std_error());
+        // Kou-Wang's at-the-money European put against the oracle.
         const auto put = kou_mc(o, Payoff::Put, 100.0, 400000, 32);
-        std::cout << "[known] kou put lambda=7 mc=" << put.npv() << " se=" << put.std_error()
-                  << " exact=" << o.put(100.0) << "\n";
+        record_margin("kou_put_lambda7", put.npv(), o.put(100.0), 3.5 * put.std_error(), put.std_error());
+        EXPECT_NEAR(put.npv(), o.put(100.0), 3.5 * put.std_error());
     }
 
     TEST(JumpEngines, KouJumpSideRiskIsExact)

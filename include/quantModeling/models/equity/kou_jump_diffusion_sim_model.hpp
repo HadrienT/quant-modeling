@@ -33,16 +33,19 @@ namespace quantModeling
      *
      * The price of that asymmetry: a sum of N i.i.d. double-exponentials has
      * no closed form the way a sum of N i.i.d. Gaussians does (Merton's
-     * exact trick), so this cannot do one exact step per event date the way
-     * Merton or Black-Scholes can. Instead, every step draws a *fixed*
-     * budget of `max_jumps_per_step` individual jump sizes (each its own
-     * inverse-CDF draw) and sums only the first `min(N, max_jumps_per_step)`
-     * of them -- exact as long as N never exceeds the budget, which for any
-     * realistic lambda*dt (comfortably below 1) it does not: the truncated
-     * tail probability is negligible to floating-point precision. This is
-     * still not an Euler discretisation of an SDE (the diffusion part is
-     * still simulated exactly); the only approximation is that generous,
-     * essentially-certain truncation.
+     * exact trick), so every step draws a budget of individual jump sizes
+     * (each its own inverse-CDF draw) and sums the first N of them. The
+     * budget is sized in init() from the longest step: the smallest B with
+     * P(N > B) < kJumpTailProbability (1e-16) for N ~ Poisson(lambda dt), so
+     * the count is cut only with a probability below what a double draw can
+     * resolve, and the model stays a martingale whatever lambda dt is (a
+     * European is one step of length T: at lambda T = 7 a fixed budget of 10
+     * cut the count with probability 0.099, #496). The diffusion is exact
+     * too: there is no discretisation error.
+     *
+     * Sampling the sum in closed form instead (Binomial(N, p) up-jumps, a
+     * Gamma sum per side) would take three draws, but the up-jump count is
+     * discontinuous in p, which would lose the pathwise p risk below.
      *
      * lambda, p, eta1, eta2 are T: with T = aad::Number every jump
      * parameter is differentiable, on the same footing as spot/rate/div/vol
@@ -58,8 +61,8 @@ namespace quantModeling
     {
       public:
         KouJumpDiffusionSimModel(T s0, T r, T q, T sigma, T lambda, T p,
-                                 T eta1, T eta2, int max_jumps_per_step = 10)
-            : s0_(s0), r_(r), q_(q), sigma_(sigma), lambda_(lambda), p_(p), eta1_(eta1), eta2_(eta2), max_jumps_per_step_(max_jumps_per_step)
+                                 T eta1, T eta2)
+            : s0_(s0), r_(r), q_(q), sigma_(sigma), lambda_(lambda), p_(p), eta1_(eta1), eta2_(eta2)
         {
             if (to_double(lambda_) < 0.0)
                 throw InvalidInput("KouJumpDiffusionSimModel: lambda must be >= 0");
@@ -71,15 +74,12 @@ namespace quantModeling
                     "not be finite otherwise)");
             if (to_double(eta2_) <= 0.0)
                 throw InvalidInput("KouJumpDiffusionSimModel: eta2 must be > 0");
-            if (max_jumps_per_step_ < 1)
-                throw InvalidInput(
-                    "KouJumpDiffusionSimModel: max_jumps_per_step must be >= 1");
             set_param_pointers();
         }
 
         /// See models/equity/bs_sim_model.hpp for why this exists.
         KouJumpDiffusionSimModel(const KouJumpDiffusionSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), sigma_(other.sigma_), lambda_(other.lambda_), p_(other.p_), eta1_(other.eta1_), eta2_(other.eta2_), max_jumps_per_step_(other.max_jumps_per_step_), timeline_(other.timeline_), defline_(other.defline_), steps_(other.steps_), sim_dim_(other.sim_dim_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), sigma_(other.sigma_), lambda_(other.lambda_), p_(other.p_), eta1_(other.eta1_), eta2_(other.eta2_), jump_budget_(other.jump_budget_), timeline_(other.timeline_), defline_(other.defline_), steps_(other.steps_), sim_dim_(other.sim_dim_)
         {
             set_param_pointers();
         }
@@ -102,6 +102,17 @@ namespace quantModeling
                         (1.0 - p_) * eta2_ / (eta2_ + 1.0) - 1.0;
             const T mu = r_ - q_ - 0.5 * sigma_ * sigma_ - lambda_ * k;
 
+            // One budget for every step (the Brownian layout has one
+            // stride), sized on the longest one.
+            Time longest = 0.0, t_last = 0.0;
+            for (const Time t : timeline_)
+            {
+                if (t > TIMELINE_EPS)
+                    longest = std::max(longest, t - t_last);
+                t_last = t;
+            }
+            jump_budget_ = jump_budget(to_double(lambda_) * longest);
+
             steps_.clear();
             sim_dim_ = 0;
             Time t_prev = 0.0;
@@ -118,7 +129,7 @@ namespace quantModeling
                     s.drift = mu * dt;
                     s.vol_sqrt_dt = sigma_ * sqrt(dt);
                     // diffusion + poisson-count uniform + one draw per jump slot
-                    sim_dim_ += 2 + static_cast<std::size_t>(max_jumps_per_step_);
+                    sim_dim_ += 2 + static_cast<std::size_t>(jump_budget_);
                 }
                 steps_.push_back(s);
                 t_prev = t;
@@ -132,7 +143,7 @@ namespace quantModeling
         {
             BrownianLayout l;
             l.factors = 1;
-            l.stride = 2 + static_cast<std::size_t>(max_jumps_per_step_);
+            l.stride = 2 + static_cast<std::size_t>(jump_budget_);
             for (const Step &st : steps_)
                 if (st.draws)
                     l.times.push_back(st.t);
@@ -153,12 +164,11 @@ namespace quantModeling
                 {
                     const double z_diffusion = gaussians[g++];
                     const double u_poisson = norm_cdf(gaussians[g++]);
-                    const int n_jumps = sample_poisson(u_poisson, to_double(lambda_) * st.dt);
-                    const int applied = std::min(n_jumps, max_jumps_per_step_);
+                    const int applied = sample_poisson(u_poisson, to_double(lambda_) * st.dt, jump_budget_);
 
                     T jump_total{};
                     bool any_jump = false;
-                    for (int j = 0; j < max_jumps_per_step_; ++j)
+                    for (int j = 0; j < jump_budget_; ++j)
                     {
                         const double u = norm_cdf(gaussians[g++]); // always consumed
                         if (j >= applied)
@@ -227,11 +237,41 @@ namespace quantModeling
             return -(log((1.0 - u) / p_) / eta1_);
         }
 
-        static int sample_poisson(double u, double mean)
+      public:
+        /// P(N > B) below which the jump count is cut (see the class comment).
+        static constexpr double kJumpTailProbability = 1e-16;
+        /// Largest lambda dt a step may have: beyond it exp(-lambda dt)
+        /// nears underflow in sample_poisson, and the budget would be some
+        /// 650 draws per step. Add dates to the product instead.
+        static constexpr double kMaxJumpMeanPerStep = 500.0;
+
+        /// The smallest B with P(N > B) < kJumpTailProbability for
+        /// N ~ Poisson(mean). For n + 2 > mean the tail after n is at most
+        /// P(N = n + 1) (n + 2) / (n + 2 - mean) (a geometric bound on the
+        /// ratios of successive terms), evaluated in logs.
+        static int jump_budget(double mean)
+        {
+            if (mean <= 0.0)
+                return 1;
+            if (mean > kMaxJumpMeanPerStep)
+                throw InvalidInput("KouJumpDiffusionSimModel: lambda * dt = " + std::to_string(mean) +
+                                   " on one step exceeds " + std::to_string(kMaxJumpMeanPerStep) +
+                                   "; add dates to the product");
+            const double log_mean = std::log(mean);
+            for (int n = static_cast<int>(std::ceil(mean));; ++n)
+            {
+                const double next = n + 1.0;
+                const double log_pmf = -mean + next * log_mean - std::lgamma(next + 1.0);
+                if (log_pmf + std::log((next + 1.0) / (next + 1.0 - mean)) < std::log(kJumpTailProbability))
+                    return std::max(n, 1);
+            }
+        }
+
+      private:
+        static int sample_poisson(double u, double mean, int max_n)
         {
             if (mean <= 0.0)
                 return 0;
-            constexpr int max_n = 200;
             double prob = std::exp(-mean);
             double cumulative = prob;
             int n = 0;
@@ -250,7 +290,7 @@ namespace quantModeling
         }
 
         T s0_{}, r_{}, q_{}, sigma_{}, lambda_{}, p_{}, eta1_{}, eta2_{};
-        int max_jumps_per_step_ = 10;
+        int jump_budget_ = 1;
         TimeLine timeline_;
         std::vector<SampleDef> defline_;
         std::vector<Step> steps_;
