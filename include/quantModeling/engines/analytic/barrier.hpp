@@ -1,6 +1,7 @@
 #ifndef ENGINE_ANALYTIC_BARRIER_HPP
 #define ENGINE_ANALYTIC_BARRIER_HPP
 
+#include "quantModeling/core/results.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/instruments/equity/barrier.hpp"
 
@@ -38,6 +39,15 @@ namespace quantModeling
      *        beta = -zeta(1/2)/sqrt(2 pi) ~ 0.5826. Its error is o(1/sqrt(m)).
      */
     Real broadie_glasserman_kou_barrier(const BarrierClosedFormTerms &terms, int monitoring_dates);
+
+    /**
+     * @brief The price of one unit and its greeks, by automatic
+     *        differentiation of the closed form (closed_form_greeks.hpp,
+     *        #550): Reiner-Rubinstein when monitoring_dates is 0,
+     *        Broadie-Glasserman-Kou on that many dates otherwise (its
+     *        shifted barrier moves with sigma and T, and the greeks see it).
+     */
+    PricingResult barrier_closed_form(const BarrierClosedFormTerms &terms, int monitoring_dates);
 
 } // namespace quantModeling
 

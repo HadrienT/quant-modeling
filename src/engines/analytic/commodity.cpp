@@ -1,5 +1,6 @@
 #include "quantModeling/engines/analytic/commodity.hpp"
 
+#include "quantModeling/engines/analytic/closed_form_greeks.hpp"
 #include "quantModeling/models/commodity/commodity_model.hpp"
 #include "quantModeling/utils/stats.hpp"
 
@@ -8,6 +9,24 @@
 
 namespace quantModeling
 {
+    namespace
+    {
+        /// Black '76 on the cost-of-carry forward F = S e^{(r + u - y) T}, for
+        /// any number type: double, or a Jet whose derivatives are the greeks.
+        template <class T>
+        T black76_spot_price(const T &S, const T &sigma, const T &r, Real u, const T &y, const T &tau, Real K,
+                             bool call)
+        {
+            using jet::normal_cdf;
+            using std::exp, std::log, std::sqrt;
+            const T F = S * exp((r + u - y) * tau);
+            const T df = exp(-r * tau);
+            const T sqrt_T = sqrt(tau);
+            const T d1 = (log(F / K) + 0.5 * sigma * sigma * tau) / (sigma * sqrt_T);
+            const T d2 = d1 - sigma * sqrt_T;
+            return call ? df * (F * normal_cdf(d1) - K * normal_cdf(d2)) : df * (K * normal_cdf(-d2) - F * normal_cdf(-d1));
+        }
+    } // namespace
 
     // ─── Commodity Forward ───────────────────────────────────────────────────
 
@@ -44,40 +63,21 @@ namespace quantModeling
 
         const Real T = opt.maturity;
         const Real K = opt.strike;
-        const Real F = m.forward(T);
         const Real sigma = m.vol_sigma();
-        const Real r = m.rate();
-        const Real df = m.discount_curve().discount(T);
 
-        const Real sqrt_T = std::sqrt(T);
-        const Real d1 = (std::log(F / K) + 0.5 * sigma * sigma * T) / (sigma * sqrt_T);
-        const Real d2 = d1 - sigma * sqrt_T;
-
+        // The price, its greeks by automatic differentiation of this same
+        // closed form (closed_form_greeks.hpp, #550), with the spot held fixed:
+        // F = S e^{(r + u - y) T} moves with S, r and T (#523). The convenience
+        // yield takes the yield's slot; the storage cost is a constant.
         PricingResult out;
-        if (opt.is_call)
-        {
-            out.npv = opt.notional * df * (F * norm_cdf(d1) - K * norm_cdf(d2));
-        }
-        else
-        {
-            out.npv = opt.notional * df * (K * norm_cdf(-d2) - F * norm_cdf(-d1));
-        }
+        const auto in = closed_form::seed(m.spot(), sigma, m.rate(), m.convenience_yield(), T);
+        closed_form::fill(out,
+                          black76_spot_price(in.S, in.sigma, in.r, m.storage_cost(), in.q, in.T, K, opt.is_call),
+                          opt.notional);
 
-        // Greeks in the engine's own inputs, with the spot held fixed (#523):
-        // V = df * Black(F, K, sigma sqrt(T)) and F = S e^{b T}, b = r + u - y,
-        // so F moves with S, r and T. Black's forward Greeks are chained through
-        // dF/dS = F / S, dF/dr = T F and dF/dT = b F; df moves with r and T.
-        const Real dB_dF = opt.is_call ? norm_cdf(d1) : norm_cdf(d1) - 1.0;
-        const Real dB_dsd = F * norm_pdf(d1); // Black's vega in total stddev sigma sqrt(T)
-        const Real dF_dS = F / m.spot();
-        const Real price = out.npv / opt.notional;
-        out.greeks.delta = opt.notional * df * dB_dF * dF_dS;
-        out.greeks.gamma = opt.notional * df * norm_pdf(d1) / (F * sigma * sqrt_T) * dF_dS * dF_dS;
-        out.greeks.vega = opt.notional * df * dB_dsd * sqrt_T;
-        out.greeks.theta =
-            opt.notional * (r * price - df * (dB_dF * m.carry() * F + dB_dsd * sigma / (2.0 * sqrt_T)));
-        out.greeks.rho = opt.notional * (-T * price + df * dB_dF * T * F);
-
+        const Real F = m.forward(T);
+        const Real d1 = (std::log(F / K) + 0.5 * sigma * sigma * T) / (sigma * std::sqrt(T));
+        const Real d2 = d1 - sigma * std::sqrt(T);
         out.diagnostics = "CommodityAnalyticEngine:Black76 (F=" +
                           std::to_string(F) + ", d1=" + std::to_string(d1) +
                           ", d2=" + std::to_string(d2) + ")";
