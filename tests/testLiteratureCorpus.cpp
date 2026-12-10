@@ -14,6 +14,8 @@
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
 
+#include "quantModeling/pricers/adapters/commodity.hpp"
+#include "quantModeling/pricers/adapters/fx.hpp"
 #include "quantModeling/pricers/registry.hpp"
 
 #include <algorithm>
@@ -382,6 +384,76 @@ namespace quantModeling
                 PricingRequest{instrument, ModelKind::BlackScholes, engine, PricingInput{in}});
         }
 
+        // FX and commodity inputs name their rates differently from the equity
+        // ones (lot 12); everything else is shared.
+        template <class In>
+        void read_inputs(In &in, const YAML::Node &inputs, const std::vector<std::string> &required,
+                         const std::function<bool(In &, const std::string &, const YAML::Node &)> &extra)
+        {
+            for (const auto &name : required)
+                if (!inputs[name])
+                    throw std::invalid_argument("missing input '" + name + "'");
+            for (const auto &kv : inputs)
+            {
+                const std::string key = kv.first.as<std::string>();
+                if (key == "spot")
+                    in.spot = kv.second.as<Real>();
+                else if (key == "strike")
+                    in.strike = kv.second.as<Real>();
+                else if (key == "maturity" || key == "maturity_years")
+                    in.maturity = kv.second.as<Real>();
+                else if (key == "vol")
+                    in.vol = kv.second.as<Real>();
+                else if (key == "option_type")
+                {
+                    const std::string type = kv.second.as<std::string>();
+                    if (type != "call" && type != "put")
+                        throw std::invalid_argument("option_type '" + type + "'");
+                    in.is_call = type == "call";
+                }
+                else if (!extra(in, key, kv.second))
+                    throw std::invalid_argument("unknown input '" + key + "'");
+            }
+        }
+
+        PricingResult price_fx_option(const YAML::Node &inputs)
+        {
+            FXOptionInput in{};
+            read_inputs<FXOptionInput>(
+                in, inputs, {"spot", "strike", "rate_domestic", "rate_foreign", "vol", "maturity_years", "option_type"},
+                [](FXOptionInput &x, const std::string &k, const YAML::Node &v)
+                {
+                    if (k == "rate_domestic")
+                        x.rate_domestic = v.as<Real>();
+                    else if (k == "rate_foreign")
+                        x.rate_foreign = v.as<Real>();
+                    else
+                        return false;
+                    return true;
+                });
+            return price_fx_option_analytic(in);
+        }
+
+        PricingResult price_commodity_option(const YAML::Node &inputs)
+        {
+            CommodityOptionInput in{};
+            read_inputs<CommodityOptionInput>(
+                in, inputs, {"spot", "strike", "rate", "vol", "maturity_years", "option_type"},
+                [](CommodityOptionInput &x, const std::string &k, const YAML::Node &v)
+                {
+                    if (k == "rate")
+                        x.rate = v.as<Real>();
+                    else if (k == "storage_cost")
+                        x.storage_cost = v.as<Real>();
+                    else if (k == "convenience_yield")
+                        x.convenience_yield = v.as<Real>();
+                    else
+                        return false;
+                    return true;
+                });
+            return price_commodity_option_analytic(in);
+        }
+
         using Pricer = std::function<PricingResult(const YAML::Node &)>;
 
         // (instrument, model, method) as the cases name them -- qmharness's names
@@ -464,6 +536,8 @@ namespace quantModeling
                 {"EquityLookbackOption/black_scholes/monte_carlo",
                  [](const YAML::Node &n)
                  { return price_through_registry<LookbackBSInput>(IK::EquityLookbackOption, EK::MonteCarlo, n); }},
+                {"FXOption/garman_kohlhagen/analytic", price_fx_option},
+                {"CommodityOption/black76/analytic", price_commodity_option},
             };
             return table;
         }

@@ -1,0 +1,119 @@
+# Currency and commodity options from Hull, Options, Futures, and Other
+# Derivatives, 11th ed. (kbase `hull-options-futures-other-derivatives-11e`),
+# WP 34 lot 12. Each value is printed by Hull; the tolerance is its rounding,
+# plus, where Hull gives an implied volatility rounded to 0.1 %, vega times
+# half that rounding. All recomputed by an independent Garman-Kohlhagen /
+# Black-76 evaluation (Python, math.erf). The FX conventions and the
+# six-decimal Clark 2011 and Reiswich-Wystup 2012 values are held in
+# tests/testFxCommodityLiterature.cpp.
+
+# Example 17.2: a 4-month call on the British pound, S = K = 1.6000, r = 8 %,
+# r_f = 11 %. "A volatility of 20% gives an option price of 0.0639; a
+# volatility of 10% gives an option price of 0.0285"; the implied volatility
+# of a 0.043 price is 14.1 %.
+
+  - id: hull_ex17_2_gbp_call_vol20
+    family: golden
+    instrument: FXOption
+    model: garman_kohlhagen
+    method: analytic
+    engine: analytic
+    inputs: {option_type: call, spot: 1.6, strike: 1.6, rate_domestic: 0.08, rate_foreign: 0.11, vol: 0.20, maturity_years: 0.3333333333333333}
+    expected: {price: 0.0639}
+    tolerance: {abs: 5.0e-5}
+    provenance:
+      doc_key: hull-options-futures-other-derivatives-11e
+      locator: "Example 17.2 (section 17.5)"
+      status: IND
+      checked: recomputed
+    tags: [fx, garman_kohlhagen, literature]
+
+  - id: hull_ex17_2_gbp_call_vol10
+    family: golden
+    instrument: FXOption
+    model: garman_kohlhagen
+    method: analytic
+    engine: analytic
+    inputs: {option_type: call, spot: 1.6, strike: 1.6, rate_domestic: 0.08, rate_foreign: 0.11, vol: 0.10, maturity_years: 0.3333333333333333}
+    expected: {price: 0.0285}
+    tolerance: {abs: 5.0e-5}
+    provenance:
+      doc_key: hull-options-futures-other-derivatives-11e
+      locator: "Example 17.2 (section 17.5)"
+      status: IND
+      checked: recomputed
+    tags: [fx, garman_kohlhagen, literature]
+
+  # 0.043 to three decimals at an implied vol rounded to 14.1 %: 5e-4 plus
+  # vega (0.355) x 0.0005.
+  - id: hull_ex17_2_gbp_call_implied_141
+    family: golden
+    instrument: FXOption
+    model: garman_kohlhagen
+    method: analytic
+    engine: analytic
+    inputs: {option_type: call, spot: 1.6, strike: 1.6, rate_domestic: 0.08, rate_foreign: 0.11, vol: 0.141, maturity_years: 0.3333333333333333}
+    expected: {price: 0.043}
+    tolerance: {abs: 7.0e-4}
+    provenance:
+      doc_key: hull-options-futures-other-derivatives-11e
+      locator: "Example 17.2 (section 17.5), implied volatility 14.1 %"
+      status: IND
+      checked: recomputed
+    tags: [fx, garman_kohlhagen, literature]
+
+# Example 20.1: S = 0.60, K = 0.59, r = 5 %, r_f = 10 %, T = 1. The call at
+# 0.0236 has an implied volatility of 14.5 %; parity gives the put 0.0419, at
+# the same 14.5 %. Tolerance: 5e-5 rounding plus vega (0.21) x 0.0005.
+
+  - id: hull_ex20_1_call
+    family: golden
+    instrument: FXOption
+    model: garman_kohlhagen
+    method: analytic
+    engine: analytic
+    inputs: {option_type: call, spot: 0.60, strike: 0.59, rate_domestic: 0.05, rate_foreign: 0.10, vol: 0.145, maturity_years: 1.0}
+    expected: {price: 0.0236}
+    tolerance: {abs: 1.6e-4}
+    provenance:
+      doc_key: hull-options-futures-other-derivatives-11e
+      locator: "Example 20.1 (section 20.1)"
+      status: IND
+      checked: recomputed
+    tags: [fx, garman_kohlhagen, literature]
+
+  - id: hull_ex20_1_put
+    family: golden
+    instrument: FXOption
+    model: garman_kohlhagen
+    method: analytic
+    engine: analytic
+    inputs: {option_type: put, spot: 0.60, strike: 0.59, rate_domestic: 0.05, rate_foreign: 0.10, vol: 0.145, maturity_years: 1.0}
+    expected: {price: 0.0419}
+    tolerance: {abs: 1.6e-4}
+    provenance:
+      doc_key: hull-options-futures-other-derivatives-11e
+      locator: "Example 20.1 (section 20.1), put from parity"
+      status: IND
+      checked: recomputed
+    tags: [fx, garman_kohlhagen, literature]
+
+# Example 18.7: a six-month call on spot gold, futures 1,240, strike 1,200,
+# r = 5 %, futures vol 20 %: $88.37. The commodity engine takes a spot and a
+# carry; with convenience yield = r the forward is the spot, 1,240.
+
+  - id: hull_ex18_7_gold_call
+    family: golden
+    instrument: CommodityOption
+    model: black76
+    method: analytic
+    engine: analytic
+    inputs: {option_type: call, spot: 1240.0, strike: 1200.0, rate: 0.05, storage_cost: 0.0, convenience_yield: 0.05, vol: 0.20, maturity_years: 0.5}
+    expected: {price: 88.37}
+    tolerance: {abs: 5.0e-3}
+    provenance:
+      doc_key: hull-options-futures-other-derivatives-11e
+      locator: "Example 18.7 (section 18.8)"
+      status: IND
+      checked: recomputed
+    tags: [commodity, black76, literature]
