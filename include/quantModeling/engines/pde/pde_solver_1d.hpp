@@ -61,7 +61,24 @@ namespace quantModeling::pde
     struct PdeSettings1D
     {
         std::size_t space_intervals = 400;
+        /// Steps over [0, T], spread in proportion to the length of the
+        /// segments between events.
         std::size_t time_steps = 200;
+        /// The fewest steps an interval between two events (monitoring or
+        /// exercise dates) takes, whatever time_steps gives it: each date
+        /// leaves a jump or a kink that Rannacher's restart smooths, and the
+        /// time error is second order in the steps of the interval (#489).
+        /// Measured on Fusai-Abrahams-Sgarra's down-and-out call (S = K =
+        /// 100, H = 99, T = 0.2, 800 cells, the concentration below): at
+        /// m = 100, 3.7e-4 at 16 a date, 9.3e-5 at 32, 2.5e-5 at 64; with
+        /// 400 steps for 1000 dates, as the registry gave, 2.8e-2.
+        std::size_t min_steps_per_event_interval = 32;
+        /// The sinh map's alpha around a discretely monitored barrier, as a
+        /// fraction of concentration x sd (#489). On the same down-and-out
+        /// call at 800 cells, m = 5, H from 90 to 99.9, and m = 25 to 1000 at
+        /// H = 99: worst error 3.3e-3 at 1 (H = 99.9), 7.1e-4 at 0.25,
+        /// 1.3e-4 at 0.1, with 32 steps a date.
+        Real discrete_barrier_concentration = 0.1;
         MarchSettings march;
         /// Half-width of the domain in standard deviations of x at
         /// maturity, beyond the spot and the kinks. 5 to 8 change the

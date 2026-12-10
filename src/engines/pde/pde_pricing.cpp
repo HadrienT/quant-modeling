@@ -89,6 +89,9 @@ namespace quantModeling::pde
             PdeSettings1D c = settings;
             c.space_intervals = settings.space_intervals / f;
             c.time_steps = settings.time_steps / f;
+            // The floor scales with the rest: the three solves then measure
+            // the time error of the dated intervals too.
+            c.min_steps_per_event_interval = std::max<std::size_t>(1, settings.min_steps_per_event_interval / f);
             return solve_legs(legs, model, c).value;
         };
         const Real half = coarser(2);
