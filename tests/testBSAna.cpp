@@ -195,6 +195,42 @@ namespace quantModeling
         EXPECT_NEAR(requireGreek(res.greeks.delta), fdDelta, 1e-6);
     }
 
+    // sigma = 0 (#501): the formula's limit, not NaN. Away from the money every
+    // Greek is the sigma -> 0 limit (checked at sigma = 1e-9); at the money
+    // N(d1) -> 1/2, vega keeps S e^{-qT} sqrt(T) / sqrt(2 pi) and gamma, a
+    // Dirac in the strike, is left out.
+    TEST(BSAnalytic, ZeroVolIsTheLimitOfTheFormula)
+    {
+        const auto at = [](Real strike, Real vol, bool is_call)
+        {
+            VanillaBSInput in{S0, strike, T, r, q, vol, is_call};
+            return default_registry().price(
+                {InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, EngineKind::Analytic, PricingInput{in}});
+        };
+        const Real F = S0 * std::exp((r - q) * T);
+        for (const Real strike : {90.0, 110.0})
+            for (const bool is_call : {true, false})
+            {
+                const PricingResult zero = at(strike, 0.0, is_call), tiny = at(strike, 1e-9, is_call);
+                EXPECT_NEAR(zero.npv, std::exp(-r * T) * std::max(is_call ? F - strike : strike - F, 0.0), 1e-12);
+                EXPECT_NEAR(zero.npv, tiny.npv, 1e-12);
+                EXPECT_NEAR(requireGreek(zero.greeks.delta), requireGreek(tiny.greeks.delta), 1e-12);
+                EXPECT_NEAR(requireGreek(zero.greeks.gamma), 0.0, 0.0);
+                EXPECT_NEAR(requireGreek(zero.greeks.vega), requireGreek(tiny.greeks.vega), 1e-12);
+                EXPECT_NEAR(requireGreek(zero.greeks.rho), requireGreek(tiny.greeks.rho), 1e-10);
+                EXPECT_NEAR(requireGreek(zero.greeks.theta), requireGreek(tiny.greeks.theta), 1e-10);
+            }
+        for (const bool is_call : {true, false})
+        {
+            const PricingResult atm = at(F, 0.0, is_call), tiny = at(F, 1e-9, is_call);
+            EXPECT_NEAR(atm.npv, 0.0, 1e-12);
+            EXPECT_NEAR(requireGreek(atm.greeks.delta), (is_call ? 0.5 : -0.5) * std::exp(-q * T), 1e-12);
+            EXPECT_NEAR(requireGreek(atm.greeks.vega), S0 * std::exp(-q * T) * std::sqrt(T / (2.0 * M_PI)), 1e-12);
+            EXPECT_NEAR(requireGreek(atm.greeks.vega), requireGreek(tiny.greeks.vega), 1e-6);
+            EXPECT_FALSE(atm.greeks.gamma.has_value());
+        }
+    }
+
     // A closed form has no sampling error: the price carries a standard error
     // of exactly zero, not whatever the field's memory held (the Products page
     // showed "+- 4.89e-310" from an uninitialised mc_std_error).

@@ -16,8 +16,10 @@ namespace quantModeling
 
     PricingResult price_quanto_vanilla_bs(const QuantoBSInput &in, EngineKind engine)
     {
-        if (!(in.vol > 0.0) || !(in.fx_vol > 0.0))
-            throw InvalidInput("quanto: vol and fx_vol must be > 0");
+        // sigma_X = 0 (a deterministic conversion) and sigma_S = 0 (a known
+        // payoff) are limits of the closed form, not errors (#501).
+        if (!(in.vol >= 0.0) || !(in.fx_vol >= 0.0))
+            throw InvalidInput("quanto: vol and fx_vol must be >= 0");
         if (!(in.correlation >= -1.0 && in.correlation <= 1.0))
             throw InvalidInput("quanto: correlation must be in [-1, 1]");
         if (!(in.fx_rate > 0.0))

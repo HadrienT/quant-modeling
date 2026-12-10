@@ -371,9 +371,10 @@ namespace quantModeling
         // Reiner 1992: under the domestic measure the foreign asset drifts at
         // r_f - q - rho sigma_S sigma_X, so the quanto is X̄ times Black on the
         // forward S e^{(r_f - q - rho sigma_S sigma_X) T}, discounted at r_d.
-        // At rho = 0 the FX vol drops out, and calls minus puts are a quanto
-        // forward. (The sigma_X -> 0 limit, where the correlation drops out,
-        // cannot be priced: the pricer rejects sigma_X = 0.)
+        // At rho = 0 the FX vol drops out, at sigma_X = 0 the correlation does
+        // (a deterministic conversion), at sigma_S = 0 the payoff is the
+        // discounted intrinsic value on the quanto forward (#501: both were
+        // rejected), and calls minus puts are a quanto forward.
         QuantoBSInput in{};
         in.spot = 100.0;
         in.strike = 105.0;
@@ -413,6 +414,29 @@ namespace quantModeling
             EXPECT_NEAR(call - put, in.fx_rate * df * (quanto_forward - in.strike), 1e-12 * plain) << "rho=" << rho;
             in.is_call = true;
         }
+        in.fx_vol = 0.0;
+        for (const double rho : {-1.0, 0.0, 0.7})
+        {
+            in.correlation = rho;
+            EXPECT_NEAR(price(in), plain, 1e-12 * plain) << "fx_vol = 0, rho=" << rho;
+        }
+        in.fx_vol = 0.1;
+        in.correlation = 0.5;
+        in.vol = 0.0; // no quanto drift either: rho sigma_S sigma_X = 0
+        for (const double K : {90.0, 105.0, plain_forward})
+            for (const bool call : {true, false})
+            {
+                in.strike = K;
+                in.is_call = call;
+                const double intrinsic = std::max(call ? plain_forward - K : K - plain_forward, 0.0);
+                const auto r = default_registry().price({InstrumentKind::EquityVanillaOption, ModelKind::QuantoBlackScholes,
+                                                         EngineKind::Analytic, PricingInput{in}});
+                EXPECT_NEAR(r.npv, in.fx_rate * df * intrinsic, 1e-12 * plain) << "vol = 0, K=" << K << " call=" << call;
+                ASSERT_TRUE(r.greeks.delta.has_value());
+                EXPECT_TRUE(std::isfinite(*r.greeks.delta));
+            }
+        in.vol = -0.1;
+        EXPECT_THROW(price(in), InvalidInput);
     }
 
     // ── the engines ────────────────────────────────────────────────────────

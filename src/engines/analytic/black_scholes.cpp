@@ -6,6 +6,7 @@
 #include "quantModeling/models/equity/black_scholes.hpp"
 #include "quantModeling/utils/stats.hpp"
 #include <cmath>
+#include <limits>
 
 namespace quantModeling
 {
@@ -31,11 +32,35 @@ namespace quantModeling
         const Real stddev = v * std::sqrt(T);
         const Real lnFK = std::log(F / K);
 
-        const Real d1 = (lnFK + 0.5 * stddev * stddev) / stddev;
-        const Real d2 = d1 - stddev;
-
         PricingResult out;
         out.diagnostics = "BS analytic European vanilla (flat r,q,sigma)";
+
+        if (stddev == 0.0)
+        {
+            // sigma = 0, the limit of the formula: the payoff is known, N(d1)
+            // and N(d2) tend to 1{F > K} (1/2 at the money). Vega keeps a
+            // finite limit at the money, S e^{-qT} sqrt(T) / sqrt(2 pi); gamma
+            // has none there (a Dirac in the strike) and is left out.
+            const bool call = type == OptionType::Call;
+            // At the money to a few ulps: F carries the rounding of S e^{-qT} / DF.
+            const bool atm = std::abs(F - K) <= 8.0 * std::numeric_limits<Real>::epsilon() * K;
+            const Real in_the_money = atm ? 0.5 : (F > K ? 1.0 : 0.0); // lim N(d1) = lim N(d2)
+            const Real sign = call ? 1.0 : -1.0;
+            const Real n = call ? in_the_money : 1.0 - in_the_money; // lim N(+-d1) = lim N(+-d2)
+            out.npv = opt.notional * df_r * std::max(sign * (F - K), 0.0);
+            out.greeks.delta = opt.notional * sign * df_q * n;
+            if (!atm)
+                out.greeks.gamma = 0.0;
+            out.greeks.vega = opt.notional * (atm ? S0 * df_q * std::sqrt(T) * norm_pdf(0.0) : 0.0);
+            out.greeks.rho = opt.notional * sign * T * K * df_r * n;
+            out.greeks.theta = opt.notional * sign * (-r * K * df_r + q * S0 * df_q) * n;
+            out.diagnostics += "; sigma = 0: the intrinsic value of the forward";
+            res_ = out;
+            return;
+        }
+
+        const Real d1 = (lnFK + 0.5 * stddev * stddev) / stddev;
+        const Real d2 = d1 - stddev;
 
         if (type == OptionType::Call)
         {
