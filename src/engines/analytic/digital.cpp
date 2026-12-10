@@ -70,7 +70,57 @@ namespace quantModeling
         PricingResult out;
         out.npv = npv;
         out.diagnostics = diag;
-        // Greeks not computed for digitals (discontinuous payoff — special treatment needed)
+
+        // ── Greeks ────────────────────────────────────────────────────────────
+        // Before maturity the price is smooth in every input (#491). With
+        // s = sigma sqrt(T): dd/dS = 1/(S s), dd1/dsigma = -d2/sigma,
+        // dd2/dsigma = -d1/sigma, dd/dr = T/s, dd_i/dT = (mu_i T - ln(S/K)) / (2 T s)
+        // with mu_1,2 = r - q +- sigma^2/2. Rho moves the drift and the discount
+        // factor; theta is -dV/dT, per year. Calls first, puts by parity:
+        // cash call + put = c e^{-rT}, asset call + put = S e^{-qT}.
+        const Real lnSK = std::log(S / K);
+        const Real dd1_dT = ((r - q + 0.5 * v * v) * T - lnSK) / (2.0 * T * stddev);
+        const Real dd2_dT = ((r - q - 0.5 * v * v) * T - lnSK) / (2.0 * T * stddev);
+        Real delta, gamma, vega, rho, theta;
+        if (opt.payoff_type == DigitalPayoffType::CashOrNothing)
+        {
+            const Real c = opt.cash_amount, n2 = norm_pdf(d2), N2 = norm_cdf(d2);
+            delta = c * df_r * n2 / (S * stddev);
+            gamma = -c * df_r * n2 * d1 / (S * S * stddev * stddev);
+            vega = -c * df_r * n2 * d1 / v;
+            rho = c * df_r * (-T * N2 + n2 * T / stddev);
+            theta = c * df_r * (r * N2 - n2 * dd2_dT);
+            if (!is_call)
+            {
+                delta = -delta;
+                gamma = -gamma;
+                vega = -vega;
+                rho = -T * c * df_r - rho;
+                theta = r * c * df_r - theta;
+            }
+        }
+        else
+        {
+            const Real n1 = norm_pdf(d1), N1 = norm_cdf(d1);
+            delta = df_q * (N1 + n1 / stddev);
+            gamma = -df_q * n1 * d2 / (S * stddev * stddev);
+            vega = -S * df_q * n1 * d2 / v;
+            rho = S * df_q * n1 * T / stddev;
+            theta = S * df_q * (q * N1 - n1 * dd1_dT);
+            if (!is_call)
+            {
+                delta = df_q - delta;
+                gamma = -gamma;
+                vega = -vega;
+                rho = -rho;
+                theta = q * S * df_q - theta;
+            }
+        }
+        out.greeks.delta = opt.notional * delta;
+        out.greeks.gamma = opt.notional * gamma;
+        out.greeks.vega = opt.notional * vega;
+        out.greeks.rho = opt.notional * rho;
+        out.greeks.theta = opt.notional * theta;
         res_ = out;
     }
 

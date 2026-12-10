@@ -514,12 +514,13 @@ namespace quantModeling
         }
     }
 
-    TEST(VolDerivativesEngines, BlackScholesVarianceSwapAnalyticIgnoresTheSchedule)
+    TEST(VolDerivativesEngines, BlackScholesVarianceSwapAnalyticPricesTheSchedule)
     {
-        // The Analytic engine prices sigma^2, the continuous strike, whatever
-        // the observation dates; on a monthly schedule with sigma = 60 % and
-        // r - q = 5 % the fair strike is mu^2 / 12 above sigma^2, with
-        // mu = r - q - sigma^2 / 2, which the Monte Carlo prices (#504).
+        // Without dates the Analytic engine prices sigma^2, the continuous
+        // strike; on a schedule it prices the exact discrete strike, mu^2 / 12
+        // above sigma^2 on a monthly one with sigma = 60 % and r - q = 5 %
+        // (mu = r - q - sigma^2 / 2), which the Monte Carlo prices. Until #504
+        // it ignored the dates. An uneven schedule checks the sum over dt_i^2.
         VarianceSwapBSInput in{};
         in.spot = 100.0;
         in.rate = 0.08;
@@ -530,13 +531,22 @@ namespace quantModeling
         in.notional = 100.0;
         const double df = std::exp(-0.08);
         EXPECT_NEAR(price_variance_swap_bs_analytic(in).npv, 0.0, 1e-12);
+
         in.observation_dates = equal_times(12, 1.0);
-        const double analytic = price_variance_swap_bs_analytic(in).npv;
-        const Schedule s = schedule_of(1.0, in.observation_dates);
-        const double discrete = in.notional * df * (test_support::bs_sum_squared_returns(0.6, s.times, 0.08, 0.03) - 0.36);
-        EXPECT_NEAR(analytic, 0.0, 1e-12);
-        EXPECT_NEAR(discrete, 100.0 * df * std::pow(0.05 - 0.18, 2) / 12.0, 1e-10);
-        EXPECT_GT(discrete - analytic, 0.1); // pinned: #504
+        const double monthly = 100.0 * df * std::pow(0.05 - 0.18, 2) / 12.0;
+        EXPECT_NEAR(price_variance_swap_bs_analytic(in).npv, monthly, 1e-12);
+        EXPECT_NEAR(in.notional * df * (test_support::bs_sum_squared_returns(0.6, in.observation_dates, 0.08, 0.03) - 0.36),
+                    monthly, 1e-10);
+
+        in.observation_dates = {0.75, 0.1, 0.4, 1.0, 0.4}; // unsorted, one repeated: dates 0.1, 0.4, 0.75, 1
+        const double uneven =
+            in.notional * df * (test_support::bs_sum_squared_returns(0.6, {0.1, 0.4, 0.75, 1.0}, 0.08, 0.03) - 0.36);
+        EXPECT_NEAR(price_variance_swap_bs_analytic(in).npv, uneven, 1e-12);
+
+        in.observation_dates = {0.5, 1.5};
+        EXPECT_THROW(price_variance_swap_bs_analytic(in), InvalidInput);
+        in.observation_dates = {0.0, 0.5};
+        EXPECT_THROW(price_variance_swap_bs_analytic(in), InvalidInput);
     }
 
     TEST(VolDerivativesEngines, BlackScholesVolatilitySwapMonteCarloAgainstLaplace)

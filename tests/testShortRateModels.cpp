@@ -257,10 +257,30 @@ TEST(HWBondOption, MatchesVasicek)
 //  CIR bond option — should throw (no analytic formula)
 // ═════════════════════════════════════════════════════════════════════════════
 
-TEST(CIRBondOption, ThrowsForAnalytic)
+TEST(CIRBondOption, ParityBoundsMonotonicityAndConvexityInTheStrike)
 {
-    CIRModel m(0.5, 0.05, 0.01, 0.04);
-    EXPECT_THROW(m.bond_option_price(true, 0.8, 1.0, 5.0), UnsupportedInstrument);
+    // The closed form (#515): call - put = P(0,S) - K P(0,T), 0 <= call <=
+    // P(0,S), and the call falls and is convex in K.
+    const CIRModel m(0.5, 0.05, 0.05, 0.04);
+    const Real T = 1.0, S = 5.0, P0T = m.zcb_price(T), P0S = m.zcb_price(S);
+    const Real fwd = P0S / P0T;
+    Real prev_call = P0S, prev_slope = -P0T;
+    for (Real K = 0.7 * fwd; K <= 1.3 * fwd; K += 0.02 * fwd)
+    {
+        const Real call = m.bond_option_price(true, K, T, S);
+        const Real put = m.bond_option_price(false, K, T, S);
+        EXPECT_NEAR(call - put, P0S - K * P0T, 1e-15) << K;
+        EXPECT_GE(call, 0.0);
+        EXPECT_LE(call, P0S);
+        EXPECT_LE(call, prev_call) << K;
+        const Real slope = (call - prev_call) / (0.02 * fwd);
+        if (K > 0.7 * fwd)
+        {
+            EXPECT_GE(slope, prev_slope - 1e-12) << K; // convex
+            prev_slope = slope;
+        }
+        prev_call = call;
+    }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -367,14 +387,17 @@ TEST(ShortRateAnalyticEngine, VasicekBondOption)
     EXPECT_NEAR(res.npv, expected, 1e-10);
 }
 
-TEST(ShortRateAnalyticEngine, CIRBondOptionThrows)
+TEST(ShortRateAnalyticEngine, CIRBondOption)
 {
+    // The engine prices the model's closed form (#515; it threw before).
     auto model = std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04);
     PricingContext ctx{MarketView{}, PricingSettings{}, model};
     ShortRateAnalyticEngine engine(ctx);
 
     BondOption opt(1.0, 5.0, 0.8, true);
-    EXPECT_THROW(price(opt, engine), UnsupportedInstrument);
+    const PricingResult res = price(opt, engine);
+    EXPECT_NEAR(res.npv, opt.notional * model->bond_option_price(true, 0.8, 1.0, 5.0), 1e-15);
+    EXPECT_GT(res.npv, 0.0);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

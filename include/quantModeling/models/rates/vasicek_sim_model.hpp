@@ -4,6 +4,7 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/models/rates/vasicek_series.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
 #include <cmath>
@@ -117,14 +118,20 @@ namespace quantModeling
                 s.draws = (t > TIMELINE_EPS);
                 if (s.draws)
                 {
-                    s.exp_a_dt = exp(-a_ * s.dt);
-                    s.Bdt = (T(1.0) - s.exp_a_dt) / a_;
-                    const T half_life_term = (T(1.0) - s.exp_a_dt * s.exp_a_dt) / (T(2.0) * a_);
-                    const T var_r = sigma_ * sigma_ * half_life_term;
+                    // With x = a dt: B = dt phi(x), h = (1 - e^{-2x}) / (2a) = dt phi(2x),
+                    // Var[I] = s^2 (dt - 2B + h) / a^2 = 2 s^2 dt^3 k(x) and
+                    // Cov[r, I] = s^2 (B - h) / a = s^2 dt^2 (c1(x) - 2 c1(2x)),
+                    // by series: written directly, Var[I] lost digits as
+                    // 1 / x^2, 1.5 % at a = 0.01 on a daily step (#516).
+                    namespace vs = vasicek_series;
+                    const T x = a_ * s.dt;
+                    const T two_x = T(2.0) * x;
+                    s.exp_a_dt = exp(-x);
+                    s.Bdt = T(s.dt) * vs::phi(x);
+                    const T var_r = sigma_ * sigma_ * T(s.dt) * vs::phi(two_x);
                     s.sd_r = sqrt(var_r);
-                    const T var_I = (sigma_ * sigma_ / (a_ * a_)) *
-                                    (T(s.dt) - T(2.0) * s.Bdt + half_life_term);
-                    const T cov_rI = (sigma_ * sigma_ / a_) * (s.Bdt - half_life_term);
+                    const T var_I = T(2.0) * sigma_ * sigma_ * T(s.dt * s.dt * s.dt) * vs::k(x);
+                    const T cov_rI = sigma_ * sigma_ * T(s.dt * s.dt) * (vs::c1(x) - T(2.0) * vs::c1(two_x));
                     s.chol21 = cov_rI / s.sd_r;
                     // Var[I | r] = Var[I] - Cov^2 / Var[r] = Var[I] - chol21^2
                     // (chol21 already carries the 1 / sd_r). It subtracted
@@ -210,18 +217,12 @@ namespace quantModeling
         /// VasicekModel::B, reused (not shared: that one is Real-only).
         T B_of(Time tau) const
         {
-            using std::exp;
-            return (T(1.0) - exp(-a_ * tau)) / a_;
+            const T x = a_ * tau;
+            return T(tau) * vasicek_series::phi(x);
         }
 
         /// ln A(tau), T-typed -- same formula as VasicekModel::lnA.
-        T lnA_of(Time tau) const
-        {
-            const T Bval = B_of(tau);
-            const T term1 = (Bval - T(tau)) * (a_ * a_ * b_ - T(0.5) * sigma_ * sigma_) / (a_ * a_);
-            const T term2 = -sigma_ * sigma_ * Bval * Bval / (T(4.0) * a_);
-            return term1 + term2;
-        }
+        T lnA_of(Time tau) const { return vasicek_series::vasicek_ln_a(a_, b_, sigma_, tau); }
 
         /// P(t, T | r_t) = A(tau) exp(-B(tau) r_t), tau = T - t.
         T discount_between(Time t, Time maturity, const T &r_t) const

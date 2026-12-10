@@ -100,8 +100,7 @@ namespace quantModeling
     {
         const auto &m = require_model<IShortRateModel>("ShortRateAnalyticEngine");
 
-        // Delegates to model's analytic formula (Vasicek, Hull-White).
-        // CIRModel::bond_option_price() throws UnsupportedInstrument — use MC.
+        // Delegates to the model's closed form (Vasicek, Hull-White, CIR).
         const Real unit_price = m.bond_option_price(
             opt.is_call, opt.strike, opt.option_maturity, opt.bond_maturity);
 

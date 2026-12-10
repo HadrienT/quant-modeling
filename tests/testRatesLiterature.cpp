@@ -41,6 +41,7 @@
 #include "quantModeling/models/rates/hull_white.hpp"
 #include "quantModeling/models/rates/hull_white_curve.hpp"
 #include "quantModeling/models/rates/vasicek.hpp"
+#include "quantModeling/models/rates/vasicek_sim_model.hpp"
 #include "quantModeling/pricers/adapters/rates_short_rate.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/inputs.hpp"
@@ -374,25 +375,103 @@ namespace quantModeling
 
     // ── Engines ──────────────────────────────────────────────────────────────
 
-    TEST(RatesEngines, CirAnalyticBondOptionIsRegisteredButThrows)
+    TEST(RatesEngines, CirAnalyticBondOptionsCapletsAndCapsMatchTheOracle)
     {
-        // The registry lists (BondOption | Caplet | CapFloor, CIR, Analytic),
-        // and the engine throws: CIRModel has no bond_option_price, though
-        // CIR 1985 gives it in closed form (the oracle above). Pinned: #515.
-        ShortRateBondOptionInput in{};
-        in.model_type = "cir";
-        in.a = 0.1;
-        in.b = 0.1;
-        in.sigma = 0.1;
-        in.r0 = 0.05;
-        in.option_maturity = 1.0;
-        in.bond_maturity = 5.0;
-        in.strike = 0.784225;
-        EXPECT_THROW(price_bond_option_short_rate_analytic(in), UnsupportedInstrument);
-        // The zero-coupon bond itself is exact.
-        const CIRModel m(0.1, 0.1, 0.1, 0.05);
+        // The registered (BondOption | Caplet | CapFloor, CIR, Analytic) price
+        // the CIR 1985 closed form (#515; they threw before). Against the
+        // oracle, which reproduces Fusai-Roncoroni and Hull-White 1990, on
+        // Fusai-Roncoroni Table 5.16's six zero-coupon options (T = 0.25 is the
+        // large non-centrality case), calls and puts, at the forward and 20 %
+        // either side, and on Hull-White 1990 Table 2's caps. The oracle is
+        // the less exact of the two: it takes puts by parity (2e-13 for a put
+        // worth 2e-204) and sits 2e-12 off on the ATM call at T = 0.25, so it
+        // bounds at 3e-12; a 50-digit mpmath evaluation of the same closed form
+        // pins the delicate cases at 1e-12 (caps at 2e-12). That is the
+        // formula's conditioning: a price of 1e-3 is the difference of two
+        // CDFs near 0.5, each to ~1e-16, so 6e-13 is measured on the ATM call.
+        const CIRModel m(kFR.a, kFR.b, kFR.sigma, kFR.r0);
         for (double T : {0.25, 1.0, 5.0, 30.0})
             EXPECT_NEAR(m.zcb_price(T), kFR.zcb(T), 2e-15 * kFR.zcb(T)) << "T=" << T;
+        const double TS[6][2] = {{0.25, 0.5}, {0.25, 5.0}, {1.0, 2.0}, {1.0, 5.0}, {5.0, 6.0}, {5.0, 10.0}};
+        for (const auto &ts : TS)
+            for (const double moneyness : {0.8, 1.0, 1.2})
+                for (const bool call : {true, false})
+                {
+                    const double T = ts[0], S = ts[1];
+                    const double K = moneyness * kFR.zcb(S) / kFR.zcb(T);
+                    ShortRateBondOptionInput in{};
+                    in.model_type = "cir";
+                    in.a = kFR.a;
+                    in.b = kFR.b;
+                    in.sigma = kFR.sigma;
+                    in.r0 = kFR.r0;
+                    in.option_maturity = T;
+                    in.bond_maturity = S;
+                    in.strike = K;
+                    in.is_call = call;
+                    in.notional = 100.0;
+                    const double oracle = 100.0 * (call ? kFR.zcb_call(T, S, K) : kFR.zcb_put(T, S, K));
+                    const double lib = price_bond_option_short_rate_analytic(in).npv;
+                    EXPECT_NEAR(lib, oracle, std::max(3e-12 * oracle, 3e-13))
+                        << "T=" << T << " S=" << S << " m=" << moneyness << (call ? " call" : " put");
+                }
+        // A strike above A(S - T): the bond can never be worth it.
+        EXPECT_EQ(m.bond_option_price(true, 1.0, 1.0, 2.0), 0.0);
+        // mpmath, 50 digits (2026-12-10), at the same double strikes.
+        struct Pinned
+        {
+            double T, S, moneyness;
+            bool call;
+            double value; // on 100
+        };
+        const Pinned pinned[] = {
+            {0.25, 0.5, 1.0, true, 0.10645228646363863559},
+            {0.25, 0.5, 0.8, false, 0.0}, // ~1e-204
+            {0.25, 5.0, 0.8, false, 3.4984247740862578655e-6},
+            {1.0, 2.0, 0.8, false, 2.5701824716703019017e-11},
+            {1.0, 5.0, 0.8, false, 0.010302407828948455059},
+            {5.0, 6.0, 0.8, false, 0.00039105595642654673449},
+        };
+        for (const Pinned &p : pinned)
+        {
+            const double K = p.moneyness * kFR.zcb(p.S) / kFR.zcb(p.T);
+            const double lib = 100.0 * m.bond_option_price(p.call, K, p.T, p.S);
+            EXPECT_NEAR(lib, p.value, std::max(1e-12 * p.value, 1e-200)) << "T=" << p.T << " S=" << p.S;
+        }
+
+        const double rates[5] = {0.08, 0.09, 0.10, 0.11, 0.12};
+        for (int L = 1; L <= 5; ++L)
+            for (const double Rx : rates)
+            {
+                ShortRateCapFloorInput in{};
+                in.model_type = "cir";
+                in.a = kHW90.a;
+                in.b = kHW90.b;
+                in.sigma = kHW90.sigma;
+                in.r0 = kHW90.r0;
+                for (int k = 0; k <= 2 * L; ++k)
+                    in.schedule.push_back(0.5 * k); // the first period, fixed today, is skipped
+                in.strike = Rx;
+                in.notional = 100.0;
+                const double oracle = cir_cap_random_caplets(kHW90, L, Rx);
+                EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, oracle, 3e-11 * std::max(1.0, oracle))
+                    << "L=" << L << " Rx=" << Rx;
+            }
+        const double caps_mp[3][3] = {{1, 0.11, 0.1027569907145588882}, {1, 0.12, 0.026797493673507584438}, {2, 0.11, 0.46568767834635640744}};
+        for (const auto &c : caps_mp)
+        {
+            ShortRateCapFloorInput in{};
+            in.model_type = "cir";
+            in.a = kHW90.a;
+            in.b = kHW90.b;
+            in.sigma = kHW90.sigma;
+            in.r0 = kHW90.r0;
+            for (int k = 0; k <= 2 * static_cast<int>(c[0]); ++k)
+                in.schedule.push_back(0.5 * k);
+            in.strike = c[1];
+            in.notional = 100.0;
+            EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, c[2], 2e-12 * c[2]) << "L=" << c[0];
+        }
     }
 
     TEST(RatesEngines, GaussianBondOptionsMatchJamshidian)
@@ -632,23 +711,30 @@ namespace quantModeling
             prev = gap;
         }
         EXPECT_NEAR(orc::vasicek_zcb(0.0, b, sigma, r0, T), holee, 1e-16);
-        // The library: exact at a = 1e-2, 1.5e-9 relative at 1e-4, 2.9e-4 at
-        // 1e-6 and not finite at 1e-8 (QuantLib's own test sits at a = 1.5e-8).
-        // VasicekSimModel and the constant-theta HullWhiteModel share the
-        // formula. Pinned: #516.
-        double rel[4];
-        const double as[4] = {1e-2, 1e-4, 1e-6, 1e-8};
-        for (int i = 0; i < 4; ++i)
+        // The library: every digit from a = 1e-2 down to 1e-12, where the
+        // direct formula lost 1.5e-9 at 1e-4, 2.9e-4 at 1e-6 and was not finite
+        // at 1e-8 (QuantLib's own test sits at a = 1.5e-8); #516. The
+        // constant-theta HullWhiteModel (theta = a b) and VasicekSimModel
+        // share the series.
+        for (const double a : {1e-2, 1e-4, 1e-6, 1e-8, 1e-12})
         {
-            const double lib = VasicekModel(as[i], b, sigma, r0).zcb_price(T);
-            const double exact = orc::vasicek_zcb(as[i], b, sigma, r0, T);
-            rel[i] = (lib - exact) / exact;
-            std::cout << "[holee] a=" << as[i] << std::setprecision(17) << " library=" << lib << " exact=" << exact
-                      << " rel=" << rel[i] << "\n";
+            const double exact = orc::vasicek_zcb(a, b, sigma, r0, T);
+            EXPECT_NEAR(VasicekModel(a, b, sigma, r0).zcb_price(T), exact, 1e-15 * exact) << "a=" << a;
+            EXPECT_NEAR(HullWhiteModel(a, sigma, r0, a * b).zcb_price(T), exact, 1e-15 * exact) << "a=" << a;
+            EXPECT_NEAR(VasicekSimModel<double>(r0, a, b, sigma).zcb_price(T), exact, 1e-15 * exact) << "a=" << a;
         }
-        EXPECT_LT(std::abs(rel[0]), 1e-13);
-        EXPECT_GT(std::abs(rel[2]), 1e-5);   // pinned: #516
-        EXPECT_FALSE(std::isfinite(rel[3])); // pinned: #516
+        // At a = 1e-12 the gap to Ho-Lee is the model's own, of order a b T^2.
+        EXPECT_NEAR(VasicekModel(1e-12, b, sigma, r0).zcb_price(T), holee, 1e-11 * holee);
+        // The bond option's sigma_p in expm1 form: exact against the oracle at
+        // a = 1e-9, where 1 - exp(.) lost digits as 1 / (a T).
+        {
+            const double Topt = 3.0, S = 7.0, K = 0.8, a = 1e-9;
+            const VasicekModel m(a, b, sigma, r0);
+            const double sp = orc::gaussian_bond_vol(a, sigma, Topt, S);
+            EXPECT_NEAR(sp, sigma * (S - Topt) * std::sqrt(Topt), 10.0 * a * S * sp); // Ho-Lee's, to order a
+            const double ref = orc::gaussian_zcb_option(false, K, m.zcb_price(Topt), m.zcb_price(S), sp);
+            EXPECT_NEAR(m.bond_option_price(false, K, Topt, S), ref, 1e-15);
+        }
         // The curve-fitted model's bond option at its smallest a against Ho-Lee's
         // variance sigma^2 (S - T)^2 T.
         const DiscountCurve curve = upward_curve();

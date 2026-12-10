@@ -845,7 +845,7 @@ TEST(CommodityOptionAnalytic, Greeks)
 
     auto res = price_commodity_option_analytic(in);
 
-    // Call delta should be in (0, 1) (Black '76 delta = df × N(d1))
+    // Spot delta e^{(u - y) T} N(d1): in (0, 1) here since u < y
     Real delta = requireGreek(res.greeks.delta);
     EXPECT_GT(delta, 0.0);
     EXPECT_LT(delta, 1.0);

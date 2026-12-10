@@ -153,9 +153,16 @@ namespace quantModeling
         QuantoBSInput in = base_input();
         in.correlation = 1.2;
         EXPECT_THROW(price_with(in, EngineKind::Analytic), InvalidInput);
+        // A zero vol is a valid limit since #501; a negative one is not.
+        in = base_input();
+        in.fx_vol = -0.1;
+        EXPECT_THROW(price_with(in, EngineKind::Analytic), InvalidInput);
+        in = base_input();
+        in.vol = -0.1;
+        EXPECT_THROW(price_with(in, EngineKind::Analytic), InvalidInput);
         in = base_input();
         in.fx_vol = 0.0;
-        EXPECT_THROW(price_with(in, EngineKind::Analytic), InvalidInput);
+        EXPECT_NO_THROW(price_with(in, EngineKind::Analytic));
     }
 
 } // namespace quantModeling

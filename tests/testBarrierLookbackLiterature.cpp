@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -641,8 +642,8 @@ namespace quantModeling
             double delta, gamma;
         };
 
-        /// Closed-form delta and gamma of the PVF digital call (test side:
-        /// the Analytic engine returns no greeks for digitals, issue #491).
+        /// Closed-form delta and gamma of the PVF digital call, written on the
+        /// test side (the Analytic engine's own came with #491).
         DigitalGreeks digital_greeks(bool asset)
         {
             const double S = 40.0, r = 0.05, v = 0.3, T = 0.5, sd = v * std::sqrt(T);
@@ -700,11 +701,48 @@ namespace quantModeling
         }
     }
 
-    TEST(DigitalAnalytic, ReturnsNoGreeksYet)
+    TEST(DigitalAnalytic, GreeksAreTheDerivativesOfItsPrice)
     {
-        // Issue #491: the closed form has smooth greeks; the engine leaves
-        // them empty. Flip this test when they come.
-        const auto r = registry_digital(false, 0, 0, EngineKind::Analytic);
-        EXPECT_FALSE(r.greeks.delta.has_value());
+        // Issue #491: the closed form's five greeks, cash- and asset-or-nothing,
+        // calls and puts, against central differences of the engine's own
+        // price (rho moves the drift and the discount, theta = -dV/dT), and
+        // delta and gamma against the test-side closed forms on PVF's option.
+        for (const bool asset : {false, true})
+            for (const bool call : {true, false})
+            {
+                const auto V = [&](double S, double T, double r, double v)
+                {
+                    DigitalBSInput in{S, 40.0, T, r, 0.02, v, call};
+                    in.payoff_type = asset ? DigitalPayoffType::AssetOrNothing : DigitalPayoffType::CashOrNothing;
+                    in.cash_amount = 1.5;
+                    return default_registry().price(PricingRequest{InstrumentKind::EquityDigitalOption,
+                                                                   ModelKind::BlackScholes, EngineKind::Analytic,
+                                                                   PricingInput{in}});
+                };
+                const double S = 42.0, T = 0.5, r = 0.05, v = 0.3, hS = 1e-2, hx = 1e-5;
+                const auto g = V(S, T, r, v).greeks;
+                const double fd[] = {
+                    (V(S + hS, T, r, v).npv - V(S - hS, T, r, v).npv) / (2 * hS),
+                    (V(S + hS, T, r, v).npv - 2 * V(S, T, r, v).npv + V(S - hS, T, r, v).npv) / (hS * hS),
+                    (V(S, T, r, v + hx).npv - V(S, T, r, v - hx).npv) / (2 * hx),
+                    (V(S, T, r + hx, v).npv - V(S, T, r - hx, v).npv) / (2 * hx),
+                    -(V(S, T + hx, r, v).npv - V(S, T - hx, r, v).npv) / (2 * hx),
+                };
+                const std::optional<double> got[] = {g.delta, g.gamma, g.vega, g.rho, g.theta};
+                const char *names[] = {"delta", "gamma", "vega", "rho", "theta"};
+                for (int k = 0; k < 5; ++k)
+                {
+                    ASSERT_TRUE(got[k].has_value()) << names[k];
+                    EXPECT_NEAR(*got[k], fd[k], 1e-6 * std::max(1.0, std::abs(fd[k])))
+                        << (asset ? "asset " : "cash ") << (call ? "call " : "put ") << names[k];
+                }
+            }
+        for (const bool asset : {false, true})
+        {
+            const auto r = registry_digital(asset, 0, 0, EngineKind::Analytic);
+            const DigitalGreeks cf = digital_greeks(asset);
+            EXPECT_NEAR(*r.greeks.delta, cf.delta, 1e-14);
+            EXPECT_NEAR(*r.greeks.gamma, cf.gamma, 1e-15);
+        }
     }
 } // namespace quantModeling

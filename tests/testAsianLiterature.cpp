@@ -326,27 +326,15 @@ namespace quantModeling
             }
     }
 
-    TEST(AsianAnalytic, GeometricGreeksAreNotTheDerivativesOfItsPriceYet)
+    TEST(AsianAnalytic, GeometricGreeksAreTheDerivativesOfItsPrice)
     {
-        // Issue #492: the price is right (test above), but the five greeks
-        // are a European's on the asset with sigma / sqrt(3) swapped in:
-        // they ignore that the average's forward is S e^{b_G T} and that b_G
-        // depends on sigma and r. Measured against central differences of
-        // the price, then pinned: when the fix lands, the pins fail and this
-        // test becomes a plain check against `fd` at 1e-6.
+        // Issue #492: the five greeks differentiate the closed form, so they
+        // match central differences of the price (which the test above checks
+        // against Kemna-Vorst). They once were a European's on the asset with
+        // sigma / sqrt(3) swapped in, off by up to 60 % on rho.
         const double S = 100.0, K = 100.0, T = 1.5, r = 0.05, q = 0.02, s = 0.3;
-        struct Pin
+        for (const bool call : {true, false})
         {
-            bool call;
-            double delta, gamma, vega, rho, theta;
-        };
-        const Pin pins[] = {
-            {true, 0.5465593615, 0.01802098126, 19.11413707, 66.63788545, -3.831291314},
-            {false, -0.4238861721, 0.01802098126, 19.11413707, -72.5236375, -1.133464949},
-        };
-        for (const auto &pin : pins)
-        {
-            const bool call = pin.call;
             const auto g = registry_asian(EngineKind::Analytic, call, S, K, T, r, q, s, AsianAverageType::Geometric,
                                           true)
                                .greeks;
@@ -362,15 +350,12 @@ namespace quantModeling
             };
             const double engine[] = {g.delta.value_or(NAN), g.gamma.value_or(NAN), g.vega.value_or(NAN),
                                      g.rho.value_or(NAN), g.theta.value_or(NAN)};
-            const double pinned[] = {pin.delta, pin.gamma, pin.vega, pin.rho, pin.theta};
             const char *names[] = {"delta", "gamma", "vega", "rho", "theta"};
             for (int k = 0; k < 5; ++k)
             {
                 const std::string id = std::string(call ? "geo_call_" : "geo_put_") + names[k];
-                record_margin(id, engine[k], fd[k], 1e-6);
-                EXPECT_GT(std::abs(engine[k] - fd[k]), 1e-4) << id << ": fixed? flip this test (#492)";
-                EXPECT_NEAR(engine[k], pinned[k], 1e-8 * std::max(1.0, std::abs(pinned[k])))
-                    << id << ": the known error moved, re-measure (#492)";
+                record_margin(id, engine[k], fd[k], 1e-6 * std::max(1.0, std::abs(fd[k])));
+                EXPECT_NEAR(engine[k], fd[k], 1e-6 * std::max(1.0, std::abs(fd[k]))) << id;
             }
         }
     }

@@ -264,7 +264,6 @@ namespace quantModeling
         const Real b_G = (b - 0.5 * sigma * sigma) / 2.0 + 0.5 * sigma_G * sigma_G;
 
         const Real df_r = m.discount_curve().discount(T);
-        const Real df_q = std::exp(-q * T);
         const Real F = S0 * std::exp(b_G * T);
 
         const Real stddev_G = sigma_G * std::sqrt(T);
@@ -276,34 +275,29 @@ namespace quantModeling
         PricingResult out;
         out.diagnostics = "BS closed-form solution for geometric Asian (flat r,q,sigma)";
 
-        if (type == OptionType::Call)
-        {
-            out.npv = opt.notional * (df_r * (F * norm_cdf(d1) - K * norm_cdf(d2)));
+        // Price = df * Black(F, K, s) with F = S0 e^{b_G T}, s = sigma sqrt(T/3) and
+        // b_G = (r - q)/2 - sigma^2/12. The greeks differentiate this closed form:
+        // F depends on S0, sigma, r and T, s on sigma and T, df on r and T (#492).
+        const bool call = type == OptionType::Call;
+        const Real black = call ? F * norm_cdf(d1) - K * norm_cdf(d2) : K * norm_cdf(-d2) - F * norm_cdf(-d1);
+        const Real price = df_r * black;
+        const Real dB_dF = call ? norm_cdf(d1) : norm_cdf(d1) - 1.0; // Black's forward delta
+        const Real dB_ds = F * norm_pdf(d1);                         // Black's vega in total stddev
+        const Real d2B_dF2 = norm_pdf(d1) / (F * stddev_G);
 
-            const Real Nd1 = norm_cdf(d1);
-            const Real nd1 = norm_pdf(d1);
+        const Real dF_dS = F / S0;
+        const Real dF_dsigma = -F * T * sigma / 6.0;
+        const Real dF_dr = 0.5 * F * T;
+        const Real dF_dT = F * b_G;
+        const Real ds_dsigma = std::sqrt(T / 3.0);
+        const Real ds_dT = 0.5 * stddev_G / T;
 
-            out.greeks.delta = opt.notional * (df_q * Nd1);
-            out.greeks.gamma = opt.notional * (df_q * nd1 / (S0 * stddev_G));
-            out.greeks.vega = opt.notional * (S0 * df_q * nd1 * T / 3.0);
-            out.greeks.rho = opt.notional * (T * K * df_r * norm_cdf(d2));
-            out.greeks.theta = opt.notional * (-(S0 * df_q * nd1 * sigma_G) / (2.0 * std::sqrt(T)) -
-                                               r * K * df_r * norm_cdf(d2) + q * S0 * df_q * Nd1);
-        }
-        else
-        {
-            out.npv = opt.notional * (df_r * (K * norm_cdf(-d2) - F * norm_cdf(-d1)));
-
-            const Real Nmd1 = norm_cdf(-d1);
-            const Real nd1 = norm_pdf(d1);
-
-            out.greeks.delta = opt.notional * (df_q * (norm_cdf(d1) - 1.0));
-            out.greeks.gamma = opt.notional * (df_q * nd1 / (S0 * stddev_G));
-            out.greeks.vega = opt.notional * (S0 * df_q * nd1 * T / 3.0);
-            out.greeks.rho = opt.notional * (-T * K * df_r * norm_cdf(-d2));
-            out.greeks.theta = opt.notional * (-(S0 * df_q * nd1 * sigma_G) / (2.0 * std::sqrt(T)) +
-                                               r * K * df_r * norm_cdf(-d2) - q * S0 * df_q * Nmd1);
-        }
+        out.npv = opt.notional * price;
+        out.greeks.delta = opt.notional * df_r * dB_dF * dF_dS;
+        out.greeks.gamma = opt.notional * df_r * d2B_dF2 * dF_dS * dF_dS;
+        out.greeks.vega = opt.notional * df_r * (dB_dF * dF_dsigma + dB_ds * ds_dsigma);
+        out.greeks.rho = opt.notional * (-T * price + df_r * dB_dF * dF_dr);
+        out.greeks.theta = opt.notional * (r * price - df_r * (dB_dF * dF_dT + dB_ds * ds_dT));
 
         res_ = out;
     }
