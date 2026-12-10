@@ -119,7 +119,7 @@ export function ScriptGreeks({
 						<th className="px-2 py-1 text-right font-normal">
 							Value ± std error
 						</th>
-						<th className="py-1 pl-2 font-normal">Unit</th>
+						<th className="hidden py-1 pl-2 font-normal sm:table-cell">Unit</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -135,6 +135,9 @@ export function ScriptGreeks({
 											not significant
 										</Badge>
 									)}
+									<span className="block text-2xs text-ink-muted sm:hidden">
+										{unit}
+									</span>
 								</td>
 								<td className="px-2 py-1 text-right">
 									<Uncertainty
@@ -143,7 +146,7 @@ export function ScriptGreeks({
 										magnitude="greek"
 									/>
 								</td>
-								<td className="py-1 pl-2 text-2xs text-ink-secondary">
+								<td className="hidden py-1 pl-2 text-2xs text-ink-secondary sm:table-cell">
 									{unit}
 								</td>
 							</tr>
@@ -164,7 +167,7 @@ export function ScriptGreeks({
 									magnitude="greek"
 								/>
 							</td>
-							<td className="py-1 pl-2 text-2xs text-ink-secondary">
+							<td className="hidden py-1 pl-2 text-2xs text-ink-secondary sm:table-cell">
 								per 1.00 of vol on every node (÷100 for one vol point); the sum
 								of the nodes&apos; adjoint risks
 							</td>

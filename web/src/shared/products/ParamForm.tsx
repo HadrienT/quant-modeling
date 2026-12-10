@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TickerList, TickerSelect } from "@/shared/market";
-import { Input, Label, Select } from "@/shared/ui";
+import { Input, Label, SectionLabel, Segmented, Select } from "@/shared/ui";
 import { TypedAssets } from "./TypedAssets";
 import type { ProductDescriptor } from "./types";
 import { fieldsFromSchema } from "./zodFields";
@@ -59,10 +59,12 @@ export function ParamForm({
 				if (!fs.length) return null;
 				return (
 					<fieldset key={g} className="flex flex-col gap-2">
-						<legend className="text-2xs font-semibold tracking-wide text-ink-muted uppercase">
-							{g}
+						<legend className="mb-2">
+							<SectionLabel>
+								{String(groups.indexOf(g) + 1).padStart(2, "0")} {g}
+							</SectionLabel>
 						</legend>
-						<div className="grid grid-cols-2 gap-2">
+						<div className="grid grid-cols-2 gap-x-3 gap-y-3">
 							{fs.map((f) => {
 								const err = (errors as Record<string, { message?: string }>)[
 									f.name
@@ -71,9 +73,9 @@ export function ParamForm({
 									<div
 										key={f.name}
 										className={
-											f.widget
+											f.widget || wide(f)
 												? "col-span-2 flex flex-col gap-1"
-												: "flex flex-col gap-1"
+												: "flex min-w-0 flex-col gap-1"
 										}
 									>
 										<Label htmlFor={`f-${f.name}`}>
@@ -115,23 +117,26 @@ export function ParamForm({
 												}
 											/>
 										) : f.name === "is_call" ? (
-											<button
-												type="button"
-												id={`f-${f.name}`}
-												title="Click to switch between a call and a put"
-												onClick={() =>
+											<Segmented
+												label="Option type"
+												value={watch("is_call" as never) ? "call" : "put"}
+												options={[
+													{ value: "call", label: "Call" },
+													{ value: "put", label: "Put" },
+												]}
+												onChange={(v) =>
 													setValue(
 														"is_call" as never,
-														!watch("is_call" as never) as never,
-														{ shouldValidate: true, shouldDirty: true },
+														(v === "call") as never,
+														{
+															shouldValidate: true,
+															shouldDirty: true,
+														},
 													)
 												}
-												className="h-9 rounded-sm border border-accent bg-accent/10 px-3 text-left text-sm font-medium text-ink"
-											>
-												{watch("is_call" as never) ? "Call" : "Put"}
-											</button>
+											/>
 										) : f.kind === "boolean" ? (
-											<label className="flex h-9 items-center gap-2 text-sm text-ink">
+											<label className="flex h-control items-center gap-2 text-sm text-ink max-sm:h-control-lg">
 												<input
 													id={`f-${f.name}`}
 													type="checkbox"
@@ -142,7 +147,7 @@ export function ParamForm({
 										) : f.kind === "enum" ? (
 											<Select
 												id={`f-${f.name}`}
-
+												className="w-full"
 												{...register(f.name as never)}
 											>
 												{f.options!.map((o) => (
@@ -174,4 +179,15 @@ export function ParamForm({
 			})}
 		</form>
 	);
+}
+
+/** An option list whose longest label would be cut in half a row (issue 510)
+ * takes the whole row. */
+function wide(f: {
+	kind?: string;
+	options?: readonly string[];
+	optionLabels?: Record<string, string>;
+}) {
+	if (f.kind !== "enum" || !f.options) return false;
+	return f.options.some((o) => (f.optionLabels?.[o] ?? o).length > 22);
 }

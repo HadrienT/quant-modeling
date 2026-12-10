@@ -134,9 +134,9 @@ export const MULTI_MODELS = ["auto", "black_scholes"] as const;
 
 /** The dynamics as the page names them. */
 const MODEL_LABELS: Record<string, string> = {
-	auto: "Auto: the simplest model the product needs",
-	black_scholes: "Black-Scholes (the ticker's at-the-money vol)",
-	local_vol: "Local volatility (Dupire, the day's smile)",
+	auto: "Auto (the simplest that fits)",
+	black_scholes: "Black-Scholes (ATM vol)",
+	local_vol: "Local volatility (Dupire)",
 	heston: "Heston (calibrated to the smile)",
 	slv: "Stochastic-local volatility",
 };
@@ -202,11 +202,11 @@ function typedInputs(
 						p.curve === "sofr"
 							? "The SOFR market of the traded swaps"
 							: "The government curve",
-					typed: "Typed: a flat curve and Hull-White's a, σ",
+					typed: "Typed: flat curve, Hull-White a, σ",
 				}
 			: {
 					market: "From the database (a ticker)",
-					typed: "Typed by hand (a fictitious underlying)",
+					typed: "Typed by hand (fictitious)",
 				},
 	};
 	const typed = (o: FieldOverride): FieldOverride => ({
@@ -276,7 +276,7 @@ function precisionInputs(
 		group: "engine",
 		optionLabels: {
 			paths: "A number of paths",
-			precision: "A precision (the engine picks the paths)",
+			precision: "A precision (engine picks paths)",
 		},
 	};
 	fields.n_paths = { ...fields.n_paths, when: (v) => !toPrecision(v) };
@@ -290,7 +290,7 @@ function precisionInputs(
 		group: "engine",
 		when: toPrecision,
 		optionLabels: {
-			market: "From the market: k × vega × half bid-ask spread",
+			market: "Market: k × vega × ½ bid-ask",
 			relative: "A share of the price",
 			absolute: "In the price's units",
 		},
@@ -374,10 +374,10 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 				optionLabels:
 					p.slug === "interest-rate-swap"
 						? {
-								"1": "Payer: pays the fixed rate",
-								"-1": "Receiver: receives it",
+								"1": "Payer (pays fixed)",
+								"-1": "Receiver (receives fixed)",
 							}
-						: { "1": "Payer: the right to pay the strike", "-1": "Receiver" },
+						: { "1": "Payer (right to pay strike)", "-1": "Receiver" },
 			};
 			continue;
 		}
@@ -471,6 +471,7 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 				label: "Dynamics (model)",
 				group: "market",
 				optionLabels: MODEL_LABELS,
+				hint: "Auto takes the simplest model the product needs. Black-Scholes reads the ticker's at-the-money vol, local vol the day's smile.",
 			},
 			tickers: {
 				label: multi ? "Underlyings" : "Underlying",

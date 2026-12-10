@@ -12,29 +12,11 @@ import {
 	Uncertainty,
 } from "@/shared/ui";
 import { ErrorState, MetricRowSkeleton } from "@/shared/ui/states";
+import { GreeksTable } from "./GreeksTable";
 import { McAccuracy } from "./McAccuracy";
 import { pricingBody } from "./requestBody";
 import { CurveRisks, PILLAR } from "./scripting/CurveRisks";
 import { ScriptGreeks } from "./scripting/ScriptGreeks";
-
-const GREEKS = ["delta", "gamma", "vega", "theta", "rho"] as const;
-
-/** Each greek's name and unit, as the adjoint table gives them. */
-const GREEK_UNITS: Record<(typeof GREEKS)[number], [string, string]> = {
-	delta: ["Delta", "per 1.00 of spot"],
-	gamma: ["Gamma", "per 1.00 of spot, squared"],
-	vega: ["Vega", "per 1.00 of vol (÷100 for one vol point)"],
-	theta: ["Theta", "per year (÷365 for one day)"],
-	rho: ["Rho", "per 1.00 of rate (÷10,000 for one bp)"],
-};
-
-/** A rates product's: the rate is the underlying, sigma the short rate's. */
-const RATES_GREEK_UNITS: Record<(typeof GREEKS)[number], [string, string]> = {
-	...GREEK_UNITS,
-	gamma: ["Gamma", "per 1.00 of rate, squared (÷10⁸ per bp²)"],
-	vega: ["Vega", "per 1.00 of the short rate's σ (÷10,000 for one bp)"],
-	rho: ["Rho (DV01 × 10,000)", "per 1.00 of rate (÷10,000 for one bp)"],
-};
 
 type Result = NonNullable<ReturnType<typeof usePricing>["data"]> & {
 	model_choice?: {
@@ -99,25 +81,13 @@ export function ResultsPanel({
 
 	const r = q.data;
 	const g = r.greeks;
-	const units =
-		descriptor.scripted?.market === "rates" ? RATES_GREEK_UNITS : GREEK_UNITS;
-	const se = (name: string) =>
-		(g as Record<string, number | null | undefined>)[`${name}_std_error`];
 
 	return (
 		<div className="flex flex-col gap-4">
-			<div className="rounded-md border border-hairline bg-surface p-4">
-				<div className="flex items-baseline justify-between gap-4">
-					<div className="flex flex-col gap-1">
-						<SectionLabel>Present value</SectionLabel>
-						<Uncertainty
-							value={r.npv}
-							stdError={isMc ? r.mc_std_error : null}
-							magnitude="price"
-							emphasis
-						/>
-					</div>
-					<div className="flex flex-col items-end gap-1">
+			<div className="rounded-sm border border-hairline bg-surface">
+				<div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-2">
+					<SectionLabel>Present value</SectionLabel>
+					<div className="flex flex-wrap items-center gap-1.5">
 						<EngineTag engine={engine} />
 						{isMc && descriptor.gpu && (
 							<EngineTag engine={`on ${deviceLabel(r)}`} />
@@ -130,23 +100,35 @@ export function ResultsPanel({
 									: "manual"
 							}
 						/>
-						<Freshness at={Date.now()} />
-						<ComputeTime
-							computeMs={r.compute_ms}
-							roundTripMs={r.round_trip_ms}
-						/>
 					</div>
 				</div>
-				<ComputeBreakdown timings={r.timings} engine={engine} />
-				{isMc && <McAccuracy r={r} />}
-				{r.diagnostics && (
-					<details className="mt-2 text-2xs text-ink-muted">
-						<summary className="cursor-pointer select-none">
-							Engine details
-						</summary>
-						<p className="mt-1 font-mono">{r.diagnostics}</p>
-					</details>
-				)}
+				<div className="flex flex-col gap-3 px-4 py-4">
+					<div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+						<Uncertainty
+							value={r.npv}
+							stdError={isMc ? r.mc_std_error : null}
+							magnitude="price"
+							emphasis
+						/>
+						<div className="flex flex-col items-end gap-0.5">
+							<Freshness at={Date.now()} />
+							<ComputeTime
+								computeMs={r.compute_ms}
+								roundTripMs={r.round_trip_ms}
+							/>
+						</div>
+					</div>
+					<ComputeBreakdown timings={r.timings} engine={engine} />
+					{isMc && <McAccuracy r={r} />}
+					{r.diagnostics && (
+						<details className="text-2xs text-ink-muted">
+							<summary className="cursor-pointer select-none">
+								Engine details
+							</summary>
+							<p className="mt-1 font-mono break-words">{r.diagnostics}</p>
+						</details>
+					)}
+				</div>
 			</div>
 
 			{(r.risks ?? []).some((x) => !PILLAR.test(x.label)) ? (
@@ -155,55 +137,12 @@ export function ResultsPanel({
 					names={underlyingNames(r, values)}
 				/>
 			) : (
-				GREEKS.some((n) => (g as Record<string, unknown>)[n] != null) && (
-					<table className="w-full rounded-md border border-hairline bg-surface text-sm">
-						<thead>
-							<tr className="text-2xs text-ink-muted uppercase">
-								<th className="p-2 text-left">Greek</th>
-								<th className="p-2 text-right">Value</th>
-								<th className="p-2 text-right">Std error</th>
-								<th className="p-2 text-left">Unit</th>
-							</tr>
-						</thead>
-						<tbody className="font-mono tabular-nums">
-							{GREEKS.map((name) => {
-								const v = (g as Record<string, number | null | undefined>)[
-									name
-								];
-								if (v == null) return null;
-								return (
-									<tr key={name} className="border-t border-hairline">
-										<td className="p-2 text-left font-sans text-ink">
-											{units[name][0]}
-										</td>
-										<td className="p-2 text-right">
-											<NumberCell value={v} magnitude="greek" />
-										</td>
-										<td className="p-2 text-right text-ink-muted">
-											{se(name) != null ? (
-												<NumberCell value={se(name)} magnitude="greek" />
-											) : (
-												"—"
-											)}
-										</td>
-										<td className="p-2 text-left font-sans text-2xs text-ink-secondary">
-											{units[name][1]}
-										</td>
-									</tr>
-								);
-							})}
-						</tbody>
-						{(r.bumped_greeks ?? []).length > 0 && (
-							<caption className="caption-bottom p-2 text-left text-2xs text-ink-muted">
-								{(r.bumped_greeks ?? []).join(", ")}: not given by this engine,
-								computed by bumping the input and revaluing
-								{isMc ? " on the same random draws" : ""} (finite differences,
-								no standard error). Per unit of spot, volatility, rate; theta
-								per year.
-							</caption>
-						)}
-					</table>
-				)
+				<GreeksTable
+					greeks={g as Record<string, number | null | undefined>}
+					rates={descriptor.scripted?.market === "rates"}
+					bumped={r.bumped_greeks ?? []}
+					sameDraws={isMc}
+				/>
 			)}
 			{/* a closed form on the curve: its exact rho by expiry (WP 32 F6) */}
 			{(r.risks ?? []).every((x) => PILLAR.test(x.label)) && (
@@ -212,7 +151,7 @@ export function ResultsPanel({
 
 			{r.bond_analytics &&
 				Object.values(r.bond_analytics).some((v) => v != null) && (
-					<div className="grid grid-cols-2 gap-3 rounded-md border border-hairline bg-surface p-4 text-sm sm:grid-cols-4">
+					<div className="grid grid-cols-2 gap-3 rounded-sm border border-hairline bg-surface p-4 text-sm sm:grid-cols-4">
 						{Object.entries(r.bond_analytics).map(([k, v]) => (
 							<div key={k} className="flex flex-col">
 								<SectionLabel>{k.replace(/_/g, " ")}</SectionLabel>
