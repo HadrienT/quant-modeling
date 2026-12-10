@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iostream>
+#include <iomanip>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -520,6 +522,30 @@ namespace quantModeling
             return out;
         }
 
+        // How much of its tolerance the case uses, in the JUnit XML and the log:
+        // a case that passes only through a wide band must show it (WP 34 §6).
+        void record_margin(const LiteratureCase &c, const PricingResult &r)
+        {
+            const auto tol_of = [&](const std::string &key, double default_abs)
+            {
+                const auto it = c.tolerance.find(key);
+                return it == c.tolerance.end() ? default_abs : it->second;
+            };
+            const double want = c.expected.at("price");
+            const double err = std::abs(r.npv - want);
+            const double tol = tol_of("abs", 1.0e-8) + tol_of("std_errors", 0.0) * r.mc_std_error;
+            ::testing::Test::RecordProperty("observed", std::to_string(r.npv));
+            ::testing::Test::RecordProperty("error", std::to_string(err));
+            ::testing::Test::RecordProperty("tolerance", std::to_string(tol));
+            ::testing::Test::RecordProperty("mc_std_error", std::to_string(r.mc_std_error));
+            std::ostringstream line;
+            line.precision(4);
+            line << "[margin] " << c.id << " observed=" << std::setprecision(10) << r.npv << " expected=" << want
+                 << std::setprecision(3) << " error=" << err << " tolerance=" << tol
+                 << " used=" << (tol > 0.0 ? err / tol : 0.0) << " mc_std_error=" << r.mc_std_error;
+            std::cout << line.str() << "\n";
+        }
+
         class LiteratureCorpus : public ::testing::TestWithParam<LiteratureCase>
         {
         };
@@ -543,6 +569,7 @@ namespace quantModeling
                 FAIL() << c.file << ": " << c.id << ": " << e.what();
             }
 
+            record_margin(c, result);
             const std::vector<std::string> off = misses(c, result);
             std::string joined;
             for (const auto &m : off)

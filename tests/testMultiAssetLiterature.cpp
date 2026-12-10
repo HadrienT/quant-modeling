@@ -1,0 +1,673 @@
+// WP 34 lot 9: multi-asset options and quantos against the literature.
+//
+// Published values, all European calls under correlated Black-Scholes:
+// - Choi 2018 ("Sum of all Black-Scholes-Merton models", J. Futures Markets
+//   38(6), kbase `choi-2018-sum-all-black-scholes`), converged prices to
+//   seven decimals, read from the born-digital text layer (arXiv 1805.03172):
+//   Table 4 (set S1: the Dempster-Hong spread), Table 5 (S2: a spread over
+//   a correlation sweep), Tables 6-8 (B1: Krekel et al.'s four-asset basket
+//   over strike, correlation and volatility sweeps), Table 9 (B2: the G-7
+//   basket of Milevsky-Posner, parameters in its Table 3).
+// - Li, Zhou and Deng 2010 ("Multi-asset spread option pricing and hedging",
+//   Quant. Finance 10(3), `li-et-al-2010-multi-asset-spread-option`), Table
+//   1: three-asset spreads by two-dimensional numerical integration, four
+//   decimals, text layer.
+// - Deelstra, Liinev and Vanmaele 2004 ("Pricing of arithmetic basket
+//   options by conditioning", Insurance Math. Econom. 34(1),
+//   `deelstra-et-al-2004-pricing-arithmetic-basket-options`), Table 2: the
+//   conditional lower bound LBFA1 to four decimals, their LBopt and best
+//   upper bound, and a two-decimal Monte Carlo column, text layer.
+// - BENCHOP 2015 problem 6 (`von-sydow-et-al-2015-benchop-benchmarking-
+//   project-option`): a K = 0 spread, Margrabe by its eq. (A14).
+// Every value is recomputed by tests/support/multi_asset_oracle.hpp
+// (checked: both).
+//
+// Identities: Stulz 1982 equals its integration over one asset; min + max =
+// the two vanillas (Stulz, derived); max and min of the assets themselves
+// are Margrabe exchanges; the spread oracle at K = 0 is Margrabe; conditional
+// lower <= exact <= comonotonic upper, all equal at rho = 1; a basket on one
+// asset is Black-Scholes; the quanto at rho = 0 is Black on the foreign
+// forward, its calls minus puts a quanto forward, and it is the option on
+// S X / X written on two domestic tradables (Reiner 1992's drift without
+// the quanto formula).
+
+#include <gtest/gtest.h>
+
+#include "quantModeling/engines/mc/simulation_engine.hpp"
+#include "quantModeling/instruments/simulatable.hpp"
+#include "quantModeling/models/equity/multi_asset_bs_sim_model.hpp"
+#include "quantModeling/pricers/adapters/equity_basket.hpp"
+#include "quantModeling/pricers/adapters/equity_rainbow.hpp"
+#include "quantModeling/pricers/registry.hpp"
+#include "support/multi_asset_oracle.hpp"
+
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace quantModeling
+{
+    namespace
+    {
+        using test_support::Assets;
+        using test_support::TwoAssets;
+
+        void record_margin(const std::string &id, double observed, double expected, double tolerance,
+                           double std_error = 0.0)
+        {
+            const double error = std::abs(observed - expected);
+            std::cout << "[margin] " << id << std::setprecision(12) << " observed=" << observed
+                      << " expected=" << expected << " error=" << error << " tolerance=" << tolerance
+                      << " used=" << std::setprecision(3) << error / tolerance;
+            if (std_error > 0.0)
+                std::cout << " mc_std_error=" << std_error << " z=" << (observed - expected) / std_error;
+            std::cout << "\n";
+            ::testing::Test::RecordProperty(id + ".error", std::to_string(error));
+            ::testing::Test::RecordProperty(id + ".tolerance", std::to_string(tolerance));
+        }
+
+        Eigen::MatrixXd equicorrelation(int n, double rho)
+        {
+            Eigen::MatrixXd c = Eigen::MatrixXd::Constant(n, n, rho);
+            c.diagonal().setOnes();
+            return c;
+        }
+
+        // Choi 2018, Table 2: S1 (Dempster-Hong), S2, B1 (Krekel), B2 (G-7).
+        Assets choi_s1()
+        {
+            return {{100.0, 96.0}, {0.05, 0.05}, {0.2, 0.1}, equicorrelation(2, 0.5), 0.1, 1.0};
+        }
+        Assets choi_s2(double rho)
+        {
+            return {{200.0, 100.0}, {0.0, 0.0}, {0.15, 0.3}, equicorrelation(2, rho), 0.0, 1.0};
+        }
+        Assets choi_b1(double rho, double sigma123 = 0.4, double sigma4 = 0.4)
+        {
+            return {{100.0, 100.0, 100.0, 100.0},
+                    {0.0, 0.0, 0.0, 0.0},
+                    {sigma123, sigma123, sigma123, sigma4},
+                    equicorrelation(4, rho),
+                    0.0,
+                    5.0};
+        }
+        // Choi 2018, Table 3: weights, vols, upper-triangle correlations (%)
+        // and dividend yields of the G-7 basket; r = 6.3 %, S = 100.
+        const std::vector<double> kG7Weights{0.10, 0.15, 0.15, 0.05, 0.20, 0.10, 0.25};
+        Assets choi_b2(double T)
+        {
+            const double upper[6][6] = {{35, 10, 27, 4, 17, 71}, {39, 27, 50, -8, 15}, {53, 70, -23, 9}, {46, -22, 32}, {-29, 13}, {-3}};
+            Eigen::MatrixXd c = Eigen::MatrixXd::Identity(7, 7);
+            for (int i = 0; i < 6; ++i)
+                for (int k = 0; k < 6 - i; ++k)
+                    c(i, i + 1 + k) = c(i + 1 + k, i) = upper[i][k] / 100.0;
+            return {std::vector<double>(7, 100.0),
+                    {0.0169, 0.0239, 0.0136, 0.0192, 0.0081, 0.0362, 0.0166},
+                    {0.1155, 0.2068, 0.1453, 0.1799, 0.1559, 0.1462, 0.1568},
+                    c,
+                    0.063,
+                    T};
+        }
+        // Li-Zhou-Deng 2010, section "Spread options on 3 assets".
+        Assets li_three(double sigma)
+        {
+            Eigen::MatrixXd c(3, 3);
+            c << 1.0, 0.2, 0.8, 0.2, 1.0, 0.4, 0.8, 0.4, 1.0;
+            return {{150.0, 60.0, 50.0}, {0.0, 0.0, 0.0}, {sigma, sigma, sigma}, c, 0.05, 0.25};
+        }
+
+        // Published values.
+        const double kS1Strikes[11] = {0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0};
+        const double kS1[11] = {8.5132252, 8.3124607, 8.1149938, 7.9208198, 7.7299325, 7.5423239,
+                                7.3579843, 7.1769024, 6.9990651, 6.8244581, 6.6530651};
+        const double kS2Rho[10] = {0.9, 0.7, 0.5, 0.3, 0.1, -0.1, -0.3, -0.5, -0.7, -0.9};
+        const double kS2[10] = {5.4792720, 9.3209439, 11.9804918, 14.1425869, 16.0102190,
+                                17.6770249, 19.1954201, 20.5982705, 21.9077989, 23.1398674};
+        const double kB1Strikes[11] = {50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150};
+        const double kB1K[11] = {54.3101761, 47.4811265, 41.5225192, 36.3517843, 31.8768032, 28.0073695,
+                                 24.6605295, 21.7625789, 19.2493294, 17.0655420, 15.1640103};
+        const double kB1Rho[6] = {-0.1, 0.1, 0.3, 0.5, 0.8, 0.95};
+        const double kB1R[6] = {17.7569163, 21.6920965, 25.0292992, 28.0073695, 32.0412265, 33.9186874};
+        const double kB1Sigma[7] = {0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0};
+        const double kB1S[7] = {19.4590950, 20.9682321, 25.3794239, 36.0485407, 46.8189186, 56.7772198, 65.4256003};
+        const double kB2T[4] = {0.5, 1.0, 2.0, 3.0};
+        const double kB2Strikes[3] = {80, 100, 120};
+        const double kB2[3][4] = {{21.6022546, 23.1411627, 26.0424328, 28.6992602},
+                                  {3.8828353, 6.2216810, 10.2156012, 13.7425580},
+                                  {0.0235189, 0.3535584, 2.0570044, 4.4578389}};
+        const double kLiStrikes[5] = {30, 35, 40, 45, 50};
+        const double kLi03[5] = {13.5762, 10.3573, 7.6610, 5.4914, 3.8150};
+        const double kLi06[5] = {20.2066, 17.4770, 15.0280, 12.8516, 10.9347};
+
+        // Deelstra-Liinev-Vanmaele 2004, Table 2: two assets, S = (130, 70),
+        // weights (0.3, 0.7), equal vols, r = 5 %, no dividends; K is 1.1,
+        // 1 and 0.9 times the forward basket, printed to the cent (the
+        // printed K reproduces LBFA1, the unrounded one misses by 1e-3).
+        // Columns: MC (two decimals), LBFA1 (our lower bound), LBopt, UB
+        // (their best upper bound, sharper than the comonotonic one).
+        struct DlvRow
+        {
+            double T, K, rho, vol, mc, lb_fa1, lb_opt, ub;
+        };
+        const DlvRow kDlv[24] = {
+            {1, 101.76, 0.3, 0.2, 2.57, 2.5611, 2.5611, 2.8737}, {1, 101.76, 0.3, 0.4, 8.07, 7.9855, 7.9855, 9.0400}, {1, 101.76, 0.7, 0.2, 3.28, 3.2788, 3.2788, 3.4057}, {1, 101.76, 0.7, 0.4, 9.61, 9.5767, 9.5767, 9.9963}, {3, 112.47, 0.3, 0.2, 6.53, 6.4823, 6.4823, 7.3026}, {3, 112.47, 0.3, 0.4, 16.65, 16.2771, 16.2772, 18.9776}, {3, 112.47, 0.7, 0.2, 7.84, 7.8478, 7.8478, 8.1762}, {3, 112.47, 0.7, 0.4, 19.07, 19.0234, 19.0234, 20.0905}, {1, 92.51, 0.3, 0.2, 5.69, 5.6750, 5.6750, 5.8848}, {1, 92.51, 0.3, 0.4, 11.39, 11.3112, 11.3113, 12.1387}, {1, 92.51, 0.7, 0.2, 6.47, 6.4724, 6.4724, 6.5595}, {1, 92.51, 0.7, 0.4, 12.90, 12.8889, 12.8889, 13.2216}, {3, 102.24, 0.3, 0.2, 9.89, 9.8066, 9.8066, 10.4308}, {3, 102.24, 0.3, 0.4, 19.76, 19.4182, 19.4186, 21.9157}, {3, 102.24, 0.7, 0.2, 11.18, 11.1778, 11.1778, 11.4310}, {3, 102.24, 0.7, 0.4, 22.12, 22.0729, 22.0729, 23.0263}, {1, 83.26, 0.3, 0.2, 10.90, 10.8905, 10.8906, 10.9984}, {1, 83.26, 0.3, 0.4, 15.78, 15.7025, 15.7027, 16.3073}, {1, 83.26, 0.7, 0.2, 11.52, 11.5195, 11.5195, 11.5680}, {1, 83.26, 0.7, 0.4, 17.13, 17.1329, 17.1329, 17.3822}, {3, 92.02, 0.3, 0.2, 14.41, 14.3585, 14.3586, 14.7923}, {3, 92.02, 0.3, 0.4, 23.46, 23.1587, 23.1598, 25.2074}, {3, 92.02, 0.7, 0.2, 15.58, 15.5827, 15.5827, 15.7644}, {3, 92.02, 0.7, 0.4, 25.69, 25.6415, 25.6416, 26.4286}};
+        Assets dlv_assets(const DlvRow &row)
+        {
+            return {{130.0, 70.0}, {0.0, 0.0}, {row.vol, row.vol}, equicorrelation(2, row.rho), 0.05, row.T};
+        }
+        const std::vector<double> kDlvWeights{0.3, 0.7};
+
+        /// Half a unit in the last published decimal, and the oracle's own
+        /// quadrature error well inside it.
+        constexpr double kSevenDecimals = 6e-8;
+        constexpr double kFourDecimals = 5.1e-5;
+
+        PricingResult basket_mc(const Assets &a, const std::vector<double> &w, double K, int seed)
+        {
+            BasketBSInput in;
+            in.spots = a.S;
+            in.vols = a.sigma;
+            in.dividends = a.q;
+            in.weights = w;
+            in.correlations.assign(a.S.size(), std::vector<Real>(a.S.size()));
+            for (std::size_t i = 0; i < a.S.size(); ++i)
+                for (std::size_t j = 0; j < a.S.size(); ++j)
+                    in.correlations[i][j] = a.corr(i, j);
+            in.strike = K;
+            in.maturity = a.T;
+            in.rate = a.r;
+            in.is_call = true;
+            in.n_paths = 200000;
+            in.seed = seed;
+            return price_equity_basket_bs_mc(in);
+        }
+    } // namespace
+
+    // ── the oracles against the published values ───────────────────────────
+
+    TEST(MultiAssetOracle, ReproducesChoiSpreads)
+    {
+        for (int i = 0; i < 11; ++i)
+        {
+            const double v = test_support::linear_call(choi_s1(), {1.0, -1.0}, kS1Strikes[i]);
+            record_margin("oracle_choi_S1_K" + std::to_string(kS1Strikes[i]), v, kS1[i], kSevenDecimals);
+            EXPECT_NEAR(v, kS1[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 10; ++i)
+        {
+            const double v = test_support::linear_call(choi_s2(kS2Rho[i]), {1.0, -1.0}, 100.0);
+            record_margin("oracle_choi_S2_rho" + std::to_string(kS2Rho[i]), v, kS2[i], kSevenDecimals);
+            EXPECT_NEAR(v, kS2[i], kSevenDecimals);
+        }
+    }
+
+    TEST(MultiAssetOracle, ReproducesChoiKrekelBaskets)
+    {
+        const std::vector<double> w(4, 0.25);
+        // 35 nodes a dimension: the rho and sigma sweeps stop moving at 1e-9 from 35 to 50 nodes,
+        // where 17 nodes still miss by 2e-5 at rho = -0.1 and 3e-6 at sigma4 = 1.
+        const std::vector<int> nodes{35, 35, 35};
+        for (int i = 0; i < 11; ++i)
+        {
+            const double v = test_support::basket_call(choi_b1(0.5), w, kB1Strikes[i], nodes);
+            record_margin("oracle_choi_B1_K" + std::to_string(kB1Strikes[i]), v, kB1K[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1K[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 6; ++i)
+        {
+            const double v = test_support::basket_call(choi_b1(kB1Rho[i]), w, 100.0, nodes);
+            record_margin("oracle_choi_B1_rho" + std::to_string(kB1Rho[i]), v, kB1R[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1R[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 7; ++i)
+        {
+            const double v = test_support::basket_call(choi_b1(0.5, kB1Sigma[i], 1.0), w, 100.0, nodes);
+            record_margin("oracle_choi_B1_sigma" + std::to_string(kB1Sigma[i]), v, kB1S[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1S[i], kSevenDecimals);
+        }
+    }
+
+    TEST(MultiAssetOracle, ReproducesChoiG7Basket)
+    {
+        for (int t = 0; t < 4; ++t)
+            for (int k = 0; k < 3; ++k)
+            {
+                const double v =
+                    test_support::basket_call(choi_b2(kB2T[t]), kG7Weights, kB2Strikes[k], {9, 8, 6, 5, 4, 3});
+                const std::string id = "oracle_choi_B2_T" + std::to_string(kB2T[t]) + "_K" + std::to_string(kB2Strikes[k]);
+                record_margin(id, v, kB2[k][t], 2.5e-7);
+                // Choi's seven decimals, and 2e-7 of our quadrature at T = 3.
+                EXPECT_NEAR(v, kB2[k][t], 2.5e-7);
+            }
+    }
+
+    TEST(MultiAssetOracle, ReproducesLiZhouDengThreeAssetSpreads)
+    {
+        // The text gives sigma = 0.3 and 0.5, the table's header 0.3 and 0.6:
+        // the table is right (sigma = 0.5 gives 17.9316 at K = 30, not 20.2066).
+        for (int i = 0; i < 5; ++i)
+        {
+            const double v03 = test_support::linear_call(li_three(0.3), {1.0, -1.0, -1.0}, kLiStrikes[i]);
+            const double v06 = test_support::linear_call(li_three(0.6), {1.0, -1.0, -1.0}, kLiStrikes[i]);
+            record_margin("oracle_li_s03_K" + std::to_string(kLiStrikes[i]), v03, kLi03[i], kFourDecimals);
+            record_margin("oracle_li_s06_K" + std::to_string(kLiStrikes[i]), v06, kLi06[i], kFourDecimals);
+            EXPECT_NEAR(v03, kLi03[i], kFourDecimals);
+            EXPECT_NEAR(v06, kLi06[i], kFourDecimals);
+        }
+        EXPECT_NEAR(test_support::linear_call(li_three(0.5), {1.0, -1.0, -1.0}, 30.0), 17.9316, 1e-3);
+    }
+
+    TEST(MultiAssetOracle, ReproducesDeelstraLiinevVanmaeleBounds)
+    {
+        // Our conditional lower bound is their LBFA1 (Lambda = sum_i w_i
+        // S_i(0) sigma_i W_i(T), the same variable up to a constant): all 24
+        // values to their four decimals. Then the exact price (Choi's
+        // rotation) sits between their LBopt and their best upper bound, and
+        // below the comonotonic one.
+        double worst_mc = 0.0;
+        for (const DlvRow &row : kDlv)
+        {
+            const Assets a = dlv_assets(row);
+            const std::string id = "oracle_dlv_T" + std::to_string(row.T) + "_K" + std::to_string(row.K) + "_rho" +
+                                   std::to_string(row.rho) + "_vol" + std::to_string(row.vol);
+            const double lb = test_support::basket_conditional_lower(a, kDlvWeights, row.K);
+            // One misprint: T = 1, ATM, rho = 0.3, vol = 0.4 prints 11.3112
+            // where the bound is 11.3112664 (their LBopt, which can only be
+            // higher, prints 11.3113): one unit low in the last decimal.
+            const bool misprint = &row == &kDlv[9];
+            const double published = misprint ? 11.3113 : row.lb_fa1;
+            record_margin(id, lb, published, kFourDecimals);
+            EXPECT_NEAR(lb, published, kFourDecimals) << id;
+            if (misprint)
+                EXPECT_NEAR(lb - row.lb_fa1, 6.6e-5, 1e-6) << id;
+            const double exact = test_support::basket_call(a, kDlvWeights, row.K, {40});
+            EXPECT_LE(row.lb_opt, exact + kFourDecimals) << id;
+            EXPECT_LE(exact, row.ub + kFourDecimals) << id;
+            EXPECT_LE(row.ub, test_support::basket_comonotonic_upper(a, kDlvWeights, row.K) + kFourDecimals) << id;
+            worst_mc = std::max(worst_mc, std::abs(row.mc - exact));
+        }
+        // Their Monte Carlo column is printed to two decimals but misses the
+        // exact price by up to 0.033 (T = 3, ATM, rho = 0.3, vol = 0.2: 9.89
+        // for 9.8568), and four of its values sit below their own lower
+        // bound (T = 3, 10 % OTM, rho = 0.7, vol = 0.2: 7.84 under LBFA1
+        // 7.8478): a soft reference only.
+        std::cout << "[dlv] worst MC column error " << worst_mc << "\n";
+        EXPECT_LT(worst_mc, 0.034);
+    }
+
+    // ── identities ─────────────────────────────────────────────────────────
+
+    TEST(MultiAssetIdentities, SpreadAtZeroStrikeIsMargrabe)
+    {
+        for (const double rho : {-0.5, 0.0, 0.7})
+        {
+            const TwoAssets two{22.0, 20.0, 0.06, 0.04, 0.2, 0.15, rho, 0.1, 0.1};
+            Assets a{{22.0, 20.0}, {0.06, 0.04}, {0.2, 0.15}, equicorrelation(2, rho), 0.1, 0.1};
+            EXPECT_NEAR(test_support::linear_call(a, {1.0, -1.0}, 0.0), test_support::margrabe_exchange(two), 1e-12)
+                << "rho=" << rho;
+        }
+    }
+
+    TEST(MultiAssetIdentities, StulzEqualsItsIntegrationAndItsParities)
+    {
+        // Stulz's bivariate-normal formula against the integration of one
+        // asset out; then C_min + C_max = C_1 + C_2, and the puts by parity.
+        const TwoAssets cases[] = {{100.0, 100.0, 0.0, 0.0, 0.3, 0.3, 0.5, 0.05, 1.0},
+                                   {100.0, 105.0, 0.06, 0.09, 0.11, 0.16, 0.63, 0.05, 0.5},
+                                   {1.0, 1.0, 0.02, 0.0, 0.2, 0.4, -0.3, 0.03, 2.0}};
+        for (const TwoAssets &a : cases)
+            for (const double K : {0.9 * a.S1, a.S1, 1.2 * a.S1})
+            {
+                const double cmin = test_support::stulz_call(a, K, false);
+                const double cmax = test_support::stulz_call(a, K, true);
+                EXPECT_NEAR(cmin, test_support::stulz_by_integration(a, K, false), 1e-11 * a.S1);
+                EXPECT_NEAR(cmax, test_support::stulz_by_integration(a, K, true), 1e-11 * a.S1);
+                Assets one{{a.S1, a.S2}, {a.q1, a.q2}, {a.sigma1, a.sigma2}, equicorrelation(2, a.rho), a.r, a.T};
+                const double c1 = test_support::black_forward_call(a.S1 * std::exp((a.r - a.q1) * a.T), K,
+                                                                   a.sigma1 * std::sqrt(a.T)) *
+                                  std::exp(-a.r * a.T);
+                const double c2 = test_support::black_forward_call(a.S2 * std::exp((a.r - a.q2) * a.T), K,
+                                                                   a.sigma2 * std::sqrt(a.T)) *
+                                  std::exp(-a.r * a.T);
+                EXPECT_NEAR(cmin + cmax, c1 + c2, 1e-11 * a.S1);
+                // The puts: P_min - C_min = K e^{-rT} - value of the min.
+                const double pmin = test_support::stulz_put(a, K, false);
+                const double pmax = test_support::stulz_put(a, K, true);
+                const double p1 = c1 - a.S1 * std::exp(-a.q1 * a.T) + K * std::exp(-a.r * a.T);
+                const double p2 = c2 - a.S2 * std::exp(-a.q2 * a.T) + K * std::exp(-a.r * a.T);
+                EXPECT_NEAR(pmin + pmax, p1 + p2, 1e-11 * a.S1);
+                EXPECT_GE(pmin, std::max(p1, p2) - 1e-12);
+            }
+    }
+
+    TEST(MultiAssetIdentities, BasketBoundsAndPerfectCorrelation)
+    {
+        // Conditional lower <= exact <= comonotonic upper on Krekel's basket
+        // across correlations, and at rho = 1 all three coincide whatever the
+        // vols: the basket is then a monotone function of one normal.
+        const std::vector<double> w(4, 0.25);
+        const std::vector<int> nodes{35, 35, 35};
+        for (const double rho : {-0.1, 0.3, 0.8})
+        {
+            const Assets a = choi_b1(rho, 0.2, 0.6);
+            const double exact = test_support::basket_call(a, w, 100.0, nodes);
+            EXPECT_LE(test_support::basket_conditional_lower(a, w, 100.0), exact + 1e-9) << "rho=" << rho;
+            EXPECT_LE(exact, test_support::basket_comonotonic_upper(a, w, 100.0) + 1e-9) << "rho=" << rho;
+        }
+        Assets one = choi_b1(1.0);
+        one.sigma = {0.1, 0.2, 0.4, 0.8};
+        for (const double K : {60.0, 100.0, 160.0})
+        {
+            const double upper = test_support::basket_comonotonic_upper(one, w, K);
+            EXPECT_NEAR(test_support::basket_conditional_lower(one, w, K), upper, 1e-11 * K) << "K=" << K;
+            EXPECT_NEAR(test_support::basket_call(one, w, K, {9, 9, 9}), upper, 1e-9 * K) << "K=" << K;
+        }
+    }
+
+    TEST(MultiAssetIdentities, QuantoLimits)
+    {
+        // Reiner 1992: under the domestic measure the foreign asset drifts at
+        // r_f - q - rho sigma_S sigma_X, so the quanto is X̄ times Black on the
+        // forward S e^{(r_f - q - rho sigma_S sigma_X) T}, discounted at r_d.
+        // At rho = 0 the FX vol drops out, and calls minus puts are a quanto
+        // forward. (The sigma_X -> 0 limit, where the correlation drops out,
+        // cannot be priced: the pricer rejects sigma_X = 0.)
+        QuantoBSInput in{};
+        in.spot = 100.0;
+        in.strike = 105.0;
+        in.maturity = 0.5;
+        in.rate_domestic = 0.08;
+        in.rate_foreign = 0.05;
+        in.dividend = 0.04;
+        in.vol = 0.2;
+        in.fx_rate = 1.5;
+        const auto price = [&](const QuantoBSInput &q)
+        {
+            return default_registry()
+                .price({InstrumentKind::EquityVanillaOption, ModelKind::QuantoBlackScholes, EngineKind::Analytic,
+                        PricingInput{q}})
+                .npv;
+        };
+        const double df = std::exp(-in.rate_domestic * in.maturity);
+        const double plain_forward = in.spot * std::exp((in.rate_foreign - in.dividend) * in.maturity);
+        const double plain =
+            in.fx_rate * df * test_support::black_forward_call(plain_forward, in.strike, in.vol * std::sqrt(in.maturity));
+        for (const double fx_vol : {0.01, 0.1, 0.3})
+        {
+            in.fx_vol = fx_vol;
+            in.correlation = 0.0;
+            EXPECT_NEAR(price(in), plain, 1e-12 * plain) << "fx_vol=" << fx_vol;
+        }
+        in.fx_vol = 0.1;
+        for (const double rho : {-0.6, 0.5})
+        {
+            in.correlation = rho;
+            in.is_call = true;
+            const double call = price(in);
+            in.is_call = false;
+            const double put = price(in);
+            const double quanto_forward =
+                plain_forward * std::exp(-rho * in.vol * in.fx_vol * in.maturity);
+            EXPECT_NEAR(call - put, in.fx_rate * df * (quanto_forward - in.strike), 1e-12 * plain) << "rho=" << rho;
+            in.is_call = true;
+        }
+    }
+
+    // ── the engines ────────────────────────────────────────────────────────
+
+    TEST(MultiAssetEngines, BasketMonteCarloOnChoiSpreads)
+    {
+        for (const int i : {0, 5, 10})
+        {
+            const auto mc = basket_mc(choi_s1(), {1.0, -1.0}, kS1Strikes[i], 11 + i);
+            record_margin("mc_choi_S1_K" + std::to_string(kS1Strikes[i]), mc.npv, kS1[i], 3.0 * mc.mc_std_error,
+                          mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, kS1[i], 3.0 * mc.mc_std_error);
+        }
+        for (const int i : {0, 4, 9})
+        {
+            const auto mc = basket_mc(choi_s2(kS2Rho[i]), {1.0, -1.0}, 100.0, 31 + i);
+            record_margin("mc_choi_S2_rho" + std::to_string(kS2Rho[i]), mc.npv, kS2[i], 3.0 * mc.mc_std_error,
+                          mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, kS2[i], 3.0 * mc.mc_std_error);
+        }
+    }
+
+    TEST(MultiAssetEngines, BasketMonteCarloOnKrekel)
+    {
+        const std::vector<double> w(4, 0.25);
+        for (const int i : {0, 5, 10})
+        {
+            const auto mc = basket_mc(choi_b1(0.5), w, kB1Strikes[i], 51 + i);
+            record_margin("mc_choi_B1_K" + std::to_string(kB1Strikes[i]), mc.npv, kB1K[i], 3.0 * mc.mc_std_error,
+                          mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, kB1K[i], 3.0 * mc.mc_std_error);
+        }
+        for (const int i : {0, 5})
+        {
+            const auto mc = basket_mc(choi_b1(kB1Rho[i]), w, 100.0, 71 + i);
+            record_margin("mc_choi_B1_rho" + std::to_string(kB1Rho[i]), mc.npv, kB1R[i], 3.0 * mc.mc_std_error,
+                          mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, kB1R[i], 3.0 * mc.mc_std_error);
+        }
+        for (const int i : {0, 6})
+        {
+            const auto mc = basket_mc(choi_b1(0.5, kB1Sigma[i], 1.0), w, 100.0, 81 + i);
+            record_margin("mc_choi_B1_sigma" + std::to_string(kB1Sigma[i]), mc.npv, kB1S[i], 3.0 * mc.mc_std_error,
+                          mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, kB1S[i], 3.0 * mc.mc_std_error);
+        }
+    }
+
+    TEST(MultiAssetEngines, BasketMonteCarloOnTheG7)
+    {
+        for (const int t : {0, 3})
+            for (int k = 0; k < 3; ++k)
+            {
+                const auto mc = basket_mc(choi_b2(kB2T[t]), kG7Weights, kB2Strikes[k], 91 + 3 * t + k);
+                const std::string id = "mc_choi_B2_T" + std::to_string(kB2T[t]) + "_K" + std::to_string(kB2Strikes[k]);
+                record_margin(id, mc.npv, kB2[k][t], 3.0 * mc.mc_std_error, mc.mc_std_error);
+                EXPECT_NEAR(mc.npv, kB2[k][t], 3.0 * mc.mc_std_error);
+            }
+    }
+
+    TEST(MultiAssetEngines, BasketMonteCarloOnThreeAssetSpreads)
+    {
+        for (const int i : {0, 4})
+            for (const double sigma : {0.3, 0.6})
+            {
+                const double published = sigma == 0.3 ? kLi03[i] : kLi06[i];
+                const auto mc = basket_mc(li_three(sigma), {1.0, -1.0, -1.0}, kLiStrikes[i], 101 + i);
+                // Li et al.'s four decimals are well below the noise.
+                record_margin("mc_li_s" + std::to_string(sigma) + "_K" + std::to_string(kLiStrikes[i]), mc.npv,
+                              published, 3.0 * mc.mc_std_error, mc.mc_std_error);
+                EXPECT_NEAR(mc.npv, published, 3.0 * mc.mc_std_error);
+            }
+    }
+
+    TEST(MultiAssetEngines, WorstAndBestOfMonteCarloAgainstStulz)
+    {
+        // Two assets in performance terms: S_i(0) = 1, strike K, notional N.
+        // Stulz's prices generated by the oracle (D4: no published table in
+        // the kbase gives them).
+        struct Case
+        {
+            TwoAssets a;
+            double K;
+        };
+        const Case cases[] = {{{1.0, 1.0, 0.0, 0.0, 0.3, 0.3, 0.5, 0.05, 1.0}, 1.0},
+                              {{1.0, 1.0, 0.02, 0.0, 0.2, 0.4, -0.3, 0.03, 2.0}, 0.9}};
+        int seed = 121;
+        for (const Case &c : cases)
+            for (const bool worst : {true, false})
+                for (const bool call : {true, false})
+                {
+                    RainbowBSInput in;
+                    in.spots = {100.0, 50.0}; // performance: the level does not matter
+                    in.vols = {c.a.sigma1, c.a.sigma2};
+                    in.dividends = {c.a.q1, c.a.q2};
+                    in.correlations = {{1.0, c.a.rho}, {c.a.rho, 1.0}};
+                    in.maturity = c.a.T;
+                    in.strike = c.K;
+                    in.is_call = call;
+                    in.rate = c.a.r;
+                    in.notional = 100.0;
+                    in.n_paths = 200000;
+                    in.seed = seed++;
+                    const auto mc = worst ? price_worst_of_bs_mc(in) : price_best_of_bs_mc(in);
+                    const double exact = 100.0 * (call ? test_support::stulz_call(c.a, c.K, !worst)
+                                                       : test_support::stulz_put(c.a, c.K, !worst));
+                    const std::string id = std::string(worst ? "worst" : "best") + (call ? "_call" : "_put") +
+                                           "_K" + std::to_string(c.K);
+                    record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
+                    EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
+                }
+    }
+
+    namespace
+    {
+        /// X̄ (S X / X - K)^+ on the domestic tradables X (the FX rate) and S X
+        /// (the foreign asset in domestic currency).
+        template <class T>
+        struct QuantoOnTradablesT final : ISimulatableProduct<T>
+        {
+            Real K, fixed_rate;
+            TimeLine tl_;
+            std::vector<SampleDef> dl_;
+            std::vector<std::string> labels_{"price"};
+            QuantoOnTradablesT(Real k, Real xbar, Real maturity)
+                : K(k), fixed_rate(xbar), tl_{maturity}, dl_(1) {}
+            const TimeLine &timeline() const override { return tl_; }
+            const std::vector<SampleDef> &defline() const override { return dl_; }
+            const std::vector<std::string> &payoff_labels() const override { return labels_; }
+            std::size_t n_underlyings() const override { return 2; }
+            void payoffs(const Scenario<T> &p, std::vector<T> &out) const override
+            {
+                using std::max;
+                out.assign(1, fixed_rate * max(p[0].spots[1] / p[0].spots[0] - K, 0.0) / p[0].numeraire);
+            }
+        };
+    } // namespace
+
+    TEST(MultiAssetEngines, QuantoIsTheOptionOnTwoDomesticTradables)
+    {
+        // Under the domestic measure X drifts at r_d - r_f and S X at r_d - q,
+        // with vol sqrt(sigma_S^2 + sigma_X^2 + 2 rho sigma_S sigma_X) and
+        // corr(X, S X) = (sigma_X + rho sigma_S) / vol(S X). S = S X / X then
+        // drifts at r_f - q - rho sigma_S sigma_X: Reiner's quanto drift,
+        // reached here without it.
+        QuantoBSInput in{};
+        in.spot = 100.0;
+        in.strike = 105.0;
+        in.maturity = 0.5;
+        in.rate_domestic = 0.08;
+        in.rate_foreign = 0.05;
+        in.dividend = 0.04;
+        in.vol = 0.2;
+        in.fx_vol = 0.1;
+        in.fx_rate = 1.5;
+        for (const double rho : {-0.6, 0.3})
+        {
+            in.correlation = rho;
+            const double analytic = default_registry()
+                                        .price({InstrumentKind::EquityVanillaOption, ModelKind::QuantoBlackScholes,
+                                                EngineKind::Analytic, PricingInput{in}})
+                                        .npv;
+            const double vol_sx = std::sqrt(in.vol * in.vol + in.fx_vol * in.fx_vol + 2.0 * rho * in.vol * in.fx_vol);
+            Eigen::MatrixXd corr(2, 2);
+            const double c = (in.fx_vol + rho * in.vol) / vol_sx;
+            corr << 1.0, c, c, 1.0;
+            const double x0 = 1.3; // today's FX rate: the price does not depend on it
+            MultiAssetBSSimModel<Real> model({x0, in.spot * x0}, in.rate_domestic, {in.rate_foreign, in.dividend},
+                                             {in.fx_vol, vol_sx}, corr);
+            QuantoOnTradablesT<Real> product(in.strike, in.fx_rate, in.maturity);
+            PricingSettings settings;
+            settings.mc_paths = 400000;
+            settings.mc_seed = 13;
+            settings.mc_antithetic = true;
+            const auto mc = simulate<Real>(product, model, settings);
+            record_margin("quanto_tradables_rho" + std::to_string(rho), mc.npv(), analytic, 3.0 * mc.std_error(),
+                          mc.std_error());
+            EXPECT_NEAR(mc.npv(), analytic, 3.0 * mc.std_error());
+        }
+    }
+
+    TEST(MultiAssetEngines, BenchopProblem6SpreadIsMargrabe)
+    {
+        // BENCHOP 2015 problem 6: r = 0.03, sigma = 0.15 on both, rho = 0.5,
+        // K = 0, T = 1, at its five points; reference Margrabe (eq. A14).
+        const double points[5][2] = {{100, 90}, {100, 100}, {100, 110}, {90, 100}, {110, 100}};
+        int seed = 141;
+        for (const auto &p : points)
+        {
+            const Assets a{{p[0], p[1]}, {0.0, 0.0}, {0.15, 0.15}, equicorrelation(2, 0.5), 0.03, 1.0};
+            const double exact = test_support::margrabe_exchange({p[0], p[1], 0.0, 0.0, 0.15, 0.15, 0.5, 0.03, 1.0});
+            const auto mc = basket_mc(a, {1.0, -1.0}, 0.0, seed++);
+            record_margin("mc_benchop6_" + std::to_string(int(p[0])) + "_" + std::to_string(int(p[1])), mc.npv, exact,
+                          3.0 * mc.mc_std_error, mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
+        }
+    }
+
+    TEST(MultiAssetEngines, BasketMonteCarloLimits)
+    {
+        // One asset (the engine wants two: the second one weighs 0):
+        // Black-Scholes. Perfect correlation with unequal vols: the
+        // comonotonic price.
+        const Assets single{{100.0, 50.0}, {0.02, 0.0}, {0.3, 0.5}, equicorrelation(2, 0.4), 0.05, 2.0};
+        for (const double K : {80.0, 110.0})
+        {
+            const auto mc = basket_mc(single, {1.0, 0.0}, K, 151 + int(K));
+            const double exact = std::exp(-single.r * single.T) *
+                                 test_support::black_forward_call(single.forwards()[0], K, 0.3 * std::sqrt(2.0));
+            record_margin("mc_one_asset_K" + std::to_string(K), mc.npv, exact, 3.0 * mc.mc_std_error,
+                          mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
+        }
+        Assets one = choi_b1(1.0);
+        one.sigma = {0.1, 0.2, 0.4, 0.8};
+        const std::vector<double> w(4, 0.25);
+        for (const double K : {60.0, 100.0, 160.0})
+        {
+            const auto mc = basket_mc(one, w, K, 171 + int(K));
+            const double exact = test_support::basket_comonotonic_upper(one, w, K);
+            record_margin("mc_comonotonic_K" + std::to_string(K), mc.npv, exact, 3.0 * mc.mc_std_error,
+                          mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
+        }
+    }
+
+    TEST(MultiAssetEngines, QuantoMonteCarloEngineAgainstAnalytic)
+    {
+        QuantoBSInput in{};
+        in.spot = 100.0;
+        in.strike = 105.0;
+        in.maturity = 0.5;
+        in.rate_domestic = 0.08;
+        in.rate_foreign = 0.05;
+        in.dividend = 0.04;
+        in.vol = 0.2;
+        in.fx_vol = 0.1;
+        in.fx_rate = 1.5;
+        in.n_paths = 400000;
+        int seed = 191;
+        for (const double rho : {-0.6, 0.3})
+            for (const bool call : {true, false})
+            {
+                in.correlation = rho;
+                in.is_call = call;
+                in.seed = seed++;
+                const auto analytic = default_registry().price({InstrumentKind::EquityVanillaOption,
+                                                                ModelKind::QuantoBlackScholes, EngineKind::Analytic,
+                                                                PricingInput{in}});
+                const auto mc = default_registry().price({InstrumentKind::EquityVanillaOption,
+                                                          ModelKind::QuantoBlackScholes, EngineKind::MonteCarlo,
+                                                          PricingInput{in}});
+                record_margin(std::string("quanto_mc_") + (call ? "call" : "put") + "_rho" + std::to_string(rho),
+                              mc.npv, analytic.npv, 3.0 * mc.mc_std_error, mc.mc_std_error);
+                EXPECT_NEAR(mc.npv, analytic.npv, 3.0 * mc.mc_std_error);
+            }
+    }
+} // namespace quantModeling

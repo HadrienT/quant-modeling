@@ -431,6 +431,15 @@ if(QM_BUILD_TESTS)
     tests/testSimulationEngine.cpp
     tests/testBSAna.cpp
     tests/testLiteratureCorpus.cpp
+    tests/testModelFreeIdentities.cpp
+    tests/testAmericanOracle.cpp
+    tests/testBarrierLookbackLiterature.cpp
+    tests/testAsianLiterature.cpp
+    tests/testHestonLiterature.cpp
+    tests/testJumpLiterature.cpp
+    tests/testLocalVolLiterature.cpp
+    tests/testSABRLiterature.cpp
+    tests/testMultiAssetLiterature.cpp
     tests/testQuanto.cpp
     tests/testBSMC.cpp
     tests/testAsianOption.cpp
