@@ -5,9 +5,9 @@ import { ToggleChip } from "@/shared/ui";
  * The engine panel's Advanced row for a Monte-Carlo script (skill §6.3,
  * issue 430): closed by default, its values in one mono line. The greeks are
  * always the adjoint's, on the price's own paths; the second order adds
- * gamma, vanna and volga, central differences of those adjoint risks, at
- * about 1.5 to 2 times the run's time (measured over the catalogue,
- * 2026-12-10).
+ * gamma, vanna and volga, central differences of those adjoint risks: more
+ * adjoint runs on the same paths, hence a longer pricing. No ratio is shown:
+ * the one measured on 2026-12-10 ran on a loaded server and varied too much.
  */
 export function EngineAdvanced({
 	secondOrder,
@@ -52,8 +52,8 @@ export function EngineAdvanced({
 						</ToggleChip>
 					</div>
 					<span className="text-2xs text-ink-muted">
-						About 1.5 to 2 times the run&apos;s time. A stochastic-vol model has
-						gamma alone: it has no single vol to bump.
+						Bumped adjoint runs on the same paths: a longer pricing. A
+						stochastic-vol model has gamma alone: it has no single vol to bump.
 					</span>
 				</div>
 				<div className="flex flex-col gap-1">

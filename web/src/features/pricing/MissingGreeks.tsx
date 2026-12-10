@@ -40,7 +40,7 @@ export function MissingGreeks({
 					>
 						Compute them
 					</Button>
-					<span>about 1.5 to 2 times the run&apos;s time</span>
+					<span>a few bumped adjoint runs: a longer pricing</span>
 				</p>
 			)}
 			{asked && priced && onSecondOrder && (
