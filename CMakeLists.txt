@@ -443,6 +443,7 @@ if(QM_BUILD_TESTS)
     tests/testVolDerivativesLiterature.cpp
     tests/testRatesLiterature.cpp
     tests/testFxCommodityLiterature.cpp
+    tests/testCreditLiterature.cpp
     tests/testQuanto.cpp
     tests/testBSMC.cpp
     tests/testAsianOption.cpp
