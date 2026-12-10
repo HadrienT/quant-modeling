@@ -144,3 +144,12 @@ sources:
   - doc_key: deelstra-et-al-2004-pricing-arithmetic-basket-options
     citation: "Deelstra, G., Liinev, J. & Vanmaele, M. (2004). Pricing of arithmetic basket options by conditioning. Insurance: Mathematics and Economics 34(1), 55-77 (Table 2, checked: both; LBFA1 at T = 1, ATM, rho = 0.3, vol = 0.4 prints 11.3112 for 11.3113, and the MC column is off by up to 0.033)."
     url: https://doi.org/10.1016/j.insmatheco.2003.11.002
+  # WP 34 lot 10 (tests/testVolDerivativesLiterature.cpp): variance and volatility swaps.
+  - doc_key: broadie-jain-2008-effect-jumps-discrete-sampling
+    citation: "Broadie, M. & Jain, A. (2008). The effect of jumps and discrete sampling on volatility and variance swaps. International Journal of Theoretical and Applied Finance 11(8), 761-797 (Tables 2, 3, 5, 6, checked: both; five Table 5 misprints and the SVJ jump mean -0.1389, not -0.12)."
+    url: https://doi.org/10.1142/S0219024908005032
+  - doc_key: demeterfi-derman-kamal-zou-1999-volatility-swaps
+    citation: "Demeterfi, K., Derman, E., Kamal, M. & Zou, J. (1999). More than you ever wanted to know about volatility swaps. Goldman Sachs Quantitative Strategies Research Notes (Tables 1-2, checked: both; Table 1 at T = 90 / 365, Table 2's exact column wrong with skew)."
+  - doc_key: arxiv-2301.02800
+    citation: "Choi, J. & Kwok, Y.K. (2023). Simulation schemes for the Heston model with Poisson conditioning; the discrete variance strike of eq. 49 (checked: recomputed)."
+    url: https://arxiv.org/abs/2301.02800
