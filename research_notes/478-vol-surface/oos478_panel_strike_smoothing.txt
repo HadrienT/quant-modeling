@@ -1,0 +1,34 @@
+SPY   2026-10-01 AH lin lam_x=0.5   fit   19.5  strike-oos   21.3  expiry-oos   36.3 (short   40.7)  bad     0  TV x=-.2/0/+.1   293/  174/  362    0.3s
+SPY   2026-10-01 AH lin lam_x=1     fit   29.4  strike-oos   32.4  expiry-oos   36.6 (short   39.1)  bad     0  TV x=-.2/0/+.1   288/  170/  363    0.4s
+SPY   2026-11-03 AH lin lam_x=0.5   fit   21.8  strike-oos   27.0  expiry-oos   79.8 (short   73.8)  bad     0  TV x=-.2/0/+.1   233/  179/  294    0.4s
+SPY   2026-11-03 AH lin lam_x=1     fit   31.2  strike-oos   36.0  expiry-oos   78.7 (short   72.5)  bad     0  TV x=-.2/0/+.1   220/  182/  312    0.8s
+SPY   2026-12-04 AH lin lam_x=0.5   fit   24.6  strike-oos   24.3  expiry-oos   39.1 (short   49.2)  bad     0  TV x=-.2/0/+.1   224/  186/  329    0.5s
+SPY   2026-12-04 AH lin lam_x=1     fit   30.7  strike-oos   30.6  expiry-oos   46.1 (short   57.8)  bad     0  TV x=-.2/0/+.1   210/  185/  348    0.5s
+QQQ   2026-10-01 AH lin lam_x=0.5   fit   23.7  strike-oos   24.2  expiry-oos   36.8 (short   43.9)  bad     0  TV x=-.2/0/+.1   246/  169/  152    0.3s
+QQQ   2026-10-01 AH lin lam_x=1     fit   27.7  strike-oos   28.1  expiry-oos   39.8 (short   47.6)  bad     0  TV x=-.2/0/+.1   245/  172/  152    0.3s
+QQQ   2026-11-03 AH lin lam_x=0.5   fit   28.8  strike-oos   31.7  expiry-oos   74.2 (short   92.7)  bad     0  TV x=-.2/0/+.1   159/  157/  133    0.3s
+QQQ   2026-11-03 AH lin lam_x=1     fit   32.5  strike-oos   34.4  expiry-oos   62.8 (short   76.8)  bad     0  TV x=-.2/0/+.1   148/  153/  131    0.3s
+QQQ   2026-12-04 AH lin lam_x=0.5   fit   29.4  strike-oos   28.2  expiry-oos   28.7 (short   33.5)  bad     0  TV x=-.2/0/+.1   156/  136/  148    0.4s
+QQQ   2026-12-04 AH lin lam_x=1     fit   41.0  strike-oos   40.3  expiry-oos   35.2 (short   40.4)  bad     0  TV x=-.2/0/+.1   142/  136/  132    0.3s
+IWM   2026-10-01 AH lin lam_x=0.5   fit   48.9  strike-oos   45.1  expiry-oos   53.6 (short   58.7)  bad     0  TV x=-.2/0/+.1   213/  170/  236    0.2s
+IWM   2026-10-01 AH lin lam_x=1     fit   64.6  strike-oos   60.2  expiry-oos   60.3 (short   63.4)  bad     0  TV x=-.2/0/+.1   231/  178/  205    0.2s
+IWM   2026-11-03 AH lin lam_x=0.5   fit   32.9  strike-oos   34.6  expiry-oos   43.8 (short   54.2)  bad     0  TV x=-.2/0/+.1   253/  187/  177    0.3s
+IWM   2026-11-03 AH lin lam_x=1     fit   42.5  strike-oos   44.9  expiry-oos   46.4 (short   52.3)  bad     0  TV x=-.2/0/+.1   273/  177/  179    0.2s
+IWM   2026-12-04 AH lin lam_x=0.5   fit   67.3  strike-oos   70.5  expiry-oos   70.4 (short  142.1)  bad     0  TV x=-.2/0/+.1   200/  236/  331    0.3s
+IWM   2026-12-04 AH lin lam_x=1     fit   68.5  strike-oos   72.4  expiry-oos   76.3 (short  155.5)  bad     0  TV x=-.2/0/+.1   197/  233/  333    0.2s
+TSLA  2026-10-01 AH lin lam_x=0.5   fit   73.9  strike-oos   67.1  expiry-oos   35.5 (short   26.6)  bad     0  TV x=-.2/0/+.1   208/  198/  169    0.3s
+TSLA  2026-10-01 AH lin lam_x=1     fit  128.2  strike-oos  108.0  expiry-oos   46.5 (short   50.8)  bad     0  TV x=-.2/0/+.1   195/  189/  172    0.2s
+TSLA  2026-11-03 AH lin lam_x=0.5   fit   44.9  strike-oos   44.8  expiry-oos   43.7 (short   25.3)  bad     0  TV x=-.2/0/+.1   112/  169/  169    0.3s
+TSLA  2026-11-03 AH lin lam_x=1     fit   70.4  strike-oos   70.3  expiry-oos   46.8 (short   34.5)  bad     0  TV x=-.2/0/+.1   132/  169/  165    0.3s
+TSLA  2026-12-04 AH lin lam_x=0.5   fit   41.5  strike-oos   38.2  expiry-oos   72.7 (short  113.2)  bad     0  TV x=-.2/0/+.1   117/  147/  137    0.2s
+TSLA  2026-12-04 AH lin lam_x=1     fit   64.4  strike-oos   52.2  expiry-oos   80.2 (short  127.2)  bad     0  TV x=-.2/0/+.1   124/  148/  139    0.2s
+NVDA  2026-10-01 AH lin lam_x=0.5   fit   60.2  strike-oos   68.8  expiry-oos  110.3 (short  214.9)  bad     0  TV x=-.2/0/+.1   173/  197/  169    0.2s
+NVDA  2026-10-01 AH lin lam_x=1     fit   91.6  strike-oos   96.9  expiry-oos  123.8 (short  247.6)  bad     0  TV x=-.2/0/+.1   176/  203/  175    0.2s
+NVDA  2026-11-03 AH lin lam_x=0.5   fit   78.3  strike-oos   78.4  expiry-oos   35.7 (short   22.3)  bad     0  TV x=-.2/0/+.1   129/  165/  148    0.2s
+NVDA  2026-11-03 AH lin lam_x=1     fit   89.9  strike-oos   87.9  expiry-oos   38.4 (short   24.5)  bad     0  TV x=-.2/0/+.1   120/  164/  152    0.2s
+NVDA  2026-12-04 AH lin lam_x=0.5   fit   54.4  strike-oos   84.2  expiry-oos   73.8 (short  127.3)  bad     0  TV x=-.2/0/+.1   100/  142/  151    0.2s
+NVDA  2026-12-04 AH lin lam_x=1     fit   78.2  strike-oos   78.2  expiry-oos   91.4 (short  166.9)  bad     0  TV x=-.2/0/+.1   106/  129/  143    0.2s
+
+MEDIAN over cases (bp, vega-weighted rms; TV of ln sigma_loc in T, %)
+  AH lin lam_x=0.5   n=15  fit   41.5  strike-oos   38.2  expiry-oos   43.8  short expiry-oos   54.2  bad     0  TV x=0   170  x=-.2   200
+  AH lin lam_x=1     n=15  fit   64.4  strike-oos   52.2  expiry-oos   46.8  short expiry-oos   57.8  bad     0  TV x=0   172  x=-.2   195

@@ -1,0 +1,18 @@
+SPY   2026-10-01 AH lin+time change fit    6.6  strike-oos    6.9  expiry-oos   33.9 (short   34.7)  bad     0  TV x=-.2/0/+.1   541/  141/  598   23.0s
+SPY   2026-11-03 AH lin+time change fit   15.9  strike-oos   17.8  expiry-oos   73.4 (short   72.4)  bad     0  TV x=-.2/0/+.1   950/  503/  790   22.4s
+SPY   2026-12-04 AH lin+time change fit   10.8  strike-oos   10.7  expiry-oos   27.2 (short   33.8)  bad     0  TV x=-.2/0/+.1   433/   82/  562   26.3s
+QQQ   2026-10-01 AH lin+time change fit   16.6  strike-oos   18.1  expiry-oos   39.4 (short   48.4)  bad     0  TV x=-.2/0/+.1   637/  132/  391   22.7s
+QQQ   2026-11-03 AH lin+time change fit   29.6  strike-oos   33.6  expiry-oos   73.0 (short   90.8)  bad     0  TV x=-.2/0/+.1   584/  277/  572   22.0s
+QQQ   2026-12-04 AH lin+time change fit   20.8  strike-oos   20.4  expiry-oos   24.5 (short   31.6)  bad     0  TV x=-.2/0/+.1   375/  153/  271   24.9s
+IWM   2026-10-01 AH lin+time change fit   36.3  strike-oos   28.6  expiry-oos   56.6 (short   67.8)  bad     0  TV x=-.2/0/+.1   366/   90/  236   19.7s
+IWM   2026-11-03 AH lin+time change fit   25.0  strike-oos   25.3  expiry-oos   42.7 (short   58.5)  bad     0  TV x=-.2/0/+.1   477/  165/  411   18.4s
+IWM   2026-12-04 AH lin+time change fit   39.5  strike-oos   40.1  expiry-oos   52.0 (short   73.5)  bad     0  TV x=-.2/0/+.1   558/  174/  487   24.0s
+TSLA  2026-10-01 AH lin+time change fit   66.8  strike-oos   56.7  expiry-oos   31.3 (short   23.4)  bad     0  TV x=-.2/0/+.1   255/  164/  226   21.6s
+TSLA  2026-11-03 AH lin+time change fit   34.9  strike-oos   34.9  expiry-oos   39.7 (short   32.1)  bad     0  TV x=-.2/0/+.1   249/  120/  144   21.1s
+TSLA  2026-12-04 AH lin+time change fit   29.7  strike-oos   31.1  expiry-oos   61.2 (short   94.1)  bad     0  TV x=-.2/0/+.1   214/   89/  147   24.0s
+NVDA  2026-10-01 AH lin+time change fit   51.1  strike-oos   59.3  expiry-oos   89.9 (short  124.0)  bad     0  TV x=-.2/0/+.1   377/  107/  161   21.4s
+NVDA  2026-11-03 AH lin+time change fit   73.7  strike-oos   76.6  expiry-oos   42.9 (short   38.7)  bad     0  TV x=-.2/0/+.1   302/  151/  206   22.6s
+NVDA  2026-12-04 AH lin+time change fit   50.2  strike-oos   92.4  expiry-oos   70.7 (short  122.8)  bad     0  TV x=-.2/0/+.1   147/   93/  124   24.1s
+
+MEDIAN over cases (bp, vega-weighted rms; TV of ln sigma_loc in T, %)
+  AH lin+time change n=15  fit   29.7  strike-oos   31.1  expiry-oos   42.9  short expiry-oos   58.5  bad     0  TV x=0   141  x=-.2   377

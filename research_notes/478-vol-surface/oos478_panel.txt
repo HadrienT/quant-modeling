@@ -1,0 +1,82 @@
+SPY   2026-10-01 prod eSSVI         fit   90.1  strike-oos   91.3  expiry-oos   96.5 (short  102.7)  bad     0  TV x=-.2/0/+.1   149/   47/  136    0.1s
+SPY   2026-10-01 AH const           fit   41.8  strike-oos   39.4  expiry-oos   35.8 (short   42.5)  bad     0  TV x=-.2/0/+.1   309/  311/  484    0.4s
+SPY   2026-10-01 AH linear          fit    6.6  strike-oos    7.0  expiry-oos   27.9 (short   30.0)  bad     0  TV x=-.2/0/+.1   308/  218/  418    0.3s
+SPY   2026-10-01 AH lin+reg light   fit   16.8  strike-oos   17.7  expiry-oos   35.6 (short   40.3)  bad     0  TV x=-.2/0/+.1   299/  176/  346    0.4s
+SPY   2026-10-01 AH lin+reg strong  fit   42.6  strike-oos   45.4  expiry-oos   40.7 (short   46.5)  bad     0  TV x=-.2/0/+.1   298/  166/  366    0.3s
+SPY   2026-11-03 prod eSSVI         fit  117.5  strike-oos  108.2  expiry-oos  155.8 (short  166.5)  bad     0  TV x=-.2/0/+.1   386/   42/  284    0.1s
+SPY   2026-11-03 AH const           fit   21.3  strike-oos   24.6  expiry-oos   74.1 (short   66.5)  bad     0  TV x=-.2/0/+.1   320/  352/  352    0.4s
+SPY   2026-11-03 AH linear          fit   14.7  strike-oos   17.2  expiry-oos   75.8 (short   72.4)  bad     0  TV x=-.2/0/+.1   294/  565/  345    0.4s
+SPY   2026-11-03 AH lin+reg light   fit   17.1  strike-oos   22.9  expiry-oos   80.2 (short   74.2)  bad     0  TV x=-.2/0/+.1   244/  187/  293    0.3s
+SPY   2026-11-03 AH lin+reg strong  fit   35.8  strike-oos   40.0  expiry-oos   81.4 (short   76.4)  bad     0  TV x=-.2/0/+.1   222/  172/  275    0.4s
+SPY   2026-12-04 prod eSSVI         fit  114.5  strike-oos  114.1  expiry-oos  110.1 (short  142.3)  bad     0  TV x=-.2/0/+.1   267/   32/  257    0.1s
+SPY   2026-12-04 AH const           fit   31.4  strike-oos   31.0  expiry-oos   25.2 (short   29.5)  bad     0  TV x=-.2/0/+.1   249/  265/  399    0.5s
+SPY   2026-12-04 AH linear          fit    9.3  strike-oos    9.2  expiry-oos   27.8 (short   34.5)  bad     0  TV x=-.2/0/+.1   235/  184/  483    0.5s
+SPY   2026-12-04 AH lin+reg light   fit   20.1  strike-oos   19.9  expiry-oos   35.8 (short   45.3)  bad     0  TV x=-.2/0/+.1   233/  189/  313    0.5s
+SPY   2026-12-04 AH lin+reg strong  fit   32.8  strike-oos   32.6  expiry-oos   48.2 (short   61.0)  bad     0  TV x=-.2/0/+.1   227/  185/  354    0.5s
+QQQ   2026-10-01 prod eSSVI         fit   85.3  strike-oos   87.9  expiry-oos   76.9 (short   90.4)  bad     0  TV x=-.2/0/+.1   102/   30/   63    0.1s
+QQQ   2026-10-01 AH const           fit   28.6  strike-oos   31.3  expiry-oos   32.1 (short   38.1)  bad     0  TV x=-.2/0/+.1   560/  373/  236    0.3s
+QQQ   2026-10-01 AH linear          fit   15.9  strike-oos   17.6  expiry-oos   32.5 (short   38.3)  bad     0  TV x=-.2/0/+.1   418/  216/  205    0.3s
+QQQ   2026-10-01 AH lin+reg light   fit   21.3  strike-oos   22.1  expiry-oos   34.5 (short   40.9)  bad     0  TV x=-.2/0/+.1   247/  167/  157    0.4s
+QQQ   2026-10-01 AH lin+reg strong  fit   30.6  strike-oos   31.0  expiry-oos   39.7 (short   47.6)  bad     0  TV x=-.2/0/+.1   239/  170/  151    0.3s
+QQQ   2026-11-03 prod eSSVI         fit  117.5  strike-oos  117.3  expiry-oos  188.2 (short  241.3)  bad     0  TV x=-.2/0/+.1   167/   50/   90    0.1s
+QQQ   2026-11-03 AH const           fit   60.3  strike-oos   64.0  expiry-oos   82.9 (short  103.3)  bad     0  TV x=-.2/0/+.1   179/  495/  200    0.4s
+QQQ   2026-11-03 AH linear          fit   30.2  strike-oos   34.2  expiry-oos   71.4 (short   89.1)  bad     0  TV x=-.2/0/+.1   171/  321/  223    0.3s
+QQQ   2026-11-03 AH lin+reg light   fit   27.4  strike-oos   30.9  expiry-oos   75.8 (short   95.1)  bad     0  TV x=-.2/0/+.1   163/  166/  136    0.3s
+QQQ   2026-11-03 AH lin+reg strong  fit   33.0  strike-oos   35.1  expiry-oos   63.8 (short   78.3)  bad     0  TV x=-.2/0/+.1   149/  149/  124    0.3s
+QQQ   2026-12-04 prod eSSVI         fit  165.3  strike-oos  164.8  expiry-oos   41.9 (short   51.1)  bad     0  TV x=-.2/0/+.1   146/   27/   91    0.1s
+QQQ   2026-12-04 AH const           fit   34.5  strike-oos   35.0  expiry-oos   27.3 (short   34.6)  bad     0  TV x=-.2/0/+.1   238/  310/  156    0.4s
+QQQ   2026-12-04 AH linear          fit   22.3  strike-oos   22.1  expiry-oos   24.0 (short   27.6)  bad     0  TV x=-.2/0/+.1   191/  206/  143    0.4s
+QQQ   2026-12-04 AH lin+reg light   fit   25.8  strike-oos   24.2  expiry-oos   26.2 (short   30.5)  bad     0  TV x=-.2/0/+.1   169/  138/  158    0.4s
+QQQ   2026-12-04 AH lin+reg strong  fit   51.3  strike-oos   50.7  expiry-oos   37.8 (short   45.7)  bad     0  TV x=-.2/0/+.1   146/  137/  130    0.4s
+IWM   2026-10-01 prod eSSVI         fit   75.7  strike-oos   68.7  expiry-oos   81.6 (short   97.3)  bad     0  TV x=-.2/0/+.1   126/   59/  132    0.1s
+IWM   2026-10-01 AH const           fit   70.4  strike-oos   51.2  expiry-oos   58.0 (short   70.0)  bad     0  TV x=-.2/0/+.1   469/  220/  180    0.2s
+IWM   2026-10-01 AH linear          fit   36.4  strike-oos   28.7  expiry-oos   52.2 (short   60.7)  bad     0  TV x=-.2/0/+.1   213/  158/  197    0.2s
+IWM   2026-10-01 AH lin+reg light   fit   41.7  strike-oos   35.4  expiry-oos   52.0 (short   58.4)  bad     0  TV x=-.2/0/+.1   211/  165/  220    0.2s
+IWM   2026-10-01 AH lin+reg strong  fit   69.4  strike-oos   65.2  expiry-oos   63.0 (short   68.6)  bad     0  TV x=-.2/0/+.1   219/  198/  142    0.2s
+IWM   2026-11-03 prod eSSVI         fit  144.0  strike-oos  142.3  expiry-oos  192.6 (short  295.9)  bad     0  TV x=-.2/0/+.1   277/   35/   89    0.1s
+IWM   2026-11-03 AH const           fit   37.4  strike-oos   39.8  expiry-oos   55.8 (short   70.5)  bad     0  TV x=-.2/0/+.1   506/  361/  475    0.3s
+IWM   2026-11-03 AH linear          fit   25.1  strike-oos   25.5  expiry-oos   43.3 (short   57.9)  bad     0  TV x=-.2/0/+.1   267/  246/  223    0.3s
+IWM   2026-11-03 AH lin+reg light   fit   28.6  strike-oos   29.4  expiry-oos   44.5 (short   58.1)  bad     0  TV x=-.2/0/+.1   245/  200/  175    0.3s
+IWM   2026-11-03 AH lin+reg strong  fit   45.0  strike-oos   46.8  expiry-oos   46.9 (short   54.4)  bad     0  TV x=-.2/0/+.1   240/  185/  162    0.3s
+IWM   2026-12-04 prod eSSVI         fit  123.8  strike-oos  111.3  expiry-oos   67.4 (short  119.5)  bad     0  TV x=-.2/0/+.1   127/   28/  151    0.1s
+IWM   2026-12-04 AH const           fit   64.8  strike-oos   61.3  expiry-oos   65.5 (short   63.9)  bad     0  TV x=-.2/0/+.1   358/  429/  302    0.3s
+IWM   2026-12-04 AH linear          fit   39.6  strike-oos   40.1  expiry-oos   49.7 (short   67.3)  bad     0  TV x=-.2/0/+.1   200/  259/  284    0.2s
+IWM   2026-12-04 AH lin+reg light   fit   61.2  strike-oos   67.7  expiry-oos   64.7 (short  125.3)  bad     0  TV x=-.2/0/+.1   204/  239/  245    0.3s
+IWM   2026-12-04 AH lin+reg strong  fit   70.1  strike-oos   72.6  expiry-oos   76.7 (short  157.6)  bad     0  TV x=-.2/0/+.1   196/  220/  222    0.2s
+TSLA  2026-10-01 prod eSSVI         fit  287.1  strike-oos  260.8  expiry-oos   93.7 (short  138.8)  bad     0  TV x=-.2/0/+.1    95/   48/   54    0.1s
+TSLA  2026-10-01 AH const           fit  100.3  strike-oos   81.6  expiry-oos   31.0 (short   21.5)  bad     0  TV x=-.2/0/+.1   218/  216/  197    0.2s
+TSLA  2026-10-01 AH linear          fit   65.7  strike-oos   56.0  expiry-oos   32.1 (short   21.3)  bad     0  TV x=-.2/0/+.1   222/  209/  176    0.2s
+TSLA  2026-10-01 AH lin+reg light   fit   67.7  strike-oos   59.8  expiry-oos   32.0 (short   18.2)  bad     0  TV x=-.2/0/+.1   215/  203/  171    0.2s
+TSLA  2026-10-01 AH lin+reg strong  fit  129.2  strike-oos  109.6  expiry-oos   46.1 (short   50.6)  bad     0  TV x=-.2/0/+.1   194/  187/  172    0.2s
+TSLA  2026-11-03 prod eSSVI         fit  368.2  strike-oos  361.9  expiry-oos   83.9 (short  142.5)  bad     0  TV x=-.2/0/+.1    64/   15/   26    0.1s
+TSLA  2026-11-03 AH const           fit   54.8  strike-oos   53.3  expiry-oos   46.3 (short   35.1)  bad     0  TV x=-.2/0/+.1   106/  169/  197    0.3s
+TSLA  2026-11-03 AH linear          fit   36.6  strike-oos   36.5  expiry-oos   46.1 (short   28.7)  bad     0  TV x=-.2/0/+.1    91/  173/  174    0.3s
+TSLA  2026-11-03 AH lin+reg light   fit   39.3  strike-oos   39.3  expiry-oos   43.8 (short   26.6)  bad     0  TV x=-.2/0/+.1   101/  170/  171    0.3s
+TSLA  2026-11-03 AH lin+reg strong  fit   71.2  strike-oos   70.4  expiry-oos   46.6 (short   34.0)  bad     0  TV x=-.2/0/+.1   125/  170/  165    0.3s
+TSLA  2026-12-04 prod eSSVI         fit  209.5  strike-oos  148.5  expiry-oos   81.0 (short  133.0)  bad     0  TV x=-.2/0/+.1    82/   17/   31    0.1s
+TSLA  2026-12-04 AH const           fit   58.7  strike-oos   51.0  expiry-oos   70.6 (short  107.0)  bad     0  TV x=-.2/0/+.1   124/  189/  147    0.2s
+TSLA  2026-12-04 AH linear          fit   31.3  strike-oos   31.8  expiry-oos   68.3 (short  104.4)  bad     0  TV x=-.2/0/+.1   113/  158/  152    0.2s
+TSLA  2026-12-04 AH lin+reg light   fit   34.4  strike-oos   33.7  expiry-oos   69.9 (short  107.8)  bad     0  TV x=-.2/0/+.1   117/  149/  139    0.2s
+TSLA  2026-12-04 AH lin+reg strong  fit   66.2  strike-oos   52.8  expiry-oos   80.6 (short  128.1)  bad     0  TV x=-.2/0/+.1   123/  148/  139    0.2s
+NVDA  2026-10-01 prod eSSVI         fit  179.8  strike-oos  172.0  expiry-oos  164.9 (short  364.5)  bad     0  TV x=-.2/0/+.1    83/   37/   48    0.1s
+NVDA  2026-10-01 AH const           fit  176.9  strike-oos  163.8  expiry-oos  122.6 (short  248.3)  bad     0  TV x=-.2/0/+.1   131/  212/  232    0.2s
+NVDA  2026-10-01 AH linear          fit   50.1  strike-oos   58.9  expiry-oos  102.6 (short  194.9)  bad     0  TV x=-.2/0/+.1   184/  202/  183    0.2s
+NVDA  2026-10-01 AH lin+reg light   fit   53.1  strike-oos   62.2  expiry-oos  105.3 (short  202.7)  bad     0  TV x=-.2/0/+.1   177/  197/  171    0.2s
+NVDA  2026-10-01 AH lin+reg strong  fit   92.5  strike-oos   98.2  expiry-oos  124.3 (short  248.8)  bad     0  TV x=-.2/0/+.1   177/  202/  175    0.2s
+NVDA  2026-11-03 prod eSSVI         fit  261.7  strike-oos  266.4  expiry-oos   56.4 (short  106.2)  bad     0  TV x=-.2/0/+.1    83/   30/   32    0.1s
+NVDA  2026-11-03 AH const           fit   70.1  strike-oos   83.8  expiry-oos   40.7 (short   42.0)  bad     0  TV x=-.2/0/+.1   143/  215/  186    0.2s
+NVDA  2026-11-03 AH linear          fit   74.9  strike-oos   77.9  expiry-oos   34.7 (short   16.9)  bad     0  TV x=-.2/0/+.1   154/  175/  172    0.2s
+NVDA  2026-11-03 AH lin+reg light   fit   76.3  strike-oos   77.2  expiry-oos   34.7 (short   20.6)  bad     0  TV x=-.2/0/+.1   135/  167/  152    0.2s
+NVDA  2026-11-03 AH lin+reg strong  fit   91.7  strike-oos   89.4  expiry-oos   38.1 (short   25.0)  bad     0  TV x=-.2/0/+.1   105/  164/  152    0.2s
+NVDA  2026-12-04 prod eSSVI         fit  653.5  strike-oos  754.4  expiry-oos   74.3 (short  132.9)  bad     0  TV x=-.2/0/+.1   105/   44/   49    0.1s
+NVDA  2026-12-04 AH const           fit   71.4  strike-oos  119.5  expiry-oos   69.4 (short  110.3)  bad     0  TV x=-.2/0/+.1   246/  154/  148    0.2s
+NVDA  2026-12-04 AH linear          fit   50.1  strike-oos   92.1  expiry-oos   68.8 (short  115.2)  bad     0  TV x=-.2/0/+.1   105/  145/  161    0.2s
+NVDA  2026-12-04 AH lin+reg light   fit   50.8  strike-oos   88.8  expiry-oos   70.1 (short  118.6)  bad     0  TV x=-.2/0/+.1   103/  145/  157    0.2s
+NVDA  2026-12-04 AH lin+reg strong  fit   74.4  strike-oos   77.2  expiry-oos   92.8 (short  169.9)  bad     0  TV x=-.2/0/+.1   101/  130/  139    0.2s
+
+MEDIAN over cases (bp, vega-weighted rms; TV of ln sigma_loc in T, %)
+  prod eSSVI         n=15  fit  144.0  strike-oos  142.3  expiry-oos   83.9  short expiry-oos  133.0  bad     0  TV x=0    35  x=-.2   126
+  AH const           n=15  fit   58.7  strike-oos   51.2  expiry-oos   55.8  short expiry-oos   63.9  bad     0  TV x=0   265  x=-.2   246
+  AH linear          n=15  fit   31.3  strike-oos   31.8  expiry-oos   46.1  short expiry-oos   57.9  bad     0  TV x=0   206  x=-.2   200
+  AH lin+reg light   n=15  fit   34.4  strike-oos   33.7  expiry-oos   44.5  short expiry-oos   58.1  bad     0  TV x=0   170  x=-.2   204
+  AH lin+reg strong  n=15  fit   66.2  strike-oos   52.8  expiry-oos   48.2  short expiry-oos   61.0  bad     0  TV x=0   170  x=-.2   194

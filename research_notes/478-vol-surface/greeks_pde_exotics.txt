@@ -1,0 +1,9 @@
+SPY 2026-12-04 spot 728.08: 121 spots in +-15 %, PDE 1000x1000, sticky strike
+wiggle = TV/(max-min) along the spot (1 monotone, 2 one hump); gamma gap = rms |gamma - d delta/dS| / max|gamma|
+product          surface              delta  gamma   vega  theta gamma gap     price
+DO call 85% 6m   prod eSSVI            1.01   3.02    nan   2.17    2.3284    42.399
+DO call 85% 6m   AH linear             1.00   2.93    nan   2.26    1.1478    42.544
+DO call 85% 6m   AH lin+time change    1.00   2.98    nan   2.26    1.1402    42.491
+Amer put ATM 3m  prod eSSVI            1.00   1.99   1.70   1.37    0.0008    22.721
+Amer put ATM 3m  AH linear             1.00   2.24   1.97   1.98    0.0029    22.632
+Amer put ATM 3m  AH lin+time change    1.00   2.26   1.98   2.02    0.0030    22.566

@@ -1,0 +1,18 @@
+SPY 2026-12-04 spot 728.08: 121 spots in +-15 %, PDE 1000x1000, sticky strike
+wiggle = TV/(max-min) along the spot (1 monotone, 2 one hump); gamma gap = rms |gamma - d delta/dS| / max|gamma|
+product          surface              delta  gamma   vega  theta gamma gap     price
+put ATM 1m       prod eSSVI            1.00   1.97   1.75   1.83    0.0008    13.859
+put ATM 1m       AH linear             1.00   2.21   1.80   1.95    0.0018    13.461
+put ATM 1m       AH lin+time change    1.00   2.23   1.80   1.98    0.0018    13.471
+put ATM 3m       prod eSSVI            1.00   1.98   1.58   1.23    0.0008    22.135
+put ATM 3m       AH linear             1.00   2.25   1.84   2.05    0.0029    22.028
+put ATM 3m       AH lin+time change    1.00   2.27   1.83   2.03    0.0030    21.960
+put 90% 3m       prod eSSVI            1.00   1.82   1.05   1.00    0.0008     8.544
+put 90% 3m       AH linear             1.00   2.98   1.13   1.31    0.0037     7.938
+put 90% 3m       AH lin+time change    1.00   3.01   1.13   1.27    0.0038     7.898
+call ATM 1y      prod eSSVI            1.00   1.90   1.70   1.91    0.0018    70.369
+call ATM 1y      AH linear             1.00   2.25   1.85   2.40    0.0101    70.121
+call ATM 1y      AH lin+time change    1.00   2.25   1.83   2.29    0.0109    70.094
+    return umr_maximum(a, axis, None, out, keepdims, initial, where)
+
+[exited with code 0]

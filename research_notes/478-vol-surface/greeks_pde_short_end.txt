@@ -1,0 +1,18 @@
+SPY 2026-12-04 spot 728.08: 61 spots in +-15 %, PDE 1000x1000, sticky strike
+wiggle = TV/(max-min) along the spot (1 monotone, 2 one hump); gamma gap = rms |gamma - d delta/dS| / max|gamma|
+product          surface              delta  gamma   vega  theta gamma gap     price
+put ATM 3m       prod eSSVI            1.00   1.98   1.58   1.23    0.0026    22.135
+put ATM 3m       AH linear             1.00   2.25   1.84   2.04    0.0082    22.028
+put ATM 3m       AH lam_x=1            1.00   2.05   1.35   1.78    0.0047    21.884
+put ATM 3m       AH from 0.05 y        1.00   2.12   1.42   1.94    0.0087    22.013
+put ATM 3m       AH 0.05 y + lam_x=1   1.00   2.07   1.38   1.96    0.0041    21.879
+put 90% 3m       prod eSSVI            1.00   1.82   1.05   1.00    0.0026     8.544
+put 90% 3m       AH linear             1.00   2.98   1.13   1.31    0.0096     7.938
+put 90% 3m       AH lam_x=1            1.00   1.93   1.10   1.26    0.0040     8.004
+put 90% 3m       AH from 0.05 y        1.00   2.33   1.07   1.59    0.0098     7.926
+put 90% 3m       AH 0.05 y + lam_x=1   1.00   1.88   1.07   1.59    0.0040     8.004
+call ATM 1y      prod eSSVI            1.00   1.90   1.70   1.91    0.0033    70.369
+call ATM 1y      AH linear             1.00   2.25   1.85   2.40    0.0148    70.121
+call ATM 1y      AH lam_x=1            1.00   1.84   1.39   1.48    0.0057    69.814
+call ATM 1y      AH from 0.05 y        1.00   2.06   1.48   1.99    0.0097    70.105
+call ATM 1y      AH 0.05 y + lam_x=1   1.00   1.99   1.39   1.90    0.0052    69.807

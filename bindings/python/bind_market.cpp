@@ -152,11 +152,13 @@ static py::dict calibrate_vol_surface_impl(
     std::size_t n_strikes, std::size_t n_maturities, std::size_t min_quotes_per_slice,
     const quantModeling::CleaningParams &cleaning_params, const std::string &surface_model,
     double essvi_forward_smoothing, double essvi_min_forward_vol, const std::vector<double> &forward_times,
-    const std::vector<double> &forwards, const std::vector<double> &forward_dfs)
+    const std::vector<double> &forwards, const std::vector<double> &forward_dfs,
+    double essvi_surface_min_relative_gap)
 {
     const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
     quantModeling::ESSVICalibrationSettings essvi;
     essvi.forward_smoothing = essvi_forward_smoothing;
+    essvi.surface_min_relative_gap = essvi_surface_min_relative_gap;
     essvi.min_forward_vol = essvi_min_forward_vol;
     if (surface_model != "svi" && surface_model != "essvi")
         throw std::invalid_argument("calibrate_vol_surface: surface_model is 'svi' or 'essvi'");
@@ -750,7 +752,7 @@ void register_market(py::module_ &m)
           py::arg("cleaning_params") = quantModeling::CleaningParams{}, py::arg("surface_model") = "svi",
           py::arg("essvi_forward_smoothing") = 0.1, py::arg("essvi_min_forward_vol") = 0.05,
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
-          py::arg("forward_dfs") = std::vector<double>{},
+          py::arg("forward_dfs") = std::vector<double>{}, py::arg("essvi_surface_min_relative_gap") = 0.25,
           "Clean raw option quotes, calibrate one SVI slice per maturity, and build the "
           "Dupire local-vol grid (K_grid/T_grid/sigma_loc_flat) that price_local_vol_mc consumes. "
           "Raises RuntimeError (InvalidInput) if fewer than 2 maturities have enough clean quotes. "
