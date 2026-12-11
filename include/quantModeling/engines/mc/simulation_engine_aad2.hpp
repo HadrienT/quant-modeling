@@ -73,6 +73,10 @@ namespace quantModeling
         const std::vector<SecondOrderNumber *> &params = model.parameters();
         if (direction >= params.size())
             throw InvalidInput("simulate_aad_second_order: the direction is not a parameter of the model");
+        if (model.has_path_score())
+            throw InvalidInput("simulate_aad_second_order: the model's risks have a likelihood-ratio part (a jump "
+                               "count), whose second order is not implemented; use "
+                               "simulate_aad_bumped_second_order");
 
         Tape &tape = *Number::tape;
         tape.rewind();

@@ -157,6 +157,8 @@ namespace quantModeling
 
             T S = s0_;
             std::size_t g = 0;
+            path_jumps_ = 0.0;
+            path_time_ = 0.0;
             for (std::size_t i = 0; i < steps_.size(); ++i)
             {
                 const Step &st = steps_[i];
@@ -165,6 +167,8 @@ namespace quantModeling
                     const double z_diffusion = gaussians[g++];
                     const double u_poisson = norm_cdf(gaussians[g++]);
                     const int applied = sample_poisson(u_poisson, to_double(lambda_) * st.dt, jump_budget_);
+                    path_jumps_ += applied;
+                    path_time_ += st.dt;
 
                     T jump_total{};
                     bool any_jump = false;
@@ -205,6 +209,20 @@ namespace quantModeling
         std::unique_ptr<ISimulationModel<T>> clone() const override
         {
             return std::make_unique<KouJumpDiffusionSimModel<T>>(*this);
+        }
+
+        /// The Poisson count's score (#495): given the jump sizes, a path
+        /// with N_i jumps on steps of length dt_i has dlog p/dlambda =
+        /// sum_i (N_i / lambda - dt_i), which the tape cannot see (the count
+        /// comes from a plain double). None at lambda = 0: no path has a
+        /// jump, so the N / lambda term's expectation (T E[f | one jump]) is
+        /// never sampled and the score would leave a bias of -T E[f]; the
+        /// risk there is the pathwise one (exact for Heston as a Bates
+        /// without jumps, whose jumps have zero size).
+        bool has_path_score() const override { return to_double(lambda_) > 0.0; }
+        void add_path_score(std::span<Real> score) const override
+        {
+            score[4] += path_jumps_ / to_double(lambda_) - path_time_;
         }
 
         const std::vector<T *> &parameters() const override { return params_; }
@@ -289,6 +307,10 @@ namespace quantModeling
             params_ = {&s0_, &r_, &q_, &sigma_, &lambda_, &p_, &eta1_, &eta2_};
         }
 
+        // The last generate_path()'s jump count and simulated time, for
+        // add_path_score() (per path, not part of the model's state).
+        mutable double path_jumps_ = 0.0;
+        mutable double path_time_ = 0.0;
         T s0_{}, r_{}, q_{}, sigma_{}, lambda_{}, p_{}, eta1_{}, eta2_{};
         int jump_budget_ = 1;
         TimeLine timeline_;
