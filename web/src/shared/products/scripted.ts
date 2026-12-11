@@ -77,8 +77,10 @@ export const RATES_CURRENCIES = ["USD", "EUR", "JPY"] as const;
 
 /**
  * Products with a closed form (engine 'analytic', api/app/pricing_service.py
- * ANALYTIC_SCRIPTED): Black-Scholes at the ticker's at-the-money implied vol,
- * the product starting today (its strike in % of today's spot).
+ * ANALYTIC_SCRIPTED): Black-Scholes at the ticker's smile's implied vol at the
+ * option's own strike and expiry (issue 555), a digital as the strike
+ * derivative of that market price, the product starting today (its strike in
+ * % of today's spot).
  */
 export const ANALYTIC_SCRIPTED = new Set([
 	"european-call",

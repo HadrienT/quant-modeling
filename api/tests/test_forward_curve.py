@@ -218,10 +218,26 @@ def test_a_closed_form_between_expiries_is_the_monte_carlos(store, product):
     # 0.75 y falls between two expiries: the closed form reads the forward
     # the Monte Carlo steps on (ln F linear in T), not a carry rate
     # interpolated on its own.
-    exact = analytic(product, engine="analytic")
-    mc = analytic(product, model="black_scholes", n_paths=200_000, seed=3)
+    unit = {"payout": 1.0} if product.startswith("digital") else {}
+    exact = analytic(product, engine="analytic", terms=unit)
     assert exact.mc_std_error == 0.0
-    assert abs(exact.npv - mc.npv) <= max(4 * mc.mc_std_error, 1e-9 * abs(exact.npv))
+    if product.startswith("digital"):
+        # a digital carries its skew term (issue 555), which the flat
+        # Monte Carlo misses: it is the strike derivative of the closed-form
+        # call on the same curve instead
+        h = 1e-3
+
+        def call(k):
+            return analytic("european-call", engine="analytic", terms={"strike": k})
+
+        lo, hi = call(1 - h), call(1 + h)
+        S = float(exact.diagnostics.split("x spot ")[1].split(",")[0])
+        assert exact.npv == pytest.approx((lo.npv - hi.npv) / (2 * h * S), rel=1e-5)
+    else:
+        mc = analytic(product, model="black_scholes", n_paths=200_000, seed=3)
+        assert abs(exact.npv - mc.npv) <= max(
+            4 * mc.mc_std_error, 1e-9 * abs(exact.npv)
+        )
     # Rho and the dividend risk by expiry: exact, summing to the formula's
     # rho, on the two expiries around 0.75 y only.
     risks = {x.label: x.value for x in exact.risks}

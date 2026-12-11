@@ -720,9 +720,14 @@ def _digital_theta(
 def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
     """The closed form of a library product (ANALYTIC_SCRIPTED) under
     Black-Scholes on the ticker's stored market: spot and dividend of the
-    snapshot, the at-the-money implied vol of its smile at the expiry. The
-    product starts today (its strike k of today's spot), so these are the
-    plain Black-Scholes formulas -- the oracle of its Monte-Carlo."""
+    snapshot, and the implied vol of its smile at the option's own strike and
+    expiry, as a desk quotes a listed option (issue 555): the price is then
+    the market's, and the delta the sticky-strike one. A digital is the
+    strike derivative of that market price (the call or put spread's limit),
+    so it carries the skew term, -vega x dsigma/dK, which a single vol
+    misses. The product starts today (its strike k of today's spot). Typed,
+    one flat vol: the plain Black-Scholes formulas, the oracle of its
+    Monte-Carlo."""
     from types import SimpleNamespace
 
     from . import market_snapshot, product_templates
@@ -759,32 +764,35 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
         S, q, sigma = req.spot, req.dividend, req.vol
         r = _required_rate(req)
         source = "typed"
-    else:
-        S, q, r = market.spot, market.dividend, req.rate
-        with phase("calibration"):
-            sigma = _atm_implied_vol(
-                SimpleNamespace(script=script, day_count=req.day_count),
-                market,
-                val,
-                True,
-            )
-        source = (
-            f"the at-the-money implied vol of the {market.ticker} smile of "
-            f"{val.isoformat()}"
-        )
     defaults = {p.name: p.default for p in product_templates.get(req.product).params}
     terms = {**defaults, **req.terms}
+    if typed:
+        smile_vol = None
+    else:
+        S, q, r = market.spot, market.dividend, req.rate
+        timing = SimpleNamespace(script=script, day_count=req.day_count)
+
+        def smile_vol(k: float) -> float:
+            """The smile's implied vol at the strike k of today's spot."""
+            return _atm_implied_vol(timing, market, val, True, strike=k * S)
+
+        with phase("calibration"):
+            # a forward has no vol (its price is the forward's)
+            sigma = smile_vol(float(terms.get("strike", 1.0)))
+        source = (
+            f"the implied vol of the {market.ticker} smile of {val.isoformat()} "
+            "at the option's strike and expiry"
+        )
     curve = None if typed else getattr(market, "curve", None)
-    pillars = None
     with phase("engine"):
-        if curve is not None:
-            # chain_iv (WP 32 F6): the closed form on the market's forward
-            # curve, the Monte Carlo's, at its expiry, and its rho and
-            # dividend risk per expiry.
-            r, q, pillars = _on_the_curve(
-                req.product, terms, S, req.rate, sigma, T, curve
+        if smile_vol is not None and req.product.startswith("digital"):
+            npv, greeks, pillars, r, q, what, sigma = _digital_on_the_smile(
+                req.product, terms, S, r, q, req.rate, T, curve, smile_vol
             )
-        npv, greeks, what = _black_scholes(req.product, terms, S, r, q, sigma, T)
+        else:
+            npv, greeks, pillars, r, q, what = _closed_form(
+                req.product, terms, S, r, q, req.rate, sigma, T, curve
+            )
     diagnostics = (
         f"Analytic {what}, Black-Scholes at vol {sigma:.4f} ({source}; strike "
         f"{float(terms['strike']):.4g} x spot {S:.4f}, expiry T = {T:.4f} y)"
@@ -798,6 +806,64 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             "warnings": [] if typed else list(market.warnings),
         }
     )
+
+
+def _closed_form(product, terms, S, r, q, rate, sigma, T, curve):
+    """Black-Scholes at one vol, on the market's forward curve when there is
+    one (chain_iv, WP 32 F6: the Monte Carlo's curve at the expiry, with the
+    rho and dividend risk per expiry)."""
+    pillars = None
+    if curve is not None:
+        r, q, pillars = _on_the_curve(product, terms, S, rate, sigma, T, curve)
+    npv, greeks, what = _black_scholes(product, terms, S, r, q, sigma, T)
+    return npv, greeks, pillars, r, q, what
+
+
+#: The strike step of the digital's derivative, relative to the strike: its
+#: truncation error, h^2/6 x d3C/dK3, is far below 1e-8 of the price, and its
+#: cancellation about 1e-16 x C / h.
+DIGITAL_STRIKE_STEP = 1e-4
+
+
+def _digital_on_the_smile(product, terms, S, r, q, rate, T, curve, smile_vol):
+    """A cash-or-nothing digital priced on the market's smile (issue 555):
+    the payout times minus the call's strike derivative (plus the put's for a
+    put), each vanilla at the smile's own vol at its strike. That is the
+    market's price of a tight call spread, so it holds the skew term,
+    -vega x dsigma/dK, that Black-Scholes at one vol misses (about 0.13 of
+    the payout at the money on SPY, 2026-12-11). Its greeks and per-expiry
+    risks are the same difference of the vanillas' exact ones, so they sum
+    as the price does: sticky strike, each vol held at its strike."""
+    call = product == "digital-call"
+    vanilla = "european-call" if call else "european-put"
+    k = float(terms["strike"])
+    h = DIGITAL_STRIKE_STEP * k
+    payout = float(terms["payout"])
+    legs = []
+    for kk in (k - h, k + h):
+        vol = smile_vol(kk)
+        legs.append(_closed_form(vanilla, {"strike": kk}, S, r, q, rate, vol, T, curve))
+    (lo, glo, plo, r_eq, q_eq, _), (hi, ghi, phi, _, _, _) = legs
+    # d/dK of the vanilla, K = k x S: a call's falls with K, a put's rises
+    w = payout / (2 * h * S) * (1.0 if call else -1.0)
+    npv = w * (lo - hi)
+    greeks = {key: w * (glo[key] - ghi[key]) for key in glo}
+    pillars = None
+    if plo is not None:
+        by = {p["label"]: p["value"] for p in phi}
+        pillars = [
+            {
+                "label": p["label"],
+                "value": w * (p["value"] - by[p["label"]]),
+                "std_error": 0.0,
+            }
+            for p in plo
+        ]
+    what = (
+        f"cash-or-nothing digital {'call' if call else 'put'}, the strike "
+        "derivative of the market's vanilla (its skew included)"
+    )
+    return npv, greeks, pillars, r_eq, q_eq, what, smile_vol(k)
 
 
 def _on_the_curve(product, terms, S, rate, sigma, T, curve):
@@ -1942,11 +2008,14 @@ def _rates_fit(m, a: float, sigma: float, given=frozenset()) -> HullWhiteRatesFi
     )
 
 
-def _atm_implied_vol(req, market, valuation_date, start_today: bool = False) -> float:
-    """Flat Black-Scholes on a ticker: the at-the-money implied vol of the
-    stored SVI smile at the script's last event (sticky strike, K = spot).
-    `start_today`: the script is a library product started on the valuation
-    date -- its expiry is the last date's distance from the first."""
+def _atm_implied_vol(
+    req, market, valuation_date, start_today: bool = False, strike=None
+) -> float:
+    """Flat Black-Scholes on a ticker: the implied vol of the stored SVI
+    smile at the script's last event and at `strike` (sticky strike; None:
+    at the money, K = spot). `start_today`: the script is a library product
+    started on the valuation date -- its expiry is the last date's distance
+    from the first."""
     from . import product_templates, vol_smile
     from .audit.payloads import MarketInputStatus
     from .valuation import record_market_input
@@ -1969,7 +2038,9 @@ def _atm_implied_vol(req, market, valuation_date, start_today: bool = False) -> 
         T_grid=(),
         sigma_loc_flat=(),
     )
-    vol = smile.implied_vol(market.spot, max(horizon, 1e-4))
+    vol = smile.implied_vol(
+        market.spot if strike is None else strike, max(horizon, 1e-4)
+    )
     record_market_input(
         f"vol:{market.ticker}",
         "db:options.chain_snapshot",
