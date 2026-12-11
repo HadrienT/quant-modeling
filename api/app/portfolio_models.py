@@ -10,7 +10,7 @@ so when it does not:
 
 | Product | With a smile | Without one |
 |---|---|---|
-| European, American vanilla | Black-Scholes at the smile's implied vol for that strike and maturity (closed form; CRR tree for early exercise) — a vanilla is marked, not modelled | same, at the realised-vol proxy |
+| European, American vanilla | Black-Scholes at the smile's implied vol for that strike and maturity (closed form; a BBSR binomial tree for early exercise) — a vanilla is marked, not modelled | same, at the realised-vol proxy |
 | Digital | Black-Scholes at the strike's implied vol, minus vega × skew: the limit of a tight call spread on the smile, which a flat-vol digital misprices by the whole skew term | flat Black-Scholes |
 | Asian, barrier, lookback | Stochastic-local volatility — Heston fitted to the surface, times a leverage that makes it reprice every vanilla of it (stochastic_vol.py): the desk standard for barriers, whose price rests on the forward smile that local vol flattens — by Monte-Carlo on the product's script (Savine), past fixings replayed; Dupire local volatility where Heston cannot be fitted | same script, Black-Scholes at the realised-vol proxy |
 | Quanto | Black-Scholes with the quanto drift adjustment, asset vol from the smile, FX vol and asset/FX correlation estimated from history (no FX options stored) | same, asset vol proxied |
@@ -156,7 +156,7 @@ def _vanilla(spec, d, md, params, inputs) -> Mark:
     american = spec.product == "american_vanilla"
     resp = _catalog(spec.product, params)
     engine = (
-        f"CRR binomial tree, {params.get('tree_steps', 100)} steps"
+        f"BBSR binomial tree (Broadie-Detemple), {params.get('tree_steps', 100)} steps"
         if american
         else "Black-Scholes closed form"
     )

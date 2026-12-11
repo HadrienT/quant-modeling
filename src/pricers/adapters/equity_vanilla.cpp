@@ -46,6 +46,7 @@ namespace quantModeling
             in.pde_time_steps};
         settings.mc_device = in.device;
         settings.mc_rng = in.rng;
+        settings.tree_method = in.tree_method;
 
         PricingContext ctx{market, settings, model};
 

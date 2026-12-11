@@ -20,6 +20,10 @@
 //   Broadie-Detemple 1996 (BBSR) reach that accuracy about ten times faster.
 //   CRR's error oscillates with the step count: from 250 to 1000 steps it
 //   grew at S = 36 (a measured "order" of -0.9), so no order is tested for it.
+//   Since #487 the binomial engine also builds those two lattices: BBSR (the
+//   American default) is at 4.1e-4 with 250 steps and 3.4e-5 with 2000, its
+//   error falling on every put; Leisen-Reimer only halves CRR's error on
+//   these Americans, though it is of order 2 on Europeans.
 // - ALO itself reaches 1e-9 in about 1e-4 s: no engine of the library does.
 //
 // Tolerances below are the measured errors with a margin of about 1.5, named
@@ -31,6 +35,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <string>
 
 namespace quantModeling
@@ -40,9 +45,10 @@ namespace quantModeling
         using test_support::AmericanPutAlo;
 
         double american(EngineKind e, double S, double K, double T, double r, double q, double v, bool call,
-                        int steps)
+                        int steps, TreeMethod method = TreeMethod::CRR)
         {
             AmericanVanillaBSInput in{};
+            in.tree_method = method;
             in.spot = S;
             in.strike = K;
             in.maturity = T;
@@ -164,6 +170,17 @@ namespace quantModeling
             EXPECT_NEAR(american(EngineKind::PDEFiniteDifference, c.S, K, c.T, r, 0.0, c.vol, false, 1000), truth,
                         6e-5);
             EXPECT_NEAR(american(EngineKind::BinomialTree, c.S, K, c.T, r, 0.0, c.vol, false, 2000), truth, 8e-4);
+            // #487: Leisen-Reimer at 2000 steps (4.0e-4 measured), BBSR at 250
+            // (4.1e-4) and 2000 (3.4e-5).
+            EXPECT_NEAR(american(EngineKind::BinomialTree, c.S, K, c.T, r, 0.0, c.vol, false, 2000,
+                                 TreeMethod::LeisenReimer),
+                        truth, 6e-4);
+            EXPECT_NEAR(
+                american(EngineKind::BinomialTree, c.S, K, c.T, r, 0.0, c.vol, false, 250, TreeMethod::BBSR), truth,
+                6e-4);
+            EXPECT_NEAR(
+                american(EngineKind::BinomialTree, c.S, K, c.T, r, 0.0, c.vol, false, 2000, TreeMethod::BBSR), truth,
+                5e-5);
             EXPECT_NEAR(american(EngineKind::TrinomialTree, c.S, K, c.T, r, 0.0, c.vol, false, 2000), truth,
                         1.5e-3);
         }
@@ -234,12 +251,81 @@ namespace quantModeling
 
         // The mean order over two doublings, 250 -> 1000 nodes: one doubling can
         // land on an oscillation of the error (measured 2.9 then 1.4 at S = 36).
-        double order(EngineKind e, const LsCase &c, int n)
+        double order(EngineKind e, const LsCase &c, int n, TreeMethod method = TreeMethod::CRR)
         {
             const double truth = oracle(40.0, 0.06, 0.0, c.vol).price(c.S, c.T);
-            const double e1 = std::abs(american(e, c.S, 40.0, c.T, 0.06, 0.0, c.vol, false, n) - truth);
-            const double e4 = std::abs(american(e, c.S, 40.0, c.T, 0.06, 0.0, c.vol, false, 4 * n) - truth);
+            const double e1 = std::abs(american(e, c.S, 40.0, c.T, 0.06, 0.0, c.vol, false, n, method) - truth);
+            const double e4 = std::abs(american(e, c.S, 40.0, c.T, 0.06, 0.0, c.vol, false, 4 * n, method) - truth);
             return 0.5 * std::log2(e1 / e4);
+        }
+
+        // #487, on the 20 puts: the largest error of each lattice. BBSR at 250
+        // steps beats CRR at 2000 (4.1e-4 against 5.5e-4, for an eighth of the
+        // time); Leisen-Reimer only halves CRR's error at equal steps on
+        // Americans (Leisen & Reimer's 9-10x is not reproduced here), though it
+        // is of order 2 on Europeans (below).
+        double largest_error(TreeMethod method, int n)
+        {
+            double worst = 0.0;
+            for (const LsCase &c : kLs)
+            {
+                const double truth = oracle(40.0, 0.06, 0.0, c.vol).price(c.S, c.T);
+                worst = std::max(worst, std::abs(american(EngineKind::BinomialTree, c.S, 40.0, c.T, 0.06, 0.0,
+                                                          c.vol, false, n, method) -
+                                                 truth));
+            }
+            return worst;
+        }
+
+        TEST(AmericanConvergence, BbsrAt250StepsBeatsCrrAt2000)
+        {
+            const double bbsr = largest_error(TreeMethod::BBSR, 250);
+            const double crr = largest_error(TreeMethod::CRR, 2000);
+            std::cout << "[trees] largest error: BBSR 250 " << bbsr << ", CRR 2000 " << crr << "\n";
+            EXPECT_LT(bbsr, crr);
+            EXPECT_LT(largest_error(TreeMethod::LeisenReimer, 250), largest_error(TreeMethod::CRR, 250));
+        }
+
+        // BBSR's error falls on every one of the 20 puts from 250 to 1000
+        // steps, where CRR's grows on three of them (orders -0.9, -0.3, -0.2).
+        // Measured: BBSR's order 0.37 to 1.91, mean 1.18; Broadie & Detemple's
+        // Richardson assumes an error in 1/n that the last-step smoothing only
+        // approximately delivers, so no sharper order is claimed.
+        TEST(AmericanConvergence, BbsrErrorFallsOnEveryPut)
+        {
+            double sum = 0.0;
+            for (const LsCase &c : kLs)
+            {
+                const double p = order(EngineKind::BinomialTree, c, 250, TreeMethod::BBSR);
+                EXPECT_GT(p, 0.3) << "S=" << c.S << " vol=" << c.vol << " T=" << c.T;
+                sum += p;
+            }
+            EXPECT_GT(sum / std::size(kLs), 1.0);
+        }
+
+        // Leisen-Reimer is of order 2 on a European (their §4): the error
+        // falls by 16 from 101 to 401 steps.
+        TEST(AmericanConvergence, LeisenReimerIsSecondOrderOnEuropeans)
+        {
+            auto error = [](int n)
+            {
+                VanillaBSInput in{};
+                in.spot = 36.0;
+                in.strike = 40.0;
+                in.maturity = 1.0;
+                in.rate = 0.06;
+                in.vol = 0.2;
+                in.is_call = false;
+                in.tree_steps = n;
+                in.tree_method = TreeMethod::LeisenReimer;
+                const double tree = default_registry()
+                                        .price(PricingRequest{InstrumentKind::EquityVanillaOption,
+                                                              ModelKind::BlackScholes, EngineKind::BinomialTree,
+                                                              PricingInput{in}})
+                                        .npv;
+                return std::abs(tree - european(36.0, 40.0, 1.0, 0.06, 0.0, 0.2, false));
+            };
+            EXPECT_NEAR(0.5 * std::log2(error(101) / error(401)), 2.0, 0.05);
         }
 
         // Crank-Nicolson with a Rannacher start: order 2 on smooth data, less at the

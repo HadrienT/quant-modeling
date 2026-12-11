@@ -4,10 +4,139 @@
 #include "quantModeling/models/equity/local_vol_model.hpp"
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 namespace quantModeling
 {
+    namespace
+    {
+        struct Terms
+        {
+            Real S, K, T, r, q, sigma;
+            bool call, american;
+        };
+
+        Real intrinsic(const Terms &t, Real S)
+        {
+            return t.call ? std::max(S - t.K, 0.0) : std::max(t.K - S, 0.0);
+        }
+
+        Real Phi(Real x)
+        {
+            return 0.5 * std::erfc(-x / std::sqrt(2.0));
+        }
+
+        /// The European price over tau, for Broadie-Detemple's last step.
+        Real black_scholes(const Terms &t, Real S, Real tau)
+        {
+            const Real sd = t.sigma * std::sqrt(tau);
+            const Real d1 = (std::log(S / t.K) + (t.r - t.q) * tau) / sd + 0.5 * sd;
+            const Real w = t.call ? 1.0 : -1.0;
+            return w * (S * std::exp(-t.q * tau) * Phi(w * d1) - t.K * std::exp(-t.r * tau) * Phi(w * (d1 - sd)));
+        }
+
+        /// Peizer & Pratt's inversion of the binomial law, method 2 (Leisen
+        /// & Reimer 1996, eq. 9), for n odd.
+        Real peizer_pratt(Real z, int n)
+        {
+            const Real a = z / (n + 1.0 / 3.0 + 0.1 / (n + 1.0));
+            return 0.5 + std::copysign(0.5, z) * std::sqrt(1.0 - std::exp(-a * a * (n + 1.0 / 6.0)));
+        }
+
+        /// One backward induction on n steps. With bbs, the values one step
+        /// before maturity are the Black-Scholes price over that step (with
+        /// early exercise for an American), not the tree's.
+        Real induce(const Terms &t, int n, bool leisen_reimer, bool bbs)
+        {
+            const Real dt = t.T / n;
+            const Real growth = std::exp((t.r - t.q) * dt);
+            const Real df = std::exp(-t.r * dt);
+            Real u, d, p;
+            if (leisen_reimer)
+            {
+                const Real sd = t.sigma * std::sqrt(t.T);
+                const Real d1 = (std::log(t.S / t.K) + (t.r - t.q) * t.T) / sd + 0.5 * sd;
+                const Real pbar = peizer_pratt(d1, n);
+                p = peizer_pratt(d1 - sd, n);
+                u = growth * pbar / p;
+                d = (growth - p * u) / (1.0 - p);
+            }
+            else
+            {
+                u = std::exp(t.sigma * std::sqrt(dt));
+                d = 1.0 / u;
+                p = (growth - d) / (u - d);
+            }
+            if (!(p > 0.0 && p < 1.0 && d > 0.0))
+                throw InvalidInput("Binomial tree: risk-neutral probability out of (0, 1); add steps");
+
+            // The node j of step i is S u^j d^(i-j); ratio u / d from one
+            // node to the next.
+            const Real ratio = u / d;
+            const int last = bbs ? n - 1 : n;
+            std::vector<Real> v(last + 1);
+            Real S = t.S * std::pow(d, last);
+            for (int j = 0; j <= last; ++j, S *= ratio)
+            {
+                if (bbs)
+                {
+                    const Real euro = black_scholes(t, S, dt);
+                    v[j] = t.american ? std::max(euro, intrinsic(t, S)) : euro;
+                }
+                else
+                    v[j] = intrinsic(t, S);
+            }
+            for (int i = last - 1; i >= 0; --i)
+            {
+                S = t.S * std::pow(d, i);
+                for (int j = 0; j <= i; ++j, S *= ratio)
+                {
+                    const Real continuation = df * (p * v[j + 1] + (1.0 - p) * v[j]);
+                    v[j] = t.american ? std::max(continuation, intrinsic(t, S)) : continuation;
+                }
+            }
+            return v[0];
+        }
+
+        /// The price with the method's own step rule: Leisen-Reimer on an
+        /// odd count, BBSR's Richardson (n P_n - m P_m) / (n - m) with
+        /// m = n / 2, that is 2 P_n - P_{n/2} for n even.
+        Real tree_price(const Terms &t, int n, TreeMethod method)
+        {
+            switch (method)
+            {
+                case TreeMethod::CRR:
+                    return induce(t, n, false, false);
+                case TreeMethod::LeisenReimer:
+                    return induce(t, n % 2 == 0 ? n + 1 : n, true, false);
+                case TreeMethod::BBSR:
+                {
+                    const int m = std::max(1, n / 2);
+                    if (m == n)
+                        return induce(t, n, false, true);
+                    return (n * induce(t, n, false, true) - m * induce(t, m, false, true)) / (n - m);
+                }
+            }
+            throw InvalidInput("Binomial tree: unknown method");
+        }
+
+        std::string method_label(TreeMethod method, int n)
+        {
+            switch (method)
+            {
+                case TreeMethod::CRR:
+                    return "CRR, steps=" + std::to_string(n);
+                case TreeMethod::LeisenReimer:
+                    return "Leisen-Reimer, steps=" + std::to_string(n % 2 == 0 ? n + 1 : n);
+                case TreeMethod::BBSR:
+                    return "BBSR (Black-Scholes last step, Richardson on " + std::to_string(n) + " and " +
+                           std::to_string(std::max(1, n / 2)) + " steps)";
+            }
+            return "";
+        }
+    } // namespace
+
     BinomialVanillaEngine::BinomialVanillaEngine(PricingContext ctx)
         : EngineBase(std::move(ctx)), steps_(ctx_.settings.tree_steps)
     {
@@ -19,193 +148,52 @@ namespace quantModeling
     {
         validate(opt);
         const auto &m = require_model<ILocalVolModel>("BinomialVanillaEngine");
+        const TreeMethod method = ctx_.settings.tree_method;
 
-        const Real S0 = m.spot0();
-        const Real r = m.rate_r();
-        const Real q = m.yield_q();
-        const Real sigma = m.vol_sigma();
-        const Real T = opt.exercise->dates().front();
-        const bool is_american = opt.exercise->type() == ExerciseType::American;
+        Terms t;
+        t.S = m.spot0();
+        t.K = opt.payoff->strike();
+        t.T = opt.exercise->dates().front();
+        t.r = m.rate_r();
+        t.q = m.yield_q();
+        t.sigma = m.vol_sigma();
+        t.call = opt.payoff->type() == OptionType::Call;
+        t.american = opt.exercise->type() == ExerciseType::American;
 
-        // Time step
-        const Real dt = T / steps_;
-
-        // CRR binomial tree parameters
-        const Real u = std::exp(sigma * std::sqrt(dt));  // up factor
-        const Real d = 1.0 / u;                          // down factor
-        const Real a = std::exp((r - q) * dt);           // drift factor
-        const Real p = (a - d) / (u - d);                // risk-neutral probability
-        const Real df = m.discount_curve().discount(dt); // discount factor
-
-        if (!(p >= 0.0 && p <= 1.0))
-            throw InvalidInput("Risk-neutral probability out of bounds [0,1]. Check model parameters.");
-
-        // Tree values at maturity (step N)
-        std::vector<Real> values(steps_ + 1);
-
-        // Initialize terminal values (at maturity)
-        for (int j = 0; j <= steps_; ++j)
-        {
-            const Real ST = S0 * std::pow(u, j) * std::pow(d, steps_ - j);
-            values[j] = (*opt.payoff)(ST);
-        }
-
-        // Backward induction through the tree
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = 0; j <= i; ++j)
-            {
-                const Real S = S0 * std::pow(u, j) * std::pow(d, i - j);
-
-                // Continuation value (risk-neutral expectation)
-                const Real continuation = df * (p * values[j + 1] + (1.0 - p) * values[j]);
-
-                // For American: check early exercise, for European: use continuation
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values[j] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values[j] = continuation;
-                }
-            }
-        }
+        auto price_at = [&](const Terms &x)
+        { return tree_price(x, steps_, method); };
+        const Real v0 = price_at(t);
 
         PricingResult out;
-        out.npv = opt.notional * values[0];
+        out.npv = opt.notional * v0;
+        out.diagnostics = std::string("Binomial tree (") + method_label(method, steps_) + ") " +
+                          (t.american ? "American" : "European") + " vanilla";
 
-        const char *exercise_label = is_american ? "American" : "European";
-        out.diagnostics = std::string("Binomial tree (CRR) ") + exercise_label +
-                          " vanilla (steps=" + std::to_string(steps_) + ")";
-
-        // Simple finite difference approximation for Greeks
-        const Real dS = S0 * 0.01; // 1% bump
-
-        // Recompute price at S0 + dS (up value)
-        std::vector<Real> values_up(steps_ + 1);
-        for (int j = 0; j <= steps_; ++j)
+        // Greeks by central differences of the whole tree price, the tree
+        // rebuilt at each bumped input: spot 1 %, vol 1 point, rate 10 bp,
+        // maturity one day (or a tenth of it when shorter). CRR's price
+        // oscillates with the position of the strike between nodes, so its
+        // greeks carry that noise; Leisen-Reimer's are smooth.
+        auto central = [&](Real Terms::*field, Real h)
         {
-            const Real ST = (S0 + dS) * std::pow(u, j) * std::pow(d, steps_ - j);
-            values_up[j] = (*opt.payoff)(ST);
-        }
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = 0; j <= i; ++j)
-            {
-                const Real S = (S0 + dS) * std::pow(u, j) * std::pow(d, i - j);
-                const Real continuation = df * (p * values_up[j + 1] + (1.0 - p) * values_up[j]);
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values_up[j] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values_up[j] = continuation;
-                }
-            }
-        }
-
-        // Recompute price at S0 - dS (down value)
-        std::vector<Real> values_down(steps_ + 1);
-        for (int j = 0; j <= steps_; ++j)
-        {
-            const Real ST = (S0 - dS) * std::pow(u, j) * std::pow(d, steps_ - j);
-            values_down[j] = (*opt.payoff)(ST);
-        }
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = 0; j <= i; ++j)
-            {
-                const Real S = (S0 - dS) * std::pow(u, j) * std::pow(d, i - j);
-                const Real continuation = df * (p * values_down[j + 1] + (1.0 - p) * values_down[j]);
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values_down[j] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values_down[j] = continuation;
-                }
-            }
-        }
-
-        // Centered finite difference
-        out.greeks.delta = opt.notional * (values_up[0] - values_down[0]) / (2.0 * dS);
-        out.greeks.gamma = opt.notional * (values_up[0] - 2.0 * values[0] + values_down[0]) / (dS * dS);
-
-        // Vega: bump volatility by 1%
-        const Real dsigma = 0.01;
-        const Real sigma_bump = sigma + dsigma;
-        const Real u_bump = std::exp(sigma_bump * std::sqrt(dt));
-        const Real d_bump = 1.0 / u_bump;
-        const Real p_bump = (a - d_bump) / (u_bump - d_bump);
-
-        std::vector<Real> values_vega(steps_ + 1);
-        for (int j = 0; j <= steps_; ++j)
-        {
-            const Real ST = S0 * std::pow(u_bump, j) * std::pow(d_bump, steps_ - j);
-            values_vega[j] = (*opt.payoff)(ST);
-        }
-        for (int i = steps_ - 1; i >= 0; --i)
-        {
-            for (int j = 0; j <= i; ++j)
-            {
-                const Real S = S0 * std::pow(u_bump, j) * std::pow(d_bump, i - j);
-                const Real continuation = df * (p_bump * values_vega[j + 1] + (1.0 - p_bump) * values_vega[j]);
-                if (is_american)
-                {
-                    const Real exercise = (*opt.payoff)(S);
-                    values_vega[j] = std::max(continuation, exercise);
-                }
-                else
-                {
-                    values_vega[j] = continuation;
-                }
-            }
-        }
-        out.greeks.vega = opt.notional * (values_vega[0] - values[0]) / dsigma;
-
-        // Theta: approximate by stepping one time step forward
-        if (steps_ > 1)
-        {
-            const Real T_minus_dt = T - dt;
-            const int steps_minus_1 = steps_ - 1;
-            const Real dt_theta = T_minus_dt / steps_minus_1;
-            const Real u_theta = std::exp(sigma * std::sqrt(dt_theta));
-            const Real d_theta = 1.0 / u_theta;
-            const Real a_theta = std::exp((r - q) * dt_theta);
-            const Real p_theta = (a_theta - d_theta) / (u_theta - d_theta);
-            const Real df_theta = m.discount_curve().discount(dt_theta);
-
-            std::vector<Real> values_theta(steps_);
-            for (int j = 0; j < steps_; ++j)
-            {
-                const Real ST = S0 * std::pow(u_theta, j) * std::pow(d_theta, steps_minus_1 - j);
-                values_theta[j] = (*opt.payoff)(ST);
-            }
-            for (int i = steps_minus_1 - 1; i >= 0; --i)
-            {
-                for (int j = 0; j <= i; ++j)
-                {
-                    const Real S = S0 * std::pow(u_theta, j) * std::pow(d_theta, i - j);
-                    const Real continuation = df_theta * (p_theta * values_theta[j + 1] + (1.0 - p_theta) * values_theta[j]);
-                    if (is_american)
-                    {
-                        const Real exercise = (*opt.payoff)(S);
-                        values_theta[j] = std::max(continuation, exercise);
-                    }
-                    else
-                    {
-                        values_theta[j] = continuation;
-                    }
-                }
-            }
-            out.greeks.theta = -opt.notional * (values[0] - values_theta[0]) / dt;
-        }
+            Terms up = t, down = t;
+            up.*field += h;
+            down.*field -= h;
+            return std::pair{price_at(up), price_at(down)};
+        };
+        const Real hS = 0.01 * t.S;
+        const auto [vu, vd] = central(&Terms::S, hS);
+        out.greeks.delta = opt.notional * (vu - vd) / (2.0 * hS);
+        out.greeks.gamma = opt.notional * (vu - 2.0 * v0 + vd) / (hS * hS);
+        const Real hv = std::min(0.01, 0.5 * t.sigma);
+        const auto [su, sd] = central(&Terms::sigma, hv);
+        out.greeks.vega = opt.notional * (su - sd) / (2.0 * hv);
+        const Real hr = 1e-3;
+        const auto [ru, rd] = central(&Terms::r, hr);
+        out.greeks.rho = opt.notional * (ru - rd) / (2.0 * hr);
+        const Real hT = std::min(1.0 / 365.0, 0.1 * t.T);
+        const auto [tu, td] = central(&Terms::T, hT);
+        out.greeks.theta = -opt.notional * (tu - td) / (2.0 * hT);
 
         res_ = out;
     }

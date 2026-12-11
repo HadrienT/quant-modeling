@@ -26,6 +26,22 @@ namespace quantModeling
         InverseNormal
     };
 
+    /// The lattice of the binomial engine (issue #487).
+    /// - CRR: Cox, Ross & Rubinstein (1979). Order one, oscillating with
+    ///   the step count, so not extrapolable.
+    /// - LeisenReimer: Leisen & Reimer (1996), the tree centred on the
+    ///   strike by Peizer-Pratt's inversion (method 2). Its error decreases
+    ///   smoothly; an even step count is raised by one, the method needs an
+    ///   odd one.
+    /// - BBSR: Broadie & Detemple (1996), CRR with the Black-Scholes price
+    ///   over the last step (BBS), then Richardson on n and n / 2 steps.
+    enum class TreeMethod
+    {
+        CRR,
+        LeisenReimer,
+        BBSR
+    };
+
     /// Point-set driving the Monte-Carlo paths.
     /// PseudoRandom: PCG32 stream. Sobol: scrambled low-discrepancy sequence
     /// (randomized QMC — paths are split into mc_rqmc_batches independent
@@ -171,6 +187,8 @@ namespace quantModeling
         std::optional<std::chrono::steady_clock::time_point> mc_deadline;
         /// Time stepping of the PDE engines (blueprint/wp/33-pde.md §4.4).
         PdeScheme pde_scheme = PdeScheme::Auto;
+        /// The binomial engine's lattice (#487).
+        TreeMethod tree_method = TreeMethod::CRR;
     };
 
     struct MarketView
