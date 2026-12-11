@@ -96,3 +96,8 @@ Thumbs.db
 
 # The Infrastructure page's code figures, written by scripts/code_stats.py at deployment
 web/public/code-stats.json
+
+# Local API calibration cache (api/app/stochastic_vol.py, rough_vol.py)
+/data/
+# Written by `uv run --with ...` (one-off reference computations)
+/uv.lock
