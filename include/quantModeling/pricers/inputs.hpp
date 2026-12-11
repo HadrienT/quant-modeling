@@ -27,8 +27,6 @@ namespace quantModeling
         int seed = 1;
         Real mc_epsilon = 0.0;
         int tree_steps = 100;
-        /// The binomial engine's lattice (#487).
-        TreeMethod tree_method = TreeMethod::CRR;
         int pde_space_steps = 100;
         int pde_time_steps = 100;
         /// Monte-Carlo only: CPU, GPU, or GPU when present (blueprint/wp/19-gpu.md §8).
@@ -36,6 +34,9 @@ namespace quantModeling
         /// Monte-Carlo on the CPU only (a GPU run is always Philox): Philox
         /// gives the GPU's draws, so the two prices agree to a few ulps.
         RngKind rng = RngKind::Pcg32;
+        /// The binomial engine's lattice (#487). Last, so that positional
+        /// initialisers of the fields above still compile.
+        TreeMethod tree_method = TreeMethod::CRR;
     };
 
     struct AmericanVanillaBSInput
@@ -48,10 +49,7 @@ namespace quantModeling
         Real vol;
         bool is_call;
 
-        int tree_steps = 100; // For binomial/trinomial trees
-        /// The binomial engine's lattice: BBSR, whose error at 250 steps is
-        /// below CRR's at 2000 on Longstaff-Schwartz's puts (#487).
-        TreeMethod tree_method = TreeMethod::BBSR;
+        int tree_steps = 100;      // For binomial/trinomial trees
         int pde_space_steps = 100; // For PDE
         int pde_time_steps = 100;  // For PDE
 
@@ -61,6 +59,10 @@ namespace quantModeling
         int exercise_per_year = 50; ///< Bermudan dates a year standing for continuous exercise
         bool compute_greeks = true;
         int threads = 1; ///< PricingSettings::mc_threads: 0 = the available CPUs, at most 16
+        /// The binomial engine's lattice: BBSR, whose error at 250 steps is
+        /// below CRR's at 2000 on Longstaff-Schwartz's puts (#487). Last, so
+        /// that positional initialisers of the fields above still compile.
+        TreeMethod tree_method = TreeMethod::BBSR;
     };
 
     struct AsianBSInput
