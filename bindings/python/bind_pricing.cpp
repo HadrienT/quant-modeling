@@ -512,7 +512,7 @@ void register_pricing(py::module_ &m)
           { return pricing_result_to_dict(quantModeling::price_pde_stoch_vol(in)); }, "The same products as price_pde_local_vol under Heston, or SLV with a leverage grid: the 2D ADI PDE "
                                                                                       "(blueprint/wp/33-pde.md P3, P4).");
     m.def("price_barrier_bs_analytic", [](const quantModeling::BarrierBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or Broadie-Glasserman-Kou (dates).");
+          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or the exact quadrature on n_steps dates.");
     m.def("price_barrier_bs_pde", [](const quantModeling::BarrierBSInput &in)
           { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::PDEFiniteDifference)); }, "Barrier option under Black-Scholes, 1D PDE (continuous or on n_steps dates).");
 
