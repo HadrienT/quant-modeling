@@ -14,7 +14,8 @@ import type { ProductCategory } from "./types";
  *
  * On a large screen, the families with a filter box, each folded to its name
  * and count except the current product's (the direction A mockup); a filter
- * opens every family it matches. Below `lg`, a searchable picker showing the
+ * opens every family it matches. Those are defaults: every family folds and
+ * unfolds by hand, the current product's and a filtered one included. Below `lg`, a searchable picker showing the
  * current product, so the form is not pushed under the whole catalogue on a
  * phone (issue 508).
  */
@@ -28,8 +29,23 @@ export function ProductPicker({
 	allowDisabled?: boolean;
 }) {
 	const [query, setQuery] = useState("");
-	// Families opened by hand; the current product's is always open.
-	const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+	// Families folded or unfolded by hand, over the default (open when it
+	// holds the current product or matches the filter). A new filter, or a
+	// product picked in another family, gives the default back.
+	const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(
+		new Map(),
+	);
+	const [shown, setShown] = useState(selected);
+	if (shown !== selected) {
+		setShown(selected);
+		const cat = CATALOG.find((p) => p.key === selected)?.category;
+		if (cat && choices.has(cat))
+			setChoices((c) => {
+				const next = new Map(c);
+				next.delete(cat);
+				return next;
+			});
+	}
 	const listed = CATALOG.filter((p) => p.enabled || allowDisabled);
 	const q = query.trim().toLowerCase();
 	const matching = q
@@ -63,7 +79,10 @@ export function ProductPicker({
 					<input
 						type="search"
 						value={query}
-						onChange={(e) => setQuery(e.target.value)}
+						onChange={(e) => {
+							setQuery(e.target.value);
+							setChoices(new Map());
+						}}
 						placeholder={`Filter ${listed.length} products`}
 						aria-label="Filter products"
 						className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-muted"
@@ -76,21 +95,14 @@ export function ProductPicker({
 					{cats.map((cat) => {
 						const items = matching.filter((p) => p.category === cat);
 						const holds = items.some((p) => p.key === selected);
-						const open = !!q || holds || opened.has(cat);
+						const open = choices.get(cat) ?? (!!q || holds);
 						return (
 							<div key={cat} className="flex flex-col">
 								<button
 									type="button"
 									aria-expanded={open}
-									disabled={!!q || holds}
-									onClick={() =>
-										setOpened((o) => {
-											const next = new Set(o);
-											if (!next.delete(cat)) next.add(cat);
-											return next;
-										})
-									}
-									className="flex items-center gap-1 rounded-sm px-1 py-1.5 font-mono text-2xs tracking-wide text-ink-muted uppercase transition-colors hover:text-ink disabled:cursor-default disabled:hover:text-ink-muted"
+									onClick={() => setChoices((c) => new Map(c).set(cat, !open))}
+									className="flex items-center gap-1 rounded-sm px-1 py-1.5 font-mono text-2xs tracking-wide text-ink-muted uppercase transition-colors hover:text-ink"
 								>
 									<ChevronRight
 										className={cn(
