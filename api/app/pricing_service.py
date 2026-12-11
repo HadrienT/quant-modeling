@@ -253,12 +253,27 @@ def price_asian(req: AsianRequest) -> PricingResponse:
     else:
         input_data.average_type = qm.AsianAverageType.Arithmetic
 
-    if req.engine == EngineType.mc:
+    engine = asian_engine(req)
+    if engine == "mc":
         result = qm.price_asian_bs_mc(input_data)
+    elif engine == "pde":
+        result = qm.price_asian_bs_pde(input_data)
     else:
         result = qm.price_asian_bs_analytic(input_data)
 
     return _pricing_response_from_dict(result)
+
+
+def asian_engine(req: AsianRequest) -> str:
+    """The engine that prices `req` (issue #493): the Monte Carlo when asked;
+    a geometric Asian's exact closed form otherwise; for an arithmetic one,
+    Turnbull-Wakeman's approximation only when asked by name, Vecer's PDE for
+    anything else."""
+    if req.engine == EngineType.mc:
+        return "mc"
+    if req.average_type == AsianAverageType.geometric:
+        return "analytic"
+    return "analytic" if req.engine == EngineType.analytic else "pde"
 
 
 def price_dated_asian(req: DatedAsianRequest) -> PricingResponse:

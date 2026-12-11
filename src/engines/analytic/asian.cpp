@@ -5,7 +5,9 @@
 #include "quantModeling/instruments/equity/asian.hpp"
 #include "quantModeling/instruments/equity/future.hpp"
 #include "quantModeling/models/equity/local_vol_model.hpp"
+#include "quantModeling/utils/gauss_legendre.hpp"
 #include "quantModeling/utils/stats.hpp"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -22,10 +24,12 @@ namespace quantModeling
 
         /// Turnbull-Wakeman: the continuous arithmetic average matched to a
         /// lognormal on its first two moments, for any number type (double, or
-        /// a Jet whose derivatives are the greeks). E[A] = S exprel(mu T) and
-        /// E[A^2] = 2 S^2 / (T^2 (mu + sigma^2)) (t1 - t2), t1 = T exprel(B T),
-        /// B = 2 mu + sigma^2, t2 = T exprel(mu T): exprel = (e^x - 1) / x has
-        /// no branch at mu = 0 or B = 0, so the derivatives hold there too.
+        /// a Jet whose derivatives are the greeks). E[A] = S exprel(mu T), and
+        ///   E[A^2] = 2 S^2 / T^2 int_0^T e^{mu t} int_0^t e^{(mu + sigma^2) s} ds dt
+        ///          = 2 S^2 int_0^1 x e^{mu T x} exprel((mu + sigma^2) T x) dx,
+        /// a positive integrand with no cancellation (#556: the closed form
+        /// (t1 - t2) / (mu + sigma^2) is 0/0 at mu = -sigma^2), integrated by
+        /// Gauss-Legendre on panels where the exponents span at most 4.
         template <class T>
         T turnbull_wakeman_price(const T &S, const T &sigma, const T &r, const T &q, const T &tau, Real K, bool call)
         {
@@ -34,10 +38,16 @@ namespace quantModeling
             const T mu = r - q;
             const T df = exp(-r * tau);
             const T EA = S * exprel(mu * tau);
-            const T beta = sigma * sigma;
-            const T t1 = tau * exprel((2.0 * mu + beta) * tau);
-            const T t2 = tau * exprel(mu * tau);
-            const T EA2 = (2.0 * S * S / (tau * tau * (mu + beta))) * (t1 - t2);
+            const T a = mu * tau;                   // exponent of E[S_t] at t = T
+            const T c = (mu + sigma * sigma) * tau; // of the inner integral
+            const Real span = std::max(std::abs(value_of(a)), std::abs(value_of(c)));
+            const int panels = 1 + static_cast<int>(span / 4.0);
+            T integral(0.0);
+            for (int k = 0; k < panels; ++k)
+                integral = integral + gauss_legendre(static_cast<Real>(k) / panels, static_cast<Real>(k + 1) / panels,
+                                                     [&](Real x)
+                                                     { return T(x * exp(a * x) * exprel(c * x)); });
+            const T EA2 = 2.0 * S * S * integral;
 
             // Moments lost to rounding: the average is (almost) deterministic.
             const auto intrinsic = [&]() -> T
@@ -92,7 +102,8 @@ namespace quantModeling
         const Real K = payoff.strike();
 
         PricingResult out;
-        out.diagnostics = "BS Turnbull-Wakeman approx for arithmetic Asian (flat r,q,sigma)";
+        out.diagnostics = "Turnbull-Wakeman approximation (moment matching on the continuous average, Black-Scholes): "
+                          "up to 2.6 % high against Linetsky (2004); the PDE engine is exact (#493)";
 
         // Basic validation to prevent NaNs
         if (!(S0 > 0.0) || !(K > 0.0) || !(T > 0.0))

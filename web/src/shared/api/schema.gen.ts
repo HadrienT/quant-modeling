@@ -2299,7 +2299,10 @@ export interface components {
             average_type: components["schemas"]["AsianAverageType"];
             /** Dividend */
             dividend: number;
-            /** @default analytic */
+            /**
+             * @description pde (default): Vecer's PDE, exact to about 1e-9, on the Monte Carlo's daily fixing dates (round(252 T)); mc: Monte Carlo on the same dates; analytic: Turnbull-Wakeman's approximation on the continuous average, up to 2.6 % high. A geometric Asian is always priced by its exact closed form unless engine='mc'.
+             * @default pde
+             */
             engine: components["schemas"]["EngineType"];
             /** Is Call */
             is_call: boolean;
