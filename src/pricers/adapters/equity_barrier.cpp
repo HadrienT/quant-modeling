@@ -108,8 +108,7 @@ namespace quantModeling
             t.rate = in.rate;
             t.dividend = in.dividend;
             t.vol = in.vol;
-            PricingResult out;
-            out.npv = in.brownian_bridge ? reiner_rubinstein_barrier(t) : broadie_glasserman_kou_barrier(t, dates);
+            PricingResult out = barrier_closed_form(t, in.brownian_bridge ? 0 : dates);
             out.diagnostics = in.brownian_bridge ? "Reiner-Rubinstein closed form, continuous monitoring"
                                                  : "Broadie-Glasserman-Kou closed form, " + std::to_string(dates) +
                                                        " dates";

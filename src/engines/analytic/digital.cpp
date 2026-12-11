@@ -1,5 +1,6 @@
 #include "quantModeling/engines/analytic/digital.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/analytic/closed_form_greeks.hpp"
 #include "quantModeling/models/equity/local_vol_model.hpp"
 #include "quantModeling/utils/stats.hpp"
 #include <cmath>
@@ -7,6 +8,24 @@
 
 namespace quantModeling
 {
+    namespace
+    {
+        /// Cash- or asset-or-nothing under Black-Scholes, for any number type:
+        /// double, or a Jet whose derivatives are the greeks.
+        template <class T>
+        T digital_price(const T &S, const T &sigma, const T &r, const T &q, const T &tau, Real K, bool call,
+                        bool cash, Real cash_amount)
+        {
+            using jet::normal_cdf;
+            using std::exp, std::log, std::sqrt;
+            const T stddev = sigma * sqrt(tau);
+            const T d1 = (log(S / K) + (r - q + 0.5 * sigma * sigma) * tau) / stddev;
+            const T d2 = d1 - stddev;
+            if (cash) // c e^{-rT} N(+-d2)
+                return cash_amount * exp(-r * tau) * (call ? normal_cdf(d2) : normal_cdf(-d2));
+            return S * exp(-q * tau) * (call ? normal_cdf(d1) : normal_cdf(-d1)); // S e^{-qT} N(+-d1)
+        }
+    } // namespace
 
     void BSDigitalAnalyticEngine::validate(const DigitalOption &opt)
     {
@@ -33,94 +52,17 @@ namespace quantModeling
         const Real K = opt.payoff->strike();
         const bool is_call = (opt.payoff->type() == OptionType::Call);
 
-        // ── Black-Scholes d1, d2 ───────────────────────────────────────────────
-        const Real sqrtT = std::sqrt(T);
-        const Real stddev = v * sqrtT;
-        const Real d1 = (std::log(S / K) + (r - q + 0.5 * v * v) * T) / stddev;
-        const Real d2 = d1 - stddev;
-
-        // ── Discount factors ──────────────────────────────────────────────────
-        const Real df_r = m.discount_curve().discount(T);
-        const Real df_q = std::exp(-q * T);
-
-        // ── Price ─────────────────────────────────────────────────────────────
-        Real npv = 0.0;
-        std::string diag;
-
-        if (opt.payoff_type == DigitalPayoffType::CashOrNothing)
-        {
-            // Call: cash * e^(-rT) * N(d2)
-            // Put:  cash * e^(-rT) * N(-d2)
-            const Real nd = is_call ? norm_cdf(d2) : norm_cdf(-d2);
-            npv = opt.notional * opt.cash_amount * df_r * nd;
-            diag = std::string("Digital cash-or-nothing ") + (is_call ? "call" : "put") +
-                   " (BS analytic): cash=" + std::to_string(opt.cash_amount) +
-                   ", K=" + std::to_string(K) + ", T=" + std::to_string(T);
-        }
-        else // AssetOrNothing
-        {
-            // Call: S * e^(-qT) * N(d1)
-            // Put:  S * e^(-qT) * N(-d1)
-            const Real nd = is_call ? norm_cdf(d1) : norm_cdf(-d1);
-            npv = opt.notional * S * df_q * nd;
-            diag = std::string("Digital asset-or-nothing ") + (is_call ? "call" : "put") +
-                   " (BS analytic): K=" + std::to_string(K) + ", T=" + std::to_string(T);
-        }
-
+        // The price, its greeks by automatic differentiation of this same
+        // closed form (closed_form_greeks.hpp, #550; they were missing before #491).
+        const bool cash = opt.payoff_type == DigitalPayoffType::CashOrNothing;
         PricingResult out;
-        out.npv = npv;
-        out.diagnostics = diag;
-
-        // ── Greeks ────────────────────────────────────────────────────────────
-        // Before maturity the price is smooth in every input (#491). With
-        // s = sigma sqrt(T): dd/dS = 1/(S s), dd1/dsigma = -d2/sigma,
-        // dd2/dsigma = -d1/sigma, dd/dr = T/s, dd_i/dT = (mu_i T - ln(S/K)) / (2 T s)
-        // with mu_1,2 = r - q +- sigma^2/2. Rho moves the drift and the discount
-        // factor; theta is -dV/dT, per year. Calls first, puts by parity:
-        // cash call + put = c e^{-rT}, asset call + put = S e^{-qT}.
-        const Real lnSK = std::log(S / K);
-        const Real dd1_dT = ((r - q + 0.5 * v * v) * T - lnSK) / (2.0 * T * stddev);
-        const Real dd2_dT = ((r - q - 0.5 * v * v) * T - lnSK) / (2.0 * T * stddev);
-        Real delta, gamma, vega, rho, theta;
-        if (opt.payoff_type == DigitalPayoffType::CashOrNothing)
-        {
-            const Real c = opt.cash_amount, n2 = norm_pdf(d2), N2 = norm_cdf(d2);
-            delta = c * df_r * n2 / (S * stddev);
-            gamma = -c * df_r * n2 * d1 / (S * S * stddev * stddev);
-            vega = -c * df_r * n2 * d1 / v;
-            rho = c * df_r * (-T * N2 + n2 * T / stddev);
-            theta = c * df_r * (r * N2 - n2 * dd2_dT);
-            if (!is_call)
-            {
-                delta = -delta;
-                gamma = -gamma;
-                vega = -vega;
-                rho = -T * c * df_r - rho;
-                theta = r * c * df_r - theta;
-            }
-        }
-        else
-        {
-            const Real n1 = norm_pdf(d1), N1 = norm_cdf(d1);
-            delta = df_q * (N1 + n1 / stddev);
-            gamma = -df_q * n1 * d2 / (S * stddev * stddev);
-            vega = -S * df_q * n1 * d2 / v;
-            rho = S * df_q * n1 * T / stddev;
-            theta = S * df_q * (q * N1 - n1 * dd1_dT);
-            if (!is_call)
-            {
-                delta = df_q - delta;
-                gamma = -gamma;
-                vega = -vega;
-                rho = -rho;
-                theta = q * S * df_q - theta;
-            }
-        }
-        out.greeks.delta = opt.notional * delta;
-        out.greeks.gamma = opt.notional * gamma;
-        out.greeks.vega = opt.notional * vega;
-        out.greeks.rho = opt.notional * rho;
-        out.greeks.theta = opt.notional * theta;
+        const auto in = closed_form::seed(S, v, r, q, T);
+        closed_form::fill(out, digital_price(in.S, in.sigma, in.r, in.q, in.T, K, is_call, cash, opt.cash_amount),
+                          opt.notional);
+        out.diagnostics = std::string("Digital ") + (cash ? "cash-or-nothing " : "asset-or-nothing ") +
+                          (is_call ? "call" : "put") + " (BS analytic): " +
+                          (cash ? "cash=" + std::to_string(opt.cash_amount) + ", " : std::string()) +
+                          "K=" + std::to_string(K) + ", T=" + std::to_string(T);
         res_ = out;
     }
 

@@ -546,6 +546,7 @@ if(QM_BUILD_TESTS)
     tests/testScriptBatch.cpp
     tests/testSamplerDefault.cpp
     tests/testDual.cpp
+    tests/testClosedFormGreeks.cpp
     tests/testMultiControl.cpp
     tests/testVarianceReduction.cpp
     tests/testSobolAndImportance.cpp

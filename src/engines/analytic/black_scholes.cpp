@@ -1,5 +1,6 @@
 #include "quantModeling/engines/analytic/black_scholes.hpp"
 
+#include "quantModeling/engines/analytic/closed_form_greeks.hpp"
 #include "quantModeling/engines/base.hpp"
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
@@ -10,6 +11,26 @@
 
 namespace quantModeling
 {
+    namespace
+    {
+        /// Black-Scholes with continuous carry, for any number type: double, or
+        /// a Jet whose derivatives are the greeks.
+        template <class T>
+        T black_scholes_price(const T &S, const T &sigma, const T &r, const T &q, const T &tau, Real K, bool call)
+        {
+            using jet::normal_cdf;
+            using std::exp, std::log, std::sqrt;
+            const T df_r = exp(-r * tau);
+            const T df_q = exp(-q * tau);
+            const T F = S * df_q / df_r;
+            const T stddev = sigma * sqrt(tau);
+            const T d1 = (log(F / K) + 0.5 * stddev * stddev) / stddev;
+            const T d2 = d1 - stddev;
+            return call ? df_r * (F * normal_cdf(d1) - K * normal_cdf(d2))
+                        : df_r * (K * normal_cdf(-d2) - F * normal_cdf(-d1));
+        }
+    } // namespace
+
     void BSEuroVanillaAnalyticEngine::visit(const VanillaOption &opt)
     {
         validate(opt);
@@ -30,7 +51,6 @@ namespace quantModeling
         const Real F = S0 * df_q / df_r; // forward under continuous carry
 
         const Real stddev = v * std::sqrt(T);
-        const Real lnFK = std::log(F / K);
 
         PricingResult out;
         out.diagnostics = "BS analytic European vanilla (flat r,q,sigma)";
@@ -59,35 +79,11 @@ namespace quantModeling
             return;
         }
 
-        const Real d1 = (lnFK + 0.5 * stddev * stddev) / stddev;
-        const Real d2 = d1 - stddev;
-
-        if (type == OptionType::Call)
-        {
-            out.npv = opt.notional * (df_r * (F * norm_cdf(d1) - K * norm_cdf(d2)));
-            const Real Nd1 = norm_cdf(d1);
-            const Real nd1 = norm_pdf(d1);
-
-            out.greeks.delta = opt.notional * (df_q * Nd1);
-            out.greeks.gamma = opt.notional * (df_q * nd1 / (S0 * stddev));
-            out.greeks.vega = opt.notional * (S0 * df_q * nd1 * std::sqrt(T));
-            out.greeks.rho = opt.notional * (T * K * df_r * norm_cdf(d2));
-            out.greeks.theta = opt.notional * (-(S0 * df_q * nd1 * v) / (2.0 * std::sqrt(T)) -
-                                               r * K * df_r * norm_cdf(d2) + q * S0 * df_q * Nd1);
-        }
-        else
-        {
-            out.npv = opt.notional * (df_r * (K * norm_cdf(-d2) - F * norm_cdf(-d1)));
-            const Real Nmd1 = norm_cdf(-d1);
-            const Real nd1 = norm_pdf(d1);
-
-            out.greeks.delta = opt.notional * (df_q * (norm_cdf(d1) - 1.0));
-            out.greeks.gamma = opt.notional * (df_q * nd1 / (S0 * stddev));
-            out.greeks.vega = opt.notional * (S0 * df_q * nd1 * std::sqrt(T));
-            out.greeks.rho = opt.notional * (-T * K * df_r * norm_cdf(-d2));
-            out.greeks.theta = opt.notional * (-(S0 * df_q * nd1 * v) / (2.0 * std::sqrt(T)) +
-                                               r * K * df_r * norm_cdf(-d2) - q * S0 * df_q * Nmd1);
-        }
+        // The price, its greeks by automatic differentiation of this same
+        // closed form (closed_form_greeks.hpp, #550).
+        const auto in = closed_form::seed(S0, v, r, q, T);
+        closed_form::fill(out, black_scholes_price(in.S, in.sigma, in.r, in.q, in.T, K, type == OptionType::Call),
+                          opt.notional);
 
         res_ = out;
     }

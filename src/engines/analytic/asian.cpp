@@ -1,4 +1,5 @@
 #include "quantModeling/engines/analytic/asian.hpp"
+#include "quantModeling/engines/analytic/closed_form_greeks.hpp"
 #include "quantModeling/engines/base.hpp"
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/instruments/equity/asian.hpp"
@@ -10,6 +11,66 @@
 
 namespace quantModeling
 {
+    namespace
+    {
+        template <class T>
+        T call_or_put(bool call, const T &F, Real K, const T &d1, const T &d2)
+        {
+            using jet::normal_cdf;
+            return call ? F * normal_cdf(d1) - K * normal_cdf(d2) : K * normal_cdf(-d2) - F * normal_cdf(-d1);
+        }
+
+        /// Turnbull-Wakeman: the continuous arithmetic average matched to a
+        /// lognormal on its first two moments, for any number type (double, or
+        /// a Jet whose derivatives are the greeks). E[A] = S exprel(mu T) and
+        /// E[A^2] = 2 S^2 / (T^2 (mu + sigma^2)) (t1 - t2), t1 = T exprel(B T),
+        /// B = 2 mu + sigma^2, t2 = T exprel(mu T): exprel = (e^x - 1) / x has
+        /// no branch at mu = 0 or B = 0, so the derivatives hold there too.
+        template <class T>
+        T turnbull_wakeman_price(const T &S, const T &sigma, const T &r, const T &q, const T &tau, Real K, bool call)
+        {
+            using jet::exprel, jet::value_of;
+            using std::exp, std::log, std::sqrt;
+            const T mu = r - q;
+            const T df = exp(-r * tau);
+            const T EA = S * exprel(mu * tau);
+            const T beta = sigma * sigma;
+            const T t1 = tau * exprel((2.0 * mu + beta) * tau);
+            const T t2 = tau * exprel(mu * tau);
+            const T EA2 = (2.0 * S * S / (tau * tau * (mu + beta))) * (t1 - t2);
+
+            // Moments lost to rounding: the average is (almost) deterministic.
+            const auto intrinsic = [&]() -> T
+            {
+                const T payoff = call ? EA - K : K - EA;
+                return value_of(payoff) > 0.0 ? df * payoff : T(0.0);
+            };
+            if (!(value_of(EA) > 0.0) || !(value_of(EA2) > 0.0))
+                return intrinsic();
+            const T logM = log(EA2 / (EA * EA)); // Var(log A)
+            if (!(value_of(logM) > 1e-28))
+                return intrinsic();
+            const T stddev = sqrt(logM);
+            const T d1 = (log(EA / K) + 0.5 * stddev * stddev) / stddev;
+            return df * call_or_put(call, EA, K, d1, d1 - stddev);
+        }
+
+        /// The continuous geometric average: Black on F = S e^{b_G T} with
+        /// b_G = (r - q)/2 - sigma^2/12 and total stddev sigma sqrt(T/3), for
+        /// any number type.
+        template <class T>
+        T geometric_asian_price(const T &S, const T &sigma, const T &r, const T &q, const T &tau, Real K, bool call)
+        {
+            using std::exp, std::log, std::sqrt;
+            const T sigma_G = sigma / std::sqrt(3.0);
+            const T b_G = (r - q - 0.5 * sigma * sigma) / 2.0 + 0.5 * sigma_G * sigma_G;
+            const T df = exp(-r * tau);
+            const T F = S * exp(b_G * tau);
+            const T stddev = sigma_G * sqrt(tau);
+            const T d1 = (log(F / K) + 0.5 * stddev * stddev) / stddev;
+            return df * call_or_put(call, F, K, d1, d1 - stddev);
+        }
+    } // namespace
     void BSEuroArithmeticAsianAnalyticEngine::visit(const EquityFuture &)
     {
         throw UnsupportedInstrument("BSEuroArithmeticAsianAnalyticEngine does not support equity futures.");
@@ -43,201 +104,23 @@ namespace quantModeling
             return;
         }
 
-        const Real df_r = m.discount_curve().discount(T);
-        // const Real df_q = std::exp(-q * T);
-
-        // Forward of the arithmetic average (continuous monitoring): E[A_T]
-        const Real mu = r - q;
-        Real F_A;
-        if (std::abs(mu) < 1e-12)
-        {
-            F_A = S0; // limit mu->0
-        }
-        else
-        {
-            F_A = S0 * (std::exp(mu * T) - 1.0) / (mu * T);
-        }
-
-        // Handle near-zero vol: average is (almost) deterministic
+        // Near-zero vol: the average is deterministic, its forward the payoff.
         if (sigma <= 0.0)
         {
+            const Real df_r = m.discount_curve().discount(T);
+            const Real F_A = S0 * jet::exprel((r - q) * T);
             const Real intrinsic = (type == OptionType::Call) ? std::max(F_A - K, 0.0) : std::max(K - F_A, 0.0);
             out.npv = opt.notional * df_r * intrinsic;
             res_ = out;
             return;
         }
 
-        // Compute second moment E[A^2] and M = E[A^2] / E[A]^2 robustly
-        const Real alpha = mu;           // r - q
-        const Real beta = sigma * sigma; // sigma^2
-
-        const Real B = 2.0 * alpha + beta;
-
-        // t1 = (e^{B T} - 1)/B, t2 = (e^{alpha T} - 1)/alpha
-        const Real t1 = (std::abs(B) < 1e-16) ? T : (std::expm1(B * T) / B);
-        const Real t2 = (std::abs(alpha) < 1e-16) ? T : (std::expm1(alpha * T) / alpha);
-
-        const Real EA2 = (2.0 * S0 * S0 / (T * T * (alpha + beta))) * (t1 - t2);
-        const Real EA = F_A; // previously computed E[A]
-
-        if (!(EA > 0.0) || !(EA2 > 0.0))
-        {
-            const Real intrinsic = (type == OptionType::Call) ? std::max(F_A - K, 0.0) : std::max(K - F_A, 0.0);
-            out.npv = opt.notional * df_r * intrinsic;
-            res_ = out;
-            return;
-        }
-
-        const Real M = EA2 / (EA * EA);
-        const Real logM = std::log(M);
-        Real stddev_A;
-
-        // Debug: print Turnbull-Wakeman / moment-matching terms and derived quantities
-
-        // For lognormal matching: Var(log A) = logM, so stddev = sqrt(logM)
-        // If logM <= 0 (can happen due to numerical error), clamp to 0
-        if (logM <= 0.0)
-        {
-            stddev_A = 0.0;
-        }
-        else
-        {
-            stddev_A = std::sqrt(logM);
-        }
-
-        // If stddev_A == 0 -> deterministic
-        if (stddev_A <= 1e-14)
-        {
-            const Real intrinsic = (type == OptionType::Call) ? std::max(F_A - K, 0.0) : std::max(K - F_A, 0.0);
-            out.npv = opt.notional * df_r * intrinsic;
-            res_ = out;
-            return;
-        }
-
-        const Real lnFK = std::log(F_A / K);
-        const Real d1 = (lnFK + 0.5 * stddev_A * stddev_A) / stddev_A;
-        const Real d2 = d1 - stddev_A;
-
-        if (type == OptionType::Call)
-        {
-            out.npv = opt.notional * (df_r * (F_A * norm_cdf(d1) - K * norm_cdf(d2)));
-        }
-        else
-        {
-            out.npv = opt.notional * (df_r * (K * norm_cdf(-d2) - F_A * norm_cdf(-d1)));
-        }
-
-        // Greeks: analytic delta/gamma (chain rule) and finite-difference vega/rho/theta
-        const Real Nd1 = norm_cdf(d1);
-        // const Real Nd2 = norm_cdf(d2);
-        const Real nd1 = norm_pdf(d1);
-
-        // dF_A/dS0 for the chosen forward formula (F_A = S0 * g(mu,T))
-        const Real dF_dS = F_A / S0;
-
-        // Total log-volatility used in Black d1 (stddev over horizon)
-        const Real sigma_tot = stddev_A; // already represents total stddev used in d1
-
-        // Delta: dPrice/dS0 = dPrice/dF_A * dF_A/dS0
-        // Black w.r.t. forward: call dP/dF = df_r * N(d1), put dP/dF = -df_r * N(-d1)
-        if (type == OptionType::Call)
-            out.greeks.delta = opt.notional * (df_r * Nd1 * dF_dS);
-        else
-            out.greeks.delta = opt.notional * (-df_r * norm_cdf(-d1) * dF_dS);
-
-        // Gamma: derived via chain rule. da/dS0 == 0 since F_A = S0 * g(mu,T)
-        if (sigma_tot > 0.0)
-        {
-            out.greeks.gamma = opt.notional * (df_r * nd1 * (dF_dS / (S0 * sigma_tot)));
-        }
-        else
-        {
-            out.greeks.gamma = 0.0;
-        }
-
-        // Helper to compute price for central finite-differences (used for vega/rho/theta)
-        auto price_with_params = [&](Real r_p, Real sigma_p, Real T_p) -> Real
-        {
-            // forward for arithmetic average (same formula, but with sigma/r/T replaced)
-            const Real mu_p = r_p - q;
-            Real Fp;
-            if (std::abs(mu_p) < 1e-12)
-                Fp = S0;
-            else
-                Fp = S0 * (std::exp(mu_p * T_p) - 1.0) / (mu_p * T_p);
-
-            if (!(Fp > 0.0))
-                return opt.notional * df_r * std::max((type == OptionType::Call) ? (Fp - K) : (K - Fp), 0.0);
-
-            if (sigma_p <= 0.0)
-            {
-                const Real intrinsic = (type == OptionType::Call) ? std::max(Fp - K, 0.0) : std::max(K - Fp, 0.0);
-                return opt.notional * std::exp(-r_p * T_p) * intrinsic;
-            }
-
-            // Same moment-matching as the main path: M = E[A^2] / E[A]^2
-            const Real alpha_p = mu_p;
-            const Real beta_p = sigma_p * sigma_p;
-            const Real B_p = 2.0 * alpha_p + beta_p;
-
-            const Real t1_p = (std::abs(B_p) < 1e-16) ? T_p : (std::expm1(B_p * T_p) / B_p);
-            const Real t2_p = (std::abs(alpha_p) < 1e-16) ? T_p : (std::expm1(alpha_p * T_p) / alpha_p);
-
-            const Real EA2_p = (2.0 * S0 * S0 / (T_p * T_p * (alpha_p + beta_p))) * (t1_p - t2_p);
-
-            Real M_p = 0.0;
-            if (EA2_p > 0.0)
-                M_p = EA2_p / (Fp * Fp);
-
-            if (!(M_p > 0.0))
-            {
-                const Real intrinsic = (type == OptionType::Call) ? std::max(Fp - K, 0.0) : std::max(K - Fp, 0.0);
-                return opt.notional * std::exp(-r_p * T_p) * intrinsic;
-            }
-
-            const Real logM_p = std::log(M_p);
-            Real sigma_tot_p = 0.0;
-            if (logM_p > 0.0)
-                sigma_tot_p = std::sqrt(logM_p);
-            else
-                sigma_tot_p = 0.0;
-
-            if (sigma_tot_p <= 1e-14)
-            {
-                const Real intrinsic = (type == OptionType::Call) ? std::max(Fp - K, 0.0) : std::max(K - Fp, 0.0);
-                return opt.notional * std::exp(-r_p * T_p) * intrinsic;
-            }
-
-            const Real lnFK_p = std::log(Fp / K);
-            const Real d1p = (lnFK_p + 0.5 * sigma_tot_p * sigma_tot_p) / sigma_tot_p;
-            const Real d2p = d1p - sigma_tot_p;
-
-            if (type == OptionType::Call)
-                return opt.notional * std::exp(-r_p * T_p) * (Fp * norm_cdf(d1p) - K * norm_cdf(d2p));
-            else
-                return opt.notional * std::exp(-r_p * T_p) * (K * norm_cdf(-d2p) - Fp * norm_cdf(-d1p));
-        };
-
-        // Vega: derivative w.r.t model volatility (annual sigma)
-        const Real eps_sigma = std::max(1e-6, sigma * 1e-3);
-        const Real price_sp = price_with_params(r, sigma + eps_sigma, T);
-        const Real price_sm = price_with_params(r, sigma - eps_sigma, T);
-        out.greeks.vega = (price_sp - price_sm) / (2.0 * eps_sigma);
-
-        // Rho: derivative w.r.t r
-        const Real eps_r = std::max(1e-6, std::abs(r) * 1e-3);
-        const Real price_rp = price_with_params(r + eps_r, sigma, T);
-        const Real price_rm = price_with_params(r - eps_r, sigma, T);
-        out.greeks.rho = (price_rp - price_rm) / (2.0 * eps_r);
-
-        // Theta: approximate change when one day elapses (T decreases)
-        const Real eps_T = 1.0 / 365.0; // one day in years
-        const Real T_minus = std::max(1e-8, T - eps_T);
-        const Real price_Tm = price_with_params(r, sigma, T_minus);
-        const Real price_Tp = price_with_params(r, sigma, T + eps_T);
-        // Theta per year (price change when time passes -> T decreases): (price(T - dt)-price(T + dt)) / (2 dt)
-        out.greeks.theta = (price_Tm - price_Tp) / (2.0 * eps_T);
-
+        // The price, its greeks by automatic differentiation of this same
+        // closed form (closed_form_greeks.hpp, #550): vega, rho and theta were
+        // central differences with a one-day step in T.
+        const auto in = closed_form::seed(S0, sigma, r, q, T);
+        closed_form::fill(out, turnbull_wakeman_price(in.S, in.sigma, in.r, in.q, in.T, K, type == OptionType::Call),
+                          opt.notional);
         res_ = out;
     }
 
@@ -256,48 +139,15 @@ namespace quantModeling
         const OptionType type = payoff.type();
         const Real K = payoff.strike();
 
-        // For geometric average, the effective volatility is reduced
-        const Real sigma_G = sigma / std::sqrt(3.0);
-
-        // Effective drift adjustment
-        const Real b = r - q; // cost of carry
-        const Real b_G = (b - 0.5 * sigma * sigma) / 2.0 + 0.5 * sigma_G * sigma_G;
-
-        const Real df_r = m.discount_curve().discount(T);
-        const Real F = S0 * std::exp(b_G * T);
-
-        const Real stddev_G = sigma_G * std::sqrt(T);
-        const Real lnFK = std::log(F / K);
-
-        const Real d1 = (lnFK + 0.5 * stddev_G * stddev_G) / stddev_G;
-        const Real d2 = d1 - stddev_G;
-
         PricingResult out;
         out.diagnostics = "BS closed-form solution for geometric Asian (flat r,q,sigma)";
 
-        // Price = df * Black(F, K, s) with F = S0 e^{b_G T}, s = sigma sqrt(T/3) and
-        // b_G = (r - q)/2 - sigma^2/12. The greeks differentiate this closed form:
-        // F depends on S0, sigma, r and T, s on sigma and T, df on r and T (#492).
-        const bool call = type == OptionType::Call;
-        const Real black = call ? F * norm_cdf(d1) - K * norm_cdf(d2) : K * norm_cdf(-d2) - F * norm_cdf(-d1);
-        const Real price = df_r * black;
-        const Real dB_dF = call ? norm_cdf(d1) : norm_cdf(d1) - 1.0; // Black's forward delta
-        const Real dB_ds = F * norm_pdf(d1);                         // Black's vega in total stddev
-        const Real d2B_dF2 = norm_pdf(d1) / (F * stddev_G);
-
-        const Real dF_dS = F / S0;
-        const Real dF_dsigma = -F * T * sigma / 6.0;
-        const Real dF_dr = 0.5 * F * T;
-        const Real dF_dT = F * b_G;
-        const Real ds_dsigma = std::sqrt(T / 3.0);
-        const Real ds_dT = 0.5 * stddev_G / T;
-
-        out.npv = opt.notional * price;
-        out.greeks.delta = opt.notional * df_r * dB_dF * dF_dS;
-        out.greeks.gamma = opt.notional * df_r * d2B_dF2 * dF_dS * dF_dS;
-        out.greeks.vega = opt.notional * df_r * (dB_dF * dF_dsigma + dB_ds * ds_dsigma);
-        out.greeks.rho = opt.notional * (-T * price + df_r * dB_dF * dF_dr);
-        out.greeks.theta = opt.notional * (r * price - df_r * (dB_dF * dF_dT + dB_ds * ds_dT));
+        // The price, its greeks by automatic differentiation of this same
+        // closed form (closed_form_greeks.hpp, #550; #492 for the bug the
+        // hand-written ones had).
+        const auto in = closed_form::seed(S0, sigma, r, q, T);
+        closed_form::fill(out, geometric_asian_price(in.S, in.sigma, in.r, in.q, in.T, K, type == OptionType::Call),
+                          opt.notional);
 
         res_ = out;
     }

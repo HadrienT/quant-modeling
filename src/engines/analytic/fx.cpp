@@ -1,5 +1,6 @@
 #include "quantModeling/engines/analytic/fx.hpp"
 
+#include "quantModeling/engines/analytic/closed_form_greeks.hpp"
 #include "quantModeling/models/equity/local_vol_model.hpp"
 #include "quantModeling/utils/stats.hpp"
 
@@ -8,6 +9,25 @@
 
 namespace quantModeling
 {
+    namespace
+    {
+        /// Garman-Kohlhagen, for any number type: double, or a Jet whose
+        /// derivatives are the greeks.
+        template <class T>
+        T garman_kohlhagen_price(const T &S, const T &sigma, const T &r_d, const T &r_f, const T &tau, Real K,
+                                 bool call)
+        {
+            using jet::normal_cdf;
+            using std::exp, std::log, std::sqrt;
+            const T sqrt_T = sqrt(tau);
+            const T d1 = (log(S / K) + (r_d - r_f + 0.5 * sigma * sigma) * tau) / (sigma * sqrt_T);
+            const T d2 = d1 - sigma * sqrt_T;
+            const T df_d = exp(-r_d * tau);
+            const T df_f = exp(-r_f * tau);
+            return call ? S * df_f * normal_cdf(d1) - K * df_d * normal_cdf(d2)
+                        : K * df_d * normal_cdf(-d2) - S * df_f * normal_cdf(-d1);
+        }
+    } // namespace
 
     // ─── FX Forward ──────────────────────────────────────────────────────────
 
@@ -53,35 +73,16 @@ namespace quantModeling
         const Real T = opt.maturity;
         const Real K = opt.strike;
 
-        const Real sqrt_T = std::sqrt(T);
-        const Real d1 = (std::log(S0 / K) + (r_d - r_f + 0.5 * sigma * sigma) * T) /
-                        (sigma * sqrt_T);
-        const Real d2 = d1 - sigma * sqrt_T;
-
-        const Real df_d = m.discount_curve().discount(T);
-        const Real df_f = std::exp(-r_f * T);
-
+        // The price, its greeks by automatic differentiation of this same
+        // closed form (closed_form_greeks.hpp, #550): the foreign rate takes
+        // the yield's slot, rho is the domestic rate's.
         PricingResult out;
-        if (opt.is_call)
-        {
-            out.npv = opt.notional * (S0 * df_f * norm_cdf(d1) - K * df_d * norm_cdf(d2));
-        }
-        else
-        {
-            out.npv = opt.notional * (K * df_d * norm_cdf(-d2) - S0 * df_f * norm_cdf(-d1));
-        }
+        const auto in = closed_form::seed(S0, sigma, r_d, r_f, T);
+        closed_form::fill(out, garman_kohlhagen_price(in.S, in.sigma, in.r, in.q, in.T, K, opt.is_call),
+                          opt.notional);
 
-        // Greeks
-        out.greeks.delta = opt.notional * df_f * (opt.is_call ? norm_cdf(d1) : norm_cdf(d1) - 1.0);
-        out.greeks.gamma = opt.notional * df_f * norm_pdf(d1) / (S0 * sigma * sqrt_T);
-        out.greeks.vega = opt.notional * S0 * df_f * norm_pdf(d1) * sqrt_T;
-        out.greeks.theta = opt.notional * (-(S0 * df_f * norm_pdf(d1) * sigma) / (2.0 * sqrt_T) +
-                                           (opt.is_call
-                                                ? (r_f * S0 * df_f * norm_cdf(d1) - r_d * K * df_d * norm_cdf(d2))
-                                                : (-r_f * S0 * df_f * norm_cdf(-d1) + r_d * K * df_d * norm_cdf(-d2))));
-        out.greeks.rho = opt.notional * K * T * df_d *
-                         (opt.is_call ? norm_cdf(d2) : -norm_cdf(-d2));
-
+        const Real d1 = (std::log(S0 / K) + (r_d - r_f + 0.5 * sigma * sigma) * T) / (sigma * std::sqrt(T));
+        const Real d2 = d1 - sigma * std::sqrt(T);
         out.diagnostics = "FXAnalyticEngine:GarmanKohlhagen (d1=" +
                           std::to_string(d1) + ", d2=" + std::to_string(d2) + ")";
         res_ = out;
