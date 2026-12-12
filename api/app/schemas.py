@@ -134,7 +134,15 @@ class AsianRequest(BaseModel):
     vol: float = Field(..., gt=0.0)
     is_call: bool
     average_type: AsianAverageType = AsianAverageType.arithmetic
-    engine: EngineType = EngineType.analytic
+    engine: EngineType = Field(
+        EngineType.pde,
+        description=(
+            "pde (default): Vecer's PDE, exact to about 1e-9, on the Monte Carlo's daily fixing dates "
+            "(round(252 T)); mc: Monte Carlo on the same dates; analytic: Turnbull-Wakeman's approximation on "
+            "the continuous average, up to 2.6 % high. A geometric Asian is always priced by its exact closed "
+            "form unless engine='mc'."
+        ),
+    )
     n_paths: int = 200000
     seed: int = 1
     mc_epsilon: float = 0.0

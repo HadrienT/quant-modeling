@@ -83,6 +83,7 @@ target_sources(quantModeling
         src/engines/pde/pde_solver_1d.cpp
         src/engines/pde/pde_solver_2d.cpp
         src/engines/pde/pde_engine_1d.cpp
+        src/engines/pde/asian_vecer.cpp
         src/engines/pde/pde_forward_1d.cpp
         src/engines/pde/pde_pricing.cpp
         src/market/discount_curve.cpp

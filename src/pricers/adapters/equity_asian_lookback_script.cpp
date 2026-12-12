@@ -136,6 +136,11 @@ namespace quantModeling
         }
     } // namespace
 
+    std::vector<Time> asian_bs_fixing_times(Time maturity)
+    {
+        return times_of(script_builders::evenly(ticks_for(maturity), daily_fixings(maturity)), maturity);
+    }
+
     PricingResult price_equity_asian_bs_script(const AsianBSInput &in)
     {
         script_builders::AsianTerms terms;
