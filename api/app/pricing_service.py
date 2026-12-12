@@ -133,8 +133,15 @@ def _pricing_response_from_dict(result: Dict) -> PricingResponse:
 def validate_script(req: ScriptValidateRequest) -> ScriptValidateResponse:
     script, fixings = req.script, {}
     if req.start_today:
-        # The fixing's level does not enter the analysis: one per asset.
-        n = qm.validate_script(script, req.valuation_date.isoformat(), req.day_count)[
+        # The fixing's level does not enter the analysis: one per asset,
+        # counted on the script started a day later, so that no date is past
+        # yet (its first date may already be the valuation date, #514).
+        from . import product_templates
+
+        ahead = product_templates.start_on(
+            script, req.valuation_date + timedelta(days=1)
+        )
+        n = qm.validate_script(ahead, req.valuation_date.isoformat(), req.day_count)[
             "analysis"
         ]["n_underlyings"]
         script, fixings = _fix_past(req, script, req.valuation_date, [100.0] * n, True)

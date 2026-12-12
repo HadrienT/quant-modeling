@@ -163,7 +163,19 @@ def test_checker_returns_the_parsers_pointed_error():
 
 def test_checker_rejects_a_past_event():
     r = check_script("2020-01-01\n    pays 1", VALUATION, "ACT/365F")
-    assert not r.ok and "strictly after the valuation date" in r.error
+    assert not r.ok and "on or after the valuation date" in r.error
+
+
+def test_checker_fixes_an_event_on_the_valuation_date_on_todays_spot():
+    """A product struck today (#514): its first event, on the valuation date,
+    reads today's spot; only the dates still to come are simulated."""
+    script = (
+        f"{VALUATION}\n    s0 = spot(0)\n    s1 = spot(1)\n"
+        "2027-09-10\n    pays max(min(spot(0) / s0, spot(1) / s1) - 1, 0)\n"
+    )
+    r = check_script(script, VALUATION, "ACT/365F")
+    assert r.ok, r.error
+    assert [e["date"] for e in r.events] == ["2027-09-10"]
 
 
 @pytest.mark.parametrize("payoff", ["1 / 0", "log(0 - 1)"])
