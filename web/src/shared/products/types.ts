@@ -54,7 +54,20 @@ export type ScriptedProduct = {
 		observation_frequency: string | null;
 		event_dates: number;
 	};
+	/** which method prices it in which start case (api/app/method_coverage.py,
+	 * WP 36 D4-D5): the reason a method does not, on a market or on typed
+	 * inputs, null when it does; the models it prices under when not all */
+	methods: Record<"analytic" | "pde" | "mc", MethodCoverage>;
+	/** the method it opens on: the PDE when it covers it, else Monte Carlo */
+	defaultMethod: "pde" | "mc";
 };
+
+export type StartCase = "now" | "later" | "already";
+
+export type MethodCoverage = Record<
+	StartCase,
+	{ market: string | null; typed: string | null }
+> & { models?: string[] };
 
 /** Per-field overrides of what zodFields derives from a schema. */
 export type FieldOverride = {
@@ -86,6 +99,9 @@ export type EngineCapability = {
 	label: string;
 	/** MC-only knobs surface under the engine when selected (WP 07 §3). */
 	options?: readonly EngineOption[];
+	/** why it cannot price the form's values (greyed with it), null when it
+	 * can: never replaced by another engine (WP 36 D4) */
+	unavailable?: (values: Record<string, unknown>) => string | null;
 };
 
 export type ProductDescriptor = {
@@ -100,6 +116,8 @@ export type ProductDescriptor = {
 	/** default values, in UI units (vol/rate as %). */
 	defaults: Record<string, unknown>;
 	engines: EngineCapability[];
+	/** the engine the product opens on; absent, the first */
+	defaultEngine?: EngineKey;
 	/**
 	 * The engine a portfolio's daily mark uses when it is none of the site's
 	 * (the American's binomial tree, kept in the API for that): the mark is

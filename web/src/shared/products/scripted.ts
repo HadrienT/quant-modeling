@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { methodRefusal } from "./methodCoverage";
 import LIBRARY from "./scripted.gen.json";
 import { f, pct } from "./schema";
 import {
@@ -79,46 +80,6 @@ const DOC_KEYS: Record<string, string> = {
  * database derives (api/app/rates.py; GBP has three par yields only, CHF no
  * free curve). */
 export const RATES_CURRENCIES = ["USD", "EUR", "JPY"] as const;
-
-/**
- * Products with a closed form (engine 'analytic', api/app/pricing_service.py
- * ANALYTIC_SCRIPTED): Black-Scholes at the ticker's smile's implied vol at the
- * option's own strike and expiry (issue 555), a digital as the strike
- * derivative of that market price, the product starting today (its strike in
- * % of today's spot).
- */
-export const ANALYTIC_SCRIPTED = new Set([
-	"european-call",
-	"european-put",
-	"digital-call",
-	"digital-put",
-	"equity-forward",
-	// rates products: the cash flows discounted on the curve
-	"zero-coupon-bond",
-	"fixed-rate-bond",
-	"interest-rate-swap",
-	// Hull-White in closed form, the model its Monte-Carlo simulates
-	"european-swaption",
-]);
-
-/**
- * Products the 1D PDE prices (engine 'pde', api/app/pde_library.py
- * PDE_PRODUCTS): under the ticker's local vol, the page's default for them
- * (blueprint/wp/33-pde.md, decision D6); Monte Carlo stays a tab away.
- */
-export const PDE_SCRIPTED = new Set([
-	"european-call",
-	"european-put",
-	"digital-call",
-	"digital-put",
-	"american-call",
-	"american-put",
-	"up-and-out-call",
-	"double-barrier-call",
-	"down-and-in-put",
-	"one-touch",
-	"double-no-touch",
-]);
 
 /**
  * Library products the database cannot price yet, with the reason the page
@@ -503,22 +464,22 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 		disabledReason: UNAVAILABLE[p.slug],
 		schema: z.object(shape),
 		defaults,
+		// the three methods always, a greyed one with its reason (WP 36 D4)
 		engines: [
-			...(PDE_SCRIPTED.has(p.slug)
-				? [{ key: "pde" as EngineKey, label: "PDE (local vol)" }]
-				: []),
-			...(ANALYTIC_SCRIPTED.has(p.slug)
-				? [
-						{
-							key: "analytic" as EngineKey,
-							label: !rates
-								? "Analytic (Black-Scholes)"
-								: p.slug === "european-swaption"
-									? "Analytic (Hull-White closed form)"
-									: "Analytic (the curve)",
-						},
-					]
-				: []),
+			{
+				key: "pde" as EngineKey,
+				label: "PDE (local vol)",
+				unavailable: (v) => methodRefusal(p, "pde", v),
+			},
+			{
+				key: "analytic" as EngineKey,
+				label: !rates
+					? "Analytic (Black-Scholes)"
+					: p.slug === "european-swaption"
+						? "Analytic (Hull-White closed form)"
+						: "Analytic (the curve)",
+				unavailable: (v) => methodRefusal(p, "analytic", v),
+			},
 			{
 				key: "mc" as EngineKey,
 				label: sofr
@@ -527,8 +488,10 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 						? "Monte-Carlo (Hull-White on the curve)"
 						: "Monte-Carlo (payoff script)",
 				options: ["paths", "seed"],
+				unavailable: (v) => methodRefusal(p, "mc", v),
 			},
 		],
+		defaultEngine: p.defaultMethod,
 		endpoint: "/price/scripted-product",
 		// the compiled script runs on the GPU (blueprint WP 19, lot G2)
 		gpu: true,

@@ -173,16 +173,23 @@ def test_a_started_product_needs_a_ticker():
         price(product="european-call", start=date(2026, 6, 1), maturity=1.0, **MC)
 
 
-@pytest.mark.parametrize("engine", ["analytic", "pde"])
-@pytest.mark.parametrize("start", [date(2027, 3, 1), date(2026, 6, 1)])
-def test_analytic_and_pde_refuse_what_they_do_not_cover(engine, start, stored):
-    with pytest.raises(ValueError, match="Monte Carlo prices it"):
+@pytest.mark.parametrize(
+    "engine, start, why",
+    [
+        ("pde", date(2027, 3, 1), "does not cover a product starting later"),
+        ("analytic", date(2027, 3, 1), "forward smile"),
+        ("analytic", date(2026, 6, 1), "ticker"),
+    ],
+)
+def test_analytic_and_pde_refuse_what_they_do_not_cover(engine, start, why, stored):
+    # method_coverage: the reason, and never another method in its place
+    with pytest.raises(ValueError, match=why):
         price(
             product="european-call",
             start=start,
             maturity=1.0,
             engine=engine,
-            ticker="SPY",
+            **({} if start < V else {"ticker": "SPY"}),
             **TYPED,
         )
 

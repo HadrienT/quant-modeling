@@ -665,16 +665,6 @@ def _price_multi_asset(
     )
 
 
-#: Library products with a closed form under Black-Scholes (engine='analytic').
-ANALYTIC_SCRIPTED = (
-    "european-call",
-    "european-put",
-    "digital-call",
-    "digital-put",
-    "equity-forward",
-)
-
-
 def _norm_cdf(x: float) -> float:
     return 0.5 * math.erfc(-x / math.sqrt(2.0))
 
@@ -765,26 +755,27 @@ def _digital_theta(
     return -(v(T + h) - v(T - h)) / (2 * h)
 
 
-def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
-    """The closed form of a library product (ANALYTIC_SCRIPTED) under
-    Black-Scholes on the ticker's stored market: spot and dividend of the
-    snapshot, and the implied vol of its smile at the option's own strike and
-    expiry, as a desk quotes a listed option (issue 555): the price is then
-    the market's, and the delta the sticky-strike one. A digital is the
-    strike derivative of that market price (the call or put spread's limit),
-    so it carries the skew term, -vega x dsigma/dK, which a single vol
-    misses. The product starts today (its strike k of today's spot). Typed,
-    one flat vol: the plain Black-Scholes formulas, the oracle of its
-    Monte-Carlo."""
+def _price_scripted_analytic(
+    req: ScriptedProductRequest, placed: "Placed" = None
+) -> PricingResponse:
+    """The closed form of a library product (method_coverage.ANALYTIC)
+    under Black-Scholes on the ticker's stored market: spot and dividend of
+    the snapshot, and the implied vol of its smile at the option's own
+    strike and expiry, as a desk quotes a listed option (issue 555): the
+    price is then the market's, and the delta the sticky-strike one. A
+    digital is the strike derivative of that market price (the call or put
+    spread's limit), so it carries the skew term, -vega x dsigma/dK, which a
+    single vol misses. Typed, one flat vol: the plain Black-Scholes
+    formulas, the oracle of its Monte-Carlo.
+
+    Started today, the strike is k of today's spot; already started, k of
+    the start's close (WP 36, the state the past fixed); started later, a
+    European is Rubinstein's forward start (typed only: a forward start
+    depends on the forward smile)."""
     from types import SimpleNamespace
 
-    from . import market_snapshot, product_templates
+    from . import market_snapshot, method_coverage, product_templates
 
-    if req.product not in ANALYTIC_SCRIPTED:
-        raise ValueError(
-            f"'{req.product}' has no closed form: engine='analytic' prices "
-            f"{', '.join(ANALYTIC_SCRIPTED)}"
-        )
     typed = not req.ticker
     if typed and (req.spot is None or req.vol is None):
         raise ValueError(
@@ -800,27 +791,52 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             )
         )
     val = req.valuation_date if typed else market.valuation_date
-    script = render_term_sheet(req, val, start=val)
-    probe = product_templates.start_on(script, val + timedelta(days=1))
-    events = qm.validate_script(probe, val.isoformat(), req.day_count)["events"]
-    # the probe is the script a day later (its first date not yet past): T is
-    # its last date from its first
-    T = max(events[-1]["t"] - events[0]["t"], 1e-6)
+    case = method_coverage.start_case(
+        req.start if dated(req) else None, req.valuation_date
+    )
+    # dated, the term sheet's dates; else started today
+    script = (
+        placed.script
+        if placed is not None and placed.fixings is not None
+        else render_term_sheet(req, val, start=val)
+    )
+    S = req.spot if typed else market.spot
+    # the script's dates still to come, seen from the valuation date: its
+    # past fixed (the start on the day's spot, or the stored closes)
+    fixings = {
+        d: v
+        for d, v in ((placed.fixings if placed else None) or {}).items()
+        if date.fromisoformat(d) <= val
+    }
+    fixings.setdefault(val.isoformat(), [float(S)])
+    events = qm.validate_script(
+        script, val.isoformat(), req.day_count, historical_fixings=fixings
+    )["events"]
+    T = max(events[-1]["t"], 1e-6)
     if typed:
-        S, q, sigma = req.spot, req.dividend, req.vol
+        q, sigma = req.dividend, req.vol
         r = _required_rate(req)
         source = "typed"
     defaults = {p.name: p.default for p in product_templates.get(req.product).params}
     terms = {**defaults, **req.terms}
+    if req.product == "variance-swap":
+        return _variance_swap_closed_form(
+            req, script, terms, S, r, q, sigma, val, fixings, events
+        )
+    k = float(terms.get("strike", 1.0))
+    if case == method_coverage.ALREADY:
+        # struck on the start's close: k of it, in % of today's spot
+        s0 = fixings[req.start.isoformat()][0]
+        terms["strike"] = k * s0 / S
     if typed:
         smile_vol = None
     else:
-        S, q, r = market.spot, market.dividend, req.rate
+        q, r = market.dividend, req.rate
         timing = SimpleNamespace(script=script, day_count=req.day_count)
 
-        def smile_vol(k: float) -> float:
-            """The smile's implied vol at the strike k of today's spot."""
-            return _atm_implied_vol(timing, market, val, True, strike=k * S)
+        def smile_vol(kk: float) -> float:
+            """The smile's implied vol at the strike kk of today's spot."""
+            return _atm_implied_vol(timing, market, val, True, strike=kk * S, horizon=T)
 
         with phase("calibration"):
             # a forward has no vol (its price is the forward's)
@@ -831,7 +847,11 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
         )
     curve = None if typed else getattr(market, "curve", None)
     with phase("engine"):
-        if smile_vol is not None and req.product.startswith("digital"):
+        if case == method_coverage.LATER:
+            t1 = events[0]["t"]
+            npv, greeks, what = _rubinstein(req.product, k, S, r, q, sigma, t1, T)
+            pillars = None
+        elif smile_vol is not None and req.product.startswith("digital"):
             npv, greeks, pillars, r, q, what, sigma = _digital_on_the_smile(
                 req.product, terms, S, r, q, req.rate, T, curve, smile_vol
             )
@@ -839,9 +859,15 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             npv, greeks, pillars, r, q, what = _closed_form(
                 req.product, terms, S, r, q, req.rate, sigma, T, curve
             )
+    struck = {
+        method_coverage.NOW: f"strike {k:.4g} x spot {S:.4f}",
+        method_coverage.LATER: f"strike {k:.4g} x the spot on the start date",
+        method_coverage.ALREADY: f"strike {k:.4g} x the start's close "
+        f"{k and float(terms['strike']) * S / k:.4f}",
+    }[case]
     diagnostics = (
-        f"Analytic {what}, Black-Scholes at vol {sigma:.4f} ({source}; strike "
-        f"{float(terms['strike']):.4g} x spot {S:.4f}, expiry T = {T:.4f} y)"
+        f"Analytic {what}, Black-Scholes at vol {sigma:.4f} ({source}; {struck}, "
+        f"expiry T = {T:.4f} y)"
     )
     response = _pricing_response_from_dict(
         {"npv": npv, "greeks": greeks, "diagnostics": diagnostics, "risks": pillars}
@@ -852,6 +878,79 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             "warnings": [] if typed else list(market.warnings),
         }
     )
+
+
+def _rubinstein(product, k, S, r, q, sigma, t1, T):
+    """A European struck at k of the spot on a later date t1 (Rubinstein,
+    "Pricing Options with Path-Dependent Payoffs", 1991; Hull, ch. 26): under
+    Black-Scholes it is e^{-q t1} S times the option at strike k on a spot of
+    1 over T - t1, so linear in S (gamma zero)."""
+    tau = max(T - t1, 1e-6)
+    unit, g, what = _black_scholes(product, {"strike": k}, 1.0, r, q, sigma, tau)
+    w = math.exp(-q * t1)
+    greeks = {
+        "delta": w * unit,
+        "gamma": 0.0,
+        "vega": S * w * g["vega"],
+        "rho": S * w * g["rho"],
+    }
+    return S * w * unit, greeks, f"forward-start {what} (Rubinstein)"
+
+
+def _variance_swap_closed_form(
+    req, script, terms, S, r, q, sigma, val, fixings, events
+) -> PricingResponse:
+    """The library's variance swap under a flat Black-Scholes vol (typed): it
+    pays N (252 sum ln^2 / n - K^2) at its last date, n its returns. Each
+    return still to come has E[ln^2] = sigma^2 dt + m^2, m its mean, and the
+    first one starts from the last fixing, so it carries the known move to
+    today's spot; the returns already fixed add their realised squares
+    (WP 36, the state the past fixed). Exact for the discrete monitoring the
+    script observes."""
+    from . import term_schedule
+
+    N, K = float(terms["variance_notional"]), float(terms["vol_strike"])
+    # every return, from the start: the script's dates after its first
+    first = term_schedule.layout(script).start
+    all_dates = qm.validate_script(
+        script, (first - timedelta(days=1)).isoformat(), req.day_count
+    )["events"]
+    n = len(all_dates) - 1
+    past = sorted((d, v[0]) for d, v in fixings.items() if date.fromisoformat(d) < val)
+    closes = [c for _, c in past]
+    realised = sum(math.log(b / a) ** 2 for a, b in zip(closes, closes[1:]))
+    prev = closes[-1] if closes else S
+    drift = r - q - 0.5 * sigma * sigma
+    ts = [0.0] + [e["t"] for e in events]
+    expected = dexp_dsigma = dexp_dS = dexp_dr = 0.0
+    for i, (a, b) in enumerate(zip(ts, ts[1:])):
+        dt = b - a
+        m = drift * dt + (math.log(S / prev) if i == 0 else 0.0)
+        expected += sigma * sigma * dt + m * m
+        dexp_dsigma += 2 * sigma * dt - 2 * m * sigma * dt
+        dexp_dr += 2 * m * dt
+        if i == 0:
+            dexp_dS += 2 * m / S
+    T = ts[-1]
+    df = math.exp(-r * T)
+    level = 252.0 * (realised + expected) / n
+    npv = N * df * (level - K * K)
+    scale = N * df * 252.0 / n
+    greeks = {
+        "delta": scale * dexp_dS,
+        "vega": scale * dexp_dsigma,
+        "rho": -T * npv + scale * dexp_dr,
+    }
+    diagnostics = (
+        f"Analytic variance swap, Black-Scholes at vol {sigma:.4f} (typed): "
+        f"{len(closes) - 1 if closes else 0} of {n} returns realised "
+        f"({252.0 * realised / n:.6f} of the annualised variance), the rest "
+        f"expected; T = {T:.4f} y"
+    )
+    response = _pricing_response_from_dict(
+        {"npv": npv, "greeks": greeks, "diagnostics": diagnostics}
+    )
+    return response.model_copy(update={"script": script})
 
 
 def _closed_form(product, terms, S, r, q, rate, sigma, T, curve):
@@ -1346,19 +1445,14 @@ def _price_scripted_product(req, template) -> PricingResponse:
     placed = place_term_sheet(req, template)
     if placed.settlement is not None:
         return _settled_response(req, placed)
-    if req.engine in ("pde", "analytic") and placed.fixings is not None:
-        start = req.start or req.valuation_date
-        if start != req.valuation_date:
-            name = "PDE" if req.engine == "pde" else "Analytic"
-            case = (
-                "started later (a forward start)"
-                if start > req.valuation_date
-                else "already started"
-            )
-            raise ValueError(
-                f"{name}: covers a product starting on the valuation date; this one "
-                f"is {case}. Monte Carlo prices it."
-            )
+    from . import method_coverage
+
+    case = method_coverage.start_case(
+        req.start if dated(req) else None, req.valuation_date
+    )
+    why = method_coverage.refusal(req.product, req.engine, case, not req.ticker)
+    if why is not None:
+        raise ValueError(why + ".")
     if req.engine == "pde":
         from . import pde_library
 
@@ -1367,7 +1461,7 @@ def _price_scripted_product(req, template) -> PricingResponse:
                 "model_overrides edit a calibrated model of the Monte-Carlo "
                 "engine; engine='pde' prices on the market's local vol"
             )
-        return pde_library.price(req)
+        return pde_library.price(req, placed)
     if req.engine == "analytic":
         if req.model_overrides is not None and not req.model_overrides.is_empty():
             raise ValueError(
@@ -1378,7 +1472,7 @@ def _price_scripted_product(req, template) -> PricingResponse:
             return _price_sofr_closed_form(req)
         if template.market == "rates":
             return _price_rates_on_the_curve(req)
-        return _price_scripted_analytic(req)
+        return _price_scripted_analytic(req, placed)
     script = placed.script
     fields = req.model_dump(
         exclude={"product", "terms", "engine", "maturity", "expiry", "start"}
@@ -2272,7 +2366,7 @@ def _rates_fit(m, a: float, sigma: float, given=frozenset()) -> HullWhiteRatesFi
 
 
 def _atm_implied_vol(
-    req, market, valuation_date, start_today: bool = False, strike=None
+    req, market, valuation_date, start_today: bool = False, strike=None, horizon=None
 ) -> float:
     """Flat Black-Scholes on a ticker: the implied vol of the stored SVI
     smile at the script's last event and at `strike` (sticky strike; None:
@@ -2283,13 +2377,33 @@ def _atm_implied_vol(
     from .audit.payloads import MarketInputStatus
     from .valuation import record_market_input
 
-    script = req.script
-    if start_today:  # a day later, so that no date is past yet
-        script = product_templates.start_on(script, valuation_date + timedelta(days=1))
-    parsed = qm.validate_script(script, valuation_date.isoformat(), req.day_count)
-    horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
-    if start_today and parsed["events"]:
-        horizon -= parsed["events"][0]["t"]
+    if horizon is None and getattr(req, "historical_fixings", None) is not None:
+        # dated (a term sheet's start, a seasoned script): its last date from
+        # the valuation date, its past fixed
+        past = {
+            str(d): v
+            for d, v in req.historical_fixings.items()
+            if date.fromisoformat(str(d)) <= valuation_date
+        }
+        past.setdefault(valuation_date.isoformat(), [market.spot])
+        parsed = qm.validate_script(
+            req.script,
+            valuation_date.isoformat(),
+            req.day_count,
+            historical_fixings=past,
+            past_rights_unexercised=True,  # only the dates matter here
+        )
+        horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
+    if horizon is None:
+        script = req.script
+        if start_today:  # a day later, so that no date is past yet
+            script = product_templates.start_on(
+                script, valuation_date + timedelta(days=1)
+            )
+        parsed = qm.validate_script(script, valuation_date.isoformat(), req.day_count)
+        horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
+        if start_today and parsed["events"]:
+            horizon -= parsed["events"][0]["t"]
     smile = vol_smile.Smile(
         ticker=market.ticker,
         snapshot=market.valuation_date,

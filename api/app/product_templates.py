@@ -488,6 +488,8 @@ def _render_text(
 
 def catalog() -> List[dict]:
     """What the site shows of every product (the generated JSON)."""
+    from . import method_coverage
+
     return [
         {
             "slug": t.slug,
@@ -507,6 +509,8 @@ def catalog() -> List[dict]:
                 if t.market != "rates"
                 else {}
             ),
+            "methods": method_coverage.methods(t.slug),
+            "defaultMethod": method_coverage.default_method(t.slug),
             **({"quanto": t.quanto} if t.quanto else {}),
             **({"market": t.market} if t.market != "equity" else {}),
             **({"curve": t.curve} if t.curve != "government" else {}),

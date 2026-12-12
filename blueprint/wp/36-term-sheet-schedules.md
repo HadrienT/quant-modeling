@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lots 1 and 2 delivered (schedules by dates or by interval; start later, already started, settled; §4); lots 3 to 5 remain. Tracking issue: #574. |
+| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lots 1 to 3 delivered (schedules by dates or by interval; start later, already started, settled; the Analytic and PDE coverage tables and the greyed selector; §4); lots 4 and 5 remain. Tracking issue: #574. |
 | **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
 | **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
 
@@ -102,6 +102,13 @@ Each lot is one PR; the maintainer reviews it before the next starts.
 - variance swap: the realised part, for the Analytic engine.
 
 The cross-tests of D6 run for every entry and every start case it declares.
+
+*Delivered* (lot 3):
+- `api/app/method_coverage.py` holds both tables, each entry with its start cases and the cases it covers on typed inputs only; `refusal()` gives the reason the API raises and the catalog's `methods` carries (method → case → market / typed), with `defaultMethod` (the PDE when it covers the product started today, else Monte Carlo). The front shows the three methods always, a greyed one struck through with its reason under the tabs; the old front lists `ANALYTIC_SCRIPTED` / `PDE_SCRIPTED` are gone, so the page opens the European call on the PDE.
+- Analytic: already started, the strike k of the start's close; later, Rubinstein's forward start under a flat vol, typed only (a market would need the forward smile); the variance swap's closed form with its realised part, typed only (on a market its fair variance is the smile's log-contract). A variance swap already started needs a ticker's closes, and a typed request has none: that case stays with Monte Carlo.
+- PDE: already started, strike and barriers on the start's close; a knock-out crossed on a past close is worth 0, a knock-in or a one-touch touched loses its barrier; an American's past dates are rights not used.
+- D6: `api/tests/test_method_coverage.py` prices each entry in each declared case by its method and by the Monte Carlo of the same script (60 cases), the started ones on a synthetic smile and close history.
+- Found on the way: the PDE priced every date a day late (it moved the script a day on to keep its first date in the future); its T and monitoring times now run from the valuation date, which moves the double no-touch reference from 15.114 to 15.331 (exact simulation on the script's dates). The Black-Scholes Monte Carlo of a dated product read its vol at the product's whole length instead of its remaining life; fixed in `_atm_implied_vol`.
 
 **Lot 4 — The portfolio on term sheets only.** First, count the legacy `DerivativeSpec` positions in production portfolios. Then migrate every one to a `ScriptSpec` rendered from its template, with the booking date as start. This covers autocall, mountain, variance, volatility and dispersion swaps, basket and rainbow. The re-basing fallback of `_mark_derivative` and `scripted_payoffs.py` are then removed. This closes the portfolio side of #573. Tests: a migrated position marks on its booking date as the legacy pricer did; mid-life, its mark moves with the realised path.
 

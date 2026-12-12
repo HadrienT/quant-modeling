@@ -34,7 +34,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1W",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Accumulator",
+					"typed": "Analytic: no closed form for Accumulator"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Accumulator",
+					"typed": "Analytic: no closed form for Accumulator"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Accumulator",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Accumulator",
+					"typed": "PDE: no PDE for Accumulator"
+				},
+				"later": {
+					"market": "PDE: no PDE for Accumulator",
+					"typed": "PDE: no PDE for Accumulator"
+				},
+				"already": {
+					"market": "PDE: no PDE for Accumulator",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "altiplano",
@@ -71,7 +121,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1M",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Altiplano",
+					"typed": "Analytic: no closed form for Altiplano"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Altiplano",
+					"typed": "Analytic: no closed form for Altiplano"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Altiplano",
+					"typed": "PDE: no PDE for Altiplano"
+				},
+				"later": {
+					"market": "PDE: no PDE for Altiplano",
+					"typed": "PDE: no PDE for Altiplano"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "american-call",
@@ -97,7 +197,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1W",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for American call",
+					"typed": "Analytic: no closed form for American call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for American call",
+					"typed": "Analytic: no closed form for American call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for American call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "american-put",
@@ -123,7 +273,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1W",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for American put",
+					"typed": "Analytic: no closed form for American put"
+				},
+				"later": {
+					"market": "Analytic: no closed form for American put",
+					"typed": "Analytic: no closed form for American put"
+				},
+				"already": {
+					"market": "Analytic: no closed form for American put",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "asian-call",
@@ -149,7 +349,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1M",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Arithmetic Asian call",
+					"typed": "Analytic: no closed form for Arithmetic Asian call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Arithmetic Asian call",
+					"typed": "Analytic: no closed form for Arithmetic Asian call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Arithmetic Asian call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Arithmetic Asian call",
+					"typed": "PDE: no PDE for Arithmetic Asian call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Arithmetic Asian call",
+					"typed": "PDE: no PDE for Arithmetic Asian call"
+				},
+				"already": {
+					"market": "PDE: no PDE for Arithmetic Asian call",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "asian-in-call",
@@ -174,7 +424,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Averaging-in call",
+					"typed": "Analytic: no closed form for Averaging-in call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Averaging-in call",
+					"typed": "Analytic: no closed form for Averaging-in call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Averaging-in call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Averaging-in call",
+					"typed": "PDE: no PDE for Averaging-in call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Averaging-in call",
+					"typed": "PDE: no PDE for Averaging-in call"
+				},
+				"already": {
+					"market": "PDE: no PDE for Averaging-in call",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "athena-autocall",
@@ -217,7 +517,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 2
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Athena (express) autocall",
+					"typed": "Analytic: no closed form for Athena (express) autocall"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Athena (express) autocall",
+					"typed": "Analytic: no closed form for Athena (express) autocall"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Athena (express) autocall",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Athena (express) autocall",
+					"typed": "PDE: no PDE for Athena (express) autocall"
+				},
+				"later": {
+					"market": "PDE: no PDE for Athena (express) autocall",
+					"typed": "PDE: no PDE for Athena (express) autocall"
+				},
+				"already": {
+					"market": "PDE: no PDE for Athena (express) autocall",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "atlas",
@@ -248,7 +598,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Atlas",
+					"typed": "Analytic: no closed form for Atlas"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Atlas",
+					"typed": "Analytic: no closed form for Atlas"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Atlas",
+					"typed": "PDE: no PDE for Atlas"
+				},
+				"later": {
+					"market": "PDE: no PDE for Atlas",
+					"typed": "PDE: no PDE for Atlas"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "barrier-reverse-convertible",
@@ -286,7 +686,57 @@
 			"observation_schedules": 2,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Barrier reverse convertible",
+					"typed": "Analytic: no closed form for Barrier reverse convertible"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Barrier reverse convertible",
+					"typed": "Analytic: no closed form for Barrier reverse convertible"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Barrier reverse convertible",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Barrier reverse convertible",
+					"typed": "PDE: no PDE for Barrier reverse convertible"
+				},
+				"later": {
+					"market": "PDE: no PDE for Barrier reverse convertible",
+					"typed": "PDE: no PDE for Barrier reverse convertible"
+				},
+				"already": {
+					"market": "PDE: no PDE for Barrier reverse convertible",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "basket-call",
@@ -317,7 +767,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Basket call",
+					"typed": "Analytic: no closed form for Basket call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Basket call",
+					"typed": "Analytic: no closed form for Basket call"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Basket call",
+					"typed": "PDE: no PDE for Basket call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Basket call",
+					"typed": "PDE: no PDE for Basket call"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "bermudan-swaption",
@@ -351,6 +851,56 @@
 		],
 		"script": "# A co-terminal Bermudan: exercising on a fixed date enters the swap's\n# remaining periods, worth 1 - P(t, Tn) - strike * annuity(t) per unit of\n# notional. The decision is a least-squares regression of the continuation\n# value on that exercise value (Hull-White has one factor: the swap's value\n# says where the curve is), considered only where exercising pays. The price\n# is a lower bound, the rule estimated; the Hull-White lattice prices the\n# same trade by backward induction (the test).\n\n2027-01-04\n    strike = 0.046\n    notional = 10000000\n    side = 1\n\n2028-01-04\n    value = side * (1 - df(2033-01-04) - strike * (yf(2028-01-04, 2029-01-04) * df(2029-01-04) + yf(2029-01-04, 2030-01-04) * df(2030-01-04) + yf(2030-01-04, 2031-01-06) * df(2031-01-06) + yf(2031-01-06, 2032-01-05) * df(2032-01-05) + yf(2032-01-05, 2033-01-04) * df(2033-01-04)))\n    if value > 0 and exercise(value) then\n        pays notional * value\n    endIf\n\n2029-01-04\n    value = side * (1 - df(2033-01-04) - strike * (yf(2029-01-04, 2030-01-04) * df(2030-01-04) + yf(2030-01-04, 2031-01-06) * df(2031-01-06) + yf(2031-01-06, 2032-01-05) * df(2032-01-05) + yf(2032-01-05, 2033-01-04) * df(2033-01-04)))\n    if value > 0 and exercise(value) then\n        pays notional * value\n    endIf\n\n2030-01-04\n    value = side * (1 - df(2033-01-04) - strike * (yf(2030-01-04, 2031-01-06) * df(2031-01-06) + yf(2031-01-06, 2032-01-05) * df(2032-01-05) + yf(2032-01-05, 2033-01-04) * df(2033-01-04)))\n    if value > 0 and exercise(value) then\n        pays notional * value\n    endIf\n\n2031-01-06\n    value = side * (1 - df(2033-01-04) - strike * (yf(2031-01-06, 2032-01-05) * df(2032-01-05) + yf(2032-01-05, 2033-01-04) * df(2033-01-04)))\n    if value > 0 and exercise(value) then\n        pays notional * value\n    endIf\n\n2032-01-05\n    value = side * (1 - df(2033-01-04) - strike * (yf(2032-01-05, 2033-01-04) * df(2033-01-04)))\n    if value > 0 and exercise(value) then\n        pays notional * value\n    endIf\n",
 		"maturity": 6.0014,
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Bermudan swaption",
+					"typed": "Analytic: no closed form for Bermudan swaption"
+				},
+				"later": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Bermudan swaption",
+					"typed": "PDE: no PDE for Bermudan swaption"
+				},
+				"later": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				}
+			}
+		},
+		"defaultMethod": "mc",
 		"market": "rates",
 		"curve": "sofr"
 	},
@@ -384,7 +934,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Best-of call",
+					"typed": "Analytic: no closed form for Best-of call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Best-of call",
+					"typed": "Analytic: no closed form for Best-of call"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Best-of call",
+					"typed": "PDE: no PDE for Best-of call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Best-of call",
+					"typed": "PDE: no PDE for Best-of call"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "bonus-certificate",
@@ -421,7 +1021,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Bonus certificate",
+					"typed": "Analytic: no closed form for Bonus certificate"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Bonus certificate",
+					"typed": "Analytic: no closed form for Bonus certificate"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Bonus certificate",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Bonus certificate",
+					"typed": "PDE: no PDE for Bonus certificate"
+				},
+				"later": {
+					"market": "PDE: no PDE for Bonus certificate",
+					"typed": "PDE: no PDE for Bonus certificate"
+				},
+				"already": {
+					"market": "PDE: no PDE for Bonus certificate",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "call-spread",
@@ -452,7 +1102,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Call spread (capped call)",
+					"typed": "Analytic: no closed form for Call spread (capped call)"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Call spread (capped call)",
+					"typed": "Analytic: no closed form for Call spread (capped call)"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Call spread (capped call)",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Call spread (capped call)",
+					"typed": "PDE: no PDE for Call spread (capped call)"
+				},
+				"later": {
+					"market": "PDE: no PDE for Call spread (capped call)",
+					"typed": "PDE: no PDE for Call spread (capped call)"
+				},
+				"already": {
+					"market": "PDE: no PDE for Call spread (capped call)",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "capital-protected-note",
@@ -489,7 +1189,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Capital-protected note",
+					"typed": "Analytic: no closed form for Capital-protected note"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Capital-protected note",
+					"typed": "Analytic: no closed form for Capital-protected note"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Capital-protected note",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Capital-protected note",
+					"typed": "PDE: no PDE for Capital-protected note"
+				},
+				"later": {
+					"market": "PDE: no PDE for Capital-protected note",
+					"typed": "PDE: no PDE for Capital-protected note"
+				},
+				"already": {
+					"market": "PDE: no PDE for Capital-protected note",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "chooser",
@@ -515,7 +1265,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 1
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Chooser option",
+					"typed": "Analytic: no closed form for Chooser option"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Chooser option",
+					"typed": "Analytic: no closed form for Chooser option"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Chooser option",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Chooser option",
+					"typed": "PDE: no PDE for Chooser option"
+				},
+				"later": {
+					"market": "PDE: no PDE for Chooser option",
+					"typed": "PDE: no PDE for Chooser option"
+				},
+				"already": {
+					"market": "PDE: no PDE for Chooser option",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "cliquet",
@@ -553,7 +1353,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Locally capped cliquet",
+					"typed": "Analytic: no closed form for Locally capped cliquet"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Locally capped cliquet",
+					"typed": "Analytic: no closed form for Locally capped cliquet"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Locally capped cliquet",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Locally capped cliquet",
+					"typed": "PDE: no PDE for Locally capped cliquet"
+				},
+				"later": {
+					"market": "PDE: no PDE for Locally capped cliquet",
+					"typed": "PDE: no PDE for Locally capped cliquet"
+				},
+				"already": {
+					"market": "PDE: no PDE for Locally capped cliquet",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "compound",
@@ -585,7 +1435,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 1
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Compound option (call on a call)",
+					"typed": "Analytic: no closed form for Compound option (call on a call)"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Compound option (call on a call)",
+					"typed": "Analytic: no closed form for Compound option (call on a call)"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Compound option (call on a call)",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Compound option (call on a call)",
+					"typed": "PDE: no PDE for Compound option (call on a call)"
+				},
+				"later": {
+					"market": "PDE: no PDE for Compound option (call on a call)",
+					"typed": "PDE: no PDE for Compound option (call on a call)"
+				},
+				"already": {
+					"market": "PDE: no PDE for Compound option (call on a call)",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "corridor-variance-swap",
@@ -629,7 +1529,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Corridor variance swap",
+					"typed": "Analytic: no closed form for Corridor variance swap"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Corridor variance swap",
+					"typed": "Analytic: no closed form for Corridor variance swap"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Corridor variance swap",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Corridor variance swap",
+					"typed": "PDE: no PDE for Corridor variance swap"
+				},
+				"later": {
+					"market": "PDE: no PDE for Corridor variance swap",
+					"typed": "PDE: no PDE for Corridor variance swap"
+				},
+				"already": {
+					"market": "PDE: no PDE for Corridor variance swap",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "digital-call",
@@ -661,7 +1611,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "digital-put",
@@ -693,7 +1693,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "discount-certificate",
@@ -724,7 +1774,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Discount certificate",
+					"typed": "Analytic: no closed form for Discount certificate"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Discount certificate",
+					"typed": "Analytic: no closed form for Discount certificate"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Discount certificate",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Discount certificate",
+					"typed": "PDE: no PDE for Discount certificate"
+				},
+				"later": {
+					"market": "PDE: no PDE for Discount certificate",
+					"typed": "PDE: no PDE for Discount certificate"
+				},
+				"already": {
+					"market": "PDE: no PDE for Discount certificate",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "dispersion-swap",
@@ -756,7 +1856,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Dispersion swap",
+					"typed": "Analytic: no closed form for Dispersion swap"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Dispersion swap",
+					"typed": "Analytic: no closed form for Dispersion swap"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Dispersion swap",
+					"typed": "PDE: no PDE for Dispersion swap"
+				},
+				"later": {
+					"market": "PDE: no PDE for Dispersion swap",
+					"typed": "PDE: no PDE for Dispersion swap"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "double-barrier-call",
@@ -794,7 +1944,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Double knock-out call",
+					"typed": "Analytic: no closed form for Double knock-out call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Double knock-out call",
+					"typed": "Analytic: no closed form for Double knock-out call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Double knock-out call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "double-no-touch",
@@ -832,7 +2032,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Double no-touch",
+					"typed": "Analytic: no closed form for Double no-touch"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Double no-touch",
+					"typed": "Analytic: no closed form for Double no-touch"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Double no-touch",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "down-and-in-put",
@@ -864,7 +2114,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Down-and-in put",
+					"typed": "Analytic: no closed form for Down-and-in put"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Down-and-in put",
+					"typed": "Analytic: no closed form for Down-and-in put"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Down-and-in put",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "equity-forward",
@@ -895,7 +2195,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Equity forward",
+					"typed": "PDE: no PDE for Equity forward"
+				},
+				"later": {
+					"market": "PDE: no PDE for Equity forward",
+					"typed": "PDE: no PDE for Equity forward"
+				},
+				"already": {
+					"market": "PDE: no PDE for Equity forward",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "european-call",
@@ -921,7 +2271,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: a forward start depends on the forward smile, which the closed form does not read: it prices one under a flat vol, typed",
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "european-put",
@@ -947,7 +2347,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: a forward start depends on the forward smile, which the closed form does not read: it prices one under a flat vol, typed",
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "european-swaption",
@@ -981,6 +2431,56 @@
 		],
 		"script": "# At expiry the swap starting then is worth, per unit of notional,\n# 1 - P(T0, Tn) - strike * annuity (one curve: SOFR discounts and projects),\n# its annuity the sum of yf * df over the annual fixed dates. The holder\n# enters it if it is worth more than nothing. df() on the expiry date reads\n# the bond prices the simulated short rate gives that day: Hull-White on the\n# USD SOFR curve, (a, sigma) calibrated to the at-the-money swaption vols\n# implied from the trades DTCC published.\n\n2027-01-04\n    strike = 0.046\n    notional = 10000000\n    side = 1\n\n2028-01-04\n    annuity = yf(2028-01-04, 2029-01-04) * df(2029-01-04) + yf(2029-01-04, 2030-01-04) * df(2030-01-04) + yf(2030-01-04, 2031-01-06) * df(2031-01-06) + yf(2031-01-06, 2032-01-05) * df(2032-01-05) + yf(2032-01-05, 2033-01-04) * df(2033-01-04)\n    swap = 1 - df(2033-01-04) - strike * annuity\n    pays notional * max(side * swap, 0)\n",
 		"maturity": 6.0014,
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for European swaption",
+					"typed": "PDE: no PDE for European swaption"
+				},
+				"later": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				}
+			}
+		},
+		"defaultMethod": "mc",
 		"market": "rates",
 		"curve": "sofr"
 	},
@@ -1013,7 +2513,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Everest",
+					"typed": "Analytic: no closed form for Everest"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Everest",
+					"typed": "Analytic: no closed form for Everest"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Everest",
+					"typed": "PDE: no PDE for Everest"
+				},
+				"later": {
+					"market": "PDE: no PDE for Everest",
+					"typed": "PDE: no PDE for Everest"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "fixed-lookback-call",
@@ -1039,7 +2589,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1W",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Fixed-strike lookback call",
+					"typed": "Analytic: no closed form for Fixed-strike lookback call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Fixed-strike lookback call",
+					"typed": "Analytic: no closed form for Fixed-strike lookback call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Fixed-strike lookback call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Fixed-strike lookback call",
+					"typed": "PDE: no PDE for Fixed-strike lookback call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Fixed-strike lookback call",
+					"typed": "PDE: no PDE for Fixed-strike lookback call"
+				},
+				"already": {
+					"market": "PDE: no PDE for Fixed-strike lookback call",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "fixed-rate-bond",
@@ -1067,6 +2667,56 @@
 		],
 		"script": "# Semiannual coupons of coupon / 2 of the face value, the last with the face\n# value. Priced on the government curve of the chosen currency.\n\n2027-01-04\n    coupon = 0.04\n    notional = 100\n\nschedule(2027-07-05, 2031-07-04, 6M, US, MF)\n    pays notional * coupon / 2\n\n2032-01-05\n    pays notional * (1 + coupon / 2)\n",
 		"maturity": 5.0021,
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Fixed-rate bond",
+					"typed": "PDE: no PDE for Fixed-rate bond"
+				},
+				"later": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				}
+			}
+		},
+		"defaultMethod": "mc",
 		"market": "rates"
 	},
 	{
@@ -1086,7 +2736,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Floating-strike lookback call",
+					"typed": "Analytic: no closed form for Floating-strike lookback call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Floating-strike lookback call",
+					"typed": "Analytic: no closed form for Floating-strike lookback call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Floating-strike lookback call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Floating-strike lookback call",
+					"typed": "PDE: no PDE for Floating-strike lookback call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Floating-strike lookback call",
+					"typed": "PDE: no PDE for Floating-strike lookback call"
+				},
+				"already": {
+					"market": "PDE: no PDE for Floating-strike lookback call",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "forward-start-call",
@@ -1111,7 +2811,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 1
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Forward-start call",
+					"typed": "Analytic: no closed form for Forward-start call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Forward-start call",
+					"typed": "Analytic: no closed form for Forward-start call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Forward-start call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Forward-start call",
+					"typed": "PDE: no PDE for Forward-start call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Forward-start call",
+					"typed": "PDE: no PDE for Forward-start call"
+				},
+				"already": {
+					"market": "PDE: no PDE for Forward-start call",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "globally-floored-cliquet",
@@ -1155,7 +2905,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1M",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Globally floored cliquet",
+					"typed": "Analytic: no closed form for Globally floored cliquet"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Globally floored cliquet",
+					"typed": "Analytic: no closed form for Globally floored cliquet"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Globally floored cliquet",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Globally floored cliquet",
+					"typed": "PDE: no PDE for Globally floored cliquet"
+				},
+				"later": {
+					"market": "PDE: no PDE for Globally floored cliquet",
+					"typed": "PDE: no PDE for Globally floored cliquet"
+				},
+				"already": {
+					"market": "PDE: no PDE for Globally floored cliquet",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "himalaya",
@@ -1186,7 +2986,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Himalaya",
+					"typed": "Analytic: no closed form for Himalaya"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Himalaya",
+					"typed": "Analytic: no closed form for Himalaya"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Himalaya",
+					"typed": "PDE: no PDE for Himalaya"
+				},
+				"later": {
+					"market": "PDE: no PDE for Himalaya",
+					"typed": "PDE: no PDE for Himalaya"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "interest-rate-swap",
@@ -1220,6 +3070,56 @@
 		],
 		"script": "# Each year the floating leg pays SOFR compounded over the period, worth\n# 1 / P(start, end) - 1 at its start: fwdRate(start, end) * yf(start, end),\n# paid at the end, hence the df(end). A payer swap pays the fixed rate and\n# receives the floating one. Priced on the USD SOFR curve bootstrapped from\n# the swaps DTCC published (one curve discounts and projects: SOFR is the\n# overnight rate), the short rate's Hull-White calibrated to the swaptions\n# traded with them; a swap does not depend on the rate's volatility.\n\n2027-01-04\n    fixed_rate = 0.046\n    notional = 10000000\n    side = 1\n    pays side * notional * (fwdRate(2027-01-04, 2028-01-04) - fixed_rate) * yf(2027-01-04, 2028-01-04) * df(2028-01-04)\n\n2028-01-04\n    pays side * notional * (fwdRate(2028-01-04, 2029-01-04) - fixed_rate) * yf(2028-01-04, 2029-01-04) * df(2029-01-04)\n\n2029-01-04\n    pays side * notional * (fwdRate(2029-01-04, 2030-01-04) - fixed_rate) * yf(2029-01-04, 2030-01-04) * df(2030-01-04)\n\n2030-01-04\n    pays side * notional * (fwdRate(2030-01-04, 2031-01-06) - fixed_rate) * yf(2030-01-04, 2031-01-06) * df(2031-01-06)\n\n2031-01-06\n    pays side * notional * (fwdRate(2031-01-06, 2032-01-05) - fixed_rate) * yf(2031-01-06, 2032-01-05) * df(2032-01-05)\n",
 		"maturity": 5.0021,
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Interest rate swap",
+					"typed": "PDE: no PDE for Interest rate swap"
+				},
+				"later": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				}
+			}
+		},
+		"defaultMethod": "mc",
 		"market": "rates",
 		"curve": "sofr"
 	},
@@ -1246,7 +3146,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Ladder call",
+					"typed": "Analytic: no closed form for Ladder call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Ladder call",
+					"typed": "Analytic: no closed form for Ladder call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Ladder call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Ladder call",
+					"typed": "PDE: no PDE for Ladder call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Ladder call",
+					"typed": "PDE: no PDE for Ladder call"
+				},
+				"already": {
+					"market": "PDE: no PDE for Ladder call",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "napoleon",
@@ -1277,7 +3227,57 @@
 			"observation_schedules": 2,
 			"observation_frequency": "1M",
 			"event_dates": 1
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Napoleon",
+					"typed": "Analytic: no closed form for Napoleon"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Napoleon",
+					"typed": "Analytic: no closed form for Napoleon"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Napoleon",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Napoleon",
+					"typed": "PDE: no PDE for Napoleon"
+				},
+				"later": {
+					"market": "PDE: no PDE for Napoleon",
+					"typed": "PDE: no PDE for Napoleon"
+				},
+				"already": {
+					"market": "PDE: no PDE for Napoleon",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "one-touch",
@@ -1309,7 +3309,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for One-touch (down)",
+					"typed": "Analytic: no closed form for One-touch (down)"
+				},
+				"later": {
+					"market": "Analytic: no closed form for One-touch (down)",
+					"typed": "Analytic: no closed form for One-touch (down)"
+				},
+				"already": {
+					"market": "Analytic: no closed form for One-touch (down)",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "outperformance-option",
@@ -1341,7 +3391,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Outperformance option",
+					"typed": "Analytic: no closed form for Outperformance option"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Outperformance option",
+					"typed": "Analytic: no closed form for Outperformance option"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Outperformance option",
+					"typed": "PDE: no PDE for Outperformance option"
+				},
+				"later": {
+					"market": "PDE: no PDE for Outperformance option",
+					"typed": "PDE: no PDE for Outperformance option"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "phoenix-autocall",
@@ -1391,7 +3491,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Phoenix autocall with memory",
+					"typed": "Analytic: no closed form for Phoenix autocall with memory"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Phoenix autocall with memory",
+					"typed": "Analytic: no closed form for Phoenix autocall with memory"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Phoenix autocall with memory",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Phoenix autocall with memory",
+					"typed": "PDE: no PDE for Phoenix autocall with memory"
+				},
+				"later": {
+					"market": "PDE: no PDE for Phoenix autocall with memory",
+					"typed": "PDE: no PDE for Phoenix autocall with memory"
+				},
+				"already": {
+					"market": "PDE: no PDE for Phoenix autocall with memory",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "quanto-call",
@@ -1424,6 +3574,56 @@
 			"observation_frequency": null,
 			"event_dates": 0
 		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Quanto call",
+					"typed": "Analytic: no closed form for Quanto call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Quanto call",
+					"typed": "Analytic: no closed form for Quanto call"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Quanto call",
+					"typed": "PDE: no PDE for Quanto call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Quanto call",
+					"typed": "PDE: no PDE for Quanto call"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc",
 		"quanto": "USD"
 	},
 	{
@@ -1467,7 +3667,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Rainbow call",
+					"typed": "Analytic: no closed form for Rainbow call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Rainbow call",
+					"typed": "Analytic: no closed form for Rainbow call"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Rainbow call",
+					"typed": "PDE: no PDE for Rainbow call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Rainbow call",
+					"typed": "PDE: no PDE for Rainbow call"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "range-accrual",
@@ -1510,7 +3760,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Range accrual note",
+					"typed": "Analytic: no closed form for Range accrual note"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Range accrual note",
+					"typed": "Analytic: no closed form for Range accrual note"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Range accrual note",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Range accrual note",
+					"typed": "PDE: no PDE for Range accrual note"
+				},
+				"later": {
+					"market": "PDE: no PDE for Range accrual note",
+					"typed": "PDE: no PDE for Range accrual note"
+				},
+				"already": {
+					"market": "PDE: no PDE for Range accrual note",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "reverse-cliquet",
@@ -1541,7 +3841,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1M",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Reverse cliquet",
+					"typed": "Analytic: no closed form for Reverse cliquet"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Reverse cliquet",
+					"typed": "Analytic: no closed form for Reverse cliquet"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Reverse cliquet",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Reverse cliquet",
+					"typed": "PDE: no PDE for Reverse cliquet"
+				},
+				"later": {
+					"market": "PDE: no PDE for Reverse cliquet",
+					"typed": "PDE: no PDE for Reverse cliquet"
+				},
+				"already": {
+					"market": "PDE: no PDE for Reverse cliquet",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "reverse-convertible",
@@ -1578,7 +3928,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Reverse convertible",
+					"typed": "Analytic: no closed form for Reverse convertible"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Reverse convertible",
+					"typed": "Analytic: no closed form for Reverse convertible"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Reverse convertible",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Reverse convertible",
+					"typed": "PDE: no PDE for Reverse convertible"
+				},
+				"later": {
+					"market": "PDE: no PDE for Reverse convertible",
+					"typed": "PDE: no PDE for Reverse convertible"
+				},
+				"already": {
+					"market": "PDE: no PDE for Reverse convertible",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "shark-fin",
@@ -1622,7 +4022,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Shark fin note",
+					"typed": "Analytic: no closed form for Shark fin note"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Shark fin note",
+					"typed": "Analytic: no closed form for Shark fin note"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Shark fin note",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Shark fin note",
+					"typed": "PDE: no PDE for Shark fin note"
+				},
+				"later": {
+					"market": "PDE: no PDE for Shark fin note",
+					"typed": "PDE: no PDE for Shark fin note"
+				},
+				"already": {
+					"market": "PDE: no PDE for Shark fin note",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "twin-win",
@@ -1653,7 +4103,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Twin-win certificate",
+					"typed": "Analytic: no closed form for Twin-win certificate"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Twin-win certificate",
+					"typed": "Analytic: no closed form for Twin-win certificate"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Twin-win certificate",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Twin-win certificate",
+					"typed": "PDE: no PDE for Twin-win certificate"
+				},
+				"later": {
+					"market": "PDE: no PDE for Twin-win certificate",
+					"typed": "PDE: no PDE for Twin-win certificate"
+				},
+				"already": {
+					"market": "PDE: no PDE for Twin-win certificate",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "up-and-out-call",
@@ -1685,7 +4185,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Up-and-out call",
+					"typed": "Analytic: no closed form for Up-and-out call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Up-and-out call",
+					"typed": "Analytic: no closed form for Up-and-out call"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Up-and-out call",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "PDE: does not cover a product starting later (a forward start)",
+					"typed": "PDE: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": null,
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "pde"
 	},
 	{
 		"slug": "variance-swap",
@@ -1717,7 +4267,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: its fair variance on a market is the smile's log-contract, which the closed form does not replicate: it takes a typed flat vol",
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
+				},
+				"already": {
+					"market": "Analytic: does not cover a product already started",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Variance swap",
+					"typed": "PDE: no PDE for Variance swap"
+				},
+				"later": {
+					"market": "PDE: no PDE for Variance swap",
+					"typed": "PDE: no PDE for Variance swap"
+				},
+				"already": {
+					"market": "PDE: no PDE for Variance swap",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "volatility-swap",
@@ -1749,7 +4349,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Volatility swap",
+					"typed": "Analytic: no closed form for Volatility swap"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Volatility swap",
+					"typed": "Analytic: no closed form for Volatility swap"
+				},
+				"already": {
+					"market": "Analytic: no closed form for Volatility swap",
+					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Volatility swap",
+					"typed": "PDE: no PDE for Volatility swap"
+				},
+				"later": {
+					"market": "PDE: no PDE for Volatility swap",
+					"typed": "PDE: no PDE for Volatility swap"
+				},
+				"already": {
+					"market": "PDE: no PDE for Volatility swap",
+					"typed": "PDE: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": null,
+					"typed": "Monte Carlo: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "worst-of-autocall",
@@ -1798,7 +4448,57 @@
 			"observation_schedules": 1,
 			"observation_frequency": "3M",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Worst-of Phoenix autocall",
+					"typed": "Analytic: no closed form for Worst-of Phoenix autocall"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Worst-of Phoenix autocall",
+					"typed": "Analytic: no closed form for Worst-of Phoenix autocall"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Worst-of Phoenix autocall",
+					"typed": "PDE: no PDE for Worst-of Phoenix autocall"
+				},
+				"later": {
+					"market": "PDE: no PDE for Worst-of Phoenix autocall",
+					"typed": "PDE: no PDE for Worst-of Phoenix autocall"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "worst-of-call",
@@ -1830,7 +4530,57 @@
 			"observation_schedules": 0,
 			"observation_frequency": null,
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Worst-of call",
+					"typed": "Analytic: no closed form for Worst-of call"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Worst-of call",
+					"typed": "Analytic: no closed form for Worst-of call"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Worst-of call",
+					"typed": "PDE: no PDE for Worst-of call"
+				},
+				"later": {
+					"market": "PDE: no PDE for Worst-of call",
+					"typed": "PDE: no PDE for Worst-of call"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "worst-of-reverse-convertible",
@@ -1867,7 +4617,57 @@
 			"observation_schedules": 2,
 			"observation_frequency": "1D",
 			"event_dates": 0
-		}
+		},
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": "Analytic: no closed form for Worst-of barrier reverse convertible",
+					"typed": "Analytic: no closed form for Worst-of barrier reverse convertible"
+				},
+				"later": {
+					"market": "Analytic: no closed form for Worst-of barrier reverse convertible",
+					"typed": "Analytic: no closed form for Worst-of barrier reverse convertible"
+				},
+				"already": {
+					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Worst-of barrier reverse convertible",
+					"typed": "PDE: no PDE for Worst-of barrier reverse convertible"
+				},
+				"later": {
+					"market": "PDE: no PDE for Worst-of barrier reverse convertible",
+					"typed": "PDE: no PDE for Worst-of barrier reverse convertible"
+				},
+				"already": {
+					"market": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "PDE: no correlated history of its underlyings is stored, so it cannot start in the past"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": null,
+					"typed": null
+				},
+				"already": {
+					"market": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past",
+					"typed": "Monte Carlo: no correlated history of its underlyings is stored, so it cannot start in the past"
+				}
+			}
+		},
+		"defaultMethod": "mc"
 	},
 	{
 		"slug": "zero-coupon-bond",
@@ -1889,6 +4689,56 @@
 		],
 		"script": "# Priced on the government curve of the chosen currency, by Hull-White fitted\n# to it (Monte-Carlo) or by the curve itself (Analytic): the same price, the\n# short rate's volatility only adds noise to a payment that does not depend\n# on it.\n\n2027-01-04\n    notional = 100\n\n2032-01-05\n    pays notional\n",
 		"maturity": 5.0021,
+		"methods": {
+			"analytic": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Analytic: a rates product starts a few days after the valuation date",
+					"typed": "Analytic: a rates product starts a few days after the valuation date"
+				}
+			},
+			"pde": {
+				"now": {
+					"market": "PDE: no PDE for Zero-coupon bond",
+					"typed": "PDE: no PDE for Zero-coupon bond"
+				},
+				"later": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "PDE: a rates product starts a few days after the valuation date",
+					"typed": "PDE: a rates product starts a few days after the valuation date"
+				},
+				"models": [
+					"auto",
+					"local_vol",
+					"black_scholes"
+				]
+			},
+			"mc": {
+				"now": {
+					"market": null,
+					"typed": null
+				},
+				"later": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				},
+				"already": {
+					"market": "Monte Carlo: a rates product starts a few days after the valuation date",
+					"typed": "Monte Carlo: a rates product starts a few days after the valuation date"
+				}
+			}
+		},
+		"defaultMethod": "mc",
 		"market": "rates"
 	}
 ]
