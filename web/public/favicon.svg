@@ -1,5 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- The nav's accent square, carrying a volatility smile. -->
-  <rect width="32" height="32" rx="7" fill="#3987e5"/>
-  <path d="M6 10 C 11 23, 21 23, 26 13" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <!-- The header's "qm" badge: amber square, IBM Plex Mono SemiBold glyphs
+       as outlines (a favicon cannot load the web font). -->
+  <rect width="32" height="32" rx="4" fill="#f2a93b"/>
+  <g fill="#0b0d10" transform="translate(16 16) scale(0.02328 -0.02328) translate(-603.5 -164)">
+    <path d="M403 91H396Q375 44 338.5 16.0Q302 -12 242 -12Q198 -12 161.5 4.5Q125 21 99.0 54.5Q73 88 59.0 139.0Q45 190 45 258Q45 394 99.0 461.0Q153 528 242 528Q302 528 338.5 500.0Q375 472 396 425H403V516H531V-200H403ZM296 90Q318 90 337.5 95.5Q357 101 371.5 111.5Q386 122 394.5 138.5Q403 155 403 177V339Q403 361 394.5 377.5Q386 394 371.5 404.5Q357 415 337.5 420.5Q318 426 296 426Q240 426 209.5 392.0Q179 358 179 299V217Q179 158 209.5 124.0Q240 90 296 90Z"/>
+    <path transform="translate(600 0)" d="M37 0V516H143V445H149Q161 479 183.5 503.5Q206 528 247 528Q286 528 309.0 505.5Q332 483 339 442H344Q357 477 382.5 502.5Q408 528 455 528Q512 528 537.0 487.0Q562 446 562 366V0H457V351Q457 396 444.5 414.0Q432 432 407 432Q384 432 368.5 417.0Q353 402 353 371V0H247V351Q247 396 235.0 414.0Q223 432 198 432Q174 432 158.5 417.0Q143 402 143 371V0Z"/>
+  </g>
 </svg>
