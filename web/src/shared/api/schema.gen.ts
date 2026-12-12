@@ -6360,6 +6360,8 @@ export interface components {
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
             /** Warnings */
@@ -7431,6 +7433,13 @@ export interface components {
              * @enum {string}
              */
             greeks_method: "none" | "aad";
+            /**
+             * Historical Fixings
+             * @description A seasoned script's past fixings: date -> the spot of each underlying on it, for every event on or before the valuation date (an event on the valuation date left out is fixed on the day's spot). Its past events are replayed on them; the flows they paid are not in the price.
+             */
+            historical_fixings?: {
+                [key: string]: number[];
+            } | null;
             /** @description Parameters of model='hull_white' (defaults when omitted). */
             hull_white?: components["schemas"]["HullWhiteInputs"] | null;
             /**
@@ -7703,10 +7712,12 @@ export interface components {
          * ScriptedProductRequest
          * @description Price a product of the script library (api/app/product_library) from
          *     its term sheet: the terms replace the defaults the script declares. An
-         *     equity product starts on the valuation date, its first fixing today's
-         *     spot (levels in % of the initial level are % of today's spot); a rates
-         *     product a few days later. The response carries the script actually
-         *     priced.
+         *     equity product starts on `start` (the valuation date when not given):
+         *     later, it is a forward start; earlier, its past events are fixed on the
+         *     underlying's stored closes; every date past, the response is its
+         *     settlement (`PricingResponse.settlement`), not a price. A rates product
+         *     starts a few days after the valuation date. The response carries the
+         *     script actually priced.
          */
         ScriptedProductRequest: {
             /**
@@ -7892,6 +7903,11 @@ export interface components {
              */
             spot?: number | null;
             /**
+             * Start
+             * @description The product's first date (its strike fixing). After the valuation date: a forward start. Before it: a product already started, its past events fixed on the ticker's stored closes (an explicit error names a missing one); every date past, the response is its settlement. None: the valuation date, the dates moving with it.
+             */
+            start?: string | null;
+            /**
              * Steps Per Year
              * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
              */
@@ -7971,6 +7987,42 @@ export interface components {
             series_id: string;
             /** Value */
             value: number | null;
+        };
+        /** SettledFlow */
+        SettledFlow: {
+            /**
+             * Amount
+             * @description What the event paid, undiscounted, per unit of the product.
+             */
+            amount: number;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+        };
+        /**
+         * Settlement
+         * @description A product whose every date is past (WP 36): what its fixings paid.
+         */
+        Settlement: {
+            /**
+             * Fixings
+             * @description The closes the events were fixed on.
+             */
+            fixings: {
+                [key: string]: number[];
+            };
+            /**
+             * Flows
+             * @description Each event that paid something, at its date.
+             */
+            flows: components["schemas"]["SettledFlow"][];
+            /**
+             * Total
+             * @description The flows added up, not compounded: not a price.
+             */
+            total: number;
         };
         /** SharpeDifference */
         SharpeDifference: {
@@ -8552,6 +8604,8 @@ export interface components {
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             swap: components["schemas"]["SwapResult"];
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
@@ -8716,6 +8770,8 @@ export interface components {
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             swaption: components["schemas"]["SwaptionResult"];
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;

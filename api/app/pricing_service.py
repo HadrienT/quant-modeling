@@ -1,4 +1,3 @@
-import contextvars
 import math
 import re
 import time
@@ -48,6 +47,8 @@ from .schemas import (
     ScriptValidateRequest,
     ScriptValidateResponse,
     ScriptedProductRequest,
+    SettledFlow,
+    Settlement,
     SwaptionVolFit,
     UnderlyingUsed,
     VanillaRequest,
@@ -303,7 +304,7 @@ def validate_script(req: ScriptValidateRequest) -> ScriptValidateResponse:
         n = qm.validate_script(script, req.valuation_date.isoformat(), req.day_count)[
             "analysis"
         ]["n_underlyings"]
-        script, fixings = _start_today(script, req.valuation_date, [100.0] * n)
+        script, fixings = _fix_past(req, script, req.valuation_date, [100.0] * n, True)
     result = qm.validate_script(
         script,
         req.valuation_date.isoformat(),
@@ -426,37 +427,38 @@ def _local_vol_markets(req: ScriptRequest, m) -> Tuple[Optional[list], str]:
 #: passed to the script engine.
 SCHEDULE_FIELDS = {"end", "observation_frequency", "observation_dates", "event_dates"}
 
-#: Set while a library product whose term sheet fixed its dates in the
-#: calendar is priced (explicit dates or an end date, WP 36): its start then
-#: moves to the valuation date alone, every other date staying where the
-#: term sheet put it.
-DATES_FIXED: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "dates_fixed", default=False
-)
 
+def _fix_past(
+    req, script: str, valuation_date, spots: List[float], start_today: bool
+) -> Tuple[str, Dict]:
+    """The script as priced, with the fixings of its events on or before the
+    valuation date.
 
-def _start_today(script: str, valuation_date, spots: List[float]) -> Tuple[str, Dict]:
-    """A library product's script started on the valuation date, fixed on
-    today's spot(s) -- the levels in % of the initial level are then % of
-    today's spot, a true European rather than a forward start. Its dates
-    move with its first (product_templates.start_on), unless the term sheet
-    fixed them (DATES_FIXED): then only the start moves."""
-    from . import product_templates, term_schedule
+    A request carrying `historical_fixings` (a term sheet's past events on
+    the stored closes, WP 36, or a seasoned script's fixings typed by hand)
+    keeps its dates where they are: the fixings given are used, and the
+    valuation date, when not among them, is fixed on the day's spot(s).
+    Otherwise, a library product started today (`start_today`) has its dates
+    moved with its first onto the valuation date
+    (product_templates.start_on), fixed there on the day's spot(s) -- the
+    levels in % of the initial level are then % of today's spot, a true
+    European rather than a forward start."""
+    from . import product_templates
 
-    if DATES_FIXED.get():
-        first = term_schedule.events(script)[0]
-        later = [d for e in term_schedule.events(script)[1:] for d in e.dates]
-        if later and min(later) <= valuation_date:
-            raise ValueError(
-                f"the schedule's dates must fall after the valuation date "
-                f"{valuation_date.isoformat()}; the first is {min(later).isoformat()}"
-            )
-        lines = script.splitlines()
-        lines[first.line] = valuation_date.isoformat()
-        script = "\n".join(lines) + "\n"
-    else:
+    today = valuation_date.isoformat()
+    given = getattr(req, "historical_fixings", None)
+    if given is None:
+        if not start_today:
+            return script, {}
         script = product_templates.start_on(script, valuation_date)
-    return script, {valuation_date.isoformat(): [float(s) for s in spots]}
+        return script, {today: [float(s) for s in spots]}
+    fixings = {
+        d.isoformat(): [float(x) for x in v]
+        for d, v in given.items()
+        if d <= valuation_date
+    }
+    fixings.setdefault(today, [float(s) for s in spots])
+    return script, fixings
 
 
 def _price_multi_asset(
@@ -588,9 +590,9 @@ def _price_multi_asset(
             T_grids=[lv.T_grid for lv in surfaces],
             sigma_loc_flats=[lv.sigma_loc_flat for lv in surfaces],
         )
-    script, fixings = req.script, {}
-    if start_today:
-        script, fixings = _start_today(script, valuation_date, [u.spot for u in used])
+    script, fixings = _fix_past(
+        req, req.script, valuation_date, [u.spot for u in used], start_today
+    )
     with (
         phase("engine"),
         tracer.start_as_current_span(
@@ -1139,7 +1141,9 @@ _BP = 1e-4
 def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
     """A library product from its term sheet (product_templates.py): the
     script is rendered with the terms, then priced like any script (or by
-    its closed form, engine='analytic')."""
+    its closed form, engine='analytic'). Started before the valuation date,
+    its past events are fixed on the stored closes; every date past, the
+    response is its settlement (place_term_sheet)."""
     from . import product_templates
 
     if req.precision is not None and req.engine == "mc":
@@ -1147,13 +1151,6 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
             req, price_scripted_product, _market_quotes(req)
         )
     template = product_templates.get(req.product)
-    schedule = term_sheet_schedule(req)
-    if schedule is not None and not schedule.is_empty():
-        token = DATES_FIXED.set(True)
-        try:
-            return _price_scripted_product(req, template)
-        finally:
-            DATES_FIXED.reset(token)
     return _price_scripted_product(req, template)
 
 
@@ -1169,15 +1166,25 @@ def term_sheet_schedule(req) -> "product_templates.Schedule":
     )
 
 
+def dated(req) -> bool:
+    """Whether the term sheet puts the product's dates in the calendar (a
+    start or a schedule): they then stay where it puts them. Otherwise the
+    product starts on the valuation date, its dates moving with it."""
+    return (
+        getattr(req, "start", None) is not None
+        or not term_sheet_schedule(req).is_empty()
+    )
+
+
 def render_term_sheet(req, valuation_date, start=None) -> str:
     """The request's library script: its terms, its length and its dates.
-    With a schedule, the dates are absolute and the product starts on
-    `start` (the valuation date when not given)."""
+    Dated (`dated`), the product starts on the term sheet's start, else on
+    `start`, else on the valuation date."""
     from . import product_templates
 
     schedule = term_sheet_schedule(req)
-    if not schedule.is_empty() and start is None:
-        start = valuation_date
+    if dated(req):
+        start = getattr(req, "start", None) or start or valuation_date
     return product_templates.render(
         req.product,
         req.terms,
@@ -1189,9 +1196,155 @@ def render_term_sheet(req, valuation_date, start=None) -> str:
     )
 
 
+class Placed:
+    """A library term sheet placed against the valuation date (WP 36, D3)."""
+
+    def __init__(self, script, fixings=None, settlement=None, warnings=()):
+        #: the dated script
+        self.script = script
+        #: ISO date -> [close] of the events before the valuation date; None
+        #: when the term sheet is not dated (the product then starts today)
+        self.fixings = fixings
+        #: every date past: the settled flows (schemas.Settlement)
+        self.settlement = settlement
+        self.warnings = list(warnings)
+
+
+def place_term_sheet(req, template) -> Placed:
+    """The term sheet's script and what the past fixed of it.
+
+    - Not dated: the script started today, as the Pricing page's default.
+    - Starting on or after the valuation date: nothing is fixed yet (an
+      event on the valuation date is fixed on the day's spot when priced).
+    - Started before: its events before the valuation date fixed on the
+      ticker's stored closes (fixings.py), a missing close an error.
+    - Every date on or before the valuation date: settled, on the closes
+      (one on the valuation date itself must be stored for that day).
+    """
+    from . import fixings as fixings_of
+    from . import portfolio_scripts
+
+    val = req.valuation_date
+    if not dated(req):
+        return Placed(render_term_sheet(req, val))
+    if template.market == "rates":
+        raise ValueError(
+            f"'{template.slug}' is a rates product: it starts a few days after the "
+            "valuation date, its dates set by `maturity` and `expiry`; it takes no "
+            "`start`"
+        )
+    script = render_term_sheet(req, val)
+    start = req.start or val
+    dates = portfolio_scripts.event_dates(script, start)
+    if start >= val:
+        return Placed(script, {})
+    if template.underlyings > 1 or template.quanto:
+        raise ValueError(
+            f"'{template.title}' is on several underlyings or a quanto: it can only "
+            "start on or after the valuation date (no correlated history of the "
+            "underlyings is stored)"
+        )
+    if not req.ticker:
+        raise ValueError(
+            f"started on {start.isoformat()}, before the valuation date: its past "
+            "fixings are the stored closes of a `ticker`, which this request lacks"
+        )
+    closes = fixings_of.stored(req.ticker, start)
+    expired = dates[-1] <= val
+    past = fixings_of.from_closes(
+        [d for d in dates if d < val or (expired and d == val)],
+        val,
+        closes,
+        req.ticker.upper(),
+    )
+    if expired and val in dates:
+        got = closes.at(val)
+        if got is None or got[0] != val:
+            raise fixings_of.MissingFixing(
+                f"the product's last date is the valuation date {val.isoformat()}, "
+                f"whose close for {req.ticker.upper()} is not stored yet: its "
+                "settlement waits for it"
+            )
+    warnings = []
+    if past.stale:
+        warnings.append(
+            ModelWarning(
+                code="stale_fixing",
+                severity="info",
+                message=f"{past.stale} past date(s) had no {req.ticker.upper()} "
+                "close: each took the last close before it.",
+            )
+        )
+    if expired:
+        return Placed(script, past.fixings, _settle(req, script, past), warnings)
+    warnings.append(
+        ModelWarning(
+            code="started",
+            severity="info",
+            message=f"Started on {start.isoformat()}: {len(past.done)} past "
+            f"fixing(s) on {req.ticker.upper()}'s stored closes; the flows they "
+            "paid are not in the price.",
+        )
+    )
+    return Placed(script, past.fixings, None, warnings)
+
+
+def _settle(req, script: str, past) -> "Settlement":
+    """Every date past: what the fixings paid, flow by flow (WP 36, D3)."""
+    try:
+        out = qm.validate_script(
+            script,
+            req.valuation_date.isoformat(),
+            req.day_count,
+            historical_fixings=past.fixings,
+        )
+    except RuntimeError as exc:
+        raise ValueError(f"the product cannot be settled: {exc}") from exc
+    return Settlement(
+        flows=[
+            SettledFlow(date=date.fromisoformat(f["date"]), amount=f["amount"])
+            for f in out["historical_flows"]
+        ],
+        total=out["historical_payments"],
+        fixings={d: [c] for d, c in past.done},
+    )
+
+
+def _settled_response(req, placed: Placed) -> PricingResponse:
+    s = placed.settlement
+    when = s.flows[-1].date.isoformat() if s.flows else None
+    return PricingResponse(
+        npv=s.total,
+        settlement=s,
+        greeks=Greeks(),
+        diagnostics=f"settled: every date of the product is on or before the "
+        f"valuation date {req.valuation_date.isoformat()}; the flows its fixings "
+        "paid, not compounded" + (f" (last on {when})" if when else ", none paid"),
+        mc_std_error=0.0,
+        warnings=placed.warnings,
+        script=placed.script,
+    )
+
+
 def _price_scripted_product(req, template) -> PricingResponse:
     from . import product_templates
 
+    placed = place_term_sheet(req, template)
+    if placed.settlement is not None:
+        return _settled_response(req, placed)
+    if req.engine in ("pde", "analytic") and placed.fixings is not None:
+        start = req.start or req.valuation_date
+        if start != req.valuation_date:
+            name = "PDE" if req.engine == "pde" else "Analytic"
+            case = (
+                "started later (a forward start)"
+                if start > req.valuation_date
+                else "already started"
+            )
+            raise ValueError(
+                f"{name}: covers a product starting on the valuation date; this one "
+                f"is {case}. Monte Carlo prices it."
+            )
     if req.engine == "pde":
         from . import pde_library
 
@@ -1212,17 +1365,21 @@ def _price_scripted_product(req, template) -> PricingResponse:
         if template.market == "rates":
             return _price_rates_on_the_curve(req)
         return _price_scripted_analytic(req)
-    script = render_term_sheet(req, req.valuation_date)
+    script = placed.script
     fields = req.model_dump(
-        exclude={"product", "terms", "engine", "maturity", "expiry"} | SCHEDULE_FIELDS
+        exclude={"product", "terms", "engine", "maturity", "expiry", "start"}
+        | SCHEDULE_FIELDS
     )
+    if placed.fixings is not None:
+        # dated: the dates stay, the past events fixed on the closes
+        fields["historical_fixings"] = placed.fixings
     if req.hull_white is not None:
         # only what the request set: an unset sigma on the SOFR curve is the
         # calibrated one (_sofr_inputs)
         fields["hull_white"] = req.hull_white.model_dump(exclude_unset=True)
-    # An equity product starts today, fixed on today's spot; a rates product
-    # a few days ahead (its first coupon reads the curve, which a past date
-    # cannot).
+    # An equity product starts today, fixed on today's spot, or where its
+    # term sheet puts it; a rates product a few days ahead (its first coupon
+    # reads the curve, which a past date cannot).
     if template.parts and template.market != "rates":
         schedule = term_sheet_schedule(req)
         parts = product_templates.render_parts(
@@ -1231,16 +1388,20 @@ def _price_scripted_product(req, template) -> PricingResponse:
             req.valuation_date,
             maturity=req.maturity,
             expiry=req.expiry,
-            start=None if schedule.is_empty() else req.valuation_date,
+            start=(req.start or req.valuation_date) if dated(req) else None,
             schedule=schedule,
         )
-        return _price_parts(req, template, script, parts, fields)
-    response = _price_library_script(
-        req, template, script, fields, start_today=template.market != "rates"
-    )
+        response = _price_parts(req, template, script, parts, fields)
+    else:
+        response = _price_library_script(
+            req, template, script, fields, start_today=template.market != "rates"
+        )
     if template.market == "rates" and response.risks:
         response = _rates_risks(response)
-    return response.model_copy(update={"script": response.script or script})
+    update = {"script": response.script or script}
+    if placed.warnings:
+        update["warnings"] = placed.warnings + list(response.warnings)
+    return response.model_copy(update=update)
 
 
 def _price_library_script(
@@ -1794,9 +1955,7 @@ def price_script(
                 "xi": heston["xi"] * scale,
             }
 
-    script, fixings = req.script, {}
-    if start_today:
-        script, fixings = _start_today(script, valuation_date, [spot])
+    script, fixings = _fix_past(req, req.script, valuation_date, [spot], start_today)
     with (
         phase("engine"),
         tracer.start_as_current_span(
@@ -1927,6 +2086,18 @@ def _market_horizon(req, start_today: bool) -> Optional[float]:
     snap = market_snapshot.snapshot_date(req.ticker, req.valuation_date)
     if getattr(req, "script", None) is None:  # a library product's term sheet
         return float(precision.horizon_years(req, snap))
+    if getattr(req, "historical_fixings", None) is not None:
+        # dated (a term sheet's start, a seasoned script): from the market
+        # date to the last date, read before the first so none is past
+        iso = re.findall(r"\d{4}-\d{2}-\d{2}", req.script)
+        before = min(date.fromisoformat(d) for d in iso) - timedelta(days=1)
+        events = qm.validate_script(req.script, before.isoformat(), req.day_count)[
+            "events"
+        ]
+        if not events:
+            return None
+        last = date.fromisoformat(events[-1]["date"])
+        return max((last - snap).days / 365.25, 1.0 / 365.0)
     events = qm.validate_script(req.script, snap.isoformat(), req.day_count)["events"]
     if not events:
         return None
@@ -2138,10 +2309,8 @@ def _recommend(
     started today is read with its first date on the valuation date, fixed on
     today's spot (a strike struck there is a constant, so a European stays a
     European and is not mistaken for a forward start)."""
-    script, fixings = req.script, {}
-    if start_today:
-        spot = market.spot if market is not None else (req.spot or 1.0)
-        script, fixings = _start_today(script, valuation_date, [spot])
+    spot = market.spot if market is not None else (req.spot or 1.0)
+    script, fixings = _fix_past(req, req.script, valuation_date, [spot], start_today)
     return qm.recommend_script_model(
         script,
         valuation_date.isoformat(),

@@ -670,6 +670,14 @@ class ScriptRequest(ScriptPricingInputs):
     """Price a payoff described in text."""
 
     script: str = Field(..., min_length=1, description="The script source text.")
+    historical_fixings: Optional[Dict[date, List[float]]] = Field(
+        None,
+        description="A seasoned script's past fixings: date -> the spot of "
+        "each underlying on it, for every event on or before the valuation "
+        "date (an event on the valuation date left out is fixed on the day's "
+        "spot). Its past events are replayed on them; the flows they paid are "
+        "not in the price.",
+    )
     knock_outs_as_thresholds: bool = Field(
         False,
         description="Price knockOutAbove / knockOutBelow as the thresholds they "
@@ -682,10 +690,12 @@ class ScriptRequest(ScriptPricingInputs):
 class ScriptedProductRequest(ScriptPricingInputs):
     """Price a product of the script library (api/app/product_library) from
     its term sheet: the terms replace the defaults the script declares. An
-    equity product starts on the valuation date, its first fixing today's
-    spot (levels in % of the initial level are % of today's spot); a rates
-    product a few days later. The response carries the script actually
-    priced."""
+    equity product starts on `start` (the valuation date when not given):
+    later, it is a forward start; earlier, its past events are fixed on the
+    underlying's stored closes; every date past, the response is its
+    settlement (`PricingResponse.settlement`), not a price. A rates product
+    starts a few days after the valuation date. The response carries the
+    script actually priced."""
 
     product: str = Field(
         ..., min_length=1, description="Library slug, e.g. 'worst-of-autocall'."
@@ -724,10 +734,18 @@ class ScriptedProductRequest(ScriptPricingInputs):
             "the Pricing page's default for them."
         ),
     )
-    # The term sheet's schedule (blueprint/wp/36-term-sheet-schedules.md,
-    # lot 1): the dates given explicitly or as a regular interval. With any
-    # of these the product starts on the valuation date and every other date
-    # is where the term sheet puts it in the calendar.
+    # The term sheet's start and schedule (blueprint/wp/36-term-sheet-
+    # schedules.md): the dates given explicitly or as a regular interval.
+    # With any of these every date is where the term sheet puts it in the
+    # calendar, the start on `start` (the valuation date when not given).
+    start: Optional[date] = Field(
+        None,
+        description="The product's first date (its strike fixing). After the "
+        "valuation date: a forward start. Before it: a product already "
+        "started, its past events fixed on the ticker's stored closes (an "
+        "explicit error names a missing one); every date past, the response "
+        "is its settlement. None: the valuation date, the dates moving with it.",
+    )
     end: Optional[date] = Field(
         None,
         description="The product's last date, in place of `maturity`: the dates "
@@ -756,6 +774,8 @@ class ScriptedProductRequest(ScriptPricingInputs):
 
     @model_validator(mode="after")
     def _one_length(self):
+        if self.start is not None and self.end is not None and self.end <= self.start:
+            raise ValueError(f"the end {self.end} is not after the start {self.start}")
         if self.end is not None and self.maturity is not None:
             raise ValueError(
                 "give the product's length as `maturity` or `end`, not both"
@@ -1339,8 +1359,34 @@ class PrecisionOutcome(BaseModel):
     note: str = ""
 
 
+class SettledFlow(BaseModel):
+    date: date
+    amount: float = Field(
+        ..., description="What the event paid, undiscounted, per unit of the product."
+    )
+
+
+class Settlement(BaseModel):
+    """A product whose every date is past (WP 36): what its fixings paid."""
+
+    flows: List[SettledFlow] = Field(
+        ..., description="Each event that paid something, at its date."
+    )
+    total: float = Field(
+        ..., description="The flows added up, not compounded: not a price."
+    )
+    fixings: Dict[date, List[float]] = Field(
+        ..., description="The closes the events were fixed on."
+    )
+
+
 class PricingResponse(BaseModel):
     npv: float
+    settlement: Optional[Settlement] = Field(
+        None,
+        description="A library product whose every date is past: its settled "
+        "flows. `npv` is then their sum, undiscounted, and no greek is given.",
+    )
     greeks: Greeks
     bond_analytics: Optional[BondAnalytics] = None
     diagnostics: str

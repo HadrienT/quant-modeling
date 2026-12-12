@@ -2,7 +2,9 @@ import { z } from "zod";
 import type { FieldOverride, ScriptedProduct } from "./types";
 
 /**
- * A library product's dates on the term sheet (blueprint/wp/36, lot 1): its
+ * A library product's dates on the term sheet (blueprint/wp/36, lots 1 and
+ * 2): its start (today, later for a forward start, or earlier for a product
+ * already started, its past fixed on the stored closes), its
  * length as a maturity in years or as an end date, its observations at the
  * product's own frequency, on another regular interval or on dates written
  * out, and its own dated events (an autocall's call dates) one for one.
@@ -59,6 +61,13 @@ export function addScheduleFields(
 	// schema's key order, so the maturity is put back after the choice
 	const maturity = shape.maturity;
 	delete shape.maturity;
+	shape.start = z.string().refine((t) => t === "" || validDate(t), "A date");
+	defaults.start = "";
+	fields.start = {
+		label: "Start date",
+		widget: "date",
+		hint: "Empty: today. Later: a forward start. Earlier: started, its past dates fixed on the stored closes; all past, its settlement.",
+	};
 	shape.length_mode = z.enum(["maturity", "end"]);
 	defaults.length_mode = "maturity";
 	if (maturity) shape.maturity = maturity;
@@ -133,6 +142,7 @@ export function scheduleRequest(
 	v: Record<string, unknown>,
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
+	if (v.start) out.start = String(v.start);
 	if (v.length_mode === "end" && v.end) out.end = String(v.end);
 	if (v.observations === "interval" && v.observation_frequency)
 		out.observation_frequency = String(v.observation_frequency);

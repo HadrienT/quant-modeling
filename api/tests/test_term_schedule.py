@@ -198,23 +198,24 @@ def test_a_term_sheet_with_its_dates_prices_as_the_script_written_by_hand():
     assert product.npv == pytest.approx(script.npv, rel=1e-12)
 
 
-def test_with_fixed_dates_only_the_start_moves_to_the_valuation_date():
+def test_given_fixings_keep_the_dates_and_fix_the_valuation_date_on_the_spot():
     script = "2027-01-04\n    s0 = spot()\n\n2027-06-01\n    x = 1\n\n2028-01-03\n    pays spot() - s0\n"
-    token = pricing_service.DATES_FIXED.set(True)
-    try:
-        moved, fixings = pricing_service._start_today(script, V, [100.0])
-        assert [e.dates[0] for e in ts.events(moved)] == [
-            V,
-            date(2027, 6, 1),
-            date(2028, 1, 3),
-        ]
-        assert fixings == {V.isoformat(): [100.0]}
-        with pytest.raises(ValueError, match="after the valuation date"):
-            pricing_service._start_today(script, date(2027, 7, 1), [100.0])
-    finally:
-        pricing_service.DATES_FIXED.reset(token)
-    # without fixed dates the whole script moves with its start, as before
-    moved, _ = pricing_service._start_today(script, V, [100.0])
+    dated = ScriptRequest(script=script, historical_fixings={}, **TYPED)
+    kept, fixings = pricing_service._fix_past(dated, script, V, [100.0], True)
+    assert kept == script
+    assert fixings == {V.isoformat(): [100.0]}
+    # a fixing after the valuation date is not one yet
+    later = ScriptRequest(
+        script=script,
+        historical_fixings={date(2026, 12, 1): [90.0], date(2027, 1, 4): [95.0]},
+        **TYPED,
+    )
+    _, fixings = pricing_service._fix_past(later, script, V, [100.0], True)
+    assert fixings == {"2026-12-01": [90.0], V.isoformat(): [100.0]}
+    # without fixings the whole script moves with its start, as before
+    moved, _ = pricing_service._fix_past(
+        ScriptRequest(script=script, **TYPED), script, V, [100.0], True
+    )
     assert [e.dates[0] for e in ts.events(moved)] == [
         V,
         date(2027, 5, 28),

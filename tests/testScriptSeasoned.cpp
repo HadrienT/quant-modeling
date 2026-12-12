@@ -61,6 +61,35 @@ namespace quantModeling
         EXPECT_EQ(fresh.historical_payments(), 0.0);
     }
 
+    TEST(ScriptSeasoned, AnExpiredProductIsSettledFlowByFlow)
+    {
+        // every date past (WP 36): the flows one by one, at their dates,
+        // undiscounted, adding up to historical_payments
+        const ValuationContext after{Date::from_iso("2025-06-02")};
+        const auto f = fixings({{"2024-03-01", 100.0},
+                                {"2024-05-01", 104.0},
+                                {"2024-09-02", 97.0},
+                                {"2025-03-03", 112.5}});
+        ScriptedProduct<Real> settled(kCoupons, after, {}, f);
+        const auto &flows = settled.historical_flows();
+        ASSERT_EQ(flows.size(), 4u);
+        EXPECT_EQ(flows[0].first, Date::from_iso("2024-03-01"));
+        EXPECT_EQ(flows[3].first, Date::from_iso("2025-03-03"));
+        EXPECT_DOUBLE_EQ(flows[0].second, 5.0);
+        EXPECT_DOUBLE_EQ(flows[2].second, 5.0);
+        EXPECT_DOUBLE_EQ(flows[3].second, 112.5);
+        EXPECT_DOUBLE_EQ(settled.historical_payments(), 127.5);
+        EXPECT_TRUE(settled.timeline().empty());
+
+        // an event that pays nothing lists no flow
+        const auto otm = fixings({{"2024-03-01", 100.0}, {"2025-03-03", 90.0}});
+        ScriptedProduct<Real> call("2024-03-01\n    k = spot()\n"
+                                   "2025-03-03\n    pays max(spot() - k, 0)\n",
+                                   after, {}, otm);
+        EXPECT_TRUE(call.historical_flows().empty());
+        EXPECT_EQ(call.historical_payments(), 0.0);
+    }
+
     TEST(ScriptSeasoned, APastExerciseDateIsRefusedUnlessTheRightWasNotUsed)
     {
         const auto f = fixings({{"2024-03-01", 100.0}, {"2024-05-01", 90.0}});

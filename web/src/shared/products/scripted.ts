@@ -429,7 +429,7 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 			step: 0.25,
 			hint:
 				p.underlyings > 0 && !p.market
-					? "The product starts today, its levels in % of today's spot; its dates stretch with the maturity."
+					? "Years from the start date (today when empty), its levels in % of the spot there; its dates stretch with the maturity."
 					: undefined,
 		};
 	}

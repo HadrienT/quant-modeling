@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lot 1 delivered (schedules by dates or by interval, §4); lots 2 to 5 remain. Tracking issue: #574. |
+| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lots 1 and 2 delivered (schedules by dates or by interval; start later, already started, settled; §4); lots 3 to 5 remain. Tracking issue: #574. |
 | **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
 | **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
 
@@ -86,6 +86,14 @@ Each lot is one PR; the maintainer reviews it before the next starts.
 - a missing close gives an explicit error;
 - an expired product returns its settled flows (a European: `max(S_T - K, 0)` on the stored close; an autocall called early: its coupons and its redemption at their dates), with no price and no greeks;
 - a product priced on its start date is unchanged against today's price (the page's numbers do not move for the default case).
+
+*Delivered (2026-12-12):*
+- `ScriptedProductRequest.start` places the term sheet (`pricing_service.place_term_sheet`). Not dated (no start, no schedule), the product starts on the valuation date as before, its dates moving with it, so the page's default numbers do not move (tested: a start on the valuation date prices to the same bits). Dated, the dates stay where the term sheet puts them; the events before the valuation date are fixed on the ticker's stored closes, the valuation date on the day's spot.
+- One fixing rule, `api/app/fixings.py`, for the Pricing page and the portfolio's marks: the last close on or before each date (a date with none before it is a `MissingFixing` naming the ticker and the date; a close taken from an earlier day is reported as stale).
+- `ScriptRequest.historical_fixings` lets any script be priced seasoned with fixings typed by hand; the test that a seasoned term sheet equals its script with hand-given fixings uses it.
+- Every date past: `PricingResponse.settlement` lists each flow at its date (`ScriptedProduct::historical_flows`, new in the C++, exposed by `validate_script`), not compounded; `npv` is their sum and no greek is given. A last date on the valuation date waits for that day's close. The front shows a settlement panel in place of the price ("not a price · no method"); greying the method tabs is lot 3's.
+- Analytic and PDE refuse a start other than the valuation date with an explicit error naming Monte Carlo (lot 3 adds their coverage); a rates product refuses `start`; a multi-underlying product or a quanto refuses a past start (no correlated history, §6).
+- `_start_today` and the lot 1 context variable are gone (`_fix_past`). Found on the way: the market horizon (`_market_horizon`, `precision.horizon_years`) ignored a term sheet's start and end; it now runs from the market date to the last date.
 
 **Lot 3 — Coverage of the Analytic and PDE tables.** Coverage declarations (D5), the API errors (D4), the greyed-out selector, the state-from-fixings functions:
 - vanilla: now, later (Rubinstein), already;

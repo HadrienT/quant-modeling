@@ -604,6 +604,13 @@ namespace quantModeling
         /// What the historical events' `pays` added up to, undiscounted: the
         /// cash flows a seasoned product already paid (not in today's price).
         double historical_payments() const { return historical_payments_; }
+        /// The same flows one by one: each historical event that paid
+        /// something, with what it paid (undiscounted, in date order). A
+        /// product whose every event is past is settled by them (WP 36).
+        const std::vector<std::pair<Date, double>> &historical_flows() const
+        {
+            return historical_flows_;
+        }
 
         /// Which model dynamics this script's price depends on (see
         /// scripting/visitors/script_analyzer.hpp) -- input to
@@ -1130,6 +1137,7 @@ namespace quantModeling
             replay.initialize();
 
             Scenario<T> fixing_sample(1);
+            double paid = 0.0;
             for (const scripting::Event &event : historical_events_)
             {
                 const auto it = fixings.find(event.date);
@@ -1144,6 +1152,10 @@ namespace quantModeling
                 replay.set_event(fixing_sample, 0);
                 for (const scripting::ExprTree &statement : event.statements)
                     replay.run(*statement);
+                const double now = to_double(replay.suppressed_payoff());
+                if (now != paid)
+                    historical_flows_.emplace_back(event.date, now - paid);
+                paid = now;
             }
             historical_payments_ = to_double(replay.suppressed_payoff());
             return replay.variables();
@@ -1163,6 +1175,7 @@ namespace quantModeling
             evaluator_; ///< per-path state (§5.4); hard or fuzzy
         std::vector<T> baseline_;
         double historical_payments_ = 0.0;
+        std::vector<std::pair<Date, double>> historical_flows_;
         scripting::Program program_;
         scripting::ir::Script ir_;
         bool compiled_ = false;

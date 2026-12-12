@@ -69,6 +69,19 @@ describe("schedule fields", () => {
 		expect(parseDates("  ")).toEqual([]);
 	});
 
+	it("send the start only when one is given (WP 36 lot 2)", () => {
+		expect(scheduleRequest({ start: "" })).toEqual({});
+		expect(
+			scheduleRequest({
+				start: "2025-03-03",
+				length_mode: "end",
+				end: "2026-03-02",
+			}),
+		).toEqual({ start: "2025-03-03", end: "2026-03-02" });
+		const asian = descriptor("asian-call");
+		expect(asian.defaults.start).toBe("");
+	});
+
 	it("refuse a malformed date list before it reaches the API", () => {
 		const schema = descriptor("asian-call").schema;
 		const ok = schema.safeParse({

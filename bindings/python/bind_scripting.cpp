@@ -766,10 +766,23 @@ static py::dict validate_script(const std::string &script,
     analysis["knock_outs_on_thresholds"] = a.knock_outs_on_thresholds;
     analysis["path_dependent"] = a.path_dependent;
 
+    // The flows the past events paid (undiscounted, at their dates): an
+    // expired product's settlement (WP 36).
+    py::list flows;
+    for (const auto &[when, amount] : product.historical_flows())
+    {
+        py::dict f;
+        f["date"] = when.to_iso();
+        f["amount"] = amount;
+        flows.append(f);
+    }
+
     py::dict out;
     out["events"] = events;
     out["variables"] = variables;
     out["analysis"] = analysis;
+    out["historical_flows"] = flows;
+    out["historical_payments"] = product.historical_payments();
     // What 'auto' picks when the market surface and its stochastic-vol
     // calibration are both available -- the usual case, announced before
     // pricing; price_script's caller reports the actual choice.
