@@ -90,6 +90,43 @@ namespace quantModeling
         EXPECT_EQ(call.historical_payments(), 0.0);
     }
 
+    TEST(ScriptSeasoned, APastKnockOutAndALastStepAreReadOffTheirFixings)
+    {
+        // WP 36: the path up to today is known, so a past knock-out is its
+        // threshold on the fixing and a past lastStepDigital its indicator
+        const char *upAndOut = "2024-03-01\n    s0 = spot()\n"
+                               "2024-05-01\n    knockOutAbove(1.2 * s0)\n"
+                               "2025-03-03\n    knockOutAbove(1.2 * s0)\n    pays max(spot() - s0, 0)\n";
+        const auto knocked = fixings({{"2024-03-01", 100.0}, {"2024-05-01", 121.0}});
+        const auto alive = fixings({{"2024-03-01", 100.0}, {"2024-05-01", 119.0}});
+        const ValuationContext after{Date::from_iso("2025-06-02")};
+        const auto settled = [&](std::map<Date, std::vector<double>> f, double last)
+        {
+            f[Date::from_iso("2025-03-03")] = {last};
+            return ScriptedProduct<Real>(upAndOut, after, {}, f).historical_payments();
+        };
+        EXPECT_EQ(settled(knocked, 110.0), 0.0);
+        EXPECT_DOUBLE_EQ(settled(alive, 110.0), 10.0);
+        EXPECT_EQ(settled(alive, 125.0), 0.0); // knocked out on its last date
+
+        // still alive today: the price runs on, knocked out it is worth nothing
+        PricingSettings ps;
+        ps.mc_paths = 4000;
+        ps.mc_seed = 7;
+        BlackScholesSimModel<Real> m1(100.0, 0.0, 0.0, 0.2), m2(100.0, 0.0, 0.0, 0.2);
+        ScriptedProduct<Real> dead(upAndOut, ctx(), {}, knocked);
+        EXPECT_EQ(simulate<Real>(dead, m1, ps).npv(), 0.0);
+        ScriptedProduct<Real> live(upAndOut, ctx(), {}, alive);
+        EXPECT_GT(simulate<Real>(live, m2, ps).npv(), 0.0);
+
+        const char *digital = "2024-03-01\n    s0 = spot()\n"
+                              "2025-03-03\n    pays 100 * lastStepDigital(s0)\n";
+        const auto up = fixings({{"2024-03-01", 100.0}, {"2025-03-03", 101.0}});
+        const auto down = fixings({{"2024-03-01", 100.0}, {"2025-03-03", 99.0}});
+        EXPECT_DOUBLE_EQ(ScriptedProduct<Real>(digital, after, {}, up).historical_payments(), 100.0);
+        EXPECT_EQ(ScriptedProduct<Real>(digital, after, {}, down).historical_payments(), 0.0);
+    }
+
     TEST(ScriptSeasoned, APastExerciseDateIsRefusedUnlessTheRightWasNotUsed)
     {
         const auto f = fixings({{"2024-03-01", 100.0}, {"2024-05-01", 90.0}});

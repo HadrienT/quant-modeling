@@ -61,6 +61,12 @@ namespace quantModeling::scripting
         /// NodePays's accumulation into payoff_ without disturbing the stack
         /// discipline (the amount is still popped, just discarded).
         void set_suppress_payoff(bool suppress) { suppress_payoff_ = suppress; }
+        /// The replay of fixings already taken (WP 36): a step quantity on a
+        /// past date is read off its fixing, not off a model. A knock-out
+        /// keeps the path (1) or kills it (0) as its threshold does; a
+        /// last-step payoff is the payoff at the fixing. A survival between
+        /// two past fixings stays refused: the path between them is not known.
+        void set_historical(bool historical) { historical_ = historical; }
         /// What the suppressed `pays` added up to since initialize(): the
         /// cash flows of the historical events (deflated by their sample's
         /// numeraire, 1 in the replay: undiscounted).
@@ -191,6 +197,11 @@ namespace quantModeling::scripting
         }
         void visit(const NodeStepQuantity &n) override
         {
+            if (historical_)
+            {
+                on_fixing(n);
+                return;
+            }
             const std::vector<T> &survivals = (*scenario_)[event_index_].monitored;
             if (n.computed_strike()) // the step's forward and variance, the script's strike (issue #363)
             {
@@ -491,7 +502,43 @@ namespace quantModeling::scripting
         std::vector<double> baseline_;
         bool has_baseline_ = false;
         bool suppress_payoff_ = false;
+        bool historical_ = false;
         T suppressed_ = T(0);
+
+        /// A step quantity of a historical event, on its fixing (set_historical).
+        void on_fixing(const NodeStepQuantity &n)
+        {
+            const std::vector<T> &spots = (*scenario_)[event_index_].spots;
+            if (n.asset >= spots.size())
+                throw InvalidInput(std::string(n.function()) + "(): no fixing of underlying " +
+                                   std::to_string(n.asset));
+            const T s = spots[n.asset];
+            T level = T(n.level);
+            if (!n.arguments.empty())
+            {
+                n.arguments[0]->accept(*this);
+                level = pop();
+            }
+            switch (n.kind)
+            {
+                case StepQuantity::KnockOut: // knocked out at or beyond the level
+                    push((n.above ? s >= level : s <= level) ? T(0) : T(1));
+                    return;
+                case StepQuantity::LastStepCall:
+                    push(s > level ? T(s - level) : T(0));
+                    return;
+                case StepQuantity::LastStepPut:
+                    push(level > s ? T(level - s) : T(0));
+                    return;
+                case StepQuantity::LastStepDigital:
+                    push(s > level ? T(1) : T(0));
+                    return;
+                default:
+                    throw InvalidInput(std::string(n.function()) +
+                                       "() on a past date: the path between past fixings is not known; script the "
+                                       "barrier on the fixings instead");
+            }
+        }
 
         ExerciseMode exercise_mode_ = ExerciseMode::Refuse;
         std::size_t exercise_event_ = 0;

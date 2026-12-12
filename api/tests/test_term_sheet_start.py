@@ -231,3 +231,44 @@ def test_the_market_horizon_follows_the_term_sheet():
     assert (
         precision.horizon_years(ScriptedProductRequest(**base, maturity=1.5), V) == 1.5
     )
+
+
+def test_a_knocked_out_barrier_is_worth_nothing_and_a_live_one_runs_on(stored):
+    # the fake closes rise one cent a day: a barrier 2 % above the start is
+    # crossed within the first year, one 30 % above it never
+    common = dict(
+        product="up-and-out-call",
+        start=date(2025, 6, 2),
+        end=date(2027, 6, 1),
+        ticker="SPY",
+        **MC,
+    )
+    knocked = price(terms={"barrier": 1.02}, **common)
+    alive = price(terms={"barrier": 1.3}, **common)
+    assert knocked.npv == 0.0
+    assert alive.npv > 1.0
+
+
+def test_an_expired_digital_settles_on_its_last_close(stored):
+    r = price(
+        product="digital-call",
+        start=date(2025, 3, 3),
+        end=date(2026, 3, 2),
+        ticker="SPY",
+        **MC,
+    )
+    assert [(f.date, f.amount) for f in r.settlement.flows] == [
+        (date(2026, 3, 2), 100.0)
+    ]
+
+
+def test_a_started_american_takes_its_past_dates_as_rights_not_used(stored):
+    r = price(
+        product="american-put",
+        start=date(2026, 6, 1),
+        end=date(2027, 6, 1),
+        ticker="SPY",
+        **MC,
+    )
+    assert r.npv > 0.0
+    assert "past_rights_unexercised" in [w.code for w in r.warnings]

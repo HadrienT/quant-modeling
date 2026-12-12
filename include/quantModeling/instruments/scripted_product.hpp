@@ -264,9 +264,9 @@ namespace quantModeling
             }
             policy_.issuer = has_exercise_ && exercises.front()->issuer;
 
-            if (knock_outs && scripting::has_knock_out(historical_events_))
-                throw InvalidInput("knockOutAbove() / knockOutBelow() on a past date: the path up to the "
-                                   "valuation date is known; script the barrier on the fixings instead");
+            // A knock-out or a last-step payoff on a past date is read off its
+            // fixing by the replay (Evaluator::set_historical, WP 36); a
+            // survival between two past fixings is refused there.
             const std::vector<std::vector<Time>> historical_mats =
                 scripting::DiscountLookupResolver(ctx).resolve(historical_events_);
             for (std::size_t i = 0; i < historical_mats.size(); ++i)
@@ -285,11 +285,12 @@ namespace quantModeling
             const std::vector<std::vector<StepMonitor>> historical_barriers =
                 scripting::StepMonitorResolver().resolve(historical_events_);
             for (std::size_t i = 0; i < historical_barriers.size(); ++i)
-                if (!historical_barriers[i].empty())
-                    throw InvalidInput("ScriptedProduct: survivalAbove() / survivalBelow() on a past date (" +
-                                       historical_events_[i].date.to_iso() +
-                                       "): the path between past fixings is not known; script the barrier "
-                                       "on the fixings instead");
+                for (const StepMonitor &m : historical_barriers[i])
+                    if (m.kind == StepQuantity::Survival)
+                        throw InvalidInput("ScriptedProduct: survivalAbove() / survivalBelow() on a past date (" +
+                                           historical_events_[i].date.to_iso() +
+                                           "): the path between past fixings is not known; script the barrier "
+                                           "on the fixings instead");
 
             // The historical fixings first: a knock-out's level may read
             // them (`barrier * s0`, s0 struck on a past date).
@@ -1134,6 +1135,7 @@ namespace quantModeling
             scripting::Evaluator<T> replay; // always hard (see class doc)
             replay.set_variable_count(n_variables);
             replay.set_suppress_payoff(true);
+            replay.set_historical(true);
             replay.initialize();
 
             Scenario<T> fixing_sample(1);

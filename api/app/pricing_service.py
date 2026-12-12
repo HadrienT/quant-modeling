@@ -637,6 +637,10 @@ def _price_multi_asset(
             second_order=req.second_order and req.greeks_method == "aad",
             terms_as_parameters=library,
             historical_fixings=fixings,
+            # a seasoned product: a past exercise date is a right not used
+            # (an exercise would have closed the position, WP 36)
+            past_rights_unexercised=getattr(req, "historical_fixings", None)
+            is not None,
             knock_outs_as_thresholds=req.knock_outs_as_thresholds,
             **_multilevel(req, model if n > 1 else "black_scholes"),
             **grids,
@@ -1275,6 +1279,15 @@ def place_term_sheet(req, template) -> Placed:
                 "close: each took the last close before it.",
             )
         )
+    if re.search(r"\b(exercise|call)\(", script):
+        warnings.append(
+            ModelWarning(
+                code="past_rights_unexercised",
+                severity="info",
+                message="Its past exercise dates are taken as rights not used: an "
+                "exercise would have ended the product.",
+            )
+        )
     if expired:
         return Placed(script, past.fixings, _settle(req, script, past), warnings)
     warnings.append(
@@ -1297,6 +1310,7 @@ def _settle(req, script: str, past) -> "Settlement":
             req.valuation_date.isoformat(),
             req.day_count,
             historical_fixings=past.fixings,
+            past_rights_unexercised=True,
         )
     except RuntimeError as exc:
         raise ValueError(f"the product cannot be settled: {exc}") from exc
@@ -2008,6 +2022,8 @@ def price_script(
                 second_order=second_order,
                 terms_as_parameters=library,
                 historical_fixings=fixings,
+                past_rights_unexercised=getattr(req, "historical_fixings", None)
+                is not None,
                 variance_scheme=scheme,
                 knock_outs_as_thresholds=req.knock_outs_as_thresholds,
                 # The market's forward curve (WP 32 F5): every date of the
