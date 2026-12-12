@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). No lot started. Tracking issue: #574. |
+| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lots 1 and 2 delivered (schedules by dates or by interval; start later, already started, settled; §4); lots 3 to 5 remain. Tracking issue: #574. |
 | **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
 | **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
 
@@ -74,12 +74,26 @@ Each lot is one PR; the maintainer reviews it before the next starts.
 
 **Lot 1 — Schedules by dates or by interval.** Each template declares its date roles in its header. `ScriptedProductRequest` gains `start` (a date) and, per date role, `dates` or `interval` (start, end or tenor, frequency, calendar, convention). `maturity` in years stays as the interval's shorthand. `render` builds the dated script from them. Tests: for every template, the regular form of its default schedule renders exactly the template's dates; explicit dates are kept as given; an inconsistent schedule (dates out of order, end before start) gives a 422.
 
+*Delivered (2026-12-12), with three departures from the text above:*
+- *The date roles are read from the script, not declared in a header.* `api/app/term_schedule.py` reads them from the template's own lines: its `schedule()` calls are the observation schedules, its other dated events the event dates. A header would be a second description of what the script already says, and could drift from it. The catalog (`scripted.gen.json`) carries what was read, so the form offers only what the product has.
+- *The request fields are flat:* `end` (or `maturity`, not both), `observation_frequency` (a tenor such as `1M`, replacing every `schedule()`'s tenor) or `observation_dates` (replacing the product's one observation schedule), and `event_dates` (one for one with the written dates, strictly increasing). Calendar and convention stay the template's. Observation dates are a set: they are sorted and deduplicated, not refused.
+- *A schedule() is kept on its grid.* The C++ generates a schedule's dates backward from its last date, then adds the first. A new length (stretched in proportion) or a new frequency left the first date off that grid, so the product observed twice a few days apart: on `main`, a three-year worst-of autocall was observed on two consecutive days, a two-year Napoleon too. `term_schedule.snap` moves such a first date onto the nearest grid date when the first period is shorter than 80 % of a tenor; a tested scan over every equity template, 19 lengths and four frequencies finds no stub left.
+- *`start` comes with lot 2.* When a schedule is given, the product starts on the valuation date and every date given is absolute; a date on or before the valuation date gives an error. `_start_today` then moves only the first date, through a context variable that lot 2 removes with it.
+
 **Lot 2 — Start later and already started, by Monte Carlo.** The scripted route takes the start from the term sheet (`_start_today` removed). Past events read their fixings from the database through one function, which the portfolio's `ScriptSpec` marks then also use. The Pricing form gets a start date and a schedule mode. Tests:
 - a forward-start European priced through `european-call` started later equals the `forward-start-call` template;
 - a seasoned product on recorded closes equals the same script priced with the fixings passed by hand;
 - a missing close gives an explicit error;
 - an expired product returns its settled flows (a European: `max(S_T - K, 0)` on the stored close; an autocall called early: its coupons and its redemption at their dates), with no price and no greeks;
 - a product priced on its start date is unchanged against today's price (the page's numbers do not move for the default case).
+
+*Delivered (2026-12-12):*
+- `ScriptedProductRequest.start` places the term sheet (`pricing_service.place_term_sheet`). Not dated (no start, no schedule), the product starts on the valuation date as before, its dates moving with it, so the page's default numbers do not move (tested: a start on the valuation date prices to the same bits). Dated, the dates stay where the term sheet puts them; the events before the valuation date are fixed on the ticker's stored closes, the valuation date on the day's spot.
+- One fixing rule, `api/app/fixings.py`, for the Pricing page and the portfolio's marks: the last close on or before each date (a date with none before it is a `MissingFixing` naming the ticker and the date; a close taken from an earlier day is reported as stale).
+- `ScriptRequest.historical_fixings` lets any script be priced seasoned with fixings typed by hand; the test that a seasoned term sheet equals its script with hand-given fixings uses it.
+- Every date past: `PricingResponse.settlement` lists each flow at its date (`ScriptedProduct::historical_flows`, new in the C++, exposed by `validate_script`), not compounded; `npv` is their sum and no greek is given. A last date on the valuation date waits for that day's close. The front shows a settlement panel in place of the price ("not a price · no method"); greying the method tabs is lot 3's.
+- Analytic and PDE refuse a start other than the valuation date with an explicit error naming Monte Carlo (lot 3 adds their coverage); a rates product refuses `start`; a multi-underlying product or a quanto refuses a past start (no correlated history, §6).
+- `_start_today` and the lot 1 context variable are gone (`_fix_past`). Found on the way: the market horizon (`_market_horizon`, `precision.horizon_years`) ignored a term sheet's start and end; it now runs from the market date to the last date.
 
 **Lot 3 — Coverage of the Analytic and PDE tables.** Coverage declarations (D5), the API errors (D4), the greyed-out selector, the state-from-fixings functions:
 - vanilla: now, later (Rubinstein), already;

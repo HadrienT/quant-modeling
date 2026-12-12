@@ -264,9 +264,9 @@ namespace quantModeling
             }
             policy_.issuer = has_exercise_ && exercises.front()->issuer;
 
-            if (knock_outs && scripting::has_knock_out(historical_events_))
-                throw InvalidInput("knockOutAbove() / knockOutBelow() on a past date: the path up to the "
-                                   "valuation date is known; script the barrier on the fixings instead");
+            // A knock-out or a last-step payoff on a past date is read off its
+            // fixing by the replay (Evaluator::set_historical, WP 36); a
+            // survival between two past fixings is refused there.
             const std::vector<std::vector<Time>> historical_mats =
                 scripting::DiscountLookupResolver(ctx).resolve(historical_events_);
             for (std::size_t i = 0; i < historical_mats.size(); ++i)
@@ -285,11 +285,12 @@ namespace quantModeling
             const std::vector<std::vector<StepMonitor>> historical_barriers =
                 scripting::StepMonitorResolver().resolve(historical_events_);
             for (std::size_t i = 0; i < historical_barriers.size(); ++i)
-                if (!historical_barriers[i].empty())
-                    throw InvalidInput("ScriptedProduct: survivalAbove() / survivalBelow() on a past date (" +
-                                       historical_events_[i].date.to_iso() +
-                                       "): the path between past fixings is not known; script the barrier "
-                                       "on the fixings instead");
+                for (const StepMonitor &m : historical_barriers[i])
+                    if (m.kind == StepQuantity::Survival)
+                        throw InvalidInput("ScriptedProduct: survivalAbove() / survivalBelow() on a past date (" +
+                                           historical_events_[i].date.to_iso() +
+                                           "): the path between past fixings is not known; script the barrier "
+                                           "on the fixings instead");
 
             // The historical fixings first: a knock-out's level may read
             // them (`barrier * s0`, s0 struck on a past date).
@@ -604,6 +605,13 @@ namespace quantModeling
         /// What the historical events' `pays` added up to, undiscounted: the
         /// cash flows a seasoned product already paid (not in today's price).
         double historical_payments() const { return historical_payments_; }
+        /// The same flows one by one: each historical event that paid
+        /// something, with what it paid (undiscounted, in date order). A
+        /// product whose every event is past is settled by them (WP 36).
+        const std::vector<std::pair<Date, double>> &historical_flows() const
+        {
+            return historical_flows_;
+        }
 
         /// Which model dynamics this script's price depends on (see
         /// scripting/visitors/script_analyzer.hpp) -- input to
@@ -1127,9 +1135,11 @@ namespace quantModeling
             scripting::Evaluator<T> replay; // always hard (see class doc)
             replay.set_variable_count(n_variables);
             replay.set_suppress_payoff(true);
+            replay.set_historical(true);
             replay.initialize();
 
             Scenario<T> fixing_sample(1);
+            double paid = 0.0;
             for (const scripting::Event &event : historical_events_)
             {
                 const auto it = fixings.find(event.date);
@@ -1144,6 +1154,10 @@ namespace quantModeling
                 replay.set_event(fixing_sample, 0);
                 for (const scripting::ExprTree &statement : event.statements)
                     replay.run(*statement);
+                const double now = to_double(replay.suppressed_payoff());
+                if (now != paid)
+                    historical_flows_.emplace_back(event.date, now - paid);
+                paid = now;
             }
             historical_payments_ = to_double(replay.suppressed_payoff());
             return replay.variables();
@@ -1163,6 +1177,7 @@ namespace quantModeling
             evaluator_; ///< per-path state (§5.4); hard or fuzzy
         std::vector<T> baseline_;
         double historical_payments_ = 0.0;
+        std::vector<std::pair<Date, double>> historical_flows_;
         scripting::Program program_;
         scripting::ir::Script ir_;
         bool compiled_ = false;

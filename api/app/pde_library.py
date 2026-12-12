@@ -113,9 +113,7 @@ def price(req) -> PricingResponse:
             )
         )
     val = req.valuation_date if typed else market.valuation_date
-    script = product_templates.render(
-        req.product, req.terms, val, maturity=req.maturity, start=val
-    )
+    script = ps.render_term_sheet(req, val, start=val)
     # The script's dates as times from the valuation date: the first date is
     # the start (today), moved a day on so that it is not a past fixing.
     probe = product_templates.start_on(script, val + timedelta(days=1))
