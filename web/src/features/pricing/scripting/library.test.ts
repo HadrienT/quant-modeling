@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { alignToValuationDate } from "./alignDates";
+import {
+	alignToValuationDate,
+	dateLibraryScript,
+	startOnValuationDate,
+	startsOnValuationDate,
+} from "./alignDates";
 import { CATEGORY_ORDER, SCRIPT_LIBRARY } from "./library";
 import { countUnderlyings, underlyingsRequest } from "./underlyings";
 
@@ -52,6 +57,42 @@ describe("alignToValuationDate", () => {
 
 	it("leaves a script without dates alone", () => {
 		expect(alignToValuationDate("x = 1", "2026-09-25")).toBe("x = 1");
+	});
+});
+
+describe("startOnValuationDate", () => {
+	const script =
+		"2027-01-04\n    s0 = spot()\n2028-01-04\n    pays spot() - s0\n";
+
+	it("puts the first date on the valuation date, the spacing kept", () => {
+		const out = startOnValuationDate(script, "2026-12-10");
+		expect(out.match(/\d{4}-\d{2}-\d{2}/g)).toEqual([
+			"2026-12-10",
+			"2027-12-10",
+		]);
+		expect(startsOnValuationDate(out, "2026-12-10")).toBe(true);
+		expect(startsOnValuationDate(script, "2026-12-10")).toBe(false);
+	});
+
+	it("starts the European call today: its strike struck on today's spot (#514)", () => {
+		const call = SCRIPT_LIBRARY.find((p) => p.slug === "european-call")!;
+		const out = dateLibraryScript(call, "2026-12-10");
+		expect(out).toMatch(/^2026-12-10\n {4}strike = 1\.0\n {4}s0 = spot\(\)$/m);
+		expect(startsOnValuationDate(out, "2026-12-10")).toBe(true);
+	});
+
+	it("keeps a forward start's strike date ahead of the valuation date", () => {
+		const fwd = SCRIPT_LIBRARY.find((p) => p.slug === "forward-start-call")!;
+		const out = dateLibraryScript(fwd, "2026-12-10");
+		expect(out).toMatch(/^2027-03-11\n {4}k = strike \* spot\(\)$/m);
+	});
+
+	it("leaves a rates product a week ahead: no discount factor on a fixed date", () => {
+		const swap = SCRIPT_LIBRARY.find((p) => p.slug === "interest-rate-swap")!;
+		const out = dateLibraryScript(swap, "2026-12-10");
+		expect(startsOnValuationDate(out, "2026-12-10")).toBe(false);
+		const first = day(out.match(/\d{4}-\d{2}-\d{2}/)![0]);
+		expect((first - day("2026-12-10")) / 86_400_000).toBeGreaterThanOrEqual(7);
 	});
 });
 

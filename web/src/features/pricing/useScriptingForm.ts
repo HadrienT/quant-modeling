@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react";
 import { type ComputeDevice, usePricing } from "@/shared/api";
 import type { DayCount } from "./ScriptingMarketFields";
-import { alignToValuationDate } from "./scripting/alignDates";
+import {
+	dateLibraryScript,
+	startsOnValuationDate,
+} from "./scripting/alignDates";
 import type { GreeksChoice } from "./scripting/FuzzyFields";
 import { DEFAULT_PRODUCT } from "./scripting/library";
 import { useValidateScript } from "./scripting/useValidateScript";
@@ -29,7 +32,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 export function useScriptingForm() {
 	const [product, setProduct] = useState(DEFAULT_PRODUCT);
 	const [script, setScript] = useState(() =>
-		alignToValuationDate(DEFAULT_PRODUCT.script, today()),
+		dateLibraryScript(DEFAULT_PRODUCT, today()),
 	);
 	const [spot, setSpot] = useState("100");
 	const [ratePct, setRatePct] = useState("");
@@ -66,6 +69,9 @@ export function useScriptingForm() {
 		[error],
 	);
 	const single = singleMarket(market, ticker, spot, divPct, volPct);
+	// An event on the valuation date is fixed on the day's spot (#514): a
+	// library product starts there, its levels struck on today's spot.
+	const startsToday = startsOnValuationDate(script, valuationDate);
 	const submit = () =>
 		setRequest({
 			script,
@@ -84,6 +90,7 @@ export function useScriptingForm() {
 			...(device ? { device } : {}),
 			...(device && device !== "cpu" ? { rng: "philox" } : {}),
 			...(model === "hull_white" ? { hull_white: hw } : {}),
+			...(startsToday ? { historical_fixings: {} } : {}),
 		});
 
 	return {
@@ -100,10 +107,11 @@ export function useScriptingForm() {
 				script,
 				valuation_date: valuationDate,
 				day_count: dayCount,
+				start_today: startsToday,
 			}),
 		pickProduct: (p: typeof DEFAULT_PRODUCT) => {
 			setProduct(p);
-			setScript(alignToValuationDate(p.script, valuationDate));
+			setScript(dateLibraryScript(p, valuationDate));
 		},
 	};
 }
