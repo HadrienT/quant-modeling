@@ -118,7 +118,7 @@ namespace quantModeling
         /// instead of holding them as constants, so that one kernel serves
         /// every set of terms and every number of dates of the same product
         /// shape (blueprint/wp/27-ir-ad.md §6.1, lot L1b). For the scripts
-        /// the library writes (pricers/script_builders); a script a user
+        /// of the product library (api/app/product_library); a script a user
         /// wrote keeps its numbers as constants. Same bits either way.
         bool terms_as_parameters = false;
         /// knockOutAbove / Below as the thresholds they stand for (#369 L2):

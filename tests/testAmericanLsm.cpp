@@ -2,13 +2,16 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/pricers/registry.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
+#include "quantModeling/pricers/script_route.hpp"
+#include "support/library_product.hpp"
 
 #include <cmath>
 #include <string>
 
-// The American option by Longstaff-Schwartz on a script (#313): the route the
-// site prices, a Bermudan on 50 dates a year. The binomial tree stays as its
+// The American option by Longstaff-Schwartz on a script (#313): the product
+// library's american-put and american-call, a Bermudan exercised every week,
+// rendered on one year from 2026-06-01 (tests/library_cases) and priced on
+// the script route, as the site prices them (WP 36 lot 6). The binomial tree stays as its
 // oracle. An estimated exercise rule can only lose value against the optimal
 // one (a lower bound), and a Bermudan is worth less than the American: the
 // price must lie between the European and the tree, close to the tree.
@@ -31,6 +34,16 @@ namespace quantModeling
 
         PricingResult price(const AmericanVanillaBSInput &in, EngineKind engine)
         {
+            if (engine == EngineKind::MonteCarlo)
+            {
+                const auto &c = library_test::rendered(in.is_call ? "american_call_k100_1y" : "american_put_k100_1y");
+                EXPECT_DOUBLE_EQ(library_test::maturity(c), in.maturity);
+                PricingSettings s = library_test::paths(in.n_paths, in.seed);
+                s.mc_device = ComputeDevice::Cpu;
+                return price_by_script(
+                    library_test::route(c, library_test::black_scholes(in.spot, in.rate, in.dividend, in.vol)), s,
+                    in.compute_greeks);
+            }
             return default_registry().price(PricingRequest{InstrumentKind::EquityAmericanVanillaOption,
                                                            ModelKind::BlackScholes, engine, PricingInput{in}});
         }
@@ -57,7 +70,7 @@ namespace quantModeling
             // The Bermudan gap and the estimated rule: a few tenths of a
             // percent (the pull request and WP 26 §7 give the figures).
             EXPECT_GT(mc.npv, 0.99 * tree);
-            EXPECT_NE(mc.diagnostics.find("Longstaff-Schwartz"), std::string::npos) << mc.diagnostics;
+            EXPECT_NE(mc.diagnostics.find("LSMC exercise rule"), std::string::npos) << mc.diagnostics;
         }
     } // namespace
 
@@ -89,14 +102,13 @@ namespace quantModeling
         EXPECT_LT(mc.npv, tree + 3.0 * mc.mc_std_error);
     }
 
-    // Merton (1973): with no dividend and r >= 0 the call is never exercised
-    // early, so the route prices the European -- exactly, where an estimated
-    // rule would lose value exercising on noise.
+    // Merton (1973): with no dividend and r > 0 the call is never exercised
+    // early. The template's gate (in the money and above the forward held to
+    // the expiry) never opens, so it prices the European, to its error.
     TEST(AmericanLsm, CallWithoutDividendIsTheEuropean)
     {
         const PricingResult mc = price(american(true, 0.0), EngineKind::MonteCarlo);
-        EXPECT_NEAR(mc.npv, european(true, 0.0), 1e-3);
-        EXPECT_NE(mc.diagnostics.find("Merton"), std::string::npos) << mc.diagnostics;
+        EXPECT_NEAR(mc.npv, european(true, 0.0), 4.0 * mc.mc_std_error);
     }
 
     // The greeks under the fitted rule (held fixed, the envelope argument):
@@ -112,20 +124,6 @@ namespace quantModeling
         EXPECT_LT(*mc.greeks.delta, 0.0);
         ASSERT_TRUE(mc.greeks.vega && tree.greeks.vega);
         EXPECT_NEAR(*mc.greeks.vega, *tree.greeks.vega, 0.02 * *tree.greeks.vega);
-    }
-
-    // The script: exercise gated in the money and above the forward held to
-    // the expiry, nothing on the expiry but the payment of a live option.
-    TEST(AmericanLsm, ScriptGatesExerciseInTheMoney)
-    {
-        const std::string s = script_builders::american(false, 100.0, {24, 48, 72}, 0.02, 72.0 / 8760.0);
-        EXPECT_NE(s.find("spot() < 100 and max(100 - spot(), 0) > 100 * df("), std::string::npos) << s;
-        EXPECT_NE(s.find("and exercise(spot())"), std::string::npos) << s;
-        const std::size_t expiry = s.rfind((script_builders::valuation() + 72).to_iso());
-        ASSERT_NE(expiry, std::string::npos) << s;
-        const std::string last_event = s.substr(expiry);
-        EXPECT_EQ(last_event.find("exercise"), std::string::npos) << s;
-        EXPECT_NE(last_event.find("if done = 0 then"), std::string::npos) << s;
     }
 
 } // namespace quantModeling

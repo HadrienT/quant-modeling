@@ -46,8 +46,9 @@
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/inputs.hpp"
 #include "quantModeling/pricers/pricer.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
+
+#include <cstdio>
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "support/short_rate_oracle.hpp"
 
@@ -519,7 +520,7 @@ namespace quantModeling
             for (int i = 0; i < 3; ++i)
             {
                 ScriptRoute route;
-                route.valuation = script_builders::valuation();
+                route.valuation = Date::from_iso("2026-01-01");
                 route.maturity = c.T;
                 route.model.model = "short_rate";
                 route.model.short_rate_type = c.type;
@@ -530,9 +531,17 @@ namespace quantModeling
                 route.model.max_dt = 1.0 / steps[i];
                 route.name = "bond call";
                 const int expiry = ticks_for(c.T), bond = ticks_for(c.S);
-                const double K = c.K;
-                route.script = [K, expiry, bond](const scripting::ScriptModelSpec &, int shift)
-                { return script_builders::bond_option(true, K, 100.0, expiry + shift, bond); };
+                // The model's test, not a product's: the call on the bond
+                // written here (the library has no bond option, WP 36 lot 6).
+                char k[32];
+                std::snprintf(k, sizeof k, "%.17g", c.K);
+                const std::string strike = k;
+                const Date valuation = route.valuation;
+                route.script = [strike, expiry, bond, valuation](const scripting::ScriptModelSpec &, int shift)
+                {
+                    return (valuation + expiry + shift).to_iso() + "\n    pays 100 * max(df(" +
+                           (valuation + bond).to_iso() + ") - " + strike + ", 0)\n";
+                };
                 PricingSettings settings;
                 settings.mc_paths = 1000000;
                 settings.mc_seed = 7;

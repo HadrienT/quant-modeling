@@ -416,28 +416,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/local-vol/price": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Price Local Vol
-         * @description Price a European vanilla option using a Dupire local-volatility surface
-         *     calibrated from the ticker's option chain: clean -> SVI per maturity ->
-         *     Dupire (Gatheral closed form) -> Euler-Maruyama Monte Carlo.
-         */
-        get: operations["price_local_vol"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/local-vol/raw-surface": {
         parameters: {
             query?: never;
@@ -3837,36 +3815,6 @@ export interface components {
             min: number;
             /** N Particles */
             n_particles: number;
-        };
-        /**
-         * LocalVolResponse
-         * @description Pricing result from the Dupire local-vol MC engine.
-         */
-        LocalVolResponse: {
-            /** Cleaning Summary */
-            cleaning_summary: string;
-            /** Delta */
-            delta?: number | null;
-            /** Diagnostics */
-            diagnostics: string;
-            /** Gamma */
-            gamma?: number | null;
-            /** Mc Std Error */
-            mc_std_error: number;
-            /** N Clean Quotes */
-            n_clean_quotes: number;
-            /** Npv */
-            npv: number;
-            /** Rho */
-            rho?: number | null;
-            /** Spot */
-            spot: number;
-            /** Theta */
-            theta?: number | null;
-            /** Ticker */
-            ticker: string;
-            /** Vega Parallel */
-            vega_parallel?: number | null;
         };
         /**
          * LocalVolSurfaceResponse
@@ -8987,54 +8935,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CleanedIVSurfaceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_local_vol: {
-        parameters: {
-            query: {
-                /** @description Stock ticker, e.g. 'AAPL' */
-                ticker: string;
-                /** @description Option strike price */
-                strike: number;
-                /** @description Time to maturity in years */
-                maturity: number;
-                /** @description True for call, False for put */
-                is_call?: boolean;
-                /** @description Override of the market's discount rate (continuously compounded). Empty: the market's (QM_OPTION_DATA=chain_iv), or 5 % under legacy. */
-                rate?: number | null;
-                /** @description MC simulation paths */
-                n_paths?: number;
-                /** @description Euler steps per year */
-                n_steps_per_year?: number;
-                /** @description RNG seed */
-                seed?: number;
-                /** @description Compute finite-difference greeks */
-                compute_greeks?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LocalVolResponse"];
                 };
             };
             /** @description Validation Error */

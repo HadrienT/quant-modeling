@@ -49,6 +49,8 @@ namespace quantModeling
 
         RouteDays counter_for(const ScriptRoute &route)
         {
+            if (route.calendar_days)
+                return RouteDays(365, 1.0);
             if (route.maturity > 0.0)
                 return RouteDays(std::max(1, ticks_for(route.maturity)), route.maturity);
             return RouteDays(kTicksPerYear, 1.0);
@@ -109,7 +111,7 @@ namespace quantModeling
         {
             const RouteDays counter = counter_for(route);
             ScriptedProduct<Real> product(route.script(spec, days), route_context(route, counter),
-                                          script_settings(route, spec, days));
+                                          script_settings(route, spec, days), route.historical_fixings);
             if (policy)
                 product.set_exercise_policy(*policy);
             auto model = scripting::make_script_model<Real>(spec);
@@ -179,7 +181,7 @@ namespace quantModeling
         std::string lsm_note;
         {
             ScriptedProduct<Real> probe(route.script(route.model, 0), route_context(route, counter),
-                                        script_settings(route, route.model, 0));
+                                        script_settings(route, route.model, 0), route.historical_fixings);
             if (probe.has_exercise())
             {
                 auto model = scripting::make_script_model<Real>(route.model);
@@ -237,7 +239,7 @@ namespace quantModeling
             if (settings.mc_device != ComputeDevice::Cpu)
             {
                 ScriptedProduct<Real> product(route.script(route.model, 0), route_context(route, counter),
-                                              ScriptSettings{route.fuzzy});
+                                              ScriptSettings{route.fuzzy}, route.historical_fixings);
                 if (rule)
                     product.set_exercise_policy(*rule);
                 auto model = scripting::make_script_model<Real>(route.model);
@@ -267,7 +269,7 @@ namespace quantModeling
             else
             {
                 ScriptedProduct<aad::Number> product(route.script(route.model, 0), route_context(route, counter),
-                                                     ScriptSettings{route.fuzzy});
+                                                     ScriptSettings{route.fuzzy}, route.historical_fixings);
                 if (rule)
                     product.set_exercise_policy(*rule);
                 auto model = scripting::make_script_model<aad::Number>(route.model);
@@ -338,9 +340,12 @@ namespace quantModeling
             res.greeks.delta_std_error = delta.std_error;
         }
 
-        const SimulationMCResult later = run(route, route.model, kTicksPerDay, settings, rule, workers),
-                                 sooner = run(route, route.model, -kTicksPerDay, settings, rule, workers);
-        const Difference theta = difference({&later, &sooner}, {-1.0, 1.0}, 2.0 * kTicksPerDay * counter.day());
+        // One day each way: kTicksPerDay of the route's hours, or one
+        // calendar day.
+        const int one_day = route.calendar_days ? 1 : kTicksPerDay;
+        const SimulationMCResult later = run(route, route.model, one_day, settings, rule, workers),
+                                 sooner = run(route, route.model, -one_day, settings, rule, workers);
+        const Difference theta = difference({&later, &sooner}, {-1.0, 1.0}, 2.0 * one_day * counter.day());
         res.greeks.theta = theta.value;
         res.greeks.theta_std_error = theta.std_error;
 

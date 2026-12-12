@@ -7,8 +7,6 @@ namespace quantModeling
 {
 
     PricingResult price_variance_swap_bs_analytic(const VarianceSwapBSInput &in);
-    PricingResult price_variance_swap_bs_mc(const VarianceSwapBSInput &in);
-    PricingResult price_volatility_swap_bs_mc(const VolatilitySwapBSInput &in);
 
 } // namespace quantModeling
 

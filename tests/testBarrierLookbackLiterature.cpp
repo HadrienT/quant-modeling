@@ -40,6 +40,7 @@
 #include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
 #include "quantModeling/pricers/registry.hpp"
 #include "support/discrete_barrier_oracle.hpp"
+#include "support/library_product.hpp"
 #include "support/lookback_oracle.hpp"
 
 #include <algorithm>
@@ -515,23 +516,6 @@ namespace quantModeling
         EXPECT_LT(std::abs(price_pde_local_vol(fusai_pde(5, 99.0, 800, 400)).npv - exact), 5e-5);
     }
 
-    TEST(DiscreteBarrierEngines, MonteCarloOnDatesIsUnbiased)
-    {
-        // The registry's Monte Carlo with the bridge off checks the barrier
-        // on the n_steps dates: an exact simulation of the discrete option.
-        for (const auto &row : kFusaiExact)
-        {
-            if (row.m > 50)
-                continue;
-            auto in = fusai_input(row.m, row.H);
-            in.n_paths = 400000;
-            const auto mc = registry_barrier(in, EngineKind::MonteCarlo);
-            const std::string id = "mc_fusai_m" + std::to_string(row.m) + "_H" + std::to_string(row.H);
-            record_margin(id, mc.npv, row.price, 3.5 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, row.price, 3.5 * mc.mc_std_error) << id;
-        }
-    }
-
     TEST(DiscreteBarrierEngines, AnalyticReproducesFusaiAbrahamsSgarra)
     {
         // The registry's Analytic engine without the bridge is the backward
@@ -726,66 +710,45 @@ namespace quantModeling
             EXPECT_NEAR(v, exact, 5e-5) << "m=" << m;
         }
     }
-    // ── Lookbacks: the Monte Carlo engine against the discrete oracle ──
-
-    namespace
-    {
-        PricingResult registry_lookback(bool call, LookbackStyle style, LookbackExtremum extremum, int n_steps,
-                                        double K = 100.0)
-        {
-            LookbackBSInput in{100.0, K, 0.5, 0.05, 0.02, 0.25, call};
-            in.style = style;
-            in.extremum = extremum;
-            in.n_steps = n_steps;
-            in.compute_greeks = false;
-            return default_registry().price(PricingRequest{InstrumentKind::EquityLookbackOption,
-                                                           ModelKind::BlackScholes, EngineKind::MonteCarlo,
-                                                           PricingInput{in}});
-        }
-    } // namespace
+    // ── Lookbacks: the library's templates against the discrete oracle ──
 
     TEST(LookbackEngines, MonteCarloMatchesTheDiscreteOracle)
     {
-        // 73 dates in half a year fall on the script grid exactly (4380
-        // hours, 60 apart): the engine and the oracle monitor the same dates,
-        // S0 included. The site's default, round(252 T) dates, spaces them
-        // 34 or 35 hours apart for T = 1.
-        const LookbackOracle o{100.0, 0.05, 0.02, 0.25, 0.5};
-        const int m = 73;
+        // The product library's lookback calls (WP 36 lot 6) on 51 weekly
+        // dates and the maturity, 364 days from 2026-06-01: the oracle's 52
+        // equal steps, S0 (fixed today) included. The puts have no template.
+        const double T = 364.0 / 365.0;
+        const LookbackOracle o{100.0, 0.05, 0.02, 0.25, T};
+        const int m = 52;
         struct Case
         {
             const char *id;
-            bool call;
-            LookbackStyle style;
-            LookbackExtremum extremum;
+            bool floating;
             double K, truth;
         };
         const std::vector<Case> cases = {
-            {"floating_call", true, LookbackStyle::FloatingStrike, LookbackExtremum::Minimum, 100.0,
-             o.floating_discrete(true, 100.0, m)},
-            {"floating_put", false, LookbackStyle::FloatingStrike, LookbackExtremum::Maximum, 100.0,
-             o.floating_discrete(false, 100.0, m)},
-            {"fixed_call_K95", true, LookbackStyle::FixedStrike, LookbackExtremum::Maximum, 95.0,
-             o.fixed_discrete(true, 95.0, 100.0, m)},
-            {"fixed_call_K110", true, LookbackStyle::FixedStrike, LookbackExtremum::Maximum, 110.0,
-             o.fixed_discrete(true, 110.0, 100.0, m)},
-            {"fixed_put_K105", false, LookbackStyle::FixedStrike, LookbackExtremum::Minimum, 105.0,
-             o.fixed_discrete(false, 105.0, 100.0, m)},
-            {"fixed_put_K90", false, LookbackStyle::FixedStrike, LookbackExtremum::Minimum, 90.0,
-             o.fixed_discrete(false, 90.0, 100.0, m)},
+            {"floating_lookback_call_weekly", true, 100.0, o.floating_discrete(true, 100.0, m)},
+            {"fixed_lookback_call_k95_weekly", false, 95.0, o.fixed_discrete(true, 95.0, 100.0, m)},
+            {"fixed_lookback_call_k110_weekly", false, 110.0, o.fixed_discrete(true, 110.0, 100.0, m)},
         };
         for (const auto &c : cases)
         {
-            const auto r = registry_lookback(c.call, c.style, c.extremum, m, c.K);
-            record_margin(std::string("lookback_mc_") + c.id, r.npv, c.truth, 3.5 * r.mc_std_error, r.mc_std_error);
-            EXPECT_NEAR(r.npv, c.truth, 3.5 * r.mc_std_error) << c.id;
+            const auto sheet = library_test::rendered(c.id);
+            ASSERT_DOUBLE_EQ(library_test::maturity(sheet), T) << c.id;
+            ASSERT_EQ(library_test::event_times(sheet.script, sheet.valuation).size(), std::size_t(m + 1)) << c.id;
+            const auto r =
+                library_test::price(sheet, library_test::black_scholes(100.0, 0.05, 0.02, 0.25),
+                                    library_test::paths(200000, 3));
+            const double v = library_test::npv(r), se = library_test::std_error(r);
+            record_margin(std::string("lookback_mc_") + c.id, v, c.truth, 3.5 * se, se);
+            EXPECT_NEAR(v, c.truth, 3.5 * se) << c.id;
             // Discrete monitoring is worth less than continuous, by
-            // O(sigma sqrt(dt)): the engine must not be the continuous price.
-            const double cont = c.style == LookbackStyle::FloatingStrike ? o.floating_continuous(c.call, 100.0)
-                                                                         : o.fixed_continuous(c.call, c.K, 100.0);
-            EXPECT_GT(std::abs(r.npv - cont), 10.0 * r.mc_std_error) << c.id;
+            // O(sigma sqrt(dt)): the script must not be the continuous price.
+            const double cont = c.floating ? o.floating_continuous(true, 100.0) : o.fixed_continuous(true, c.K, 100.0);
+            EXPECT_GT(std::abs(v - cont), 10.0 * se) << c.id;
         }
     }
+
     // ── Digitals: Pooley, Vetzal & Forsyth (2003) ──────────────────────
 
     namespace

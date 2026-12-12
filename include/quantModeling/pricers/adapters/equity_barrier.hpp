@@ -5,8 +5,6 @@
 
 namespace quantModeling
 {
-    PricingResult price_equity_barrier_bs_mc(const BarrierBSInput &in);
-
     /// EngineKind::Analytic: Reiner-Rubinstein's closed form with the
     /// Brownian bridge (continuous monitoring); without it, the exact
     /// quadrature on n_steps dates (52 a year at 0, discrete_barrier.hpp,

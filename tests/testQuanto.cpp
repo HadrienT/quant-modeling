@@ -120,14 +120,6 @@ namespace quantModeling
                   price_with(hi, EngineKind::Analytic).npv);
     }
 
-    TEST(Quanto, MonteCarloAgreesWithTheClosedFormWithinItsError)
-    {
-        const QuantoBSInput in = base_input();
-        const PricingResult mc = price_with(in, EngineKind::MonteCarlo);
-        ASSERT_GT(mc.mc_std_error, 0.0);
-        EXPECT_NEAR(mc.npv, reiner(in), 4.0 * mc.mc_std_error);
-    }
-
     TEST(Quanto, GreeksAreTheQuantosOwnByFiniteDifferences)
     {
         // The engine holds q_eff fixed; the adapter corrects rho and vega.

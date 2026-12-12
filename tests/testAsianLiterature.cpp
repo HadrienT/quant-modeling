@@ -25,8 +25,8 @@
 #include "quantModeling/engines/pde/asian_vecer.hpp"
 #include "quantModeling/pricers/adapters/equity_asian.hpp"
 #include "quantModeling/pricers/registry.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
+#include "support/library_product.hpp"
 #include "support/asian_vecer_oracle.hpp"
 
 #include <chrono>
@@ -103,17 +103,12 @@ namespace quantModeling
             return t;
         }
 
-        /// The fixing dates of the registry's Monte Carlo: round(252 T)
-        /// dates on the script's hourly grid (pricers/adapters/
-        /// equity_asian_lookback_script.cpp), S0 not included.
+        /// The fixing dates of the registry's PDE route: round(252 T) dates
+        /// on the script's hourly grid, S0 not included
+        /// (pricers/adapters/equity_asian.cpp).
         std::vector<double> registry_fixings(double T)
         {
-            const int ticks = ticks_for(T);
-            const int n = std::max(1, static_cast<int>(std::lround(252.0 * T)));
-            std::vector<double> t;
-            for (int d : script_builders::evenly(ticks, n))
-                t.push_back(d == ticks ? T : T * d / ticks);
-            return t;
+            return asian_bs_fixing_times(T);
         }
 
         // Linetsky (2004) Table 1 and Table 3, column EE.
@@ -271,51 +266,75 @@ namespace quantModeling
             {"put_K110", false, 110.0, 1.0, 0.25},
             {"call_K100_vol50_T2", true, 100.0, 2.0, 0.5},
         };
+
+        /// The library's asian-call on the case (tests/library_cases):
+        /// monthly fixings from 2026-06-01, the start not in the average.
+        struct TemplateCase
+        {
+            const char *id;
+            double K, sigma;
+        };
+        const std::vector<TemplateCase> kTemplateCases = {
+            {"asian_call_k90_1y", 90.0, 0.25},
+            {"asian_call_k100_1y", 100.0, 0.25},
+            {"asian_call_k110_1y", 110.0, 0.25},
+            {"asian_call_k100_2y", 100.0, 0.5},
+        };
+
+        /// The template's fixings: its event dates but the first (s0).
+        std::vector<double> template_fixings(const library_test::RenderedCase &c)
+        {
+            std::vector<double> t = library_test::event_times(c.script, c.valuation);
+            t.erase(t.begin());
+            return t;
+        }
+
+        double price_template(const library_test::RenderedCase &c, const scripting::ScriptModelSpec &spec,
+                              double &std_error)
+        {
+            const auto r = library_test::price(c, spec, library_test::paths(200000, 5));
+            std_error = library_test::std_error(r);
+            return library_test::npv(r);
+        }
     } // namespace
 
     TEST(AsianEngines, MonteCarloMatchesTheDiscreteOracle)
     {
-        // The registry's Monte Carlo, on its own fixing dates, against the
-        // oracle on the same dates (r = 0.05, q = 0.02).
-        for (const auto &c : kMcCases)
+        // The library's asian-call, as the site prices it, against the
+        // oracle on its own fixing dates (r = 0.05, q = 0.02).
+        for (const auto &c : kTemplateCases)
         {
-            const AsianVecerOracle o{100.0, 0.05, 0.02, c.sigma, c.T};
-            const double truth = o.discrete(c.call, c.K, registry_fixings(c.T));
-            const auto r = registry_asian(EngineKind::MonteCarlo, c.call, 100.0, c.K, c.T, 0.05, 0.02, c.sigma);
-            record_margin(std::string("asian_mc_") + c.id, r.npv, truth, 3.5 * r.mc_std_error, r.mc_std_error);
-            EXPECT_NEAR(r.npv, truth, 3.5 * r.mc_std_error) << c.id;
-            // The engine prices the discrete contract, not the continuous
+            const auto &rc = library_test::rendered(c.id);
+            const std::vector<double> fixings = template_fixings(rc);
+            const double T = fixings.back();
+            const AsianVecerOracle o{100.0, 0.05, 0.02, c.sigma, T};
+            const double truth = o.discrete(true, c.K, fixings);
+            double se = 0.0;
+            const double v = price_template(rc, library_test::black_scholes(100.0, 0.05, 0.02, c.sigma), se);
+            record_margin(std::string("asian_mc_") + c.id, v, truth, 3.5 * se, se);
+            EXPECT_NEAR(v, truth, 3.5 * se) << c.id;
+            // The script prices the discrete contract, not the continuous
             // one the Analytic engine prices (#493).
-            EXPECT_GT(std::abs(r.npv - o.continuous(c.call, c.K)), 10.0 * r.mc_std_error) << c.id;
-        }
-    }
-
-    TEST(AsianEngines, GeometricMonteCarloMatchesKemnaVorst)
-    {
-        for (const auto &c : kMcCases)
-        {
-            const double truth = geometric_discrete(c.call, 100.0, c.K, 0.05, 0.02, c.sigma, registry_fixings(c.T));
-            const auto r = registry_asian(EngineKind::MonteCarlo, c.call, 100.0, c.K, c.T, 0.05, 0.02, c.sigma,
-                                          AsianAverageType::Geometric);
-            record_margin(std::string("asian_geo_mc_") + c.id, r.npv, truth, 3.5 * r.mc_std_error, r.mc_std_error);
-            EXPECT_NEAR(r.npv, truth, 3.5 * r.mc_std_error) << c.id;
+            EXPECT_GT(std::abs(v - o.continuous(true, c.K)), 10.0 * se) << c.id;
         }
     }
 
     TEST(AsianEngines, LocalVolMonteCarloOnAFlatSurfaceMatchesTheOracle)
     {
-        // A flat local vol is Black-Scholes: the local-vol route must give
-        // the same discrete Asian.
-        AsianLocalVolInput in{100.0, 100.0, 1.0, 0.05, 0.02, true, AsianAverageType::Arithmetic, {}};
-        in.surface.K_grid = {20.0, 100.0, 500.0};
-        in.surface.T_grid = {0.1, 1.0, 3.0};
-        in.surface.sigma_loc_flat.assign(9, 0.25);
-        const auto r = default_registry().price(PricingRequest{InstrumentKind::EquityAsianOption,
-                                                               ModelKind::DupireLocalVol, EngineKind::MonteCarlo,
-                                                               PricingInput{in}});
-        const double truth = AsianVecerOracle{100.0, 0.05, 0.02, 0.25, 1.0}.discrete(true, 100.0, registry_fixings(1.0));
-        record_margin("asian_lv_mc_flat", r.npv, truth, 3.5 * r.mc_std_error, r.mc_std_error);
-        EXPECT_NEAR(r.npv, truth, 3.5 * r.mc_std_error);
+        // A flat local vol is Black-Scholes: the template under local vol
+        // must give the same discrete Asian.
+        const auto &rc = library_test::rendered("asian_call_k100_1y");
+        scripting::ScriptModelSpec spec = library_test::black_scholes(100.0, 0.05, 0.02, 0.0);
+        spec.model = "local_vol";
+        spec.K_grid = {20.0, 100.0, 500.0};
+        spec.T_grid = {0.1, 1.0, 3.0};
+        spec.sigma_loc_flat.assign(9, 0.25);
+        double se = 0.0;
+        const double v = price_template(rc, spec, se);
+        const std::vector<double> fixings = template_fixings(rc);
+        const double truth = AsianVecerOracle{100.0, 0.05, 0.02, 0.25, fixings.back()}.discrete(true, 100.0, fixings);
+        record_margin("asian_lv_mc_flat", v, truth, 3.5 * se, se);
+        EXPECT_NEAR(v, truth, 3.5 * se);
     }
 
     TEST(AsianAnalytic, GeometricIsTheContinuousClosedForm)
@@ -470,9 +489,9 @@ namespace quantModeling
             }
     }
 
-    TEST(AsianPde, RegistryPricesTheMonteCarlosContract)
+    TEST(AsianPde, RegistryPricesItsDiscreteContract)
     {
-        // The registry's PDE route on the Monte Carlo's fixing dates, against
+        // The registry's PDE route on its fixing dates, against
         // the oracle on the same dates.
         for (const auto &c : kMcCases)
         {
@@ -485,15 +504,6 @@ namespace quantModeling
             std::cout << "[pde] " << c.id << " rel " << (r.npv - truth) / truth << ", with greeks " << ms << " ms\n";
             record_margin(std::string("pde_registry_") + c.id, r.npv, truth, 1e-8 * truth);
             EXPECT_NEAR(r.npv, truth, 1e-8 * truth) << c.id;
-        }
-        // The library's helper gives the Monte Carlo's dates (to the ulp:
-        // d * (T / ticks) there, T * d / ticks here).
-        for (double T : {0.25, 1.0, 2.0})
-        {
-            const std::vector<double> lib = asian_bs_fixing_times(T), ref = registry_fixings(T);
-            ASSERT_EQ(lib.size(), ref.size()) << T;
-            for (std::size_t i = 0; i < lib.size(); ++i)
-                EXPECT_NEAR(lib[i], ref[i], 1e-15) << T << " " << i;
         }
     }
 

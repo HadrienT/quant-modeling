@@ -185,14 +185,8 @@ target_sources(quantModeling
         src/engines/analytic/commodity.cpp
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
-        src/pricers/script_builders.cpp
         src/pricers/adapters/equity_barrier.cpp
-        src/pricers/adapters/equity_vanilla_lv.cpp
         src/pricers/adapters/equity_pde_lv.cpp
-        src/pricers/adapters/equity_asian_lookback_script.cpp
-        src/pricers/adapters/equity_multi_asset_script.cpp
-        src/pricers/adapters/equity_realised_variance_script.cpp
-        src/pricers/adapters/rates_short_rate_script.cpp
         src/pricers/adapters/equity_vanilla.cpp
         src/pricers/adapters/equity_quanto.cpp
         src/pricers/adapters/equity_vanilla_american.cpp
@@ -571,6 +565,8 @@ if(QM_BUILD_TESTS)
     QM_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data"
     # The literature reference corpus (blueprint WP 34).
     QM_LITERATURE_DIR="${PROJECT_SOURCE_DIR}/tests/literature"
+    # The library's templates rendered on the tests' term sheets (WP 36 lot 6).
+    QM_LIBRARY_CASES_DIR="${PROJECT_SOURCE_DIR}/tests/library_cases"
   )
 
   target_compile_options(quantModeling_tests PRIVATE

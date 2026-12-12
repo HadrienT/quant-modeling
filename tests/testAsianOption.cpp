@@ -182,35 +182,6 @@ namespace quantModeling
     // Monte Carlo Engine Tests
     // ============================================================================
 
-    TEST_F(AsianOptionTest, AsianMCArithmeticCall)
-    {
-        ctx.settings.mc_paths = 50000;
-        settings.mc_paths = ctx.settings.mc_paths;
-
-        const PricingResult result = price_asian_registry(true, AsianAverageType::Arithmetic, EngineKind::MonteCarlo);
-
-        // Price should be positive
-        EXPECT_GT(result.npv, 0.0);
-
-        // Standard error should be small relative to price
-        EXPECT_GT(result.mc_std_error, 0.0);
-        EXPECT_LT(result.mc_std_error, result.npv * 0.1); // Less than 10% of price
-    }
-
-    TEST_F(AsianOptionTest, AsianMCGeometricCall)
-    {
-        ctx.settings.mc_paths = 50000;
-        settings.mc_paths = ctx.settings.mc_paths;
-
-        const PricingResult result = price_asian_registry(true, AsianAverageType::Geometric, EngineKind::MonteCarlo);
-
-        // Price should be positive
-        EXPECT_GT(result.npv, 0.0);
-
-        // Standard error should be reasonable
-        EXPECT_GT(result.mc_std_error, 0.0);
-    }
-
     // ============================================================================
     // Validation Tests
     // ============================================================================
@@ -242,29 +213,6 @@ namespace quantModeling
     // ============================================================================
     // Comparison Tests
     // ============================================================================
-
-    TEST_F(AsianOptionTest, AnalyticVsMCConvergence)
-    {
-        const PricingResult analyticResult =
-            price_asian_registry(true, AsianAverageType::Arithmetic, EngineKind::Analytic);
-        Real analyticPrice = analyticResult.npv;
-
-        // Get MC price with high paths; the price only: the adjoint greeks at
-        // 500 000 paths took the CPU tape past ASan's timeout (#335).
-        ctx.settings.mc_paths = 500000;
-        settings.mc_paths = ctx.settings.mc_paths;
-        const PricingResult mcResult =
-            price_asian_registry(true, AsianAverageType::Arithmetic, EngineKind::MonteCarlo, false);
-        Real mcPrice = mcResult.npv;
-        Real mcStdErr = mcResult.mc_std_error;
-
-        // The "analytic" arithmetic Asian is Turnbull-Wakeman's moment
-        // matching, an approximation: Monte-Carlo converges to the exact price,
-        // not to it. Under pseudo-random noise the 2 standard errors hid the
-        // gap; with Sobol (the default) they are 1e-4, and the approximation's
-        // own error (7.5e-4 here) shows. Allow 0.05 % of the price for it.
-        EXPECT_LT(std::abs(mcPrice - analyticPrice), 2.0 * mcStdErr + 5e-4 * analyticPrice);
-    }
 
     TEST_F(AsianOptionTest, ArithmeticGeometricOrdering)
     {
