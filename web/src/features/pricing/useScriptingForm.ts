@@ -69,7 +69,7 @@ export function useScriptingForm() {
 		[error],
 	);
 	const single = singleMarket(market, ticker, spot, divPct, volPct);
-	// An event on the valuation date is fixed on the day's spot (#514): a
+	// An event on the valuation date is fixed on the day's spot (issue 514): a
 	// library product starts there, its levels struck on today's spot.
 	const startsToday = startsOnValuationDate(script, valuationDate);
 	const submit = () =>

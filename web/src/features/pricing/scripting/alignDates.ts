@@ -36,7 +36,7 @@ export function alignToValuationDate(
 /**
  * Moves every date of a library script by the same number of days so that
  * its first date is the valuation date, as the Pricing page prices it
- * (product_templates.start_on, issue #514): the levels struck there are
+ * (product_templates.start_on, issue 514): the levels struck there are
  * fixed on today's spot, so a European call is a European, not a forward
  * start. A schedule() still adjusts its own dates.
  */

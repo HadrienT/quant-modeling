@@ -15,7 +15,7 @@ export function useValidateScript() {
 			valuation_date: string;
 			day_count: DayCount;
 			/** The script's first date is the valuation date, fixed on the
-			 * day's spot (#514); it is then read as it is, not moved. */
+			 * day's spot (issue 514); it is then read as it is, not moved. */
 			start_today: boolean;
 		}) => {
 			const s = signalWithTimeout(undefined, LONG_TIMEOUT_MS);
