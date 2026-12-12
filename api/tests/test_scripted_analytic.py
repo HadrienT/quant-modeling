@@ -20,7 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import market_snapshot, pricing_service as ps
+from app import market_snapshot, method_coverage, pricing_service as ps
+from app import product_templates
 from app.schemas import ScriptedProductRequest
 from test_market_vega import RATE, SNAP, _market
 
@@ -32,12 +33,21 @@ def chain(monkeypatch):
     return m
 
 
+#: The equity closed forms priced on a ticker's market, started today.
+ON_A_MARKET = [
+    slug
+    for slug, cov in method_coverage.ANALYTIC.items()
+    if method_coverage.refusal(slug, "analytic", method_coverage.NOW, False) is None
+    and product_templates.get(slug).market != "rates"
+]
+
+
 def _req(product: str, **kw) -> ScriptedProductRequest:
     base = dict(product=product, ticker="TEST", rate=RATE, valuation_date=SNAP)
     return ScriptedProductRequest(**{**base, **kw})
 
 
-@pytest.mark.parametrize("product", ps.ANALYTIC_SCRIPTED)
+@pytest.mark.parametrize("product", ON_A_MARKET)
 def test_the_closed_form_is_the_scripts_flat_vol_price(chain, product):
     # At the money a vanilla's vol is the smile's at-the-money one, the flat
     # Black-Scholes Monte Carlo's. A digital also carries the skew there:
@@ -122,7 +132,7 @@ def vanilla_rate_dividend(response, chain, k, sigma, T):
     return RATE, chain.dividend
 
 
-@pytest.mark.parametrize("product", ps.ANALYTIC_SCRIPTED)
+@pytest.mark.parametrize("product", ON_A_MARKET)
 def test_the_greeks_are_the_formulas_derivatives(chain, product, monkeypatch):
     base = ps.price_scripted_product(_req(product, engine="analytic"))
     smile = _smile_vol(chain, base.script)
@@ -136,7 +146,8 @@ def test_the_greeks_are_the_formulas_derivatives(chain, product, monkeypatch):
         monkeypatch.setattr(
             ps,
             "_atm_implied_vol",
-            lambda *a, strike=None: smile(spot if strike is None else strike) + shift,
+            lambda *a, strike=None, **_: smile(spot if strike is None else strike)
+            + shift,
         )
         return ps.price_scripted_product(
             _req(product, engine="analytic", rate=rate, terms={"strike": S0 / spot})

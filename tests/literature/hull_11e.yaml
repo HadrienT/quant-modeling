@@ -68,16 +68,17 @@
 
 
 # §26.9: continuously monitored barriers, no rebate. The first case is the up-and-out
-# call of §26.17 (S = K = 50, H = 60, r = 10 %, sigma = 30 %, T = 9 months). The module
-# prices barriers by Monte Carlo with a Brownian-bridge crossing correction: the
-# tolerance is 4 of its standard errors (fixed seed), at least 1e-4.
+# call of §26.17 (S = K = 50, H = 60, r = 10 %, sigma = 30 %, T = 9 months). Priced by
+# the analytic engine (Reiner-Rubinstein); its Monte Carlo is the product library's
+# barrier templates since WP 36 lot 6 (tests/testBarrier.cpp). Tolerance 1e-10: the
+# expected values are the same closed form, recomputed.
 
   - id: hull_barrier_call_upandout_K50_H60
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: call
       barrier_type: UpAndOut
@@ -88,26 +89,25 @@
       dividend: 0
       vol: 0.3
       maturity_years: 0.75
-      seed: 1
       compute_greeks: false
     expected:
       price: 0.31357148051094885
     tolerance:
-      abs: 0.0001
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, call, monte_carlo, literature]
+    tags: [black_scholes, barrier, call, analytic, literature]
 
   - id: hull_barrier_call_upandin_K50_H60
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: call
       barrier_type: UpAndIn
@@ -118,26 +118,25 @@
       dividend: 0
       vol: 0.3
       maturity_years: 0.75
-      seed: 1
       compute_greeks: false
     expected:
       price: 6.678851134265925
     tolerance:
-      abs: 0.006
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, call, monte_carlo, literature]
+    tags: [black_scholes, barrier, call, analytic, literature]
 
   - id: hull_barrier_call_downandout_K50_H45
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: call
       barrier_type: DownAndOut
@@ -148,26 +147,25 @@
       dividend: 0
       vol: 0.3
       maturity_years: 0.75
-      seed: 1
       compute_greeks: false
     expected:
       price: 5.109900947187919
     tolerance:
-      abs: 0.0056
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, call, monte_carlo, literature]
+    tags: [black_scholes, barrier, call, analytic, literature]
 
   - id: hull_barrier_call_downandin_K50_H45
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: call
       barrier_type: DownAndIn
@@ -178,26 +176,25 @@
       dividend: 0
       vol: 0.3
       maturity_years: 0.75
-      seed: 1
       compute_greeks: false
     expected:
       price: 1.8825216675889553
     tolerance:
-      abs: 0.00014
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, call, monte_carlo, literature]
+    tags: [black_scholes, barrier, call, analytic, literature]
 
   - id: hull_barrier_call_downandout_K40_H45
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: call
       barrier_type: DownAndOut
@@ -208,26 +205,25 @@
       dividend: 0.01
       vol: 0.3
       maturity_years: 1.0
-      seed: 1
       compute_greeks: false
     expected:
       price: 7.017197208477423
     tolerance:
-      abs: 0.0072
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, call, monte_carlo, literature]
+    tags: [black_scholes, barrier, call, analytic, literature]
 
   - id: hull_barrier_put_upandin_K50_H60
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: put
       barrier_type: UpAndIn
@@ -238,26 +234,25 @@
       dividend: 0
       vol: 0.3
       maturity_years: 0.75
-      seed: 1
       compute_greeks: false
     expected:
       price: 0.34750901517492405
     tolerance:
-      abs: 0.0001
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, put, monte_carlo, literature]
+    tags: [black_scholes, barrier, put, analytic, literature]
 
   - id: hull_barrier_put_upandout_K55_H60
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: put
       barrier_type: UpAndOut
@@ -268,26 +263,25 @@
       dividend: 0
       vol: 0.3
       maturity_years: 1.0
-      seed: 1
       compute_greeks: false
     expected:
       price: 5.955126777557133
     tolerance:
-      abs: 0.0024
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, put, monte_carlo, literature]
+    tags: [black_scholes, barrier, put, analytic, literature]
 
   - id: hull_barrier_put_downandout_K55_H45
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: put
       barrier_type: DownAndOut
@@ -298,26 +292,25 @@
       dividend: 0.02
       vol: 0.3
       maturity_years: 0.75
-      seed: 1
       compute_greeks: false
     expected:
       price: 0.2635351047297032
     tolerance:
-      abs: 0.0001
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, put, monte_carlo, literature]
+    tags: [black_scholes, barrier, put, analytic, literature]
 
   - id: hull_barrier_put_downandin_K55_H45
     family: golden
     instrument: EquityBarrierOption
     model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
+    method: analytic
+    engine: analytic
     inputs:
       option_type: put
       barrier_type: DownAndIn
@@ -328,19 +321,18 @@
       dividend: 0.02
       vol: 0.3
       maturity_years: 0.75
-      seed: 1
       compute_greeks: false
     expected:
       price: 5.8515477403231895
     tolerance:
-      abs: 0.0022
+      abs: 1.0e-10
     source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), §26.9"
     provenance:
       doc_key: hull-options-futures-other-derivatives-11e
       locator: §26.9
       status: IND
       checked: recomputed
-    tags: [black_scholes, barrier, put, monte_carlo, literature]
+    tags: [black_scholes, barrier, put, analytic, literature]
 
 
 # §26.10: cash-or-nothing digitals, Q e^{-rT} N(+-d2).
@@ -434,77 +426,3 @@
       status: IND
       checked: text
     tags: [black_scholes, asian, call, literature]
-
-
-# Example 26.2: newly issued floating lookbacks, S = 50, sigma = 40 %, r = 10 %, T = 3
-# months: put 7.79, call 8.04, for a CONTINUOUSLY observed extremum (the closed form of
-# Goldman, Sosin & Gatto gives 7.7902 and 8.0371: tests/support/lookback_oracle.hpp).
-# The module observes it at `n_steps` dates, which lowers both prices by
-# O(sigma sqrt(dt)). The expected prices are the exact discrete ones at 1095 dates
-# (S0 included), from the Lindley-recursion oracle of tests/support/lookback_oracle.hpp
-# (checked against Broadie, Glasserman & Kou 1999, testBarrierLookbackLiterature.cpp),
-# run in Python with FFT convolutions at 20 and 40 points per date deviation and
-# Richardson (2026-12-09; the C++ oracle gives the same value to 1e-9 on the m = 73
-# case). 1095 dates fall every 2 hours of the script grid (2190 hours in 3 months);
-# 1000 would space them 2 or 3 hours apart. Until WP 34 lot 3 the cases pinned the
-# Broadie-Glasserman-Kou approximation of Hull's rounded prices at 1000 dates, with a
-# 0.02 tolerance (about 20 standard errors); the exact values differ from that
-# approximation by 2.5e-3 (put) and 1.1e-3 (call). Tolerance: Monte Carlo only.
-
-  - id: hull_ex26_2_lookback_floating_put
-    family: golden
-    instrument: EquityLookbackOption
-    model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
-    inputs:
-      option_type: put
-      style: FloatingStrike
-      spot: 50.0
-      strike: 50.0
-      rate: 0.1
-      dividend: 0.0
-      vol: 0.4
-      maturity_years: 0.25
-      n_steps: 1095
-      seed: 1
-    expected:
-      price: 7.589131916
-    tolerance:
-      std_errors: 3.5
-    source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), Example 26.2 (continuous prices); expected = exact discrete price at 1095 dates (tests/support/lookback_oracle.hpp)"
-    provenance:
-      doc_key: hull-options-futures-other-derivatives-11e
-      locator: Example 26.2 (continuous 7.79 / 8.04; discrete value recomputed)
-      status: RECOMP
-      checked: recomputed
-    tags: [black_scholes, lookback, put, monte_carlo, literature]
-
-  - id: hull_ex26_2_lookback_floating_call
-    family: golden
-    instrument: EquityLookbackOption
-    model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
-    inputs:
-      option_type: call
-      style: FloatingStrike
-      spot: 50.0
-      strike: 50.0
-      rate: 0.1
-      dividend: 0.0
-      vol: 0.4
-      maturity_years: 0.25
-      n_steps: 1095
-      seed: 1
-    expected:
-      price: 7.890696992
-    tolerance:
-      std_errors: 3.5
-    source: "Hull, Options, Futures, and Other Derivatives, 11th ed. (kbase: hull-options-futures-other-derivatives-11e), Example 26.2 (continuous prices); expected = exact discrete price at 1095 dates (tests/support/lookback_oracle.hpp)"
-    provenance:
-      doc_key: hull-options-futures-other-derivatives-11e
-      locator: Example 26.2 (continuous 7.79 / 8.04; discrete value recomputed)
-      status: RECOMP
-      checked: recomputed
-    tags: [black_scholes, lookback, call, monte_carlo, literature]

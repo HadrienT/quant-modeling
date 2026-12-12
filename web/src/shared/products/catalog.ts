@@ -22,23 +22,22 @@ const UNVETTED =
 	"No market data for this asset class in the site's database yet: its reference sheet is here, its pricing is not.";
 
 /** The asset classes the database has no market data for: their reference
- * sheets, no pricing. */
+ * sheets, no pricing and no route (their hand-written routes left the API
+ * with WP 36 lot 5). */
 const HAND_WRITTEN: ProductDescriptor[] = [
 	// ── no market data for these yet: in the Products reference only ────
-	disabled("fx-forward", "fx", "FX forward", "/price/fx/forward", "fx-forward"),
-	disabled("fx-option", "fx", "FX option", "/price/fx/option", "fx-option"),
+	disabled("fx-forward", "fx", "FX forward", "fx-forward"),
+	disabled("fx-option", "fx", "FX option", "fx-option"),
 	disabled(
 		"commodity-forward",
 		"commodity",
 		"Commodity forward",
-		"/price/commodity/forward",
 		"commodity-forward",
 	),
 	disabled(
 		"commodity-option",
 		"commodity",
 		"Commodity option",
-		"/price/commodity/option",
 		"commodity-option",
 	),
 ];
@@ -47,7 +46,6 @@ function disabled(
 	key: string,
 	category: ProductDescriptor["category"],
 	label: string,
-	endpoint: ProductDescriptor["endpoint"],
 	docKey: string,
 ): ProductDescriptor {
 	return {
@@ -59,7 +57,6 @@ function disabled(
 		schema: z.object({}),
 		defaults: {},
 		engines: [MC],
-		endpoint,
 		docKey,
 		greeks: [],
 		toRequest: (v) => v,

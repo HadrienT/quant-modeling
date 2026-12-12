@@ -60,7 +60,10 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Mapping
+from typing import Dict, List, Mapping, Optional
+
+from .term_schedule import Schedule
+from . import term_schedule
 
 LIBRARY = Path(__file__).with_name("product_library")
 LEAD_DAYS = 7
@@ -354,6 +357,7 @@ def render(
     maturity: float | None = None,
     expiry: float | None = None,
     start: date | None = None,
+    schedule: Optional[Schedule] = None,
 ) -> str:
     """The product's script with the given terms (the others at their
     defaults), dated to start a week after `valuation_date` -- or, booked in
@@ -363,10 +367,14 @@ def render(
     `maturity` (years): the product's length -- its dates stretched from the
     first (stretch); for a swap or a swaption, the swap's length in whole
     years, written period by period, and `expiry` the years to the
-    swaption's (first) exercise."""
+    swaption's (first) exercise.
+
+    `schedule`: its dates given by the term sheet (term_schedule.py, WP 36):
+    an end date (in place of `maturity`, with `start`), the observations as
+    a frequency or as dates, the written dates one for one."""
     t = get(slug)
     return _render_text(
-        t, t.script, terms, valuation_date, lead_days, maturity, expiry, start
+        t, t.script, terms, valuation_date, lead_days, maturity, expiry, start, schedule
     )
 
 
@@ -378,6 +386,7 @@ def render_parts(
     maturity: float | None = None,
     expiry: float | None = None,
     start: date | None = None,
+    schedule: Optional[Schedule] = None,
 ) -> List[tuple]:
     """The product's signed parts (Template.parts), each rendered as render
     renders the script: (sign, script). Empty for a product of one script."""
@@ -386,15 +395,55 @@ def render_parts(
         (
             sign,
             _render_text(
-                t, s, terms, valuation_date, lead_days, maturity, expiry, start
+                t,
+                s,
+                terms,
+                valuation_date,
+                lead_days,
+                maturity,
+                expiry,
+                start,
+                schedule,
+                part=True,
             ),
         )
         for sign, s in t.parts
     ]
 
 
-def _render_text(t, script, terms, valuation_date, lead_days, maturity, expiry, start):
+def _render_text(
+    t,
+    script,
+    terms,
+    valuation_date,
+    lead_days,
+    maturity,
+    expiry,
+    start,
+    schedule=None,
+    part=False,
+):
     slug = t.slug
+    schedule = schedule if schedule is not None and not schedule.is_empty() else None
+    if schedule is not None:
+        if t.market == "rates":
+            raise ValueError(
+                f"'{slug}' is a rates product: its dates are its coupons', set by "
+                "`maturity` and `expiry`"
+            )
+        if schedule.end is not None:
+            if maturity is not None:
+                raise ValueError(
+                    "give the product's length as `maturity` or `end`, not both"
+                )
+            if start is None:
+                raise ValueError("an end date needs the product's start date")
+            if not schedule.end > start:
+                raise ValueError(
+                    f"the end {schedule.end} is not after the start {start}"
+                )
+            maturity = (schedule.end - start).days / 365.25
+        term_schedule.check(term_schedule.layout(t.script), schedule, slug)
     names = {p.name for p in t.params}
     unknown = set(terms) - names
     if unknown:
@@ -423,15 +472,24 @@ def _render_text(t, script, terms, valuation_date, lead_days, maturity, expiry, 
         script = _assignment(p.name).sub(
             lambda m, v=value: m.group(1) + _fmt(v), script, count=1
         )
-    return (
+    script = (
         start_on(script, start)
         if start
         else align_dates(script, valuation_date, lead_days)
     )
+    if schedule is not None:
+        script = term_schedule.apply(script, schedule, slug, part=part)
+    if t.market != "rates" and (maturity is not None or schedule is not None):
+        # a length or a frequency of its own leaves a schedule's first date
+        # off its grid: a stub of a few days
+        script = term_schedule.snap(script)
+    return script
 
 
 def catalog() -> List[dict]:
     """What the site shows of every product (the generated JSON)."""
+    from . import method_coverage
+
     return [
         {
             "slug": t.slug,
@@ -446,6 +504,13 @@ def catalog() -> List[dict]:
             ],
             "script": t.script,
             "maturity": round(span_years(t.slug), 4),
+            **(
+                {"schedule": term_schedule.describe(t.script)}
+                if t.market != "rates"
+                else {}
+            ),
+            "methods": method_coverage.methods(t.slug),
+            "defaultMethod": method_coverage.default_method(t.slug),
             **({"quanto": t.quanto} if t.quanto else {}),
             **({"market": t.market} if t.market != "equity" else {}),
             **({"curve": t.curve} if t.curve != "government" else {}),
@@ -462,6 +527,7 @@ __all__ = [
     "get",
     "parse",
     "render",
+    "Schedule",
     "span_years",
     "start_on",
     "stretch",

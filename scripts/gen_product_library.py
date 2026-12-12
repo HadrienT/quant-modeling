@@ -12,7 +12,6 @@ Usage:
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -21,12 +20,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main(out: str) -> None:
-    path = ROOT / "api/app/product_templates.py"
-    spec = importlib.util.spec_from_file_location("product_templates", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["product_templates"] = module
-    spec.loader.exec_module(module)
-    products = module.catalog()
+    # app.product_templates and the term_schedule it reads import only the
+    # standard library: no quantmodeling wheel is needed here
+    sys.path.insert(0, str(ROOT / "api"))
+    from app import product_templates
+
+    products = product_templates.catalog()
     Path(out).write_text(json.dumps(products, indent="\t", ensure_ascii=True) + "\n")
     print(f"wrote {out} — {len(products)} products")
 

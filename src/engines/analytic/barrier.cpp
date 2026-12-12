@@ -21,6 +21,8 @@ namespace quantModeling
         {
             using std::exp, std::log, std::sqrt;
             const T sd = v * sqrt(tau);
+            if (jet::value_of(sd) == 0.0) // sigma = 0 (#545): d1 is 0/0
+                return closed_form::black_zero_vol_limit(call, exp(-r * tau), S * exp((r - q) * tau), K, sd);
             const T d1 = (log(S / K) + (r - q) * tau) / sd + 0.5 * sd;
             const Real phi = call ? 1.0 : -1.0;
             return phi * (S * exp(-q * tau) * N(phi * d1) - K * exp(-r * tau) * N(phi * (d1 - sd)));
@@ -41,6 +43,14 @@ namespace quantModeling
             const T disc = exp(-r * tau);
             if (up ? S >= H : S <= H)
                 return in ? black_scholes(is_call, S, K, tau, r, q, v) : R * disc;
+            if (jet::value_of(v) == 0.0)
+            {
+                // sigma = 0 (#545): the path S e^{(r - q) t} is monotone, so it
+                // touches the barrier when its end, the forward, is past it.
+                const Real F = jet::value_of(S * exp(b * tau));
+                const bool touched = up ? F >= jet::value_of(H) : F <= jet::value_of(H);
+                return touched == in ? black_scholes(is_call, S, K, tau, r, q, v) : R * disc;
+            }
 
             const Real phi = is_call ? 1.0 : -1.0;
             const Real eta = up ? -1.0 : 1.0;
@@ -94,8 +104,25 @@ namespace quantModeling
 
         void check(const BarrierClosedFormTerms &t)
         {
-            if (!(t.spot > 0.0 && t.strike > 0.0 && t.barrier > 0.0 && t.maturity > 0.0 && t.vol > 0.0))
-                throw std::invalid_argument("reiner_rubinstein_barrier: needs positive spot, strike, barrier, T, vol");
+            if (!(t.spot > 0.0 && t.strike > 0.0 && t.barrier > 0.0 && t.maturity > 0.0 && t.vol >= 0.0))
+                throw std::invalid_argument(
+                    "reiner_rubinstein_barrier: needs positive spot, strike, barrier and T, and a vol >= 0");
+        }
+
+        /// sigma = 0 and the price is the vanilla's at its forward: gamma is a
+        /// Dirac there, no number (#545).
+        bool zero_vol_vanilla_at_the_forward(const BarrierClosedFormTerms &t)
+        {
+            if (t.vol != 0.0)
+                return false;
+            const Real F = t.spot * std::exp((t.rate - t.dividend) * t.maturity);
+            if (!closed_form::at_the_forward(F, t.strike))
+                return false;
+            const bool up = t.type == BarrierType::UpAndIn || t.type == BarrierType::UpAndOut;
+            const bool in = t.type == BarrierType::UpAndIn || t.type == BarrierType::DownAndIn;
+            const bool beyond = up ? t.spot >= t.barrier : t.spot <= t.barrier;
+            const bool touched = beyond || (up ? F >= t.barrier : F <= t.barrier);
+            return touched == in;
         }
 
         constexpr Real kBgkBeta = 0.5825971579390106; // -zeta(1/2) / sqrt(2 pi)
@@ -133,6 +160,8 @@ namespace quantModeling
         closed_form::fill(out,
                           reiner_rubinstein(t.type, t.is_call, in.S, t.strike, H, t.rebate, in.T, in.r, in.q, in.sigma),
                           1.0);
+        if (zero_vol_vanilla_at_the_forward(t))
+            out.greeks.gamma.reset();
         return out;
     }
 

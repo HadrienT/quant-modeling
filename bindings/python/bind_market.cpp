@@ -4,7 +4,6 @@
 #include "common.hpp"
 
 #include "quantModeling/pricers/inputs.hpp"
-#include "quantModeling/pricers/adapters/equity_vanilla_lv.hpp"
 #include "quantModeling/engines/mc/path_distribution.hpp"
 #include "quantModeling/engines/mc/path_simulation.hpp"
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
@@ -752,7 +751,7 @@ void register_market(py::module_ &m)
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
           py::arg("forward_dfs") = std::vector<double>{},
           "Clean raw option quotes, calibrate one SVI slice per maturity, and build the "
-          "Dupire local-vol grid (K_grid/T_grid/sigma_loc_flat) that price_local_vol_mc consumes. "
+          "Dupire local-vol grid (K_grid/T_grid/sigma_loc_flat) that the local_vol script model consumes. "
           "Raises RuntimeError (InvalidInput) if fewer than 2 maturities have enough clean quotes. "
           "forward_times / forwards / forward_dfs: the market's forward curve (WP 32), at whose "
           "forwards the grid's strikes are placed, K = F(T) e^k; empty: the flat spot e^{(rate - dividend) T}.");

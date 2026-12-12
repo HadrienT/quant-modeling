@@ -10,9 +10,11 @@ can be replayed (`replay.py`). This module owns:
 - `PRODUCTS`: for each pricing endpoint, its request model, its pricing
   function, and the model and engine that function *actually* runs for a given
   request (mirroring `pricing_service.py`'s own dispatch, not the request's
-  wishes: an American vanilla asked for with `engine="mc"` runs on a binomial
-  tree, and the record says so). The router and the replay endpoint both go
-  through it, so what is recorded is exactly what is re-run.
+  wishes: a script priced with `model="auto"` records the model chosen). The
+  router and the replay endpoint both go through it, so what is recorded is
+  exactly what is re-run. Since WP 36 lot 5 a payoff is priced only from its
+  term sheet (`scripted_product`) or a script; the hand-written payoff routes
+  are gone, and `replay.py` converts their old records to term sheets.
 - the market inputs collector: code that reads the market database during a
   pricing (`market_snapshot.py`) calls `record_market_input()`, and the inputs
   land in the record with their date, source, status and a hash of the value.
@@ -100,19 +102,6 @@ def _const(value: str) -> Callable[[Any], str]:
     return lambda _req: value
 
 
-def _mc_or_analytic(req: Any) -> str:
-    return "mc" if req.engine == s.EngineType.mc else "analytic"
-
-
-def _tree(req: Any) -> str:
-    return "trinomial" if req.engine.value == "trinomial" else "binomial"
-
-
-def _vanilla_engine(req: s.VanillaRequest) -> str:
-    # price_vanilla: American → trees only; European → the requested engine.
-    return _tree(req) if req.is_american else req.engine.value
-
-
 @dataclass(frozen=True)
 class Product:
     request: type[BaseModel]
@@ -146,25 +135,6 @@ def _swaption_params(
 
 
 PRODUCTS: dict[str, Product] = {
-    "vanilla": Product(
-        s.VanillaRequest, ps.price_vanilla, _const("black_scholes"), _vanilla_engine
-    ),
-    "american_vanilla": Product(
-        s.AmericanVanillaRequest,
-        ps.price_american_vanilla,
-        _const("black_scholes"),
-        lambda req: "mc" if req.engine.value == "mc" else _tree(req),
-    ),
-    "asian": Product(
-        s.AsianRequest, ps.price_asian, _const("black_scholes"), ps.asian_engine
-    ),
-    "dated_asian": Product(
-        s.DatedAsianRequest,
-        ps.price_dated_asian,
-        _const("black_scholes"),
-        _const("mc"),
-        scheme=lambda r: r.sampler,
-    ),
     "script": Product(
         s.ScriptRequest,
         ps.price_script,
@@ -180,90 +150,6 @@ PRODUCTS: dict[str, Product] = {
         lambda r: r.engine,
         scheme=lambda r: None if r.engine == "analytic" else r.sampler,
         own_spans=True,
-    ),
-    "barrier": Product(
-        s.BarrierRequest, ps.price_barrier, _const("black_scholes"), _const("mc")
-    ),
-    "digital": Product(
-        s.DigitalRequest, ps.price_digital, _const("black_scholes"), _const("analytic")
-    ),
-    "lookback": Product(
-        s.LookbackRequest, ps.price_lookback, _const("black_scholes"), _const("mc")
-    ),
-    "basket": Product(
-        s.BasketRequest, ps.price_basket, _const("black_scholes"), _const("mc")
-    ),
-    "future": Product(
-        s.FutureRequest, ps.price_future, _const("black_scholes"), _const("analytic")
-    ),
-    "zero_coupon_bond": Product(
-        s.ZeroCouponBondRequest,
-        ps.price_zero_coupon_bond,
-        _const("flat_rate"),
-        _const("analytic"),
-    ),
-    "fixed_rate_bond": Product(
-        s.FixedRateBondRequest,
-        ps.price_fixed_rate_bond,
-        _const("flat_rate"),
-        _const("analytic"),
-    ),
-    "autocall": Product(
-        s.AutocallRequest, ps.price_autocall, _const("black_scholes"), _const("mc")
-    ),
-    "mountain": Product(
-        s.MountainRequest, ps.price_mountain, _const("black_scholes"), _const("mc")
-    ),
-    "variance_swap": Product(
-        s.VarianceSwapRequest,
-        ps.price_variance_swap,
-        _const("black_scholes"),
-        _mc_or_analytic,
-    ),
-    "volatility_swap": Product(
-        s.VolatilitySwapRequest,
-        ps.price_volatility_swap,
-        _const("black_scholes"),
-        _const("mc"),
-    ),
-    "dispersion_swap": Product(
-        s.DispersionSwapRequest,
-        ps.price_dispersion_swap,
-        _const("black_scholes"),
-        _const("mc"),
-    ),
-    "fx_forward": Product(
-        s.FXForwardRequest,
-        ps.price_fx_forward,
-        _const("garman_kohlhagen"),
-        _const("analytic"),
-    ),
-    "fx_option": Product(
-        s.FXOptionRequest,
-        ps.price_fx_option,
-        _const("garman_kohlhagen"),
-        _const("analytic"),
-    ),
-    "commodity_forward": Product(
-        s.CommodityForwardRequest,
-        ps.price_commodity_forward,
-        _const("cost_of_carry"),
-        _const("analytic"),
-    ),
-    "commodity_option": Product(
-        s.CommodityOptionRequest,
-        ps.price_commodity_option,
-        _const("black76"),
-        _const("analytic"),
-    ),
-    "quanto": Product(
-        s.QuantoRequest,
-        ps.price_quanto,
-        _const("quanto_black_scholes"),
-        lambda r: r.engine,
-    ),
-    "rainbow": Product(
-        s.RainbowRequest, ps.price_rainbow, _const("black_scholes"), _const("mc")
     ),
     # Rates: a function of the quotes the request carries (the store is not
     # read while pricing), so a replay needs nothing but the request.

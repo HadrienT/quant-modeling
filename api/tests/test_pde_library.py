@@ -52,10 +52,8 @@ def test_the_typed_european_is_black_scholes():
     )
     exact = ps.price_scripted_product(_typed("european-call", engine="analytic"))
     T = float(exact.diagnostics.split("T = ")[1].split(" ")[0])
-    # The closed form's T is a day shorter (its probe starts a day later);
-    # the PDE prices to the script's last date from the valuation date.
-    T_pde = T + 1.0 / 365.0
-    assert pde.npv == pytest.approx(_bs_call(80, 80, 0.05, 0.02, 0.3, T_pde), rel=2e-4)
+    # both price to the script's last date from the valuation date
+    assert pde.npv == pytest.approx(_bs_call(80, 80, 0.05, 0.02, 0.3, T), rel=2e-4)
     assert pde.mc_std_error == 0.0
     assert pde.discretisation_bias is not None
     assert abs(pde.discretisation_bias) < 1e-3 * pde.npv
@@ -84,14 +82,15 @@ def test_the_pde_is_the_scripts_monte_carlo(product):
 def test_the_double_no_touch_is_its_exact_simulation():
     # The library's Monte Carlo conditions on both knock-outs of a close and
     # comes out 1.6 % above (#467). The reference simulates
-    # Black-Scholes exactly on the script's 123 closes (numpy, 1,000,000
-    # paths, seed 7, 2026-12-07): 15.114 +- 0.035; a 1600 x 8000 PDE gives
-    # 15.1256.
+    # Black-Scholes exactly on the script's 123 closes, as times from the
+    # valuation date (numpy, 1,000,000 paths, seed 7, 2026-12-12): 15.331
+    # +- 0.035; a 1600 x 8000 PDE gives 15.3577. (Until WP 36 lot 3 the
+    # PDE moved every date a day on, which put both 1.6 % lower.)
     pde = ps.price_scripted_product(
         _typed("double-no-touch", engine="pde", greeks_method="none")
     )
-    assert abs(pde.npv - 15.114) < 4 * 0.035
-    assert abs(pde.npv - 15.1256) < 0.01
+    assert abs(pde.npv - 15.331) < 4 * 0.035
+    assert abs(pde.npv - 15.3577) < 0.01
 
 
 def test_the_pde_refuses_a_model_it_does_not_price():
@@ -99,7 +98,7 @@ def test_the_pde_refuses_a_model_it_does_not_price():
         ps.price_scripted_product(
             _typed("european-call", engine="pde").model_copy(update={"model": "heston"})
         )
-    with pytest.raises(ValueError, match="has no PDE"):
+    with pytest.raises(ValueError, match="no PDE for"):
         ps.price_scripted_product(_typed("asian-call", engine="pde"))
 
 

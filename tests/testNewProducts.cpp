@@ -27,7 +27,6 @@
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
-#include "quantModeling/pricers/adapters/equity_dispersion.hpp"
 #include "quantModeling/pricers/adapters/fx.hpp"
 #include "quantModeling/pricers/adapters/commodity.hpp"
 #include "quantModeling/pricers/registry.hpp"
@@ -145,56 +144,6 @@ TEST(VarianceSwapAnalytic, NegativeStrike)
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  3. Variance Swap — MC pricing
-// ═════════════════════════════════════════════════════════════════════════════
-
-TEST(VarianceSwapMC, ConvergesToAnalytic)
-{
-    const Real sigma = 0.25;
-    const Real r = 0.05;
-    const Real T = 1.0;
-    const Real K_var = 0.04;
-    const Real N = 100.0;
-
-    const Real analytic = N * (sigma * sigma - K_var) * std::exp(-r * T);
-
-    VarianceSwapBSInput in;
-    in.spot = 100.0;
-    in.rate = r;
-    in.dividend = 0.0;
-    in.vol = sigma;
-    in.maturity = T;
-    in.strike_var = K_var;
-    in.notional = N;
-    in.n_paths = 200000;
-    in.seed = 42;
-
-    auto res = price_variance_swap_bs_mc(in);
-    // MC should converge to analytic within ~3 standard errors
-    EXPECT_NEAR(res.npv, analytic, std::max(3.0 * res.mc_std_error, 0.5));
-    EXPECT_GT(res.mc_std_error, 0.0);
-}
-
-TEST(VarianceSwapMC, FairStrikeGivesZero)
-{
-    const Real sigma = 0.20;
-
-    VarianceSwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.dividend = 0.0;
-    in.vol = sigma;
-    in.maturity = 1.0;
-    in.strike_var = sigma * sigma;
-    in.notional = 100.0;
-    in.n_paths = 200000;
-    in.seed = 42;
-
-    auto res = price_variance_swap_bs_mc(in);
-    EXPECT_NEAR(res.npv, 0.0, std::max(3.0 * res.mc_std_error, 0.5));
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
 //  4. Volatility Swap — construction
 // ═════════════════════════════════════════════════════════════════════════════
 
@@ -205,65 +154,6 @@ TEST(VolatilitySwap, Construction)
     EXPECT_DOUBLE_EQ(vs.strike_vol, 0.20);
     EXPECT_DOUBLE_EQ(vs.notional, 100.0);
     EXPECT_TRUE(vs.observation_dates.empty());
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-//  5. Volatility Swap — MC pricing
-// ═════════════════════════════════════════════════════════════════════════════
-
-TEST(VolatilitySwapMC, JensenInequality)
-{
-    // Under BS, E[σ_realised] < σ by Jensen's inequality (since sqrt is concave).
-    // So vol swap fair strike < σ.
-    // If we strike at σ, NPV should be negative (for long vol position).
-    const Real sigma = 0.30;
-
-    VolatilitySwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.dividend = 0.0;
-    in.vol = sigma;
-    in.maturity = 1.0;
-    in.strike_vol = sigma;
-    in.notional = 100.0;
-    in.n_paths = 200000;
-    in.seed = 42;
-
-    auto res = price_volatility_swap_bs_mc(in);
-    // E[σ] < σ, so payoff = N × (E[σ] − σ) × df < 0
-    EXPECT_LT(res.npv, 0.0);
-    EXPECT_GT(res.mc_std_error, 0.0);
-}
-
-TEST(VolatilitySwapMC, LowStrikePositive)
-{
-    // Striking very low (below expected realised vol), long vol swap should have positive PV.
-    const Real sigma = 0.30;
-
-    VolatilitySwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.dividend = 0.0;
-    in.vol = sigma;
-    in.maturity = 1.0;
-    in.strike_vol = 0.10; // much below σ
-    in.notional = 100.0;
-    in.n_paths = 200000;
-    in.seed = 42;
-
-    auto res = price_volatility_swap_bs_mc(in);
-    EXPECT_GT(res.npv, 0.0);
-}
-
-TEST(VolatilitySwapMC, ZeroMaturityThrows)
-{
-    VolatilitySwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.vol = 0.20;
-    in.maturity = 0.0;
-    in.strike_vol = 0.20;
-    EXPECT_THROW(price_volatility_swap_bs_mc(in), InvalidInput);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -279,105 +169,6 @@ TEST(DispersionSwap, Construction)
     EXPECT_DOUBLE_EQ(ds.notional, 100.0);
     EXPECT_EQ(ds.weights.size(), 2u);
     EXPECT_TRUE(ds.observation_dates.empty());
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-//  7. Dispersion Swap — MC pricing
-// ═════════════════════════════════════════════════════════════════════════════
-
-TEST(DispersionMC, PositiveDispersionLowCorrelation)
-{
-    // Two assets with ρ=0.3 should have positive dispersion
-    // (weighted sum of individual variances > index variance).
-    // K_spread = 0 means we capture pure dispersion.
-    DispersionBSInput in;
-    in.spots = {100.0, 100.0};
-    in.vols = {0.30, 0.30};
-    in.dividends = {0.02, 0.02};
-    in.weights = {0.5, 0.5};
-    in.correlations = {{1.0, 0.3}, {0.3, 1.0}};
-    in.maturity = 1.0;
-    in.strike_spread = 0.0;
-    in.rate = 0.05;
-    in.notional = 100.0;
-    in.n_paths = 100000;
-    in.seed = 42;
-
-    auto res = price_dispersion_bs_mc(in);
-    // With low correlation, dispersion should be positive
-    EXPECT_GT(res.npv, 0.0);
-    EXPECT_GT(res.mc_std_error, 0.0);
-}
-
-TEST(DispersionMC, HighCorrelationLowDispersion)
-{
-    // With ρ≈1 and identical assets, dispersion should be very small.
-    DispersionBSInput in;
-    in.spots = {100.0, 100.0};
-    in.vols = {0.25, 0.25};
-    in.dividends = {0.0, 0.0};
-    in.weights = {0.5, 0.5};
-    in.correlations = {{1.0, 0.999}, {0.999, 1.0}};
-    in.maturity = 1.0;
-    in.strike_spread = 0.0;
-    in.rate = 0.05;
-    in.notional = 100.0;
-    in.n_paths = 100000;
-    in.seed = 42;
-
-    auto res = price_dispersion_bs_mc(in);
-    // With near-perfect correlation, dispersion ≈ 0
-    EXPECT_NEAR(res.npv, 0.0, std::max(3.0 * res.mc_std_error, 1.0));
-}
-
-TEST(DispersionMC, DimensionMismatchThrows)
-{
-    // Different sizes for spots/weights
-    DispersionBSInput in;
-    in.spots = {100.0, 100.0, 100.0};
-    in.vols = {0.30, 0.30};
-    in.dividends = {0.0, 0.0};
-    in.weights = {0.5, 0.5};
-    in.correlations = {{1.0, 0.5}, {0.5, 1.0}};
-    in.maturity = 1.0;
-    in.rate = 0.05;
-    EXPECT_THROW(price_dispersion_bs_mc(in), InvalidInput);
-}
-
-TEST(DispersionMC, TooFewAssetsThrows)
-{
-    DispersionBSInput in;
-    in.spots = {100.0};
-    in.vols = {0.30};
-    in.dividends = {0.0};
-    in.weights = {1.0};
-    in.maturity = 1.0;
-    in.rate = 0.05;
-    EXPECT_THROW(price_dispersion_bs_mc(in), InvalidInput);
-}
-
-TEST(DispersionMC, ThreeAssetsRuns)
-{
-    // Verify engine works with >2 assets
-    DispersionBSInput in;
-    in.spots = {100.0, 110.0, 90.0};
-    in.vols = {0.20, 0.25, 0.30};
-    in.dividends = {0.01, 0.02, 0.0};
-    in.weights = {0.4, 0.3, 0.3};
-    in.correlations = {
-        {1.0, 0.5, 0.3},
-        {0.5, 1.0, 0.4},
-        {0.3, 0.4, 1.0}};
-    in.maturity = 0.5;
-    in.strike_spread = 0.0;
-    in.rate = 0.05;
-    in.notional = 100.0;
-    in.n_paths = 50000;
-    in.seed = 42;
-
-    auto res = price_dispersion_bs_mc(in);
-    // With imperfect correlation, expect positive dispersion
-    EXPECT_GT(res.npv, 0.0);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1001,77 +792,6 @@ TEST(RegistryNewProducts, VarianceSwapAnalytic)
     EXPECT_NEAR(res.npv, 0.0, 1e-12);
 }
 
-TEST(RegistryNewProducts, VarianceSwapMC)
-{
-    VarianceSwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.vol = 0.25;
-    in.maturity = 1.0;
-    in.strike_var = 0.04;
-    in.notional = 100.0;
-    in.n_paths = 100000;
-    in.seed = 42;
-
-    PricingRequest req{
-        InstrumentKind::VarianceSwap,
-        ModelKind::BlackScholes,
-        EngineKind::MonteCarlo,
-        PricingInput{in}};
-
-    auto res = default_registry().price(req);
-    const Real analytic = 100.0 * (0.0625 - 0.04) * std::exp(-0.05);
-    EXPECT_NEAR(res.npv, analytic, std::max(3.0 * res.mc_std_error, 0.5));
-}
-
-TEST(RegistryNewProducts, VolatilitySwapMC)
-{
-    VolatilitySwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.vol = 0.20;
-    in.maturity = 1.0;
-    in.strike_vol = 0.10;
-    in.notional = 100.0;
-    in.n_paths = 100000;
-    in.seed = 42;
-
-    PricingRequest req{
-        InstrumentKind::VolatilitySwap,
-        ModelKind::BlackScholes,
-        EngineKind::MonteCarlo,
-        PricingInput{in}};
-
-    auto res = default_registry().price(req);
-    // Striking below fair vol → positive
-    EXPECT_GT(res.npv, 0.0);
-}
-
-TEST(RegistryNewProducts, DispersionSwapMC)
-{
-    DispersionBSInput in;
-    in.spots = {100.0, 100.0};
-    in.vols = {0.30, 0.30};
-    in.dividends = {0.0, 0.0};
-    in.weights = {0.5, 0.5};
-    in.correlations = {{1.0, 0.3}, {0.3, 1.0}};
-    in.maturity = 1.0;
-    in.strike_spread = 0.0;
-    in.rate = 0.05;
-    in.notional = 100.0;
-    in.n_paths = 50000;
-    in.seed = 42;
-
-    PricingRequest req{
-        InstrumentKind::DispersionSwap,
-        ModelKind::BlackScholes,
-        EngineKind::MonteCarlo,
-        PricingInput{in}};
-
-    auto res = default_registry().price(req);
-    EXPECT_GT(res.npv, 0.0);
-}
-
 TEST(RegistryNewProducts, FXForwardAnalytic)
 {
     const Real S0 = 1.30;
@@ -1219,62 +939,4 @@ TEST(CommodityOptionAnalytic, ZeroMaturityThrows)
     in.maturity = 0.0;
     in.is_call = true;
     EXPECT_THROW(price_commodity_option_analytic(in), InvalidInput);
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-//  Observation dates outside (0, T]: the Monte Carlo refuses them as the
-//  Analytic engine does (#540)
-// ═════════════════════════════════════════════════════════════════════════════
-
-namespace
-{
-    const std::vector<std::vector<Time>> kDatesOutsideTheWindow = {{0.0, 0.5, 1.0}, {0.5, 1.0, 1.5}, {-0.25, 0.5}};
-} // namespace
-
-TEST(RealisedVarianceMC, VarianceSwapRefusesDatesOutsideTheWindow)
-{
-    VarianceSwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.vol = 0.20;
-    in.maturity = 1.0;
-    in.strike_var = 0.04;
-    for (const auto &dates : kDatesOutsideTheWindow)
-    {
-        in.observation_dates = dates;
-        EXPECT_THROW(price_variance_swap_bs_mc(in), InvalidInput);
-        EXPECT_THROW(price_variance_swap_bs_analytic(in), InvalidInput); // the two engines agree
-    }
-}
-
-TEST(RealisedVarianceMC, VolatilitySwapRefusesDatesOutsideTheWindow)
-{
-    VolatilitySwapBSInput in;
-    in.spot = 100.0;
-    in.rate = 0.05;
-    in.vol = 0.20;
-    in.maturity = 1.0;
-    in.strike_vol = 0.20;
-    for (const auto &dates : kDatesOutsideTheWindow)
-    {
-        in.observation_dates = dates;
-        EXPECT_THROW(price_volatility_swap_bs_mc(in), InvalidInput);
-    }
-}
-
-TEST(RealisedVarianceMC, DispersionRefusesDatesOutsideTheWindow)
-{
-    DispersionBSInput in;
-    in.spots = {100.0, 100.0};
-    in.vols = {0.30, 0.30};
-    in.dividends = {0.0, 0.0};
-    in.weights = {0.5, 0.5};
-    in.correlations = {{1.0, 0.5}, {0.5, 1.0}};
-    in.maturity = 1.0;
-    in.rate = 0.05;
-    for (const auto &dates : kDatesOutsideTheWindow)
-    {
-        in.observation_dates = dates;
-        EXPECT_THROW(price_dispersion_bs_mc(in), InvalidInput);
-    }
 }

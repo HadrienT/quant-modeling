@@ -339,31 +339,6 @@ namespace quantModeling
             return true;
         }
 
-        bool assign(LookbackBSInput &in, const std::string &k, const YAML::Node &v)
-        {
-            if (assign_market(in, k, v))
-                return true;
-            if (k == "style")
-                in.style = enum_member<LookbackStyle>(
-                    v, {{"FixedStrike", LookbackStyle::FixedStrike},
-                        {"FloatingStrike", LookbackStyle::FloatingStrike}});
-            else if (k == "extremum")
-                in.extremum = enum_member<LookbackExtremum>(
-                    v, {{"Minimum", LookbackExtremum::Minimum},
-                        {"Maximum", LookbackExtremum::Maximum}});
-            else if (k == "n_steps")
-                in.n_steps = v.as<int>();
-            else if (k == "n_paths")
-                in.n_paths = v.as<int>();
-            else if (k == "seed")
-                in.seed = v.as<int>();
-            else if (k == "compute_greeks")
-                in.compute_greeks = v.as<bool>();
-            else
-                return false;
-            return true;
-        }
-
         template <class In>
         PricingResult price_through_registry(InstrumentKind instrument, EngineKind engine,
                                              const YAML::Node &inputs)
@@ -494,12 +469,6 @@ namespace quantModeling
                      return price_through_registry<AmericanVanillaBSInput>(IK::EquityAmericanVanillaOption,
                                                                            EK::TrinomialTree, n);
                  }},
-                {"EquityAmericanOption/black_scholes/monte_carlo",
-                 [](const YAML::Node &n)
-                 {
-                     return price_through_registry<AmericanVanillaBSInput>(IK::EquityAmericanVanillaOption,
-                                                                           EK::MonteCarlo, n);
-                 }},
                 {"EquityAmericanOption/black_scholes/pde",
                  [](const YAML::Node &n)
                  {
@@ -509,9 +478,6 @@ namespace quantModeling
                 {"EquityBarrierOption/black_scholes/analytic",
                  [](const YAML::Node &n)
                  { return price_through_registry<BarrierBSInput>(IK::EquityBarrierOption, EK::Analytic, n); }},
-                {"EquityBarrierOption/black_scholes/monte_carlo",
-                 [](const YAML::Node &n)
-                 { return price_through_registry<BarrierBSInput>(IK::EquityBarrierOption, EK::MonteCarlo, n); }},
                 {"EquityBarrierOption/black_scholes/pde",
                  [](const YAML::Node &n)
                  {
@@ -530,12 +496,6 @@ namespace quantModeling
                 {"EquityAsianOption/black_scholes/analytic",
                  [](const YAML::Node &n)
                  { return price_through_registry<AsianBSInput>(IK::EquityAsianOption, EK::Analytic, n); }},
-                {"EquityAsianOption/black_scholes/monte_carlo",
-                 [](const YAML::Node &n)
-                 { return price_through_registry<AsianBSInput>(IK::EquityAsianOption, EK::MonteCarlo, n); }},
-                {"EquityLookbackOption/black_scholes/monte_carlo",
-                 [](const YAML::Node &n)
-                 { return price_through_registry<LookbackBSInput>(IK::EquityLookbackOption, EK::MonteCarlo, n); }},
                 {"FXOption/garman_kohlhagen/analytic", price_fx_option},
                 {"CommodityOption/black76/analytic", price_commodity_option},
             };

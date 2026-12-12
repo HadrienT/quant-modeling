@@ -1,10 +1,16 @@
+// Local volatility as the site prices it: the product library's European,
+// up-and-out and lookback calls (api/app/product_library), rendered on one
+// year from 2026-06-01 (tests/library_cases), on the script route under the
+// "local_vol" script model (blueprint WP 36 lot 6; the hand-written
+// local-vol routes are gone).
+
 #include <gtest/gtest.h>
 
-#include "quantModeling/pricers/registry.hpp"
 #include "quantModeling/models/volatility.hpp"
-#include "quantModeling/pricers/adapters/equity_lookback.hpp"
-#include "quantModeling/pricers/adapters/equity_vanilla_lv.hpp"
+#include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/pricers/script_route.hpp"
 #include "quantModeling/utils/rng.hpp"
+#include "support/library_product.hpp"
 
 #include <cmath>
 #include <string>
@@ -14,242 +20,154 @@ namespace quantModeling
 {
     namespace
     {
-
         constexpr Real S0 = 100.0;
-        constexpr Real K = 100.0;
         constexpr Real T = 1.0;
         constexpr Real r = 0.05;
         constexpr Real q = 0.02;
         constexpr Real sigma = 0.20;
 
-        // ── Build a flat local-vol surface (should match BS) ────────────────
-        LocalVolInput makeFlatLocalVolInput(bool is_call,
-                                            Real vol = sigma,
-                                            int n_paths = 20000,
-                                            int seed = 42)
+        struct Surface
         {
-            LocalVolInput in{};
-            in.spot = S0;
-            in.strike = K;
-            in.maturity = T;
-            in.rate = r;
-            in.dividend = q;
-            in.is_call = is_call;
-            in.n_paths = n_paths;
-            in.seed = seed;
-            in.mc_antithetic = true;
-            in.compute_greeks = true;
-            in.n_steps_per_year = 252;
+            std::vector<Real> K_grid, T_grid, sigma_loc_flat;
+        };
 
-            // 2×2 flat grid → bilinear interpolation returns constant vol
-            in.K_grid = {50.0, 200.0};
-            in.T_grid = {0.01, 2.0};
-            in.sigma_loc_flat = {vol, vol, vol, vol}; // 2K × 2T = 4 values
-
-            return in;
+        // 2x2 flat grid: bilinear interpolation returns a constant vol.
+        Surface flat(Real vol)
+        {
+            return {{50.0, 200.0}, {0.01, 2.0}, {vol, vol, vol, vol}};
         }
 
-        PricingResult priceAnalytic(bool is_call)
+        // Sticky-strike skew rising into the wings, with a term structure.
+        Surface skewed()
         {
-            VanillaBSInput in{S0, K, T, r, q, sigma, is_call};
-            PricingRequest request{
-                InstrumentKind::EquityVanillaOption,
-                ModelKind::BlackScholes,
-                EngineKind::Analytic,
-                PricingInput{in}};
-            return default_registry().price(request);
+            return {{50.0, 80.0, 100.0, 120.0, 200.0},
+                    {0.0, 0.5, 2.0},
+                    {0.45, 0.40, 0.35,   // K = 50
+                     0.30, 0.28, 0.26,   // K = 80
+                     0.21, 0.20, 0.19,   // K = 100
+                     0.17, 0.17, 0.16,   // K = 120
+                     0.15, 0.15, 0.15}}; // K = 200
         }
 
+        scripting::ScriptModelSpec local_vol(const Surface &s, Real steps_per_year = 252.0)
+        {
+            scripting::ScriptModelSpec m = library_test::black_scholes(S0, r, q, 0.0);
+            m.model = "local_vol";
+            m.K_grid = s.K_grid;
+            m.T_grid = s.T_grid;
+            m.sigma_loc_flat = s.sigma_loc_flat;
+            m.max_dt = 1.0 / steps_per_year;
+            return m;
+        }
+
+        PricingResult price_case(const std::string &id, const scripting::ScriptModelSpec &spec, int paths, int seed,
+                                 bool greeks)
+        {
+            const auto &c = library_test::rendered(id);
+            EXPECT_DOUBLE_EQ(library_test::maturity(c), T) << id;
+            PricingSettings s = library_test::paths(paths, seed);
+            s.mc_device = ComputeDevice::Cpu;
+            return price_by_script(library_test::route(c, spec), s, greeks);
+        }
+
+        PricingResult analytic(bool is_call, Real K, Real vol = sigma)
+        {
+            VanillaBSInput in{S0, K, T, r, q, vol, is_call};
+            return default_registry().price(
+                {InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, EngineKind::Analytic, PricingInput{in}});
+        }
     } // namespace
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Flat local-vol surface should match Black-Scholes
-    // ─────────────────────────────────────────────────────────────────────────
+    // ── A flat surface is Black-Scholes ──────────────────────────────────
 
-    TEST(LocalVolMC, FlatSurfaceMatchesBSCall)
+    TEST(LocalVolMC, FlatSurfaceMatchesBlackScholes)
     {
-        auto in = makeFlatLocalVolInput(true, sigma, 30000, 1);
-        const auto lv = price_local_vol_mc(in);
-        const auto ana = priceAnalytic(true);
-
-        // Log-Euler is exact for a constant volatility: no bias, only noise.
-        EXPECT_NEAR(lv.npv, ana.npv, 4.0 * lv.mc_std_error);
+        for (const bool call : {true, false})
+        {
+            const PricingResult lv = price_case(call ? "european_call_k100_1y" : "european_put_k100_1y",
+                                                local_vol(flat(sigma)), 100000, 1, false);
+            const Real bs = analytic(call, 100.0).npv;
+            EXPECT_NEAR(lv.npv, bs, 4.0 * lv.mc_std_error) << (call ? "call" : "put");
+        }
     }
 
-    TEST(LocalVolMC, FlatSurfaceMatchesBSPut)
+    TEST(LocalVolMC, GreeksHaveTheirSigns)
     {
-        auto in = makeFlatLocalVolInput(false, sigma, 30000, 1);
-        const auto lv = price_local_vol_mc(in);
-        const auto ana = priceAnalytic(false);
-
-        EXPECT_NEAR(lv.npv, ana.npv, 4.0 * lv.mc_std_error);
+        const PricingResult call = price_case("european_call_k100_1y", local_vol(flat(sigma)), 20000, 1, true);
+        const PricingResult put = price_case("european_put_k100_1y", local_vol(flat(sigma)), 20000, 1, true);
+        ASSERT_TRUE(call.greeks.delta && call.greeks.vega && call.greeks.gamma);
+        ASSERT_TRUE(put.greeks.delta && put.greeks.vega);
+        EXPECT_GT(*call.greeks.delta, 0.0);
+        EXPECT_LT(*put.greeks.delta, 0.0);
+        EXPECT_GT(*call.greeks.vega, 0.0);
+        EXPECT_GT(*put.greeks.vega, 0.0);
+        EXPECT_GT(call.mc_std_error, 0.0);
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Greeks populated
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(LocalVolMC, GreeksPopulated)
-    {
-        auto in = makeFlatLocalVolInput(true);
-        const auto res = price_local_vol_mc(in);
-
-        EXPECT_TRUE(res.greeks.delta.has_value());
-        EXPECT_TRUE(res.greeks.gamma.has_value());
-        EXPECT_TRUE(res.greeks.vega.has_value());
-        EXPECT_TRUE(res.greeks.theta.has_value());
-        EXPECT_TRUE(res.greeks.rho.has_value());
-    }
-
-    TEST(LocalVolMC, CallDeltaPositive)
-    {
-        auto in = makeFlatLocalVolInput(true, sigma, 10000, 1);
-        const auto res = price_local_vol_mc(in);
-        EXPECT_GT(*res.greeks.delta, 0.0);
-        EXPECT_LT(*res.greeks.delta, 1.0);
-    }
-
-    TEST(LocalVolMC, PutDeltaNegative)
-    {
-        auto in = makeFlatLocalVolInput(false, sigma, 10000, 1);
-        const auto res = price_local_vol_mc(in);
-        EXPECT_LT(*res.greeks.delta, 0.0);
-    }
-
-    TEST(LocalVolMC, VegaPositive)
-    {
-        auto in = makeFlatLocalVolInput(true, sigma, 10000, 1);
-        const auto res = price_local_vol_mc(in);
-        EXPECT_GT(*res.greeks.vega, 0.0);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Reproducibility
-    // ─────────────────────────────────────────────────────────────────────────
 
     TEST(LocalVolMC, Reproducibility)
     {
-        auto in = makeFlatLocalVolInput(true, sigma, 10000, 99);
-        const auto r1 = price_local_vol_mc(in);
-        const auto r2 = price_local_vol_mc(in);
-        EXPECT_DOUBLE_EQ(r1.npv, r2.npv);
+        const PricingResult a = price_case("european_call_k100_1y", local_vol(flat(sigma)), 10000, 99, false);
+        const PricingResult b = price_case("european_call_k100_1y", local_vol(flat(sigma)), 10000, 99, false);
+        EXPECT_EQ(a.npv, b.npv);
+        EXPECT_EQ(a.mc_std_error, b.mc_std_error);
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Higher vol surface → higher call price
-    // ─────────────────────────────────────────────────────────────────────────
 
     TEST(LocalVolMC, HigherVolIncreasesPrice)
     {
-        auto in_lo = makeFlatLocalVolInput(true, 0.15, 10000, 1);
-        auto in_hi = makeFlatLocalVolInput(true, 0.30, 10000, 1);
-        const Real lo = price_local_vol_mc(in_lo).npv;
-        const Real hi = price_local_vol_mc(in_hi).npv;
-        EXPECT_LT(lo, hi) << "Higher vol should produce higher ATM call price";
+        const Real lo = price_case("european_call_k100_1y", local_vol(flat(0.15)), 10000, 1, false).npv;
+        const Real hi = price_case("european_call_k100_1y", local_vol(flat(0.30)), 10000, 1, false).npv;
+        EXPECT_GT(hi, lo);
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Standard error populated
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(LocalVolMC, StdErrorPopulated)
-    {
-        auto in = makeFlatLocalVolInput(true);
-        const auto res = price_local_vol_mc(in);
-        EXPECT_GT(res.mc_std_error, 0.0);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  No Greeks mode
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(LocalVolMC, NoGreeksMode)
-    {
-        auto in = makeFlatLocalVolInput(true);
-        in.compute_greeks = false;
-        const auto res = price_local_vol_mc(in);
-
-        EXPECT_GT(res.npv, 0.0);
-        EXPECT_FALSE(res.greeks.delta.has_value());
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Diagnostics
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(LocalVolMC, DiagnosticsContainLocalVol)
-    {
-        auto in = makeFlatLocalVolInput(true);
-        const auto res = price_local_vol_mc(in);
-        EXPECT_NE(res.diagnostics.find("local-vol vanilla call, 252 steps"), std::string::npos)
-            << res.diagnostics;
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  A skewed surface: parity, and an independent hand-written oracle
-    // ─────────────────────────────────────────────────────────────────────────
+    // ── A skewed surface: an independent oracle, parity, vega, bias ───────
 
     namespace
     {
-        // Sticky-strike skew rising into the wings, with a term structure.
-        LocalVolInput makeSkewedInput(bool is_call)
+        // The engine retired by WP 26 P3, kept as the oracle: log-Euler on
+        // GridLocalVol with equal steps, PCG32 + Box-Muller, antithetic pairs.
+        std::pair<Real, Real> hand_written_euler(const Surface &surface, bool is_call, Real K, int steps, int pairs,
+                                                 std::uint64_t seed)
         {
-            LocalVolInput in = makeFlatLocalVolInput(is_call, sigma, 1 << 17, 7);
-            in.strike = 95.0;
-            in.compute_greeks = false;
-            in.n_steps_per_year = 52;
-            in.K_grid = {50.0, 80.0, 100.0, 120.0, 200.0};
-            in.T_grid = {0.0, 0.5, 2.0};
-            in.sigma_loc_flat = {0.45, 0.40, 0.35,  // K = 50
-                                 0.30, 0.28, 0.26,  // K = 80
-                                 0.21, 0.20, 0.19,  // K = 100
-                                 0.17, 0.17, 0.16,  // K = 120
-                                 0.15, 0.15, 0.15}; // K = 200
-            return in;
-        }
-
-        // The engine retired by WP 26 P3, kept here as the oracle: log-Euler
-        // on GridLocalVol, PCG32 + Box-Muller, antithetic pairs.
-        std::pair<Real, Real> hand_written_euler(const LocalVolInput &in, int pairs, std::uint64_t seed)
-        {
-            const GridLocalVol lv(in.K_grid, in.T_grid, in.sigma_loc_flat, 0.0);
-            const int steps = std::max(1, static_cast<int>(std::ceil(in.maturity * in.n_steps_per_year)));
-            const Real dt = in.maturity / steps, sqdt = std::sqrt(dt), df = std::exp(-in.rate * in.maturity);
+            const GridLocalVol lv(surface.K_grid, surface.T_grid, surface.sigma_loc_flat, 0.0);
+            const Real dt = T / steps, sqdt = std::sqrt(dt), df = std::exp(-r * T);
             Pcg32 rng(seed, 54);
             NormalBoxMuller gauss;
             Real mean = 0.0, m2 = 0.0;
             for (int p = 0; p < pairs; ++p)
             {
-                Real s[2] = {in.spot, in.spot};
+                Real s[2] = {S0, S0};
                 for (int k = 0; k < steps; ++k)
                 {
                     const Real z = gauss(rng), t = k * dt;
                     for (int a = 0; a < 2; ++a)
                     {
                         const Real v = lv.value(s[a], t);
-                        s[a] *= std::exp((in.rate - in.dividend - 0.5 * v * v) * dt + v * sqdt * (a ? -z : z));
+                        s[a] *= std::exp((r - q - 0.5 * v * v) * dt + v * sqdt * (a ? -z : z));
                     }
                 }
                 Real x = 0.0;
                 for (int a = 0; a < 2; ++a)
-                    x += 0.5 * df * (in.is_call ? std::max(s[a] - in.strike, 0.0) : std::max(in.strike - s[a], 0.0));
+                    x += 0.5 * df * (is_call ? std::max(s[a] - K, 0.0) : std::max(K - s[a], 0.0));
                 const Real d = x - mean;
                 mean += d / (p + 1);
                 m2 += d * (x - mean);
             }
             return {mean, std::sqrt(m2 / (pairs - 1) / pairs)};
         }
+
+        PricingResult skewed_case(bool call, bool greeks = false)
+        {
+            return price_case(call ? "european_call_k95_1y" : "european_put_k95_1y", local_vol(skewed(), 52.0),
+                              1 << 17, 7, greeks);
+        }
     } // namespace
 
     TEST(LocalVolMC, SkewedSurfaceMatchesTheHandWrittenEuler)
     {
-        const LocalVolInput in = makeSkewedInput(false);
-        const PricingResult script = price_local_vol_mc(in);
-        // The route prices with its steps halved (WP 26 §10.4): the oracle
-        // steps on that grid.
-        LocalVolInput halved = in;
-        halved.n_steps_per_year = 2 * in.n_steps_per_year;
-        const auto [oracle, oracle_se] = hand_written_euler(halved, 200000, 11);
+        const PricingResult script = skewed_case(false);
+        // The route prices with its steps halved (WP 26 §10.4): 104 a year,
+        // the oracle's grid.
+        const auto [oracle, oracle_se] = hand_written_euler(skewed(), false, 95.0, 104, 200000, 11);
         EXPECT_NEAR(script.npv, oracle, 4.0 * std::hypot(script.mc_std_error, oracle_se))
             << "script " << script.npv << " +- " << script.mc_std_error << ", oracle " << oracle << " +- "
             << oracle_se;
@@ -259,8 +177,8 @@ namespace quantModeling
     {
         // Log-Euler with the -v^2/2 drift keeps the discounted spot a
         // martingale step by step, whatever the surface: C - P is the forward.
-        const PricingResult call = price_local_vol_mc(makeSkewedInput(true));
-        const PricingResult put = price_local_vol_mc(makeSkewedInput(false));
+        const PricingResult call = skewed_case(true);
+        const PricingResult put = skewed_case(false);
         const Real forward = S0 * std::exp(-q * T) - 95.0 * std::exp(-r * T);
         EXPECT_NEAR(call.npv - put.npv, forward, 4.0 * std::hypot(call.mc_std_error, put.mc_std_error));
     }
@@ -269,165 +187,24 @@ namespace quantModeling
     {
         // The adjoint vega sums every grid point's sensitivity: the price
         // under the grid shifted by +-0.5 vol point, common Sobol points.
-        LocalVolInput in = makeSkewedInput(true);
-        in.compute_greeks = true;
-        const PricingResult res = price_local_vol_mc(in);
-        LocalVolInput up = makeSkewedInput(true), down = makeSkewedInput(true);
+        const PricingResult res = skewed_case(true, true);
+        Surface up = skewed(), down = skewed();
         for (Real &v : up.sigma_loc_flat)
             v += 0.005;
         for (Real &v : down.sigma_loc_flat)
             v -= 0.005;
-        const Real fd = (price_local_vol_mc(up).npv - price_local_vol_mc(down).npv) / 0.01;
+        const Real fd = (price_case("european_call_k95_1y", local_vol(up, 52.0), 1 << 17, 7, false).npv -
+                         price_case("european_call_k95_1y", local_vol(down, 52.0), 1 << 17, 7, false).npv) /
+                        0.01;
         ASSERT_TRUE(res.greeks.vega.has_value());
         EXPECT_NEAR(*res.greeks.vega, fd, 0.02 * fd);
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Validation errors
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(LocalVolMC, EmptyGridThrows)
-    {
-        LocalVolInput in{};
-        in.spot = S0;
-        in.strike = K;
-        in.maturity = T;
-        in.rate = r;
-        in.K_grid = {};
-        in.T_grid = {};
-        in.sigma_loc_flat = {};
-
-        EXPECT_THROW(price_local_vol_mc(in), std::invalid_argument);
-    }
-
-    TEST(LocalVolMC, MismatchedGridSizeThrows)
-    {
-        LocalVolInput in{};
-        in.spot = S0;
-        in.strike = K;
-        in.maturity = T;
-        in.rate = r;
-        in.K_grid = {80.0, 120.0};
-        in.T_grid = {0.5, 1.0};
-        in.sigma_loc_flat = {0.2, 0.2}; // should be 4 values
-
-        EXPECT_THROW(price_local_vol_mc(in), std::invalid_argument);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Via registry
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(LocalVolMC, RegistryBarrierPath)
-    {
-        // Only Barrier/Lookback/Asian are registered with DupireLocalVol
-        BarrierLocalVolInput in{};
-        in.spot = S0;
-        in.strike = K;
-        in.maturity = T;
-        in.rate = r;
-        in.dividend = q;
-        in.is_call = true;
-        in.barrier_type = BarrierType::DownAndOut;
-        in.barrier_level = 80.0;
-        in.surface.K_grid = {50.0, 200.0};
-        in.surface.T_grid = {0.01, 2.0};
-        in.surface.sigma_loc_flat = {0.20, 0.20, 0.20, 0.20};
-        in.n_paths = 5000;
-        in.seed = 1;
-        PricingRequest request{
-            InstrumentKind::EquityBarrierOption,
-            ModelKind::DupireLocalVol,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        const auto res = default_registry().price(request);
-        EXPECT_GT(res.npv, 0.0);
-    }
-
-    // ── The barrier engine prices on the local-vol surface ────────────────
-    // Until 2026-11-10 it priced every model at the flat vol vol_sigma()
-    // (sigma_loc(S0, 0) for Dupire): found by the WP 26 P0 benchmark.
-
-    namespace
-    {
-        PricingResult up_and_out_lv(const std::vector<Real> &T_grid, const std::vector<Real> &sigma_flat)
-        {
-            BarrierLocalVolInput in{};
-            in.spot = S0;
-            in.strike = K;
-            in.maturity = T;
-            in.rate = r;
-            in.dividend = q;
-            in.is_call = true;
-            in.barrier_type = BarrierType::UpAndOut;
-            in.barrier_level = 130.0;
-            in.n_steps = 52;
-            in.brownian_bridge = false;
-            in.compute_greeks = false;
-            in.surface.K_grid = {50.0, 200.0};
-            in.surface.T_grid = T_grid;
-            in.surface.sigma_loc_flat = sigma_flat;
-            in.n_paths = 100000;
-            in.seed = 3;
-            return default_registry().price(
-                {InstrumentKind::EquityBarrierOption, ModelKind::DupireLocalVol, EngineKind::MonteCarlo, PricingInput{in}});
-        }
-
-        PricingResult up_and_out_bs(Real vol)
-        {
-            BarrierBSInput in{};
-            in.spot = S0;
-            in.strike = K;
-            in.maturity = T;
-            in.rate = r;
-            in.dividend = q;
-            in.vol = vol;
-            in.is_call = true;
-            in.barrier_type = BarrierType::UpAndOut;
-            in.barrier_level = 130.0;
-            in.n_steps = 52;
-            in.brownian_bridge = false;
-            in.compute_greeks = false;
-            in.n_paths = 100000;
-            in.seed = 3;
-            return default_registry().price(
-                {InstrumentKind::EquityBarrierOption, ModelKind::BlackScholes, EngineKind::MonteCarlo, PricingInput{in}});
-        }
-    } // namespace
-
-    TEST(LocalVolMC, BarrierOnAFlatGridIsTheBlackScholesBarrier)
-    {
-        // Since WP 26 P3 both are scripts, on two simulation models (the
-        // Black-Scholes one draws per date, local vol per Euler step, exact
-        // for a constant volatility): the same price within error.
-        const PricingResult lv = up_and_out_lv({0.01, 2.0}, {0.25, 0.25, 0.25, 0.25});
-        const PricingResult bs = up_and_out_bs(0.25);
-        EXPECT_NEAR(lv.npv, bs.npv, 4.0 * std::hypot(lv.mc_std_error, bs.mc_std_error));
-    }
-
-    TEST(LocalVolMC, BarrierSeesTheVolatilityAfterTimeZero)
-    {
-        // sigma_loc = 20 % at T = 0, 35 % from T = 0.25 on. vol_sigma() reads
-        // 20 %; the paths live mostly at 35 %. An up-and-out call loses value
-        // with the volatility here (vega < 0), so its price must sit strictly
-        // between the flat-35 % and the flat-20 % prices.
-        const std::vector<Real> T_grid = {0.0, 0.25, 2.0};
-        const PricingResult lv = up_and_out_lv(T_grid, {0.20, 0.35, 0.35, 0.20, 0.35, 0.35});
-        const PricingResult low = up_and_out_bs(0.20), high = up_and_out_bs(0.35);
-        ASSERT_GT(low.npv, high.npv);
-        EXPECT_LT(lv.npv, low.npv - 5.0 * low.mc_std_error);
-        EXPECT_GT(lv.npv, high.npv + 5.0 * high.mc_std_error);
-    }
-
-    // ── WP 26 §10.4: a registry price carries its discretisation bias ───
-
     TEST(LocalVolMC, ThePriceCarriesItsDiscretisationBias)
     {
         // A model that steps on a grid: priced with the steps halved, the
-        // bias read from the unhalved run -- small against the price, and
-        // the size of the halving's effect on the oracle.
-        const LocalVolInput in = makeSkewedInput(false);
-        const PricingResult res = price_local_vol_mc(in);
+        // bias read from the unhalved run -- small against the price.
+        const PricingResult res = skewed_case(false);
         ASSERT_TRUE(res.discretisation_bias.has_value()) << res.diagnostics;
         EXPECT_GT(*res.discretisation_bias, 0.0);
         EXPECT_LT(*res.discretisation_bias, 0.02 * res.npv) << res.diagnostics;
@@ -435,9 +212,7 @@ namespace quantModeling
 
         // With greeks, the same price and bias: the differences are taken on
         // the route's own grid, beside the priced run.
-        LocalVolInput with_greeks = in;
-        with_greeks.compute_greeks = true;
-        const PricingResult g = price_local_vol_mc(with_greeks);
+        const PricingResult g = skewed_case(false, true);
         EXPECT_EQ(g.npv, res.npv);
         EXPECT_EQ(*g.discretisation_bias, *res.discretisation_bias);
         EXPECT_TRUE(g.greeks.delta.has_value());
@@ -445,22 +220,60 @@ namespace quantModeling
 
     TEST(LocalVolMC, ARouteExactBetweenItsDatesHasNoBias)
     {
-        LookbackBSInput in{};
-        in.spot = 100.0;
-        in.strike = 100.0;
-        in.maturity = 1.0;
-        in.rate = 0.03;
-        in.dividend = 0.01;
-        in.vol = 0.2;
-        in.is_call = true;
-        in.style = LookbackStyle::FixedStrike;
-        in.extremum = LookbackExtremum::Maximum;
-        in.n_steps = 12;
-        in.n_paths = 1 << 13;
-        in.seed = 1;
-        const PricingResult res = price_equity_lookback_bs_mc(in);
+        // Black-Scholes draws exactly from date to date: nothing to halve.
+        PricingSettings s = library_test::paths(1 << 13, 1);
+        s.mc_device = ComputeDevice::Cpu;
+        const PricingResult res =
+            price_by_script(library_test::route(library_test::rendered("fixed_lookback_call_k100_1y"),
+                                                library_test::black_scholes(100.0, 0.03, 0.01, 0.2)),
+                            s, false);
         ASSERT_TRUE(res.discretisation_bias.has_value()) << res.diagnostics;
         EXPECT_EQ(*res.discretisation_bias, 0.0);
+    }
+
+    // ── Validation ───────────────────────────────────────────────────────
+
+    TEST(LocalVolMC, BadGridsThrow)
+    {
+        EXPECT_ANY_THROW(price_case("european_call_k100_1y", local_vol(Surface{}), 1000, 1, false));
+        EXPECT_ANY_THROW(price_case("european_call_k100_1y",
+                                    local_vol(Surface{{80.0, 120.0}, {0.5, 1.0}, {0.2, 0.2}}), 1000, 1, false));
+    }
+
+    // ── The up-and-out call on the surface ───────────────────────────────
+    // Until 2026-11-10 the barrier priced every model at the flat vol
+    // sigma_loc(S0, 0): found by the WP 26 P0 benchmark.
+
+    namespace
+    {
+        PricingResult up_and_out(const scripting::ScriptModelSpec &spec)
+        {
+            return price_case("up_and_out_call_k100_b130_1y", spec, 100000, 3, false);
+        }
+    } // namespace
+
+    TEST(LocalVolMC, BarrierOnAFlatGridIsTheBlackScholesBarrier)
+    {
+        // Two simulation models (Black-Scholes draws per date, local vol per
+        // Euler step, exact for a constant volatility): the same price
+        // within error.
+        const PricingResult lv = up_and_out(local_vol(flat(0.25)));
+        const PricingResult bs = up_and_out(library_test::black_scholes(S0, r, q, 0.25));
+        EXPECT_NEAR(lv.npv, bs.npv, 4.0 * std::hypot(lv.mc_std_error, bs.mc_std_error));
+    }
+
+    TEST(LocalVolMC, BarrierSeesTheVolatilityAfterTimeZero)
+    {
+        // sigma_loc = 20 % at T = 0, 35 % from T = 0.25 on: the paths live
+        // mostly at 35 %. An up-and-out call loses value with the volatility
+        // here (vega < 0), so its price sits strictly between the flat-35 %
+        // and the flat-20 % prices.
+        const PricingResult lv = up_and_out(local_vol(Surface{{50.0, 200.0}, {0.0, 0.25, 2.0}, {0.20, 0.35, 0.35, 0.20, 0.35, 0.35}}));
+        const PricingResult low = up_and_out(library_test::black_scholes(S0, r, q, 0.20));
+        const PricingResult high = up_and_out(library_test::black_scholes(S0, r, q, 0.35));
+        ASSERT_GT(low.npv, high.npv);
+        EXPECT_LT(lv.npv, low.npv - 5.0 * low.mc_std_error);
+        EXPECT_GT(lv.npv, high.npv + 5.0 * high.mc_std_error);
     }
 
 } // namespace quantModeling

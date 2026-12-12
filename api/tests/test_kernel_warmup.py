@@ -1,20 +1,10 @@
 """The GPU kernel warm-up (WP 27, lot L1b): its seeds are valid requests, and
-it does nothing it should not."""
+it does nothing it should not. (The hand-written catalogue's seeds left with
+its routes, WP 36 lot 5: the library seeds below are the ones the site needs.)"""
 
 import quantmodeling as qm
 
 from app import gpu_pool, kernel_warmup
-
-
-def test_every_seed_is_a_valid_request():
-    # On the CPU or the GPU, whichever the server has: a seed whose inputs
-    # the library refuses would warm nothing, silently.
-    seeds = kernel_warmup._seeds(qm)
-    assert len(seeds) > 40
-    assert len({label for label, _ in seeds}) == len(seeds)
-    for label, price in seeds:
-        result = price()
-        assert result["npv"] == result["npv"], label  # not NaN
 
 
 def test_off_unless_asked(monkeypatch):
@@ -117,8 +107,9 @@ def test_each_seed_is_a_computation_the_idle_trim_follows(monkeypatch):
         running.append(gpu_pool._running)
         return {"npv": 1.0, "diagnostics": ""}
 
-    monkeypatch.setattr(kernel_warmup, "_seeds", lambda q: [("a", seed), ("b", seed)])
-    monkeypatch.setattr(kernel_warmup, "_library_seeds", lambda q: [])
+    monkeypatch.setattr(
+        kernel_warmup, "_library_seeds", lambda q: [("a", seed), ("b", seed)]
+    )
     assert kernel_warmup.warm_once()["seeds"] == 2
     assert running == [1, 1]
     assert gpu_pool._running == 0

@@ -1,13 +1,15 @@
 """
-Router — Local-volatility pricing endpoints.
+Router — Local-volatility surfaces.
 
 Pipeline:
   1. Stored option chain      (market_snapshot: the database only, QM_OPTION_DATA)
   2. Clean + calibrate SVI    (C++: quantmodeling.calibrate_vol_surface)
   3. Dupire local-vol grid    (C++: same call)
-  4. Monte-Carlo price        (C++: quantmodeling.price_local_vol_mc)
 
-GET  /local-vol/price
+A European priced under this surface is the product library's european-call
+or european-put on /api/price/scripted-product (the hand-written local-vol
+Monte Carlo and its GET /local-vol/price route went in WP 36 lot 6).
+
 GET  /local-vol/iv-surface
 GET  /local-vol/surface
 GET  /local-vol/raw-surface
@@ -19,7 +21,6 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-import quantmodeling as qm
 from fastapi import APIRouter, HTTPException, Query
 
 from .. import market_snapshot, vol_surface
@@ -28,7 +29,6 @@ from ..schemas import (
     CleanedIVSurfaceResponse,
     DeltaBucketRow,
     DeltaSurfaceResponse,
-    LocalVolResponse,
     LocalVolSurfaceResponse,
 )
 
@@ -80,69 +80,6 @@ def _calibrate(
         "rate": m.rate,  # the rate given, or the market's (chain_iv)
     }
     return ticker, m.spot, m.dividend, result
-
-
-@router.get("/price", response_model=LocalVolResponse)
-def price_local_vol(
-    ticker: str = Query(..., description="Stock ticker, e.g. 'AAPL'"),
-    strike: float = Query(..., gt=0, description="Option strike price"),
-    maturity: float = Query(..., gt=0, description="Time to maturity in years"),
-    is_call: bool = Query(True, description="True for call, False for put"),
-    rate: Optional[float] = Query(
-        None,
-        description="Override of the market's discount rate (continuously "
-        "compounded). Empty: the market's (QM_OPTION_DATA=chain_iv), or 5 % under legacy.",
-    ),
-    n_paths: int = Query(
-        50_000, ge=1000, le=500_000, description="MC simulation paths"
-    ),
-    n_steps_per_year: int = Query(
-        252, ge=12, le=2520, description="Euler steps per year"
-    ),
-    seed: int = Query(1, description="RNG seed"),
-    compute_greeks: bool = Query(True, description="Compute finite-difference greeks"),
-) -> LocalVolResponse:
-    """
-    Price a European vanilla option using a Dupire local-volatility surface
-    calibrated from the ticker's option chain: clean -> SVI per maturity ->
-    Dupire (Gatheral closed form) -> Euler-Maruyama Monte Carlo.
-    """
-    ticker, spot, dividend, result = _calibrate(ticker, rate, maturity)
-
-    mc_input = qm.LocalVolInput()
-    mc_input.spot = spot
-    mc_input.strike = strike
-    mc_input.maturity = maturity
-    mc_input.rate = result["rate"]
-    mc_input.dividend = dividend
-    mc_input.is_call = is_call
-    mc_input.K_grid = result["K_grid"]
-    mc_input.T_grid = result["T_grid"]
-    mc_input.sigma_loc_flat = result["sigma_loc_flat"]
-    mc_input.n_paths = n_paths
-    mc_input.n_steps_per_year = n_steps_per_year
-    mc_input.seed = seed
-    mc_input.mc_antithetic = True
-    mc_input.compute_greeks = compute_greeks
-
-    priced = qm.price_local_vol_mc(mc_input)
-    greeks = priced["greeks"]
-    stats = result["cleaning_stats"]
-
-    return LocalVolResponse(
-        ticker=ticker,
-        spot=spot,
-        npv=priced["npv"],
-        mc_std_error=priced["mc_std_error"],
-        delta=greeks.get("delta"),
-        gamma=greeks.get("gamma"),
-        theta=greeks.get("theta"),
-        rho=greeks.get("rho"),
-        vega_parallel=greeks.get("vega"),
-        n_clean_quotes=stats["final_count"],
-        cleaning_summary=_cleaning_summary(stats),
-        diagnostics=priced["diagnostics"],
-    )
 
 
 # -------------------------------------------------------------------------

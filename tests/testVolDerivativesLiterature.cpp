@@ -30,8 +30,8 @@
 #include "quantModeling/pricers/adapters/equity_vanilla.hpp"
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
 #include "quantModeling/pricers/registry.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
+#include "support/library_product.hpp"
 #include "support/lewis_fourier.hpp"
 #include "support/variance_swap_oracle.hpp"
 
@@ -153,32 +153,29 @@ namespace quantModeling
             return 2.0 / T * (r * T - (std::exp(r * T) - 1.0)) * 1e4 + std::exp(r * T) * portfolio;
         }
 
-        /// The script route's dates: hours (8760 a year), the maturity exact.
-        struct Schedule
+        /// A rendered variance or volatility swap of the library
+        /// (tests/library_cases): its return dates (every event but the
+        /// first, the start) and its annualisation 252 / n.
+        struct TemplateSwap
         {
-            std::vector<int> ticks;
+            library_test::RenderedCase c;
             std::vector<double> times;
+            double scale;
+            double T;
         };
-        Schedule schedule_of(double T, const std::vector<double> &wanted)
+        TemplateSwap template_swap(const std::string &id)
         {
-            std::set<int> ticks;
-            for (const double t : wanted)
-                ticks.insert(std::max(1, ticks_for(t)));
-            Schedule s;
-            const double year_per_tick = T / ticks_for(T);
-            for (const int d : ticks)
-            {
-                s.ticks.push_back(d);
-                s.times.push_back(d * year_per_tick);
-            }
-            return s;
+            TemplateSwap t;
+            t.c = library_test::rendered(id);
+            t.times = library_test::event_times(t.c.script, t.c.valuation);
+            t.times.erase(t.times.begin());
+            t.scale = 252.0 / static_cast<double>(t.times.size());
+            t.T = t.times.back();
+            return t;
         }
-        /// The library's default schedule: floor(252 T) evenly spaced dates.
-        Schedule default_schedule(double T)
-        {
-            const int n = std::max(1, static_cast<int>(252.0 * T));
-            return schedule_of(T, equal_times(n, T));
-        }
+        // The templates' default terms: variance notional 10,000, vega
+        // notional 1,000 (per point, so 100,000 per unit of vol), strike 20 %.
+        constexpr double kVarianceNotional = 10000.0, kVegaNotional = 100.0 * 1000.0, kVolStrike = 0.2;
     } // namespace
 
     // ── the oracle against the literature ─────────────────────────────────
@@ -480,37 +477,29 @@ namespace quantModeling
 
     TEST(VolDerivativesEngines, BlackScholesVarianceSwapMonteCarloOnItsSchedule)
     {
-        // The registry's variance swap pays N ((1 / T) sum ln-return^2 - K)
-        // on its schedule; its fair strike there is sum (sigma^2 dt + mu^2
-        // dt^2) / T. Daily (the default), monthly, and with a dividend.
+        // The library's variance swap pays N (252 / n sum ln-return^2 - K^2)
+        // on its dates; its expectation there is sum (sigma^2 dt + mu^2 dt^2).
+        // Daily (the template's), monthly, and with a dividend.
         struct Case
         {
-            double T, r, q, vol;
-            std::vector<double> dates;
+            const char *id;
+            double r, q, vol;
         };
-        const Case cases[] = {{1.0, kR, 0.0, kSigmaBS, {}},
-                              {1.0, 0.05, 0.0, 0.3, equal_times(12, 1.0)},
-                              {0.5, 0.08, 0.03, 0.6, equal_times(6, 0.5)}};
+        const Case cases[] = {{"variance_swap_1d_1y", kR, 0.0, kSigmaBS},
+                              {"variance_swap_1m_1y", 0.05, 0.0, 0.3},
+                              {"variance_swap_1m_6m", 0.08, 0.03, 0.6}};
         int seed = 11;
         for (const Case &c : cases)
         {
-            VarianceSwapBSInput in{};
-            in.spot = 100.0;
-            in.rate = c.r;
-            in.dividend = c.q;
-            in.vol = c.vol;
-            in.maturity = c.T;
-            in.strike_var = c.vol * c.vol;
-            in.notional = 100.0;
-            in.observation_dates = c.dates;
-            in.seed = seed++;
-            const Schedule s = c.dates.empty() ? default_schedule(c.T) : schedule_of(c.T, c.dates);
-            const double fair = test_support::bs_sum_squared_returns(c.vol, s.times, c.r, c.q) / c.T;
-            const double exact = in.notional * std::exp(-c.r * c.T) * (fair - in.strike_var);
-            const auto mc = price_variance_swap_bs_mc(in);
-            const std::string id = "bs_varswap_mc_n" + std::to_string(s.times.size());
-            record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
+            const TemplateSwap t = template_swap(c.id);
+            const double fair = t.scale * test_support::bs_sum_squared_returns(c.vol, t.times, c.r, c.q);
+            const double exact = kVarianceNotional * std::exp(-c.r * t.T) * (fair - kVolStrike * kVolStrike);
+            const auto mc = library_test::price(t.c, library_test::black_scholes(100.0, c.r, c.q, c.vol),
+                                                library_test::paths(200000, seed++));
+            const std::string id = std::string("bs_varswap_mc_") + c.id;
+            const double v = library_test::npv(mc), se = library_test::std_error(mc);
+            record_margin(id, v, exact, 3.0 * se, se);
+            EXPECT_NEAR(v, exact, 3.0 * se) << id;
         }
     }
 
@@ -551,42 +540,34 @@ namespace quantModeling
 
     TEST(VolDerivativesEngines, BlackScholesVolatilitySwapMonteCarloAgainstLaplace)
     {
-        // E[sqrt((1 / T) sum ln-return^2)] exactly by the Laplace transform of
-        // a sum of squared normals.
+        // E[sqrt(252 / n sum ln-return^2)] exactly by the Laplace transform
+        // of a sum of squared normals, on the library's volatility swap.
         struct Case
         {
-            double T, r, q, vol;
-            std::vector<double> dates;
+            const char *id;
+            double r, q, vol;
         };
-        const Case cases[] = {{1.0, kR, 0.0, kSigmaBS, {}}, {1.0, 0.05, 0.0, 0.3, equal_times(12, 1.0)}};
+        const Case cases[] = {{"volatility_swap_1d_1y", kR, 0.0, kSigmaBS}, {"volatility_swap_1m_1y", 0.05, 0.0, 0.3}};
         int seed = 21;
         for (const Case &c : cases)
         {
-            VolatilitySwapBSInput in{};
-            in.spot = 100.0;
-            in.rate = c.r;
-            in.dividend = c.q;
-            in.vol = c.vol;
-            in.maturity = c.T;
-            in.strike_vol = c.vol;
-            in.notional = 100.0;
-            in.observation_dates = c.dates;
-            in.seed = seed++;
-            const Schedule s = c.dates.empty() ? default_schedule(c.T) : schedule_of(c.T, c.dates);
-            const double fair = test_support::bs_discrete_volatility_strike(c.vol, s.times, c.r, c.q, 1.0 / c.T);
-            const double exact = in.notional * std::exp(-c.r * c.T) * (fair - in.strike_vol);
-            const auto mc = price_volatility_swap_bs_mc(in);
-            const std::string id = "bs_volswap_mc_n" + std::to_string(s.times.size());
-            record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
+            const TemplateSwap t = template_swap(c.id);
+            const double fair = test_support::bs_discrete_volatility_strike(c.vol, t.times, c.r, c.q, t.scale);
+            const double exact = kVegaNotional * std::exp(-c.r * t.T) * (fair - kVolStrike);
+            const auto mc = library_test::price(t.c, library_test::black_scholes(100.0, c.r, c.q, c.vol),
+                                                library_test::paths(200000, seed++));
+            const std::string id = std::string("bs_volswap_mc_") + c.id;
+            const double v = library_test::npv(mc), se = library_test::std_error(mc);
+            record_margin(id, v, exact, 3.0 * se, se);
+            EXPECT_NEAR(v, exact, 3.0 * se) << id;
         }
     }
 
     namespace
     {
-        /// e^{-rT} E[(1 / T) sum ln-return^2] on `s` by the scripted Monte
-        /// Carlo (Heston, QE, as the site), on the GPU when present.
-        PricingResult scripted_heston_variance(const HestonSV &p, const Schedule &s, double T, double steps_per_year,
+        /// The library's variance swap under Heston (QE, as the site), on the
+        /// script route, on the GPU when present.
+        PricingResult scripted_heston_variance(const HestonSV &p, const TemplateSwap &t, double steps_per_year,
                                                int paths, int seed)
         {
             scripting::ScriptModelSpec m;
@@ -597,37 +578,33 @@ namespace quantModeling
             m.heston = HestonParams{p.v0, p.kappa, p.theta, p.xi, p.rho};
             m.max_dt = 1.0 / steps_per_year;
             m.variance_scheme = mc::VarianceScheme::QE;
-            ScriptRoute route;
-            route.valuation = script_builders::valuation();
-            route.maturity = T;
-            route.model = m;
-            const int pay = ticks_for(T);
-            route.script = [&](const scripting::ScriptModelSpec &spec, int shift)
-            {
-                return script_builders::realised_swap(false, spec.spot, 0.0, 1.0, T, s.ticks,
-                                                      std::max(s.ticks.back(), pay + shift));
-            };
             PricingSettings settings;
             settings.mc_paths = paths;
             settings.mc_seed = seed;
             settings.mc_device = ComputeDevice::Auto;
-            return price_by_script(route, settings, false);
+            return price_by_script(library_test::route(t.c, m), settings, false);
+        }
+
+        double heston_variance_exact(const HestonSV &p, const TemplateSwap &t)
+        {
+            return kVarianceNotional * std::exp(-kR * t.T) *
+                   (t.scale * test_support::heston_sum_squared_returns(p, t.times, kR, 0.0) - kVolStrike * kVolStrike);
         }
     } // namespace
 
     TEST(VolDerivativesEngines, HestonVarianceSwapScriptedOnBroadieJain)
     {
-        // Broadie-Jain's SV parameters, the library's m = n convention,
-        // monthly, weekly and daily, daily time steps: within 3 standard
-        // errors of the exact discrete strike (CPU and GPU agree to 1e-15).
-        for (const int n : kSampling)
+        // Broadie-Jain's SV parameters, monthly, weekly and daily, daily
+        // time steps: within 3 standard errors of the exact discrete strike
+        // (CPU and GPU agree to 1e-15).
+        for (const char *id : {"variance_swap_1m_1y", "variance_swap_1w_1y", "variance_swap_1d_1y"})
         {
-            const Schedule s = schedule_of(1.0, equal_times(n, 1.0));
-            const auto mc = scripted_heston_variance(kSV, s, 1.0, 252.0, 200000, 31 + n);
-            const double exact = std::exp(-kR) * test_support::heston_sum_squared_returns(kSV, s.times, kR, 0.0);
-            const std::string id = "heston_varswap_script_n" + std::to_string(n);
-            record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
+            const TemplateSwap t = template_swap(id);
+            const auto mc = scripted_heston_variance(kSV, t, 252.0, 200000, 31 + static_cast<int>(t.times.size()));
+            const double exact = heston_variance_exact(kSV, t);
+            const std::string name = std::string("heston_varswap_script_") + id;
+            record_margin(name, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << name;
         }
     }
 
@@ -639,12 +616,14 @@ namespace quantModeling
         // -1.3e-6 to -1.4e-6 at 64 (the site's: 8e-5 relative, 4e-5 on the
         // volatility strike), -2e-7 to -3.4e-7 at 252. It halves with the
         // step (first order) and is below 3 standard errors at 252 (#505).
-        const Schedule s = schedule_of(1.0, equal_times(12, 1.0));
-        const double exact = std::exp(-kR) * test_support::heston_sum_squared_returns(kSV, s.times, kR, 0.0);
-        double previous = 1.0;
+        // (Figures per unit of annualised variance on the measured schedule;
+        // the template's notional of 10,000 scales them all alike.)
+        const TemplateSwap s = template_swap("variance_swap_1m_1y");
+        const double exact = heston_variance_exact(kSV, s);
+        double previous = 1e300;
         for (const double steps : {16.0, 32.0, 64.0})
         {
-            const auto mc = scripted_heston_variance(kSV, s, 1.0, steps, 4000000, 7);
+            const auto mc = scripted_heston_variance(kSV, s, steps, 4000000, 7);
             const double bias = exact - mc.npv;
             record_margin("heston_qe_bias_steps" + std::to_string(int(steps)), mc.npv, exact, 3.0 * mc.mc_std_error,
                           mc.mc_std_error);
@@ -652,7 +631,7 @@ namespace quantModeling
             EXPECT_LT(bias, previous) << steps;
             previous = bias;
         }
-        const auto fine = scripted_heston_variance(kSV, s, 1.0, 252.0, 4000000, 7);
+        const auto fine = scripted_heston_variance(kSV, s, 252.0, 4000000, 7);
         record_margin("heston_qe_bias_steps252", fine.npv, exact, 3.0 * fine.mc_std_error, fine.mc_std_error);
         EXPECT_NEAR(fine.npv, exact, 3.0 * fine.mc_std_error);
     }

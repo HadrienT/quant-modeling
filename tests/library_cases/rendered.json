@@ -1,0 +1,187 @@
+{
+  "american_call_k100_1y": {
+    "product": "american-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Exercise every week, decided by a least-squares regression of the\n# continuation value on the moneyness spot / s0. Exercising is ever worth it\n# only in the money and above the forward held to the expiry: the option is\n# worth at least (fwd(T) - K) df(T), what holding the stock to expiry and\n# paying the strike then is worth now, dividends forgone. Only there is it\n# considered, so that the estimated rule never exercises where holding is\n# certainly better -- without that bound, on a small dividend, it priced\n# under the European. Without dividends it never exercises (Merton 1973).\n# The price is a lower bound: the rule is estimated.\n\n2026-06-01\n    strike = 1\n    s0 = spot()\n    done = 0\n\nschedule(2026-06-08, 2027-05-24, 1W, US, F)\n    if spot() > strike * s0 and spot() - strike * s0 > (fwd(2027-06-01) - strike * s0) * df(2027-06-01) and exercise(spot() / s0) then\n        pays spot() - strike * s0\n        done = 1\n    endIf\n\n2027-06-01\n    if done = 0 then\n        pays max(spot() - strike * s0, 0)\n    endIf\n"
+  },
+  "american_put_k100_1y": {
+    "product": "american-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2026-06-01\n    strike = 1\n    s0 = spot()\n    done = 0\n\nschedule(2026-06-08, 2027-05-24, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2027-06-01\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n"
+  },
+  "american_put_k40_s36_1y": {
+    "product": "american-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2026-06-01\n    strike = 1.1111111111111112\n    s0 = spot()\n    done = 0\n\nschedule(2026-06-08, 2027-05-24, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2027-06-01\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n"
+  },
+  "american_put_k40_s38_1y": {
+    "product": "american-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2026-06-01\n    strike = 1.0526315789473684\n    s0 = spot()\n    done = 0\n\nschedule(2026-06-08, 2027-05-24, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2027-06-01\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n"
+  },
+  "american_put_k40_s40_2y": {
+    "product": "american-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2026-06-01\n    strike = 1\n    s0 = spot()\n    done = 0\n\nschedule(2026-06-16, 2028-05-16, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2028-06-01\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n"
+  },
+  "american_put_k40_s42_2y": {
+    "product": "american-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2026-06-01\n    strike = 0.9523809523809523\n    s0 = spot()\n    done = 0\n\nschedule(2026-06-16, 2028-05-16, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2028-06-01\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n"
+  },
+  "american_put_k40_s44_2y": {
+    "product": "american-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2026-06-01\n    strike = 0.9090909090909091\n    s0 = spot()\n    done = 0\n\nschedule(2026-06-16, 2028-05-16, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2028-06-01\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n"
+  },
+  "asian_call_k100_1y": {
+    "product": "asian-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Twelve monthly fixings, the last one on the maturity date.\n\n2026-06-01\n    strike = 1\n    s0 = spot()\n    acc = 0\n    n = 0\n\nschedule(2026-07-03, 2027-05-03, 1M, US, F)\n    acc = acc + spot()\n    n = n + 1\n\n2027-06-01\n    acc = acc + spot()\n    n = n + 1\n    pays max(acc / n - strike * s0, 0)\n"
+  },
+  "asian_call_k100_2y": {
+    "product": "asian-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Twelve monthly fixings, the last one on the maturity date.\n\n2026-06-01\n    strike = 1\n    s0 = spot()\n    acc = 0\n    n = 0\n\nschedule(2026-08-03, 2028-03-31, 1M, US, F)\n    acc = acc + spot()\n    n = n + 1\n\n2028-06-01\n    acc = acc + spot()\n    n = n + 1\n    pays max(acc / n - strike * s0, 0)\n"
+  },
+  "asian_call_k110_1y": {
+    "product": "asian-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Twelve monthly fixings, the last one on the maturity date.\n\n2026-06-01\n    strike = 1.1\n    s0 = spot()\n    acc = 0\n    n = 0\n\nschedule(2026-07-03, 2027-05-03, 1M, US, F)\n    acc = acc + spot()\n    n = n + 1\n\n2027-06-01\n    acc = acc + spot()\n    n = n + 1\n    pays max(acc / n - strike * s0, 0)\n"
+  },
+  "asian_call_k90_1y": {
+    "product": "asian-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Twelve monthly fixings, the last one on the maturity date.\n\n2026-06-01\n    strike = 0.9\n    s0 = spot()\n    acc = 0\n    n = 0\n\nschedule(2026-07-03, 2027-05-03, 1M, US, F)\n    acc = acc + spot()\n    n = n + 1\n\n2027-06-01\n    acc = acc + spot()\n    n = n + 1\n    pays max(acc / n - strike * s0, 0)\n"
+  },
+  "basket_call_k100_1y": {
+    "product": "basket-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Performance of each stock = final / strike-date level.\n\n2026-06-01\n    notional = 1000\n    strike = 1\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2027-06-01\n    basket = (spot(0) / s0 + spot(1) / s1 + spot(2) / s2) / 3\n    pays notional * max(basket - strike, 0)\n"
+  },
+  "best_of_call_k100_t1": {
+    "product": "best-of-call",
+    "valuation_date": "2026-06-01",
+    "script": "2026-06-01\n    notional = 100\n    strike = 1\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2027-06-01\n    best = max(spot(0) / s0, max(spot(1) / s1, spot(2) / s2))\n    pays notional * max(best - strike, 0)\n"
+  },
+  "best_of_call_k90_t2": {
+    "product": "best-of-call",
+    "valuation_date": "2026-06-01",
+    "script": "2026-06-01\n    notional = 100\n    strike = 0.9\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2028-06-01\n    best = max(spot(0) / s0, max(spot(1) / s1, spot(2) / s2))\n    pays notional * max(best - strike, 0)\n"
+  },
+  "down_and_in_put_k100_b1_1y": {
+    "product": "down-and-in-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2026-06-01\n    strike = 1\n    barrier = 0.01\n    s0 = spot()\n    ki = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2027-06-01\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n"
+  },
+  "down_and_in_put_k100_b70_1y": {
+    "product": "down-and-in-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2026-06-01\n    strike = 1\n    barrier = 0.7\n    s0 = spot()\n    ki = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2027-06-01\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n"
+  },
+  "european_call_k100_1y": {
+    "product": "european-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Paid in the stock's currency, per share.\n\n2026-06-01\n    strike = 1\n    s0 = spot()\n\n2027-06-01\n    pays max(spot() - strike * s0, 0)\n"
+  },
+  "european_call_k95_1y": {
+    "product": "european-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Paid in the stock's currency, per share.\n\n2026-06-01\n    strike = 0.95\n    s0 = spot()\n\n2027-06-01\n    pays max(spot() - strike * s0, 0)\n"
+  },
+  "european_put_k100_1y": {
+    "product": "european-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Paid in the stock's currency, per share.\n\n2026-06-01\n    strike = 1\n    s0 = spot()\n\n2027-06-01\n    pays max(strike * s0 - spot(), 0)\n"
+  },
+  "european_put_k80_1y": {
+    "product": "european-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Paid in the stock's currency, per share.\n\n2026-06-01\n    strike = 0.8\n    s0 = spot()\n\n2027-06-01\n    pays max(strike * s0 - spot(), 0)\n"
+  },
+  "european_put_k95_1y": {
+    "product": "european-put",
+    "valuation_date": "2026-06-01",
+    "script": "# Paid in the stock's currency, per share.\n\n2026-06-01\n    strike = 0.95\n    s0 = spot()\n\n2027-06-01\n    pays max(strike * s0 - spot(), 0)\n"
+  },
+  "fixed_lookback_call_k100_1y": {
+    "product": "fixed-lookback-call",
+    "valuation_date": "2026-06-01",
+    "script": "2026-06-01\n    strike = 1\n    s0 = spot()\n    hi = spot()\n\nschedule(2026-06-08, 2027-05-24, 1W, US, F)\n    hi = max(hi, spot())\n\n2027-06-01\n    hi = max(hi, spot())\n    pays max(hi - strike * s0, 0)\n"
+  },
+  "fixed_lookback_call_k110_weekly": {
+    "product": "fixed-lookback-call",
+    "valuation_date": "2026-06-01",
+    "script": "2026-06-01\n    strike = 1.1\n    s0 = spot()\n    hi = spot()\n\n2026-06-08  2026-06-15  2026-06-22  2026-06-29  2026-07-06  2026-07-13  2026-07-20  2026-07-27  2026-08-03  2026-08-10  2026-08-17  2026-08-24  2026-08-31  2026-09-07  2026-09-14  2026-09-21  2026-09-28  2026-10-05  2026-10-12  2026-10-19  2026-10-26  2026-11-02  2026-11-09  2026-11-16  2026-11-23  2026-11-30  2026-12-07  2026-12-14  2026-12-21  2026-12-28  2027-01-04  2027-01-11  2027-01-18  2027-01-25  2027-02-01  2027-02-08  2027-02-15  2027-02-22  2027-03-01  2027-03-08  2027-03-15  2027-03-22  2027-03-29  2027-04-05  2027-04-12  2027-04-19  2027-04-26  2027-05-03  2027-05-10  2027-05-17  2027-05-24\n    hi = max(hi, spot())\n\n2027-05-31\n    hi = max(hi, spot())\n    pays max(hi - strike * s0, 0)\n"
+  },
+  "fixed_lookback_call_k95_weekly": {
+    "product": "fixed-lookback-call",
+    "valuation_date": "2026-06-01",
+    "script": "2026-06-01\n    strike = 0.95\n    s0 = spot()\n    hi = spot()\n\n2026-06-08  2026-06-15  2026-06-22  2026-06-29  2026-07-06  2026-07-13  2026-07-20  2026-07-27  2026-08-03  2026-08-10  2026-08-17  2026-08-24  2026-08-31  2026-09-07  2026-09-14  2026-09-21  2026-09-28  2026-10-05  2026-10-12  2026-10-19  2026-10-26  2026-11-02  2026-11-09  2026-11-16  2026-11-23  2026-11-30  2026-12-07  2026-12-14  2026-12-21  2026-12-28  2027-01-04  2027-01-11  2027-01-18  2027-01-25  2027-02-01  2027-02-08  2027-02-15  2027-02-22  2027-03-01  2027-03-08  2027-03-15  2027-03-22  2027-03-29  2027-04-05  2027-04-12  2027-04-19  2027-04-26  2027-05-03  2027-05-10  2027-05-17  2027-05-24\n    hi = max(hi, spot())\n\n2027-05-31\n    hi = max(hi, spot())\n    pays max(hi - strike * s0, 0)\n"
+  },
+  "floating_lookback_call_1y": {
+    "product": "floating-lookback-call",
+    "valuation_date": "2026-06-01",
+    "script": "# The minimum is taken over every daily close from the strike date on.\n\n2026-06-01\n    lo = spot()\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    lo = min(lo, spot())\n\n2027-06-01\n    lo = min(lo, spot())\n    pays spot() - lo\n"
+  },
+  "floating_lookback_call_weekly": {
+    "product": "floating-lookback-call",
+    "valuation_date": "2026-06-01",
+    "script": "# The minimum is taken over every daily close from the strike date on.\n\n2026-06-01\n    lo = spot()\n\n2026-06-08  2026-06-15  2026-06-22  2026-06-29  2026-07-06  2026-07-13  2026-07-20  2026-07-27  2026-08-03  2026-08-10  2026-08-17  2026-08-24  2026-08-31  2026-09-07  2026-09-14  2026-09-21  2026-09-28  2026-10-05  2026-10-12  2026-10-19  2026-10-26  2026-11-02  2026-11-09  2026-11-16  2026-11-23  2026-11-30  2026-12-07  2026-12-14  2026-12-21  2026-12-28  2027-01-04  2027-01-11  2027-01-18  2027-01-25  2027-02-01  2027-02-08  2027-02-15  2027-02-22  2027-03-01  2027-03-08  2027-03-15  2027-03-22  2027-03-29  2027-04-05  2027-04-12  2027-04-19  2027-04-26  2027-05-03  2027-05-10  2027-05-17  2027-05-24\n    lo = min(lo, spot())\n\n2027-05-31\n    lo = min(lo, spot())\n    pays spot() - lo\n"
+  },
+  "quanto_call_k105_t05": {
+    "product": "quanto-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Simulated in dollars: the stock drifts at its own currency's rate, less its\n# dividend, less rho sigma_S sigma_X (the quanto adjustment), X its currency\n# in dollars.\n\n2026-06-01\n    strike = 1.05\n    fixed_rate = 1.5\n    s0 = spot()\n\n2026-12-01\n    pays fixed_rate * max(spot() - strike * s0, 0)\n"
+  },
+  "up_and_out_call_k100_b1000_1y": {
+    "product": "up-and-out-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Barrier checked at every close (a daily grid approximates continuous\n# monitoring). No rebate.\n#\n# Each close is a knock-out the model conditions on (knockOutAbove /\n# knockOutBelow, #369): the step into the close is drawn on the safe side\n# and the path carries its survival probability -- the same price as an\n# \"alive\" flag, a smaller error, and greeks with no smoothing. Where the\n# model cannot condition, or its conditioned greeks fail (Heston and SLV\n# below Feller), the thresholds the knock-outs stand for, smoothed at eps\n# for the greeks (greeks: knock-out).\n\n2026-06-01\n    strike = 1\n    barrier = 10\n    s0 = spot()\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    knockOutAbove(barrier * s0)\n\n2027-06-01\n    knockOutAbove(barrier * s0)\n    pays max(spot() - strike * s0, 0)\n"
+  },
+  "up_and_out_call_k100_b130_1y": {
+    "product": "up-and-out-call",
+    "valuation_date": "2026-06-01",
+    "script": "# Barrier checked at every close (a daily grid approximates continuous\n# monitoring). No rebate.\n#\n# Each close is a knock-out the model conditions on (knockOutAbove /\n# knockOutBelow, #369): the step into the close is drawn on the safe side\n# and the path carries its survival probability -- the same price as an\n# \"alive\" flag, a smaller error, and greeks with no smoothing. Where the\n# model cannot condition, or its conditioned greeks fail (Heston and SLV\n# below Feller), the thresholds the knock-outs stand for, smoothed at eps\n# for the greeks (greeks: knock-out).\n\n2026-06-01\n    strike = 1\n    barrier = 1.3\n    s0 = spot()\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    knockOutAbove(barrier * s0)\n\n2027-06-01\n    knockOutAbove(barrier * s0)\n    pays max(spot() - strike * s0, 0)\n"
+  },
+  "variance_swap_1d_1y": {
+    "product": "variance-swap",
+    "valuation_date": "2026-06-01",
+    "script": "# Realised variance = 252 / n x sum of squared daily log returns (zero mean).\n\n2026-06-01\n    variance_notional = 10000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2027-06-01\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays variance_notional * (252 * sumsq / n - vol_strike ^ 2)\n"
+  },
+  "variance_swap_1m_1y": {
+    "product": "variance-swap",
+    "valuation_date": "2026-06-01",
+    "script": "# Realised variance = 252 / n x sum of squared daily log returns (zero mean).\n\n2026-06-01\n    variance_notional = 10000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2026-06-02, 2027-05-27, 1M, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2027-06-01\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays variance_notional * (252 * sumsq / n - vol_strike ^ 2)\n"
+  },
+  "variance_swap_1m_6m": {
+    "product": "variance-swap",
+    "valuation_date": "2026-06-01",
+    "script": "# Realised variance = 252 / n x sum of squared daily log returns (zero mean).\n\n2026-06-01\n    variance_notional = 10000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2026-06-02, 2026-11-30, 1M, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2026-12-01\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays variance_notional * (252 * sumsq / n - vol_strike ^ 2)\n"
+  },
+  "variance_swap_1w_1y": {
+    "product": "variance-swap",
+    "valuation_date": "2026-06-01",
+    "script": "# Realised variance = 252 / n x sum of squared daily log returns (zero mean).\n\n2026-06-01\n    variance_notional = 10000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2026-06-04, 2027-05-27, 1W, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2027-06-01\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays variance_notional * (252 * sumsq / n - vol_strike ^ 2)\n"
+  },
+  "volatility_swap_1d_1y": {
+    "product": "volatility-swap",
+    "valuation_date": "2026-06-01",
+    "script": "# Realised volatility = sqrt(252 / n x sum of squared daily log returns).\n\n2026-06-01\n    vega_notional = 1000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2027-06-01\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays 100 * vega_notional * (sqrt(252 * sumsq / n) - vol_strike)\n"
+  },
+  "volatility_swap_1m_1y": {
+    "product": "volatility-swap",
+    "valuation_date": "2026-06-01",
+    "script": "# Realised volatility = sqrt(252 / n x sum of squared daily log returns).\n\n2026-06-01\n    vega_notional = 1000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2026-06-02, 2027-05-27, 1M, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2027-06-01\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays 100 * vega_notional * (sqrt(252 * sumsq / n) - vol_strike)\n"
+  },
+  "worst_of_call_k100_t1": {
+    "product": "worst-of-call",
+    "valuation_date": "2026-06-01",
+    "script": "2026-06-01\n    notional = 100\n    strike = 1\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2027-06-01\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    pays notional * max(worst - strike, 0)\n"
+  },
+  "worst_of_call_k90_t2": {
+    "product": "worst-of-call",
+    "valuation_date": "2026-06-01",
+    "script": "2026-06-01\n    notional = 100\n    strike = 0.9\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2028-06-01\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    pays notional * max(worst - strike, 0)\n"
+  }
+}

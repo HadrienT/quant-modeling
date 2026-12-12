@@ -133,22 +133,8 @@ export function convergencePath(endpoint: PricingPath | null) {
 /** Kept in step with schema.gen.ts by the type below: a route added or
  *  removed on the API side fails the typecheck until it is listed here. */
 const CONVERGENCE_PATHS = [
-	"/price/option/vanilla/convergence",
-	"/price/option/american-vanilla/convergence",
-	"/price/option/asian/convergence",
-	"/price/option/dated-asian/convergence",
 	"/price/scripted/convergence",
 	"/price/scripted-product/convergence",
-	"/price/option/barrier/convergence",
-	"/price/option/lookback/convergence",
-	"/price/option/basket/convergence",
-	"/price/structured/autocall/convergence",
-	"/price/structured/mountain/convergence",
-	"/price/volatility/variance-swap/convergence",
-	"/price/volatility/volatility-swap/convergence",
-	"/price/volatility/dispersion-swap/convergence",
-	"/price/option/quanto/convergence",
-	"/price/option/rainbow/convergence",
 ] as const satisfies readonly ConvergencePath[];
 type _AllListed = ConvergencePath extends (typeof CONVERGENCE_PATHS)[number]
 	? true

@@ -7,6 +7,7 @@
 #include "quantModeling/scripting/script_model_factory.hpp"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -31,11 +32,22 @@ namespace quantModeling
         std::function<std::string(const scripting::ScriptModelSpec &, int days)> script;
         /// The valuation date the script's dates count from.
         Date valuation;
+        /// The spots of the script's events on or before the valuation date
+        /// (ScriptedProduct's historical fixings): a product started today,
+        /// as the site prices it, has its first event fixed on today's spot,
+        /// held fixed by the bumped runs (its strike does not move with the
+        /// spot).
+        std::map<Date, std::vector<double>> historical_fixings;
         /// The product's maturity in years, when it has one: its date,
         /// ticks_for(maturity) ticks on, is then exactly that year fraction
         /// (the day count is ACT/D with D = ticks / maturity, every other date
         /// scaled with it, a relative change below 6e-5 a year). 0: ACT/8760.
         Time maturity = 0.0;
+        /// The script's dates are calendar days (ACT/365F, `maturity` then
+        /// unread), as a term sheet's: a library template rendered by the
+        /// site (WP 36); theta's bumps are then one day (`days` = +-1).
+        /// False: the route's hours.
+        bool calendar_days = false;
         /// The model at the request's inputs.
         scripting::ScriptModelSpec model;
         /// The expectation of the script's controlPays cash flows under a

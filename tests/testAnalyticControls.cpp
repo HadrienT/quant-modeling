@@ -141,41 +141,6 @@ namespace quantModeling
         EXPECT_TRUE(same_bits(c.npv(), a.npv()));
     }
 
-    TEST(AnalyticControls, ReachesTheHandWrittenAsianEnginesVariance)
-    {
-        // The hand-written engine: 252 equally spaced fixings, Sobol, the
-        // discrete geometric Asian as its control. The script: the
-        // business days of the year, the same control, declared.
-        ScriptedProduct<Real> plain(kAsian, ctx());
-        const double geo = geometric_asian_call(plain.timeline());
-        ScriptedProduct<Real> controlled(kAsian + kControl, ctx(), with_mean(geo));
-        BlackScholesSimModel<Real> model(S0, r, q, vol);
-        const auto script = simulate<Real>(controlled, model, settings());
-
-        AsianBSInput in{};
-        in.spot = S0;
-        in.strike = K;
-        in.maturity = plain.timeline().back();
-        in.rate = r;
-        in.dividend = q;
-        in.vol = vol;
-        in.is_call = true;
-        in.n_paths = 1 << 17;
-        in.seed = 7;
-        const PricingResult engine = default_registry().price(
-            {InstrumentKind::EquityAsianOption, ModelKind::BlackScholes, EngineKind::MonteCarlo, PricingInput{in}});
-
-        RecordProperty("script_npv", std::to_string(script.npv()));
-        RecordProperty("script_se", std::to_string(script.std_error()));
-        RecordProperty("engine_npv", std::to_string(engine.npv));
-        RecordProperty("engine_se", std::to_string(engine.mc_std_error));
-        // The products differ slightly (the fixing dates), the variances
-        // should not: within a factor 1.5 of each other's error.
-        EXPECT_LT(script.std_error(), 1.5 * engine.mc_std_error)
-            << "script " << script.std_error() << ", engine " << engine.mc_std_error;
-        EXPECT_NEAR(script.npv(), engine.npv, 0.02 * engine.npv) << "close products, close prices";
-    }
-
     TEST(AnalyticControls, FuzzyIfsBlendTheControlAndTreeEqualsBytecode)
     {
         const std::string src = "2024-12-03\n    s = spot()\n\n2025-06-03\n"

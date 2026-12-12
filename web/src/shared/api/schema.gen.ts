@@ -416,28 +416,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/local-vol/price": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Price Local Vol
-         * @description Price a European vanilla option using a Dupire local-volatility surface
-         *     calibrated from the ticker's option chain: clean -> SVI per maturity ->
-         *     Dupire (Gatheral closed form) -> Euler-Maruyama Monte Carlo.
-         */
-        get: operations["price_local_vol"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/local-vol/raw-surface": {
         parameters: {
             query?: never;
@@ -725,58 +703,6 @@ export interface paths {
         post?: never;
         /** Api Delete Portfolio */
         delete: operations["api_delete_portfolio"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolios/{portfolio_id}/positions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Api Add Position */
-        post: operations["api_add_position"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolios/{portfolio_id}/positions/{position_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Api Update Position */
-        put: operations["api_update_position"];
-        post?: never;
-        /** Api Remove Position */
-        delete: operations["api_remove_position"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolios/{portfolio_id}/price": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Api Price Portfolio */
-        post: operations["api_price_portfolio"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1211,74 +1137,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/price/bond/fixed-rate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Fixed Rate Bond Endpoint */
-        post: operations["price_fixed_rate_bond"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/bond/zero-coupon": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Zero Coupon Bond Endpoint */
-        post: operations["price_zero_coupon_bond"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/commodity/forward": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Commodity Forward Endpoint */
-        post: operations["price_commodity_forward"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/commodity/option": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Commodity Option Endpoint */
-        post: operations["price_commodity_option"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/price/devices": {
         parameters: {
             query?: never;
@@ -1293,57 +1151,6 @@ export interface paths {
         get: operations["compute_devices"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/future": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Future Endpoint */
-        post: operations["price_future"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/fx/forward": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Fx Forward Endpoint */
-        post: operations["price_fx_forward"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/fx/option": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Fx Option Endpoint */
-        post: operations["price_fx_option"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1367,379 +1174,6 @@ export interface paths {
          *     quoted implied vol. One underlying, a ticker.
          */
         post: operations["market_vega"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/american-vanilla": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price American Vanilla Endpoint */
-        post: operations["price_american_vanilla"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/american-vanilla/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence American Vanilla
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_american_vanilla"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/asian": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Asian Endpoint */
-        post: operations["price_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/asian/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Asian
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/barrier": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Barrier Endpoint */
-        post: operations["price_barrier"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/barrier/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Barrier
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_barrier"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/basket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Basket Endpoint */
-        post: operations["price_basket"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/basket/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Basket
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_basket"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/dated-asian": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Dated Asian Endpoint */
-        post: operations["price_dated_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/dated-asian/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Dated Asian
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_dated_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/digital": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Digital Endpoint */
-        post: operations["price_digital"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/lookback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Lookback Endpoint */
-        post: operations["price_lookback"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/lookback/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Lookback
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_lookback"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/quanto": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Price Quanto Endpoint
-         * @description A foreign asset paid in the domestic currency at a fixed rate: Black-Scholes
-         *     with the quanto drift adjustment. `rho` in the greeks is the domestic-rate rho;
-         *     the model's inputs (rates, vols, correlation) are the caller's.
-         */
-        post: operations["price_quanto"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/quanto/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Quanto
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_quanto"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/rainbow": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Rainbow Endpoint */
-        post: operations["price_rainbow"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/rainbow/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Rainbow
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_rainbow"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/vanilla": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Vanilla Endpoint */
-        post: operations["price_vanilla"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/vanilla/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Vanilla
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_vanilla"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1915,201 +1349,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/price/structured/autocall": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Autocall Endpoint */
-        post: operations["price_autocall"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/structured/autocall/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Autocall
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_autocall"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/structured/mountain": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Mountain Endpoint */
-        post: operations["price_mountain"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/structured/mountain/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Mountain
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_mountain"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/dispersion-swap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Dispersion Swap Endpoint */
-        post: operations["price_dispersion_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/dispersion-swap/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Dispersion Swap
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_dispersion_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/variance-swap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Variance Swap Endpoint */
-        post: operations["price_variance_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/variance-swap/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Variance Swap
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_variance_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/volatility-swap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Volatility Swap Endpoint */
-        post: operations["price_volatility_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/volatility-swap/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Volatility Swap
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_volatility_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2232,106 +1471,6 @@ export interface components {
             /** Weights */
             weights: number[][];
         };
-        /**
-         * AmericanEngineType
-         * @enum {string}
-         */
-        AmericanEngineType: "binomial" | "trinomial" | "mc";
-        /** AmericanVanillaRequest */
-        AmericanVanillaRequest: {
-            /** Dividend */
-            dividend: number;
-            /** @default binomial */
-            engine: components["schemas"]["AmericanEngineType"];
-            /**
-             * Exercise Per Year
-             * @description engine='mc': Bermudan exercise dates a year standing for continuous exercise.
-             * @default 50
-             */
-            exercise_per_year: number;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @description engine='mc': pricing paths (the exercise rule's pilot is a quarter of them, 20,000 to 200,000).
-             * @default 100000
-             */
-            n_paths: number;
-            /**
-             * Pde Space Steps
-             * @default 100
-             */
-            pde_space_steps: number;
-            /**
-             * Pde Time Steps
-             * @default 100
-             */
-            pde_time_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Tree Steps
-             * @default 100
-             */
-            tree_steps: number;
-            /** Vol */
-            vol: number;
-        };
-        /**
-         * AsianAverageType
-         * @enum {string}
-         */
-        AsianAverageType: "arithmetic" | "geometric";
-        /** AsianRequest */
-        AsianRequest: {
-            /** @default arithmetic */
-            average_type: components["schemas"]["AsianAverageType"];
-            /** Dividend */
-            dividend: number;
-            /**
-             * @description pde (default): Vecer's PDE, exact to about 1e-9, on the Monte Carlo's daily fixing dates (round(252 T)); mc: Monte Carlo on the same dates; analytic: Turnbull-Wakeman's approximation on the continuous average, up to 2.6 % high. A geometric Asian is always priced by its exact closed form unless engine='mc'.
-             * @default pde
-             */
-            engine: components["schemas"]["EngineType"];
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
         /** Asset */
         Asset: {
             /**
@@ -2397,67 +1536,6 @@ export interface components {
             token: string;
             /** Username */
             username: string;
-        };
-        /** AutocallRequest */
-        AutocallRequest: {
-            /**
-             * Autocall Barrier
-             * @default 1
-             */
-            autocall_barrier: number;
-            /**
-             * Coupon Barrier
-             * @default 0.8
-             */
-            coupon_barrier: number;
-            /**
-             * Coupon Rate
-             * @default 0.05
-             */
-            coupon_rate: number;
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /**
-             * Ki Continuous
-             * @default false
-             */
-            ki_continuous: boolean;
-            /**
-             * Memory Coupon
-             * @default true
-             */
-            memory_coupon: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 1000
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates: number[];
-            /**
-             * Put Barrier
-             * @default 0.6
-             */
-            put_barrier: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Vol */
-            vol: number;
         };
         /** BSPathRequest */
         BSPathRequest: {
@@ -2530,11 +1608,6 @@ export interface components {
                 [key: string]: number | null;
             };
         };
-        /**
-         * BarrierKind
-         * @enum {string}
-         */
-        BarrierKind: "up-and-in" | "up-and-out" | "down-and-in" | "down-and-out";
         /** BarrierOut */
         BarrierOut: {
             /** Barrier */
@@ -2549,100 +1622,6 @@ export interface components {
             vanilla_price: number;
             /** Vanilla Stderr */
             vanilla_stderr: number;
-        };
-        /** BarrierRequest */
-        BarrierRequest: {
-            barrier_kind: components["schemas"]["BarrierKind"];
-            /** Barrier Level */
-            barrier_level: number;
-            /**
-             * Brownian Bridge
-             * @default true
-             */
-            brownian_bridge: boolean;
-            /** Dividend */
-            dividend: number;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 50000
-             */
-            n_paths: number;
-            /**
-             * N Steps
-             * @default 0
-             */
-            n_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Rebate
-             * @default 0
-             */
-            rebate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
-        /** BasketRequest */
-        BasketRequest: {
-            /** Dividends */
-            dividends?: number[];
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Antithetic
-             * @default true
-             */
-            mc_antithetic: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Pairwise Correlation
-             * @default 0
-             */
-            pairwise_correlation: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /** Strike */
-            strike: number;
-            /** Vols */
-            vols: number[];
-            /** Weights */
-            weights?: number[];
-        };
-        /** BatchPriceResponse */
-        BatchPriceResponse: {
-            portfolio: components["schemas"]["Portfolio-Output"];
-            risk_summary: components["schemas"]["PortfolioRiskSummary"];
         };
         /** BenchmarkRate */
         BenchmarkRate: {
@@ -2844,70 +1823,6 @@ export interface components {
             /** Lib Build */
             lib_build: string;
         };
-        /** CommodityForwardRequest */
-        CommodityForwardRequest: {
-            /**
-             * Convenience Yield
-             * @default 0
-             */
-            convenience_yield: number;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Storage Cost
-             * @default 0
-             */
-            storage_cost: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Vol
-             * @default 0.2
-             */
-            vol: number;
-        };
-        /** CommodityOptionRequest */
-        CommodityOptionRequest: {
-            /**
-             * Convenience Yield
-             * @default 0
-             */
-            convenience_yield: number;
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Storage Cost
-             * @default 0
-             */
-            storage_cost: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
         /** CompaniesResponse */
         CompaniesResponse: {
             /** Companies */
@@ -2963,7 +1878,7 @@ export interface components {
         /**
          * ComputeTimings
          * @description compute_ms split by phase. The phases are exclusive: market + calibration
-         *     + engine + other = compute_ms. greeks_ms comes on top of it.
+         *     + engine + other = compute_ms.
          */
         ComputeTimings: {
             /**
@@ -2976,12 +1891,6 @@ export interface components {
              * @description The numerical method alone: the Monte-Carlo run(s) with their adjoint greeks, the tree, the PDE or the closed form.
              */
             engine_ms: number;
-            /**
-             * Greeks Ms
-             * @description The greeks the engine did not give, by bumping and revaluing (bumped_greeks): each revaluation reloads its market. Not in compute_ms.
-             * @default 0
-             */
-            greeks_ms: number;
             /**
              * Market Ms
              * @description Reading market data from the database (prices, option chain, dividend, curves) and preparing it.
@@ -3309,67 +2218,6 @@ export interface components {
              */
             last: string;
         };
-        /**
-         * DatedAsianRequest
-         * @description Average-price Asian priced from calendar fixing dates through the
-         *     timeline / day-count architecture (distinct from the legacy AsianRequest,
-         *     which takes a single float maturity).
-         */
-        DatedAsianRequest: {
-            /**
-             * Day Count
-             * @default ACT/365F
-             * @enum {string}
-             */
-            day_count: "ACT/365F" | "ACT/360" | "30/360" | "ACT/ACT";
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /** Fixing Dates */
-            fixing_dates: string[];
-            /**
-             * Geometric
-             * @default false
-             */
-            geometric: boolean;
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Sampler
-             * @default sobol
-             * @enum {string}
-             */
-            sampler: "pseudo" | "sobol";
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Valuation Date
-             * Format: date
-             * @description Time 0. Defaults to today (UTC) when omitted.
-             */
-            valuation_date?: string;
-            /** Vol */
-            vol: number;
-        };
         /** DeflatedSharpe */
         DeflatedSharpe: {
             /** Best */
@@ -3448,13 +2296,14 @@ export interface components {
         };
         /**
          * DerivativeSpec
-         * @description A derivative priced by the pricing registry (valuation.PRODUCTS).
+         * @description A derivative booked with a hand-written pricer, before the product
+         *     library. Read only to be rewritten as the library's term sheet
+         *     (portfolio_ledger.migrate, WP 36 lot 4); one the library has no term
+         *     sheet for is kept, and not marked. Also the internal view of a script
+         *     position the desk models mark (portfolio_scripts, portfolio_models).
          *
          *     `params` is the pricing request at trade time (decimals, as the API takes
-         *     them). At each valuation date its market fields are replaced by that
-         *     day's market (portfolio_valuation.py): spot from `underlying`'s close, the
-         *     time left to `expiry`, the rate from the currency's curve, the vol from
-         *     the underlying's history — whatever the stored market allows.
+         *     them).
          */
         DerivativeSpec: {
             /**
@@ -3481,80 +2330,6 @@ export interface components {
             product: string;
             /** Underlying */
             underlying?: string | null;
-        };
-        /**
-         * DigitalPayoffKind
-         * @enum {string}
-         */
-        DigitalPayoffKind: "cash-or-nothing" | "asset-or-nothing";
-        /** DigitalRequest */
-        DigitalRequest: {
-            /**
-             * Cash Amount
-             * @default 1
-             */
-            cash_amount: number;
-            /** Dividend */
-            dividend: number;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /** @default cash-or-nothing */
-            payoff_type: components["schemas"]["DigitalPayoffKind"];
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
-        /** DispersionSwapRequest */
-        DispersionSwapRequest: {
-            /** Dividends */
-            dividends?: number[];
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates?: number[];
-            /**
-             * Pairwise Correlation
-             * @default 0
-             */
-            pairwise_correlation: number;
-            /**
-             * Rate
-             * @default 0.05
-             */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /**
-             * Strike Spread
-             * @default 0
-             */
-            strike_spread: number;
-            /** Vols */
-            vols: number[];
-            /** Weights */
-            weights?: number[];
         };
         /** DistributionMarket */
         DistributionMarket: {
@@ -3740,11 +2515,6 @@ export interface components {
             version: string;
         };
         /**
-         * EngineType
-         * @enum {string}
-         */
-        EngineType: "analytic" | "mc" | "binomial" | "trinomial" | "pde";
-        /**
          * EquityMarket
          * @description The share of a netting set that holds equity options (lot X14): a
          *     lognormal price under the Hull-White rate, with a known dividend yield.
@@ -3869,57 +2639,6 @@ export interface components {
             /** Times */
             times: number[];
         };
-        /** FXForwardRequest */
-        FXForwardRequest: {
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate Domestic */
-            rate_domestic: number;
-            /** Rate Foreign */
-            rate_foreign: number;
-            /**
-             * Spot
-             * @description Spot FX rate (domestic per foreign)
-             */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Vol
-             * @default 0.1
-             */
-            vol: number;
-        };
-        /** FXOptionRequest */
-        FXOptionRequest: {
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate Domestic */
-            rate_domestic: number;
-            /** Rate Foreign */
-            rate_foreign: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
         /** FactorRegression */
         FactorRegression: {
             alpha: components["schemas"]["Metric"];
@@ -3990,29 +2709,6 @@ export interface components {
             report_date: string | null;
             /** Url */
             url: string | null;
-        };
-        /** FixedRateBondRequest */
-        FixedRateBondRequest: {
-            /**
-             * Coupon Frequency
-             * @default 1
-             */
-            coupon_frequency: number;
-            /** Coupon Rate */
-            coupon_rate: number;
-            /** Discount Factors */
-            discount_factors?: number[];
-            /** Discount Times */
-            discount_times?: number[];
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
         };
         /** Fold */
         Fold: {
@@ -4128,24 +2824,6 @@ export interface components {
             ratios: components["schemas"]["StatementRow"][];
             /** Rows */
             rows: components["schemas"]["StatementRow"][];
-        };
-        /** FutureRequest */
-        FutureRequest: {
-            /** Dividend */
-            dividend: number;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
         };
         /** FxCorrelationResponse */
         FxCorrelationResponse: {
@@ -5139,36 +3817,6 @@ export interface components {
             n_particles: number;
         };
         /**
-         * LocalVolResponse
-         * @description Pricing result from the Dupire local-vol MC engine.
-         */
-        LocalVolResponse: {
-            /** Cleaning Summary */
-            cleaning_summary: string;
-            /** Delta */
-            delta?: number | null;
-            /** Diagnostics */
-            diagnostics: string;
-            /** Gamma */
-            gamma?: number | null;
-            /** Mc Std Error */
-            mc_std_error: number;
-            /** N Clean Quotes */
-            n_clean_quotes: number;
-            /** Npv */
-            npv: number;
-            /** Rho */
-            rho?: number | null;
-            /** Spot */
-            spot: number;
-            /** Theta */
-            theta?: number | null;
-            /** Ticker */
-            ticker: string;
-            /** Vega Parallel */
-            vega_parallel?: number | null;
-        };
-        /**
          * LocalVolSurfaceResponse
          * @description Dupire local-volatility surface grid.
          */
@@ -5188,62 +3836,6 @@ export interface components {
             /** Values */
             values: (number | null)[][];
         };
-        /**
-         * LookbackExtremum
-         * @enum {string}
-         */
-        LookbackExtremum: "minimum" | "maximum";
-        /** LookbackRequest */
-        LookbackRequest: {
-            /** Dividend */
-            dividend: number;
-            /** @default maximum */
-            extremum: components["schemas"]["LookbackExtremum"];
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Antithetic
-             * @default true
-             */
-            mc_antithetic: boolean;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * N Steps
-             * @default 0
-             */
-            n_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** @default fixed-strike */
-            style: components["schemas"]["LookbackStyle"];
-            /** Vol */
-            vol: number;
-        };
-        /**
-         * LookbackStyle
-         * @enum {string}
-         */
-        LookbackStyle: "fixed-strike" | "floating-strike";
         /** MarketHistoryPoint */
         MarketHistoryPoint: {
             /** Close */
@@ -5673,49 +4265,6 @@ export interface components {
              */
             severity: "warning" | "info";
         };
-        /** MountainRequest */
-        MountainRequest: {
-            /** Correlations */
-            correlations?: number[][];
-            /** Dividends */
-            dividends?: number[];
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates: number[];
-            /**
-             * Rate
-             * @default 0.05
-             */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /**
-             * Strike
-             * @default 0
-             */
-            strike: number;
-            /** Vols */
-            vols: number[];
-        };
         /**
          * NettingSet
          * @description The trades one master agreement closes out as a single net amount if
@@ -5838,30 +4387,6 @@ export interface components {
              * @default 1
              */
             version: number;
-        };
-        /**
-         * PortfolioRiskSummary
-         * @description Aggregated risk metrics for a portfolio.
-         */
-        PortfolioRiskSummary: {
-            /** Positions Priced */
-            positions_priced: number;
-            /** Positions Total */
-            positions_total: number;
-            /** Total Delta */
-            total_delta: number;
-            /** Total Gamma */
-            total_gamma: number;
-            /** Total Npv */
-            total_npv: number;
-            /** Total Pnl */
-            total_pnl: number;
-            /** Total Rho */
-            total_rho: number;
-            /** Total Theta */
-            total_theta: number;
-            /** Total Vega */
-            total_vega: number;
         };
         /**
          * PortfolioSummary
@@ -6306,12 +4831,12 @@ export interface components {
             bond_analytics?: components["schemas"]["BondAnalytics"] | null;
             /**
              * Bumped Greeks
-             * @description The greeks the engine does not give, computed by bumping an input and revaluing (greeks_fallback.py): finite differences, with no standard error. The others are the engine's own.
+             * @description The greeks the engine does not give, computed by bumping an input and revaluing (the rates pricers, a script's own bumps): finite differences, with no standard error. The others are the engine's own.
              */
             bumped_greeks?: string[];
             /**
              * Compute Ms
-             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network, request parsing and `timings.greeks_ms`.
+             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network and request parsing.
              */
             compute_ms?: number | null;
             /**
@@ -6360,6 +4885,8 @@ export interface components {
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
             /** Warnings */
@@ -6400,82 +4927,6 @@ export interface components {
             severity: string;
             /** Ticker */
             ticker: string | null;
-        };
-        /**
-         * QuantoRequest
-         * @description A European option on a foreign-currency asset, paid in the domestic
-         *     currency at a conversion rate fixed in advance (Reiner 1992). Rates and
-         *     vols are decimals; `correlation` is corr(asset, FX) with the FX rate
-         *     quoted domestic per foreign (a EUR asset paid in USD: EUR/USD) — the
-         *     /market/fx/correlation endpoint estimates it.
-         */
-        QuantoRequest: {
-            /** Correlation */
-            correlation: number;
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /**
-             * Engine
-             * @default analytic
-             * @enum {string}
-             */
-            engine: "analytic" | "mc";
-            /**
-             * Fx Rate
-             * @description Fixed conversion rate, domestic per foreign.
-             * @default 1
-             */
-            fx_rate: number;
-            /**
-             * Fx Vol
-             * @description FX volatility σ_X.
-             */
-            fx_vol: number;
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Rate Domestic
-             * @description Payment currency's rate.
-             */
-            rate_domestic: number;
-            /**
-             * Rate Foreign
-             * @description Asset currency's rate.
-             */
-            rate_foreign: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /**
-             * Spot
-             * @description Asset, in its own (foreign) currency.
-             */
-            spot: number;
-            /**
-             * Strike
-             * @description In the foreign currency.
-             */
-            strike: number;
-            /**
-             * Vol
-             * @description Asset volatility σ_S.
-             */
-            vol: number;
         };
         /** QuoteVegaRow */
         QuoteVegaRow: {
@@ -6531,60 +4982,6 @@ export interface components {
              * @description Where the bucket is placed on the maturity axis, years
              */
             tenor: number;
-        };
-        /**
-         * RainbowKind
-         * @enum {string}
-         */
-        RainbowKind: "worst-of" | "best-of";
-        /** RainbowRequest */
-        RainbowRequest: {
-            /** Dividends */
-            dividends?: number[];
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /**
-             * Pairwise Correlation
-             * @default 0
-             */
-            pairwise_correlation: number;
-            /** @default worst-of */
-            rainbow_kind: components["schemas"]["RainbowKind"];
-            /**
-             * Rate
-             * @default 0.05
-             */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /**
-             * Strike
-             * @description Performance strike (1.0 = ATM)
-             * @default 1
-             */
-            strike: number;
-            /** Vols */
-            vols: number[];
         };
         /**
          * RateFxDraft
@@ -6900,6 +5297,8 @@ export interface components {
             recorded_code: components["schemas"]["CodeBuild"];
             /** Recorded Npv */
             recorded_npv: number;
+            /** Replayed As */
+            replayed_as?: string | null;
             /** Replayed Npv */
             replayed_npv: number;
         };
@@ -7431,6 +5830,13 @@ export interface components {
              * @enum {string}
              */
             greeks_method: "none" | "aad";
+            /**
+             * Historical Fixings
+             * @description A seasoned script's past fixings: date -> the spot of each underlying on it, for every event on or before the valuation date (an event on the valuation date left out is fixed on the day's spot). Its past events are replayed on them; the flows they paid are not in the price.
+             */
+            historical_fixings?: {
+                [key: string]: number[];
+            } | null;
             /** @description Parameters of model='hull_white' (defaults when omitted). */
             hull_white?: components["schemas"]["HullWhiteInputs"] | null;
             /**
@@ -7562,9 +5968,9 @@ export interface components {
          *     form where it has one, by Monte-Carlo otherwise.
          *
          *     `underlying` is the ticker spot() reads (None for a rates product, which
-         *     reads only its curve: `curve`). `closed_form` is set on a position
-         *     converted from a hand-written one: the same payoff in the hand-written
-         *     pricer's terms, which marks it as before.
+         *     reads only its curve: `curve`). `closed_form`: read only, on a position
+         *     stored by version 3, which kept the hand-written terms it was converted
+         *     from; migrate rewrites it as the library's term sheet.
          */
         ScriptSpec: {
             closed_form?: components["schemas"]["DerivativeSpec"] | null;
@@ -7703,10 +6109,12 @@ export interface components {
          * ScriptedProductRequest
          * @description Price a product of the script library (api/app/product_library) from
          *     its term sheet: the terms replace the defaults the script declares. An
-         *     equity product starts on the valuation date, its first fixing today's
-         *     spot (levels in % of the initial level are % of today's spot); a rates
-         *     product a few days later. The response carries the script actually
-         *     priced.
+         *     equity product starts on `start` (the valuation date when not given):
+         *     later, it is a forward start; earlier, its past events are fixed on the
+         *     underlying's stored closes; every date past, the response is its
+         *     settlement (`PricingResponse.settlement`), not a price. A rates product
+         *     starts a few days after the valuation date. The response carries the
+         *     script actually priced.
          */
         ScriptedProductRequest: {
             /**
@@ -7756,12 +6164,22 @@ export interface components {
              */
             dividend: number;
             /**
+             * End
+             * @description The product's last date, in place of `maturity`: the dates in between stretched in proportion, the last one set to the day.
+             */
+            end?: string | null;
+            /**
              * Engine
              * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
              * @default mc
              * @enum {string}
              */
             engine: "mc" | "analytic" | "pde";
+            /**
+             * Event Dates
+             * @description The product's own dated events between its start and its end (an autocall's call dates), one for one and in order.
+             */
+            event_dates?: string[] | null;
             /**
              * Expiry
              * @description A swaption's (first) exercise, in years. None: one year.
@@ -7831,6 +6249,16 @@ export interface components {
              * @default 50000
              */
             n_paths: number;
+            /**
+             * Observation Dates
+             * @description The observation dates written out, in place of the product's one observation schedule; each strictly between the start and the end. Not with `observation_frequency`.
+             */
+            observation_dates?: string[] | null;
+            /**
+             * Observation Frequency
+             * @description The tenor of the product's regular observations (its schedule() lines): 1D, 1W, 2W, 1M, 3M, 6M, 1Y. A product that observes on no regular interval refuses it.
+             */
+            observation_frequency?: string | null;
             /** @description Price to this precision instead of n_paths (which is then ignored): pilot, path count, stopping rules (PrecisionTarget). */
             precision?: components["schemas"]["PrecisionTarget"] | null;
             /**
@@ -7871,6 +6299,11 @@ export interface components {
              * @description Required for model='black_scholes' (and 'auto' without a ticker).
              */
             spot?: number | null;
+            /**
+             * Start
+             * @description The product's first date (its strike fixing). After the valuation date: a forward start. Before it: a product already started, its past events fixed on the ticker's stored closes (an explicit error names a missing one); every date past, the response is its settlement. None: the valuation date, the dates moving with it.
+             */
+            start?: string | null;
             /**
              * Steps Per Year
              * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
@@ -7951,6 +6384,42 @@ export interface components {
             series_id: string;
             /** Value */
             value: number | null;
+        };
+        /** SettledFlow */
+        SettledFlow: {
+            /**
+             * Amount
+             * @description What the event paid, undiscounted, per unit of the product.
+             */
+            amount: number;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+        };
+        /**
+         * Settlement
+         * @description A product whose every date is past (WP 36): what its fixings paid.
+         */
+        Settlement: {
+            /**
+             * Fixings
+             * @description The closes the events were fixed on.
+             */
+            fixings: {
+                [key: string]: number[];
+            };
+            /**
+             * Flows
+             * @description Each event that paid something, at its date.
+             */
+            flows: components["schemas"]["SettledFlow"][];
+            /**
+             * Total
+             * @description The flows added up, not compounded: not a price.
+             */
+            total: number;
         };
         /** SharpeDifference */
         SharpeDifference: {
@@ -8478,12 +6947,12 @@ export interface components {
             bond_analytics?: components["schemas"]["BondAnalytics"] | null;
             /**
              * Bumped Greeks
-             * @description The greeks the engine does not give, computed by bumping an input and revaluing (greeks_fallback.py): finite differences, with no standard error. The others are the engine's own.
+             * @description The greeks the engine does not give, computed by bumping an input and revaluing (the rates pricers, a script's own bumps): finite differences, with no standard error. The others are the engine's own.
              */
             bumped_greeks?: string[];
             /**
              * Compute Ms
-             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network, request parsing and `timings.greeks_ms`.
+             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network and request parsing.
              */
             compute_ms?: number | null;
             /**
@@ -8532,6 +7001,8 @@ export interface components {
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             swap: components["schemas"]["SwapResult"];
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
@@ -8642,12 +7113,12 @@ export interface components {
             bond_analytics?: components["schemas"]["BondAnalytics"] | null;
             /**
              * Bumped Greeks
-             * @description The greeks the engine does not give, computed by bumping an input and revaluing (greeks_fallback.py): finite differences, with no standard error. The others are the engine's own.
+             * @description The greeks the engine does not give, computed by bumping an input and revaluing (the rates pricers, a script's own bumps): finite differences, with no standard error. The others are the engine's own.
              */
             bumped_greeks?: string[];
             /**
              * Compute Ms
-             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network, request parsing and `timings.greeks_ms`.
+             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network and request parsing.
              */
             compute_ms?: number | null;
             /**
@@ -8696,6 +7167,8 @@ export interface components {
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             swaption: components["schemas"]["SwaptionResult"];
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
@@ -9082,70 +7555,6 @@ export interface components {
             tickers: string[];
             walk_forward: components["schemas"]["WalkForward"];
         };
-        /** VanillaRequest */
-        VanillaRequest: {
-            /**
-             * @description Monte-Carlo only: where the paths run. Ignored by the other engines.
-             * @default cpu
-             */
-            device: components["schemas"]["ComputeDevice"];
-            /** Dividend */
-            dividend: number;
-            /** @default analytic */
-            engine: components["schemas"]["EngineType"];
-            /**
-             * Is American
-             * @default false
-             */
-            is_american: boolean;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Pde Space Steps
-             * @default 100
-             */
-            pde_space_steps: number;
-            /**
-             * Pde Time Steps
-             * @default 100
-             */
-            pde_time_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * @description Monte-Carlo on the CPU only; a GPU run always uses Philox.
-             * @default pcg32
-             */
-            rng: components["schemas"]["McRng"];
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Tree Steps
-             * @default 100
-             */
-            tree_steps: number;
-            /** Vol */
-            vol: number;
-        };
         /** VarLevelView */
         VarLevelView: {
             /** Confidence */
@@ -9220,84 +7629,6 @@ export interface components {
             /** Step */
             step: string;
             var?: components["schemas"]["VarResponse"] | null;
-        };
-        /** VarianceSwapRequest */
-        VarianceSwapRequest: {
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /** @default analytic */
-            engine: components["schemas"]["EngineType"];
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates?: number[];
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Strike Var
-             * @description Annualised variance strike
-             */
-            strike_var: number;
-            /** Vol */
-            vol: number;
-        };
-        /** VolatilitySwapRequest */
-        VolatilitySwapRequest: {
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates?: number[];
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Strike Vol
-             * @description Annualised vol strike
-             */
-            strike_vol: number;
-            /** Vol */
-            vol: number;
         };
         /** WalkForward */
         WalkForward: {
@@ -9736,22 +8067,6 @@ export interface components {
             tenor: number | null;
             /** Value Today */
             value_today: number;
-        };
-        /** ZeroCouponBondRequest */
-        ZeroCouponBondRequest: {
-            /** Discount Factors */
-            discount_factors?: number[];
-            /** Discount Times */
-            discount_times?: number[];
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
         };
         /** DriftedFigure */
         api__app__backtest__record__DriftedFigure: {
@@ -10633,54 +8948,6 @@ export interface operations {
             };
         };
     };
-    price_local_vol: {
-        parameters: {
-            query: {
-                /** @description Stock ticker, e.g. 'AAPL' */
-                ticker: string;
-                /** @description Option strike price */
-                strike: number;
-                /** @description Time to maturity in years */
-                maturity: number;
-                /** @description True for call, False for put */
-                is_call?: boolean;
-                /** @description Override of the market's discount rate (continuously compounded). Empty: the market's (QM_OPTION_DATA=chain_iv), or 5 % under legacy. */
-                rate?: number | null;
-                /** @description MC simulation paths */
-                n_paths?: number;
-                /** @description Euler steps per year */
-                n_steps_per_year?: number;
-                /** @description RNG seed */
-                seed?: number;
-                /** @description Compute finite-difference greeks */
-                compute_greeks?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LocalVolResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     raw_iv_surface: {
         parameters: {
             query: {
@@ -11272,148 +9539,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_add_position: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Position-Input"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Portfolio-Output"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_update_position: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-                position_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Position-Input"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Portfolio-Output"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_remove_position: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-                position_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Portfolio-Output"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_price_portfolio: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BatchPriceResponse"];
-                };
             };
             /** @description Validation Error */
             422: {
@@ -12119,138 +10244,6 @@ export interface operations {
             };
         };
     };
-    price_fixed_rate_bond: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FixedRateBondRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_zero_coupon_bond: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ZeroCouponBondRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_commodity_forward: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommodityForwardRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_commodity_option: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommodityOptionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     compute_devices: {
         parameters: {
             query?: never;
@@ -12267,105 +10260,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComputeDevicesResponse"];
-                };
-            };
-        };
-    };
-    price_future: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FutureRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_fx_forward: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FXForwardRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_fx_option: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FXOptionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -12390,633 +10284,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketVegaResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_american_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AmericanVanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_american_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AmericanVanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_barrier: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BarrierRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_barrier: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BarrierRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_basket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BasketRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_basket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BasketRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_dated_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DatedAsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_dated_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DatedAsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_digital: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DigitalRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_lookback: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LookbackRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_lookback: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LookbackRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_quanto: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["QuantoRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_quanto: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["QuantoRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_rainbow: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RainbowRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_rainbow: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RainbowRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
                 };
             };
             /** @description Validation Error */
@@ -13281,336 +10548,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScriptValidateResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_autocall: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AutocallRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_autocall: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AutocallRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_mountain: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MountainRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_mountain: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MountainRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_dispersion_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DispersionSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_dispersion_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DispersionSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_variance_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VarianceSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_variance_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VarianceSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_volatility_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VolatilitySwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_volatility_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VolatilitySwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
                 };
             };
             /** @description Validation Error */

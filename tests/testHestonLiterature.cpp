@@ -43,9 +43,9 @@
 #include "quantModeling/engines/pde/pde_solver_2d.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/pricers/context.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
 #include "support/heston_lewis_oracle.hpp"
+#include "support/library_product.hpp"
 
 #include <cmath>
 #include <iomanip>
@@ -276,6 +276,17 @@ namespace quantModeling
 
     namespace
     {
+        /// The library's European on the case (tests/library_cases): strike
+        /// 1.0 or 0.8 of the spot, one year from 2026-06-01 to 2027-06-01.
+        library_test::RenderedCase template_for(double K, double S, bool call)
+        {
+            if (call && K == S)
+                return library_test::rendered("european_call_k100_1y");
+            if (!call && K == 0.8 * S)
+                return library_test::rendered("european_put_k80_1y");
+            throw std::runtime_error("no rendered European for this strike");
+        }
+
         PricingResult scripted(const HestonLewisOracle &o, double K, bool call, mc::VarianceScheme scheme,
                                int steps_per_year)
         {
@@ -287,18 +298,13 @@ namespace quantModeling
             m.heston = params(o);
             m.max_dt = 1.0 / steps_per_year;
             m.variance_scheme = scheme;
-            ScriptRoute route;
-            route.valuation = script_builders::valuation();
-            route.maturity = o.T;
-            route.model = m;
-            const int days = ticks_for(o.T);
-            route.script = [call, K, days](const scripting::ScriptModelSpec &, int shift)
-            { return script_builders::european(call, K, days + shift); };
+            const auto &c = template_for(K, o.S, call);
+            EXPECT_DOUBLE_EQ(library_test::maturity(c), o.T);
             PricingSettings s;
             s.mc_paths = 400000;
             s.mc_seed = 7;
             s.mc_device = ComputeDevice::Cpu;
-            return price_by_script(route, s, false);
+            return price_by_script(library_test::route(c, m), s, false);
         }
 
         std::vector<Case> script_cases()

@@ -10,4 +10,5 @@ openapi.json
 public/config.json
 public/mockServiceWorker.js
 src/shared/products/methods.gen.json
+src/shared/products/scripted.gen.json
 public/code-stats.json

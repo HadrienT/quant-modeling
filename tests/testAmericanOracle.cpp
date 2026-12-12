@@ -31,7 +31,9 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/pricers/script_route.hpp"
 #include "support/american_put_alo.hpp"
+#include "support/library_product.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -217,23 +219,16 @@ namespace quantModeling
         {
             const LsmRow row = GetParam();
             const LsCase c = kLs[row.index];
-            AmericanVanillaBSInput in{};
-            in.spot = c.S;
-            in.strike = 40.0;
-            in.maturity = c.T;
-            in.rate = 0.06;
-            in.dividend = 0.0;
-            in.vol = c.vol;
-            in.is_call = false;
-            in.compute_greeks = false;
-            in.n_paths = 100000;
-            in.exercise_per_year = 50;
-            in.seed = 1;
-            const PricingResult r =
-                default_registry().price(PricingRequest{InstrumentKind::EquityAmericanVanillaOption,
-                                                        ModelKind::BlackScholes, EngineKind::MonteCarlo,
-                                                        PricingInput{in}});
-            const double truth = oracle(40.0, 0.06, 0.0, c.vol).price(c.S, c.T);
+            // The library's american-put (exercise every week, against LS's
+            // 50 a year), strike 40 / S of the spot, as the site prices it.
+            const auto sheet = library_test::rendered("american_put_k40_s" + std::to_string(int(c.S)) + "_" +
+                                                      std::to_string(int(c.T)) + "y");
+            const double T = library_test::maturity(sheet);
+            PricingSettings settings = library_test::paths(100000, 1);
+            settings.mc_device = ComputeDevice::Cpu;
+            const PricingResult r = price_by_script(
+                library_test::route(sheet, library_test::black_scholes(c.S, 0.06, 0.0, c.vol)), settings, false);
+            const double truth = oracle(40.0, 0.06, 0.0, c.vol).price(c.S, T);
             ASSERT_GT(r.mc_std_error, 0.0);
             EXPECT_LT(r.npv - truth, 3.0 * r.mc_std_error) << "above the American value";
             EXPECT_LT(truth - r.npv, 0.025) << "Bermudan and policy bias beyond the measured 0.018";

@@ -113,7 +113,7 @@ function useProductPrice(
 	values: Record<string, unknown> | null,
 ) {
 	const endpoint = d.enabled ? (d.endpoint ?? null) : null;
-	const engine = d.engines[0]?.key ?? "analytic";
+	const engine = d.defaultEngine ?? d.engines[0]?.key ?? "analytic";
 	return usePricing({
 		endpoint: values ? endpoint : null,
 		body: values ? d.toRequest(values, engine) : null,

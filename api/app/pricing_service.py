@@ -8,51 +8,21 @@ import quantmodeling as qm
 
 from .compute_timing import phase
 from .schemas import (
-    AmericanEngineType,
-    AmericanVanillaRequest,
-    AsianAverageType,
-    AsianRequest,
-    AutocallRequest,
-    BarrierKind,
-    BarrierRequest,
-    BasketRequest,
-    ComputeDevice,
     Greeks,
     RiskEntry,
     HullWhiteInputs,
     HullWhiteRatesFit,
-    CommodityForwardRequest,
-    CommodityOptionRequest,
-    DatedAsianRequest,
-    DigitalPayoffKind,
-    DigitalRequest,
-    DispersionSwapRequest,
-    EngineType,
-    FixedRateBondRequest,
-    FutureRequest,
-    FXForwardRequest,
-    FXOptionRequest,
-    LookbackExtremum,
-    LookbackRequest,
-    LookbackStyle,
-    McRng,
     ModelChoice,
     ModelWarning,
-    MountainRequest,
     PricingResponse,
-    QuantoRequest,
-    RainbowKind,
-    RainbowRequest,
     ScriptRequest,
     ScriptValidateRequest,
     ScriptValidateResponse,
     ScriptedProductRequest,
+    SettledFlow,
+    Settlement,
     SwaptionVolFit,
     UnderlyingUsed,
-    VanillaRequest,
-    VarianceSwapRequest,
-    VolatilitySwapRequest,
-    ZeroCouponBondRequest,
 )
 from . import cancellation, precision
 from .telemetry import tracer
@@ -160,141 +130,6 @@ def _pricing_response_from_dict(result: Dict) -> PricingResponse:
     )
 
 
-_DEVICES = {
-    ComputeDevice.cpu: qm.ComputeDevice.Cpu,
-    ComputeDevice.gpu: qm.ComputeDevice.Gpu,
-    ComputeDevice.auto: qm.ComputeDevice.Auto,
-}
-_RNGS = {McRng.pcg32: qm.RngKind.Pcg32, McRng.philox: qm.RngKind.Philox}
-
-
-_OPTION_TERMS = ("spot", "strike", "maturity", "rate", "dividend", "vol", "is_call")
-
-
-def _set_option_terms(input_data, req) -> None:
-    """Copies the terms every single-asset Black-Scholes input shares."""
-    for name in _OPTION_TERMS:
-        setattr(input_data, name, getattr(req, name))
-
-
-def price_vanilla(req: VanillaRequest) -> PricingResponse:
-    if req.is_american:
-        # Price American vanilla
-        input_data = qm.AmericanVanillaBSInput()
-        _set_option_terms(input_data, req)
-        input_data.tree_steps = req.tree_steps
-        input_data.pde_space_steps = 100
-        input_data.pde_time_steps = 100
-
-        if req.engine == EngineType.trinomial:
-            result = qm.price_american_vanilla_bs_trinomial(input_data)
-        else:  # default to binomial for American
-            result = qm.price_american_vanilla_bs_binomial(input_data)
-    else:
-        # Price European vanilla
-        input_data = qm.VanillaBSInput()
-        _set_option_terms(input_data, req)
-        input_data.n_paths = req.n_paths
-        input_data.seed = req.seed
-        input_data.mc_epsilon = req.mc_epsilon
-        input_data.device = _DEVICES[req.device]
-        input_data.rng = _RNGS[req.rng]
-
-        if req.engine == EngineType.pde:
-            input_data.pde_space_steps = req.pde_space_steps
-            input_data.pde_time_steps = req.pde_time_steps
-            result = qm.price_vanilla_bs_pde(input_data)
-        elif req.engine == EngineType.trinomial:
-            input_data.tree_steps = req.tree_steps
-            result = qm.price_vanilla_bs_trinomial(input_data)
-        elif req.engine == EngineType.binomial:
-            input_data.tree_steps = req.tree_steps
-            result = qm.price_vanilla_bs_binomial(input_data)
-        elif req.engine == EngineType.mc:
-            result = qm.price_vanilla_bs_mc(input_data)
-        else:
-            result = qm.price_vanilla_bs_analytic(input_data)
-
-    return _pricing_response_from_dict(result)
-
-
-def price_american_vanilla(req: AmericanVanillaRequest) -> PricingResponse:
-    input_data = qm.AmericanVanillaBSInput()
-    _set_option_terms(input_data, req)
-    input_data.tree_steps = req.tree_steps
-    input_data.pde_space_steps = req.pde_space_steps
-    input_data.pde_time_steps = req.pde_time_steps
-
-    if req.engine == AmericanEngineType.mc:
-        input_data.n_paths = req.n_paths
-        input_data.seed = req.seed
-        input_data.exercise_per_year = req.exercise_per_year
-        input_data.threads = (
-            0  # the available CPUs, at most 16: the exercise rule's pilot
-        )
-        result = qm.price_american_vanilla_bs_mc(input_data)
-    elif req.engine == AmericanEngineType.trinomial:
-        result = qm.price_american_vanilla_bs_trinomial(input_data)
-    else:  # default to binomial
-        result = qm.price_american_vanilla_bs_binomial(input_data)
-
-    return _pricing_response_from_dict(result)
-
-
-def price_asian(req: AsianRequest) -> PricingResponse:
-    input_data = qm.AsianBSInput()
-    _set_option_terms(input_data, req)
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    input_data.mc_epsilon = req.mc_epsilon
-
-    if req.average_type == AsianAverageType.geometric:
-        input_data.average_type = qm.AsianAverageType.Geometric
-    else:
-        input_data.average_type = qm.AsianAverageType.Arithmetic
-
-    engine = asian_engine(req)
-    if engine == "mc":
-        result = qm.price_asian_bs_mc(input_data)
-    elif engine == "pde":
-        result = qm.price_asian_bs_pde(input_data)
-    else:
-        result = qm.price_asian_bs_analytic(input_data)
-
-    return _pricing_response_from_dict(result)
-
-
-def asian_engine(req: AsianRequest) -> str:
-    """The engine that prices `req` (issue #493): the Monte Carlo when asked;
-    a geometric Asian's exact closed form otherwise; for an arithmetic one,
-    Turnbull-Wakeman's approximation only when asked by name, Vecer's PDE for
-    anything else."""
-    if req.engine == EngineType.mc:
-        return "mc"
-    if req.average_type == AsianAverageType.geometric:
-        return "analytic"
-    return "analytic" if req.engine == EngineType.analytic else "pde"
-
-
-def price_dated_asian(req: DatedAsianRequest) -> PricingResponse:
-    result = qm.price_dated_asian(
-        req.spot,
-        req.rate,
-        req.dividend,
-        req.vol,
-        req.valuation_date.isoformat(),
-        [d.isoformat() for d in req.fixing_dates],
-        req.strike,
-        req.is_call,
-        req.geometric,
-        req.day_count,
-        req.n_paths,
-        req.seed,
-        req.sampler,
-    )
-    return _pricing_response_from_dict(result)
-
-
 def validate_script(req: ScriptValidateRequest) -> ScriptValidateResponse:
     script, fixings = req.script, {}
     if req.start_today:
@@ -302,7 +137,7 @@ def validate_script(req: ScriptValidateRequest) -> ScriptValidateResponse:
         n = qm.validate_script(script, req.valuation_date.isoformat(), req.day_count)[
             "analysis"
         ]["n_underlyings"]
-        script, fixings = _start_today(script, req.valuation_date, [100.0] * n)
+        script, fixings = _fix_past(req, script, req.valuation_date, [100.0] * n, True)
     result = qm.validate_script(
         script,
         req.valuation_date.isoformat(),
@@ -421,15 +256,42 @@ def _local_vol_markets(req: ScriptRequest, m) -> Tuple[Optional[list], str]:
     return markets, ""
 
 
-def _start_today(script: str, valuation_date, spots: List[float]) -> Tuple[str, Dict]:
-    """A library product's script started on the valuation date: its first
-    date moved there (product_templates.start_on), fixed on today's spot(s)
-    -- the levels in % of the initial level are then % of today's spot, a
-    true European rather than a forward start."""
+#: The term sheet's schedule fields (WP 36): read by render_term_sheet, not
+#: passed to the script engine.
+SCHEDULE_FIELDS = {"end", "observation_frequency", "observation_dates", "event_dates"}
+
+
+def _fix_past(
+    req, script: str, valuation_date, spots: List[float], start_today: bool
+) -> Tuple[str, Dict]:
+    """The script as priced, with the fixings of its events on or before the
+    valuation date.
+
+    A request carrying `historical_fixings` (a term sheet's past events on
+    the stored closes, WP 36, or a seasoned script's fixings typed by hand)
+    keeps its dates where they are: the fixings given are used, and the
+    valuation date, when not among them, is fixed on the day's spot(s).
+    Otherwise, a library product started today (`start_today`) has its dates
+    moved with its first onto the valuation date
+    (product_templates.start_on), fixed there on the day's spot(s) -- the
+    levels in % of the initial level are then % of today's spot, a true
+    European rather than a forward start."""
     from . import product_templates
 
-    script = product_templates.start_on(script, valuation_date)
-    return script, {valuation_date.isoformat(): [float(s) for s in spots]}
+    today = valuation_date.isoformat()
+    given = getattr(req, "historical_fixings", None)
+    if given is None:
+        if not start_today:
+            return script, {}
+        script = product_templates.start_on(script, valuation_date)
+        return script, {today: [float(s) for s in spots]}
+    fixings = {
+        d.isoformat(): [float(x) for x in v]
+        for d, v in given.items()
+        if d <= valuation_date
+    }
+    fixings.setdefault(today, [float(s) for s in spots])
+    return script, fixings
 
 
 def _price_multi_asset(
@@ -561,9 +423,9 @@ def _price_multi_asset(
             T_grids=[lv.T_grid for lv in surfaces],
             sigma_loc_flats=[lv.sigma_loc_flat for lv in surfaces],
         )
-    script, fixings = req.script, {}
-    if start_today:
-        script, fixings = _start_today(script, valuation_date, [u.spot for u in used])
+    script, fixings = _fix_past(
+        req, req.script, valuation_date, [u.spot for u in used], start_today
+    )
     with (
         phase("engine"),
         tracer.start_as_current_span(
@@ -608,6 +470,10 @@ def _price_multi_asset(
             second_order=req.second_order and req.greeks_method == "aad",
             terms_as_parameters=library,
             historical_fixings=fixings,
+            # a seasoned product: a past exercise date is a right not used
+            # (an exercise would have closed the position, WP 36)
+            past_rights_unexercised=getattr(req, "historical_fixings", None)
+            is not None,
             knock_outs_as_thresholds=req.knock_outs_as_thresholds,
             **_multilevel(req, model if n > 1 else "black_scholes"),
             **grids,
@@ -630,16 +496,6 @@ def _price_multi_asset(
             **({"script": script} if start_today else {}),
         }
     )
-
-
-#: Library products with a closed form under Black-Scholes (engine='analytic').
-ANALYTIC_SCRIPTED = (
-    "european-call",
-    "european-put",
-    "digital-call",
-    "digital-put",
-    "equity-forward",
-)
 
 
 def _norm_cdf(x: float) -> float:
@@ -732,26 +588,27 @@ def _digital_theta(
     return -(v(T + h) - v(T - h)) / (2 * h)
 
 
-def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
-    """The closed form of a library product (ANALYTIC_SCRIPTED) under
-    Black-Scholes on the ticker's stored market: spot and dividend of the
-    snapshot, and the implied vol of its smile at the option's own strike and
-    expiry, as a desk quotes a listed option (issue 555): the price is then
-    the market's, and the delta the sticky-strike one. A digital is the
-    strike derivative of that market price (the call or put spread's limit),
-    so it carries the skew term, -vega x dsigma/dK, which a single vol
-    misses. The product starts today (its strike k of today's spot). Typed,
-    one flat vol: the plain Black-Scholes formulas, the oracle of its
-    Monte-Carlo."""
+def _price_scripted_analytic(
+    req: ScriptedProductRequest, placed: "Placed" = None
+) -> PricingResponse:
+    """The closed form of a library product (method_coverage.ANALYTIC)
+    under Black-Scholes on the ticker's stored market: spot and dividend of
+    the snapshot, and the implied vol of its smile at the option's own
+    strike and expiry, as a desk quotes a listed option (issue 555): the
+    price is then the market's, and the delta the sticky-strike one. A
+    digital is the strike derivative of that market price (the call or put
+    spread's limit), so it carries the skew term, -vega x dsigma/dK, which a
+    single vol misses. Typed, one flat vol: the plain Black-Scholes
+    formulas, the oracle of its Monte-Carlo.
+
+    Started today, the strike is k of today's spot; already started, k of
+    the start's close (WP 36, the state the past fixed); started later, a
+    European is Rubinstein's forward start (typed only: a forward start
+    depends on the forward smile)."""
     from types import SimpleNamespace
 
-    from . import market_snapshot, product_templates
+    from . import market_snapshot, method_coverage, product_templates
 
-    if req.product not in ANALYTIC_SCRIPTED:
-        raise ValueError(
-            f"'{req.product}' has no closed form: engine='analytic' prices "
-            f"{', '.join(ANALYTIC_SCRIPTED)}"
-        )
     typed = not req.ticker
     if typed and (req.spot is None or req.vol is None):
         raise ValueError(
@@ -767,29 +624,52 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             )
         )
     val = req.valuation_date if typed else market.valuation_date
-    script = product_templates.render(
-        req.product, req.terms, val, maturity=req.maturity, start=val
+    case = method_coverage.start_case(
+        req.start if dated(req) else None, req.valuation_date
     )
-    probe = product_templates.start_on(script, val + timedelta(days=1))
-    events = qm.validate_script(probe, val.isoformat(), req.day_count)["events"]
-    # the probe is the script a day later (its first date not yet past): T is
-    # its last date from its first
-    T = max(events[-1]["t"] - events[0]["t"], 1e-6)
+    # dated, the term sheet's dates; else started today
+    script = (
+        placed.script
+        if placed is not None and placed.fixings is not None
+        else render_term_sheet(req, val, start=val)
+    )
+    S = req.spot if typed else market.spot
+    # the script's dates still to come, seen from the valuation date: its
+    # past fixed (the start on the day's spot, or the stored closes)
+    fixings = {
+        d: v
+        for d, v in ((placed.fixings if placed else None) or {}).items()
+        if date.fromisoformat(d) <= val
+    }
+    fixings.setdefault(val.isoformat(), [float(S)])
+    events = qm.validate_script(
+        script, val.isoformat(), req.day_count, historical_fixings=fixings
+    )["events"]
+    T = max(events[-1]["t"], 1e-6)
     if typed:
-        S, q, sigma = req.spot, req.dividend, req.vol
+        q, sigma = req.dividend, req.vol
         r = _required_rate(req)
         source = "typed"
     defaults = {p.name: p.default for p in product_templates.get(req.product).params}
     terms = {**defaults, **req.terms}
+    if req.product == "variance-swap":
+        return _variance_swap_closed_form(
+            req, script, terms, S, r, q, sigma, val, fixings, events
+        )
+    k = float(terms.get("strike", 1.0))
+    if case == method_coverage.ALREADY:
+        # struck on the start's close: k of it, in % of today's spot
+        s0 = fixings[req.start.isoformat()][0]
+        terms["strike"] = k * s0 / S
     if typed:
         smile_vol = None
     else:
-        S, q, r = market.spot, market.dividend, req.rate
+        q, r = market.dividend, req.rate
         timing = SimpleNamespace(script=script, day_count=req.day_count)
 
-        def smile_vol(k: float) -> float:
-            """The smile's implied vol at the strike k of today's spot."""
-            return _atm_implied_vol(timing, market, val, True, strike=k * S)
+        def smile_vol(kk: float) -> float:
+            """The smile's implied vol at the strike kk of today's spot."""
+            return _atm_implied_vol(timing, market, val, True, strike=kk * S, horizon=T)
 
         with phase("calibration"):
             # a forward has no vol (its price is the forward's)
@@ -800,7 +680,11 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
         )
     curve = None if typed else getattr(market, "curve", None)
     with phase("engine"):
-        if smile_vol is not None and req.product.startswith("digital"):
+        if case == method_coverage.LATER:
+            t1 = events[0]["t"]
+            npv, greeks, what = _rubinstein(req.product, k, S, r, q, sigma, t1, T)
+            pillars = None
+        elif smile_vol is not None and req.product.startswith("digital"):
             npv, greeks, pillars, r, q, what, sigma = _digital_on_the_smile(
                 req.product, terms, S, r, q, req.rate, T, curve, smile_vol
             )
@@ -808,9 +692,15 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             npv, greeks, pillars, r, q, what = _closed_form(
                 req.product, terms, S, r, q, req.rate, sigma, T, curve
             )
+    struck = {
+        method_coverage.NOW: f"strike {k:.4g} x spot {S:.4f}",
+        method_coverage.LATER: f"strike {k:.4g} x the spot on the start date",
+        method_coverage.ALREADY: f"strike {k:.4g} x the start's close "
+        f"{k and float(terms['strike']) * S / k:.4f}",
+    }[case]
     diagnostics = (
-        f"Analytic {what}, Black-Scholes at vol {sigma:.4f} ({source}; strike "
-        f"{float(terms['strike']):.4g} x spot {S:.4f}, expiry T = {T:.4f} y)"
+        f"Analytic {what}, Black-Scholes at vol {sigma:.4f} ({source}; {struck}, "
+        f"expiry T = {T:.4f} y)"
     )
     response = _pricing_response_from_dict(
         {"npv": npv, "greeks": greeks, "diagnostics": diagnostics, "risks": pillars}
@@ -821,6 +711,79 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             "warnings": [] if typed else list(market.warnings),
         }
     )
+
+
+def _rubinstein(product, k, S, r, q, sigma, t1, T):
+    """A European struck at k of the spot on a later date t1 (Rubinstein,
+    "Pricing Options with Path-Dependent Payoffs", 1991; Hull, ch. 26): under
+    Black-Scholes it is e^{-q t1} S times the option at strike k on a spot of
+    1 over T - t1, so linear in S (gamma zero)."""
+    tau = max(T - t1, 1e-6)
+    unit, g, what = _black_scholes(product, {"strike": k}, 1.0, r, q, sigma, tau)
+    w = math.exp(-q * t1)
+    greeks = {
+        "delta": w * unit,
+        "gamma": 0.0,
+        "vega": S * w * g["vega"],
+        "rho": S * w * g["rho"],
+    }
+    return S * w * unit, greeks, f"forward-start {what} (Rubinstein)"
+
+
+def _variance_swap_closed_form(
+    req, script, terms, S, r, q, sigma, val, fixings, events
+) -> PricingResponse:
+    """The library's variance swap under a flat Black-Scholes vol (typed): it
+    pays N (252 sum ln^2 / n - K^2) at its last date, n its returns. Each
+    return still to come has E[ln^2] = sigma^2 dt + m^2, m its mean, and the
+    first one starts from the last fixing, so it carries the known move to
+    today's spot; the returns already fixed add their realised squares
+    (WP 36, the state the past fixed). Exact for the discrete monitoring the
+    script observes."""
+    from . import term_schedule
+
+    N, K = float(terms["variance_notional"]), float(terms["vol_strike"])
+    # every return, from the start: the script's dates after its first
+    first = term_schedule.layout(script).start
+    all_dates = qm.validate_script(
+        script, (first - timedelta(days=1)).isoformat(), req.day_count
+    )["events"]
+    n = len(all_dates) - 1
+    past = sorted((d, v[0]) for d, v in fixings.items() if date.fromisoformat(d) < val)
+    closes = [c for _, c in past]
+    realised = sum(math.log(b / a) ** 2 for a, b in zip(closes, closes[1:]))
+    prev = closes[-1] if closes else S
+    drift = r - q - 0.5 * sigma * sigma
+    ts = [0.0] + [e["t"] for e in events]
+    expected = dexp_dsigma = dexp_dS = dexp_dr = 0.0
+    for i, (a, b) in enumerate(zip(ts, ts[1:])):
+        dt = b - a
+        m = drift * dt + (math.log(S / prev) if i == 0 else 0.0)
+        expected += sigma * sigma * dt + m * m
+        dexp_dsigma += 2 * sigma * dt - 2 * m * sigma * dt
+        dexp_dr += 2 * m * dt
+        if i == 0:
+            dexp_dS += 2 * m / S
+    T = ts[-1]
+    df = math.exp(-r * T)
+    level = 252.0 * (realised + expected) / n
+    npv = N * df * (level - K * K)
+    scale = N * df * 252.0 / n
+    greeks = {
+        "delta": scale * dexp_dS,
+        "vega": scale * dexp_dsigma,
+        "rho": -T * npv + scale * dexp_dr,
+    }
+    diagnostics = (
+        f"Analytic variance swap, Black-Scholes at vol {sigma:.4f} (typed): "
+        f"{len(closes) - 1 if closes else 0} of {n} returns realised "
+        f"({252.0 * realised / n:.6f} of the annualised variance), the rest "
+        f"expected; T = {T:.4f} y"
+    )
+    response = _pricing_response_from_dict(
+        {"npv": npv, "greeks": greeks, "diagnostics": diagnostics}
+    )
+    return response.model_copy(update={"script": script})
 
 
 def _closed_form(product, terms, S, r, q, rate, sigma, T, curve):
@@ -990,13 +953,7 @@ def _price_sofr_closed_form(req: ScriptedProductRequest) -> PricingResponse:
 
     start = time.perf_counter()
     template = product_templates.get(req.product)
-    script = product_templates.render(
-        req.product,
-        req.terms,
-        req.valuation_date,
-        maturity=req.maturity,
-        expiry=req.expiry,
-    )
+    script = render_term_sheet(req, req.valuation_date)
     terms = {p.name: float(req.terms.get(p.name, p.default)) for p in template.params}
     rate_name = "fixed_rate" if "fixed_rate" in terms else "strike"
     strike, side = terms[rate_name], terms["side"]
@@ -1120,7 +1077,9 @@ _BP = 1e-4
 def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
     """A library product from its term sheet (product_templates.py): the
     script is rendered with the terms, then priced like any script (or by
-    its closed form, engine='analytic')."""
+    its closed form, engine='analytic'). Started before the valuation date,
+    its past events are fixed on the stored closes; every date past, the
+    response is its settlement (place_term_sheet)."""
     from . import product_templates
 
     if req.precision is not None and req.engine == "mc":
@@ -1128,6 +1087,205 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
             req, price_scripted_product, _market_quotes(req)
         )
     template = product_templates.get(req.product)
+    return _price_scripted_product(req, template)
+
+
+def term_sheet_schedule(req) -> "product_templates.Schedule":
+    """The dates a library request's term sheet gives (WP 36 lot 1)."""
+    from . import product_templates
+
+    return product_templates.Schedule(
+        end=getattr(req, "end", None),
+        observation_frequency=getattr(req, "observation_frequency", None),
+        observation_dates=tuple(getattr(req, "observation_dates", None) or ()),
+        event_dates=tuple(getattr(req, "event_dates", None) or ()),
+    )
+
+
+def dated(req) -> bool:
+    """Whether the term sheet puts the product's dates in the calendar (a
+    start or a schedule): they then stay where it puts them. Otherwise the
+    product starts on the valuation date, its dates moving with it."""
+    return (
+        getattr(req, "start", None) is not None
+        or not term_sheet_schedule(req).is_empty()
+    )
+
+
+def render_term_sheet(req, valuation_date, start=None) -> str:
+    """The request's library script: its terms, its length and its dates.
+    Dated (`dated`), the product starts on the term sheet's start, else on
+    `start`, else on the valuation date."""
+    from . import product_templates
+
+    schedule = term_sheet_schedule(req)
+    if dated(req):
+        start = getattr(req, "start", None) or start or valuation_date
+    return product_templates.render(
+        req.product,
+        req.terms,
+        valuation_date,
+        maturity=req.maturity,
+        expiry=getattr(req, "expiry", None),
+        start=start,
+        schedule=schedule,
+    )
+
+
+class Placed:
+    """A library term sheet placed against the valuation date (WP 36, D3)."""
+
+    def __init__(self, script, fixings=None, settlement=None, warnings=()):
+        #: the dated script
+        self.script = script
+        #: ISO date -> [close] of the events before the valuation date; None
+        #: when the term sheet is not dated (the product then starts today)
+        self.fixings = fixings
+        #: every date past: the settled flows (schemas.Settlement)
+        self.settlement = settlement
+        self.warnings = list(warnings)
+
+
+def place_term_sheet(req, template) -> Placed:
+    """The term sheet's script and what the past fixed of it.
+
+    - Not dated: the script started today, as the Pricing page's default.
+    - Starting on or after the valuation date: nothing is fixed yet (an
+      event on the valuation date is fixed on the day's spot when priced).
+    - Started before: its events before the valuation date fixed on the
+      ticker's stored closes (fixings.py), a missing close an error.
+    - Every date on or before the valuation date: settled, on the closes
+      (one on the valuation date itself must be stored for that day).
+    """
+    from . import fixings as fixings_of
+    from . import portfolio_scripts
+
+    val = req.valuation_date
+    if not dated(req):
+        return Placed(render_term_sheet(req, val))
+    if template.market == "rates":
+        raise ValueError(
+            f"'{template.slug}' is a rates product: it starts a few days after the "
+            "valuation date, its dates set by `maturity` and `expiry`; it takes no "
+            "`start`"
+        )
+    script = render_term_sheet(req, val)
+    start = req.start or val
+    dates = portfolio_scripts.event_dates(script, start)
+    if start >= val:
+        return Placed(script, {})
+    if template.underlyings > 1 or template.quanto:
+        raise ValueError(
+            f"'{template.title}' is on several underlyings or a quanto: it can only "
+            "start on or after the valuation date (no correlated history of the "
+            "underlyings is stored)"
+        )
+    if not req.ticker:
+        raise ValueError(
+            f"started on {start.isoformat()}, before the valuation date: its past "
+            "fixings are the stored closes of a `ticker`, which this request lacks"
+        )
+    closes = fixings_of.stored(req.ticker, start)
+    expired = dates[-1] <= val
+    past = fixings_of.from_closes(
+        [d for d in dates if d < val or (expired and d == val)],
+        val,
+        closes,
+        req.ticker.upper(),
+    )
+    if expired and val in dates:
+        got = closes.at(val)
+        if got is None or got[0] != val:
+            raise fixings_of.MissingFixing(
+                f"the product's last date is the valuation date {val.isoformat()}, "
+                f"whose close for {req.ticker.upper()} is not stored yet: its "
+                "settlement waits for it"
+            )
+    warnings = []
+    if past.stale:
+        warnings.append(
+            ModelWarning(
+                code="stale_fixing",
+                severity="info",
+                message=f"{past.stale} past date(s) had no {req.ticker.upper()} "
+                "close: each took the last close before it.",
+            )
+        )
+    if re.search(r"\b(exercise|call)\(", script):
+        warnings.append(
+            ModelWarning(
+                code="past_rights_unexercised",
+                severity="info",
+                message="Its past exercise dates are taken as rights not used: an "
+                "exercise would have ended the product.",
+            )
+        )
+    if expired:
+        return Placed(script, past.fixings, _settle(req, script, past), warnings)
+    warnings.append(
+        ModelWarning(
+            code="started",
+            severity="info",
+            message=f"Started on {start.isoformat()}: {len(past.done)} past "
+            f"fixing(s) on {req.ticker.upper()}'s stored closes; the flows they "
+            "paid are not in the price.",
+        )
+    )
+    return Placed(script, past.fixings, None, warnings)
+
+
+def _settle(req, script: str, past) -> "Settlement":
+    """Every date past: what the fixings paid, flow by flow (WP 36, D3)."""
+    try:
+        out = qm.validate_script(
+            script,
+            req.valuation_date.isoformat(),
+            req.day_count,
+            historical_fixings=past.fixings,
+            past_rights_unexercised=True,
+        )
+    except RuntimeError as exc:
+        raise ValueError(f"the product cannot be settled: {exc}") from exc
+    return Settlement(
+        flows=[
+            SettledFlow(date=date.fromisoformat(f["date"]), amount=f["amount"])
+            for f in out["historical_flows"]
+        ],
+        total=out["historical_payments"],
+        fixings={d: [c] for d, c in past.done},
+    )
+
+
+def _settled_response(req, placed: Placed) -> PricingResponse:
+    s = placed.settlement
+    when = s.flows[-1].date.isoformat() if s.flows else None
+    return PricingResponse(
+        npv=s.total,
+        settlement=s,
+        greeks=Greeks(),
+        diagnostics=f"settled: every date of the product is on or before the "
+        f"valuation date {req.valuation_date.isoformat()}; the flows its fixings "
+        "paid, not compounded" + (f" (last on {when})" if when else ", none paid"),
+        mc_std_error=0.0,
+        warnings=placed.warnings,
+        script=placed.script,
+    )
+
+
+def _price_scripted_product(req, template) -> PricingResponse:
+    from . import product_templates
+
+    placed = place_term_sheet(req, template)
+    if placed.settlement is not None:
+        return _settled_response(req, placed)
+    from . import method_coverage
+
+    case = method_coverage.start_case(
+        req.start if dated(req) else None, req.valuation_date
+    )
+    why = method_coverage.refusal(req.product, req.engine, case, not req.ticker)
+    if why is not None:
+        raise ValueError(why + ".")
     if req.engine == "pde":
         from . import pde_library
 
@@ -1136,7 +1294,7 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
                 "model_overrides edit a calibrated model of the Monte-Carlo "
                 "engine; engine='pde' prices on the market's local vol"
             )
-        return pde_library.price(req)
+        return pde_library.price(req, placed)
     if req.engine == "analytic":
         if req.model_overrides is not None and not req.model_overrides.is_empty():
             raise ValueError(
@@ -1147,39 +1305,44 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
             return _price_sofr_closed_form(req)
         if template.market == "rates":
             return _price_rates_on_the_curve(req)
-        return _price_scripted_analytic(req)
-    script = product_templates.render(
-        req.product,
-        req.terms,
-        req.valuation_date,
-        maturity=req.maturity,
-        expiry=req.expiry,
-    )
+        return _price_scripted_analytic(req, placed)
+    script = placed.script
     fields = req.model_dump(
-        exclude={"product", "terms", "engine", "maturity", "expiry"}
+        exclude={"product", "terms", "engine", "maturity", "expiry", "start"}
+        | SCHEDULE_FIELDS
     )
+    if placed.fixings is not None:
+        # dated: the dates stay, the past events fixed on the closes
+        fields["historical_fixings"] = placed.fixings
     if req.hull_white is not None:
         # only what the request set: an unset sigma on the SOFR curve is the
         # calibrated one (_sofr_inputs)
         fields["hull_white"] = req.hull_white.model_dump(exclude_unset=True)
-    # An equity product starts today, fixed on today's spot; a rates product
-    # a few days ahead (its first coupon reads the curve, which a past date
-    # cannot).
+    # An equity product starts today, fixed on today's spot, or where its
+    # term sheet puts it; a rates product a few days ahead (its first coupon
+    # reads the curve, which a past date cannot).
     if template.parts and template.market != "rates":
+        schedule = term_sheet_schedule(req)
         parts = product_templates.render_parts(
             req.product,
             req.terms,
             req.valuation_date,
             maturity=req.maturity,
             expiry=req.expiry,
+            start=(req.start or req.valuation_date) if dated(req) else None,
+            schedule=schedule,
         )
-        return _price_parts(req, template, script, parts, fields)
-    response = _price_library_script(
-        req, template, script, fields, start_today=template.market != "rates"
-    )
+        response = _price_parts(req, template, script, parts, fields)
+    else:
+        response = _price_library_script(
+            req, template, script, fields, start_today=template.market != "rates"
+        )
     if template.market == "rates" and response.risks:
         response = _rates_risks(response)
-    return response.model_copy(update={"script": response.script or script})
+    update = {"script": response.script or script}
+    if placed.warnings:
+        update["warnings"] = placed.warnings + list(response.warnings)
+    return response.model_copy(update=update)
 
 
 def _price_library_script(
@@ -1733,9 +1896,7 @@ def price_script(
                 "xi": heston["xi"] * scale,
             }
 
-    script, fixings = req.script, {}
-    if start_today:
-        script, fixings = _start_today(script, valuation_date, [spot])
+    script, fixings = _fix_past(req, req.script, valuation_date, [spot], start_today)
     with (
         phase("engine"),
         tracer.start_as_current_span(
@@ -1788,6 +1949,8 @@ def price_script(
                 second_order=second_order,
                 terms_as_parameters=library,
                 historical_fixings=fixings,
+                past_rights_unexercised=getattr(req, "historical_fixings", None)
+                is not None,
                 variance_scheme=scheme,
                 knock_outs_as_thresholds=req.knock_outs_as_thresholds,
                 # The market's forward curve (WP 32 F5): every date of the
@@ -1866,6 +2029,18 @@ def _market_horizon(req, start_today: bool) -> Optional[float]:
     snap = market_snapshot.snapshot_date(req.ticker, req.valuation_date)
     if getattr(req, "script", None) is None:  # a library product's term sheet
         return float(precision.horizon_years(req, snap))
+    if getattr(req, "historical_fixings", None) is not None:
+        # dated (a term sheet's start, a seasoned script): from the market
+        # date to the last date, read before the first so none is past
+        iso = re.findall(r"\d{4}-\d{2}-\d{2}", req.script)
+        before = min(date.fromisoformat(d) for d in iso) - timedelta(days=1)
+        events = qm.validate_script(req.script, before.isoformat(), req.day_count)[
+            "events"
+        ]
+        if not events:
+            return None
+        last = date.fromisoformat(events[-1]["date"])
+        return max((last - snap).days / 365.25, 1.0 / 365.0)
     events = qm.validate_script(req.script, snap.isoformat(), req.day_count)["events"]
     if not events:
         return None
@@ -2024,7 +2199,7 @@ def _rates_fit(m, a: float, sigma: float, given=frozenset()) -> HullWhiteRatesFi
 
 
 def _atm_implied_vol(
-    req, market, valuation_date, start_today: bool = False, strike=None
+    req, market, valuation_date, start_today: bool = False, strike=None, horizon=None
 ) -> float:
     """Flat Black-Scholes on a ticker: the implied vol of the stored SVI
     smile at the script's last event and at `strike` (sticky strike; None:
@@ -2035,13 +2210,33 @@ def _atm_implied_vol(
     from .audit.payloads import MarketInputStatus
     from .valuation import record_market_input
 
-    script = req.script
-    if start_today:  # a day later, so that no date is past yet
-        script = product_templates.start_on(script, valuation_date + timedelta(days=1))
-    parsed = qm.validate_script(script, valuation_date.isoformat(), req.day_count)
-    horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
-    if start_today and parsed["events"]:
-        horizon -= parsed["events"][0]["t"]
+    if horizon is None and getattr(req, "historical_fixings", None) is not None:
+        # dated (a term sheet's start, a seasoned script): its last date from
+        # the valuation date, its past fixed
+        past = {
+            str(d): v
+            for d, v in req.historical_fixings.items()
+            if date.fromisoformat(str(d)) <= valuation_date
+        }
+        past.setdefault(valuation_date.isoformat(), [market.spot])
+        parsed = qm.validate_script(
+            req.script,
+            valuation_date.isoformat(),
+            req.day_count,
+            historical_fixings=past,
+            past_rights_unexercised=True,  # only the dates matter here
+        )
+        horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
+    if horizon is None:
+        script = req.script
+        if start_today:  # a day later, so that no date is past yet
+            script = product_templates.start_on(
+                script, valuation_date + timedelta(days=1)
+            )
+        parsed = qm.validate_script(script, valuation_date.isoformat(), req.day_count)
+        horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
+        if start_today and parsed["events"]:
+            horizon -= parsed["events"][0]["t"]
     smile = vol_smile.Smile(
         ticker=market.ticker,
         snapshot=market.valuation_date,
@@ -2077,10 +2272,8 @@ def _recommend(
     started today is read with its first date on the valuation date, fixed on
     today's spot (a strike struck there is a constant, so a European stays a
     European and is not mistaken for a forward start)."""
-    script, fixings = req.script, {}
-    if start_today:
-        spot = market.spot if market is not None else (req.spot or 1.0)
-        script, fixings = _start_today(script, valuation_date, [spot])
+    spot = market.spot if market is not None else (req.spot or 1.0)
+    script, fixings = _fix_past(req, req.script, valuation_date, [spot], start_today)
     return qm.recommend_script_model(
         script,
         valuation_date.isoformat(),
@@ -2089,383 +2282,3 @@ def _recommend(
         stochastic=stochastic,
         historical_fixings=fixings,
     )
-
-
-_BARRIER_KIND_MAP = {
-    BarrierKind.up_and_in: qm.BarrierType.UpAndIn,
-    BarrierKind.up_and_out: qm.BarrierType.UpAndOut,
-    BarrierKind.down_and_in: qm.BarrierType.DownAndIn,
-    BarrierKind.down_and_out: qm.BarrierType.DownAndOut,
-}
-
-
-def price_barrier(req: BarrierRequest) -> PricingResponse:
-    input_data = qm.BarrierBSInput()
-    _set_option_terms(input_data, req)
-    input_data.barrier_level = req.barrier_level
-    input_data.barrier_type = _BARRIER_KIND_MAP[req.barrier_kind]
-    input_data.rebate = req.rebate
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    input_data.mc_epsilon = req.mc_epsilon
-    input_data.n_steps = req.n_steps
-    input_data.brownian_bridge = req.brownian_bridge
-    result = qm.price_barrier_bs_mc(input_data)
-    return _pricing_response_from_dict(result)
-
-
-_DIGITAL_PAYOFF_MAP = {
-    DigitalPayoffKind.cash_or_nothing: qm.DigitalPayoffType.CashOrNothing,
-    DigitalPayoffKind.asset_or_nothing: qm.DigitalPayoffType.AssetOrNothing,
-}
-
-
-def price_digital(req: DigitalRequest) -> PricingResponse:
-    input_data = qm.DigitalBSInput()
-    _set_option_terms(input_data, req)
-    input_data.payoff_type = _DIGITAL_PAYOFF_MAP[req.payoff_type]
-    input_data.cash_amount = req.cash_amount
-    result = qm.price_digital_bs_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-_LOOKBACK_STYLE_MAP = {
-    LookbackStyle.fixed_strike: qm.LookbackStyle.FixedStrike,
-    LookbackStyle.floating_strike: qm.LookbackStyle.FloatingStrike,
-}
-
-_LOOKBACK_EXTREMUM_MAP = {
-    LookbackExtremum.minimum: qm.LookbackExtremum.Minimum,
-    LookbackExtremum.maximum: qm.LookbackExtremum.Maximum,
-}
-
-
-def price_lookback(req: LookbackRequest) -> PricingResponse:
-    input_data = qm.LookbackBSInput()
-    _set_option_terms(input_data, req)
-    input_data.style = _LOOKBACK_STYLE_MAP[req.style]
-    input_data.extremum = _LOOKBACK_EXTREMUM_MAP[req.extremum]
-    input_data.n_steps = req.n_steps
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    input_data.mc_antithetic = req.mc_antithetic
-    input_data.mc_epsilon = req.mc_epsilon
-    result = qm.price_lookback_bs_mc(input_data)
-    return _pricing_response_from_dict(result)
-
-
-def price_basket(req: BasketRequest) -> PricingResponse:
-    n = len(req.spots)
-    # Per-asset dividends: use provided list or replicate a single 0.0
-    dividends = list(req.dividends) if len(req.dividends) == n else [0.0] * n
-    # Per-asset weights: use provided list or equal-weight
-    weights = list(req.weights) if len(req.weights) == n else [1.0 / n] * n
-    # Build full n×n correlation matrix from pairwise scalar
-    rho = req.pairwise_correlation
-    correlations = [[1.0 if i == j else rho for j in range(n)] for i in range(n)]
-
-    input_data = qm.BasketBSInput()
-    input_data.spots = req.spots
-    input_data.vols = req.vols
-    input_data.dividends = dividends
-    input_data.weights = weights
-    input_data.correlations = correlations
-    input_data.strike = req.strike
-    input_data.maturity = req.maturity
-    input_data.rate = req.rate
-    input_data.is_call = req.is_call
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    input_data.mc_antithetic = req.mc_antithetic
-
-    result = qm.price_basket_bs_mc(input_data)
-    return _pricing_response_from_dict(result)
-
-
-def price_future(req: FutureRequest) -> PricingResponse:
-    input_data = qm.EquityFutureInput()
-    input_data.spot = req.spot
-    input_data.strike = req.strike
-    input_data.maturity = req.maturity
-    input_data.rate = req.rate
-    input_data.dividend = req.dividend
-    input_data.notional = req.notional
-
-    result = qm.price_future_bs_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-def price_zero_coupon_bond(req: ZeroCouponBondRequest) -> PricingResponse:
-    input_data = qm.ZeroCouponBondInput()
-    input_data.maturity = req.maturity
-    input_data.rate = req.rate
-    input_data.notional = req.notional
-    input_data.discount_times = req.discount_times
-    input_data.discount_factors = req.discount_factors
-
-    result = qm.price_zero_coupon_bond_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-def price_fixed_rate_bond(req: FixedRateBondRequest) -> PricingResponse:
-    input_data = qm.FixedRateBondInput()
-    input_data.maturity = req.maturity
-    input_data.rate = req.rate
-    input_data.coupon_rate = req.coupon_rate
-    input_data.coupon_frequency = req.coupon_frequency
-    input_data.notional = req.notional
-    input_data.discount_times = req.discount_times
-    input_data.discount_factors = req.discount_factors
-
-    result = qm.price_fixed_rate_bond_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Autocall
-# ---------------------------------------------------------------------------
-
-
-def price_autocall(req: AutocallRequest) -> PricingResponse:
-    input_data = qm.AutocallBSInput()
-    input_data.spot = req.spot
-    input_data.rate = req.rate
-    input_data.dividend = req.dividend
-    input_data.vol = req.vol
-    input_data.observation_dates = req.observation_dates
-    input_data.autocall_barrier = req.autocall_barrier
-    input_data.coupon_barrier = req.coupon_barrier
-    input_data.put_barrier = req.put_barrier
-    input_data.coupon_rate = req.coupon_rate
-    input_data.notional = req.notional
-    input_data.memory_coupon = req.memory_coupon
-    input_data.ki_continuous = req.ki_continuous
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    result = qm.price_autocall_bs_mc(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Mountain (Himalaya)
-# ---------------------------------------------------------------------------
-
-
-def _build_corr_matrix(n: int, corrs: List[List[float]]) -> List[List[float]]:
-    """Return provided correlation matrix or identity if empty."""
-    if corrs and len(corrs) == n:
-        return corrs
-    return [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
-
-
-def price_mountain(req: MountainRequest) -> PricingResponse:
-    n = len(req.spots)
-    input_data = qm.MountainBSInput()
-    input_data.spots = req.spots
-    input_data.vols = req.vols
-    input_data.dividends = list(req.dividends) if len(req.dividends) == n else [0.0] * n
-    input_data.correlations = _build_corr_matrix(n, req.correlations)
-    input_data.observation_dates = req.observation_dates
-    input_data.strike = req.strike
-    input_data.is_call = req.is_call
-    input_data.rate = req.rate
-    input_data.notional = req.notional
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    result = qm.price_mountain_bs_mc(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Variance Swap
-# ---------------------------------------------------------------------------
-
-
-def price_variance_swap(req: VarianceSwapRequest) -> PricingResponse:
-    input_data = qm.VarianceSwapBSInput()
-    input_data.spot = req.spot
-    input_data.rate = req.rate
-    input_data.dividend = req.dividend
-    input_data.vol = req.vol
-    input_data.maturity = req.maturity
-    input_data.strike_var = req.strike_var
-    input_data.notional = req.notional
-    input_data.observation_dates = req.observation_dates
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    if req.engine == EngineType.mc:
-        result = qm.price_variance_swap_bs_mc(input_data)
-    else:
-        result = qm.price_variance_swap_bs_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Volatility Swap
-# ---------------------------------------------------------------------------
-
-
-def price_volatility_swap(req: VolatilitySwapRequest) -> PricingResponse:
-    input_data = qm.VolatilitySwapBSInput()
-    input_data.spot = req.spot
-    input_data.rate = req.rate
-    input_data.dividend = req.dividend
-    input_data.vol = req.vol
-    input_data.maturity = req.maturity
-    input_data.strike_vol = req.strike_vol
-    input_data.notional = req.notional
-    input_data.observation_dates = req.observation_dates
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    result = qm.price_volatility_swap_bs_mc(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Dispersion Swap
-# ---------------------------------------------------------------------------
-
-
-def price_dispersion_swap(req: DispersionSwapRequest) -> PricingResponse:
-    n = len(req.spots)
-    dividends = list(req.dividends) if len(req.dividends) == n else [0.0] * n
-    weights = list(req.weights) if len(req.weights) == n else [1.0 / n] * n
-    rho = req.pairwise_correlation
-    correlations = [[1.0 if i == j else rho for j in range(n)] for i in range(n)]
-
-    input_data = qm.DispersionBSInput()
-    input_data.spots = req.spots
-    input_data.vols = req.vols
-    input_data.dividends = dividends
-    input_data.weights = weights
-    input_data.correlations = correlations
-    input_data.maturity = req.maturity
-    input_data.strike_spread = req.strike_spread
-    input_data.rate = req.rate
-    input_data.notional = req.notional
-    input_data.observation_dates = req.observation_dates
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-    result = qm.price_dispersion_bs_mc(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# FX Forward
-# ---------------------------------------------------------------------------
-
-
-def price_fx_forward(req: FXForwardRequest) -> PricingResponse:
-    input_data = qm.FXForwardInput()
-    input_data.spot = req.spot
-    input_data.rate_domestic = req.rate_domestic
-    input_data.rate_foreign = req.rate_foreign
-    input_data.vol = req.vol
-    input_data.strike = req.strike
-    input_data.maturity = req.maturity
-    input_data.notional = req.notional
-    result = qm.price_fx_forward_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# FX Option
-# ---------------------------------------------------------------------------
-
-
-def price_quanto(req: QuantoRequest) -> PricingResponse:
-    input_data = qm.QuantoBSInput()
-    for field in (
-        "spot", "strike", "maturity", "rate_domestic", "rate_foreign", "dividend",
-        "vol", "fx_vol", "correlation", "fx_rate", "is_call", "n_paths", "seed",
-    ):  # fmt: skip
-        setattr(input_data, field, getattr(req, field))
-    if req.engine == "mc":
-        result = qm.price_quanto_bs_mc(input_data)
-    else:
-        result = qm.price_quanto_bs_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-def price_fx_option(req: FXOptionRequest) -> PricingResponse:
-    input_data = qm.FXOptionInput()
-    input_data.spot = req.spot
-    input_data.rate_domestic = req.rate_domestic
-    input_data.rate_foreign = req.rate_foreign
-    input_data.vol = req.vol
-    input_data.strike = req.strike
-    input_data.maturity = req.maturity
-    input_data.is_call = req.is_call
-    input_data.notional = req.notional
-    result = qm.price_fx_option_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Commodity Forward
-# ---------------------------------------------------------------------------
-
-
-def price_commodity_forward(req: CommodityForwardRequest) -> PricingResponse:
-    input_data = qm.CommodityForwardInput()
-    input_data.spot = req.spot
-    input_data.rate = req.rate
-    input_data.storage_cost = req.storage_cost
-    input_data.convenience_yield = req.convenience_yield
-    input_data.vol = req.vol
-    input_data.strike = req.strike
-    input_data.maturity = req.maturity
-    input_data.notional = req.notional
-    result = qm.price_commodity_forward_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Commodity Option
-# ---------------------------------------------------------------------------
-
-
-def price_commodity_option(req: CommodityOptionRequest) -> PricingResponse:
-    input_data = qm.CommodityOptionInput()
-    input_data.spot = req.spot
-    input_data.rate = req.rate
-    input_data.storage_cost = req.storage_cost
-    input_data.convenience_yield = req.convenience_yield
-    input_data.vol = req.vol
-    input_data.strike = req.strike
-    input_data.maturity = req.maturity
-    input_data.is_call = req.is_call
-    input_data.notional = req.notional
-    result = qm.price_commodity_option_analytic(input_data)
-    return _pricing_response_from_dict(result)
-
-
-# ---------------------------------------------------------------------------
-# Rainbow (worst-of / best-of)
-# ---------------------------------------------------------------------------
-
-
-def price_rainbow(req: RainbowRequest) -> PricingResponse:
-    n = len(req.spots)
-    dividends = list(req.dividends) if len(req.dividends) == n else [0.0] * n
-    rho = req.pairwise_correlation
-    correlations = [[1.0 if i == j else rho for j in range(n)] for i in range(n)]
-
-    input_data = qm.RainbowBSInput()
-    input_data.spots = req.spots
-    input_data.vols = req.vols
-    input_data.dividends = dividends
-    input_data.correlations = correlations
-    input_data.maturity = req.maturity
-    input_data.strike = req.strike
-    input_data.is_call = req.is_call
-    input_data.rate = req.rate
-    input_data.notional = req.notional
-    input_data.n_paths = req.n_paths
-    input_data.seed = req.seed
-
-    if req.rainbow_kind == RainbowKind.best_of:
-        result = qm.price_best_of_bs_mc(input_data)
-    else:
-        result = qm.price_worst_of_bs_mc(input_data)
-    return _pricing_response_from_dict(result)

@@ -1,7 +1,17 @@
+// Barriers by Monte Carlo as the site prices them: the product library's
+// up-and-out call and down-and-in put (api/app/product_library, checked at
+// every close), rendered on one year from 2026-06-01 (tests/library_cases),
+// on the script route under Black-Scholes (blueprint WP 36 lot 6; the other
+// single barriers and rebates have no template, so no Monte Carlo of theirs
+// is tested here, the maintainer's choice of 2026-12-12). The oracle of the
+// discrete contract is the PDE on the same closes.
+
 #include <gtest/gtest.h>
 
-#include "quantModeling/instruments/base.hpp"
+#include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/pricers/script_route.hpp"
+#include "support/library_product.hpp"
 
 #include <cmath>
 
@@ -9,282 +19,102 @@ namespace quantModeling
 {
     namespace
     {
-
         constexpr Real S0 = 100.0;
-        constexpr Real K = 100.0;
-        constexpr Real T = 1.0;
         constexpr Real r = 0.05;
         constexpr Real q = 0.02;
         constexpr Real sigma = 0.20;
 
-        // ── Helper ───────────────────────────────────────────────────────────
-        PricingResult priceBarrier(bool is_call,
-                                   BarrierType bt,
-                                   Real barrier_level,
-                                   Real rebate = 0.0,
-                                   int n_paths = 200000,
-                                   int seed = 42,
-                                   bool brownian_bridge = true,
-                                   bool compute_greeks = true)
+        PricingResult price_case(const std::string &id, int n_paths = 200000, int seed = 42, bool greeks = false)
         {
-            BarrierBSInput in{};
+            const auto c = library_test::rendered(id);
+            EXPECT_DOUBLE_EQ(library_test::maturity(c), 1.0) << id;
+            PricingSettings s = library_test::paths(n_paths, seed);
+            s.mc_device = ComputeDevice::Cpu;
+            return price_by_script(library_test::route(c, library_test::black_scholes(S0, r, q, sigma)), s, greeks);
+        }
+
+        Real vanilla(bool is_call)
+        {
+            VanillaBSInput in{S0, 100.0, 1.0, r, q, sigma, is_call};
+            return default_registry()
+                .price({InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, EngineKind::Analytic,
+                        PricingInput{in}})
+                .npv;
+        }
+
+        /// The discrete contract by the PDE: a flat local vol, monitored on
+        /// the template's closes (every event after today's).
+        PricingResult pde_on_closes(const std::string &id, Real upper, Real lower, bool knock_in, bool is_call)
+        {
+            const auto c = library_test::rendered(id);
+            std::vector<Time> closes = library_test::event_times(c.script, c.valuation);
+            closes.erase(closes.begin());
+            PdeLocalVolInput in;
             in.spot = S0;
-            in.strike = K;
-            in.maturity = T;
             in.rate = r;
             in.dividend = q;
-            in.vol = sigma;
+            in.surface = {{20.0, 500.0}, {0.01, 2.0}, {sigma, sigma, sigma, sigma}};
             in.is_call = is_call;
-            in.barrier_type = bt;
-            in.barrier_level = barrier_level;
-            in.rebate = rebate;
-            in.n_paths = n_paths;
-            in.seed = seed;
-            in.brownian_bridge = brownian_bridge;
-            in.compute_greeks = compute_greeks;
-
-            PricingRequest request{
-                InstrumentKind::EquityBarrierOption,
-                ModelKind::BlackScholes,
-                EngineKind::MonteCarlo,
-                PricingInput{in}};
-            return default_registry().price(request);
+            in.strike = 100.0;
+            in.maturity = closes.back();
+            in.upper_barrier = upper;
+            in.lower_barrier = lower;
+            in.knock_in = knock_in;
+            in.monitoring_dates = closes;
+            in.space_steps = 800;
+            in.time_steps = 400;
+            in.compute_greeks = true;
+            return price_pde_local_vol(in);
         }
-
-        PricingResult priceVanillaAnalytic(bool is_call)
-        {
-            VanillaBSInput in{S0, K, T, r, q, sigma, is_call};
-            PricingRequest request{
-                InstrumentKind::EquityVanillaOption,
-                ModelKind::BlackScholes,
-                EngineKind::Analytic,
-                PricingInput{in}};
-            return default_registry().price(request);
-        }
-
     } // namespace
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  In + Out = Vanilla parity
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, DownInPlusDownOutEqualsVanilla)
+    TEST(BarrierMC, UpAndOutCallIsTheDiscreteContract)
     {
-        // Down-and-in call + Down-and-out call = vanilla call
-        const Real di = priceBarrier(true, BarrierType::DownAndIn, 80.0, 0.0, 300000, 1).npv;
-        const Real do_ = priceBarrier(true, BarrierType::DownAndOut, 80.0, 0.0, 300000, 1).npv;
-        const Real vanilla = priceVanillaAnalytic(true).npv;
-
-        EXPECT_NEAR(di + do_, vanilla, vanilla * 0.05)
-            << "DI + DO should approximate the vanilla call";
+        const PricingResult mc = price_case("up_and_out_call_k100_b130_1y", 200000, 3);
+        const PricingResult pde = pde_on_closes("up_and_out_call_k100_b130_1y", 130.0, 0.0, false, true);
+        EXPECT_NEAR(mc.npv, pde.npv, 4.0 * mc.mc_std_error + 2e-3) << mc.diagnostics;
     }
 
-    TEST(BarrierMC, UpInPlusUpOutEqualsVanilla)
+    TEST(BarrierMC, UpAndOutCallGreeksAreThePdes)
     {
-        const Real ui = priceBarrier(true, BarrierType::UpAndIn, 120.0, 0.0, 300000, 1).npv;
-        const Real uo = priceBarrier(true, BarrierType::UpAndOut, 120.0, 0.0, 300000, 1).npv;
-        const Real vanilla = priceVanillaAnalytic(true).npv;
-
-        EXPECT_NEAR(ui + uo, vanilla, vanilla * 0.05)
-            << "UI + UO should approximate the vanilla call";
+        // The knock-outs conditioned on (knockOutAbove): the adjoint delta
+        // is the PDE's.
+        const PricingResult mc = price_case("up_and_out_call_k100_b130_1y", 50000, 7, true);
+        const PricingResult pde = pde_on_closes("up_and_out_call_k100_b130_1y", 130.0, 0.0, false, true);
+        ASSERT_TRUE(mc.greeks.delta && pde.greeks.delta);
+        ASSERT_TRUE(mc.greeks.gamma && mc.greeks.vega && mc.greeks.rho);
+        EXPECT_NEAR(*mc.greeks.delta, *pde.greeks.delta, 4.0 * mc.greeks.delta_std_error.value_or(0.0) + 2e-3);
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Basic price properties
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, DownAndOutCallIsPositive)
+    TEST(BarrierMC, DownAndInPutIsTheDiscreteContract)
     {
-        const auto res = priceBarrier(true, BarrierType::DownAndOut, 80.0);
-        EXPECT_GT(res.npv, 0.0);
-    }
-
-    TEST(BarrierMC, DownAndInPutIsPositive)
-    {
-        const auto res = priceBarrier(false, BarrierType::DownAndIn, 80.0);
-        EXPECT_GT(res.npv, 0.0);
+        const PricingResult mc = price_case("down_and_in_put_k100_b70_1y", 200000, 5);
+        const PricingResult pde = pde_on_closes("down_and_in_put_k100_b70_1y", 0.0, 70.0, true, false);
+        EXPECT_GT(mc.npv, 0.0);
+        EXPECT_NEAR(mc.npv, pde.npv, 4.0 * mc.mc_std_error + 2e-3) << mc.diagnostics;
     }
 
     TEST(BarrierMC, BarrierPriceLessThanVanilla)
     {
-        // Any knock-out option ≤ vanilla
-        const Real ko = priceBarrier(true, BarrierType::DownAndOut, 80.0).npv;
-        const Real vanilla = priceVanillaAnalytic(true).npv;
-        EXPECT_LE(ko, vanilla + 0.01);
+        EXPECT_LT(price_case("up_and_out_call_k100_b130_1y").npv, vanilla(true));
+        EXPECT_LT(price_case("down_and_in_put_k100_b70_1y").npv, vanilla(false));
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Barrier far from spot → converges to vanilla
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, FarDownBarrierApproachesVanilla)
+    TEST(BarrierMC, FarBarriersApproachTheirLimits)
     {
-        // Barrier at 10 is so far below S0=100 that knock-out almost never triggers
-        const Real ko = priceBarrier(true, BarrierType::DownAndOut, 10.0, 0.0, 200000, 1).npv;
-        const Real vanilla = priceVanillaAnalytic(true).npv;
-        EXPECT_NEAR(ko, vanilla, vanilla * 0.05);
+        // A knock-out ten times the spot is never touched: the vanilla. A
+        // knock-in at a hundredth of it never happens: nothing.
+        const PricingResult out = price_case("up_and_out_call_k100_b1000_1y");
+        EXPECT_NEAR(out.npv, vanilla(true), 4.0 * out.mc_std_error);
+        EXPECT_LT(price_case("down_and_in_put_k100_b1_1y").npv, 1e-8);
     }
-
-    TEST(BarrierMC, FarUpBarrierKnockInNearZero)
-    {
-        // Barrier at 300 is so far above S0=100 that an up-and-in rarely triggers
-        const Real ki = priceBarrier(true, BarrierType::UpAndIn, 300.0, 0.0, 200000, 1).npv;
-        EXPECT_LT(ki, 1.0) << "Up-and-in with very high barrier should be near zero";
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Rebate
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, RebateIncreasesKnockOutPrice)
-    {
-        const Real no_reb = priceBarrier(true, BarrierType::DownAndOut, 80.0, 0.0, 200000, 1).npv;
-        const Real with_reb = priceBarrier(true, BarrierType::DownAndOut, 80.0, 5.0, 200000, 1).npv;
-        EXPECT_GT(with_reb, no_reb) << "Rebate should increase knock-out price";
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Reproducibility
-    // ─────────────────────────────────────────────────────────────────────────
 
     TEST(BarrierMC, Reproducibility)
     {
-        const auto r1 = priceBarrier(true, BarrierType::DownAndOut, 80.0, 0.0, 50000, 99);
-        const auto r2 = priceBarrier(true, BarrierType::DownAndOut, 80.0, 0.0, 50000, 99);
-        EXPECT_DOUBLE_EQ(r1.npv, r2.npv);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Greeks populated
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, GreeksPopulated)
-    {
-        const auto res = priceBarrier(true, BarrierType::DownAndOut, 80.0, 0.0, 100000, 1);
-        EXPECT_TRUE(res.greeks.delta.has_value());
-        EXPECT_TRUE(res.greeks.gamma.has_value());
-        EXPECT_TRUE(res.greeks.vega.has_value());
-        EXPECT_TRUE(res.greeks.theta.has_value());
-        EXPECT_TRUE(res.greeks.rho.has_value());
-    }
-
-    TEST(BarrierMC, DownAndOutCallDeltaPositive)
-    {
-        const auto res = priceBarrier(true, BarrierType::DownAndOut, 80.0, 0.0, 200000, 1);
-        EXPECT_GT(*res.greeks.delta, 0.0) << "Down-and-out call delta should be > 0";
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Brownian bridge correction
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, BrownianBridgeLowersThanDiscrete)
-    {
-        // For knock-out: BB detects more barrier hits → lower price
-        const Real bb = priceBarrier(true, BarrierType::DownAndOut, 90.0, 0.0, 200000, 1, true).npv;
-        const Real disc = priceBarrier(true, BarrierType::DownAndOut, 90.0, 0.0, 200000, 1, false).npv;
-        EXPECT_LE(bb, disc + 0.5)
-            << "BB-corrected knock-out should be <= discrete knock-out (more barrier detections)";
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Diagnostics string
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, DiagnosticsContainBarrierType)
-    {
-        auto res = priceBarrier(true, BarrierType::DownAndOut, 80.0);
-        EXPECT_NE(res.diagnostics.find("down-and-out"), std::string::npos);
-
-        res = priceBarrier(true, BarrierType::UpAndIn, 120.0);
-        EXPECT_NE(res.diagnostics.find("up-and-in"), std::string::npos);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  All four barrier types produce positive price
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, AllBarrierTypesPositive)
-    {
-        EXPECT_GT(priceBarrier(true, BarrierType::DownAndOut, 80.0).npv, 0.0);
-        EXPECT_GT(priceBarrier(true, BarrierType::DownAndIn, 80.0).npv, 0.0);
-        EXPECT_GT(priceBarrier(true, BarrierType::UpAndOut, 120.0).npv, 0.0);
-        EXPECT_GT(priceBarrier(true, BarrierType::UpAndIn, 120.0).npv, 0.0);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Price only: the bumped variants share the base path's draws, so
-    //  skipping them leaves the price's bits unchanged
-    // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(BarrierMC, PriceOnlyHasTheSameBitsAndNoGreeks)
-    {
-        for (const bool bridge : {false, true})
-        {
-            const PricingResult full = priceBarrier(true, BarrierType::UpAndOut, 130.0, 0.0, 20000, 7, bridge, true);
-            const PricingResult only = priceBarrier(true, BarrierType::UpAndOut, 130.0, 0.0, 20000, 7, bridge, false);
-            EXPECT_EQ(only.npv, full.npv);
-            EXPECT_EQ(only.mc_std_error, full.mc_std_error);
-            ASSERT_TRUE(full.greeks.delta.has_value());
-            EXPECT_FALSE(only.greeks.delta.has_value());
-            EXPECT_FALSE(only.greeks.vega.has_value());
-            EXPECT_NE(only.diagnostics.find("price only"), std::string::npos);
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  The route is a script since WP 26 P3: continuous monitoring is exact
-    //  under Black-Scholes, so the price and the five greeks are the
-    //  Reiner-Rubinstein closed form's (its greeks by finite differences of
-    //  the formula, far more precise than the Monte Carlo).
-    // ─────────────────────────────────────────────────────────────────────────
-
-    namespace
-    {
-        double norm_cdf_(double x)
-        {
-            return 0.5 * std::erfc(-x / std::sqrt(2.0));
-        }
-
-        double down_and_out_call(double S, double H, double rr, double v, double TT)
-        {
-            const double sd = v * std::sqrt(TT);
-            const double d1 = (std::log(S / K) + (rr - q + 0.5 * v * v) * TT) / sd;
-            const double c = S * std::exp(-q * TT) * norm_cdf_(d1) - K * std::exp(-rr * TT) * norm_cdf_(d1 - sd);
-            const double lam = (rr - q + 0.5 * v * v) / (v * v);
-            const double y = std::log(H * H / (S * K)) / sd + lam * sd;
-            const double di = S * std::exp(-q * TT) * std::pow(H / S, 2.0 * lam) * norm_cdf_(y) -
-                              K * std::exp(-rr * TT) * std::pow(H / S, 2.0 * lam - 2.0) * norm_cdf_(y - sd);
-            return c - di;
-        }
-    } // namespace
-
-    TEST(BarrierMC, ContinuousDownAndOutIsTheClosedFormWithItsGreeks)
-    {
-        const double H = 90.0;
-        const PricingResult res = priceBarrier(true, BarrierType::DownAndOut, H, 0.0, 200000, 3);
-        auto f = [&](double S, double rr, double v, double TT)
-        { return down_and_out_call(S, H, rr, v, TT); };
-        const double h = 1e-4;
-        const double price = f(S0, r, sigma, T);
-        const double delta = (f(S0 + 0.01, r, sigma, T) - f(S0 - 0.01, r, sigma, T)) / 0.02;
-        const double gamma = (f(S0 + 1.0, r, sigma, T) - 2.0 * price + f(S0 - 1.0, r, sigma, T));
-        const double vega = (f(S0, r, sigma + h, T) - f(S0, r, sigma - h, T)) / (2.0 * h);
-        const double rho = (f(S0, r + h, sigma, T) - f(S0, r - h, sigma, T)) / (2.0 * h);
-        const double theta = -(f(S0, r, sigma, T + 1.0 / 365.0) - f(S0, r, sigma, T - 1.0 / 365.0)) / (2.0 / 365.0);
-
-        EXPECT_NEAR(res.npv, price, 4.0 * res.mc_std_error + 1e-6);
-        auto near = [](std::optional<Real> x, std::optional<Real> se, double exact, double slack)
-        {
-            ASSERT_TRUE(x.has_value());
-            EXPECT_NEAR(*x, exact, 4.0 * se.value_or(0.0) + slack) << "exact " << exact;
-        };
-        near(res.greeks.delta, res.greeks.delta_std_error, delta, 1e-4);
-        near(res.greeks.gamma, res.greeks.gamma_std_error, gamma, 1e-4); // the 1 % bump's own error
-        near(res.greeks.vega, res.greeks.vega_std_error, vega, 1e-2);
-        near(res.greeks.rho, res.greeks.rho_std_error, rho, 1e-2);
-        near(res.greeks.theta, res.greeks.theta_std_error, theta, 1e-2);
-        EXPECT_NE(res.diagnostics.find("adjoint"), std::string::npos) << res.diagnostics;
+        const PricingResult a = price_case("up_and_out_call_k100_b130_1y", 50000, 7);
+        const PricingResult b = price_case("up_and_out_call_k100_b130_1y", 50000, 7);
+        EXPECT_EQ(a.npv, b.npv);
+        EXPECT_EQ(a.mc_std_error, b.mc_std_error);
     }
 
 } // namespace quantModeling

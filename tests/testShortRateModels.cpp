@@ -504,14 +504,6 @@ TEST(ShortRateScript, VasicekBondOptionConvergence)
     EXPECT_NEAR(res.npv(), analytic, 4.0 * res.std_error() + 1e-3 * analytic);
 }
 
-TEST(ShortRateScript, CIRBondOptionThroughTheRoute)
-{
-    ShortRateBondOptionInput in{"cir", 0.5, 0.05, 0.01, 0.04, 1.0, 5.0, 0.8, true, 100.0, 50000, 42};
-    const PricingResult res = price_bond_option_short_rate_mc(in);
-    EXPECT_GE(res.npv, 0.0);
-    EXPECT_GT(res.mc_std_error, 0.0);
-}
-
 TEST(ShortRateScript, VasicekFixedBondConvergence)
 {
     auto model = std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03);
@@ -627,31 +619,6 @@ TEST(ShortRateRegistry, VasicekZCBRegistered)
 
     VasicekModel m(0.5, 0.05, 0.01, 0.03);
     EXPECT_NEAR(res.npv, 100.0 * m.zcb_price(5.0), 1e-10);
-}
-
-TEST(ShortRateRegistry, CIRBondOptionMCRegistered)
-{
-    const auto &reg = default_registry();
-
-    ShortRateBondOptionInput in;
-    in.model_type = "cir";
-    in.a = 0.5;
-    in.b = 0.05;
-    in.sigma = 0.01;
-    in.r0 = 0.04;
-    in.option_maturity = 1.0;
-    in.bond_maturity = 3.0;
-    in.strike = 0.9;
-    in.is_call = true;
-    in.notional = 100.0;
-    in.n_paths = 10000;
-    in.seed = 42;
-
-    PricingRequest req{InstrumentKind::BondOption, ModelKind::CIR,
-                       EngineKind::MonteCarlo, in};
-    auto res = reg.price(req);
-
-    EXPECT_GE(res.npv, 0.0);
 }
 
 TEST(ShortRateRegistry, CapFloorAnalyticRegistered)

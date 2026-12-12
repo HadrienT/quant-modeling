@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/gpu/script.hpp"
@@ -163,38 +164,32 @@ namespace quantModeling
         EXPECT_NEAR(res.npv(), exact, 4.0 * res.std_error()) << "closed form " << exact;
     }
 
-    TEST(BarrierMonitoring, SkewedLocalVolMatchesTheHandWrittenEngine)
+    TEST(BarrierMonitoring, SkewedLocalVolMatchesThePde)
     {
-        // The hand-written engine on daily steps with its bridge correction,
-        // the script on the model's own daily grid with the survival
-        // product: both estimate the continuously monitored price.
+        // The script on the model's own daily grid with the survival
+        // product estimates the continuously monitored price, which the PDE
+        // on the same surface computes (the hand-written Monte Carlo that
+        // was the oracle here went in WP 36 lot 6).
         ScriptedProduct<Real> prod(kOneEvent, ctx());
         const double T = prod.timeline().front();
         LocalVolSimModel<Real> model(S0, r, q, kK, kT, surface(true), 1.0 / 252.0);
         const auto script = simulate<Real>(prod, model, settings());
 
-        BarrierLocalVolInput in{};
+        PdeLocalVolInput in;
         in.spot = S0;
-        in.strike = K;
-        in.maturity = T;
         in.rate = r;
         in.dividend = q;
+        in.surface = {kK, kT, surface(true)};
         in.is_call = true;
-        in.barrier_type = BarrierType::DownAndOut;
-        in.barrier_level = 85.0;
-        in.n_steps = 252;
-        in.brownian_bridge = true;
+        in.strike = K;
+        in.maturity = T;
+        in.lower_barrier = 85.0;
+        in.space_steps = 800;
+        in.time_steps = 400;
         in.compute_greeks = false;
-        in.surface.K_grid = kK;
-        in.surface.T_grid = kT;
-        in.surface.sigma_loc_flat = surface(true);
-        in.n_paths = 200000;
-        in.seed = 7;
-        const PricingResult engine = default_registry().price(
-            {InstrumentKind::EquityBarrierOption, ModelKind::DupireLocalVol, EngineKind::MonteCarlo, PricingInput{in}});
-
-        const double se = std::hypot(script.std_error(), engine.mc_std_error);
-        EXPECT_NEAR(script.npv(), engine.npv, 4.0 * se) << "script " << script.npv() << " engine " << engine.npv;
+        const PricingResult pde = price_pde_local_vol(in);
+        EXPECT_NEAR(script.npv(), pde.npv, 4.0 * script.std_error() + 2e-3)
+            << "script " << script.npv() << " pde " << pde.npv;
     }
 
     TEST(BarrierMonitoring, TreeBytecodeAndBatchAgreeToTheBit)

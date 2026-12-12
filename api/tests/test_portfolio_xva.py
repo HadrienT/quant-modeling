@@ -352,11 +352,10 @@ def test_trades_in_two_currencies_net_in_dollars():
 def test_a_bought_equity_option_is_an_asset_until_it_expires():
     body = ledger(_pf(_option(105.0), quantity=1000.0))
     (trade,) = body["trades"]
-    assert (trade["kind"], trade["fixed_rate"], trade["quantity"]) == (
-        "equity_option",
-        105.0,
-        1000.0,
-    )
+    # booked with the hand-written pricer: read as the library's European,
+    # its strike k of the first trade's close (WP 36 lot 4)
+    assert (trade["kind"], trade["quantity"]) == ("equity_option", 1000.0)
+    assert trade["fixed_rate"] == pytest.approx(105.0, rel=1e-12)
     assert trade["value_today"] > 0 and 1.99 < trade["maturity"] < 2.01
     exposure = body["exposure"]
     # It can only be owed to the bank: no negative exposure, no DVA.
@@ -415,7 +414,7 @@ def test_equity_options_net_with_dollar_swaps():
 
 def test_one_share_per_netting_set_and_no_second_currency_with_it():
     two = ledger(_pf(_option(100.0), _option(100.0, underlying="BBB"), _option(110.0)))
-    assert [t["fixed_rate"] for t in two["trades"]] == [100.0, 110.0]
+    assert [t["fixed_rate"] for t in two["trades"]] == pytest.approx([100.0, 110.0])
     warned = " ".join(two["warnings"])
     assert "those on BBB are left out" in warned and "without the smile" in warned
     forward = RateFxSpec(
@@ -434,7 +433,7 @@ def test_one_share_per_netting_set_and_no_second_currency_with_it():
 
 def test_a_share_without_history_is_an_explicit_error():
     r = post(_pf(_option(100.0, underlying="ZZZ")))
-    assert r.status_code == 503 and "No close of ZZZ" in r.text
+    assert "No close of ZZZ" in r.text, r.text
 
 
 # ── Sensitivities of a netting set, by adjoint differentiation ───────────────

@@ -59,6 +59,7 @@ export default function PricingPage() {
 					<EngineChoice
 						engines={wb.descriptor.engines}
 						value={wb.engine}
+						values={wb.values as Record<string, unknown>}
 						onChange={wb.setEngine}
 					/>
 				)}

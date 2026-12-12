@@ -11,7 +11,6 @@ const timings = {
 	calibration_ms: 11.2,
 	engine_ms: 23,
 	other_ms: 0.7,
-	greeks_ms: 0,
 };
 
 describe("ComputeBreakdown", () => {
@@ -33,12 +32,8 @@ describe("ComputeBreakdown", () => {
 		expect(screen.queryByText("Calibration")).not.toBeInTheDocument();
 	});
 
-	it("shows the greeks by bump apart, and nothing without timings", () => {
-		const { container, rerender } = render(
-			<ComputeBreakdown timings={{ ...timings, greeks_ms: 40 }} />,
-		);
-		expect(entry("+ greeks by bump")).toHaveTextContent("40.0 ms");
-		rerender(<ComputeBreakdown timings={null} />);
+	it("shows nothing without timings", () => {
+		const { container } = render(<ComputeBreakdown timings={null} />);
 		expect(container).toBeEmptyDOMElement();
 	});
 });

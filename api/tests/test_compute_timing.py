@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from api.app import compute_timing as ct  # noqa: E402
 from api.app import valuation  # noqa: E402
 from api.app.main import app  # noqa: E402
-from api.app.schemas import PricingResponse, VanillaRequest  # noqa: E402
+from api.app.schemas import PricingResponse, ScriptedProductRequest  # noqa: E402
 
 client = TestClient(app)
 
@@ -57,18 +57,12 @@ def test_the_phases_add_up_to_the_compute_time(monkeypatch):
         time.sleep(0.015)
         return PricingResponse(npv=1.0, greeks={}, diagnostics="", mc_std_error=0.0)
 
-    product = replace(valuation.PRODUCTS["vanilla"], price=price)
-    monkeypatch.setitem(valuation.PRODUCTS, "vanilla", product)
-    req = VanillaRequest(
-        spot=100.0,
-        strike=100.0,
-        maturity=1.0,
-        rate=0.0,
-        dividend=0.0,
-        vol=0.2,
-        is_call=True,
+    product = replace(
+        valuation.PRODUCTS["scripted_product"], price=price, own_spans=False
     )
-    priced = valuation.price("vanilla", req)
+    monkeypatch.setitem(valuation.PRODUCTS, "scripted_product", product)
+    req = ScriptedProductRequest(product="european-call", spot=100.0, vol=0.2)
+    priced = valuation.price("scripted_product", req)
     assert priced.phases["market"] == pytest.approx(0.02, abs=0.015)
     assert priced.phases["calibration"] == pytest.approx(0.01, abs=0.015)
     assert priced.phases["engine"] == pytest.approx(0.015, abs=0.015)
@@ -91,24 +85,5 @@ def test_a_typed_pricing_spends_its_time_in_the_engine():
     t = body["timings"]
     assert t["market_ms"] == 0.0 and t["calibration_ms"] == 0.0
     assert t["engine_ms"] > 0.0
-    total = t["market_ms"] + t["calibration_ms"] + t["engine_ms"] + t["other_ms"]
-    assert total == pytest.approx(body["compute_ms"], rel=1e-9, abs=1e-9)
-
-
-def test_bumped_greeks_are_timed_apart():
-    body = client.post(
-        "/price/option/digital",
-        json={
-            "spot": 100.0,
-            "strike": 100.0,
-            "maturity": 1.0,
-            "rate": 0.04,
-            "dividend": 0.0,
-            "vol": 0.2,
-            "is_call": True,
-        },
-    ).json()
-    t = body["timings"]
-    assert t["greeks_ms"] >= 0.0
     total = t["market_ms"] + t["calibration_ms"] + t["engine_ms"] + t["other_ms"]
     assert total == pytest.approx(body["compute_ms"], rel=1e-9, abs=1e-9)

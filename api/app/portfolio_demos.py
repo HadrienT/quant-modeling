@@ -29,20 +29,16 @@ from datetime import date, datetime, time, timezone
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
-from . import portfolio_counterparties, portfolio_rates
+from . import portfolio_counterparties, portfolio_rates, portfolio_scripts
 from . import portfolio_valuation as pv
-from .portfolio_ledger import equity_instrument_id, migrate, validate
+from .portfolio_ledger import VERSION, equity_instrument_id, validate
 from .portfolio_schemas import (
-    DerivativeSpec,
     EquitySpec,
     Instrument,
     Portfolio,
     Trade,
     add_years,
 )
-
-#: Trade-time values of the market fields; every valuation replaces them.
-_FALLBACK = {"rate": 0.03, "dividend": 0.0, "vol": 0.2, "engine": "analytic"}
 
 
 @dataclass(frozen=True)
@@ -405,18 +401,14 @@ def _option_instrument(opt: Option, first: date, md: pv.MarketData) -> Instrumen
         id=opt.key,
         label=f"{opt.underlying} {strike:g} {kind} {opt.expiry:%b-%y}",
         netting_set_id=opt.netting_set_id,
-        spec=DerivativeSpec(
-            product="vanilla",
-            underlying=opt.underlying,
-            expiry=opt.expiry,
-            currency=opt.currency,
-            params={
-                **_FALLBACK,
-                "spot": spot,
-                "strike": strike,
-                "maturity": (opt.expiry - first).days / pv.YEAR_DAYS,
-                "is_call": opt.is_call,
-            },
+        # the library's European, struck on the first day's close
+        spec=portfolio_scripts.book(
+            f"european-{kind}",
+            {"strike": strike / spot},
+            first,
+            opt.underlying,
+            opt.currency,
+            end=opt.expiry,
         ),
     )
 
@@ -500,7 +492,7 @@ def build(demo: Demo, md: pv.MarketData) -> Portfolio:
         id=demo.id,
         name=demo.name,
         owner="demo",
-        version=2,
+        version=VERSION,
         base_currency=demo.base_currency,
         created_at=stamp,
         updated_at=stamp,
@@ -513,9 +505,6 @@ def build(demo: Demo, md: pv.MarketData) -> Portfolio:
             else []
         ),
     )
-    # its options as scripts of the library's form (issue 313, lot b3), each
-    # marked by its closed form as before
-    pf = migrate(pf)
     validate(pf)
     return pf
 

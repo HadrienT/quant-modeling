@@ -1,8 +1,6 @@
 #include "quantModeling/pricers/adapters/equity_quanto.hpp"
 
 #include "quantModeling/engines/analytic/black_scholes.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
-#include "quantModeling/pricers/script_route.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
 #include "quantModeling/models/equity/quanto_black_scholes.hpp"
 #include "quantModeling/pricers/context.hpp"
@@ -36,44 +34,15 @@ namespace quantModeling
             in.spot, in.rate_domestic, in.rate_foreign, in.dividend, in.vol, in.fx_vol,
             in.correlation);
 
-        const bool mc = engine == EngineKind::MonteCarlo;
-        PricingResult out;
-        if (mc)
-        {
-            // WP 26 P3: the quanto vanilla as a script, under Black-Scholes at
-            // the domestic rate with the quanto's effective yield q_eff.
-            ScriptRoute route;
-            route.valuation = script_builders::valuation();
-            route.maturity = in.maturity;
-            route.model.model = "black_scholes";
-            route.model.spot = in.spot;
-            route.model.rate = in.rate_domestic;
-            route.model.dividend = model->yield_q();
-            route.model.vol = in.vol;
-            route.name = std::string("quanto ") + (in.is_call ? "call" : "put");
-            const int days = ticks_for(in.maturity);
-            route.script = [in, days](const scripting::ScriptModelSpec &, int shift)
-            {
-                const std::string k = script_builders::number(in.strike);
-                return (script_builders::valuation() + days + shift).to_iso() + "\n    pays " +
-                       script_builders::number(in.fx_rate) + " * " +
-                       (in.is_call ? "max(spot() - " + k + ", 0)" : "max(" + k + " - spot(), 0)") + "\n";
-            };
-            PricingSettings settings;
-            settings.mc_paths = in.n_paths;
-            settings.mc_seed = in.seed;
-            settings.mc_device = ComputeDevice::Auto;
-            out = price_by_script(route, settings, true);
-        }
-        else
-        {
-            PricingSettings settings = {0, 0, true, 100, 100, 100};
-            PricingContext ctx{MarketView{}, settings, model};
-            BSEuroVanillaAnalyticEngine e(ctx);
-            out = price(opt, e);
-        }
+        if (engine != EngineKind::Analytic)
+            throw UnsupportedInstrument("price_quanto_vanilla_bs: Analytic only (the Monte Carlo is the library's "
+                                        "quanto-call script, WP 36 lot 6)");
+        PricingSettings settings = {0, 0, true, 100, 100, 100};
+        PricingContext ctx{MarketView{}, settings, model};
+        BSEuroVanillaAnalyticEngine e(ctx);
+        PricingResult out = price(opt, e);
 
-        // The engines differentiate with q_eff = r_d − r_f + q + ρσ_Sσ_X held
+        // The engine differentiates with q_eff = r_d − r_f + q + ρσ_Sσ_X held
         // fixed; the quanto's own sensitivities move it:
         //  - r_d: the drift r_d − q_eff = r_f − q − ρσ_Sσ_X does not depend on
         //    r_d, so only the discounting does: ∂V/∂r_d = −T·V.
@@ -81,8 +50,6 @@ namespace quantModeling
         //    option ∂V/∂q = −T·S·Δ.
         const Real T = in.maturity;
         out.greeks.rho = -T * out.npv;
-        if (mc)
-            out.greeks.rho_std_error = T * out.mc_std_error;
         if (out.greeks.vega && out.greeks.delta)
             out.greeks.vega = *out.greeks.vega -
                               T * in.spot * *out.greeks.delta * in.correlation * in.fx_vol;

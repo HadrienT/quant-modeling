@@ -19,6 +19,7 @@ Run from the repo root:  pytest api/tests/test_observability.py
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -317,7 +318,7 @@ def _valuations(sink: InMemorySink) -> list[Event]:
 def test_every_event_of_a_pricing_request_matches_the_envelope_schema(
     client, inmemory_sink
 ):
-    r = client.post("/price/option/vanilla", json=VANILLA_MC)
+    r = client.post(ROUTE, json=EUROPEAN_MC)
     assert r.status_code == 200
     assert {e.type for e in inmemory_sink.events} == {
         "pricing.valuation",
@@ -343,56 +344,23 @@ def test_no_pricing_request_model_carries_a_credential():
 
 # ── 18e: the valuation record ────────────────────────────────────────────────
 
-VANILLA_MC = dict(
-    spot=100.0,
-    strike=100.0,
+#: A European call's term sheet on a typed market, by Monte Carlo.
+EUROPEAN_MC = dict(
+    product="european-call",
+    terms={"strike": 1.0},
     maturity=1.0,
+    model="black_scholes",
+    spot=100.0,
     rate=0.03,
     dividend=0.01,
     vol=0.2,
-    is_call=True,
     engine="mc",
     n_paths=20_000,
     seed=7,
 )
+ROUTE = "/price/scripted-product"
 MC_SAMPLE = {
-    "vanilla": VANILLA_MC,
-    "asian": {**VANILLA_MC, "engine": "mc"},
-    "barrier": dict(
-        spot=100.0,
-        strike=100.0,
-        maturity=1.0,
-        rate=0.03,
-        dividend=0.0,
-        vol=0.2,
-        is_call=True,
-        barrier_level=130.0,
-        barrier_kind="up-and-out",
-        n_paths=5_000,
-        seed=3,
-    ),
-    "lookback": dict(
-        spot=100.0,
-        strike=100.0,
-        maturity=0.5,
-        rate=0.03,
-        dividend=0.0,
-        vol=0.2,
-        is_call=True,
-        n_paths=5_000,
-        seed=11,
-    ),
-    "basket": dict(
-        spots=[100.0, 90.0],
-        vols=[0.2, 0.3],
-        pairwise_correlation=0.4,
-        strike=95.0,
-        maturity=1.0,
-        rate=0.03,
-        is_call=True,
-        n_paths=10_000,
-        seed=5,
-    ),
+    "scripted_product": EUROPEAN_MC,
     "script": dict(
         script="2027-09-10\n    pays max(spot() - 100, 0)",
         model="black_scholes",
@@ -415,15 +383,15 @@ def _record(product_id: str, body: dict) -> Event:
 
 
 def test_a_pricing_emits_its_valuation_record(client, inmemory_sink):
-    r = client.post("/price/option/vanilla", json=VANILLA_MC)
+    r = client.post(ROUTE, json=EUROPEAN_MC)
     [event] = _valuations(inmemory_sink)
     p = event.payload
-    assert p["product"] == "vanilla"
+    assert p["product"] == "scripted_product"
     assert p["engine"] == {
         "name": "mc",
         "n_paths": 20_000,
         "seed": 7,
-        "scheme": None,
+        "scheme": "sobol",
         "device": "cpu",
         "gpus": None,
     }
@@ -435,7 +403,7 @@ def test_a_pricing_emits_its_valuation_record(client, inmemory_sink):
 
 
 def test_the_response_carries_the_compute_time_the_record_holds(client, inmemory_sink):
-    r = client.post("/price/option/vanilla", json=VANILLA_MC)
+    r = client.post(ROUTE, json=EUROPEAN_MC)
     [event] = _valuations(inmemory_sink)
     compute_ms = r.json()["compute_ms"]
     assert compute_ms > 0
@@ -443,14 +411,12 @@ def test_the_response_carries_the_compute_time_the_record_holds(client, inmemory
 
 
 def test_the_record_names_the_engine_that_actually_ran(client, inmemory_sink):
-    """An American vanilla asked for with engine="mc" is priced on a binomial
-    tree by pricing_service: the record says binomial, and keeps no seed."""
-    client.post(
-        "/price/option/vanilla", json={**VANILLA_MC, "is_american": True}
-    ).raise_for_status()
+    """A term sheet priced by its closed form: the record says analytic, and
+    keeps no seed nor path count."""
+    client.post(ROUTE, json={**EUROPEAN_MC, "engine": "analytic"}).raise_for_status()
     [event] = _valuations(inmemory_sink)
     assert event.payload["engine"] == {
-        "name": "binomial",
+        "name": "analytic",
         "n_paths": None,
         "seed": None,
         "scheme": None,
@@ -488,18 +454,18 @@ def test_replay_names_a_revised_market_input(monkeypatch):
             MarketInputStatus.OBSERVED,
             market["spot"],
         )
-        return valuation.PRODUCTS["vanilla"].price(
+        return valuation.PRODUCTS["scripted_product"].price(
             req.model_copy(update={"spot": market["spot"]})
         )
 
     fake = valuation.Product(
-        schemas.VanillaRequest,
+        schemas.ScriptedProductRequest,
         price_on_market,
         lambda _r: "black_scholes",
         lambda _r: "analytic",
     )
     monkeypatch.setitem(valuation.PRODUCTS, "vanilla_on_market", fake)
-    event = _record("vanilla_on_market", {**VANILLA_MC, "engine": "analytic"})
+    event = _record("vanilla_on_market", {**EUROPEAN_MC, "engine": "analytic"})
     assert event.payload["market_inputs"][0]["name"] == "spot:SPY"
 
     market["spot"] = 101.0
@@ -510,7 +476,7 @@ def test_replay_names_a_revised_market_input(monkeypatch):
 
 
 def test_replay_reports_a_code_change_with_both_builds():
-    event = _record("vanilla", VANILLA_MC).model_dump(mode="json")
+    event = _record("scripted_product", EUROPEAN_MC).model_dump(mode="json")
     event["payload"]["code"]["lib_build"] = "0ld5ha1"
     result = replay.replay(event)
     assert result.outcome == replay.ReplayOutcome.DRIFTED_CODE
@@ -519,7 +485,7 @@ def test_replay_reports_a_code_change_with_both_builds():
 
 
 def test_replay_never_passes_a_different_price_silently():
-    event = _record("vanilla", VANILLA_MC).model_dump(mode="json")
+    event = _record("scripted_product", EUROPEAN_MC).model_dump(mode="json")
     event["payload"]["result"]["npv"] += 1e-6
     result = replay.replay(event)
     assert result.outcome == replay.ReplayOutcome.NOT_REPRODUCED
@@ -531,6 +497,56 @@ def test_replay_refuses_an_event_that_is_not_a_valuation():
     ).model_dump(mode="json")
     with pytest.raises(replay.NotAValuation):
         replay.replay(event)
+
+
+def _retired_event(product_id: str, request: dict, npv: float) -> dict:
+    """An event a hand-written payoff route recorded before WP 36 lot 5."""
+    event = _record("scripted_product", {**EUROPEAN_MC, "engine": "analytic"})
+    event = event.model_dump(mode="json")
+    event["payload"].update(product=product_id, request=request)
+    event["payload"]["result"]["npv"] = npv
+    return event
+
+
+#: A request of the retired /price/option/vanilla route.
+OLD_VANILLA = dict(
+    spot=100.0, strike=105.0, maturity=1.0, rate=0.03, dividend=0.01, vol=0.2,
+    is_call=False, engine="analytic",
+)  # fmt: skip
+
+
+def _black_scholes_put(S, K, T, r, q, sigma):
+    """Hull, ch. 15, written here independently of the pricers."""
+    N = lambda x: 0.5 * math.erfc(-x / math.sqrt(2.0))  # noqa: E731
+    d1 = (math.log(S / K) + (r - q + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
+    d2 = d1 - sigma * math.sqrt(T)
+    return K * math.exp(-r * T) * N(-d2) - S * math.exp(-q * T) * N(-d1)
+
+
+def test_a_retired_route_replays_through_its_term_sheet():
+    """D7 (WP 36): an event of the retired vanilla route is replayed as the
+    library's European put on the same typed market, by the same method."""
+    npv = _black_scholes_put(100.0, 105.0, 1.0, 0.03, 0.01, 0.2)
+    result = replay.replay(_retired_event("vanilla", OLD_VANILLA, npv))
+    assert result.product == "vanilla"
+    assert result.replayed_as == "scripted_product:european-put"
+    assert result.replayed_npv == pytest.approx(npv, rel=1e-12)
+    assert result.outcome == replay.ReplayOutcome.REPRODUCED
+
+
+@pytest.mark.parametrize(
+    "product_id, request_",
+    [
+        ("vanilla", {**OLD_VANILLA, "engine": "binomial"}),
+        ("asian", {**OLD_VANILLA, "engine": "pde"}),
+        ("digital", {**OLD_VANILLA, "payoff_type": "asset_or_nothing"}),
+    ],
+)
+def test_a_retired_route_with_no_equivalent_is_not_replayable(product_id, request_):
+    """Never priced by another method: a tree, an Asian, an asset-or-nothing
+    digital are answered "not replayable", with the recorded price."""
+    with pytest.raises(replay.NotAValuation, match="not replayable.*12.34"):
+        replay.replay(_retired_event(product_id, request_, 12.34))
 
 
 # ── 18e: the admin endpoint ──────────────────────────────────────────────────
@@ -575,7 +591,7 @@ def test_replay_endpoint_without_an_audit_database_says_so(admin_client, monkeyp
 
 
 def test_replay_endpoint_replays_a_stored_valuation(admin_client):
-    event = _record("vanilla", VANILLA_MC).model_dump(mode="json")
+    event = _record("scripted_product", EUROPEAN_MC).model_dump(mode="json")
     set_store_for_testing(FakeStore([event]))
     r = admin_client.post(
         f"/api/admin/replay/{event['event_id']}", headers=_bearer("boss")
@@ -601,10 +617,10 @@ def _points(name: str) -> list:
 
 
 def test_a_pricing_is_measured_with_closed_set_labels(client):
-    client.post("/price/option/vanilla", json=VANILLA_MC).raise_for_status()
+    client.post(ROUTE, json=EUROPEAN_MC).raise_for_status()
     labels = [dict(p.attributes) for p in _points("qm_pricing_duration")]
     assert {
-        "product": "vanilla",
+        "product": "scripted_product",
         "engine": "mc",
         "model": "black_scholes",
         "device": "cpu",

@@ -2,8 +2,9 @@
 on the fake market of test_portfolio_valuation (equities) and a flat
 synthetic SOFR history (rates).
 
-Properties: a booked script keeps the contract's dates; a position
-converted from a hand-written pricer marks exactly as it did; the library's
+Properties: a booked script keeps the contract's dates; a position booked
+with a hand-written pricer becomes the library's term sheet of the same
+payoff and marks as the vanilla it was (WP 36 lot 4); the library's
 European, once its strike is fixed, is the vanilla of that strike; flows
 already paid stay in the mark, so a swap's mark does not jump on a reset; a
 past exercise date is a right not used; the SOFR swaption's closed form is
@@ -29,9 +30,10 @@ TRADE = date(2026, 6, 3)  # a Wednesday
 
 
 def _mark(spec, d=END):
-    return pv.mark(
-        Instrument(id="x", spec=spec), d, pv.MarketData(date(2026, 1, 5)), today=END
-    )
+    md = pv.MarketData(date(2026, 1, 5))
+    if isinstance(spec, DerivativeSpec):  # the desk model's view
+        return pv.mark_view(spec, d, md, today=END)
+    return pv.mark(Instrument(id="x", spec=spec), d, md, today=END)
 
 
 # ── booking ──────────────────────────────────────────────────────────────────
@@ -79,11 +81,25 @@ def _vanilla(**kw) -> DerivativeSpec:
     )
 
 
-def test_a_converted_position_marks_as_its_hand_written_pricer_did():
-    hand = _vanilla()
-    script = ps.from_hand_written(hand, TRADE)
-    assert script.kind == "script" and "max(spot() - 105.0, 0)" in script.script
-    assert _mark(script).value == pytest.approx(_mark(hand).value, rel=1e-12)
+def test_a_hand_written_position_becomes_its_library_term_sheet():
+    hand = _vanilla(rate=0.0)
+    s0 = CLOSES["AAA"][TRADE]
+    spec = ps.to_term_sheet(hand, TRADE, s0)
+    assert spec.product == "european-call"
+    assert spec.terms["strike"] == pytest.approx(105.0 / s0)
+    assert (spec.start, spec.expiry) == (TRADE, hand.expiry)
+    # marked as the vanilla it was, struck at 105 (the fake market stores no
+    # curve: both at their default rate, 0)
+    assert _mark(spec).value == pytest.approx(_mark(hand).value, rel=1e-12)
+
+
+def test_a_payoff_the_library_lacks_is_not_converted():
+    quanto = _vanilla().model_copy(update={"product": "quanto"})
+    assert ps.to_term_sheet(quanto, TRADE, 100.0) is None
+    geometric = _vanilla(average_type="geometric").model_copy(
+        update={"product": "asian"}
+    )
+    assert ps.to_term_sheet(geometric, TRADE, 100.0) is None
 
 
 def test_the_library_european_once_struck_is_the_vanilla_of_its_strike():
@@ -202,10 +218,18 @@ def test_the_exposure_engine_sees_nothing_in_the_past(sofr):
     assert made.kind == "script" and note is None and option is None
 
 
-def test_a_converted_european_stays_an_equity_option_for_the_xva():
-    hand = _vanilla().model_copy(update={"currency": "USD"})
-    spec = ps.from_hand_written(hand, TRADE)
+def test_a_library_european_is_an_equity_option_for_the_xva():
+    spec = ps.book(
+        "european-call",
+        {"strike": 105.0 / CLOSES["AAA"][TRADE]},
+        TRADE,
+        "AAA",
+        "USD",
+        end=date(2027, 3, 19),
+    )
     made, note, option = portfolio_xva._script_trade(
         Instrument(id="o", spec=spec), spec, 1.0, END
     )
-    assert made.kind == "equity_option" and option == hand
+    assert made.kind == "equity_option" and note is None
+    assert option.params["strike"] == pytest.approx(105.0)
+    assert option.params["is_call"] is True and option.expiry == spec.expiry

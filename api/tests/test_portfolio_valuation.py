@@ -20,16 +20,25 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from api.app import db, fx, valuation
+from api.app import db, portfolio_models, portfolio_scripts
 from api.app import portfolio_valuation as pv
 from api.app.main import app
 from api.app.portfolio_schemas import (
-    DerivativeSpec,
     EquitySpec,
     Instrument,
     Portfolio,
     Trade,
 )
+
+
+def black_scholes_call(S, K, T, r, q, vol):
+    """Hull, ch. 15, written here independently of the pricers: the oracle
+    of the portfolio's marks."""
+    N = lambda x: 0.5 * math.erfc(-x / math.sqrt(2.0))  # noqa: E731
+    sd = vol * math.sqrt(T)
+    d1 = (math.log(S / K) + (r - q + 0.5 * vol * vol) * T) / sd
+    return S * math.exp(-q * T) * N(d1) - K * math.exp(-r * T) * N(d1 - sd)
+
 
 START = date(2026, 6, 1)
 END = date(2026, 9, 18)
@@ -202,28 +211,24 @@ def test_a_purchase_days_pnl_is_quantity_times_close_minus_price_minus_fees():
 
 
 def _option_pf(expiry=date(2027, 3, 19)) -> Portfolio:
+    """A library European call struck at 105 on the close of its first
+    trade (portfolio_scripts.book, WP 36 lot 4)."""
+    opened = date(2026, 6, 2)
     return Portfolio(
         id="o",
-        version=2,
+        version=4,
         base_currency="EUR",
         instruments=[
             Instrument(
                 id="opt",
                 label="AAA call",
-                spec=DerivativeSpec(
-                    product="vanilla",
-                    underlying="AAA",
-                    currency="EUR",
-                    expiry=expiry,
-                    params={
-                        "spot": 1.0,
-                        "strike": 105.0,
-                        "maturity": 9.9,
-                        "rate": 0.02,
-                        "dividend": 0.0,
-                        "vol": 0.9,
-                        "is_call": True,
-                    },
+                spec=portfolio_scripts.book(
+                    "european-call",
+                    {"strike": 105.0 / CLOSES["AAA"][opened]},
+                    opened,
+                    "AAA",
+                    "EUR",
+                    end=expiry,
                 ),
             )
         ],
@@ -250,18 +255,17 @@ def test_a_derivative_is_revalued_with_the_days_market():
     assert inputs["vol"].status == "proxied"  # realised vol, not the 90 % typed in
     assert inputs["rate"].status == "default"  # no curve in this fake market
     # the mark is the vanilla price on exactly those inputs
-    req = valuation.PRODUCTS["vanilla"].request.model_validate(
-        {
-            "spot": CLOSES["AAA"][END],
-            "strike": 105.0,
-            "maturity": inputs["time"].value,
-            "rate": 0.02,
-            "dividend": 0.0,
-            "vol": inputs["vol"].value,
-            "is_call": True,
-        }
+    assert pos.mark == pytest.approx(
+        black_scholes_call(
+            CLOSES["AAA"][END],
+            105.0,
+            inputs["time"].value,
+            inputs["rate"].value,
+            0.0,
+            inputs["vol"].value,
+        ),
+        rel=1e-12,
     )
-    assert pos.mark == pytest.approx(valuation.price("vanilla", req).response.npv)
 
 
 def test_an_expired_derivative_is_not_valued_and_says_what_to_do():
@@ -273,8 +277,10 @@ def test_an_expired_derivative_is_not_valued_and_says_what_to_do():
 
 def test_a_past_days_mark_is_computed_once(monkeypatch, market):
     calls = []
-    real = valuation.price
-    monkeypatch.setattr(valuation, "price", lambda *a: calls.append(1) or real(*a))
+    real = portfolio_models._catalog
+    monkeypatch.setattr(
+        portfolio_models, "_catalog", lambda *a: calls.append(1) or real(*a)
+    )
     pf = _option_pf()
     pv.history(pf, date(2026, 9, 1), END)
     first = len(calls)

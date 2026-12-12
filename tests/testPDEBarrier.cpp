@@ -10,10 +10,10 @@
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/equity/black_scholes.hpp"
-#include "quantModeling/pricers/adapters/equity_barrier_lv.hpp"
 #include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "support/library_product.hpp"
 
 #include <cmath>
 #include <memory>
@@ -373,21 +373,28 @@ namespace quantModeling
             for (Real tt : Ts)
                 sig.push_back(0.2 + 0.25 * (100.0 - k) / 100.0 * (1.0 + 0.3 * tt) + 0.02 * tt);
 
-        BarrierLocalVolInput mc;
-        mc.spot = kS;
-        mc.strike = 100.0;
-        mc.maturity = kT;
-        mc.rate = kR;
-        mc.dividend = kQ;
-        mc.is_call = true;
-        mc.barrier_type = BarrierType::DownAndOut;
-        mc.barrier_level = 85.0;
-        mc.brownian_bridge = true;
-        mc.n_steps = 252;
-        mc.surface = {Ks, Ts, sig};
-        mc.n_paths = 400000;
-        mc.compute_greeks = false;
-        const PricingResult m = price_equity_barrier_lv_mc(mc);
+        // The library's up-and-out call (strike 100 %, barrier 130 %, every
+        // close), one year from 2026-06-01, as the site prices it.
+        const auto &c = library_test::rendered("up_and_out_call_k100_b130_1y");
+        std::vector<Time> closes = library_test::event_times(c.script, c.valuation);
+        closes.erase(closes.begin());
+        ASSERT_DOUBLE_EQ(closes.back(), kT);
+        scripting::ScriptModelSpec spec = library_test::black_scholes(kS, kR, kQ, 0.0);
+        spec.model = "local_vol";
+        spec.K_grid = Ks;
+        spec.T_grid = Ts;
+        spec.sigma_loc_flat = sig;
+        // One Euler step a day, priced at two by the route with its bias
+        // estimate (WP 26 §10.4): at one a day log-Euler on this skew is
+        // 0.014 (0.3 %) low, first order, measured 2026-12-12 (5.0246 at one
+        // step a day, 5.0364 at four, the PDE 5.0391).
+        spec.max_dt = 1.0 / 252.0;
+        PricingSettings settings = library_test::paths(200000, 3);
+        settings.mc_device = ComputeDevice::Cpu;
+        const PricingResult m = price_by_script(library_test::route(c, spec), settings, false);
+        const double mc_npv = m.npv, mc_se = m.mc_std_error;
+        ASSERT_TRUE(m.discretisation_bias.has_value()) << m.diagnostics;
+        const double bias = std::abs(*m.discretisation_bias);
 
         PdeLocalVolInput in;
         in.spot = kS;
@@ -396,13 +403,15 @@ namespace quantModeling
         in.surface = {Ks, Ts, sig};
         in.strike = 100.0;
         in.maturity = kT;
-        in.lower_barrier = 85.0;
+        in.upper_barrier = 130.0;
+        in.monitoring_dates = closes;
         in.space_steps = 800;
         in.time_steps = 400;
         in.compute_greeks = false;
         const PricingResult p = price_pde_local_vol(in);
-        // MC's own step bias (log-Euler on 252 steps) is well under its error.
-        EXPECT_NEAR(p.npv, m.npv, 4.0 * m.mc_std_error + 2e-3) << p.diagnostics << " | " << m.diagnostics;
+        // The PDE moves by 3e-4 with both grids doubled, 1e-4 more at
+        // four times: within the 2e-3 allowance.
+        EXPECT_NEAR(p.npv, mc_npv, 4.0 * mc_se + bias + 2e-3) << p.diagnostics << " | bias " << bias;
     }
 
     // ── Discrete dividends: proportional, as forward-curve pillars ──────

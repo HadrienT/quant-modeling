@@ -239,6 +239,11 @@ namespace quantModeling
         // answer (the discounted rebate, or the vanilla), with its greeks.
         if (up ? t.spot >= t.barrier : t.spot <= t.barrier)
             return barrier_closed_form(t, 0);
+        // sigma = 0 (#545): the path S e^{(r - q) t} is monotone and the last
+        // date is the maturity, so the dates see the barrier exactly when the
+        // continuous monitoring does: the continuous formula's limit.
+        if (t.vol == 0.0 && t.strike > 0.0 && t.maturity > 0.0)
+            return barrier_closed_form(t, 0);
         if (!(t.strike > 0.0 && t.maturity > 0.0 && t.vol > 0.0))
             throw std::invalid_argument("discrete_barrier_quadrature: needs positive strike, maturity and vol");
 

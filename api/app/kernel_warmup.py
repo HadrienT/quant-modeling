@@ -10,14 +10,15 @@ handles both at API start:
 
 1. the kernels the cache holds from an older build are compiled again from
    the source stored with them (catalogue shapes and users' scripts alike);
-2. the catalogue's usual shapes are priced once on a few paths, which
-   compiles those the cache has never seen (an empty cache: the first start);
-3. so is every product of the script library (product_library/*.qms), under
+2. every product of the script library (product_library/*.qms), under
    each model the pricing page offers it with, with the request the page
    sends (pricing_service decides the device, so a run the CPU takes needs
-   no kernel). Its numbers are terms, read as data (price_script's
-   `library`): one kernel serves every term sheet, and only scripts a user
-   writes are compiled live.
+   no kernel), once on a few paths, which compiles the shapes the cache has
+   never seen (an empty cache: the first start). Its numbers are terms, read
+   as data (price_script's `library`): one kernel serves every term sheet,
+   and only scripts a user writes are compiled live. (The hand-written
+   catalogue's own shapes were warmed here too until WP 36 lot 5 retired its
+   routes: the site prices term sheets only.)
 
 0. before all of them (issue #403), the Pricing page's own requests: every
    product at its default inputs under each model the page offers
@@ -184,216 +185,6 @@ def _log_page(done: dict, what: str) -> None:
         _log.warning("kernel warm-up page request failed: %s", failure)
 
 
-def _seeds(q) -> List[Tuple[str, Callable[[], object]]]:
-    """The catalogue's usual shapes: (label, a pricing that compiles it).
-
-    The numbers are placeholders (terms and dates are data); what matters is
-    the structure each choice gives the script: call or put, the barrier's
-    kind, the average's kind, the lookback's style, the number of assets.
-    """
-    spot, rate, div, vol = 100.0, 0.03, 0.01, 0.2
-    strikes = [40.0 + 10.0 * i for i in range(17)]
-    tenors = [0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
-
-    def surface():
-        s = q.LocalVolSurface()
-        s.K_grid, s.T_grid = strikes, tenors
-        s.sigma_loc_flat = [
-            max(0.08, 0.2 - 0.12 * math.log(k / spot) + 0.01 * t)
-            for k in strikes
-            for t in tenors
-        ]
-        return s
-
-    def common(i, lv: bool):
-        i.spot, i.strike, i.maturity, i.rate, i.dividend = spot, 100.0, 1.0, rate, div
-        if lv:
-            i.surface = surface()
-        else:
-            i.vol = vol
-        i.n_paths, i.seed = SEED_PATHS, 1
-        return i
-
-    three = dict(spots=[100.0] * 3, vols=[0.2, 0.25, 0.3], dividends=[0.0] * 3)
-    corr = [[1, 0.5, 0.5], [0.5, 1, 0.5], [0.5, 0.5, 1]]
-    weeks = [k / 52 for k in range(1, 53)]
-    out: List[Tuple[str, Callable[[], object]]] = []
-
-    def add(label: str, fn, make) -> None:
-        out.append((label, lambda: fn(make())))
-
-    for lv in (False, True):
-        tag = "lv" if lv else "bs"
-        for call in (True, False):
-            side = "call" if call else "put"
-            if lv:
-
-                def vanilla(call=call):
-                    i = q.LocalVolInput()
-                    i.spot, i.strike, i.maturity, i.rate, i.dividend = (
-                        spot,
-                        100.0,
-                        1.0,
-                        rate,
-                        div,
-                    )
-                    i.is_call, i.K_grid, i.T_grid = call, strikes, tenors
-                    i.sigma_loc_flat = surface().sigma_loc_flat
-                    i.n_paths, i.seed = SEED_PATHS, 1
-                    return i
-
-                add(f"vanilla {side} lv", q.price_local_vol_mc, vanilla)
-            for average in (
-                q.AsianAverageType.Arithmetic,
-                q.AsianAverageType.Geometric,
-            ):
-
-                def asian(call=call, average=average, lv=lv):
-                    i = common(q.AsianLocalVolInput() if lv else q.AsianBSInput(), lv)
-                    i.is_call, i.average_type = call, average
-                    return i
-
-                add(
-                    f"asian {average.name.lower()} {side} {tag}",
-                    q.price_asian_lv_mc if lv else q.price_asian_bs_mc,
-                    asian,
-                )
-            for kind in (
-                q.BarrierType.UpAndOut,
-                q.BarrierType.UpAndIn,
-                q.BarrierType.DownAndOut,
-                q.BarrierType.DownAndIn,
-            ):
-
-                def barrier(call=call, kind=kind, lv=lv):
-                    i = common(
-                        q.BarrierLocalVolInput() if lv else q.BarrierBSInput(), lv
-                    )
-                    up = kind in (q.BarrierType.UpAndOut, q.BarrierType.UpAndIn)
-                    i.is_call, i.barrier_type = call, kind
-                    i.barrier_level, i.rebate = (130.0 if up else 70.0), 0.0
-                    i.n_steps, i.brownian_bridge, i.compute_greeks = 52, False, False
-                    return i
-
-                add(
-                    f"barrier {kind.name} {side} {tag}",
-                    q.price_barrier_lv_mc if lv else q.price_barrier_bs_mc,
-                    barrier,
-                )
-            for style in (q.LookbackStyle.FixedStrike, q.LookbackStyle.FloatingStrike):
-
-                def lookback(call=call, style=style, lv=lv):
-                    i = common(
-                        q.LookbackLocalVolInput() if lv else q.LookbackBSInput(), lv
-                    )
-                    i.is_call, i.style = call, style
-                    i.extremum = (
-                        q.LookbackExtremum.Maximum
-                        if call
-                        else q.LookbackExtremum.Minimum
-                    )
-                    i.n_steps = 52
-                    return i
-
-                add(
-                    f"lookback {style.name} {side} {tag}",
-                    q.price_lookback_lv_mc if lv else q.price_lookback_bs_mc,
-                    lookback,
-                )
-
-    for call in (True, False):
-        side = "call" if call else "put"
-
-        def basket(call=call):
-            i = q.BasketBSInput()
-            i.spots, i.vols, i.dividends = (
-                three["spots"],
-                three["vols"],
-                three["dividends"],
-            )
-            i.weights, i.correlations = [1 / 3] * 3, corr
-            i.strike, i.maturity, i.rate, i.is_call = 100.0, 1.0, rate, call
-            i.n_paths, i.seed = SEED_PATHS, 1
-            return i
-
-        add(f"basket {side}", q.price_basket_bs_mc, basket)
-
-        def rainbow(call=call):
-            i = q.RainbowBSInput()
-            i.spots, i.vols, i.dividends = (
-                three["spots"],
-                three["vols"],
-                three["dividends"],
-            )
-            i.correlations, i.strike, i.maturity = corr, 1.0, 1.0
-            i.rate, i.is_call, i.notional = rate, call, 100.0
-            i.n_paths, i.seed = SEED_PATHS, 1
-            return i
-
-        add(f"worst-of {side}", q.price_worst_of_bs_mc, rainbow)
-        add(f"best-of {side}", q.price_best_of_bs_mc, rainbow)
-
-        def mountain(call=call):
-            i = q.MountainBSInput()
-            i.spots, i.vols, i.dividends = (
-                three["spots"],
-                three["vols"],
-                three["dividends"],
-            )
-            i.correlations, i.observation_dates = corr, [1 / 3, 2 / 3, 1.0]
-            i.strike, i.rate, i.is_call, i.notional = 0.0, rate, call, 100.0
-            i.n_paths, i.seed = SEED_PATHS, 1
-            return i
-
-        add(f"mountain {side}", q.price_mountain_bs_mc, mountain)
-
-    for memory in (True, False):
-
-        def autocall(memory=memory):
-            i = q.AutocallBSInput()
-            i.spot, i.rate, i.dividend, i.vol, i.notional = spot, rate, div, vol, 100.0
-            i.observation_dates = [0.25, 0.5, 0.75, 1.0]
-            i.autocall_barrier, i.coupon_barrier, i.put_barrier = 1.0, 0.8, 0.6
-            i.coupon_rate, i.memory_coupon, i.ki_continuous = 0.02, memory, False
-            i.n_paths, i.seed = SEED_PATHS, 1
-            return i
-
-        add(
-            f"autocall {'memory' if memory else 'plain'}",
-            q.price_autocall_bs_mc,
-            autocall,
-        )
-
-    def dispersion():
-        i = q.DispersionBSInput()
-        i.spots, i.vols, i.dividends = three["spots"], three["vols"], three["dividends"]
-        i.correlations, i.weights = corr, [1 / 3] * 3
-        i.maturity, i.rate, i.notional, i.strike_spread = 1.0, rate, 100.0, 0.0
-        i.observation_dates, i.n_paths, i.seed = weeks, SEED_PATHS, 1
-        return i
-
-    add("dispersion swap", q.price_dispersion_bs_mc, dispersion)
-
-    def variance_swap():
-        i = q.VarianceSwapBSInput()
-        i.spot, i.maturity, i.rate, i.dividend, i.vol = spot, 1.0, rate, div, vol
-        i.notional, i.strike_var = 100.0, 0.03
-        i.observation_dates, i.n_paths, i.seed = weeks, SEED_PATHS, 1
-        return i
-
-    add("variance swap", q.price_variance_swap_bs_mc, variance_swap)
-
-    def volatility_swap():
-        i = q.VolatilitySwapBSInput()
-        i.spot, i.maturity, i.rate, i.dividend, i.vol = spot, 1.0, rate, div, vol
-        i.notional, i.strike_vol = 100.0, 0.15
-        i.observation_dates, i.n_paths, i.seed = weeks, SEED_PATHS, 1
-        return i
-
-    add("volatility swap", q.price_volatility_swap_bs_mc, volatility_swap)
-    return out
-
-
 #: The models the pricing page offers a library product with that the GPU
 #: runs, by its number of underlyings (rough Bergomi and Hull-White, and
 #: local vol on several underlyings, run on the CPU: no kernel to build).
@@ -542,7 +333,7 @@ def _library_seeds(q, today=None) -> List[Tuple[str, Callable[[], object]]]:
 
 def warm_once() -> dict:
     """The page's requests first, then rebuild the stale kernels and price
-    the synthetic seeds. Returns what was done: {"page": {...}, "rebuilt":
+    the library's seeds. Returns what was done: {"page": {...}, "rebuilt":
     {...}, "seeds": n, "compiled": n, "failed": [labels], "seconds": s}."""
     import quantmodeling as qm
 
@@ -562,7 +353,7 @@ def warm_once() -> dict:
     if _stop.is_set():
         return done
     done["rebuilt"] = dict(qm.rebuild_script_kernels())
-    for label, price in _seeds(qm) + _library_seeds(qm):
+    for label, price in _library_seeds(qm):
         if _stop.is_set():
             break
         try:

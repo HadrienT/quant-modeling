@@ -123,7 +123,10 @@ export function ProductReference({
 						{descriptor.engines.length > 0 && (
 							<p className="mt-2 text-2xs text-ink-muted">
 								Engines exposed on the workbench:{" "}
-								{descriptor.engines.map((e) => e.label).join(" · ")}
+								{descriptor.engines
+									.filter((e) => !e.unavailable?.(descriptor.defaults))
+									.map((e) => e.label)
+									.join(" · ")}
 							</p>
 						)}
 					</Section>

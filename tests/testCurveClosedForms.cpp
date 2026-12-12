@@ -7,9 +7,9 @@
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/market/valuation_context.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <string>
@@ -24,6 +24,33 @@ namespace quantModeling
     namespace
     {
         const double S0 = 100.0, kVol = 0.2, kDay = 1.0 / 365.0;
+
+        /// The discrete geometric Asian under flat Black-Scholes, the scalar
+        /// oracle: ln G is normal with mean ln S0 + (r - q - σ²/2) mean(t)
+        /// and variance σ²/n² Σ_ij min(t_i, t_j) (Kemna & Vorst 1990).
+        double geometric_asian_bs(double spot, double rate, double dividend, double vol, double strike, bool is_call,
+                                  const std::vector<double> &times)
+        {
+            const double n = static_cast<double>(times.size());
+            double mean_t = 0.0, sum_min = 0.0;
+            for (double ti : times)
+                mean_t += ti / n;
+            for (double ti : times)
+                for (double tj : times)
+                    sum_min += std::min(ti, tj);
+            const double mu = std::log(spot) + (rate - dividend - 0.5 * vol * vol) * mean_t;
+            const double var = vol * vol * sum_min / (n * n);
+            const double sd = std::sqrt(var);
+            const double forward = std::exp(mu + 0.5 * var);
+            const double df = std::exp(-rate * times.back());
+            auto N = [](double x)
+            { return 0.5 * std::erfc(-x / std::sqrt(2.0)); };
+            if (!(sd > 0.0))
+                return df * std::max(is_call ? forward - strike : strike - forward, 0.0);
+            const double d1 = (mu - std::log(strike) + var) / sd;
+            const double d2 = d1 - sd;
+            return is_call ? df * (forward * N(d1) - strike * N(d2)) : df * (strike * N(-d2) - forward * N(-d1));
+        }
 
         // testForwardCurveModels.cpp's SPX-like curve: a rate from 4.4 % to
         // 5.1 %, a 1.2 % yield, a cash dividend of 1.5 on day 91 as two
@@ -120,7 +147,7 @@ namespace quantModeling
         EXPECT_NEAR(black_scholes_vanilla(flat, kVol, K, T, false).price,
                     black76_call_price(F, K, T, kVol, DF) - DF * (F - K), 1e-12);
         EXPECT_NEAR(geometric_asian(flat, kVol, K, true, kFixings, kFixings.back()).price,
-                    script_builders::geometric_asian_bs(S0, r, q, kVol, K, true, kFixings), 1e-12);
+                    geometric_asian_bs(S0, r, q, kVol, K, true, kFixings), 1e-12);
         // Call-put parity of the digitals: their sum is the zero coupon.
         EXPECT_NEAR(black_scholes_digital(flat, kVol, K, T, true, 1.0).price +
                         black_scholes_digital(flat, kVol, K, T, false, 1.0).price,
@@ -173,7 +200,7 @@ namespace quantModeling
         // The geometric Asian on the flat fit at T reads the wrong forwards
         // at its fixings before the dividend.
         const double r_T = -std::log(c.discount(T)) / T, q_T = r_T - std::log(c.forward(T) / S0) / T;
-        EXPECT_GT(std::abs(script_builders::geometric_asian_bs(S0, r_T, q_T, kVol, 100.0, true, t) -
+        EXPECT_GT(std::abs(geometric_asian_bs(S0, r_T, q_T, kVol, 100.0, true, t) -
                            geometric_asian(c, kVol, 100.0, true, t, T).price),
                   0.05);
     }

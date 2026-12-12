@@ -21,13 +21,15 @@ from fastapi.testclient import TestClient
 from api.app import convergence
 from api.app.main import app
 from api.app.routers.pricing import MC_ROUTES
-from api.app.schemas import DatedAsianRequest
+from api.app.schemas import ScriptedProductRequest
 
 client = TestClient(app)
+#: A European call's term sheet on a typed Black-Scholes market.
 BS = dict(
-    spot=100.0, strike=100.0, maturity=1.0, rate=0.03, dividend=0.01, vol=0.2,
-    is_call=True,
+    product="european-call", terms={"strike": 1.0}, maturity=1.0,
+    model="black_scholes", spot=100.0, rate=0.03, dividend=0.01, vol=0.2,
 )  # fmt: skip
+ROUTE = "/price/scripted-product"
 
 
 def post(path: str, body: dict):
@@ -48,7 +50,7 @@ def fit(points: list) -> tuple:
 
 def test_the_study_prices_the_halvings_not_the_pricing_itself():
     body = {**BS, "engine": "mc", "n_paths": 64_000, "seed": 7}
-    r = post("/price/option/vanilla/convergence", body)
+    r = post(f"{ROUTE}/convergence", body)
     assert r.status_code == 200, r.text
     assert r.json()["n_paths"] == 64_000
     points = r.json()["points"]
@@ -63,8 +65,8 @@ def test_with_the_pricing_as_last_point_the_sobol_default_beats_one_half():
     # faster than plain Monte-Carlo's 1/sqrt(N) (measured: slope -0.86 +- 0.07
     # on 2026-11-11); the page says "faster than 1/√N".
     body = {**BS, "engine": "mc", "n_paths": 320_000, "seed": 1}
-    priced = post("/price/option/vanilla", body).json()
-    points = post("/price/option/vanilla/convergence", body).json()["points"]
+    priced = post(ROUTE, body).json()
+    points = post(f"{ROUTE}/convergence", body).json()["points"]
     ladder = [(p["paths"], p["std_error"]) for p in points]
     ladder.append((320_000, priced["mc_std_error"]))
     assert [n for n, _ in ladder] == [10_000, 20_000, 40_000, 80_000, 160_000, 320_000]
@@ -77,10 +79,7 @@ def test_with_the_pricing_as_last_point_the_sobol_default_beats_one_half():
 
 
 def test_the_ladder_stops_at_the_request_models_floor():
-    req = DatedAsianRequest(
-        spot=100.0, rate=0.03, vol=0.2, strike=100.0,
-        fixing_dates=["2030-01-01"], n_paths=3_000,
-    )  # fmt: skip
+    req = ScriptedProductRequest(**BS, n_paths=3_000)
     assert [r.n_paths for r in convergence.ladder(req)] == [1_500]
 
 
@@ -93,21 +92,21 @@ def test_every_monte_carlo_product_has_its_convergence_route():
 
 
 def test_an_engine_that_is_not_monte_carlo_is_refused():
-    r = post("/price/option/vanilla/convergence", {**BS, "engine": "analytic"})
+    r = post(f"{ROUTE}/convergence", {**BS, "engine": "analytic"})
     assert r.status_code == 422
     assert "mc" in r.json()["message"]
 
 
 def test_the_study_says_the_path_count_the_defaults_gave():
-    study = post("/price/option/vanilla/convergence", {**BS, "engine": "mc"}).json()
-    assert study["n_paths"] == 200_000
-    assert study["points"][-1]["paths"] == 100_000
+    study = post(f"{ROUTE}/convergence", {**BS, "engine": "mc"}).json()
+    assert study["n_paths"] == 50_000
+    assert study["points"][-1]["paths"] == 25_000
 
 
 def test_a_payoff_with_no_variance_has_zero_errors():
     # Deep out of the money: every path pays zero, the error is zero (the
     # page then fits no slope).
-    body = {**BS, "strike": 1e6, "engine": "mc", "n_paths": 32_000}
-    points = post("/price/option/vanilla/convergence", body).json()["points"]
+    body = {**BS, "terms": {"strike": 1e4}, "engine": "mc", "n_paths": 32_000}
+    points = post(f"{ROUTE}/convergence", body).json()["points"]
     assert len(points) == 5
     assert all(math.isclose(p["std_error"], 0.0) for p in points)

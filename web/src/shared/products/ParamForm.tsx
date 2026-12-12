@@ -166,6 +166,12 @@ export function ParamForm({
 										})
 									}
 								/>
+							) : f.widget === "date" ? (
+								<Input
+									id={`f-${f.name}`}
+									type="date"
+									{...register(f.name as never)}
+								/>
 							) : f.kind === "enum" ? (
 								<Select
 									id={`f-${f.name}`}
