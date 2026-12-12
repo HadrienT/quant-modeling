@@ -28,6 +28,7 @@ quote, the rest of the chain unchanged.
 
 from __future__ import annotations
 
+from datetime import date
 import math
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -78,7 +79,25 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
     m = market_snapshot.local_vol_market(
         req.ticker, req.rate, req.valuation_date, _market_horizon(req, False)
     )
-    script = product_templates.render(req.product, req.terms, m.valuation_date)
+    from .pricing_service import place_term_sheet
+
+    placed = place_term_sheet(req, product_templates.get(req.product))
+    if placed.settlement is not None:
+        raise ValueError("every date of the product is past: it is settled, no vega")
+    if placed.fixings is None:
+        script, fixings = (
+            product_templates.render(req.product, req.terms, m.valuation_date),
+            {},
+        )
+    else:
+        # the term sheet's dates; its past fixed on the closes, the market
+        # date on the market's spot
+        val = m.valuation_date
+        script = placed.script
+        fixings = {
+            d: v for d, v in placed.fixings.items() if date.fromisoformat(d) <= val
+        }
+        fixings.setdefault(val.isoformat(), [m.spot])
     size = len(m.K_grid) * len(m.T_grid)
     per_batch = max(req.n_paths // BATCHES, 1000)
     # AAD greeks: the CPU unless the request names a device.
@@ -107,6 +126,7 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
             sampler=req.sampler,
             # A library product: its numbers are terms (one GPU kernel for all).
             terms_as_parameters=True,
+            historical_fixings=fixings,
             **m.curve_kwargs(),  # the market's forward curve (WP 32 F5)
         )
         bucket = qm.dupire_superbucket(

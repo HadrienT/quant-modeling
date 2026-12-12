@@ -239,7 +239,7 @@ async def api_list_portfolios(user: str = Depends(require_user)):
 async def api_create_portfolio(
     name: str = "Untitled Portfolio", user: str = Depends(require_user)
 ):
-    pf = Portfolio(id=str(uuid.uuid4()), name=name, owner=user, version=2)
+    pf = Portfolio(id=str(uuid.uuid4()), name=name, owner=user, version=ledger.VERSION)
     await run_in_threadpool(save_portfolio, pf)
     return pf
 

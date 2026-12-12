@@ -1,20 +1,19 @@
-"""Which model marks each derivative of a portfolio — the choice an equity
-derivatives desk makes — and the record of that choice shown on the
+"""Which model marks each script position of a portfolio -- the choice an
+equity derivatives desk makes -- and the record of that choice shown on the
 position.
 
-The market inputs (spot, time to expiry, rate curves, dividend) are set by
-portfolio_valuation._mark_derivative; this module adds the volatility and
-runs the model. Everything rests on the day's smile when one exists
-(vol_smile.py: the SVI surface fitted to the stored option chain) and says
-so when it does not:
+A script position (portfolio_scripts) reaches this module as a view whose
+market inputs (spot, time to expiry, rate curves, dividend) are set by
+portfolio_valuation; this module adds the volatility and runs the model.
+Everything rests on the day's smile when one exists (vol_smile.py: the SVI
+surface fitted to the stored option chain) and says so when it does not:
 
 | Product | With a smile | Without one |
 |---|---|---|
-| European, American vanilla | Black-Scholes at the smile's implied vol for that strike and maturity (closed form; a BBSR binomial tree for early exercise) — a vanilla is marked, not modelled | same, at the realised-vol proxy |
+| European (its strike fixed on its first date) | Black-Scholes at the smile's implied vol for that strike and maturity -- a vanilla is marked, not modelled | same, at the realised-vol proxy |
 | Digital | Black-Scholes at the strike's implied vol, minus vega × skew: the limit of a tight call spread on the smile, which a flat-vol digital misprices by the whole skew term | flat Black-Scholes |
-| Asian, barrier, lookback | Stochastic-local volatility — Heston fitted to the surface, times a leverage that makes it reprice every vanilla of it (stochastic_vol.py): the desk standard for barriers, whose price rests on the forward smile that local vol flattens — by Monte-Carlo on the product's script (Savine), past fixings replayed; Dupire local volatility where Heston cannot be fitted | same script, Black-Scholes at the realised-vol proxy |
-| Quanto | Black-Scholes with the quanto drift adjustment, asset vol from the smile, FX vol and asset/FX correlation estimated from history (no FX options stored) | same, asset vol proxied |
-| Future | cost of carry, no volatility | — |
+| Any other script (Americans, Asians, barriers, autocalls...) | Stochastic-local volatility -- Heston fitted to the surface, times a leverage that makes it reprice every vanilla of it (stochastic_vol.py): the desk standard for barriers, whose price rests on the forward smile that local vol flattens -- by Monte-Carlo on the product's script (Savine), past fixings replayed; Dupire local volatility where Heston cannot be fitted | same script, Black-Scholes at the realised-vol proxy |
+| Forward | cost of carry, no volatility | -- |
 
 Not used, and why: rough Bergomi exists in the C++ core but is not
 calibrated to stored data. Heston alone does not reprice the day's vanillas,
@@ -34,7 +33,8 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import scripted_payoffs, stochastic_vol, valuation, vol_smile
+from . import stochastic_vol, valuation, vol_smile
+from . import fixings as fixings_of
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
 from .portfolio_schemas import DerivativeSpec
 
@@ -48,7 +48,6 @@ SCRIPT_PATHS = 20_000
 SCRIPT_SEED = 7
 #: Relative spot bump of the finite-difference delta and gamma.
 BUMP = 0.01
-SCRIPTED = frozenset(scripted_payoffs.BUILDERS)
 
 
 def _rate(params: dict) -> float:
@@ -153,13 +152,8 @@ def _vanilla(spec, d, md, params, inputs) -> Mark:
     K, T = float(params["strike"]), float(params["maturity"])
     sigma, vparam, vinput, smile = _asset_vol(spec, params, d, md, K, T)
     params["vol"] = sigma
-    american = spec.product == "american_vanilla"
     resp = _catalog(spec.product, params)
-    engine = (
-        f"BBSR binomial tree (Broadie-Detemple), {params.get('tree_steps', 100)} steps"
-        if american
-        else "Black-Scholes closed form"
-    )
+    engine = "Black-Scholes closed form"
     why = (
         "A vanilla is marked at its implied volatility: Black-Scholes is only the "
         "quoting convention, the vol is read at this strike and maturity on the "
@@ -249,77 +243,6 @@ def _digital(spec, d, md, params, inputs) -> Mark:
     )
 
 
-def _quanto(spec, d, md, params, inputs) -> Mark:
-    K, T = float(params["strike"]), float(params["maturity"])
-    sigma, vparam, vinput, smile = _asset_vol(spec, params, d, md, K, T)
-    params["vol"] = sigma
-    u = spec.underlying
-    u_ccy = md.currency(u) if u else spec.currency
-    extra = []
-    fxv = md.fx_realised_vol(u_ccy, spec.currency, d)
-    if fxv is not None:
-        params["fx_vol"] = fxv[1]
-        extra.append(
-            ModelParam(
-                "FX vol",
-                fxv[1],
-                status="proxied",
-                source=f"{u_ccy}{spec.currency} ECB rates, realised over 63 business days to {fxv[0]}: no FX options stored",
-            )
-        )
-    else:
-        extra.append(
-            ModelParam(
-                "FX vol",
-                float(params.get("fx_vol", 0.0)),
-                status="default",
-                source="typed with the trade",
-            )
-        )
-    rho = md.asset_fx_correlation(u, u_ccy, spec.currency, d) if u else None
-    if rho is not None:
-        params["correlation"] = rho[1]
-        extra.append(
-            ModelParam(
-                "asset/FX correlation",
-                rho[1],
-                status="proxied",
-                source=f"daily log returns over the year to {rho[0]}",
-            )
-        )
-    else:
-        extra.append(
-            ModelParam(
-                "asset/FX correlation",
-                float(params.get("correlation", 0.0)),
-                status="default",
-                source="typed with the trade",
-            )
-        )
-    extra.append(
-        ModelParam(
-            "fixed conversion rate",
-            float(params.get("fx_rate", 1.0)),
-            status="contract",
-        )
-    )
-    resp = _catalog("quanto", {**params, "engine": "analytic"})
-    return Mark(
-        float(resp.npv),
-        spec.currency,
-        inputs + [vinput],
-        _greeks(resp.greeks),
-        model=ModelInfo(
-            "Black-Scholes with quanto drift adjustment",
-            "closed form",
-            "A quanto pays a foreign asset's return at a fixed rate: its drift carries "
-            "−ρ·σ_S·σ_X. The asset vol is read on the smile where one is stored; "
-            "FX vol and correlation are historical estimates (no FX options stored).",
-            _market_params(params, inputs) + [vparam] + extra,
-        ),
-    )
-
-
 def _future(spec, d, md, params, inputs) -> Mark:
     resp = _catalog("future", params)
     return Mark(
@@ -337,25 +260,6 @@ def _future(spec, d, md, params, inputs) -> Mark:
 
 
 # ── Path-dependent products: scripts ─────────────────────────────────────────
-
-
-@lru_cache(maxsize=256)
-def _terms(product: str, frozen: tuple, start: date, expiry: date, ccy: str):
-    return scripted_payoffs.terms(product, dict(frozen), start, expiry, ccy)
-
-
-def _frozen(params: dict) -> tuple:
-    keep = (
-        "strike",
-        "is_call",
-        "average_type",
-        "style",
-        "extremum",
-        "barrier_level",
-        "barrier_kind",
-        "rebate",
-    )
-    return tuple(sorted((k, params[k]) for k in keep if k in params))
 
 
 def _slv_params(sv: "stochastic_vol.StochasticVol", smile) -> List[ModelParam]:
@@ -404,33 +308,17 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             note="a path-dependent product needs its underlying and its start date",
         )
     start = date.fromisoformat(str(start_raw))
-    position = spec.product == "script"  # a script position (portfolio_scripts)
-    if position:
-        from . import portfolio_scripts
+    from . import portfolio_scripts
 
-        script = str(params["script"])
-        dates = portfolio_scripts.event_dates(script, start)
-    else:
-        t = _terms(spec.product, _frozen(params), start, spec.expiry, spec.currency)
-        script, dates = t.script, t.dates
-    closes = md.closes_from(u, start)
-    fixings: Dict[str, List[float]] = {}
-    done: List[Tuple[date, float]] = []
-    stale = 0
-    for fd in dates:
-        if fd > d:
-            break
-        got = closes.at(fd)
-        if got is None:
-            return Mark(
-                None,
-                spec.currency,
-                inputs,
-                note=f"no stored close for {u} on or before the fixing of {fd}",
-            )
-        stale += got[0] != fd
-        fixings[fd.isoformat()] = [float(got[1])]
-        done.append((fd, float(got[1])))
+    script = str(params["script"])
+    dates = portfolio_scripts.event_dates(script, start)
+    # The past events on the stored closes: the rule the Pricing page
+    # follows too (fixings.py, WP 36).
+    try:
+        past = fixings_of.from_closes(dates, d, md.closes_from(u, start), u)
+    except fixings_of.MissingFixing as exc:
+        return Mark(None, spec.currency, inputs, note=str(exc))
+    fixings, done, stale = past.fixings, past.done, past.stale
     S, r, q = float(params["spot"]), float(params["rate"]), float(params["dividend"])
     K = float(params.get("strike", S))
     T = max((spec.expiry - d).days / 365.25, 1e-6)
@@ -503,11 +391,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
     # Flows a seasoned product already paid stay in the mark, not compounded:
     # the ledger has no cash account (portfolio_scripts.py).
     paid = float(res.get("historical_payments", 0.0))
-    state = (
-        {"flows already paid": paid}
-        if position
-        else scripted_payoffs.path_state(spec.product, params, done)
-    )
+    state = {"flows already paid": paid}
     past = [
         ModelParam(
             k,
@@ -516,7 +400,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             source=f"{u} closes {start} → {min(d, spec.expiry)}",
         )
         for k, v in state.items()
-        if not (position and not v)
+        if v
     ]
     if stale:
         past.append(
@@ -533,11 +417,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             "observations",
             float(len(dates)),
             status="contract",
-            source=(
-                f"the dates of the {params.get('title', 'product')}'s script"
-                if position
-                else f"every {scripted_payoffs.CALENDARS.get(spec.currency, 'weekday')} business day, at the close"
-            ),
+            source=f"the dates of the {params.get('title', 'product')}'s script",
         ),
     ]
     mc = [
@@ -610,11 +490,11 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
 
 
 Pricer = Callable[..., Mark]
+#: The views of a script position (portfolio_scripts) the desk prices by a
+#: closed form once its first date fixed its strike.
 POLICY: Dict[str, Pricer] = {
     "vanilla": _vanilla,
-    "american_vanilla": _vanilla,
     "digital": _digital,
-    "quanto": _quanto,
     "future": _future,
 }
 
@@ -627,12 +507,12 @@ def price(
     inputs: List[Input],
     today: date,
 ) -> Optional[Mark]:
-    """The desk model's mark, or None for a product this policy does not
-    cover (the caller then prices it with the catalog pricer as before)."""
-    if spec.product in SCRIPTED or spec.product == "script":
+    """The desk model's mark of a script position's view, or None for a
+    product this policy does not cover."""
+    if spec.product == "script":
         return _scripted(spec, d, md, params, inputs, today)
     pricer = POLICY.get(spec.product)
     return pricer(spec, d, md, params, inputs) if pricer else None
 
 
-__all__ = ["POLICY", "SCRIPTED", "SCRIPT_PATHS", "SCRIPT_SEED", "price"]
+__all__ = ["POLICY", "SCRIPT_PATHS", "SCRIPT_SEED", "price"]

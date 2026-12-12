@@ -259,16 +259,24 @@ def _equity_option(
 def _script_trade(
     inst: Instrument, spec: ScriptSpec, quantity: float, d: date
 ) -> Tuple[Optional[xva._Spec], Optional[str], Optional[DerivativeSpec]]:
-    """A script position as the engine takes it: a European converted from a
-    hand-written position is the equity option it was (its closed form); a
-    script on the SOFR curve is a scripted trade, valued on every path by the
-    engine's own regression (seen from `d`: its past events taken out, their
-    terms carried); anything else is left out, and said."""
+    """A script position as the engine takes it: a European of the library
+    is the equity option its first date struck (portfolio_scripts.
+    struck_option); a script on the SOFR curve is a scripted trade, valued
+    on every path by the engine's own regression (seen from `d`: its past
+    events taken out, their terms carried); anything else is left out, and
+    said."""
     name = inst.label or inst.id
-    cf = spec.closed_form
-    if cf is not None and cf.product == "vanilla":
-        made, note = _equity_option(inst, cf, quantity, d)
-        return made, note, cf if made is not None else None
+    option = portfolio_scripts.struck_option(spec)
+    if option is not None:
+        made, note = _equity_option(inst, option, quantity, d)
+        return made, note, option if made is not None else None
+    if spec.product in ("european-call", "european-put"):
+        return (
+            None,
+            f"{name}: No close of {spec.underlying} on or before its start "
+            f"{spec.start.isoformat()} is stored, so its strike is unknown. Left out.",
+            None,
+        )
     if spec.curve == "sofr":
         script = portfolio_scripts.for_exposure(spec.script, d)
         if script is None or d >= spec.expiry:
@@ -330,9 +338,10 @@ def trades(
             elif spec is not None:
                 specs.append(spec)
         elif isinstance(inst.spec, DerivativeSpec):
-            spec, note = _equity_option(inst, inst.spec, h.quantity, d)
-            if spec is not None:
-                options.append((spec, inst.spec))
+            note = (
+                f"{inst.label or inst.id}: "
+                f"{portfolio_scripts.not_converted(inst.spec)}. Left out."
+            )
         else:
             made, note = _rate_fx(inst, inst.spec, h.quantity, d, history)
             specs.extend(made)

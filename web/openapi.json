@@ -2791,7 +2791,7 @@
         "type": "object"
       },
       "DerivativeSpec": {
-        "description": "A derivative priced by the pricing registry (valuation.PRODUCTS).\n\n`params` is the pricing request at trade time (decimals, as the API takes\nthem). At each valuation date its market fields are replaced by that\nday's market (portfolio_valuation.py): spot from `underlying`'s close, the\ntime left to `expiry`, the rate from the currency's curve, the vol from\nthe underlying's history \u2014 whatever the stored market allows.",
+        "description": "A derivative booked with a hand-written pricer, before the product\nlibrary. Read only to be rewritten as the library's term sheet\n(portfolio_ledger.migrate, WP 36 lot 4); one the library has no term\nsheet for is kept, and not marked. Also the internal view of a script\nposition the desk models mark (portfolio_scripts, portfolio_models).\n\n`params` is the pricing request at trade time (decimals, as the API takes\nthem).",
         "properties": {
           "currency": {
             "default": "USD",
@@ -9549,6 +9549,17 @@
             "description": "Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.",
             "title": "Second Order Method"
           },
+          "settlement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Settlement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given."
+          },
           "timings": {
             "anyOf": [
               {
@@ -11857,6 +11868,27 @@
             "title": "Greeks Method",
             "type": "string"
           },
+          "historical_fixings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "propertyNames": {
+                  "format": "date"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A seasoned script's past fixings: date -> the spot of each underlying on it, for every event on or before the valuation date (an event on the valuation date left out is fixed on the day's spot). Its past events are replayed on them; the flows they paid are not in the price.",
+            "title": "Historical Fixings"
+          },
           "hull_white": {
             "anyOf": [
               {
@@ -12085,7 +12117,7 @@
         "type": "object"
       },
       "ScriptSpec": {
-        "description": "A product of the script library held in a portfolio (issue 313, lot\nb3): its script, rendered with its terms when it was booked, so that its\ndates are the contract's (product_templates.render with lead_days = 0:\nthe first date in the week of the trade). Marked each day by\nportfolio_scripts.py: past fixings replayed from the stored closes, the\nflows already paid kept in the mark, the rest by the product's closed\nform where it has one, by Monte-Carlo otherwise.\n\n`underlying` is the ticker spot() reads (None for a rates product, which\nreads only its curve: `curve`). `closed_form` is set on a position\nconverted from a hand-written one: the same payoff in the hand-written\npricer's terms, which marks it as before.",
+        "description": "A product of the script library held in a portfolio (issue 313, lot\nb3): its script, rendered with its terms when it was booked, so that its\ndates are the contract's (product_templates.render with lead_days = 0:\nthe first date in the week of the trade). Marked each day by\nportfolio_scripts.py: past fixings replayed from the stored closes, the\nflows already paid kept in the mark, the rest by the product's closed\nform where it has one, by Monte-Carlo otherwise.\n\n`underlying` is the ticker spot() reads (None for a rates product, which\nreads only its curve: `curve`). `closed_form`: read only, on a position\nstored by version 3, which kept the hand-written terms it was converted\nfrom; migrate rewrites it as the library's term sheet.",
         "properties": {
           "closed_form": {
             "anyOf": [
@@ -12349,7 +12381,7 @@
         "type": "object"
       },
       "ScriptedProductRequest": {
-        "description": "Price a product of the script library (api/app/product_library) from\nits term sheet: the terms replace the defaults the script declares. An\nequity product starts on the valuation date, its first fixing today's\nspot (levels in % of the initial level are % of today's spot); a rates\nproduct a few days later. The response carries the script actually\npriced.",
+        "description": "Price a product of the script library (api/app/product_library) from\nits term sheet: the terms replace the defaults the script declares. An\nequity product starts on `start` (the valuation date when not given):\nlater, it is a forward start; earlier, its past events are fixed on the\nunderlying's stored closes; every date past, the response is its\nsettlement (`PricingResponse.settlement`), not a price. A rates product\nstarts a few days after the valuation date. The response carries the\nscript actually priced.",
         "properties": {
           "antithetic": {
             "default": true,
@@ -12433,6 +12465,19 @@
             "title": "Dividend",
             "type": "number"
           },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The product's last date, in place of `maturity`: the dates in between stretched in proportion, the last one set to the day.",
+            "title": "End"
+          },
           "engine": {
             "default": "mc",
             "description": "'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.",
@@ -12443,6 +12488,23 @@
             ],
             "title": "Engine",
             "type": "string"
+          },
+          "event_dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The product's own dated events between its start and its end (an autocall's call dates), one for one and in order.",
+            "title": "Event Dates"
           },
           "expiry": {
             "anyOf": [
@@ -12569,6 +12631,36 @@
             "title": "N Paths",
             "type": "integer"
           },
+          "observation_dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The observation dates written out, in place of the product's one observation schedule; each strictly between the start and the end. Not with `observation_frequency`.",
+            "title": "Observation Dates"
+          },
+          "observation_frequency": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,2}[DWMY]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tenor of the product's regular observations (its schedule() lines): 1D, 1W, 2W, 1M, 3M, 6M, 1Y. A product that observes on no regular interval refuses it.",
+            "title": "Observation Frequency"
+          },
           "precision": {
             "anyOf": [
               {
@@ -12637,6 +12729,19 @@
             ],
             "description": "Required for model='black_scholes' (and 'auto' without a ticker).",
             "title": "Spot"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The product's first date (its strike fixing). After the valuation date: a forward start. Before it: a product already started, its past events fixed on the ticker's stored closes (an explicit error names a missing one); every date past, the response is its settlement. None: the valuation date, the dates moving with it.",
+            "title": "Start"
           },
           "steps_per_year": {
             "anyOf": [
@@ -12845,6 +12950,65 @@
           "value"
         ],
         "title": "SeriesValue",
+        "type": "object"
+      },
+      "SettledFlow": {
+        "properties": {
+          "amount": {
+            "description": "What the event paid, undiscounted, per unit of the product.",
+            "title": "Amount",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "amount"
+        ],
+        "title": "SettledFlow",
+        "type": "object"
+      },
+      "Settlement": {
+        "description": "A product whose every date is past (WP 36): what its fixings paid.",
+        "properties": {
+          "fixings": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "description": "The closes the events were fixed on.",
+            "propertyNames": {
+              "format": "date"
+            },
+            "title": "Fixings",
+            "type": "object"
+          },
+          "flows": {
+            "description": "Each event that paid something, at its date.",
+            "items": {
+              "$ref": "#/components/schemas/SettledFlow"
+            },
+            "title": "Flows",
+            "type": "array"
+          },
+          "total": {
+            "description": "The flows added up, not compounded: not a price.",
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "flows",
+          "total",
+          "fixings"
+        ],
+        "title": "Settlement",
         "type": "object"
       },
       "SharpeDifference": {
@@ -14520,6 +14684,17 @@
             "description": "Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.",
             "title": "Second Order Method"
           },
+          "settlement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Settlement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given."
+          },
           "swap": {
             "$ref": "#/components/schemas/SwapResult"
           },
@@ -14950,6 +15125,17 @@
             ],
             "description": "Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.",
             "title": "Second Order Method"
+          },
+          "settlement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Settlement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given."
           },
           "swaption": {
             "$ref": "#/components/schemas/SwaptionResult"

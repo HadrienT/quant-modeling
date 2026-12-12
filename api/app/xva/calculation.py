@@ -122,6 +122,7 @@ def compute(
     if not specs:
         raise XvaInputError(
             "This netting set holds no trade the exposure engine can simulate."
+            + "".join(f" {w}" for w in warnings)
             if book is not None
             else "The portfolio `custom` is made of the scripts of the request: give "
             "at least one."
