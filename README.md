@@ -35,58 +35,96 @@ C++20 core  →  pybind11 bindings  →  FastAPI service  →  React front end
 ```
 
 Every layer is real, tested, and in the same repo: ~77k lines of C++ behind
-1,200+ GoogleTest cases (plus an AddressSanitizer/UBSan build), a typed Python
-API with its own pytest suite, and a React app whose types are generated from
-the API's OpenAPI schema — with CI that fails the build on drift.
+about 1,900 GoogleTest cases (plus an AddressSanitizer/UBSan build), a corpus
+of results from the published literature the engines must reproduce, a typed
+Python API with its own pytest suite, and a React app whose types are
+generated from the API's OpenAPI schema — with CI that fails the build on
+drift.
 
 ## Screenshots
 
-**Pricing workbench** — pick a product, an engine, a model; get the price,
-the full Greek profile, and a payoff chart, side by side.
+The site was redesigned as a desk terminal: dark by default (a light theme is
+one click away), dense, monospace figures, one accent colour, and every
+number shown next to the model, the market data and the method that produced
+it.
+
+**Home** — a European call priced live on the GPU against its closed form,
+next to an SSVI implied-volatility surface.
+
+![Home page](.github/readme/home.png)
+
+**Pricing workbench** — about 55 products in one catalogue; pick PDE,
+Analytic or Monte Carlo, and read the price, the greeks, the time split
+between market data, calibration and engine, and *why* this model was chosen
+for this product, on the market of the day.
 
 ![Pricing workbench](.github/readme/pricing-workbench.png)
 
-**Product catalog** — every instrument documented with its payoff formula,
-model assumptions, and which numerical methods price it (and why they should
-agree).
+**Scripting** — every product is a script in the project's own payoff
+language, with term-sheet schedules (`schedule(start, end, 3M, US, F)`),
+several underlyings, quanto and composite currencies. The model is read off
+the script; the script is priced on the CPU or compiled for the GPU. An
+assistant (Claude Haiku) drafts scripts from plain language, and the real
+parser checks each draft before it reaches the screen.
 
-![Product catalog](.github/readme/product-catalog.png)
+![Scripting page](.github/readme/scripting.png)
 
-**Scripting assistant** — describe a payoff in plain language; a local LLM
-drafts it in the project's own payoff DSL and checks the draft against the
-real parser before showing it to you. No made-up syntax reaches the screen.
+**Products** — each product documented: payoff, risk profile measured by
+bump-and-reprice with its standard errors, the model the Pricing page picks
+and why, how it is implemented and how fast, and the paper or textbook it
+comes from.
 
-![Scripting assistant](.github/readme/scripting-assistant.png)
+![Products page](.github/readme/products.png)
+
+**Infrastructure** — the system behind the site, drawn: four repositories,
+one self-hosted server, two GPUs, and a request's journey from the market
+read to the audit trail.
+
+![Infrastructure page](.github/readme/infrastructure.png)
 
 ## Highlights
 
-- **A fixed catalogue, on purpose**: about 25 instruments across vanilla,
-  exotics (Asian, barrier, digital, lookback, basket, rainbow), structured
-  (autocall, mountain/Himalaya), volatility swaps, rates (swaps, swaptions,
-  Bermudans, caps), credit, FX and commodity. The roadmap is depth, not one
-  more payoff.
+- **A fixed catalogue, on purpose**: about 60 products across vanillas and
+  digitals, barriers, Asians, lookbacks and ladders, choosers and compounds,
+  cliquets, structured notes (autocalls, Phoenix, Athena, mountain/Himalaya),
+  volatility and variance swaps, multi-asset, FX, commodity and fixed income.
+  The roadmap is depth, not one more payoff.
 - **Models and methods**: Black-Scholes, Heston, Bates, SABR, Dupire local
   vol, stochastic-local vol, rough Bergomi, Merton and Kou jumps, Hull-White
-  / Vasicek / CIR, Garman-Kohlhagen — priced by closed forms, trees,
-  Crank-Nicolson PDE and Monte Carlo (Heston QE, a rough Bergomi hybrid
-  scheme, Longstaff-Schwartz) with antithetic and control variates, Sobol
+  / Vasicek / CIR, Garman-Kohlhagen — priced by closed forms, trees, PDE and
+  Monte Carlo (Heston QE, a rough Bergomi hybrid scheme, Longstaff-Schwartz,
+  multilevel quasi-Monte Carlo) with antithetic and control variates, Sobol
   sequences and a Brownian bridge.
-- **Calibrated on real, traded data**: SVI per maturity and Dupire local vol
-  from stored option chains; Heston fitted to that surface, and a
-  stochastic-local-vol leverage (particle method) on top; multi-curve
-  discounting from traded swaps, and Hull-White fitted to normal vols implied
-  from the swaption trades the DTCC publishes.
-- **A payoff scripting language** (lexer → parser → AST → fuzzy-logic
-  evaluator, Andreasen–Savine style): one generic Monte-Carlo engine prices
-  *any* scripted payoff, early exercise included, instead of a dedicated code
-  path per product. The model is read off the script, announced, and every
-  dynamics can be compared on one seed. A frozen library of 42 structures
-  from Bouzoubaa & Osseiran is priced from a term sheet.
-- **Adjoint algorithmic differentiation**: an operator-overloading tape
-  computing full Greek vectors in roughly the cost of one extra valuation —
-  carried through the calibration (Dupire on the tape, the SVI fits by the
-  implicit function theorem) to **the vega of any scripted product to each
-  quoted option of the chain**.
+- **A PDE stack**: Crank-Nicolson under local vol for early exercise,
+  digitals and barriers (single and double, continuous and discrete), with
+  proportional dividends as jumps on the market's ex-dates — the Pricing page's
+  default where it applies, with its discretisation error estimated and
+  shown. Forward (Fokker-Planck) solve as the exact adjoint, Heston in 2D by
+  ADI, batched 2D ADI on the GPU, and an SLV leverage calibrated by PDE.
+- **Calibrated on real, traded data**: an eSSVI surface and its Dupire local
+  vol from stored option chains, the market's forward curve and dividend
+  dates; Heston fitted to that surface, and a stochastic-local-vol leverage
+  on top; multi-curve discounting from traded swaps, and Hull-White fitted to
+  normal vols implied from the swaption trades the DTCC publishes.
+- **A payoff scripting language** (lexer → parser → AST → SSA IR; it
+  started from Andreasen and Savine's design): one generic Monte-Carlo engine prices *any*
+  scripted payoff, early exercise included, instead of a dedicated code path
+  per product. The catalogue itself is a library of scripts rendered from
+  term sheets; a frozen library of 42 structures from Bouzoubaa & Osseiran is
+  priced too.
+- **Algorithmic differentiation, two ways**: an operator-overloading tape on
+  the CPU (the oracle), and on the GPU tangent and adjoint code *generated by
+  source transformation* from the scripts' IR and compiled at run time
+  (NVRTC + nvJitLink), second order included. Carried through the
+  calibration, this gives **the vega of any scripted product to each quoted
+  option of the chain**.
+- **Checked against the literature**: a corpus of published results (Hull,
+  Longstaff-Schwartz, Andersen-Lake-Offengenden, Ju, and the papers behind
+  each product family: Americans, barriers, Asians, Heston, jumps, local vol
+  and SLV, SABR, rough Bergomi, multi-asset, rates, FX, credit, xVA) that the
+  engines must reproduce, plus model-free identities (parity, Merton's
+  bounds, strike convexity, Breeden-Litzenberger) checked on every engine. A
+  test that passes only by a wide tolerance is treated as a gap, not a pass.
 - **xVA, following Gregory's *The xVA Challenge***: Monte-Carlo exposure of a
   netting set (one currency, two currencies, or a rate and a share), netting
   and collateral, initial margin (SIMM), then CVA, DVA, FVA, MVA and KVA with
@@ -100,9 +138,9 @@ real parser before showing it to you. No made-up syntax reaches the screen.
 
 ## Monte-Carlo on two GPUs
 
-Payoff scripts compile to a stack-machine bytecode that runs unchanged on the
-CPU and in a CUDA kernel on two Tesla V100s, with prices and model risks
-(forward-mode duals, a hand-written per-path adjoint for local vol). Every
+Payoff scripts are lowered to an SSA intermediate representation, which runs
+on the CPU and is compiled at run time to a CUDA kernel on two Tesla V100s,
+with prices and model risks (tangent and adjoint generated from the same IR). Every
 path is a pure function of (seed, path index) and every reduction follows the
 path indices, so **one GPU, two GPUs and the CPU give the same number** — bit
 for bit between GPU counts, to 1e-12 against the CPU. Wall time to a 1e-4
@@ -134,16 +172,19 @@ swaptions under a CSA, netted, collateralised and reduced on the cards, to a
 | CVA of a collateralised netting set | 71.5 s | 8.2 s | 206 ms | 141 ms |
 
 A card joins a run only with enough work (128 logical blocks) to pay for its
-start-up; small runs stay on one. Design, measurements and decisions:
-[`blueprint/wp/19-gpu.md`](blueprint/wp/19-gpu.md).
+start-up; small runs stay on one. These tables are the measurements of
+[`blueprint/wp/19-gpu.md`](blueprint/wp/19-gpu.md); the compiled kernels and
+generated adjoints that followed are measured in
+[`blueprint/wp/26-performance.md`](blueprint/wp/26-performance.md) and
+[`blueprint/wp/27-ir-ad.md`](blueprint/wp/27-ir-ad.md).
 
 ## Stack
 
 | Layer | Tech |
 |---|---|
-| Pricing core | C++20, CMake, vcpkg, Eigen, GoogleTest, Google Benchmark, ASan/UBSan |
+| Pricing core | C++20, CUDA 12 (NVRTC, nvJitLink), CMake, vcpkg, Eigen, GoogleTest, Google Benchmark, ASan/UBSan |
 | Bindings | pybind11 → a `quantmodeling` wheel |
-| API | FastAPI, Pydantic, PostgreSQL, JWT + Google OAuth (PKCE) |
+| API | FastAPI, Pydantic, PostgreSQL, JWT + Google OAuth (PKCE), the Anthropic API (scripting assistant) |
 | Front end | React 19, TypeScript, Vite, TanStack Query/Router/Table, Tailwind, react-three-fiber (WebGL vol surfaces), CodeMirror, Storybook, Vitest, Playwright |
 | Ops | Docker Compose, GitHub Actions, OpenTelemetry, an audit trail on Kafka, self-hosted behind a Cloudflare Tunnel (no cloud provider) |
 
