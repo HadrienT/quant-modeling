@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-12): design written; Q1 and Q2 answered by the maintainer the same day (D4, D7), Q3 open (§7). No lot started. Tracking issue: #574. |
+| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). No lot started. Tracking issue: #574. |
 | **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
 | **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
 
@@ -50,7 +50,7 @@ The tenor in years that the Pricing form offers today ("1 year") becomes a short
 **D3. Start now, later or already: one mechanism, no special case.** The term sheet carries a start date, and the valuation date places it:
 - **start = valuation date**: the start fixing is the day's spot, as today;
 - **start after the valuation date**: a forward start. Levels in % of the initial level are fixed at the start date by the script itself; nothing is moved;
-- **start before the valuation date**: a seasoned product. Every event on or before the valuation date is replayed by `ScriptedProduct` on the **historical fixings read from the `data-ingest` database** (the closes the portfolio already reads). A missing close is an explicit error naming the date and the ticker, with no substitute (CLAUDE.md, market data). A product already expired is answered as such, not priced.
+- **start before the valuation date**: a seasoned product. Every event on or before the valuation date is replayed by `ScriptedProduct` on the **historical fixings read from the `data-ingest` database** (the closes the portfolio already reads). A missing close is an explicit error naming the date and the ticker, with no substitute (CLAUDE.md, market data). **A product already expired is answered with its settlement** (the maintainer, 2026-12-12, Q3). Every date is past, so nothing is priced: the response lists each flow the fixings determined, at its payment date and not compounded (the portfolio's convention for paid flows), labelled "settled", with no greeks and no method. It is never presented as a price. The method selector is then disabled with that reason.
 
 `_start_today`, which moves the first date onto the valuation date, disappears: the start date is the term sheet's.
 
@@ -78,6 +78,7 @@ Each lot is one PR; the maintainer reviews it before the next starts.
 - a forward-start European priced through `european-call` started later equals the `forward-start-call` template;
 - a seasoned product on recorded closes equals the same script priced with the fixings passed by hand;
 - a missing close gives an explicit error;
+- an expired product returns its settled flows (a European: `max(S_T - K, 0)` on the stored close; an autocall called early: its coupons and its redemption at their dates), with no price and no greeks;
 - a product priced on its start date is unchanged against today's price (the page's numbers do not move for the default case).
 
 **Lot 3 — Coverage of the Analytic and PDE tables.** Coverage declarations (D5), the API errors (D4), the greyed-out selector, the state-from-fixings functions:
@@ -109,4 +110,4 @@ The cross-tests of D6 run for every entry and every start case it declares.
 
 - **Q1. Preselected method.** *Answered (2026-12-12)*: the PDE when it covers the product, Monte Carlo otherwise (D4).
 - **Q2. The hand-written API routes.** *Answered (2026-12-12)*: clean the API; replay goes through term sheets (D7, lot 5).
-- **Q3. Expired products.** On the Pricing page, should a start and schedule already fully past be refused, or answered with the settled payoff computed from the fixings?
+- **Q3. Expired products.** *Answered (2026-12-12)*: show the settlement, each flow at its payment date, not compounded (D3, lot 2).
