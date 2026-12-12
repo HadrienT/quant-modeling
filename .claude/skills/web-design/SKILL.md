@@ -193,7 +193,13 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
 5. **The engine tabs** are one equal-width group: the engine's name over its
    method in mono (`PDE` / `local vol`), the chosen one filled amber
    (`bg-accent text-accent-ink`), like the current product in the catalogue
-   and the current space in the header.
+   and the current space in the header. A library product always shows the
+   three methods (WP 36 D4, the maintainer's decision): one that cannot price
+   the form's values (the product, its start case, typed or market inputs,
+   the model) is greyed and struck through, its reason in a line under the
+   row (no hover needed), read from the catalog's `methods`; it is never
+   swapped for another. This is the one exception to "a setting that does
+   not apply is absent".
 6. **Enums of two or three short options become segments by themselves**:
    `ParamForm` draws a `Segmented fill` for any enum of at most three labels
    of at most 20 characters; keep option labels short ("Number of paths",
@@ -255,7 +261,8 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
 - A second accent colour, or the accent on data.
 - Upper-case field labels, colons after labels, a cut-off option label.
 - A select for two or three exclusive options (use `Segmented`).
-- Disabled-looking settings that do not apply (remove them).
+- Disabled-looking settings that do not apply (remove them); the engine
+  tabs' greyed methods (§6.5) are the one exception.
 - A stack of identical prose cards for model notes (use a `dl` and disclosures).
 - Decorative market data, invented figures, emoji, illustrations of people.
 - Restyling a `shared/ui` component inside a feature: change the component, or

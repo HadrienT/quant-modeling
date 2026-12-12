@@ -19,6 +19,7 @@ import { pricingBody } from "./requestBody";
 import { CurveRisks, PILLAR } from "./scripting/CurveRisks";
 import { ScriptGreeks } from "./scripting/ScriptGreeks";
 import { secondOrderRefusal } from "./scripting/secondOrderRefusal";
+import { SettlementPanel } from "./SettlementPanel";
 
 type Result = NonNullable<ReturnType<typeof usePricing>["data"]> & {
 	model_choice?: {
@@ -86,6 +87,11 @@ export function ResultsPanel({
 
 	const r = q.data;
 	const g = r.greeks;
+	// every date past: the settlement, not a price (WP 36)
+	if (r.settlement)
+		return (
+			<SettlementPanel settlement={r.settlement} diagnostics={r.diagnostics} />
+		);
 
 	return (
 		<div className="flex flex-col gap-4">

@@ -15,11 +15,12 @@ route reads them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date
 from typing import Dict, Optional
 
 import quantmodeling as qm
 
+from . import method_coverage
 from .compute_timing import phase
 from .schemas import ModelChoice, PricingResponse
 
@@ -55,7 +56,7 @@ PDE_PRODUCTS: Dict[str, PdeProduct] = {
 
 #: The models the PDE prices under: local vol (the default, 'auto' resolves
 #: to it) and Black-Scholes at the at-the-money implied vol.
-PDE_MODELS = ("auto", "local_vol", "black_scholes")
+PDE_MODELS = method_coverage.MODELS["pde"]
 
 #: The grid. A European takes 400 cells by 400 steps, about 1e-4 relative
 #: (WP 33 P0). A product with dates (barrier closes, exercise dates) restarts
@@ -79,10 +80,17 @@ def is_pde_product(slug: str) -> bool:
     return slug in PDE_PRODUCTS
 
 
-def price(req) -> PricingResponse:
+def price(req, placed=None) -> PricingResponse:
     """A library product (req: ScriptedProductRequest, engine='pde') by the
-    1D PDE on the ticker's stored market, or a typed spot and vol."""
-    from . import market_snapshot, pricing_service as ps, product_templates
+    1D PDE on the ticker's stored market, or a typed spot and vol.
+
+    Already started (`placed`, pricing_service.place_term_sheet, WP 36), its
+    strike and barriers are on the start's close and its past monitoring
+    closes say where it stands: a knock-out crossed is worth nothing, a
+    knock-in touched is the option without its barrier; the PDE then prices
+    its dates still to come."""
+    from . import market_snapshot, portfolio_scripts, pricing_service as ps
+    from . import product_templates
 
     spec = PDE_PRODUCTS.get(req.product)
     if spec is None:
@@ -113,15 +121,31 @@ def price(req) -> PricingResponse:
             )
         )
     val = req.valuation_date if typed else market.valuation_date
-    script = product_templates.render(
-        req.product, req.terms, val, maturity=req.maturity, start=val
+    started = placed is not None and bool(placed.fixings)
+    script = (
+        placed.script
+        if placed is not None and placed.fixings is not None
+        else ps.render_term_sheet(req, val, start=val)
     )
-    # The script's dates as times from the valuation date: the first date is
-    # the start (today), moved a day on so that it is not a past fixing.
-    probe = product_templates.start_on(script, val + timedelta(days=1))
-    events = qm.validate_script(probe, val.isoformat(), req.day_count)["events"]
+    spot = float(req.spot) if typed else market.spot
+    # The script's dates still to come, as times from the valuation date:
+    # its past (the start on today's spot, or the stored closes) fixed.
+    fixings = {
+        d: v
+        for d, v in ((placed.fixings if placed else None) or {}).items()
+        if date.fromisoformat(d) <= val
+    }
+    fixings.setdefault(val.isoformat(), [spot])
+    events = qm.validate_script(
+        script,
+        val.isoformat(),
+        req.day_count,
+        historical_fixings=fixings,
+        # an American's past dates: rights not used (pricing_service warns)
+        past_rights_unexercised=started,
+    )["events"]
     T = float(events[-1]["t"])
-    middle = [float(e["t"]) for e in events[1:-1]]
+    middle = [float(e["t"]) for e in events[:-1]]
 
     defaults = {p.name: p.default for p in product_templates.get(req.product).params}
     terms = {**defaults, **req.terms}
@@ -160,6 +184,7 @@ def price(req) -> PricingResponse:
                     market,
                     val,
                     True,
+                    horizon=T,
                 )
             source = (
                 f"Black-Scholes at the {market.ticker} at-the-money implied vol "
@@ -167,13 +192,39 @@ def price(req) -> PricingResponse:
             )
 
     S = inp.spot
+    # the levels' reference: today's spot, or the start's close
+    s0 = fixings[req.start.isoformat()][0] if started else S
+    lower = float(terms[spec.lower]) * s0 if spec.lower else None
+    upper = float(terms[spec.upper]) * s0 if spec.upper else None
+    state = ""
+    if started and (lower or upper):
+        dates = portfolio_scripts.event_dates(script, req.start)
+        seen = [
+            fixings[d.isoformat()][0]
+            for d in dates[1:]
+            if d <= val and d.isoformat() in fixings
+        ]
+        hit = next(
+            (
+                c
+                for c in seen
+                if (lower is not None and c <= lower)
+                or (upper is not None and c >= upper)
+            ),
+            None,
+        )
+        if hit is not None and not spec.knock_in:
+            return _knocked_out(req, script, hit, market, typed)
+        if hit is not None:
+            lower = upper = None  # touched: the option without its barrier
+            state = f"; its barrier touched at {hit:.4f}"
     inp.maturity = T
     inp.is_call = spec.is_call
     inp.notional = 1.0
     if spec.payoff == "vanilla":
-        inp.strike = float(terms["strike"]) * S
+        inp.strike = float(terms["strike"]) * s0
     elif spec.payoff == "digital":
-        inp.strike = float(terms["strike"]) * S
+        inp.strike = float(terms["strike"]) * s0
         inp.digital = True
         inp.cash = float(terms["payout"])
     else:
@@ -183,14 +234,14 @@ def price(req) -> PricingResponse:
     if spec.exercise == "bermudan":
         inp.exercise = "bermudan"
         inp.exercise_dates = middle
-    if spec.lower:
-        inp.lower_barrier = float(terms[spec.lower]) * S
-    if spec.upper:
-        inp.upper_barrier = float(terms[spec.upper]) * S
-    if spec.lower or spec.upper:
+    if lower is not None:
+        inp.lower_barrier = lower
+    if upper is not None:
+        inp.upper_barrier = upper
+    if lower is not None or upper is not None:
         inp.knock_in = spec.knock_in
         inp.monitoring_dates = middle + [T]
-    dated = spec.exercise == "bermudan" or bool(spec.lower or spec.upper)
+    dated = spec.exercise == "bermudan" or lower is not None or upper is not None
     inp.space_steps = DATED_SPACE_STEPS if dated else SPACE_STEPS
     inp.time_steps = (
         max(TIME_STEPS, STEPS_PER_DATE * (len(middle) + 1)) if dated else TIME_STEPS
@@ -203,7 +254,13 @@ def price(req) -> PricingResponse:
     bias = result.get("discretisation_bias")
     reason = (
         "Priced by the finite-difference PDE, the default for this product "
-        f"under local vol: deterministic, its greeks off the grid ({source}). "
+        f"under local vol: deterministic, its greeks off the grid ({source}"
+        + (
+            f"; started on {req.start.isoformat()}, its levels on the close {s0:.4f}"
+            if started
+            else ""
+        )
+        + f"{state}). "
         + (
             f"Its discretisation error is about {abs(bias):.2g}, estimated "
             "from coarser grids. "
@@ -233,4 +290,21 @@ def price(req) -> PricingResponse:
             "model_choice": choice,
             "warnings": [] if typed else list(market.warnings),
         }
+    )
+
+
+def _knocked_out(req, script, hit, market, typed) -> PricingResponse:
+    """A knock-out crossed on a past close: nothing left to pay."""
+    from .schemas import Greeks
+
+    return PricingResponse(
+        npv=0.0,
+        greeks=Greeks(delta=0.0, gamma=0.0, vega=0.0, rho=0.0, theta=0.0),
+        diagnostics=(
+            f"knocked out: a past close {hit:.4f} since the start on "
+            f"{req.start.isoformat()} crossed its barrier, so it pays nothing"
+        ),
+        mc_std_error=0.0,
+        script=script,
+        warnings=[] if typed else list(market.warnings),
     )

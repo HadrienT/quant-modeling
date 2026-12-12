@@ -51,6 +51,7 @@ import numpy as np
 import pandas as pd
 import quantmodeling as qm
 
+from .fixings import OnOrBefore
 from . import db, fx, portfolio_rates, portfolio_scripts, rates, valuation
 from .portfolio_ledger import Holding, QTY_EPS, sorted_trades
 from . import portfolio_models
@@ -84,20 +85,9 @@ LOOKBACK_DAYS = 140
 # ── Market data for a valuation run ──────────────────────────────────────────
 
 
-class _OnOrBefore:
-    """A dated series with on-or-before lookup."""
-
-    def __init__(self, rows: List[Tuple[date, Any]]):
-        rows = sorted(rows, key=lambda r: r[0])
-        self.dates = [d for d, _ in rows]
-        self.values = [v for _, v in rows]
-
-    def at(self, d: date) -> Optional[Tuple[date, Any]]:
-        i = bisect.bisect_right(self.dates, d) - 1
-        return (self.dates[i], self.values[i]) if i >= 0 else None
-
-    def __bool__(self) -> bool:
-        return bool(self.dates)
+#: A dated series with on-or-before lookup (closes, curves, FX): the one
+#: the script fixings read (fixings.py).
+_OnOrBefore = OnOrBefore
 
 
 class MarketData:

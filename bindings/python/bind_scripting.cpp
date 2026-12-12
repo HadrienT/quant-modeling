@@ -727,7 +727,8 @@ static std::map<quantModeling::Date, std::vector<double>> fixings_by_date(const 
 static py::dict validate_script(const std::string &script,
                                 const std::string &valuation_date,
                                 const std::string &day_count,
-                                const FixingsByIso &historical_fixings)
+                                const FixingsByIso &historical_fixings,
+                                bool past_rights_unexercised)
 {
     using namespace quantModeling;
 
@@ -737,7 +738,9 @@ static py::dict validate_script(const std::string &script,
 
     // Past events are fixings: replayed, and left out of the analysis (a
     // strike struck on a known close is a constant, not a path state).
-    const ScriptedProduct<Real> product(script, ctx, {}, fixings_by_date(historical_fixings));
+    ScriptSettings settings;
+    settings.past_rights_unexercised = past_rights_unexercised;
+    const ScriptedProduct<Real> product(script, ctx, settings, fixings_by_date(historical_fixings));
 
     const std::vector<Date> dates = product.event_dates();
     const TimeLine &times = product.timeline();
@@ -766,10 +769,23 @@ static py::dict validate_script(const std::string &script,
     analysis["knock_outs_on_thresholds"] = a.knock_outs_on_thresholds;
     analysis["path_dependent"] = a.path_dependent;
 
+    // The flows the past events paid (undiscounted, at their dates): an
+    // expired product's settlement (WP 36).
+    py::list flows;
+    for (const auto &[when, amount] : product.historical_flows())
+    {
+        py::dict f;
+        f["date"] = when.to_iso();
+        f["amount"] = amount;
+        flows.append(f);
+    }
+
     py::dict out;
     out["events"] = events;
     out["variables"] = variables;
     out["analysis"] = analysis;
+    out["historical_flows"] = flows;
+    out["historical_payments"] = product.historical_payments();
     // What 'auto' picks when the market surface and its stochastic-vol
     // calibration are both available -- the usual case, announced before
     // pricing; price_script's caller reports the actual choice.
@@ -895,6 +911,7 @@ void register_scripting(py::module_ &m)
     m.def("validate_script", &validate_script, py::arg("script"),
           py::arg("valuation_date"), py::arg("day_count") = "ACT/365F",
           py::arg("historical_fixings") = FixingsByIso{},
+          py::arg("past_rights_unexercised") = false,
           "Parse a payoff script and resolve its timeline without pricing "
           "it. Raises the same way price_script does on a malformed script. "
           "Events on or before the valuation date take their spots from "

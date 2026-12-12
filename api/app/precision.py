@@ -82,9 +82,18 @@ def horizon_years(req, today: date) -> float:
     from . import product_templates
 
     if getattr(req, "product", None):
-        if getattr(req, "maturity", None):
-            return float(req.maturity)
-        return float(product_templates.span_years(req.product))
+        # a term sheet's end, or its start plus its length (WP 36)
+        end, start = getattr(req, "end", None), getattr(req, "start", None)
+        if end is not None:
+            return max((end - today).days / 365.25, 1.0 / 365.0)
+        length = float(
+            req.maturity
+            if getattr(req, "maturity", None)
+            else product_templates.span_years(req.product)
+        )
+        if start is not None:
+            return max((start - today).days / 365.25 + length, 1.0 / 365.0)
+        return length
     start = req.valuation_date or today
     dates = [
         date.fromisoformat(d) for d in _DATE.findall(getattr(req, "script", "") or "")

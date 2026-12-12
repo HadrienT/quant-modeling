@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
 import quantmodeling as qm
 
 from . import scripted_payoffs, stochastic_vol, valuation, vol_smile
+from . import fixings as fixings_of
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
 from .portfolio_schemas import DerivativeSpec
 
@@ -413,24 +414,13 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
     else:
         t = _terms(spec.product, _frozen(params), start, spec.expiry, spec.currency)
         script, dates = t.script, t.dates
-    closes = md.closes_from(u, start)
-    fixings: Dict[str, List[float]] = {}
-    done: List[Tuple[date, float]] = []
-    stale = 0
-    for fd in dates:
-        if fd > d:
-            break
-        got = closes.at(fd)
-        if got is None:
-            return Mark(
-                None,
-                spec.currency,
-                inputs,
-                note=f"no stored close for {u} on or before the fixing of {fd}",
-            )
-        stale += got[0] != fd
-        fixings[fd.isoformat()] = [float(got[1])]
-        done.append((fd, float(got[1])))
+    # The past events on the stored closes: the rule the Pricing page
+    # follows too (fixings.py, WP 36).
+    try:
+        past = fixings_of.from_closes(dates, d, md.closes_from(u, start), u)
+    except fixings_of.MissingFixing as exc:
+        return Mark(None, spec.currency, inputs, note=str(exc))
+    fixings, done, stale = past.fixings, past.done, past.stale
     S, r, q = float(params["spot"]), float(params["rate"]), float(params["dividend"])
     K = float(params.get("strike", S))
     T = max((spec.expiry - d).days / 365.25, 1e-6)
