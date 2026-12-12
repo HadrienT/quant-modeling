@@ -56,16 +56,20 @@ def test_a_bumped_greek_is_the_engines_own():
 def test_what_the_engine_gives_is_kept_and_only_the_rest_is_bumped():
     analytic = price("option/vanilla", **BS, engine="analytic")
     assert analytic["bumped_greeks"] == []
-    # A tree gives four of them: the fifth is a bump, close to the closed
-    # form's.
+    # The binomial engine gives all five since #487 (rho included), close to
+    # the closed form's: nothing is bumped.
     european = price("option/vanilla", **BS, engine="binomial")
-    assert european["bumped_greeks"] == ["rho"]
+    assert european["bumped_greeks"] == []
     assert european["greeks"]["rho"] == pytest.approx(
         analytic["greeks"]["rho"], rel=0.01
     )
     assert european["greeks"]["rho_std_error"] is None
     tree = price("option/american-vanilla", **BS, engine="binomial")
-    assert tree["bumped_greeks"] == ["rho"] and tree["greeks"]["rho"] > 0
+    assert tree["bumped_greeks"] == [] and tree["greeks"]["rho"] > 0
+    # An engine that lacks one still has it bumped: the trinomial tree has no
+    # rho.
+    trinomial = price("option/vanilla", **BS, engine="trinomial")
+    assert trinomial["bumped_greeks"] == ["rho"]
 
 
 def test_a_digital_has_its_five_greeks_and_their_signs():

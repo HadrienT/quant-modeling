@@ -25,12 +25,11 @@
 //   bachelier_implied_vol at a relative step of 1e-14, and either returns NaN
 //   rather than a wrong number. The test holds them to that contract.
 //
-// Tolerances: the analytic engine and the CRR tree satisfy parity, strike
-// convexity and homogeneity to rounding (the tree is linear in the payoff, its
-// discounted spot an exact martingale, and it is scale-free in S and K). The
-// trinomial tree matches the mean and variance of the log-price on a step (Boyle
-// in Hull-White's log form), not E[S(t+dt)] = S e^{(r-q)dt}, so its spot is a
-// martingale only to O(dt): it is held, as the PDE, to its own discretisation
+// Tolerances: the analytic engine and both trees satisfy parity, strike
+// convexity and homogeneity to rounding (a tree is linear in the payoff, its
+// discounted spot an exact martingale, and it is scale-free in S and K; the
+// trinomial matches E[S(t+dt)] = S e^{(r-q)dt} exactly since #484, its parity
+// gap fell from 3.6e-8 to 1e-13). The PDE is held to its own discretisation
 // error, measured against the closed form in the same test. Monte Carlo prices
 // every strike on the same paths, so convexity and homogeneity hold to rounding,
 // and parity to the noise of the discounted forward. Strike and spot derivatives
@@ -98,11 +97,11 @@ namespace quantModeling
         }
 
         // An engine's discretisation error on the two legs, measured against the
-        // closed form: what the PDE and the trinomial tree are allowed on an identity
-        // between them. Zero for the engines exact to rounding.
+        // closed form: what the PDE is allowed on an identity between them. Zero
+        // for the engines exact to rounding.
         Real discretisation_error(EngineKind e, const Market &m)
         {
-            if (e != EngineKind::PDEFiniteDifference && e != EngineKind::TrinomialTree)
+            if (e != EngineKind::PDEFiniteDifference)
                 return 0.0;
             const Real ec = std::abs(vanilla(e, m, true, m.S, m.K).npv - analytic(m, true, m.S, m.K));
             const Real ep = std::abs(vanilla(e, m, false, m.S, m.K).npv - analytic(m, false, m.S, m.K));
@@ -383,37 +382,103 @@ namespace quantModeling
             }
         }
 
-        // sigma -> Black-76 price -> sigma. A price is invertible when it stands
-        // clear of its no-arbitrage bounds; otherwise the inverter must say NaN.
+        // sigma -> Black-76 price -> sigma, to machine precision (#483). The
+        // vol a price determines is only as sharp as the price: one ulp of the
+        // price moves it by eps * price / vega, so the error is measured in
+        // eps * (sigma + price / vega) -- a few units is the best any inverter
+        // can do. NaN is allowed only where the time value is lost under one
+        // ulp of the price, or the price sits at its upper bound df * F.
         TEST(ImpliedVolRoundTrip, Black76RecoversThePriceOrSaysNaN)
         {
+            constexpr Real eps = std::numeric_limits<Real>::epsilon();
             const Real df = 0.97;
-            int inverted = 0;
+            int inverted = 0, total = 0;
             for (Real moneyness : {0.25, 0.5, 0.8, 0.95, 1.0, 1.05, 1.25, 2.0, 4.0})
                 for (Real T : {1.0 / 365.0, 0.1, 1.0, 10.0, 30.0})
                     for (Real sigma : {0.005, 0.02, 0.1, 0.3, 0.8, 2.0, 4.0})
                     {
+                        ++total;
                         const Real F = 100.0, K = F / moneyness;
                         const Real price = black76_call_price(F, K, T, sigma, df);
                         const Real iv = black76_implied_vol(price, F, K, T, df);
                         const Real intrinsic = df * std::max(F - K, 0.0);
-                        const bool clear = price - intrinsic > 1e-9 * df * F && df * F - price > 1e-9 * df * F;
-                        if (!clear)
+                        const bool lost = !(price - intrinsic > 4.0 * eps * price) || !(df * F - price > 4.0 * eps * df * F);
+                        if (std::isnan(iv))
                         {
-                            EXPECT_TRUE(std::isnan(iv) || std::abs(black76_call_price(F, K, T, iv, df) - price) < 1e-10 * df * F)
-                                << "F/K=" << moneyness << " T=" << T << " sigma=" << sigma;
+                            EXPECT_TRUE(lost) << "F/K=" << moneyness << " T=" << T << " sigma=" << sigma
+                                              << " price=" << price;
                             continue;
                         }
                         ++inverted;
-                        ASSERT_FALSE(std::isnan(iv)) << "F/K=" << moneyness << " T=" << T << " sigma=" << sigma;
-                        EXPECT_LT(std::abs(black76_call_price(F, K, T, iv, df) - price), 1e-10 * df * F)
-                            << "F/K=" << moneyness << " T=" << T << " sigma=" << sigma;
-                        // The vol error the price residual allows, through vega.
                         const Real vega = black76_vega(F, K, T, sigma, df);
-                        EXPECT_NEAR(iv, sigma, 2e-10 * df * F / vega + 1e-12)
+                        EXPECT_LE(std::abs(iv - sigma), 4.0 * eps * (sigma + price / vega))
                             << "F/K=" << moneyness << " T=" << T << " sigma=" << sigma;
                     }
-            EXPECT_GT(inverted, 150);
+            // Newton from 0.2 inverted ~150 of these to 1e-10; every NaN left
+            // is a price without a representable time value.
+            EXPECT_GT(inverted, 200) << "of " << total;
+        }
+
+        // Black-76 prices computed at 50 digits (mpmath), F = 100, df = 1:
+        // an oracle independent of the code's own pricer, deep wings included.
+        // The two prices equal to their intrinsic value in double and the one
+        // that underflows carry no time value and must give NaN.
+        TEST(ImpliedVolRoundTrip, LetsBeRationalMatchesFiftyDigitPrices)
+        {
+            struct Row
+            {
+                Real K, T, sigma, price;
+            };
+            const Row rows[] = {
+                {100.0, 1.0, 0.2, 7.9655674554057967},
+                {80.0, 1.0, 0.2, 2.1185929513210426e+1},
+                {125.0, 1.0, 0.2, 1.4824118915130323},
+                {100.0, 1.0 / 365.0, 0.1, 2.0881569492069467e-1},
+                {100.0, 30.0, 0.5, 8.2909647976920254e+1},
+                {50.0, 0.5, 0.3, 5.0002147974644046e+1},
+                {200.0, 0.5, 0.3, 4.2959492880915074e-3},
+                {400.0, 1.0, 0.1, 7.5755324791861212e-44},
+                {25.0, 1.0, 0.1, 7.5e+1},
+                {1000.0, 10.0, 0.8, 4.9048799683580836e+1},
+                {10.0, 10.0, 0.8, 9.4904879968358084e+1},
+                {100.0001, 0.01, 0.01, 3.9844266272095252e-2},
+                {150.0, 0.25, 0.05, 3.4902549623705887e-60},
+                {300.0, 1.0, 0.25, 4.9770532937021049e-5},
+                {110.0, 2.0, 3.0, 9.6445762315735317e+1},
+                {100.0, 1.0, 6.0, 9.9730020393673981e+1},
+                {10000.0, 1.0, 0.5, 8.3676440921393844e-19},
+                {0.01, 1.0, 0.5, 9.999e+1},
+                {500.0, 0.1, 0.4, 4.7845050884796602e-37},
+                {101.0, 1.0 / 365.0, 0.002, 0.0}, // 6.8e-1969: underflows
+            };
+            constexpr Real eps = std::numeric_limits<Real>::epsilon();
+            const Real F = 100.0;
+            int nans = 0;
+            for (const Row &r : rows)
+            {
+                const Real iv = black76_implied_vol(r.price, F, r.K, r.T, 1.0);
+                const Real intrinsic = std::max(F - r.K, 0.0);
+                if (!(r.price - intrinsic > 4.0 * eps * r.price))
+                {
+                    EXPECT_TRUE(std::isnan(iv)) << "K=" << r.K;
+                    ++nans;
+                    continue;
+                }
+                const Real vega = black76_vega(F, r.K, r.T, r.sigma, 1.0);
+                EXPECT_LE(std::abs(iv - r.sigma), 4.0 * eps * (r.sigma + r.price / vega))
+                    << "K=" << r.K << " T=" << r.T << " sigma=" << r.sigma << " iv=" << iv;
+                // And the pricer: the out-of-the-money time value keeps its
+                // relative precision in the wings, up to the conditioning of
+                // its input. Far out, ln P ~ -h^2 / 2 with h = ln(F/K) / s, so
+                // the one-ulp rounding of ln(F/K) costs h^2 ulps of the price
+                // (262 and 330 on the two deepest rows), and no evaluation
+                // in double can do better.
+                const Real price = black76_call_price(F, r.K, r.T, r.sigma, 1.0);
+                const Real h = std::log(F / r.K) / (r.sigma * std::sqrt(r.T));
+                EXPECT_LE(std::abs(price - r.price), 4.0 * eps * (1.0 + h * h) * r.price)
+                    << "K=" << r.K << " T=" << r.T;
+            }
+            EXPECT_EQ(nans, 3);
         }
 
         // sigma_N -> Bachelier price -> sigma_N, payer and receiver, rates-like

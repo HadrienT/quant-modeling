@@ -45,6 +45,7 @@ target_sources(quantModeling
         src/aad/number.cpp
         src/utils/stats.cpp
         src/utils/special_functions.cpp
+        src/utils/lets_be_rational.cpp
         src/utils/sobol_directions.cpp
         src/utils/brownian_pca.cpp
         src/core/date.cpp
@@ -65,6 +66,7 @@ target_sources(quantModeling
         src/market/schedule.cpp
         src/engines/base.cpp
         src/engines/analytic/barrier.cpp
+        src/engines/analytic/discrete_barrier.cpp
         src/engines/analytic/black_scholes.cpp
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
@@ -83,6 +85,7 @@ target_sources(quantModeling
         src/engines/pde/pde_solver_1d.cpp
         src/engines/pde/pde_solver_2d.cpp
         src/engines/pde/pde_engine_1d.cpp
+        src/engines/pde/asian_vecer.cpp
         src/engines/pde/pde_forward_1d.cpp
         src/engines/pde/pde_pricing.cpp
         src/market/discount_curve.cpp

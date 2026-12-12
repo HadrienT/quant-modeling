@@ -22,11 +22,14 @@
 
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/pde/asian_vecer.hpp"
+#include "quantModeling/pricers/adapters/equity_asian.hpp"
 #include "quantModeling/pricers/registry.hpp"
 #include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
 #include "support/asian_vecer_oracle.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -378,5 +381,287 @@ namespace quantModeling
             std::cout << "[tw] case " << i + 1 << " relative error " << (v - c.price) / c.price << "\n";
             EXPECT_NEAR(v - c.price, measured[i], 1e-9) << id << ": the known error moved, re-measure (#493)";
         }
+    }
+
+    TEST(AsianAnalytic, TurnbullWakemanHasNoSingularityWhereMuIsMinusSigmaSquared)
+    {
+        // Issue #556: E[A^2]'s closed form is 0/0 at r - q = -sigma^2. At
+        // that point E[A^2] = 2 S^2 (e^a (a - 1) + 1) / a^2, a = (r - q) T;
+        // the engine must give that limit, and its greeks, and stay smooth on
+        // both sides.
+        const double S = 100.0, K = 95.0, r = 0.01, sigma = 0.2, T = 2.0;
+        const double q = r + sigma * sigma; // mu = -sigma^2
+        const auto tw = [&](double dq)
+        { return registry_asian(EngineKind::Analytic, true, S, K, T, r, q + dq, sigma, AsianAverageType::Arithmetic, true); };
+        const double a = (r - q) * T;
+        const double EA = S * std::expm1(a) / a;
+        const double EA2 = 2.0 * S * S * (std::exp(a) * (a - 1.0) + 1.0) / (a * a);
+        const double v = std::log(EA2 / (EA * EA));
+        const double limit = black(true, EA, K, v, std::exp(-r * T));
+        const auto at = tw(0.0);
+        EXPECT_NEAR(at.npv, limit, 1e-12 * limit);
+        for (auto g : {at.greeks.delta, at.greeks.gamma, at.greeks.vega, at.greeks.rho, at.greeks.theta})
+            EXPECT_TRUE(g && std::isfinite(*g));
+        // dV/dq by symmetric differences across the point: steady from
+        // 1e-2 down to 1e-7 (rounding takes over below).
+        const double reference = (tw(1e-5).npv - tw(-1e-5).npv) / 2e-5;
+        for (int k = 2; k <= 7; ++k)
+        {
+            const double h = std::pow(10.0, -k);
+            const double slope = (tw(h).npv - tw(-h).npv) / (2.0 * h);
+            EXPECT_NEAR(slope, reference, 1e-3 * std::abs(reference) + 1e-9 / h) << h;
+        }
+    }
+
+    // ── The PDE engine (#493): Vecer's equation in the library ─────────
+
+    namespace
+    {
+        VecerAsianTerms vecer(bool call, double S, double K, double T, double r, double q, double sigma,
+                              std::vector<double> fixings = {})
+        {
+            VecerAsianTerms t;
+            t.spot = S;
+            t.strike = K;
+            t.maturity = T;
+            t.rate = r;
+            t.dividend = q;
+            t.vol = sigma;
+            t.is_call = call;
+            t.fixings = std::move(fixings);
+            return t;
+        }
+    } // namespace
+
+    TEST(AsianPde, ReproducesLinetsky)
+    {
+        for (std::size_t i = 0; i < kLinetsky.size(); ++i)
+        {
+            const auto &c = kLinetsky[i];
+            const auto t0 = std::chrono::steady_clock::now();
+            const double v =
+                price_arithmetic_asian_vecer(vecer(true, c.S0, kLinetskyK, c.T, c.r, 0.0, c.sigma), {}, false).npv;
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::cout << "[pde] linetsky case " << i + 1 << " rel " << (v - c.price) / c.price << " " << ms << " ms\n";
+            record_margin("pde_linetsky_case" + std::to_string(i + 1), v, c.price, 1e-9);
+            EXPECT_NEAR(v, c.price, 1e-9) << "case " << i + 1;
+        }
+    }
+
+    TEST(AsianPde, ReproducesCernyKyriakou)
+    {
+        // Table 3: the average of S0 and 50 fixings, so a fixing at 0.
+        const double strikes[] = {80.0, 90.0, 100.0, 110.0, 120.0};
+        const double sigmas[] = {0.1, 0.3, 0.5};
+        const double prices[3][5] = {{22.7771749, 13.7337773, 5.2489927, 0.7238324, 0.0264092},
+                                     {23.0914378, 15.2207610, 9.0271888, 4.8349071, 2.3682854},
+                                     {24.8242581, 18.3316740, 13.1580456, 9.2345134, 6.3719536}};
+        const std::vector<double> times = uniform_times(1.0, 50, true);
+        for (int i = 0; i < 3; ++i)
+            for (int k = 0; k < 5; ++k)
+            {
+                const double v =
+                    price_arithmetic_asian_vecer(vecer(true, 100.0, strikes[k], 1.0, 0.1, 0.0, sigmas[i], times), {},
+                                                 false)
+                        .npv;
+                record_margin("pde_cerny_kyriakou_" + std::to_string(i) + "_" + std::to_string(k), v, prices[i][k],
+                              7e-8);
+                EXPECT_NEAR(v, prices[i][k], 7e-8) << sigmas[i] << " " << strikes[k];
+            }
+    }
+
+    TEST(AsianPde, RegistryPricesTheMonteCarlosContract)
+    {
+        // The registry's PDE route on the Monte Carlo's fixing dates, against
+        // the oracle on the same dates.
+        for (const auto &c : kMcCases)
+        {
+            const AsianVecerOracle o{100.0, 0.05, 0.02, c.sigma, c.T};
+            const double truth = o.discrete(c.call, c.K, registry_fixings(c.T));
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto r = registry_asian(EngineKind::PDEFiniteDifference, c.call, 100.0, c.K, c.T, 0.05, 0.02,
+                                          c.sigma, AsianAverageType::Arithmetic, true);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::cout << "[pde] " << c.id << " rel " << (r.npv - truth) / truth << ", with greeks " << ms << " ms\n";
+            record_margin(std::string("pde_registry_") + c.id, r.npv, truth, 1e-8 * truth);
+            EXPECT_NEAR(r.npv, truth, 1e-8 * truth) << c.id;
+        }
+        // The library's helper gives the Monte Carlo's dates (to the ulp:
+        // d * (T / ticks) there, T * d / ticks here).
+        for (double T : {0.25, 1.0, 2.0})
+        {
+            const std::vector<double> lib = asian_bs_fixing_times(T), ref = registry_fixings(T);
+            ASSERT_EQ(lib.size(), ref.size()) << T;
+            for (std::size_t i = 0; i < lib.size(); ++i)
+                EXPECT_NEAR(lib[i], ref[i], 1e-15) << T << " " << i;
+        }
+    }
+
+    TEST(AsianPde, PutCallParityWithDividends)
+    {
+        // C - P = e^{-rT} (E[A] - K): the put is its own PDE.
+        const std::vector<double> times = uniform_times(2.0, 24, false);
+        double EA = 0.0;
+        for (double t : times)
+            EA += 100.0 * std::exp((0.04 - 0.06) * t) / static_cast<double>(times.size());
+        for (double K : {85.0, 100.0, 115.0})
+        {
+            const double c = price_arithmetic_asian_vecer(vecer(true, 100.0, K, 2.0, 0.04, 0.06, 0.35, times)).npv;
+            const double p = price_arithmetic_asian_vecer(vecer(false, 100.0, K, 2.0, 0.04, 0.06, 0.35, times)).npv;
+            EXPECT_NEAR(c - p, std::exp(-0.08) * (EA - K), 1e-10) << K;
+        }
+    }
+
+    TEST(AsianPde, OneFixingIsBlackScholes)
+    {
+        for (double K : {80.0, 100.0, 125.0})
+            for (bool call : {true, false})
+            {
+                const double F = 100.0 * std::exp((0.05 - 0.03) * 1.5);
+                const double bs = black(call, F, K, 0.09 * 1.5, std::exp(-0.05 * 1.5));
+                const double v = price_arithmetic_asian_vecer(vecer(call, 100.0, K, 1.5, 0.05, 0.03, 0.3, {1.5})).npv;
+                record_margin("pde_one_fixing_K" + std::to_string(static_cast<int>(K)) + (call ? "c" : "p"), v, bs,
+                              1e-9 * bs);
+                EXPECT_NEAR(v, bs, 1e-9 * bs) << K << call;
+            }
+    }
+
+    TEST(AsianPde, GreeksAreTheDerivativesOfTheOraclesPrice)
+    {
+        // Independent of the engine: central differences of the oracle's
+        // price (Richardson-extrapolated in the bump, so the reference is
+        // good to about its own pricing error over the bump), on the Monte
+        // Carlo's dates with dividends.
+        const double S = 100.0, r = 0.05, q = 0.02, sigma = 0.3, T = 1.0;
+        const std::vector<double> times = registry_fixings(T);
+        struct Case
+        {
+            bool call;
+            double K;
+        };
+        for (const Case c : {Case{true, 90.0}, Case{true, 115.0}, Case{false, 100.0}})
+        {
+            const auto g = price_arithmetic_asian_vecer(vecer(c.call, S, c.K, T, r, q, sigma, times)).greeks;
+            const auto price = [&](double s0, double vol, double rate, double dT)
+            {
+                AsianVecerOracle o{s0, rate, q, vol, T + dT};
+                o.cells_per_dev = 100;
+                o.steps_per_year = 2000;
+                std::vector<double> shifted = times;
+                for (double &t : shifted)
+                    t += dT;
+                return o.discrete(c.call, c.K, shifted);
+            };
+            const double p0 = price(S, sigma, r, 0.0);
+            // f(h) a central difference of step h, error c h^2: (4 f(h/2) - f(h)) / 3.
+            const auto richardson = [](auto f, double h)
+            { return (4.0 * f(0.5 * h) - f(h)) / 3.0; };
+            const double delta = richardson(
+                [&](double h)
+                { return (price(S + h, sigma, r, 0.0) - price(S - h, sigma, r, 0.0)) / (2.0 * h); },
+                2.0);
+            const double gamma = richardson(
+                [&](double h)
+                { return (price(S + h, sigma, r, 0.0) - 2.0 * p0 + price(S - h, sigma, r, 0.0)) / (h * h); },
+                2.0);
+            const double vega = richardson(
+                [&](double h)
+                { return (price(S, sigma + h, r, 0.0) - price(S, sigma - h, r, 0.0)) / (2.0 * h); },
+                0.02);
+            const double rho = richardson(
+                [&](double h)
+                { return (price(S, sigma, r + h, 0.0) - price(S, sigma, r - h, 0.0)) / (2.0 * h); },
+                0.02);
+            // The fixings move with the maturity: the step stays below the
+            // first one (T / 252).
+            const double theta = -richardson(
+                [&](double h)
+                { return (price(S, sigma, r, h) - price(S, sigma, r, -h)) / (2.0 * h); }, 0.003);
+            const std::string id = std::string(c.call ? "call" : "put") + "_K" + std::to_string(static_cast<int>(c.K));
+            std::cout << std::setprecision(6) << "[pde greeks] " << id << " delta " << *g.delta << " " << *g.delta - delta
+                      << " gamma " << *g.gamma << " " << *g.gamma - gamma << " vega " << *g.vega << " "
+                      << *g.vega - vega << " rho " << *g.rho << " " << *g.rho - rho << " theta " << *g.theta << " "
+                      << *g.theta - theta << "\n";
+            EXPECT_NEAR(*g.delta, delta, 1e-6) << id;
+            EXPECT_NEAR(*g.gamma, gamma, 1e-6) << id;
+            EXPECT_NEAR(*g.vega, vega, 3e-5) << id; // the reference's noise over a 1e-2 step
+            EXPECT_NEAR(*g.rho, rho, 1e-5) << id;
+            EXPECT_NEAR(*g.theta, theta, 3e-5) << id; // the reference's noise over a 3e-3 step
+        }
+    }
+
+    TEST(AsianPde, GreeksKeepPutCallParity)
+    {
+        // C - P = e^{-rT} (E[A] - K), E[A] = S mean(e^{(r-q) t_i}): gamma and
+        // vega agree, delta, rho and theta differ by the forward's. Exact
+        // identities, so they hold far tighter than the oracle can check.
+        const double S = 100.0, r = 0.05, q = 0.02, sigma = 0.3, T = 1.0;
+        const std::vector<double> times = registry_fixings(T);
+        const double n = static_cast<double>(times.size());
+        double m = 0.0, dm_dr = 0.0, dm_dT = 0.0; // mean of e^{(r-q) t_i}, the fixings moving with T
+        for (double t : times)
+        {
+            m += std::exp((r - q) * t) / n;
+            dm_dr += t * std::exp((r - q) * t) / n;
+            dm_dT += (r - q) * std::exp((r - q) * t) / n;
+        }
+        for (double K : {90.0, 100.0, 115.0})
+        {
+            const auto c = price_arithmetic_asian_vecer(vecer(true, S, K, T, r, q, sigma, times));
+            const auto p = price_arithmetic_asian_vecer(vecer(false, S, K, T, r, q, sigma, times));
+            const double df = std::exp(-r * T);
+            EXPECT_NEAR(*c.greeks.delta - *p.greeks.delta, df * m, 1e-9) << K;
+            EXPECT_NEAR(*c.greeks.gamma - *p.greeks.gamma, 0.0, 1e-9) << K;
+            EXPECT_NEAR(*c.greeks.vega - *p.greeks.vega, 0.0, 1e-6) << K;
+            EXPECT_NEAR(*c.greeks.rho - *p.greeks.rho, -T * df * (S * m - K) + df * S * dm_dr, 1e-6) << K;
+            EXPECT_NEAR(*c.greeks.theta - *p.greeks.theta, -(-r * df * (S * m - K) + df * S * dm_dT), 1e-6) << K;
+        }
+    }
+
+    TEST(AsianPde, AccurateWhereTheSpotMeetsTheKink)
+    {
+        // Z0 = 0 when K = e^{rT} S0 Q0: the spot's node and the payoff's
+        // kink meet, and the grid drops the kink's anchor within 1 % of its
+        // sinh width. Around and at that strike the price keeps its accuracy
+        // against the oracle.
+        const double S = 100.0, r = 0.03, q = 0.01, sigma = 0.25, T = 1.0;
+        const std::vector<double> times = uniform_times(T, 12, false);
+        double Q0 = 0.0;
+        for (double t : times)
+            Q0 += std::exp(-r * (T - t) - q * t) / 12.0;
+        const double Katm = std::exp(r * T) * S * Q0;
+        const AsianVecerOracle o{S, r, q, sigma, T};
+        for (double dK : {-1e-2, -1e-4, -1e-7, 0.0, 1e-7, 1e-4, 1e-2})
+        {
+            const double K = Katm + dK;
+            const double v = price_arithmetic_asian_vecer(vecer(true, S, K, T, r, q, sigma, times), {}, false).npv;
+            const double truth = o.discrete(true, K, times);
+            record_margin("pde_kink_dK" + std::to_string(dK), v, truth, 1e-8 * truth);
+            EXPECT_NEAR(v, truth, 1e-8 * truth) << dK;
+        }
+    }
+
+    TEST(AsianPde, FixingsAlreadyAboveTheStrikeMakeAForward)
+    {
+        // Half the fixings at 0 (the spot), a strike below half the spot:
+        // A - K > 0 whatever happens, the call is a forward on the average.
+        const std::vector<double> times = {0.0, 1.0};
+        const auto c = price_arithmetic_asian_vecer(vecer(true, 100.0, 40.0, 1.0, 0.05, 0.02, 0.3, times));
+        const double forward = std::exp(-0.05) * (0.5 * 100.0 + 0.5 * 100.0 * std::exp(0.03) - 40.0);
+        EXPECT_NEAR(c.npv, forward, 1e-12);
+        EXPECT_NEAR(price_arithmetic_asian_vecer(vecer(false, 100.0, 40.0, 1.0, 0.05, 0.02, 0.3, times)).npv, 0.0,
+                    0.0);
+        EXPECT_NEAR(*c.greeks.gamma, 0.0, 0.0);
+    }
+
+    TEST(AsianPde, RefusesWhatItCannotPrice)
+    {
+        EXPECT_THROW(price_arithmetic_asian_vecer(vecer(true, 100.0, 100.0, 1.0, 0.05, 0.0, 0.0)), InvalidInput);
+        EXPECT_THROW(price_arithmetic_asian_vecer(vecer(true, 100.0, 100.0, 0.0, 0.05, 0.0, 0.2)), InvalidInput);
+        EXPECT_THROW(price_arithmetic_asian_vecer(vecer(true, 100.0, 100.0, 1.0, 0.05, 0.0, 0.2, {1.5})),
+                     InvalidInput);
+        EXPECT_THROW(registry_asian(EngineKind::PDEFiniteDifference, true, 100.0, 100.0, 1.0, 0.05, 0.0, 0.2,
+                                    AsianAverageType::Geometric),
+                     UnsupportedInstrument);
     }
 } // namespace quantModeling

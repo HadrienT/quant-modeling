@@ -60,6 +60,11 @@ void register_core(py::module_ &m)
         .value("Gpu", quantModeling::ComputeDevice::Gpu)
         .value("Auto", quantModeling::ComputeDevice::Auto);
 
+    py::enum_<quantModeling::TreeMethod>(m, "TreeMethod")
+        .value("CRR", quantModeling::TreeMethod::CRR)
+        .value("LeisenReimer", quantModeling::TreeMethod::LeisenReimer)
+        .value("BBSR", quantModeling::TreeMethod::BBSR);
+
     py::enum_<quantModeling::RngKind>(m, "RngKind")
         .value("Pcg32", quantModeling::RngKind::Pcg32)
         .value("Philox", quantModeling::RngKind::Philox);
@@ -138,6 +143,7 @@ void register_core(py::module_ &m)
         .def_readwrite("seed", &quantModeling::VanillaBSInput::seed)
         .def_readwrite("mc_epsilon", &quantModeling::VanillaBSInput::mc_epsilon)
         .def_readwrite("tree_steps", &quantModeling::VanillaBSInput::tree_steps)
+        .def_readwrite("tree_method", &quantModeling::VanillaBSInput::tree_method)
         .def_readwrite("pde_space_steps", &quantModeling::VanillaBSInput::pde_space_steps)
         .def_readwrite("pde_time_steps", &quantModeling::VanillaBSInput::pde_time_steps)
         .def_readwrite("device", &quantModeling::VanillaBSInput::device)
@@ -153,6 +159,7 @@ void register_core(py::module_ &m)
         .def_readwrite("vol", &quantModeling::AmericanVanillaBSInput::vol)
         .def_readwrite("is_call", &quantModeling::AmericanVanillaBSInput::is_call)
         .def_readwrite("tree_steps", &quantModeling::AmericanVanillaBSInput::tree_steps)
+        .def_readwrite("tree_method", &quantModeling::AmericanVanillaBSInput::tree_method)
         .def_readwrite("pde_space_steps", &quantModeling::AmericanVanillaBSInput::pde_space_steps)
         .def_readwrite("pde_time_steps", &quantModeling::AmericanVanillaBSInput::pde_time_steps)
         .def_readwrite("n_paths", &quantModeling::AmericanVanillaBSInput::n_paths)

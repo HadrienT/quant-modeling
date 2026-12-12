@@ -21,8 +21,10 @@ namespace quantModeling
      *   - Cash-or-Nothing call/put : pays cash_amount * e^(-rT) * N(±d2)
      *   - Asset-or-Nothing call/put: pays S * e^(-qT) * N(±d1)
      *
-     * Greeks are not computed (they involve discontinuous-payoff sensitivities
-     * that require special treatment).
+     * Greeks by forward AD of the closed form (#550). At sigma sqrt(T) = 0 the
+     * engine returns the limit of the formula, the discounted payoff of the
+     * forward (#561); at the forward itself only the price and vega have a
+     * finite limit, and the other greeks are left out.
      */
     class BSDigitalAnalyticEngine final : public EngineBase
     {

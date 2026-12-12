@@ -1,0 +1,113 @@
+# WP 36 — One term sheet per product: schedules by dates or by interval, started now, later or already
+
+| | |
+|---|---|
+| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). No lot started. Tracking issue: #574. |
+| **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
+| **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
+
+## 1. Why
+
+The maintainer's requirement (2026-12-12):
+
+- a derivative is priced **either on explicit dates or on a regular interval**;
+- it is priced **whether it starts now, starts later, or has already started** and is being repriced;
+- **one clean path, no divergence**: the same product has one definition of its payoff and its dates, whatever page or method prices it;
+- **the method stays the user's choice** (Analytic, PDE or Monte Carlo): no automatic detection that picks it, and no silent fallback to another method.
+
+The discussion that led here started from #540: the Monte Carlo of the variance swap turned a past observation date into a simulated one-hour return, and the portfolio marks such a swap mid-life on its booking terms, without the variance already realised (#573).
+
+## 2. What exists today
+
+Issue 313 already removed most of the divergence from the site. The Pricing page has no hand-written form left: its 57 products are the scripts of the library (`api/app/product_library/*.qms`), priced through `/price/scripted-product`, with the method chosen by the user. What remains is listed below.
+
+| Path | Where | Dates | Starts now | Starts later | Already started |
+|---|---|---|---|---|---|
+| **Pricing page** | `/price/scripted-product`: a library template + terms; `engine` = `mc`, `analytic` (by slug: European and digital calls and puts, the forward), `pde` (by slug: the 11 products of `pde_library.py`) | the template's own dates, moved so that the first falls on the valuation date (`_start_today`) and stretched to the requested `maturity` in years | yes | only as a separate product (`forward-start-call`); a template cannot be started at a future date | no: the valuation date is today (or the last market date), and the first date is forced onto it |
+| **Scripting page** | `/price/scripted`: any script text | calendar dates written in the script, `schedule()` with calendars | yes | yes | yes in the engine (`ScriptedProduct` replays events on or before the valuation date against `historical_fixings`), but the page supplies no fixings |
+| **Portfolio, script positions** | `ScriptSpec`, `portfolio_scripts.py` | the template rendered once on the trade date, dates kept for life | yes | — | yes: past events replayed on the stored closes; multi-underlying and quanto scripts are refused at booking (no correlated history) |
+| **Portfolio, legacy positions** | `DerivativeSpec`, `portfolio_valuation._mark_derivative` | the hand-written request in years: `maturity` replaced by the time left, `observation_dates` **not re-based** | yes | no | **no**: European products are right (nothing to replay); path-dependent ones without a script conversion (autocall, mountain, variance, volatility and dispersion swaps) are wrong once started |
+| **Hand-written API routes** | 29 `*Request` schemas, `/price/option/vanilla` … `/price/volatility/dispersion-swap`; still called by the legacy portfolio positions, `valuation.py` (recording and replay), `kernel_warmup.py` | years from today | yes | no | no (refused since #504 / #540 where the dates fall outside (0, T]) |
+
+**Payoffs written more than once.** The same product is written:
+- in the library templates (`.qms`), which the site prices;
+- in C++ `script_builders.cpp` (European, American, barrier, Asian, lookback, rainbow, basket, mountain, autocall, realised-variance swaps, dispersion, bond option, caplets), which the hand-written Monte-Carlo routes build in memory from years;
+- in Python `scripted_payoffs.py` (Asian, lookback, barrier), which converts legacy portfolio positions;
+- as hand-written closed forms and engines in C++, which are independent oracles and stay.
+
+The first three can drift apart, and nothing checks that they agree.
+
+## 3. Decisions
+
+**D1. The product is the library template.** A product is a template of `product_library/` with its terms and its schedule (§D2): a *term sheet*. The Pricing page, the portfolio and the API price that term sheet and nothing else. The hand-written C++ pricers stay in the library as oracles for the tests (WP 34), not as a second definition of the product.
+
+**D2. A schedule is given by explicit dates or by a regular interval.** Each template names the dates its payoff uses by role: the start (strike fixing), the observation dates, the exercise or call dates, the payment. A term sheet gives each schedule either:
+- as **explicit dates**; or
+- as a **regular interval**: start, end (or a tenor), frequency, calendar, business-day convention, stub side. The scripting language's `schedule()` already generates it, so no new date arithmetic is written.
+
+The tenor in years that the Pricing form offers today ("1 year") becomes a shorthand for a regular interval starting on the chosen start date: an input convenience, not a separate path. `product_templates.render` remains the one place where a term sheet becomes a dated script.
+
+**D3. Start now, later or already: one mechanism, no special case.** The term sheet carries a start date, and the valuation date places it:
+- **start = valuation date**: the start fixing is the day's spot, as today;
+- **start after the valuation date**: a forward start. Levels in % of the initial level are fixed at the start date by the script itself; nothing is moved;
+- **start before the valuation date**: a seasoned product. Every event on or before the valuation date is replayed by `ScriptedProduct` on the **historical fixings read from the `data-ingest` database** (the closes the portfolio already reads). A missing close is an explicit error naming the date and the ticker, with no substitute (CLAUDE.md, market data). **A product already expired is answered with its settlement** (the maintainer, 2026-12-12, Q3). Every date is past, so nothing is priced: the response lists each flow the fixings determined, at its payment date and not compounded (the portfolio's convention for paid flows), labelled "settled", with no greeks and no method. It is never presented as a price. The method selector is then disabled with that reason.
+
+`_start_today`, which moves the first date onto the valuation date, disappears: the start date is the term sheet's.
+
+**D4. The method is the user's choice.** The Pricing page keeps the Analytic / PDE / Monte Carlo selector. A method that cannot price the (product, model, start case) triple is shown greyed out with its reason ("Analytic: no closed form for an autocall", "PDE: seasoned Asians not covered"). If a request asks for a method outside its coverage, the API answers with an explicit error. **It never prices with another method in its place.** When a product opens, the page **preselects the PDE when the PDE's table covers it, Monte Carlo otherwise** (the maintainer, 2026-12-12, Q1). The Analytic method is never preselected; the user picks it. So the European call, today opened on its closed form (`DEFAULT_PRODUCT_KEY`), opens on the PDE.
+
+**D5. Analytic and PDE are tables of templates, declaring their coverage.** Monte Carlo prices any script. A closed form or the 1D PDE prices a template it recognises, which is what `pde_library.py` and the `analytic` branch of `/price/scripted-product` already do by slug. Each entry of these tables declares:
+- the models it covers;
+- the start cases it covers (now, later, already);
+- for "already", a **state from fixings** function: what the past has fixed, as constants of the remaining problem. For example: a vanilla needs nothing; a barrier is already knocked or not; an Asian has an accumulated average; a variance swap has a realised sum of ln² and a last fixing (#573);
+- for "later", the forward-start form where one exists (Rubinstein 1991 for the vanilla); otherwise the case is not covered.
+
+The selector's greyed-out states (D4) are read from these declarations, not written in the front end.
+
+**D6. Every table entry is checked against the Monte Carlo of the same script.** For each (template, method) entry and each start case it declares, a test prices the same term sheet by that method and by Monte Carlo, within the Monte Carlo's error. Because both read one term sheet, a disagreement can only come from the method, never from two versions of the terms.
+
+**D7. One payoff writer.** The `.qms` templates are the only definition of a payoff on the API side. `scripted_payoffs.py` is deleted once the portfolio's legacy positions are migrated (lot 4). **The API is cleaned** (the maintainer, 2026-12-12, Q2): the 29 hand-written routes and their `*Request` schemas leave it, with the C++ `script_builders` adapters they call. The hand-written C++ engines stay, as oracles for the tests. Valuation replay (`valuation.py`, `replay.py`) then replays an event recorded through a retired route by converting its request into the equivalent term sheet, with the same mapping as lot 4's migration. A request with no equivalent is answered "not replayable: route retired on <date>", with the recorded result shown, and is never priced by another path.
+
+## 4. Lots
+
+Each lot is one PR; the maintainer reviews it before the next starts.
+
+**Lot 1 — Schedules by dates or by interval.** Each template declares its date roles in its header. `ScriptedProductRequest` gains `start` (a date) and, per date role, `dates` or `interval` (start, end or tenor, frequency, calendar, convention). `maturity` in years stays as the interval's shorthand. `render` builds the dated script from them. Tests: for every template, the regular form of its default schedule renders exactly the template's dates; explicit dates are kept as given; an inconsistent schedule (dates out of order, end before start) gives a 422.
+
+**Lot 2 — Start later and already started, by Monte Carlo.** The scripted route takes the start from the term sheet (`_start_today` removed). Past events read their fixings from the database through one function, which the portfolio's `ScriptSpec` marks then also use. The Pricing form gets a start date and a schedule mode. Tests:
+- a forward-start European priced through `european-call` started later equals the `forward-start-call` template;
+- a seasoned product on recorded closes equals the same script priced with the fixings passed by hand;
+- a missing close gives an explicit error;
+- an expired product returns its settled flows (a European: `max(S_T - K, 0)` on the stored close; an autocall called early: its coupons and its redemption at their dates), with no price and no greeks;
+- a product priced on its start date is unchanged against today's price (the page's numbers do not move for the default case).
+
+**Lot 3 — Coverage of the Analytic and PDE tables.** Coverage declarations (D5), the API errors (D4), the greyed-out selector, the state-from-fixings functions:
+- vanilla: now, later (Rubinstein), already;
+- digital: now, already;
+- the PDE's barriers and one-touch: knocked or not;
+- variance swap: the realised part, for the Analytic engine.
+
+The cross-tests of D6 run for every entry and every start case it declares.
+
+**Lot 4 — The portfolio on term sheets only.** First, count the legacy `DerivativeSpec` positions in production portfolios. Then migrate every one to a `ScriptSpec` rendered from its template, with the booking date as start. This covers autocall, mountain, variance, volatility and dispersion swaps, basket and rainbow. The re-basing fallback of `_mark_derivative` and `scripted_payoffs.py` are then removed. This closes the portfolio side of #573. Tests: a migrated position marks on its booking date as the legacy pricer did; mid-life, its mark moves with the realised path.
+
+**Lot 5 — Cleaning the API** (D7). The hand-written routes, their schemas, their `valuation.PRODUCTS` entries and the C++ `script_builders` adapters are removed; `web/openapi.json` and `schema.gen.ts` are regenerated. Replay converts old events to term sheets (D7). `kernel_warmup.py` then warms only what the site prices. Tests: every event type recorded in the replay fixtures either replays to its recorded value through a term sheet or is reported as not replayable; no test or caller still reaches a removed route.
+
+## 5. Acceptance
+
+- Any template of the library is priced on the Pricing page with explicit dates or a regular interval, started now, later or already. The same term sheet booked in the portfolio marks to the same number on the same date.
+- The method selector offers Analytic, PDE and Monte Carlo. Each method is enabled or greyed out with a reason from its table's declaration. No request is priced by a method other than the one asked for.
+- Every (template, method, start case) entry has its cross-test against the Monte Carlo of the same script.
+- No payoff is written in two places on the API side. The hand-written C++ engines remain, as oracles only.
+
+## 6. Out of scope
+
+- Seasoned multi-underlying scripts and quantos in the portfolio: no correlated history is stored (existing limitation of `portfolio_scripts.py`). They stay refused at booking, and the Pricing page refuses them for a past start with the same reason.
+- A past **valuation** date on the Pricing page, meaning the market as it was on that day. Pricing a started product uses today's market and the past fixings. The backtest's point-in-time reads (WP 24) could provide it later.
+- Compiling arbitrary scripts to the PDE (WP 33, D1). The PDE stays a table of recognised templates here.
+
+## 7. Open questions for the maintainer
+
+- **Q1. Preselected method.** *Answered (2026-12-12)*: the PDE when it covers the product, Monte Carlo otherwise (D4).
+- **Q2. The hand-written API routes.** *Answered (2026-12-12)*: clean the API; replay goes through term sheets (D7, lot 5).
+- **Q3. Expired products.** *Answered (2026-12-12)*: show the settlement, each flow at its payment date, not compounded (D3, lot 2).

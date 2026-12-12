@@ -134,7 +134,15 @@ class AsianRequest(BaseModel):
     vol: float = Field(..., gt=0.0)
     is_call: bool
     average_type: AsianAverageType = AsianAverageType.arithmetic
-    engine: EngineType = EngineType.analytic
+    engine: EngineType = Field(
+        EngineType.pde,
+        description=(
+            "pde (default): Vecer's PDE, exact to about 1e-9, on the Monte Carlo's daily fixing dates "
+            "(round(252 T)); mc: Monte Carlo on the same dates; analytic: Turnbull-Wakeman's approximation on "
+            "the continuous average, up to 2.6 % high. A geometric Asian is always priced by its exact closed "
+            "form unless engine='mc'."
+        ),
+    )
     n_paths: int = 200000
     seed: int = 1
     mc_epsilon: float = 0.0
@@ -1578,6 +1586,16 @@ class MountainRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _check_observation_window(
+    product: str, maturity: float, dates: List[float]
+) -> None:
+    """Observation dates lie in (0, maturity], as the library requires of
+    every engine (#540); the relative tolerance admits dates computed in
+    floating point."""
+    if any(not (t > 0.0) or not (t <= maturity * (1.0 + 1e-12)) for t in dates):
+        raise ValueError(f"{product}: observation dates must lie in (0, maturity]")
+
+
 class VarianceSwapRequest(BaseModel):
     spot: float = Field(..., gt=0.0)
     rate: float
@@ -1590,6 +1608,11 @@ class VarianceSwapRequest(BaseModel):
     engine: EngineType = EngineType.analytic
     n_paths: int = 200000
     seed: int = 1
+
+    @model_validator(mode="after")
+    def _observation_window(self):
+        _check_observation_window("VarianceSwap", self.maturity, self.observation_dates)
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -1608,6 +1631,13 @@ class VolatilitySwapRequest(BaseModel):
     observation_dates: List[float] = Field(default_factory=list)
     n_paths: int = 200000
     seed: int = 1
+
+    @model_validator(mode="after")
+    def _observation_window(self):
+        _check_observation_window(
+            "VolatilitySwap", self.maturity, self.observation_dates
+        )
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -1628,6 +1658,13 @@ class DispersionSwapRequest(BaseModel):
     observation_dates: List[float] = Field(default_factory=list)
     n_paths: int = 200000
     seed: int = 1
+
+    @model_validator(mode="after")
+    def _observation_window(self):
+        _check_observation_window(
+            "DispersionSwap", self.maturity, self.observation_dates
+        )
+        return self
 
 
 # ---------------------------------------------------------------------------

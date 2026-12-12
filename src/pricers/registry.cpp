@@ -163,6 +163,14 @@ namespace quantModeling
                 });
 
             r.register_pricer(
+                {InstrumentKind::EquityAsianOption, ModelKind::BlackScholes, EngineKind::PDEFiniteDifference},
+                [](const PricingRequest &request)
+                {
+                    const auto &in = std::get<AsianBSInput>(request.input);
+                    return price_equity_asian_bs(in, EngineKind::PDEFiniteDifference);
+                });
+
+            r.register_pricer(
                 {InstrumentKind::EquityAsianOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
                 [](const PricingRequest &request)
                 {

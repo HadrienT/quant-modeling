@@ -12,9 +12,24 @@ namespace quantModeling
 
     struct HestonCOSSettings
     {
-        std::size_t n_terms = 160; ///< N in Fang & Oosterlee's cosine-series truncation; convergence is exponential in N for a smooth density
-        Real truncation_L = 10.0;  ///< integration-range half-width in cumulant-std-dev units; (49) in the paper, accurate for ttm in [0.1, 10]
-        Real cumulant_step = 1e-4; ///< finite-difference step for the numerically-estimated cumulants -- see heston_cos_price's doc comment
+        /// N in Fang & Oosterlee's cosine-series truncation, the fewest terms
+        /// summed: convergence is exponential in N for a smooth density.
+        std::size_t n_terms = 160;
+        /// The range [c1 - L w, c1 + L w] with w = sqrt(c2 + sqrt(c4)),
+        /// Fang & Oosterlee's (49) (#471). With w = sqrt(c2) alone, as before,
+        /// a fat tail (vol of vol high next to the Feller bound, as SPY's
+        /// fits have) fell outside: 1.4 % low on a 120 call, 1e-7 to 5e-7 even
+        /// on ordinary parameters. The paper's L = 10 still leaves 2.2e-8 on
+        /// its own T = 1 case and 5.2e-9 on Kahl-Jaeckel's; L = 12 4e-10 and
+        /// 1e-10; L = 14 8e-12 and 1.4e-12, N following through tail_tolerance.
+        Real truncation_L = 14.0;
+        Real cumulant_step = 1e-4; ///< finite-difference step for c1 and c2 -- see heston_cos_price's doc comment
+        /// N doubles from n_terms while the last term's scale, |phi(omega_N)|
+        /// / omega_N^2 (a put's U_k decays as 1 / omega^2), exceeds this, up
+        /// to max_terms (#471): 160 terms on ordinary parameters, 1024 where
+        /// the characteristic function decays slowly (Feller violated tenfold).
+        Real tail_tolerance = 1e-12;
+        std::size_t max_terms = 8192;
     };
 
     /**
@@ -34,8 +49,9 @@ namespace quantModeling
      * log-forward coordinate the series is built in, which introduces a
      * cancellation error that a bounded put payoff does not suffer from.
      *
-     * The truncation range [a,b] = [x + c1 - L*sqrt(c2), x + c1 + L*sqrt(c2)]
-     * (x = ln(forward/strike)) needs the first two cumulants, c1 and c2, of
+     * The truncation range [a,b] = [x + c1 - L*w, x + c1 + L*w], with
+     * w = sqrt(c2 + sqrt(c4)) (the paper's (49)) and x = ln(forward/strike),
+     * needs the cumulants c1, c2 and c4 of
      * the log-return distribution. Fang & Oosterlee's Appendix A gives a
      * closed form for Heston's c1 and c2 (and none at all for c4, which
      * (49) also calls for) -- but that c2 expression is long, dense, and a
@@ -67,7 +83,7 @@ namespace quantModeling
     /**
      * heston_cos_price for several strikes of one maturity at once -- the
      * shape a calibration asks for (a smile per maturity). The range width
-     * b - a = 2 L sqrt(c2) and the offset x - a = L sqrt(c2) - c1 do not
+     * b - a = 2 L w and the offset x - a = L w - c1 do not
      * depend on the strike, so the characteristic function is evaluated
      * once per series term and shared by every strike: only the payoff
      * coefficients U_k (which depend on a, hence on K) are per strike.

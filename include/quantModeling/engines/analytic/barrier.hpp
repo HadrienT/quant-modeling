@@ -36,7 +36,11 @@ namespace quantModeling
      *        maturity), by Broadie, Glasserman & Kou (1997)'s continuity
      *        correction: the continuous formula with the barrier moved away
      *        from the spot by e^{+-beta sigma sqrt(T/m)},
-     *        beta = -zeta(1/2)/sqrt(2 pi) ~ 0.5826. Its error is o(1/sqrt(m)).
+     *        beta = -zeta(1/2)/sqrt(2 pi) ~ 0.5826. Its error is o(1/sqrt(m)),
+     *        but large with the barrier near the spot: -9.8 % at 1 %, -16 % at
+     *        0.1 % on five dates (Fusai, Abrahams & Sgarra 2006). An
+     *        approximation; the registry prices discrete monitoring with the
+     *        exact discrete_barrier_quadrature (discrete_barrier.hpp, #490).
      */
     Real broadie_glasserman_kou_barrier(const BarrierClosedFormTerms &terms, int monitoring_dates);
 

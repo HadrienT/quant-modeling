@@ -36,6 +36,7 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/analytic/barrier.hpp"
+#include "quantModeling/engines/analytic/discrete_barrier.hpp"
 #include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
 #include "quantModeling/pricers/registry.hpp"
 #include "support/discrete_barrier_oracle.hpp"
@@ -431,9 +432,13 @@ namespace quantModeling
                 PricingRequest{InstrumentKind::EquityBarrierOption, ModelKind::BlackScholes, e, PricingInput{in}});
         }
 
-        /// What the PDE reaches at 3200 cells and 16 steps per interval on
-        /// Fusai's rows (H at 1 % or less from the spot is the hard case).
-        constexpr double kPdeFusaiTolerance = 5e-4; // largest measured 4.1e-4, H = 99.9
+        /// What the PDE reaches at 3200 cells and 32 steps per interval on
+        /// Fusai's rows: 4.1e-4 at H = 99.9 before #489's grid, 9.3e-5 at
+        /// worst since (m = 100, the time error of 32 steps a date).
+        constexpr double kPdeFusaiTolerance = 1.5e-4;
+
+        /// What the quadrature engine adds to Fusai's rounding (measured below).
+        constexpr double kQuadratureError = 1e-9;
 
         PdeLocalVolInput fusai_pde(int m, double H, int cells, int steps)
         {
@@ -459,9 +464,9 @@ namespace quantModeling
     {
         // 3200 cells and 32 time steps per monitoring interval. Each date
         // knocks the solution out below the barrier, a discontinuity the
-        // scheme smooths with Rannacher steps; with fewer steps per interval
-        // the time error dominates (measured on m = 100: 3.6e-2 at 2 steps,
-        // 7.1e-3 at 4, 2.5e-3 at 8, 1.3e-3 at 16 with 800 cells; issue #489).
+        // scheme smooths with Rannacher steps; the time error is second order
+        // in the steps of an interval (on m = 100 with the old grid: 3.6e-2
+        // at 2 steps, 7.1e-3 at 4, 2.5e-3 at 8, 1.3e-3 at 16; issue #489).
         for (const auto &row : kFusaiExact)
         {
             if (row.m > 100)
@@ -473,22 +478,41 @@ namespace quantModeling
         }
     }
 
+    TEST(DiscreteBarrierEngines, RegistryPdeDefaultsHoldEveryRow)
+    {
+        // The registry's PDE at its defaults (800 cells, 400 steps): until
+        // #489 400 steps were spread over the dates whatever their number, so
+        // m = 1000 got one step a date (2.8e-2 off) and m = 100 four (7.1e-3).
+        // The solver now gives every interval 32 steps at least and
+        // concentrates its grid at the barrier: 1.3e-4 at worst (m = 5,
+        // H = 99.9), 1.5e-5 at m = 1000.
+        for (const auto &row : kFusaiExact)
+        {
+            auto in = fusai_input(row.m, row.H);
+            const double v = registry_barrier(in, EngineKind::PDEFiniteDifference).npv;
+            const std::string id = "pde_registry_fusai_m" + std::to_string(row.m) + "_H" + std::to_string(row.H);
+            record_margin(id, v, row.price, 2e-4 + row.rounding);
+            EXPECT_NEAR(v, row.price, 2e-4 + row.rounding) << id;
+        }
+    }
+
     TEST(DiscreteBarrierEngines, PdeIsSecondOrderInSpace)
     {
-        // m = 5, H = 99 (1 % below the spot): 800 -> 1600 -> 3200 cells with
-        // 80 steps per interval.
+        // m = 5, H = 99 (1 % below the spot), 1600 steps per interval so that
+        // space dominates. Since #489 the grid concentrates around a discrete
+        // barrier at a tenth of the usual width: the error is no longer even
+        // from one refinement to the next (measured 1.8e-4, 9.6e-5, 1.8e-5,
+        // 1.8e-6 at 200 to 1600 cells), so the order is taken over the three
+        // doublings, 2.2.
         const double exact = 4.4891724312;
-        double previous = 0.0;
-        for (int cells : {800, 1600, 3200})
-        {
-            const double err = std::abs(price_pde_local_vol(fusai_pde(5, 99.0, cells, 400)).npv - exact);
-            if (previous > 0.0)
-            {
-                std::cout << "[order] cells=" << cells << " order=" << std::log2(previous / err) << "\n";
-                EXPECT_GT(std::log2(previous / err), 1.6) << "cells=" << cells;
-            }
-            previous = err;
-        }
+        const auto err = [&](int cells)
+        { return std::abs(price_pde_local_vol(fusai_pde(5, 99.0, cells, 8000)).npv - exact); };
+        const double coarse = err(200), fine = err(1600);
+        const double order = std::log2(coarse / fine) / 3.0;
+        std::cout << "[order] 200 -> 1600 cells: " << coarse << " -> " << fine << ", order " << order << "\n";
+        EXPECT_GT(order, 1.8);
+        // At the registry's 800 cells and 80 steps a date: 3.8e-5.
+        EXPECT_LT(std::abs(price_pde_local_vol(fusai_pde(5, 99.0, 800, 400)).npv - exact), 5e-5);
     }
 
     TEST(DiscreteBarrierEngines, MonteCarloOnDatesIsUnbiased)
@@ -508,19 +532,162 @@ namespace quantModeling
         }
     }
 
-    TEST(DiscreteBarrierEngines, AnalyticShiftIsAnApproximationNearTheSpot)
+    TEST(DiscreteBarrierEngines, AnalyticReproducesFusaiAbrahamsSgarra)
     {
-        // The registry's Analytic engine prices a discrete barrier by the
-        // Broadie-Glasserman-Kou shift: accurate far from the spot, not close
-        // to it, as the paper says (their Table 2.2) and Fusai's Table V
-        // shows. Measured: 5.2e-3 at H = 90, m = 5; 0.44 at H = 99 (-9.8 %);
-        // 0.67 at H = 99.9 (-16 %); 5.8e-5 at H = 99, m = 1000. Issue #490.
-        const double far = registry_barrier(fusai_input(5, 90.0), EngineKind::Analytic).npv;
-        EXPECT_NEAR(far, 6.24292, 6e-3);
-        const double near = registry_barrier(fusai_input(5, 99.0), EngineKind::Analytic).npv;
-        EXPECT_NEAR(near, 4.4891724312 - 0.4396654, 1e-6) << "the known error moved: re-measure";
-        const double frequent = registry_barrier(fusai_input(1000, 99.0), EngineKind::Analytic).npv;
-        EXPECT_NEAR(frequent, 1.4334240496, 1e-4);
+        // The registry's Analytic engine without the bridge is the backward
+        // quadrature of discrete_barrier.hpp (#490): every row of Fusai et
+        // al., m = 1000 included, to their printed digits.
+        for (const auto &row : kFusaiExact)
+        {
+            const double v = registry_barrier(fusai_input(row.m, row.H), EngineKind::Analytic).npv;
+            const double tol = row.rounding + kQuadratureError;
+            const std::string id = "quadrature_fusai_m" + std::to_string(row.m) + "_H" + std::to_string(row.H);
+            record_margin(id, v, row.price, tol);
+            EXPECT_NEAR(v, row.price, tol) << id;
+        }
+    }
+
+    TEST(DiscreteBarrierEngines, ShiftIsAnApproximationNearTheSpot)
+    {
+        // Broadie-Glasserman-Kou's shifted barrier, which the Analytic engine
+        // used before #490: accurate far from the spot, not close to it, as
+        // the paper says (their Table 2.2) and Fusai's Table V shows.
+        // Measured: 5.2e-3 at H = 90, m = 5; 0.44 at H = 99 (-9.8 %); 0.67 at
+        // H = 99.9 (-16 %); 5.8e-5 at H = 99, m = 1000.
+        EXPECT_NEAR(broadie_glasserman_kou_barrier(dao_call(90.0), 5), 6.24292, 6e-3);
+        EXPECT_NEAR(broadie_glasserman_kou_barrier(dao_call(99.0), 5), 4.4891724312 - 0.4396654, 1e-6)
+            << "the known error moved: re-measure";
+        EXPECT_NEAR(broadie_glasserman_kou_barrier(dao_call(99.0), 1000), 1.4334240496, 1e-4);
+    }
+
+    TEST(DiscreteBarrierEngines, QuadratureMatchesTheOracleOnEveryContract)
+    {
+        // Down and up, call and put, in and out, a rebate, a dividend yield,
+        // the barrier on either side of the strike; the oracle is good to
+        // about 5e-8 (kOracleError).
+        const DiscreteBarrierOracle o{100.0, 0.05, 0.02, 0.25, 0.75, 12};
+        const BarrierType types[] = {BarrierType::DownAndOut, BarrierType::DownAndIn, BarrierType::UpAndOut,
+                                     BarrierType::UpAndIn};
+        for (const BarrierType type : types)
+        {
+            const bool up = type == BarrierType::UpAndOut || type == BarrierType::UpAndIn;
+            const bool in = type == BarrierType::DownAndIn || type == BarrierType::UpAndIn;
+            for (const double H : up ? std::vector<double>{101.0, 110.0, 125.0} : std::vector<double>{80.0, 95.0, 99.5})
+                for (const bool call : {true, false})
+                    for (const double K : {90.0, 105.0})
+                        for (const double rebate : {0.0, 3.0})
+                        {
+                            BarrierClosedFormTerms t;
+                            t.type = type;
+                            t.is_call = call;
+                            t.spot = o.S;
+                            t.strike = K;
+                            t.barrier = H;
+                            t.rebate = rebate;
+                            t.maturity = o.T;
+                            t.rate = o.r;
+                            t.dividend = o.q;
+                            t.vol = o.sigma;
+                            const double v = discrete_barrier_quadrature(t, o.m, false).npv;
+                            const double ref = in ? o.knock_in(call, K, H, rebate) : o.knock_out(call, K, H, rebate);
+                            EXPECT_NEAR(v, ref, 1e-7) << "type=" << static_cast<int>(type) << " H=" << H
+                                                      << " call=" << call << " K=" << K << " R=" << rebate;
+                        }
+        }
+    }
+
+    TEST(DiscreteBarrierEngines, QuadratureIsFastAndConvergedOnTheDefaultDates)
+    {
+        // One date is a closed form; it and the recursion meet at m = 2 the
+        // oracle too. Knock-outs on m dates are worth more than on 2m dates
+        // (a subset of them), and less than the vanilla.
+        BarrierClosedFormTerms t = dao_call(95.0);
+        const DiscreteBarrierOracle o{kS, kR, 0.0, kVol, kT, 1};
+        EXPECT_NEAR(discrete_barrier_quadrature(t, 1, false).npv, o.knock_out(true, kK, 95.0), 1e-8);
+        const DiscreteBarrierOracle o2{kS, kR, 0.0, kVol, kT, 2};
+        EXPECT_NEAR(discrete_barrier_quadrature(t, 2, false).npv, o2.knock_out(true, kK, 95.0), 1e-8);
+        double previous = o.vanilla(true, kK);
+        for (int m : {1, 2, 4, 8, 16, 32, 64, 128, 256})
+        {
+            const double v = discrete_barrier_quadrature(t, m, false).npv;
+            EXPECT_LT(v, previous) << "m=" << m;
+            previous = v;
+        }
+        EXPECT_GT(previous, reiner_rubinstein_barrier(t));
+    }
+
+    TEST(DiscreteBarrierEngines, QuadratureGreeksMatchDifferences)
+    {
+        // Delta and gamma come from the derivatives of the first interval,
+        // vega, rho and theta from central differences on fixed nodes;
+        // the reference is Richardson-extrapolated central differences of
+        // the price itself, good to about 1e-8. An up-and-in put with a
+        // rebate and a dividend, and Fusai's down-and-out call near the
+        // barrier, on 1 date (automatic differentiation) and on 12.
+        BarrierClosedFormTerms a;
+        a.type = BarrierType::UpAndIn;
+        a.is_call = false;
+        a.spot = 100.0;
+        a.strike = 105.0;
+        a.barrier = 115.0;
+        a.rebate = 2.0;
+        a.maturity = 0.75;
+        a.rate = 0.05;
+        a.dividend = 0.02;
+        a.vol = 0.25;
+        for (const auto &base : {a, dao_call(97.0)})
+            for (int m : {1, 12})
+            {
+                const PricingResult g = discrete_barrier_quadrature(base, m, true);
+                auto price = [&](auto bump)
+                {
+                    BarrierClosedFormTerms t = base;
+                    bump(t);
+                    return discrete_barrier_quadrature(t, m, false).npv;
+                };
+                // Richardson on h and h / 2 of central differences.
+                auto first = [&](auto set, double h)
+                {
+                    auto d = [&](double e)
+                    { return (price([&](auto &t)
+                                    { set(t, e); }) -
+                              price([&](auto &t)
+                                    { set(t, -e); })) /
+                             (2.0 * e); };
+                    return (4.0 * d(h / 2) - d(h)) / 3.0;
+                };
+                const double v0 = g.npv;
+                auto second_spot = [&](double h)
+                {
+                    auto d = [&](double e)
+                    {
+                        return (price([&](auto &t)
+                                      { t.spot += e; }) -
+                                2.0 * v0 + price([&](auto &t)
+                                                 { t.spot -= e; })) /
+                               (e * e);
+                    };
+                    return (4.0 * d(h / 2) - d(h)) / 3.0;
+                };
+                const std::string id = "type=" + std::to_string(static_cast<int>(base.type)) + " m=" + std::to_string(m);
+                EXPECT_NEAR(*g.greeks.delta, first([](auto &t, double e)
+                                                   { t.spot += e; }, 0.05),
+                            1e-8)
+                    << id;
+                EXPECT_NEAR(*g.greeks.gamma, second_spot(0.1), 2e-7) << id;
+                EXPECT_NEAR(*g.greeks.vega, first([](auto &t, double e)
+                                                  { t.vol += e; }, 1e-3),
+                            1e-7)
+                    << id;
+                EXPECT_NEAR(*g.greeks.rho, first([](auto &t, double e)
+                                                 { t.rate += e; }, 1e-3),
+                            1e-7)
+                    << id;
+                EXPECT_NEAR(*g.greeks.theta, -first([](auto &t, double e)
+                                                    { t.maturity += e; }, 1e-3),
+                            1e-7)
+                    << id;
+            }
     }
 
     TEST(DiscreteBarrierEngines, PdeDoubleKnockOutMatchesFusai)

@@ -13,11 +13,11 @@ namespace quantModeling
     /**
      * @brief Binomial tree engine for vanilla options
      *
-     * Implements Cox-Ross-Rubinstein (CRR) binomial tree model with:
-     * - N time steps (configurable, default 100)
-     * - Works with any ILocalVolModel (Black-Scholes, local vol surfaces, etc.)
-     * - Supports both American and European exercise styles
-     * - Backward induction from maturity with early exercise check
+     * The lattice is PricingSettings::tree_method (#487): Cox-Ross-Rubinstein,
+     * Leisen-Reimer, or Broadie-Detemple's BBSR. It uses the model's spot,
+     * rate, yield and a single volatility, on PricingSettings::tree_steps
+     * steps, for European and American exercise. Greeks are central
+     * differences of the tree price, with the tree rebuilt at each bump.
      */
     class BinomialVanillaEngine final : public EngineBase
     {

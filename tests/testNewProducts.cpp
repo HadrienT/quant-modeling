@@ -1220,3 +1220,61 @@ TEST(CommodityOptionAnalytic, ZeroMaturityThrows)
     in.is_call = true;
     EXPECT_THROW(price_commodity_option_analytic(in), InvalidInput);
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  Observation dates outside (0, T]: the Monte Carlo refuses them as the
+//  Analytic engine does (#540)
+// ═════════════════════════════════════════════════════════════════════════════
+
+namespace
+{
+    const std::vector<std::vector<Time>> kDatesOutsideTheWindow = {{0.0, 0.5, 1.0}, {0.5, 1.0, 1.5}, {-0.25, 0.5}};
+} // namespace
+
+TEST(RealisedVarianceMC, VarianceSwapRefusesDatesOutsideTheWindow)
+{
+    VarianceSwapBSInput in;
+    in.spot = 100.0;
+    in.rate = 0.05;
+    in.vol = 0.20;
+    in.maturity = 1.0;
+    in.strike_var = 0.04;
+    for (const auto &dates : kDatesOutsideTheWindow)
+    {
+        in.observation_dates = dates;
+        EXPECT_THROW(price_variance_swap_bs_mc(in), InvalidInput);
+        EXPECT_THROW(price_variance_swap_bs_analytic(in), InvalidInput); // the two engines agree
+    }
+}
+
+TEST(RealisedVarianceMC, VolatilitySwapRefusesDatesOutsideTheWindow)
+{
+    VolatilitySwapBSInput in;
+    in.spot = 100.0;
+    in.rate = 0.05;
+    in.vol = 0.20;
+    in.maturity = 1.0;
+    in.strike_vol = 0.20;
+    for (const auto &dates : kDatesOutsideTheWindow)
+    {
+        in.observation_dates = dates;
+        EXPECT_THROW(price_volatility_swap_bs_mc(in), InvalidInput);
+    }
+}
+
+TEST(RealisedVarianceMC, DispersionRefusesDatesOutsideTheWindow)
+{
+    DispersionBSInput in;
+    in.spots = {100.0, 100.0};
+    in.vols = {0.30, 0.30};
+    in.dividends = {0.0, 0.0};
+    in.weights = {0.5, 0.5};
+    in.correlations = {{1.0, 0.5}, {0.5, 1.0}};
+    in.maturity = 1.0;
+    in.rate = 0.05;
+    for (const auto &dates : kDatesOutsideTheWindow)
+    {
+        in.observation_dates = dates;
+        EXPECT_THROW(price_dispersion_bs_mc(in), InvalidInput);
+    }
+}

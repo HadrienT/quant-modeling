@@ -156,7 +156,7 @@ PRODUCTS: dict[str, Product] = {
         lambda req: "mc" if req.engine.value == "mc" else _tree(req),
     ),
     "asian": Product(
-        s.AsianRequest, ps.price_asian, _const("black_scholes"), _mc_or_analytic
+        s.AsianRequest, ps.price_asian, _const("black_scholes"), ps.asian_engine
     ),
     "dated_asian": Product(
         s.DatedAsianRequest,

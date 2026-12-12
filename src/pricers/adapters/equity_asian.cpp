@@ -1,6 +1,7 @@
 #include "quantModeling/pricers/adapters/equity_asian.hpp"
 
 #include "quantModeling/engines/analytic/asian.hpp"
+#include "quantModeling/engines/pde/asian_vecer.hpp"
 #include "quantModeling/instruments/equity/asian.hpp"
 #include "quantModeling/models/equity/black_scholes.hpp"
 #include "quantModeling/pricers/context.hpp"
@@ -53,8 +54,20 @@ namespace quantModeling
 
         PricingContext ctx{market, settings, model};
 
+        if (engine == EngineKind::PDEFiniteDifference)
+        {
+            // Vecer's PDE on the Monte Carlo's fixing dates (#493).
+            if (in.average_type != AsianAverageType::Arithmetic)
+                throw UnsupportedInstrument(
+                    "The PDE engine prices arithmetic Asians; the geometric Asian is the Analytic engine's closed form");
+            BSArithmeticAsianPdeEngine pde_engine(ctx, asian_bs_fixing_times(in.maturity), in.compute_greeks);
+            return price(opt, pde_engine);
+        }
+
         if (in.average_type == AsianAverageType::Arithmetic)
         {
+            // Turnbull-Wakeman: a moment-matching approximation on the
+            // continuous average, up to 2.6 % high (#493).
             BSEuroArithmeticAsianAnalyticEngine analytic_engine(ctx);
             return price(opt, analytic_engine);
         }

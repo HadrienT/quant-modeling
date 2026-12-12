@@ -2,6 +2,7 @@
 #include "quantModeling/pricers/adapters/equity_barrier_lv.hpp"
 
 #include "quantModeling/engines/analytic/barrier.hpp"
+#include "quantModeling/engines/analytic/discrete_barrier.hpp"
 #include "quantModeling/engines/pde/pde_engine_1d.hpp"
 #include "quantModeling/models/equity/black_scholes.hpp"
 #include "quantModeling/pricers/pricer.hpp"
@@ -108,10 +109,10 @@ namespace quantModeling
             t.rate = in.rate;
             t.dividend = in.dividend;
             t.vol = in.vol;
-            PricingResult out = barrier_closed_form(t, in.brownian_bridge ? 0 : dates);
-            out.diagnostics = in.brownian_bridge ? "Reiner-Rubinstein closed form, continuous monitoring"
-                                                 : "Broadie-Glasserman-Kou closed form, " + std::to_string(dates) +
-                                                       " dates";
+            if (!in.brownian_bridge)
+                return discrete_barrier_quadrature(t, dates, in.compute_greeks); // exact on the dates (#490)
+            PricingResult out = barrier_closed_form(t, 0);
+            out.diagnostics = "Reiner-Rubinstein closed form, continuous monitoring";
             return out;
         }
         if (engine != EngineKind::PDEFiniteDifference)

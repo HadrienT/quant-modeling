@@ -29,10 +29,17 @@ namespace quantModeling
             return s;
         }
 
-        /// The engine's schedule as calendar days.
-        std::vector<int> schedule(Time maturity, const std::vector<Time> &observations)
+        /// The engine's schedule as calendar days. Observation dates must lie in
+        /// (0, maturity], as the Analytic engine requires (#540): a 0 used to
+        /// become a one-hour return, and a date past the maturity widened the
+        /// window still annualised by the maturity. The tolerance on the
+        /// maturity is relative, for dates computed in floating point.
+        std::vector<int> schedule(const char *product, Time maturity, const std::vector<Time> &observations)
         {
             std::set<int> days;
+            for (Time t : observations)
+                if (!(t > 0.0) || !(t <= maturity * (1.0 + 1e-12)))
+                    throw InvalidInput(std::string(product) + ": observation dates must lie in (0, maturity]");
             if (!observations.empty())
                 for (Time t : observations)
                     days.insert(std::max(1, ticks_for(t)));
@@ -59,7 +66,8 @@ namespace quantModeling
             route.model.rate = rate;
             route.model.dividend = dividend;
             route.model.vol = vol;
-            const std::vector<int> dates = schedule(maturity, observations);
+            const std::vector<int> dates =
+                schedule(volatility ? "VolatilitySwap" : "VarianceSwap", maturity, observations);
             const int pay = ticks_for(maturity);
             route.name = std::string(volatility ? "volatility swap, " : "variance swap, ") +
                          std::to_string(dates.size()) + " observations";
@@ -110,7 +118,7 @@ namespace quantModeling
             for (std::size_t j = 0; j < n; ++j)
                 m.correlation.push_back(in.correlations.empty() ? (i == j ? 1.0 : 0.0) : in.correlations[i][j]);
         }
-        const std::vector<int> dates = schedule(in.maturity, in.observation_dates);
+        const std::vector<int> dates = schedule("DispersionSwap", in.maturity, in.observation_dates);
         const int pay = ticks_for(in.maturity);
         route.name = "dispersion swap on " + std::to_string(n) + " assets, " + std::to_string(dates.size()) +
                      " observations";

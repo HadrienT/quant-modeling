@@ -55,9 +55,8 @@ namespace quantModeling
         return default_registry().price(request);
     }
 
-    static PricingResult price_asian_impl(const AsianBSInput &in, bool use_mc)
+    static PricingResult price_asian_impl(const AsianBSInput &in, EngineKind engine)
     {
-        const EngineKind engine = use_mc ? EngineKind::MonteCarlo : EngineKind::Analytic;
         PricingRequest request{
             InstrumentKind::EquityAsianOption,
             ModelKind::BlackScholes,
@@ -390,13 +389,19 @@ static py::dict price_american_vanilla_bs_trinomial(const quantModeling::America
 
 static py::dict price_asian_bs_analytic(const quantModeling::AsianBSInput &in)
 {
-    auto res = quantModeling::price_asian_impl(in, false);
+    auto res = quantModeling::price_asian_impl(in, quantModeling::EngineKind::Analytic);
     return pricing_result_to_dict(res);
 }
 
 static py::dict price_asian_bs_mc(const quantModeling::AsianBSInput &in)
 {
-    auto res = quantModeling::price_asian_impl(in, true);
+    auto res = quantModeling::price_asian_impl(in, quantModeling::EngineKind::MonteCarlo);
+    return pricing_result_to_dict(res);
+}
+
+static py::dict price_asian_bs_pde(const quantModeling::AsianBSInput &in)
+{
+    auto res = quantModeling::price_asian_impl(in, quantModeling::EngineKind::PDEFiniteDifference);
     return pricing_result_to_dict(res);
 }
 
@@ -485,7 +490,11 @@ void register_pricing(py::module_ &m)
     m.def("price_american_vanilla_bs_trinomial", &price_american_vanilla_bs_trinomial,
           "Price American vanilla option under Black-Scholes (Trinomial tree).");
     m.def("price_asian_bs_analytic", &price_asian_bs_analytic,
-          "Price Asian option under Black-Scholes (analytic).");
+          "Price Asian option under Black-Scholes (analytic): the geometric Asian's closed form; the arithmetic "
+          "one is Turnbull-Wakeman's moment-matching approximation on the continuous average, up to 2.6 % high.");
+    m.def("price_asian_bs_pde", &price_asian_bs_pde,
+          "Price an arithmetic Asian option under Black-Scholes by Vecer's PDE, on the Monte Carlo's fixing dates "
+          "(round(252 T)), exact to about 1e-9 relative.");
     m.def("price_asian_bs_mc", &price_asian_bs_mc,
           "Price Asian option under Black-Scholes (Monte Carlo).");
     m.def("price_future_bs_analytic", &price_future_bs_analytic,
@@ -512,7 +521,7 @@ void register_pricing(py::module_ &m)
           { return pricing_result_to_dict(quantModeling::price_pde_stoch_vol(in)); }, "The same products as price_pde_local_vol under Heston, or SLV with a leverage grid: the 2D ADI PDE "
                                                                                       "(blueprint/wp/33-pde.md P3, P4).");
     m.def("price_barrier_bs_analytic", [](const quantModeling::BarrierBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or Broadie-Glasserman-Kou (dates).");
+          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or the exact quadrature on n_steps dates.");
     m.def("price_barrier_bs_pde", [](const quantModeling::BarrierBSInput &in)
           { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::PDEFiniteDifference)); }, "Barrier option under Black-Scholes, 1D PDE (continuous or on n_steps dates).");
 
