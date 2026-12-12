@@ -66,9 +66,11 @@ def test_a_frequency_sets_the_number_of_observations():
         )
         return len(event_dates(script))
 
-    # start, the schedule's dates (its last one included), the end
+    # start, the schedule's dates (its last one included), the end; the
+    # quarterly schedule on its grid, with no stub (it used to observe on
+    # 2027-01-31 and 2027-02-28: term_schedule.snap)
     assert count("1M") == 2 + 11
-    assert count("3M") == 2 + 5
+    assert count("3M") == 2 + 4
     weekly = pt.render(
         "asian-call", {}, V, start=V, schedule=pt.Schedule(observation_frequency="1W")
     )
@@ -232,3 +234,44 @@ def test_a_sure_part_takes_the_end_and_ignores_the_observations():
     sure, knock_out = (s for _, s in parts)
     assert event_dates(sure) == [V, end]
     assert "1W" in knock_out and event_dates(knock_out)[-1] == end
+
+
+#: one tenor in days, at its shortest
+_SHORTEST = {"D": 1, "W": 7, "M": 28, "Y": 365}
+
+
+@pytest.mark.parametrize("slug", EQUITY)
+@pytest.mark.parametrize("maturity", [0.75, 1.5, 2.0, 3.0, 4.25])
+def test_a_new_length_leaves_no_stub_in_a_schedule(slug, maturity):
+    """A stretched schedule() starts on the grid its last date steps back by
+    (term_schedule.snap): no two observations closer than one tenor. Before,
+    a three-year worst-of autocall was observed on two consecutive days."""
+    try:
+        script = pt.render(slug, {}, V, maturity=maturity, start=V)
+    except ValueError:
+        pytest.skip("a length this product refuses")
+    for e in ts.events(script):
+        if e.kind != "schedule":
+            continue
+        line = script.splitlines()[e.line]
+        seen = qm.validate_script(
+            line + "\n    x = 1\n", (e.dates[0] - timedelta(days=1)).isoformat()
+        )["events"]
+        ds = [date.fromisoformat(x["date"]) for x in seen]
+        gaps = [(b - a).days for a, b in zip(ds, ds[1:])]
+        # a business-day roll moves a date by up to four days (a long weekend)
+        step = int(e.tenor[:-1]) * _SHORTEST[e.tenor[-1]]
+        assert min(gaps) >= step - 4 * (e.tenor[-1] != "D"), (line, gaps)
+
+
+def test_an_end_date_off_the_months_grid_leaves_no_stub():
+    script = pt.render(
+        "asian-call",
+        {},
+        date(2026, 6, 1),
+        start=date(2026, 6, 1),
+        schedule=pt.Schedule(end=date(2027, 6, 1), observation_frequency="1M"),
+    )
+    dates = event_dates(script)
+    gaps = [(b - a).days for a, b in zip(dates, dates[1:])]
+    assert min(gaps) >= 27 and len(dates) == 13

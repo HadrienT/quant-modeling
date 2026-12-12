@@ -29,9 +29,10 @@ the end; a malformed schedule is a ValueError, which the API answers 422.
 
 from __future__ import annotations
 
+import calendar
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import List, Optional, Tuple
 
 _ISO = r"\d{4}-\d{2}-\d{2}"
@@ -209,6 +210,68 @@ def apply(script: str, s: Schedule, slug: str, part: bool = False) -> str:
                 f"the observation interval {e.dates[0]} to {e.dates[1]} does not lie "
                 f"between the start {lay.start} and the end {end}"
             )
+    return "\n".join(lines) + ("\n" if script.endswith("\n") else "")
+
+
+def _back(d: date, tenor: str, k: int) -> date:
+    """`d` less k tenors, as the C++ Schedule steps back from its
+    termination date (market/schedule.cpp, raw_backward): from the anchor,
+    the day clamped to the month's length."""
+    n, unit = int(tenor[:-1]) * k, tenor[-1]
+    if unit == "D":
+        return d - timedelta(days=n)
+    if unit == "W":
+        return d - timedelta(weeks=n)
+    months = d.year * 12 + d.month - 1 - n * (12 if unit == "Y" else 1)
+    y, m = divmod(months, 12)
+    return date(y, m + 1, min(d.day, calendar.monthrange(y, m + 1)[1]))
+
+
+#: a tenor's length in days, on average
+_TENOR_DAYS = {"D": 1.0, "W": 7.0, "M": 30.44, "Y": 365.25}
+
+
+def _generated(line: str, first: date) -> List[date]:
+    """The dates a schedule() line generates (the C++ Schedule: business days
+    adjusted, holidays included)."""
+    import quantmodeling as qm
+
+    seen = qm.validate_script(
+        line.strip() + "\n    x = 1\n", (first - timedelta(days=1)).isoformat()
+    )["events"]
+    return [date.fromisoformat(x["date"]) for x in seen]
+
+
+def snap(script: str) -> str:
+    """Every schedule() that would observe twice, days apart, moved onto
+    its grid. The C++ generates the dates backward from the last one, then
+    adds the first: a first date off that grid -- where a stretch of the
+    product's length or a new frequency leaves it -- makes a stub, a first
+    period shorter than 80 % of a tenor (a three-year quarterly autocall
+    observed on two consecutive days; a February under a monthly tenor is
+    not one). Its first date then moves
+    to the nearest grid date after the event before it; a schedule with no
+    stub is left as it is."""
+    lines = script.splitlines()
+    before = date.min
+    for e in events(script):
+        if e.kind == "schedule":
+            first, last = e.dates
+            short = 0.8 * int(e.tenor[:-1]) * _TENOR_DAYS[e.tenor[-1]]
+            ds = _generated(lines[e.line], first)
+            if len(ds) > 2 and (ds[1] - ds[0]).days < short:
+                grid, k = [], 1
+                while (g := _back(last, e.tenor, k)) > before:
+                    grid.append(g)
+                    if g < first:
+                        break
+                    k += 1
+                if grid:
+                    best = min(grid, key=lambda g: abs((g - first).days))
+                    lines[e.line] = lines[e.line].replace(
+                        first.isoformat(), best.isoformat(), 1
+                    )
+        before = e.dates[-1]
     return "\n".join(lines) + ("\n" if script.endswith("\n") else "")
 
 

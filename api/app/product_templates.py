@@ -479,6 +479,10 @@ def _render_text(
     )
     if schedule is not None:
         script = term_schedule.apply(script, schedule, slug, part=part)
+    if t.market != "rates" and (maturity is not None or schedule is not None):
+        # a length or a frequency of its own leaves a schedule's first date
+        # off its grid: a stub of a few days
+        script = term_schedule.snap(script)
     return script
 
 
