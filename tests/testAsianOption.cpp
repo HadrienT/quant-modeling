@@ -52,12 +52,7 @@ namespace quantModeling
                                            bool greeks = true)
         {
             AsianBSInput in{S0, K, T, r, q, sigma, is_call, average_type};
-            if (engine_kind == EngineKind::MonteCarlo)
-            {
-                in.n_paths = settings.mc_paths;
-                in.seed = settings.mc_seed;
-                in.compute_greeks = greeks;
-            }
+            in.compute_greeks = greeks;
 
             PricingRequest request{
                 InstrumentKind::EquityAsianOption,

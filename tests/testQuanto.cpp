@@ -25,8 +25,6 @@ namespace quantModeling
             in.correlation = 0.30;
             in.fx_rate = 1.10; // USD per EUR, fixed in advance
             in.is_call = true;
-            in.n_paths = 400000;
-            in.seed = 7;
             return in;
         }
 

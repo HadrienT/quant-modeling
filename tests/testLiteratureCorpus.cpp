@@ -256,14 +256,6 @@ namespace quantModeling
                 in.pde_space_steps = v.as<int>();
             else if (k == "pde_time_steps")
                 in.pde_time_steps = v.as<int>();
-            else if (k == "n_paths")
-                in.n_paths = v.as<int>();
-            else if (k == "seed")
-                in.seed = v.as<int>();
-            else if (k == "exercise_per_year")
-                in.exercise_per_year = v.as<int>();
-            else if (k == "compute_greeks")
-                in.compute_greeks = v.as<bool>();
             else
                 return false;
             return true;
@@ -286,10 +278,6 @@ namespace quantModeling
                 in.n_steps = v.as<int>();
             else if (k == "brownian_bridge")
                 in.brownian_bridge = v.as<bool>();
-            else if (k == "n_paths")
-                in.n_paths = v.as<int>();
-            else if (k == "seed")
-                in.seed = v.as<int>();
             else if (k == "compute_greeks")
                 in.compute_greeks = v.as<bool>();
             else if (k == "pde_space_steps")
@@ -328,10 +316,6 @@ namespace quantModeling
                 in.average_type = enum_member<AsianAverageType>(
                     v, {{"Arithmetic", AsianAverageType::Arithmetic},
                         {"Geometric", AsianAverageType::Geometric}});
-            else if (k == "n_paths")
-                in.n_paths = v.as<int>();
-            else if (k == "seed")
-                in.seed = v.as<int>();
             else if (k == "compute_greeks")
                 in.compute_greeks = v.as<bool>();
             else

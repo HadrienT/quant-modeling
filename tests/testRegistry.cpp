@@ -128,10 +128,9 @@ namespace quantModeling
     TEST(Registry, UnregisteredComboThrows)
     {
         VanillaBSInput in{S0, K, T, r, q, sigma, true};
-        // No lookback is priced by the PDE (WP 33 leaves path-dependent
-        // states to Monte Carlo).
-        PricingRequest req{InstrumentKind::EquityLookbackOption,
-                           ModelKind::BlackScholes, EngineKind::PDEFiniteDifference,
+        // The variance swap has no tree.
+        PricingRequest req{InstrumentKind::VarianceSwap,
+                           ModelKind::BlackScholes, EngineKind::BinomialTree,
                            PricingInput{in}};
         EXPECT_THROW(default_registry().price(req), UnsupportedInstrument);
     }

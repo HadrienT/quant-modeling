@@ -21,28 +21,28 @@ namespace quantModeling
     namespace
     {
         constexpr Real S0 = 100.0, K = 100.0, T = 1.0, r = 0.05, sigma = 0.20;
+        constexpr int kPaths = 100000, kSeed = 3;
 
         AmericanVanillaBSInput american(bool is_call, Real q)
         {
             AmericanVanillaBSInput in{S0, K, T, r, q, sigma, is_call};
             in.tree_steps = 2000;
-            in.n_paths = 100000;
-            in.seed = 3;
-            in.compute_greeks = false;
             return in;
         }
 
-        PricingResult price(const AmericanVanillaBSInput &in, EngineKind engine)
+        /// The tree through the registry, or Monte Carlo on the library's
+        /// template (kPaths paths, kSeed), its greeks when asked.
+        PricingResult price(const AmericanVanillaBSInput &in, EngineKind engine, bool greeks = false)
         {
             if (engine == EngineKind::MonteCarlo)
             {
                 const auto &c = library_test::rendered(in.is_call ? "american_call_k100_1y" : "american_put_k100_1y");
                 EXPECT_DOUBLE_EQ(library_test::maturity(c), in.maturity);
-                PricingSettings s = library_test::paths(in.n_paths, in.seed);
+                PricingSettings s = library_test::paths(kPaths, kSeed);
                 s.mc_device = ComputeDevice::Cpu;
                 return price_by_script(
                     library_test::route(c, library_test::black_scholes(in.spot, in.rate, in.dividend, in.vol)), s,
-                    in.compute_greeks);
+                    greeks);
             }
             return default_registry().price(PricingRequest{InstrumentKind::EquityAmericanVanillaOption,
                                                            ModelKind::BlackScholes, engine, PricingInput{in}});
@@ -115,9 +115,8 @@ namespace quantModeling
     // delta from the adjoint, as the tree's within 2 %.
     TEST(AmericanLsm, DeltaMatchesTheTree)
     {
-        AmericanVanillaBSInput in = american(false, 0.0);
-        in.compute_greeks = true;
-        const PricingResult mc = price(in, EngineKind::MonteCarlo);
+        const AmericanVanillaBSInput in = american(false, 0.0);
+        const PricingResult mc = price(in, EngineKind::MonteCarlo, true);
         const PricingResult tree = price(in, EngineKind::BinomialTree);
         ASSERT_TRUE(mc.greeks.delta && tree.greeks.delta);
         EXPECT_NEAR(*mc.greeks.delta, *tree.greeks.delta, 0.02 * std::abs(*tree.greeks.delta));
