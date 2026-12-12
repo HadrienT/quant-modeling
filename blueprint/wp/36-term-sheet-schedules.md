@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). No lot started. Tracking issue: #574. |
+| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lot 1 delivered (schedules by dates or by interval, §4); lots 2 to 5 remain. Tracking issue: #574. |
 | **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
 | **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
 
@@ -73,6 +73,12 @@ The selector's greyed-out states (D4) are read from these declarations, not writ
 Each lot is one PR; the maintainer reviews it before the next starts.
 
 **Lot 1 — Schedules by dates or by interval.** Each template declares its date roles in its header. `ScriptedProductRequest` gains `start` (a date) and, per date role, `dates` or `interval` (start, end or tenor, frequency, calendar, convention). `maturity` in years stays as the interval's shorthand. `render` builds the dated script from them. Tests: for every template, the regular form of its default schedule renders exactly the template's dates; explicit dates are kept as given; an inconsistent schedule (dates out of order, end before start) gives a 422.
+
+*Delivered (2026-12-12), with three departures from the text above:*
+- *The date roles are read from the script, not declared in a header.* `api/app/term_schedule.py` reads them from the template's own lines: its `schedule()` calls are the observation schedules, its other dated events the event dates. A header would be a second description of what the script already says, and could drift from it. The catalog (`scripted.gen.json`) carries what was read, so the form offers only what the product has.
+- *The request fields are flat:* `end` (or `maturity`, not both), `observation_frequency` (a tenor such as `1M`, replacing every `schedule()`'s tenor) or `observation_dates` (replacing the product's one observation schedule), and `event_dates` (one for one with the written dates, strictly increasing). Calendar and convention stay the template's. Observation dates are a set: they are sorted and deduplicated, not refused.
+- *A schedule() is kept on its grid.* The C++ generates a schedule's dates backward from its last date, then adds the first. A new length (stretched in proportion) or a new frequency left the first date off that grid, so the product observed twice a few days apart: on `main`, a three-year worst-of autocall was observed on two consecutive days, a two-year Napoleon too. `term_schedule.snap` moves such a first date onto the nearest grid date when the first period is shorter than 80 % of a tenor; a tested scan over every equity template, 19 lengths and four frequencies finds no stub left.
+- *`start` comes with lot 2.* When a schedule is given, the product starts on the valuation date and every date given is absolute; a date on or before the valuation date gives an error. `_start_today` then moves only the first date, through a context variable that lot 2 removes with it.
 
 **Lot 2 — Start later and already started, by Monte Carlo.** The scripted route takes the start from the term sheet (`_start_today` removed). Past events read their fixings from the database through one function, which the portfolio's `ScriptSpec` marks then also use. The Pricing form gets a start date and a schedule mode. Tests:
 - a forward-start European priced through `european-call` started later equals the `forward-start-call` template;

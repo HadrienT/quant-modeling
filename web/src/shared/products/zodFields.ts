@@ -17,7 +17,7 @@ export type FieldMeta = {
 	max?: number;
 	step?: number;
 	group: "contract" | "market" | "engine";
-	widget?: "ticker" | "tickers" | "assets";
+	widget?: "ticker" | "tickers" | "assets" | "date" | "dates";
 	count?: number;
 	optionLabels?: Record<string, string>;
 	hint?: string;

@@ -12433,6 +12433,19 @@
             "title": "Dividend",
             "type": "number"
           },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The product's last date, in place of `maturity`: the dates in between stretched in proportion, the last one set to the day.",
+            "title": "End"
+          },
           "engine": {
             "default": "mc",
             "description": "'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.",
@@ -12443,6 +12456,23 @@
             ],
             "title": "Engine",
             "type": "string"
+          },
+          "event_dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The product's own dated events between its start and its end (an autocall's call dates), one for one and in order.",
+            "title": "Event Dates"
           },
           "expiry": {
             "anyOf": [
@@ -12568,6 +12598,36 @@
             "minimum": 1000.0,
             "title": "N Paths",
             "type": "integer"
+          },
+          "observation_dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The observation dates written out, in place of the product's one observation schedule; each strictly between the start and the end. Not with `observation_frequency`.",
+            "title": "Observation Dates"
+          },
+          "observation_frequency": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,2}[DWMY]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tenor of the product's regular observations (its schedule() lines): 1D, 1W, 2W, 1M, 3M, 6M, 1Y. A product that observes on no regular interval refuses it.",
+            "title": "Observation Frequency"
           },
           "precision": {
             "anyOf": [

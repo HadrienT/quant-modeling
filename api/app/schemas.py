@@ -724,6 +724,48 @@ class ScriptedProductRequest(ScriptPricingInputs):
             "the Pricing page's default for them."
         ),
     )
+    # The term sheet's schedule (blueprint/wp/36-term-sheet-schedules.md,
+    # lot 1): the dates given explicitly or as a regular interval. With any
+    # of these the product starts on the valuation date and every other date
+    # is where the term sheet puts it in the calendar.
+    end: Optional[date] = Field(
+        None,
+        description="The product's last date, in place of `maturity`: the dates "
+        "in between stretched in proportion, the last one set to the day.",
+    )
+    observation_frequency: Optional[str] = Field(
+        None,
+        pattern=r"^[1-9][0-9]{0,2}[DWMY]$",
+        description="The tenor of the product's regular observations (its "
+        "schedule() lines): 1D, 1W, 2W, 1M, 3M, 6M, 1Y. A product that "
+        "observes on no regular interval refuses it.",
+    )
+    observation_dates: Optional[List[date]] = Field(
+        None,
+        min_length=1,
+        description="The observation dates written out, in place of the "
+        "product's one observation schedule; each strictly between the start "
+        "and the end. Not with `observation_frequency`.",
+    )
+    event_dates: Optional[List[date]] = Field(
+        None,
+        min_length=1,
+        description="The product's own dated events between its start and its "
+        "end (an autocall's call dates), one for one and in order.",
+    )
+
+    @model_validator(mode="after")
+    def _one_length(self):
+        if self.end is not None and self.maturity is not None:
+            raise ValueError(
+                "give the product's length as `maturity` or `end`, not both"
+            )
+        if self.observation_frequency is not None and self.observation_dates:
+            raise ValueError(
+                "give the observations as `observation_frequency` or "
+                "`observation_dates`, not both"
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod

@@ -78,7 +78,17 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
     m = market_snapshot.local_vol_market(
         req.ticker, req.rate, req.valuation_date, _market_horizon(req, False)
     )
-    script = product_templates.render(req.product, req.terms, m.valuation_date)
+    from .pricing_service import render_term_sheet, term_sheet_schedule
+
+    if term_sheet_schedule(req).is_empty():
+        script, fixings = (
+            product_templates.render(req.product, req.terms, m.valuation_date),
+            {},
+        )
+    else:
+        # the term sheet's dates, the product started on the market date
+        script = render_term_sheet(req, m.valuation_date)
+        fixings = {m.valuation_date.isoformat(): [m.spot]}
     size = len(m.K_grid) * len(m.T_grid)
     per_batch = max(req.n_paths // BATCHES, 1000)
     # AAD greeks: the CPU unless the request names a device.
@@ -107,6 +117,7 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
             sampler=req.sampler,
             # A library product: its numbers are terms (one GPU kernel for all).
             terms_as_parameters=True,
+            historical_fixings=fixings,
             **m.curve_kwargs(),  # the market's forward curve (WP 32 F5)
         )
         bucket = qm.dupire_superbucket(
