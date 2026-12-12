@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-12): design written, awaiting the maintainer's review of the decisions (§3) and the open questions (§7). No lot started. Tracking issue: #574. |
+| **Status** | *In progress* (2026-12-12): design written; Q1 and Q2 answered by the maintainer the same day (D4, D7), Q3 open (§7). No lot started. Tracking issue: #574. |
 | **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
 | **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
 
@@ -54,7 +54,7 @@ The tenor in years that the Pricing form offers today ("1 year") becomes a short
 
 `_start_today`, which moves the first date onto the valuation date, disappears: the start date is the term sheet's.
 
-**D4. The method is the user's choice.** The Pricing page keeps the Analytic / PDE / Monte Carlo selector. A method that cannot price the (product, model, start case) triple is shown greyed out with its reason ("Analytic: no closed form for an autocall", "PDE: seasoned Asians not covered"). If a request asks for a method outside its coverage, the API answers with an explicit error. **It never prices with another method in its place.** A preselected tab when a product opens is allowed (§7, Q1).
+**D4. The method is the user's choice.** The Pricing page keeps the Analytic / PDE / Monte Carlo selector. A method that cannot price the (product, model, start case) triple is shown greyed out with its reason ("Analytic: no closed form for an autocall", "PDE: seasoned Asians not covered"). If a request asks for a method outside its coverage, the API answers with an explicit error. **It never prices with another method in its place.** When a product opens, the page **preselects the PDE when the PDE's table covers it, Monte Carlo otherwise** (the maintainer, 2026-12-12, Q1). The Analytic method is never preselected; the user picks it. So the European call, today opened on its closed form (`DEFAULT_PRODUCT_KEY`), opens on the PDE.
 
 **D5. Analytic and PDE are tables of templates, declaring their coverage.** Monte Carlo prices any script. A closed form or the 1D PDE prices a template it recognises, which is what `pde_library.py` and the `analytic` branch of `/price/scripted-product` already do by slug. Each entry of these tables declares:
 - the models it covers;
@@ -66,7 +66,7 @@ The selector's greyed-out states (D4) are read from these declarations, not writ
 
 **D6. Every table entry is checked against the Monte Carlo of the same script.** For each (template, method) entry and each start case it declares, a test prices the same term sheet by that method and by Monte Carlo, within the Monte Carlo's error. Because both read one term sheet, a disagreement can only come from the method, never from two versions of the terms.
 
-**D7. One payoff writer.** The `.qms` templates are the only definition of a payoff on the API side. `scripted_payoffs.py` is deleted once the portfolio's legacy positions are migrated (lot 4). Whether the C++ `script_builders.cpp` routes leave the API depends on valuation replay (§7, Q2).
+**D7. One payoff writer.** The `.qms` templates are the only definition of a payoff on the API side. `scripted_payoffs.py` is deleted once the portfolio's legacy positions are migrated (lot 4). **The API is cleaned** (the maintainer, 2026-12-12, Q2): the 29 hand-written routes and their `*Request` schemas leave it, with the C++ `script_builders` adapters they call. The hand-written C++ engines stay, as oracles for the tests. Valuation replay (`valuation.py`, `replay.py`) then replays an event recorded through a retired route by converting its request into the equivalent term sheet, with the same mapping as lot 4's migration. A request with no equivalent is answered "not replayable: route retired on <date>", with the recorded result shown, and is never priced by another path.
 
 ## 4. Lots
 
@@ -90,11 +90,7 @@ The cross-tests of D6 run for every entry and every start case it declares.
 
 **Lot 4 — The portfolio on term sheets only.** First, count the legacy `DerivativeSpec` positions in production portfolios. Then migrate every one to a `ScriptSpec` rendered from its template, with the booking date as start. This covers autocall, mountain, variance, volatility and dispersion swaps, basket and rainbow. The re-basing fallback of `_mark_derivative` and `scripted_payoffs.py` are then removed. This closes the portfolio side of #573. Tests: a migrated position marks on its booking date as the legacy pricer did; mid-life, its mark moves with the realised path.
 
-**Lot 5 — Retiring the duplicate routes** (after Q2). Depending on the answer to Q2:
-- either the hand-written routes and the C++ `script_builders` adapters leave the API, with their C++ engines kept as oracles in the tests;
-- or they stay, documented as replay-only.
-
-`kernel_warmup.py` then warms only what the site prices.
+**Lot 5 — Cleaning the API** (D7). The hand-written routes, their schemas, their `valuation.PRODUCTS` entries and the C++ `script_builders` adapters are removed; `web/openapi.json` and `schema.gen.ts` are regenerated. Replay converts old events to term sheets (D7). `kernel_warmup.py` then warms only what the site prices. Tests: every event type recorded in the replay fixtures either replays to its recorded value through a term sheet or is reported as not replayable; no test or caller still reaches a removed route.
 
 ## 5. Acceptance
 
@@ -111,6 +107,6 @@ The cross-tests of D6 run for every entry and every start case it declares.
 
 ## 7. Open questions for the maintainer
 
-- **Q1. Preselected method.** Today the page opens a product on a default tab: the closed form for the European call, and the PDE under local vol for the 11 products of `pde_library.py`. Keep these defaults, always preselect the same method (for example Monte Carlo), or preselect none?
-- **Q2. The hand-written API routes and valuation replay.** `valuation.py` and `replay.py` replay recorded valuations by calling the route that produced them, so removing a route breaks the replay of events recorded through it. Keep the routes as replay-only, or record a script equivalent for old events?
+- **Q1. Preselected method.** *Answered (2026-12-12)*: the PDE when it covers the product, Monte Carlo otherwise (D4).
+- **Q2. The hand-written API routes.** *Answered (2026-12-12)*: clean the API; replay goes through term sheets (D7, lot 5).
 - **Q3. Expired products.** On the Pricing page, should a start and schedule already fully past be refused, or answered with the settled payoff computed from the fixings?
