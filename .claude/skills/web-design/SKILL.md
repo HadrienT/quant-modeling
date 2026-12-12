@@ -117,6 +117,10 @@ cannot read CSS variables).
   search field (opens the ⌘K palette, which finds pages and products), the
   API status light, the theme switch and the account. Below md the space's
   pages take their own row under the header.
+- The browser-tab icon is that `qm` badge: `web/public/favicon.svg` (the
+  glyphs as outlines, a favicon cannot load the web font) and the 180 px
+  `apple-touch-icon.png` rendered from it, full square. A change to the
+  accent or the badge changes both.
 - Pages are dense: `gap-3`/`gap-4` inside panels, `gap-6` between sections,
   content `max-w-page` (1,400 px) centred; a workbench (Pricing, Scripting) uses the
   full width with fixed side columns.
