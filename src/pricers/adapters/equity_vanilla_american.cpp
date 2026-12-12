@@ -97,6 +97,7 @@ namespace quantModeling
             in.tree_steps,
             in.pde_space_steps,
             in.pde_time_steps};
+        settings.tree_method = in.tree_method;
         PricingContext ctx{market, settings, model};
 
         switch (engine)

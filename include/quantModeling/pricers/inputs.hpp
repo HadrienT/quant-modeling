@@ -34,6 +34,9 @@ namespace quantModeling
         /// Monte-Carlo on the CPU only (a GPU run is always Philox): Philox
         /// gives the GPU's draws, so the two prices agree to a few ulps.
         RngKind rng = RngKind::Pcg32;
+        /// The binomial engine's lattice (#487). Last, so that positional
+        /// initialisers of the fields above still compile.
+        TreeMethod tree_method = TreeMethod::CRR;
     };
 
     struct AmericanVanillaBSInput
@@ -56,6 +59,10 @@ namespace quantModeling
         int exercise_per_year = 50; ///< Bermudan dates a year standing for continuous exercise
         bool compute_greeks = true;
         int threads = 1; ///< PricingSettings::mc_threads: 0 = the available CPUs, at most 16
+        /// The binomial engine's lattice: BBSR, whose error at 250 steps is
+        /// below CRR's at 2000 on Longstaff-Schwartz's puts (#487). Last, so
+        /// that positional initialisers of the fields above still compile.
+        TreeMethod tree_method = TreeMethod::BBSR;
     };
 
     struct AsianBSInput
