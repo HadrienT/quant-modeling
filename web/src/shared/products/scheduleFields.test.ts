@@ -29,7 +29,12 @@ describe("schedule fields", () => {
 			"mc",
 		) as Record<string, unknown>;
 		expect(body.maturity).toBeCloseTo(1, 2);
-		for (const k of ["end", "observation_frequency", "observation_dates", "event_dates"])
+		for (const k of [
+			"end",
+			"observation_frequency",
+			"observation_dates",
+			"event_dates",
+		])
 			expect(body).not.toHaveProperty(k);
 	});
 
