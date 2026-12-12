@@ -554,7 +554,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.478
     tolerance:
@@ -582,7 +581,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.84
     tolerance:
@@ -610,7 +608,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 7.101
     tolerance:
@@ -638,7 +635,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 8.508
     tolerance:
@@ -666,7 +662,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 3.25
     tolerance:
@@ -694,7 +689,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 3.745
     tolerance:
@@ -722,7 +716,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.148
     tolerance:
@@ -750,7 +743,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 7.67
     tolerance:
@@ -778,7 +770,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 2.314
     tolerance:
@@ -806,7 +797,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 2.885
     tolerance:
@@ -834,7 +824,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 5.312
     tolerance:
@@ -862,7 +851,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.92
     tolerance:
@@ -890,7 +878,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.617
     tolerance:
@@ -918,7 +905,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 2.212
     tolerance:
@@ -946,7 +932,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.582
     tolerance:
@@ -974,7 +959,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.248
     tolerance:
@@ -1002,7 +986,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.11
     tolerance:
@@ -1030,7 +1013,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.69
     tolerance:
@@ -1058,7 +1040,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 3.948
     tolerance:
@@ -1086,7 +1067,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 5.647
     tolerance:
@@ -1114,7 +1094,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.478
     tolerance:
@@ -1142,7 +1121,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.92
     tolerance:
@@ -1170,7 +1148,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.11
     tolerance:

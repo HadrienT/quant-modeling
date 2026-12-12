@@ -19,25 +19,17 @@ namespace quantModeling
         EquityAsianOption,
         EquityBarrierOption,
         EquityDigitalOption,
-        EquityLookbackOption,
-        EquityBasketOption,
         EquityFuture,
         ZeroCouponBond,
         FixedRateBond,
         BondOption,
         CapFloor,
-        Autocall,
-        Mountain,
         Caplet,
         VarianceSwap,
-        VolatilitySwap,
-        DispersionSwap,
         FXForward,
         FXOption,
         CommodityForward,
-        CommodityOption,
-        WorstOfOption,
-        BestOfOption
+        CommodityOption
     };
 
     enum class ModelKind
@@ -69,30 +61,19 @@ namespace quantModeling
         AsianBSInput,
         BarrierBSInput,
         DigitalBSInput,
-        LookbackBSInput,
-        BasketBSInput,
         EquityFutureInput,
         ZeroCouponBondInput,
         FixedRateBondInput,
-        LocalVolInput,
-        BarrierLocalVolInput,
-        LookbackLocalVolInput,
-        AsianLocalVolInput,
         ShortRateZCBInput,
         ShortRateBondInput,
         ShortRateBondOptionInput,
         ShortRateCapFloorInput,
-        AutocallBSInput,
-        MountainBSInput,
         ShortRateCapletInput,
         VarianceSwapBSInput,
-        VolatilitySwapBSInput,
-        DispersionBSInput,
         FXForwardInput,
         FXOptionInput,
         CommodityForwardInput,
-        CommodityOptionInput,
-        RainbowBSInput>;
+        CommodityOptionInput>;
 
     struct PricingRequest
     {

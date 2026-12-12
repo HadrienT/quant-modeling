@@ -61,7 +61,6 @@ namespace quantModeling
             in.tree_steps = steps;
             in.pde_space_steps = steps;
             in.pde_time_steps = steps;
-            in.compute_greeks = false;
             return default_registry()
                 .price(PricingRequest{InstrumentKind::EquityAmericanVanillaOption, ModelKind::BlackScholes, e,
                                       PricingInput{in}})

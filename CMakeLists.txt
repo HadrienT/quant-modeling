@@ -146,14 +146,8 @@ target_sources(quantModeling
         src/instruments/equity/vanilla.cpp
         src/instruments/equity/asian.cpp
         src/instruments/equity/barrier.cpp
-        src/instruments/equity/basket.cpp
-        src/instruments/equity/lookback.cpp
         src/instruments/equity/future.cpp
-        src/instruments/equity/autocall.cpp
-        src/instruments/equity/mountain.cpp
         src/instruments/equity/variance_swap.cpp
-        src/instruments/equity/dispersion.cpp
-        src/instruments/equity/rainbow.cpp
         src/instruments/fx/forward.cpp
         src/instruments/fx/option.cpp
         src/instruments/commodity/forward.cpp
@@ -527,7 +521,6 @@ if(QM_BUILD_TESTS)
     tests/testShortRateModels.cpp
     tests/testStructuredProducts.cpp
     tests/testNewProducts.cpp
-    tests/testRainbow.cpp
     tests/testInverseNormal.cpp
     tests/testSobol.cpp
     tests/testLevenbergMarquardt.cpp

@@ -6,7 +6,6 @@
 // ── Instruments ──────────────────────────────────────────────────────────────
 #include "quantModeling/instruments/equity/variance_swap.hpp"
 #include "quantModeling/instruments/equity/future.hpp"
-#include "quantModeling/instruments/equity/dispersion.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
 #include "quantModeling/instruments/fx/option.hpp"
 #include "quantModeling/instruments/commodity/forward.hpp"
@@ -141,34 +140,6 @@ TEST(VarianceSwapAnalytic, NegativeStrike)
 
     auto res = price_variance_swap_bs_analytic(in);
     EXPECT_GT(res.npv, 0.0);
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-//  4. Volatility Swap — construction
-// ═════════════════════════════════════════════════════════════════════════════
-
-TEST(VolatilitySwap, Construction)
-{
-    VolatilitySwap vs(1.0, 0.20, 100.0);
-    EXPECT_DOUBLE_EQ(vs.maturity, 1.0);
-    EXPECT_DOUBLE_EQ(vs.strike_vol, 0.20);
-    EXPECT_DOUBLE_EQ(vs.notional, 100.0);
-    EXPECT_TRUE(vs.observation_dates.empty());
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-//  6. Dispersion Swap — construction
-// ═════════════════════════════════════════════════════════════════════════════
-
-TEST(DispersionSwap, Construction)
-{
-    std::vector<Real> weights{0.5, 0.5};
-    DispersionSwap ds(1.0, 0.01, weights, 100.0);
-    EXPECT_DOUBLE_EQ(ds.maturity, 1.0);
-    EXPECT_DOUBLE_EQ(ds.strike_spread, 0.01);
-    EXPECT_DOUBLE_EQ(ds.notional, 100.0);
-    EXPECT_EQ(ds.weights.size(), 2u);
-    EXPECT_TRUE(ds.observation_dates.empty());
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
