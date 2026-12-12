@@ -595,6 +595,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuExposure.cpp
       tests/gpu/testGpuSlvCalibration.cpp
       tests/gpu/testGpuPdeAdi.cpp
+      tests/gpu/testGpuOutOfMemory.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE

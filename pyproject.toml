@@ -12,14 +12,27 @@ license = { text = "MIT" }
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
-build-dir = "build/pypkg"
 build.targets = ["quantmodeling"]
+editable.verbose = false
 
 # Editable installs (scripts/dev_install.sh) recompile only the C++ files that
-# changed, on `import quantmodeling`, reusing the persistent build-dir above.
-# Release wheels (scripts/build_wheel.sh, python -m build) are unaffected.
+# changed, on `import quantmodeling`, reusing a persistent build directory.
+# Only the editable install keeps a build directory (#539). A wheel (python
+# -m build, scripts/build_wheel.sh, a `pip install .`) builds in an isolated
+# environment that is deleted afterwards: sharing build/pypkg, it left the
+# CMake cache pointing at that dead interpreter, and every editable rebuild
+# then failed. Wheels build in a temporary directory.
+[[tool.scikit-build.overrides]]
+if.state = "editable"
+build-dir = "build/pypkg"
 editable.rebuild = true
-editable.verbose = false
+
+# uv must not build the project (#539): `uv run ...` from the root treated it
+# as a package, built it editable in a throwaway environment and rewrote
+# build/pypkg's cache to point there. The module is installed only by
+# scripts/dev_install.sh (--no-build-isolation) or as a wheel.
+[tool.uv]
+package = false
 
 [tool.scikit-build.cmake]
 version = ">=3.20"

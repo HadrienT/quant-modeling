@@ -40,6 +40,8 @@ namespace quantModeling::gpu::detail
 
     inline void check(cudaError_t err, const char *what)
     {
+        if (err == cudaSuccess && out_of_memory_simulated()) // tests only (#485)
+            err = cudaErrorMemoryAllocation;
         if (err != cudaSuccess)
             throw GpuUnavailable(std::string("CUDA error in ") + what + ": " + cudaGetErrorString(err));
     }

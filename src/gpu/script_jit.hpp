@@ -79,8 +79,9 @@ namespace quantModeling::gpu::jit
     Rebuilt rebuild_stale(int device, const bool *stop = nullptr);
 
     /// The kernel `name` of `c`, loaded on `device` (made current), as a
-    /// CUfunction; null and `why` on failure. Modules stay loaded for the
-    /// life of the process.
+    /// CUfunction; null and `why` when the module has no such kernel or
+    /// cannot load; GpuUnavailable when the device fails (no context, out
+    /// of memory). Modules stay loaded for the life of the process.
     void *kernel(const std::shared_ptr<const Compiled> &c, int device, const char *name, std::string &why);
 
     /// The registers a thread of `function` takes (cuFuncGetAttribute); 0

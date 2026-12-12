@@ -1,10 +1,27 @@
 #include "quantModeling/gpu/device.hpp"
 #include "logical_blocks.cuh"
 
+#include <atomic>
+
 #include <cuda_runtime.h>
 
 namespace quantModeling::gpu
 {
+
+    namespace
+    {
+        std::atomic<bool> g_simulated_oom{false};
+    }
+
+    void simulate_out_of_memory(bool on) noexcept
+    {
+        g_simulated_oom.store(on, std::memory_order_relaxed);
+    }
+
+    bool out_of_memory_simulated() noexcept
+    {
+        return g_simulated_oom.load(std::memory_order_relaxed);
+    }
 
     bool compiled_with_cuda() noexcept
     {

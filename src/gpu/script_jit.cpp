@@ -489,13 +489,24 @@ namespace quantModeling::gpu::jit
         if (it != cc.loaded.end())
             return reinterpret_cast<void *>(it->second);
 
-        if (cudaSetDevice(device) != cudaSuccess || cudaFree(nullptr) != cudaSuccess) // primary context current
+        // A card that cannot take a context or the module (out of memory:
+        // the cards are shared) would fail the interpreted kernels too: a
+        // device failure, which Auto answers on the CPU (#485), not a
+        // reason to fall back to them.
+        cudaError_t e = cudaSetDevice(device);
+        if (e == cudaSuccess)
+            e = cudaFree(nullptr); // the primary context current
+        if (e != cudaSuccess)
         {
-            why = "cannot make device " + std::to_string(device) + " current";
-            return nullptr;
+            cudaGetLastError();
+            throw GpuUnavailable("cannot make device " + std::to_string(device) +
+                                 " current: " + cudaGetErrorString(e));
         }
         CUmodule module = nullptr;
         CUresult r = d.load(&module, owner->cubin.data());
+        if (r == CUDA_ERROR_OUT_OF_MEMORY)
+            throw GpuUnavailable("loading the compiled script on device " + std::to_string(device) +
+                                 ": " + d.message(r));
         if (r != CUDA_SUCCESS)
         {
             why = "loading the compiled script failed: " + d.message(r);

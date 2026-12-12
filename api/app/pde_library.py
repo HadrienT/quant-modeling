@@ -55,7 +55,7 @@ PDE_PRODUCTS: Dict[str, PdeProduct] = {
 }
 
 #: The models the PDE prices under: local vol (the default, 'auto' resolves
-#: to it) and Black-Scholes at the at-the-money implied vol.
+#: to it) and Black-Scholes at one implied vol of the smile (_flat_vol_point).
 PDE_MODELS = method_coverage.MODELS["pde"]
 
 #: The grid. A European takes 400 cells by 400 steps, about 1e-4 relative
@@ -177,21 +177,8 @@ def price(req, placed=None) -> PricingResponse:
             inp.T_grid = list(market.T_grid)
             inp.sigma_loc_flat = list(market.sigma_loc_flat)
             source = f"the {market.ticker} local vol of {val.isoformat()}"
-        else:
-            from types import SimpleNamespace
-
-            with phase("calibration"):
-                inp.vol = ps._atm_implied_vol(
-                    SimpleNamespace(script=script, day_count=req.day_count),
-                    market,
-                    val,
-                    True,
-                    horizon=T,
-                )
-            source = (
-                f"Black-Scholes at the {market.ticker} at-the-money implied vol "
-                f"{inp.vol:.4f} of {val.isoformat()}"
-            )
+        # Black-Scholes: its flat vol is read off the smile once the strike
+        # is known (below, _flat_vol)
 
     S = inp.spot
     # the levels' reference: today's spot, or the start's close
@@ -249,6 +236,23 @@ def price(req, placed=None) -> PricingResponse:
         max(TIME_STEPS, STEPS_PER_DATE * (len(middle) + 1)) if dated else TIME_STEPS
     )
     inp.compute_greeks = req.greeks_method != "none"
+    if not typed and model == "black_scholes":
+        where, at = _flat_vol_point(spec, inp, lower, upper)
+        from types import SimpleNamespace
+
+        with phase("calibration"):
+            inp.vol = ps._atm_implied_vol(
+                SimpleNamespace(script=script, day_count=req.day_count),
+                market,
+                val,
+                True,
+                strike=at,
+                horizon=T,
+            )
+        source = (
+            f"Black-Scholes at the {market.ticker} implied vol {inp.vol:.4f} of "
+            f"{val.isoformat()} {where}"
+        )
 
     with phase("engine"):
         result = qm.price_pde_local_vol(inp)
@@ -352,6 +356,23 @@ def _vol_second_order(inp, npv: float) -> Dict[str, float]:
         "vanna": (up["greeks"]["delta"] - down["greeks"]["delta"]) / (2 * h),
         "volga": (up["npv"] - 2 * npv + down["npv"]) / (h * h),
     }
+
+
+def _flat_vol_point(spec: PdeProduct, inp, lower, upper):
+    """Where a flat Black-Scholes reads the smile (#558), and why: sticky
+    strike, as the analytic tab. A product with a strike -- a vanilla, a
+    digital, an American, a barrier call or put -- takes the vol at its
+    strike, the level its payoff turns on; a one-touch, at its level (it is
+    about two digitals struck there); a double no-touch, which has neither,
+    at the money. A barrier's own level is not otherwise priced in: flat
+    Black-Scholes has one vol, the local vol prices the smile between."""
+    if spec.payoff in ("vanilla", "digital"):
+        return f"at the option's strike {inp.strike:.4f} and expiry", inp.strike
+    level = lower if lower is not None and upper is None else None
+    level = upper if upper is not None and lower is None else level
+    if level is not None:
+        return f"at the touch level {level:.4f} and the expiry", level
+    return "at the money (no strike, two levels) and the expiry", None
 
 
 def _knocked_out(req, script, hit, market, typed) -> PricingResponse:

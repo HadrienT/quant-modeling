@@ -28,18 +28,30 @@ from . import cancellation, precision
 from .telemetry import tracer
 
 
+#: The path count at which the relative multilevel target is mlmc_rel_eps
+#: (#553): the Pricing page's default. A multilevel run has no path count of
+#: its own -- its levels are sized to a root-mean-square target -- so
+#: n_paths scales the target as it would a plain run's error, 1/sqrt(n): a
+#: million paths ask a target sqrt(20) = 4.5 times tighter, at about 20
+#: times the cost, as a plain run's would.
+MLMC_REFERENCE_PATHS = 50_000
+
+
 def _multilevel(req, model: str) -> Dict:
     """price_script's multilevel and bias arguments for a script request
     (WP 26 §9.4, §9.5): MLMC by default under local vol, where it was
     measured fast, and under any model that refines its grid with
-    mlmc="on"; to a share of the price unless an absolute target is given;
-    the plain run's bias estimated either way. Within a route, a multilevel
-    run stops when the route gives up (time_limit, issue #383): no check
-    can stop a run already in the C++."""
+    mlmc="on"; to a share of the price unless an absolute target is given,
+    that share scaled by the paths asked (MLMC_REFERENCE_PATHS); the plain
+    run's bias estimated either way. Within a route, a multilevel run stops
+    when the route gives up (time_limit, issue #383): no check can stop a
+    run already in the C++."""
     on = req.mlmc == "on" or (req.mlmc == "auto" and model == "local_vol")
+    paths = getattr(req, "n_paths", None) or MLMC_REFERENCE_PATHS
+    rel = req.mlmc_rel_eps * math.sqrt(MLMC_REFERENCE_PATHS / paths)
     return dict(
         mlmc_eps=req.mlmc_eps if on else 0.0,
-        mlmc_rel_eps=req.mlmc_rel_eps if on and req.mlmc_eps == 0.0 else 0.0,
+        mlmc_rel_eps=rel if on and req.mlmc_eps == 0.0 else 0.0,
         bias_estimate=req.bias_estimate,
         time_limit=cancellation.engine_time_limit(),
     )

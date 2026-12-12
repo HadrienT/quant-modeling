@@ -33,6 +33,13 @@ namespace quantModeling::gpu
     /// driver, or with CUDA_VISIBLE_DEVICES empty).
     int device_count() noexcept;
 
+    /// Tests only (#485): while on, every CUDA call this process checks fails
+    /// as out of memory, as when another service fills the card -- to check
+    /// that ComputeDevice::Auto then prices on the CPU and Gpu reports the
+    /// error. A no-op on a CPU-only build.
+    void simulate_out_of_memory(bool on) noexcept;
+    bool out_of_memory_simulated() noexcept;
+
     /// Device name, e.g. "Tesla V100-PCIE-16GB" ("" if out of range).
     std::string device_name(int device);
 

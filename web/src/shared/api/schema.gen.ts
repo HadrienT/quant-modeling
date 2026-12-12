@@ -5872,7 +5872,7 @@ export interface components {
             mlmc_eps: number;
             /**
              * Mlmc Rel Eps
-             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.
+             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).
              * @default 0.002
              */
             mlmc_rel_eps: number;
@@ -6231,7 +6231,7 @@ export interface components {
             mlmc_eps: number;
             /**
              * Mlmc Rel Eps
-             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.
+             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).
              * @default 0.002
              */
             mlmc_rel_eps: number;

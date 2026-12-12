@@ -111,3 +111,50 @@ def test_on_the_market_the_european_is_the_local_vol_monte_carlo(store):  # noqa
     assert pde.model_choice.model == "local_vol"
     assert abs(pde.npv - mc.npv) < 4 * mc.mc_std_error + 1e-3 * pde.npv
     assert math.isfinite(pde.greeks.gamma)
+
+
+@pytest.fixture
+def smile(monkeypatch):
+    from test_market_vega import _market
+
+    from app import market_snapshot
+
+    m = _market()
+    monkeypatch.setattr(market_snapshot, "local_vol_market", lambda *a: m)
+    return m
+
+
+@pytest.mark.parametrize("product", ["european-call", "european-put"])
+@pytest.mark.parametrize("strike", [0.85, 1.0, 1.2])
+def test_flat_black_scholes_reads_the_smile_at_the_strike(smile, product, strike):
+    # #558: the PDE's Black-Scholes is the analytic tab's, the smile's vol at
+    # the option's strike (sticky strike), not the at-the-money vol
+    from test_market_vega import RATE, SNAP
+
+    req = dict(
+        product=product,
+        ticker="TEST",
+        rate=RATE,
+        valuation_date=SNAP,
+        terms={"strike": strike},
+        greeks_method="none",
+    )
+    pde = ps.price_scripted_product(
+        ScriptedProductRequest(**req, engine="pde", model="black_scholes")
+    )
+    exact = ps.price_scripted_product(ScriptedProductRequest(**req, engine="analytic"))
+    assert pde.model_choice.model == "black_scholes"
+    assert "at the option's strike" in pde.model_choice.reason
+    assert pde.npv == pytest.approx(exact.npv, rel=2e-4)
+
+
+def test_flat_black_scholes_reads_a_touch_at_its_level(smile):
+    from test_market_vega import RATE, SNAP
+
+    req = dict(product="one-touch", ticker="TEST", rate=RATE, valuation_date=SNAP)
+    pde = ps.price_scripted_product(
+        ScriptedProductRequest(**req, engine="pde", model="black_scholes")
+    )
+    level = pt.get("one-touch").params
+    level = next(p.default for p in level if p.name == "level")
+    assert f"at the touch level {level * smile.spot:.4f}" in pde.model_choice.reason
