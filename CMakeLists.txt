@@ -65,6 +65,7 @@ target_sources(quantModeling
         src/market/schedule.cpp
         src/engines/base.cpp
         src/engines/analytic/barrier.cpp
+        src/engines/analytic/discrete_barrier.cpp
         src/engines/analytic/black_scholes.cpp
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
