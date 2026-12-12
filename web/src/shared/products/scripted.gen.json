@@ -29,7 +29,12 @@
 			}
 		],
 		"script": "# Weekly for six months. Each purchase is marked at the close: its value is\n# (spot - strike) per share, paid on the purchase date. The knock-out is\n# checked first: no purchase on the day it knocks out.\n\n2027-01-04\n    strike = 0.9\n    knock_out = 1.05\n    gearing = 2\n    s0 = spot()\n    k = strike * s0\n    alive = 1\n\nschedule(2027-01-11, 2027-06-28, 1W, US, F)\n    if spot() >= knock_out * s0 then alive = 0 endIf\n    if alive = 1 then\n        if spot() >= k then pays spot() - k else pays gearing * (spot() - k) endIf\n    endIf\n\n2027-07-06\n    if spot() >= knock_out * s0 then alive = 0 endIf\n    if alive = 1 then\n        if spot() >= k then pays spot() - k else pays gearing * (spot() - k) endIf\n    endIf\n",
-		"maturity": 0.501
+		"maturity": 0.501,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1W",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "altiplano",
@@ -61,7 +66,12 @@
 			}
 		],
 		"script": "# Monthly monitoring of each stock against its own strike-date level.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.2\n    barrier = 0.8\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n    breached = 0\n\nschedule(2027-02-04, 2027-12-04, 1M, US, F)\n    if spot(0) < barrier * s0 or spot(1) < barrier * s1 or spot(2) < barrier * s2 then breached = 1 endIf\n\n2028-01-04\n    if spot(0) < barrier * s0 or spot(1) < barrier * s1 or spot(2) < barrier * s2 then breached = 1 endIf\n    basket = (spot(0) / s0 + spot(1) / s1 + spot(2) / s2) / 3\n    if breached = 0 then\n        pays notional * (1 + coupon)\n    else\n        pays notional * (1 + max(basket - 1, 0))\n    endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1M",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "american-call",
@@ -82,7 +92,12 @@
 			}
 		],
 		"script": "# Exercise every week, decided by a least-squares regression of the\n# continuation value on the moneyness spot / s0. Exercising is ever worth it\n# only in the money and above the forward held to the expiry: the option is\n# worth at least (fwd(T) - K) df(T), what holding the stock to expiry and\n# paying the strike then is worth now, dividends forgone. Only there is it\n# considered, so that the estimated rule never exercises where holding is\n# certainly better -- without that bound, on a small dividend, it priced\n# under the European. Without dividends it never exercises (Merton 1973).\n# The price is a lower bound: the rule is estimated.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\nschedule(2027-01-11, 2027-12-27, 1W, US, F)\n    if spot() > strike * s0 and spot() - strike * s0 > (fwd(2028-01-04) - strike * s0) * df(2028-01-04) and exercise(spot() / s0) then\n        pays spot() - strike * s0\n        done = 1\n    endIf\n\n2028-01-04\n    if done = 0 then\n        pays max(spot() - strike * s0, 0)\n    endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1W",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "american-put",
@@ -103,7 +118,12 @@
 			}
 		],
 		"script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\nschedule(2027-01-11, 2027-12-27, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2028-01-04\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1W",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "asian-call",
@@ -124,7 +144,12 @@
 			}
 		],
 		"script": "# Twelve monthly fixings, the last one on the maturity date.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    acc = 0\n    n = 0\n\nschedule(2027-02-04, 2027-12-04, 1M, US, F)\n    acc = acc + spot()\n    n = n + 1\n\n2028-01-04\n    acc = acc + spot()\n    n = n + 1\n    pays max(acc / n - strike * s0, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1M",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "asian-in-call",
@@ -144,7 +169,12 @@
 			}
 		],
 		"script": "2027-01-04\n    strike = 1.0\n    acc = spot()\n\n2027-02-04  2027-03-04\n    acc = acc + spot()\n\n2028-01-04\n    pays max(spot() - strike * acc / 3, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "athena-autocall",
@@ -182,7 +212,12 @@
 			}
 		],
 		"script": "# Snowball coupon: the coupon times the number of years at redemption.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.08\n    autocall = 1.0\n    protection = 0.6\n    s0 = spot()\n    alive = 1\n\n2028-01-04\n    if spot() >= autocall * s0 then\n        pays notional * (1 + coupon)\n        alive = 0\n    endIf\n\n2029-01-04\n    if alive = 1 and spot() >= autocall * s0 then\n        pays notional * (1 + 2 * coupon)\n        alive = 0\n    endIf\n\n2030-01-04\n    if alive = 1 then\n        if spot() >= autocall * s0 then\n            pays notional * (1 + 3 * coupon)\n        else\n            if spot() < protection * s0 then pays notional * spot() / s0 else pays notional endIf\n        endIf\n    endIf\n",
-		"maturity": 3.0007
+		"maturity": 3.0007,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 2
+		}
 	},
 	{
 		"slug": "atlas",
@@ -208,7 +243,12 @@
 			}
 		],
 		"script": "# The basket is the average of the two middle performers.\n\n2027-01-04\n    notional = 1000\n    strike = 1.0\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n    s3 = spot(3)\n\n2028-01-04\n    p0 = spot(0) / s0\n    p1 = spot(1) / s1\n    p2 = spot(2) / s2\n    p3 = spot(3) / s3\n    best = max(max(p0, p1), max(p2, p3))\n    worst = min(min(p0, p1), min(p2, p3))\n    middle = (p0 + p1 + p2 + p3 - best - worst) / 2\n    pays notional * max(middle - strike, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "barrier-reverse-convertible",
@@ -241,7 +281,12 @@
 			}
 		],
 		"script": "# Coupons are paid whatever happens; daily closes for the barrier.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.025\n    barrier = 0.6\n    s0 = spot()\n    ki = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2027-04-05  2027-07-06  2027-10-04\n    pays notional * coupon\n\n2028-01-04\n    if spot() <= barrier * s0 then ki = 1 endIf\n    pays notional * coupon\n    if ki = 1 and spot() < s0 then pays notional * spot() / s0 else pays notional endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 2,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "basket-call",
@@ -267,7 +312,12 @@
 			}
 		],
 		"script": "# Performance of each stock = final / strike-date level.\n\n2027-01-04\n    notional = 1000\n    strike = 1.0\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2028-01-04\n    basket = (spot(0) / s0 + spot(1) / s1 + spot(2) / s2) / 3\n    pays notional * max(basket - strike, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "bermudan-swaption",
@@ -329,7 +379,12 @@
 			}
 		],
 		"script": "2027-01-04\n    notional = 1000\n    strike = 1.0\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2028-01-04\n    best = max(spot(0) / s0, max(spot(1) / s1, spot(2) / s2))\n    pays notional * max(best - strike, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "bonus-certificate",
@@ -361,7 +416,12 @@
 			}
 		],
 		"script": "# Once the barrier is touched the certificate is plain stock.\n\n2027-01-04\n    notional = 1000\n    bonus = 1.2\n    barrier = 0.7\n    s0 = spot()\n    hit = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then hit = 1 endIf\n\n2028-01-04\n    if spot() <= barrier * s0 then hit = 1 endIf\n    if hit = 0 then\n        pays notional * max(spot() / s0, bonus)\n    else\n        pays notional * spot() / s0\n    endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "call-spread",
@@ -387,7 +447,12 @@
 			}
 		],
 		"script": "2027-01-04\n    strike = 1.0\n    cap = 1.2\n    s0 = spot()\n\n2028-01-04\n    pays min(max(spot() - strike * s0, 0), (cap - strike) * s0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "capital-protected-note",
@@ -419,7 +484,12 @@
 			}
 		],
 		"script": "# Two years, 100% capital protection.\n\n2027-01-04\n    notional = 1000\n    participation = 0.8\n    cap = 0.4\n    s0 = spot()\n\n2029-01-04\n    pays notional * (1 + participation * min(max(spot() / s0 - 1, 0), cap))\n",
-		"maturity": 2.0014
+		"maturity": 2.0014,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "chooser",
@@ -440,7 +510,12 @@
 			}
 		],
 		"script": "# The choice is an early-exercise decision (a Longstaff-Schwartz regression\n# on the spot): the price is a lower bound for the holder, priced on the CPU.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    is_call = 0\n\n2027-07-06\n    if exercise(spot()) then\n        is_call = 1\n    endIf\n\n2028-01-04\n    if is_call = 1 then\n        pays max(spot() - strike * s0, 0)\n    else\n        pays max(strike * s0 - spot(), 0)\n    endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 1
+		}
 	},
 	{
 		"slug": "cliquet",
@@ -473,7 +548,12 @@
 			}
 		],
 		"script": "# Each quarter's return is measured from the previous quarter's close.\n\n2027-01-04\n    notional = 1000\n    local_floor = 0.0\n    local_cap = 0.03\n    ref = spot()\n    total = 0\n\n2027-04-05  2027-07-06  2027-10-04\n    total = total + min(max(spot() / ref - 1, local_floor), local_cap)\n    ref = spot()\n\n2028-01-04\n    total = total + min(max(spot() / ref - 1, local_floor), local_cap)\n    pays notional * total\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "compound",
@@ -500,7 +580,12 @@
 			}
 		],
 		"script": "# The decision is an early-exercise right (a Longstaff-Schwartz regression on\n# the spot): the price is a lower bound for the holder, priced on the CPU.\n\n2027-01-04\n    strike = 1.0\n    premium = 0.05\n    s0 = spot()\n    held = 0\n\n2027-07-06\n    if exercise(spot()) then\n        pays -premium * s0\n        held = 1\n    endIf\n\n2028-01-04\n    if held = 1 then pays max(spot() - strike * s0, 0) endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 1
+		}
 	},
 	{
 		"slug": "corridor-variance-swap",
@@ -539,7 +624,12 @@
 			}
 		],
 		"script": "# A return enters the sum only if the previous close was inside the\n# corridor; the annualisation still divides by every day observed.\n\n2027-01-04\n    variance_notional = 10000\n    vol_strike = 0.2\n    low = 0.8\n    high = 1.2\n    s0 = spot()\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if prev >= low * s0 and prev <= high * s0 then sumsq = sumsq + log(spot() / prev) ^ 2 endIf\n    n = n + 1\n    prev = spot()\n\n2028-01-04\n    if prev >= low * s0 and prev <= high * s0 then sumsq = sumsq + log(spot() / prev) ^ 2 endIf\n    n = n + 1\n    pays variance_notional * (252 * sumsq / n - vol_strike ^ 2)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "digital-call",
@@ -566,7 +656,12 @@
 			}
 		],
 		"script": "# The payout's probability over the model's last step into the expiry,\n# given the path before it (lastStepDigital): the same price as the\n# threshold, a smaller error, and smooth greeks with no fuzzy smoothing\n# (Giles & Szpruch 2012, section 3.5). Under a model with no closed form over its\n# last step (rough Bergomi) it is the threshold itself.\n#\n# Its greeks under Heston, SLV and rough Bergomi come from a second run on\n# the threshold smoothed over the strike +- eps (greeks: last-step, #372):\n# there the last step's volatility comes near zero (Feller broken) or the\n# slot is the threshold, and lastStepDigital's own greeks fail.\n\n2027-01-04\n    strike = 1.0\n    payout = 100\n    s0 = spot()\n\n2028-01-04\n    pays payout * lastStepDigital(strike * s0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "digital-put",
@@ -593,7 +688,12 @@
 			}
 		],
 		"script": "# The mirror of the digital call: together they pay the payout for sure.\n# Written on the call's lastStepDigital, the probability over the model's\n# last step (Giles & Szpruch 2012, section 3.5): the threshold's price, smooth.\n# Its greeks under Heston, SLV and rough Bergomi: as the call's (#372).\n\n2027-01-04\n    strike = 1.0\n    payout = 100\n    s0 = spot()\n\n2028-01-04\n    pays payout * (1 - lastStepDigital(strike * s0))\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "discount-certificate",
@@ -619,7 +719,12 @@
 			}
 		],
 		"script": "# The discount is the price of the call sold, visible in the present value.\n\n2027-01-04\n    notional = 1000\n    cap = 1.05\n    s0 = spot()\n\n2028-01-04\n    pays notional * min(spot() / s0, cap)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "dispersion-swap",
@@ -646,7 +751,12 @@
 			}
 		],
 		"script": "# Realised variance = 252 / n x sum of squared daily log returns (zero mean),\n# for each stock and for the basket of their performances, weights 1/3.\n\n2027-01-04\n    variance_notional = 10000\n    spread_strike = 0.02\n    b0 = spot(0)\n    b1 = spot(1)\n    b2 = spot(2)\n    p0 = spot(0)\n    p1 = spot(1)\n    p2 = spot(2)\n    pb = 1\n    q0 = 0\n    q1 = 0\n    q2 = 0\n    qb = 0\n    n = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    basket = (spot(0) / b0 + spot(1) / b1 + spot(2) / b2) / 3\n    q0 = q0 + log(spot(0) / p0) ^ 2\n    q1 = q1 + log(spot(1) / p1) ^ 2\n    q2 = q2 + log(spot(2) / p2) ^ 2\n    qb = qb + log(basket / pb) ^ 2\n    p0 = spot(0)\n    p1 = spot(1)\n    p2 = spot(2)\n    pb = basket\n    n = n + 1\n\n2028-01-04\n    basket = (spot(0) / b0 + spot(1) / b1 + spot(2) / b2) / 3\n    q0 = q0 + log(spot(0) / p0) ^ 2\n    q1 = q1 + log(spot(1) / p1) ^ 2\n    q2 = q2 + log(spot(2) / p2) ^ 2\n    qb = qb + log(basket / pb) ^ 2\n    n = n + 1\n    pays variance_notional * (252 * ((q0 + q1 + q2) / 3 - qb) / n - spread_strike)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "double-barrier-call",
@@ -679,7 +789,12 @@
 			}
 		],
 		"script": "# Both barriers checked at every close (a daily grid approximates continuous\n# monitoring). No rebate.\n#\n# Each close is a knock-out the model conditions on (knockOutAbove /\n# knockOutBelow, #369): the step into the close is drawn on the safe side\n# and the path carries its survival probability -- the same price as an\n# \"alive\" flag, a smaller error, and greeks with no smoothing. Where the\n# model cannot condition, or its conditioned greeks fail (Heston and SLV\n# below Feller), the thresholds the knock-outs stand for, smoothed at eps\n# for the greeks (greeks: knock-out).\n\n2027-01-04\n    strike = 1.0\n    low = 0.8\n    high = 1.3\n    s0 = spot()\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    knockOutBelow(low * s0)\n    knockOutAbove(high * s0)\n\n2028-01-04\n    knockOutBelow(low * s0)\n    knockOutAbove(high * s0)\n    pays max(spot() - strike * s0, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "double-no-touch",
@@ -712,7 +827,12 @@
 			}
 		],
 		"script": "# Daily closes, six months.\n#\n# Each close is a knock-out the model conditions on (knockOutAbove /\n# knockOutBelow, #369): the step into the close is drawn on the safe side\n# and the path carries its survival probability -- the same price as an\n# \"alive\" flag, a smaller error, and greeks with no smoothing. Where the\n# model cannot condition, or its conditioned greeks fail (Heston and SLV\n# below Feller), the thresholds the knock-outs stand for, smoothed at eps\n# for the greeks (greeks: knock-out).\n\n2027-01-04\n    low = 0.85\n    high = 1.15\n    payout = 100\n    s0 = spot()\n\nschedule(2027-01-05, 2027-06-30, 1D, US, F)\n    knockOutBelow(low * s0)\n    knockOutAbove(high * s0)\n\n2027-07-06\n    knockOutBelow(low * s0)\n    knockOutAbove(high * s0)\n    pays payout\n",
-		"maturity": 0.501
+		"maturity": 0.501,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "down-and-in-put",
@@ -739,7 +859,12 @@
 			}
 		],
 		"script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2027-01-04\n    strike = 1.0\n    barrier = 0.7\n    s0 = spot()\n    ki = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2028-01-04\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "equity-forward",
@@ -765,7 +890,12 @@
 			}
 		],
 		"script": "# The holder pays the strike and receives the stock at expiry. A futures\n# contract settled daily has the same price under a deterministic rate.\n\n2027-01-04\n    strike = 1.0\n    notional = 1\n    s0 = spot()\n\n2028-01-04\n    pays notional * (spot() - strike * s0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "european-call",
@@ -786,7 +916,12 @@
 			}
 		],
 		"script": "# Paid in the stock's currency, per share.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n\n2028-01-04\n    pays max(spot() - strike * s0, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "european-put",
@@ -807,7 +942,12 @@
 			}
 		],
 		"script": "# Paid in the stock's currency, per share.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n\n2028-01-04\n    pays max(strike * s0 - spot(), 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "european-swaption",
@@ -868,7 +1008,12 @@
 			}
 		],
 		"script": "# Three years. Coupons are guaranteed; the capital is protected, and the\n# worst performance is paid if positive.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.02\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2028-01-04  2029-01-04\n    pays notional * coupon\n\n2030-01-04\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    pays notional * (1 + coupon + max(worst - 1, 0))\n",
-		"maturity": 3.0007
+		"maturity": 3.0007,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "fixed-lookback-call",
@@ -889,7 +1034,12 @@
 			}
 		],
 		"script": "2027-01-04\n    strike = 1.0\n    s0 = spot()\n    hi = spot()\n\nschedule(2027-01-11, 2027-12-27, 1W, US, F)\n    hi = max(hi, spot())\n\n2028-01-04\n    hi = max(hi, spot())\n    pays max(hi - strike * s0, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1W",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "fixed-rate-bond",
@@ -931,7 +1081,12 @@
 		"summary": "Buy at the lowest close of the year: pays the final price minus the minimum close.",
 		"params": [],
 		"script": "# The minimum is taken over every daily close from the strike date on.\n\n2027-01-04\n    lo = spot()\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    lo = min(lo, spot())\n\n2028-01-04\n    lo = min(lo, spot())\n    pays spot() - lo\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "forward-start-call",
@@ -951,7 +1106,12 @@
 			}
 		],
 		"script": "# The trade starts on 2027-01-04; the strike is fixed three months later, on\n# 2027-04-05, and the option matures on 2028-01-04. The first date reads no\n# spot: the Price page moves it to the valuation date (start_on), so the\n# strike fixing stays three months ahead. Its value depends on the forward\n# smile.\n\n2027-01-04\n    strike = 1.0\n\n2027-04-05\n    k = strike * spot()\n\n2028-01-04\n    pays max(spot() - k, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 1
+		}
 	},
 	{
 		"slug": "globally-floored-cliquet",
@@ -990,7 +1150,12 @@
 			}
 		],
 		"script": "# The global floor is what makes it sensitive to the forward smile.\n\n2027-01-04\n    notional = 1000\n    local_floor = -0.03\n    local_cap = 0.03\n    global_floor = 0.02\n    ref = spot()\n    total = 0\n\nschedule(2027-02-04, 2027-12-04, 1M, US, F)\n    total = total + min(max(spot() / ref - 1, local_floor), local_cap)\n    ref = spot()\n\n2028-01-04\n    total = total + min(max(spot() / ref - 1, local_floor), local_cap)\n    pays notional * max(total, global_floor)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1M",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "himalaya",
@@ -1016,7 +1181,12 @@
 			}
 		],
 		"script": "# Three stocks, three yearly observations. A removed stock gets a\n# performance of -1000 so it can never be the best again.\n\n2027-01-04\n    notional = 1000\n    strike = 1.0\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n    in0 = 1\n    in1 = 1\n    in2 = 1\n    total = 0\n\n2028-01-04  2029-01-04  2030-01-04\n    q0 = in0 * spot(0) / s0 - (1 - in0) * 1000\n    q1 = in1 * spot(1) / s1 - (1 - in1) * 1000\n    q2 = in2 * spot(2) / s2 - (1 - in2) * 1000\n    best = max(q0, max(q1, q2))\n    total = total + best\n    if q0 = best then\n        in0 = 0\n    else\n        if q1 = best then in1 = 0 else in2 = 0 endIf\n    endIf\n\n2030-01-07\n    pays notional * max(total / 3 - strike, 0)\n",
-		"maturity": 3.0089
+		"maturity": 3.0089,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "interest-rate-swap",
@@ -1071,7 +1241,12 @@
 			}
 		],
 		"script": "# Three rungs above the initial level, daily closes. Pays the larger of the\n# final call and the highest rung reached.\n\n2027-01-04\n    step = 0.1\n    s0 = spot()\n    rung = 1\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() >= (1 + step) * s0 then rung = max(rung, 1 + step) endIf\n    if spot() >= (1 + 2 * step) * s0 then rung = max(rung, 1 + 2 * step) endIf\n    if spot() >= (1 + 3 * step) * s0 then rung = max(rung, 1 + 3 * step) endIf\n\n2028-01-04\n    pays max(max(spot() - s0, 0), (rung - 1) * s0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "napoleon",
@@ -1097,7 +1272,12 @@
 			}
 		],
 		"script": "# Each year's coupon is paid on its anniversary; the capital is repaid with\n# the last one.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.08\n    ref = spot()\n    worst = 1\n\nschedule(2027-02-04, 2027-12-04, 1M, US, F)\n    worst = min(worst, spot() / ref - 1)\n    ref = spot()\n\n2028-01-04\n    worst = min(worst, spot() / ref - 1)\n    ref = spot()\n    pays notional * max(coupon + worst, 0)\n    worst = 1\n\nschedule(2028-02-04, 2028-12-04, 1M, US, F)\n    worst = min(worst, spot() / ref - 1)\n    ref = spot()\n\n2029-01-04\n    worst = min(worst, spot() / ref - 1)\n    pays notional * (1 + max(coupon + worst, 0))\n",
-		"maturity": 2.0014
+		"maturity": 2.0014,
+		"schedule": {
+			"observation_schedules": 2,
+			"observation_frequency": "1M",
+			"event_dates": 1
+		}
 	},
 	{
 		"slug": "one-touch",
@@ -1124,7 +1304,12 @@
 			}
 		],
 		"script": "# Daily closes; paid at maturity, not when touched.\n\n2027-01-04\n    level = 0.8\n    payout = 100\n    s0 = spot()\n    touched = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= level * s0 then touched = 1 endIf\n\n2028-01-04\n    if spot() <= level * s0 then touched = 1 endIf\n    if touched = 1 then pays payout endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "outperformance-option",
@@ -1151,7 +1336,12 @@
 			}
 		],
 		"script": "# spot(0) is the stock expected to outperform, spot(1) the benchmark. Its\n# value rises as their correlation falls.\n\n2027-01-04\n    notional = 1000\n    spread = 0.0\n    s0 = spot(0)\n    s1 = spot(1)\n\n2028-01-04\n    pays notional * max(spot(0) / s0 - spot(1) / s1 - spread, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "phoenix-autocall",
@@ -1196,7 +1386,12 @@
 			}
 		],
 		"script": "# Each early redemption is a knock-out whose rebate is the redemption\n# (knockOutAbove(L, R), #370): the step into the date is drawn below the\n# autocall level, the path carries its survival probability, and the\n# redemption is paid on the probability it loses. The coupon, paid on the\n# surviving weight, stays a comparison. At maturity the payoff is written\n# over the model's last step (lastStepDigital, lastStepPut): the coupon and\n# par above the coupon barrier, par above the protection, and below it the\n# capital in proportion to the fall (a European knock-in),\n#   E[S 1{S < K}] = K (1 - P(S > K)) - E[max(K - S, 0)].\n# The same price as the hard script, with a smaller error.\n#\n# The greeks come from a second run in which the coupon's comparison is\n# smoothed at eps; under Heston and SLV, where the conditioned greeks fail\n# (Feller broken), the knock-outs and the last step are the smoothed\n# thresholds they stand for.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.05\n    autocall = 1.0\n    coupon_barrier = 0.7\n    protection = 0.6\n    s0 = spot()\n    miss = 0\n\n2027-07-06  2028-01-04  2028-07-06\n    knockOutAbove(autocall * s0, notional * (1 + coupon * (miss + 1)))\n    if spot() >= coupon_barrier * s0 then\n        pays notional * coupon * (miss + 1)\n        miss = 0\n    else\n        miss = miss + 1\n    endIf\n\n2029-01-04\n    pays notional * (1 + coupon * (miss + 1)) * lastStepDigital(coupon_barrier * s0) + notional * (lastStepDigital(protection * s0) - lastStepDigital(coupon_barrier * s0)) + notional / s0 * (protection * s0 * (1 - lastStepDigital(protection * s0)) - lastStepPut(protection * s0))\n",
-		"maturity": 2.0014
+		"maturity": 2.0014,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "quanto-call",
@@ -1224,6 +1419,11 @@
 		],
 		"script": "# Simulated in dollars: the stock drifts at its own currency's rate, less its\n# dividend, less rho sigma_S sigma_X (the quanto adjustment), X its currency\n# in dollars.\n\n2027-01-04\n    strike = 1.0\n    fixed_rate = 1.0\n    s0 = spot()\n\n2028-01-04\n    pays fixed_rate * max(spot() - strike * s0, 0)\n",
 		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		},
 		"quanto": "USD"
 	},
 	{
@@ -1262,7 +1462,12 @@
 			}
 		],
 		"script": "# With three stocks the middle performer is the sum minus the best and the\n# worst.\n\n2027-01-04\n    notional = 1000\n    w_best = 0.5\n    w_middle = 0.3\n    w_worst = 0.2\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2028-01-04\n    p0 = spot(0) / s0\n    p1 = spot(1) / s1\n    p2 = spot(2) / s2\n    best = max(p0, max(p1, p2))\n    worst = min(p0, min(p1, p2))\n    middle = p0 + p1 + p2 - best - worst\n    pays notional * max(w_best * best + w_middle * middle + w_worst * worst - 1, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "range-accrual",
@@ -1300,7 +1505,12 @@
 			}
 		],
 		"script": "# Coupon at maturity = coupon x (days in range / days observed).\n\n2027-01-04\n    notional = 1000\n    coupon = 0.08\n    low = 0.9\n    high = 1.1\n    s0 = spot()\n    inside = 0\n    n = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    n = n + 1\n    if spot() >= low * s0 and spot() <= high * s0 then inside = inside + 1 endIf\n\n2028-01-04\n    n = n + 1\n    if spot() >= low * s0 and spot() <= high * s0 then inside = inside + 1 endIf\n    pays notional * (1 + coupon * inside / n)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "reverse-cliquet",
@@ -1326,7 +1536,12 @@
 			}
 		],
 		"script": "# Capital protected. Coupon at maturity: max(coupon + sum of the negative\n# monthly returns, 0).\n\n2027-01-04\n    notional = 1000\n    coupon = 0.4\n    ref = spot()\n    losses = 0\n\nschedule(2027-02-04, 2027-12-04, 1M, US, F)\n    losses = losses + min(spot() / ref - 1, 0)\n    ref = spot()\n\n2028-01-04\n    losses = losses + min(spot() / ref - 1, 0)\n    pays notional * (1 + max(coupon + losses, 0))\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1M",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "reverse-convertible",
@@ -1358,7 +1573,12 @@
 			}
 		],
 		"script": "# The investor is short a put: that premium pays for the coupon.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.1\n    strike = 1.0\n    s0 = spot()\n\n2028-01-04\n    pays notional * coupon\n    if spot() >= strike * s0 then pays notional else pays notional * spot() / (strike * s0) endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "shark-fin",
@@ -1397,7 +1617,12 @@
 			}
 		],
 		"script": "# Capital protected at maturity; daily closes. Its payoff chart looks like a\n# shark's fin: rising, then a cliff.\n\n2027-01-04\n    notional = 1000\n    participation = 1.0\n    barrier = 1.25\n    rebate = 0.05\n    s0 = spot()\n    alive = 1\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() >= barrier * s0 then alive = 0 endIf\n\n2028-01-04\n    if spot() >= barrier * s0 then alive = 0 endIf\n    if alive = 1 then\n        pays notional * (1 + participation * max(spot() / s0 - 1, 0))\n    else\n        pays notional * (1 + rebate)\n    endIf\n\n# The Price page prices it as signed parts (#369 L2b): the paths a knock-out's\n# conditioned step simulates never touch the barrier, so the rebate, paid\n# where it is touched, is a sure payment less its knock-out --\n# E[1{hit} R] = R - E[1{alive} R] -- each part its own run, under the same\n# model. The sure part has no variance: what is left is the knock-out's,\n# smaller than the hard script's (1.8 times under SLV, the same paths). The\n# script above is the product as one hard script.\n\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "twin-win",
@@ -1423,7 +1648,12 @@
 			}
 		],
 		"script": "# Above the barrier the investor earns the absolute performance; once\n# touched, plain stock.\n\n2027-01-04\n    notional = 1000\n    barrier = 0.7\n    s0 = spot()\n    hit = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then hit = 1 endIf\n\n2028-01-04\n    if spot() <= barrier * s0 then hit = 1 endIf\n    if hit = 0 then\n        pays notional * (1 + abs(spot() / s0 - 1))\n    else\n        pays notional * spot() / s0\n    endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "up-and-out-call",
@@ -1450,7 +1680,12 @@
 			}
 		],
 		"script": "# Barrier checked at every close (a daily grid approximates continuous\n# monitoring). No rebate.\n#\n# Each close is a knock-out the model conditions on (knockOutAbove /\n# knockOutBelow, #369): the step into the close is drawn on the safe side\n# and the path carries its survival probability -- the same price as an\n# \"alive\" flag, a smaller error, and greeks with no smoothing. Where the\n# model cannot condition, or its conditioned greeks fail (Heston and SLV\n# below Feller), the thresholds the knock-outs stand for, smoothed at eps\n# for the greeks (greeks: knock-out).\n\n2027-01-04\n    strike = 1.0\n    barrier = 1.3\n    s0 = spot()\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    knockOutAbove(barrier * s0)\n\n2028-01-04\n    knockOutAbove(barrier * s0)\n    pays max(spot() - strike * s0, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "variance-swap",
@@ -1477,7 +1712,12 @@
 			}
 		],
 		"script": "# Realised variance = 252 / n x sum of squared daily log returns (zero mean).\n\n2027-01-04\n    variance_notional = 10000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2028-01-04\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays variance_notional * (252 * sumsq / n - vol_strike ^ 2)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "volatility-swap",
@@ -1504,7 +1744,12 @@
 			}
 		],
 		"script": "# Realised volatility = sqrt(252 / n x sum of squared daily log returns).\n\n2027-01-04\n    vega_notional = 1000\n    vol_strike = 0.2\n    prev = spot()\n    sumsq = 0\n    n = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    prev = spot()\n\n2028-01-04\n    sumsq = sumsq + log(spot() / prev) ^ 2\n    n = n + 1\n    pays 100 * vega_notional * (sqrt(252 * sumsq / n) - vol_strike)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "worst-of-autocall",
@@ -1548,7 +1793,12 @@
 			}
 		],
 		"script": "# Two years, quarterly observations on the worst performer, no coupon\n# memory.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.025\n    autocall = 1.0\n    coupon_barrier = 0.7\n    protection = 0.6\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n    alive = 1\n\nschedule(2027-04-05, 2028-10-04, 3M, US, F)\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    if alive = 1 then\n        if worst >= autocall then\n            pays notional * (1 + coupon)\n            alive = 0\n        else\n            if worst >= coupon_barrier then pays notional * coupon endIf\n        endIf\n    endIf\n\n2029-01-04\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    if alive = 1 then\n        if worst >= coupon_barrier then\n            pays notional * (1 + coupon)\n        else\n            if worst < protection then pays notional * worst else pays notional endIf\n        endIf\n    endIf\n",
-		"maturity": 2.0014
+		"maturity": 2.0014,
+		"schedule": {
+			"observation_schedules": 1,
+			"observation_frequency": "3M",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "worst-of-call",
@@ -1575,7 +1825,12 @@
 			}
 		],
 		"script": "2027-01-04\n    notional = 1000\n    strike = 1.0\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n\n2028-01-04\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    pays notional * max(worst - strike, 0)\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 0,
+			"observation_frequency": null,
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "worst-of-reverse-convertible",
@@ -1607,7 +1862,12 @@
 			}
 		],
 		"script": "# Knock-in on the worst performer, daily closes. The higher coupon than a\n# single-stock version pays for the short correlation.\n\n2027-01-04\n    notional = 1000\n    coupon = 0.03\n    barrier = 0.6\n    s0 = spot(0)\n    s1 = spot(1)\n    s2 = spot(2)\n    ki = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    if worst <= barrier then ki = 1 endIf\n\n2027-04-05  2027-07-06  2027-10-04\n    pays notional * coupon\n\n2028-01-04\n    worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))\n    if worst <= barrier then ki = 1 endIf\n    pays notional * coupon\n    if ki = 1 and worst < 1 then pays notional * worst else pays notional endIf\n",
-		"maturity": 0.9993
+		"maturity": 0.9993,
+		"schedule": {
+			"observation_schedules": 2,
+			"observation_frequency": "1D",
+			"event_dates": 0
+		}
 	},
 	{
 		"slug": "zero-coupon-bond",

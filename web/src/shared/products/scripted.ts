@@ -1,6 +1,7 @@
 import { z } from "zod";
 import LIBRARY from "./scripted.gen.json";
 import { f, pct } from "./schema";
+import { addScheduleFields, scheduleRequest, usesEndDate } from "./scheduleFields";
 import type {
 	EngineKey,
 	FieldOverride,
@@ -428,6 +429,7 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 					: undefined,
 		};
 	}
+	if (!SWAPS.has(p.slug)) addScheduleFields(p, shape, defaults, fields);
 	const rates = p.market === "rates";
 	const sofr = p.curve === "sofr";
 	if (rates && !sofr) {
@@ -552,9 +554,12 @@ export function scriptedRequest(
 		]),
 	);
 	const length = {
-		...(v.maturity != null && v.maturity !== ""
-			? { maturity: Number(v.maturity) }
-			: {}),
+		...(usesEndDate(v)
+			? {}
+			: v.maturity != null && v.maturity !== ""
+				? { maturity: Number(v.maturity) }
+				: {}),
+		...scheduleRequest(v),
 		...(v.expiry != null && v.expiry !== ""
 			? { expiry: Number(v.expiry) }
 			: {}),

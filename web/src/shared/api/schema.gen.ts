@@ -7756,12 +7756,22 @@ export interface components {
              */
             dividend: number;
             /**
+             * End
+             * @description The product's last date, in place of `maturity`: the dates in between stretched in proportion, the last one set to the day.
+             */
+            end?: string | null;
+            /**
              * Engine
              * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
              * @default mc
              * @enum {string}
              */
             engine: "mc" | "analytic" | "pde";
+            /**
+             * Event Dates
+             * @description The product's own dated events between its start and its end (an autocall's call dates), one for one and in order.
+             */
+            event_dates?: string[] | null;
             /**
              * Expiry
              * @description A swaption's (first) exercise, in years. None: one year.
@@ -7831,6 +7841,16 @@ export interface components {
              * @default 50000
              */
             n_paths: number;
+            /**
+             * Observation Dates
+             * @description The observation dates written out, in place of the product's one observation schedule; each strictly between the start and the end. Not with `observation_frequency`.
+             */
+            observation_dates?: string[] | null;
+            /**
+             * Observation Frequency
+             * @description The tenor of the product's regular observations (its schedule() lines): 1D, 1W, 2W, 1M, 3M, 6M, 1Y. A product that observes on no regular interval refuses it.
+             */
+            observation_frequency?: string | null;
             /** @description Price to this precision instead of n_paths (which is then ignored): pilot, path count, stopping rules (PrecisionTarget). */
             precision?: components["schemas"]["PrecisionTarget"] | null;
             /**

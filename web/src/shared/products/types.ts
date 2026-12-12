@@ -46,6 +46,14 @@ export type ScriptedProduct = {
 	curve?: "sofr";
 	/** the script's length, in years: the default of its maturity field */
 	maturity?: number;
+	/** its dates by role (term_schedule.describe, WP 36): the observation
+	 * schedules between its start and its end, their shared tenor, and its
+	 * own dated events. Absent for a rates product. */
+	schedule?: {
+		observation_schedules: number;
+		observation_frequency: string | null;
+		event_dates: number;
+	};
 };
 
 /** Per-field overrides of what zodFields derives from a schema. */
@@ -56,7 +64,7 @@ export type FieldOverride = {
 	step?: number;
 	/** a ticker chosen from the database's markets (one, or one per
 	 * underlying: `count`, kept as a comma-separated list) */
-	widget?: "ticker" | "tickers" | "assets";
+	widget?: "ticker" | "tickers" | "assets" | "date" | "dates";
 	count?: number;
 	/** an enum's options as the page names them */
 	optionLabels?: Record<string, string>;

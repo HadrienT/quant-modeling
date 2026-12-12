@@ -1,3 +1,4 @@
+import contextvars
 import math
 import re
 import time
@@ -421,14 +422,40 @@ def _local_vol_markets(req: ScriptRequest, m) -> Tuple[Optional[list], str]:
     return markets, ""
 
 
-def _start_today(script: str, valuation_date, spots: List[float]) -> Tuple[str, Dict]:
-    """A library product's script started on the valuation date: its first
-    date moved there (product_templates.start_on), fixed on today's spot(s)
-    -- the levels in % of the initial level are then % of today's spot, a
-    true European rather than a forward start."""
-    from . import product_templates
+#: The term sheet's schedule fields (WP 36): read by render_term_sheet, not
+#: passed to the script engine.
+SCHEDULE_FIELDS = {"end", "observation_frequency", "observation_dates", "event_dates"}
 
-    script = product_templates.start_on(script, valuation_date)
+#: Set while a library product whose term sheet fixed its dates in the
+#: calendar is priced (explicit dates or an end date, WP 36): its start then
+#: moves to the valuation date alone, every other date staying where the
+#: term sheet put it.
+DATES_FIXED: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "dates_fixed", default=False
+)
+
+
+def _start_today(script: str, valuation_date, spots: List[float]) -> Tuple[str, Dict]:
+    """A library product's script started on the valuation date, fixed on
+    today's spot(s) -- the levels in % of the initial level are then % of
+    today's spot, a true European rather than a forward start. Its dates
+    move with its first (product_templates.start_on), unless the term sheet
+    fixed them (DATES_FIXED): then only the start moves."""
+    from . import product_templates, term_schedule
+
+    if DATES_FIXED.get():
+        first = term_schedule.events(script)[0]
+        later = [d for e in term_schedule.events(script)[1:] for d in e.dates]
+        if later and min(later) <= valuation_date:
+            raise ValueError(
+                f"the schedule's dates must fall after the valuation date "
+                f"{valuation_date.isoformat()}; the first is {min(later).isoformat()}"
+            )
+        lines = script.splitlines()
+        lines[first.line] = valuation_date.isoformat()
+        script = "\n".join(lines) + "\n"
+    else:
+        script = product_templates.start_on(script, valuation_date)
     return script, {valuation_date.isoformat(): [float(s) for s in spots]}
 
 
@@ -767,9 +794,7 @@ def _price_scripted_analytic(req: ScriptedProductRequest) -> PricingResponse:
             )
         )
     val = req.valuation_date if typed else market.valuation_date
-    script = product_templates.render(
-        req.product, req.terms, val, maturity=req.maturity, start=val
-    )
+    script = render_term_sheet(req, val, start=val)
     probe = product_templates.start_on(script, val + timedelta(days=1))
     events = qm.validate_script(probe, val.isoformat(), req.day_count)["events"]
     # the probe is the script a day later (its first date not yet past): T is
@@ -990,13 +1015,7 @@ def _price_sofr_closed_form(req: ScriptedProductRequest) -> PricingResponse:
 
     start = time.perf_counter()
     template = product_templates.get(req.product)
-    script = product_templates.render(
-        req.product,
-        req.terms,
-        req.valuation_date,
-        maturity=req.maturity,
-        expiry=req.expiry,
-    )
+    script = render_term_sheet(req, req.valuation_date)
     terms = {p.name: float(req.terms.get(p.name, p.default)) for p in template.params}
     rate_name = "fixed_rate" if "fixed_rate" in terms else "strike"
     strike, side = terms[rate_name], terms["side"]
@@ -1128,6 +1147,51 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
             req, price_scripted_product, _market_quotes(req)
         )
     template = product_templates.get(req.product)
+    schedule = term_sheet_schedule(req)
+    if schedule is not None and not schedule.is_empty():
+        token = DATES_FIXED.set(True)
+        try:
+            return _price_scripted_product(req, template)
+        finally:
+            DATES_FIXED.reset(token)
+    return _price_scripted_product(req, template)
+
+
+def term_sheet_schedule(req) -> "product_templates.Schedule":
+    """The dates a library request's term sheet gives (WP 36 lot 1)."""
+    from . import product_templates
+
+    return product_templates.Schedule(
+        end=getattr(req, "end", None),
+        observation_frequency=getattr(req, "observation_frequency", None),
+        observation_dates=tuple(getattr(req, "observation_dates", None) or ()),
+        event_dates=tuple(getattr(req, "event_dates", None) or ()),
+    )
+
+
+def render_term_sheet(req, valuation_date, start=None) -> str:
+    """The request's library script: its terms, its length and its dates.
+    With a schedule, the dates are absolute and the product starts on
+    `start` (the valuation date when not given)."""
+    from . import product_templates
+
+    schedule = term_sheet_schedule(req)
+    if not schedule.is_empty() and start is None:
+        start = valuation_date
+    return product_templates.render(
+        req.product,
+        req.terms,
+        valuation_date,
+        maturity=req.maturity,
+        expiry=getattr(req, "expiry", None),
+        start=start,
+        schedule=schedule,
+    )
+
+
+def _price_scripted_product(req, template) -> PricingResponse:
+    from . import product_templates
+
     if req.engine == "pde":
         from . import pde_library
 
@@ -1148,15 +1212,9 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
         if template.market == "rates":
             return _price_rates_on_the_curve(req)
         return _price_scripted_analytic(req)
-    script = product_templates.render(
-        req.product,
-        req.terms,
-        req.valuation_date,
-        maturity=req.maturity,
-        expiry=req.expiry,
-    )
+    script = render_term_sheet(req, req.valuation_date)
     fields = req.model_dump(
-        exclude={"product", "terms", "engine", "maturity", "expiry"}
+        exclude={"product", "terms", "engine", "maturity", "expiry"} | SCHEDULE_FIELDS
     )
     if req.hull_white is not None:
         # only what the request set: an unset sigma on the SOFR curve is the
@@ -1166,12 +1224,15 @@ def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
     # a few days ahead (its first coupon reads the curve, which a past date
     # cannot).
     if template.parts and template.market != "rates":
+        schedule = term_sheet_schedule(req)
         parts = product_templates.render_parts(
             req.product,
             req.terms,
             req.valuation_date,
             maturity=req.maturity,
             expiry=req.expiry,
+            start=None if schedule.is_empty() else req.valuation_date,
+            schedule=schedule,
         )
         return _price_parts(req, template, script, parts, fields)
     response = _price_library_script(
