@@ -2791,7 +2791,7 @@
         "type": "object"
       },
       "DerivativeSpec": {
-        "description": "A derivative priced by the pricing registry (valuation.PRODUCTS).\n\n`params` is the pricing request at trade time (decimals, as the API takes\nthem). At each valuation date its market fields are replaced by that\nday's market (portfolio_valuation.py): spot from `underlying`'s close, the\ntime left to `expiry`, the rate from the currency's curve, the vol from\nthe underlying's history \u2014 whatever the stored market allows.",
+        "description": "A derivative booked with a hand-written pricer, before the product\nlibrary. Read only to be rewritten as the library's term sheet\n(portfolio_ledger.migrate, WP 36 lot 4); one the library has no term\nsheet for is kept, and not marked. Also the internal view of a script\nposition the desk models mark (portfolio_scripts, portfolio_models).\n\n`params` is the pricing request at trade time (decimals, as the API takes\nthem).",
         "properties": {
           "currency": {
             "default": "USD",
@@ -12117,7 +12117,7 @@
         "type": "object"
       },
       "ScriptSpec": {
-        "description": "A product of the script library held in a portfolio (issue 313, lot\nb3): its script, rendered with its terms when it was booked, so that its\ndates are the contract's (product_templates.render with lead_days = 0:\nthe first date in the week of the trade). Marked each day by\nportfolio_scripts.py: past fixings replayed from the stored closes, the\nflows already paid kept in the mark, the rest by the product's closed\nform where it has one, by Monte-Carlo otherwise.\n\n`underlying` is the ticker spot() reads (None for a rates product, which\nreads only its curve: `curve`). `closed_form` is set on a position\nconverted from a hand-written one: the same payoff in the hand-written\npricer's terms, which marks it as before.",
+        "description": "A product of the script library held in a portfolio (issue 313, lot\nb3): its script, rendered with its terms when it was booked, so that its\ndates are the contract's (product_templates.render with lead_days = 0:\nthe first date in the week of the trade). Marked each day by\nportfolio_scripts.py: past fixings replayed from the stored closes, the\nflows already paid kept in the mark, the rest by the product's closed\nform where it has one, by Monte-Carlo otherwise.\n\n`underlying` is the ticker spot() reads (None for a rates product, which\nreads only its curve: `curve`). `closed_form`: read only, on a position\nstored by version 3, which kept the hand-written terms it was converted\nfrom; migrate rewrites it as the library's term sheet.",
         "properties": {
           "closed_form": {
             "anyOf": [

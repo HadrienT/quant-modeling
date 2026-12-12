@@ -3448,13 +3448,14 @@ export interface components {
         };
         /**
          * DerivativeSpec
-         * @description A derivative priced by the pricing registry (valuation.PRODUCTS).
+         * @description A derivative booked with a hand-written pricer, before the product
+         *     library. Read only to be rewritten as the library's term sheet
+         *     (portfolio_ledger.migrate, WP 36 lot 4); one the library has no term
+         *     sheet for is kept, and not marked. Also the internal view of a script
+         *     position the desk models mark (portfolio_scripts, portfolio_models).
          *
          *     `params` is the pricing request at trade time (decimals, as the API takes
-         *     them). At each valuation date its market fields are replaced by that
-         *     day's market (portfolio_valuation.py): spot from `underlying`'s close, the
-         *     time left to `expiry`, the rate from the currency's curve, the vol from
-         *     the underlying's history — whatever the stored market allows.
+         *     them).
          */
         DerivativeSpec: {
             /**
@@ -7571,9 +7572,9 @@ export interface components {
          *     form where it has one, by Monte-Carlo otherwise.
          *
          *     `underlying` is the ticker spot() reads (None for a rates product, which
-         *     reads only its curve: `curve`). `closed_form` is set on a position
-         *     converted from a hand-written one: the same payoff in the hand-written
-         *     pricer's terms, which marks it as before.
+         *     reads only its curve: `curve`). `closed_form`: read only, on a position
+         *     stored by version 3, which kept the hand-written terms it was converted
+         *     from; migrate rewrites it as the library's term sheet.
          */
         ScriptSpec: {
             closed_form?: components["schemas"]["DerivativeSpec"] | null;

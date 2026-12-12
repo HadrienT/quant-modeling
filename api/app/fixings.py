@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import bisect
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Dict, Iterable, List, Optional, Protocol, Tuple
 
 
@@ -79,3 +79,10 @@ def stored(ticker: str, since: date) -> OnOrBefore:
     from . import db
 
     return OnOrBefore(db.price_history(ticker, since))
+
+
+def close_on(ticker: str, day: date) -> Optional[float]:
+    """The stored close of `day`, or of the last day before it with one
+    (a week back at most): the level a product struck that day reads."""
+    got = stored(ticker, day - timedelta(days=10)).at(day)
+    return None if got is None else float(got[1])

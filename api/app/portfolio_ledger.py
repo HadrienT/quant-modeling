@@ -178,25 +178,42 @@ def _legacy_params(position: Position) -> dict:
     return params
 
 
-def migrate(portfolio: Portfolio) -> Portfolio:
+def _stored_close():
+    from . import fixings
+
+    return fixings.close_on
+
+
+#: The stored form a portfolio is brought to on reading (`migrate`).
+VERSION = 4
+
+
+def migrate(portfolio: Portfolio, closes=None) -> Portfolio:
     """Brings a stored portfolio to the current form. Idempotent.
 
     - version 1 → 2: a portfolio of positions becomes a ledger (each position
       an instrument plus one trade: `_to_ledger`);
-    - version 2 → 3: its hand-written derivatives become scripts of the same
-      payoff, the hand-written terms kept as their closed form so that each
-      marks as before (issue 313, lot b3: `_to_scripts`)."""
+    - version 2 → 4: its hand-written derivatives, and the scripts converted
+      from them with their hand-written terms kept as a closed form
+      (version 3), become the library's term sheets (WP 36 lot 4:
+      `_to_term_sheets`).
+
+    `closes(ticker, day)`: the close a position was struck on (the
+    database's by default)."""
     if portfolio.version < 2:
         portfolio = _to_ledger(portfolio)
-    if portfolio.version < 3:
-        portfolio = _to_scripts(portfolio)
+    if portfolio.version < VERSION:
+        portfolio = _to_term_sheets(portfolio, closes or _stored_close())
     return portfolio
 
 
-def _to_scripts(portfolio: Portfolio) -> Portfolio:
-    """Each hand-written derivative (DerivativeSpec) as a script position
-    (portfolio_scripts.from_hand_written); one with no script writer is kept
-    as it is, and still marked by its pricer."""
+def _to_term_sheets(portfolio: Portfolio, closes) -> Portfolio:
+    """Each hand-written derivative as the library's term sheet of the same
+    payoff, started on its first trade (portfolio_scripts.to_term_sheet).
+    One the library has no term sheet for, or whose first close is not
+    stored, is kept as it is: it is then not marked, and says why
+    (portfolio_scripts.not_converted). When the store cannot be read, the
+    portfolio is left as it was, to be migrated on a later read."""
     from . import portfolio_scripts
 
     first: Dict[str, date] = {}
@@ -205,23 +222,39 @@ def _to_scripts(portfolio: Portfolio) -> Portfolio:
             first.get(t.instrument_id, t.trade_date), t.trade_date
         )
     out: List[Instrument] = []
+    retry = False
     for inst in portfolio.instruments:
         spec = inst.spec
-        if isinstance(spec, DerivativeSpec):
-            opened = first.get(inst.id, spec.expiry)
-            if "start_date" not in spec.params and spec.product in (
-                "asian",
-                "barrier",
-                "lookback",
-            ):
-                spec = spec.model_copy(
-                    update={"params": {**spec.params, "start_date": opened.isoformat()}}
-                )
-            converted = portfolio_scripts.from_hand_written(spec, opened)
+        legacy = (
+            spec
+            if isinstance(spec, DerivativeSpec)
+            else getattr(spec, "closed_form", None)
+        )
+        if legacy is not None and legacy.underlying:
+            p = legacy.params
+            opened = (
+                date.fromisoformat(str(p["start_date"]))
+                if p.get("start_date")
+                else first.get(inst.id, legacy.expiry)
+            )
+            try:
+                s0 = closes(legacy.underlying.upper(), opened)
+            except Exception:  # noqa: BLE001 — the store is down: retried next read
+                retry = True
+                out.append(inst)
+                continue
+            converted = (
+                portfolio_scripts.to_term_sheet(legacy, opened, s0) if s0 else None
+            )
             if converted is not None:
                 inst = inst.model_copy(update={"spec": converted})
+            elif not isinstance(spec, DerivativeSpec):
+                # a converted script loses its closed form: back to what it was
+                inst = inst.model_copy(update={"spec": legacy})
         out.append(inst)
-    return portfolio.model_copy(update={"instruments": out, "version": 3})
+    if retry:  # not every close could be read: the next read migrates again
+        return portfolio
+    return portfolio.model_copy(update={"instruments": out, "version": VERSION})
 
 
 def _to_ledger(portfolio: Portfolio) -> Portfolio:

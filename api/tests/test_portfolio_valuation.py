@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from api.app import db, fx, valuation
+from api.app import db, fx, portfolio_scripts, valuation
 from api.app import portfolio_valuation as pv
 from api.app.main import app
 from api.app.portfolio_schemas import (
@@ -202,28 +202,24 @@ def test_a_purchase_days_pnl_is_quantity_times_close_minus_price_minus_fees():
 
 
 def _option_pf(expiry=date(2027, 3, 19)) -> Portfolio:
+    """A library European call struck at 105 on the close of its first
+    trade (portfolio_scripts.book, WP 36 lot 4)."""
+    opened = date(2026, 6, 2)
     return Portfolio(
         id="o",
-        version=2,
+        version=4,
         base_currency="EUR",
         instruments=[
             Instrument(
                 id="opt",
                 label="AAA call",
-                spec=DerivativeSpec(
-                    product="vanilla",
-                    underlying="AAA",
-                    currency="EUR",
-                    expiry=expiry,
-                    params={
-                        "spot": 1.0,
-                        "strike": 105.0,
-                        "maturity": 9.9,
-                        "rate": 0.02,
-                        "dividend": 0.0,
-                        "vol": 0.9,
-                        "is_call": True,
-                    },
+                spec=portfolio_scripts.book(
+                    "european-call",
+                    {"strike": 105.0 / CLOSES["AAA"][opened]},
+                    opened,
+                    "AAA",
+                    "EUR",
+                    end=expiry,
                 ),
             )
         ],
@@ -255,7 +251,7 @@ def test_a_derivative_is_revalued_with_the_days_market():
             "spot": CLOSES["AAA"][END],
             "strike": 105.0,
             "maturity": inputs["time"].value,
-            "rate": 0.02,
+            "rate": inputs["rate"].value,
             "dividend": 0.0,
             "vol": inputs["vol"].value,
             "is_call": True,

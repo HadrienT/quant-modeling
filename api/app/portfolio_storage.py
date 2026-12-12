@@ -52,11 +52,15 @@ def get_portfolio(portfolio_id: str, owner: str) -> Optional[Portfolio]:
     data = get_storage().read_json(_key(portfolio_id, owner))
     if not data:
         return None
-    # Position-based portfolios (before the ledger) are read as ledgers; the
-    # next save writes them back in the new form.
-    pf = migrate(Portfolio(**data))
+    # An older form (positions before the ledger, hand-written derivatives
+    # before the term sheets) is read in the current one.
+    stored = Portfolio(**data)
+    pf = migrate(stored)
     if pf.owner and pf.owner != _safe(owner):
         return None
+    if pf.version != stored.version:
+        # migrated once: written back, so a later read does not redo it
+        save_portfolio(pf)
     return pf
 
 

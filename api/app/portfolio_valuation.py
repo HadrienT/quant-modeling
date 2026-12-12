@@ -75,9 +75,6 @@ VOL_WINDOW = 63
 VOL_MIN_RETURNS = 20
 #: Business days (Mon–Fri) in a year: the clock the realised vol runs on.
 WEEKDAYS_PER_YEAR = YEAR_DAYS * 5 / 7
-#: Asset/FX correlation window (calendar days) and fewest common returns.
-CORR_DAYS = 365
-CORR_MIN_RETURNS = 60
 #: Market data read before a window, for the vol proxy and on-or-before lookups.
 LOOKBACK_DAYS = 140
 
@@ -165,42 +162,6 @@ class MarketData:
             return self._closes[key]
         return self.closes(ticker)
 
-    def fx_realised_vol(
-        self, ccy: str, base: str, d: date
-    ) -> Optional[Tuple[date, float]]:
-        if ccy == base:
-            return None
-        try:
-            return realised_vol_of(self.fx(ccy, base), d)
-        except fx.FxUnavailable:
-            return None
-
-    def asset_fx_correlation(
-        self, ticker: str, ccy: str, base: str, d: date
-    ) -> Optional[Tuple[date, float]]:
-        """Correlation of daily log returns of the asset (in its currency)
-        and of the FX rate (base per ccy), over the year to d, on common
-        dates. None below CORR_MIN_RETURNS common returns."""
-        if ccy == base:
-            return None
-        try:
-            fxs = self.fx(ccy, base)
-        except fx.FxUnavailable:
-            return None
-        a = self.closes_from(ticker, d - timedelta(days=CORR_DAYS))
-        lo = d - timedelta(days=CORR_DAYS)
-        fx_by = dict(zip(fxs.dates, fxs.values))
-        common = [
-            (t, v, fx_by[t])
-            for t, v in zip(a.dates, a.values)
-            if lo <= t <= d and t in fx_by
-        ]
-        if len(common) - 1 < CORR_MIN_RETURNS:
-            return None
-        arr = np.log(np.asarray([[v, x] for _, v, x in common], dtype=float))
-        r = np.diff(arr, axis=0)
-        return common[-1][0], float(np.corrcoef(r[:, 0], r[:, 1])[0, 1])
-
 
 def realised_vol_of(s: _OnOrBefore, d: date) -> Optional[Tuple[date, float]]:
     """Annualised realised vol over the VOL_WINDOW business days up to d:
@@ -264,8 +225,25 @@ def _mark_derivative(
     md: MarketData,
     today: Optional[date] = None,
 ) -> Mark:
+    """A derivative position's mark: a script of the library
+    (portfolio_scripts). A position booked with a hand-written pricer is
+    rewritten as the library's term sheet when its portfolio is read
+    (portfolio_ledger.migrate, WP 36 lot 4); one the library has no term
+    sheet for is not marked, and says so: no other pricer stands in."""
     if isinstance(spec, ScriptSpec):
         return portfolio_scripts.mark(spec, d, md, today)
+    return Mark(None, spec.currency, note=portfolio_scripts.not_converted(spec))
+
+
+def mark_view(
+    spec: DerivativeSpec,
+    d: date,
+    md: MarketData,
+    today: Optional[date] = None,
+) -> Mark:
+    """The desk model's mark of a script position's view (portfolio_scripts:
+    the script itself, or the closed form of a European, a digital or a
+    forward whose first date fixed its strike), on the day's market inputs."""
     ccy = spec.currency
     if d >= spec.expiry:
         return Mark(
@@ -273,11 +251,6 @@ def _mark_derivative(
             ccy,
             note=f"expired on {spec.expiry}: book its settlement as a closing trade",
         )
-    # "script": a script position's view (portfolio_scripts), marked by
-    # portfolio_models on the market inputs set below.
-    product = valuation.PRODUCTS.get(spec.product)
-    if product is None and spec.product != "script":
-        return Mark(None, ccy, note=f"unknown product {spec.product!r}")
     params = dict(spec.params)
     inputs: List[Input] = []
     t = (spec.expiry - d).days / YEAR_DAYS
@@ -330,44 +303,7 @@ def _mark_derivative(
         return Mark(None, ccy, inputs, note=f"pricing failed: {exc}")
     if desk is not None:
         return desk
-    # A product outside the desk policy: its catalog pricer, flat vol.
-    if u and "vol" in params:
-        got = md.realised_vol(u, d)
-        if got is not None:
-            # A stress scenario's parallel vol shift (portfolio_risk.py).
-            params["vol"] = max(got[1] + float(getattr(md, "vol_shift", 0.0)), 0.01)
-            inputs.append(
-                Input(f"vol {u} (63-day realised, proxy)", "proxied", got[1], got[0])
-            )
-        else:
-            inputs.append(Input("vol", "default", params["vol"]))
-    elif "vol" in params:
-        inputs.append(Input("vol", "default", params["vol"]))
-    try:
-        req = product.request.model_validate(params)
-        priced = valuation.price(spec.product, req)
-    except Exception as exc:  # noqa: BLE001 — one position must not sink the book
-        return Mark(None, ccy, inputs, note=f"pricing failed: {exc}")
-    g = priced.response.greeks
-    return Mark(
-        float(priced.response.npv),
-        ccy,
-        inputs,
-        {
-            "delta": g.delta,
-            "gamma": g.gamma,
-            "vega": g.vega,
-            "theta": g.theta,
-            "rho": g.rho,
-        },
-        model=ModelInfo(
-            "Black-Scholes, flat volatility",
-            "catalog pricer",
-            "A product outside the desk-model policy: its own pricer at the "
-            "realised-volatility proxy.",
-            [ModelParam(i.name, i.value, status=i.status) for i in inputs],
-        ),
-    )
+    return Mark(None, ccy, inputs, note=f"no desk model for {spec.product!r}")
 
 
 class MarkStore:
@@ -379,8 +315,9 @@ class MarkStore:
     #: Bumped whenever the way a mark is computed changes, so that marks
     #: stored by an older method are never served as today's (v2: the desk-
     #: model policy of portfolio_models.py; v3: path-dependent products under
-    #: stochastic-local vol; v4: its leverage from the floored variance).
-    METHOD = 4
+    #: stochastic-local vol; v4: its leverage from the floored variance; v5:
+    #: the library's puts and put digitals by their closed form, WP 36 lot 4).
+    METHOD = 5
 
     def __init__(self) -> None:
         self._mem: Dict[str, Dict[str, dict]] = {}
@@ -588,36 +525,6 @@ def _replay_base(pf: Portfolio, as_of: date, md: MarketData):
     return local, base
 
 
-def with_contract_starts(pf: Portfolio) -> Portfolio:
-    """A path-dependent product observes from its contract's start: the
-    `start_date` of its terms, or else the first trade on it (when it was
-    struck). Written into the spec, so the stored marks are keyed by it."""
-    first: Dict[str, date] = {}
-    for t in pf.transactions:
-        first[t.instrument_id] = min(
-            first.get(t.instrument_id, t.trade_date), t.trade_date
-        )
-    out = []
-    changed = False
-    for i in pf.instruments:
-        spec = i.spec
-        if (
-            isinstance(spec, DerivativeSpec)
-            and spec.product in portfolio_models.SCRIPTED
-            and "start_date" not in spec.params
-            and i.id in first
-        ):
-            spec = spec.model_copy(
-                update={
-                    "params": {**spec.params, "start_date": first[i.id].isoformat()}
-                }
-            )
-            i = i.model_copy(update={"spec": spec})
-            changed = True
-        out.append(i)
-    return pf.model_copy(update={"instruments": out}) if changed else pf
-
-
 def _ccy(instrument: Instrument, md: MarketData) -> str:
     spec = instrument.spec
     if isinstance(spec, RateFxSpec):
@@ -637,7 +544,6 @@ def previous_business_day(d: date) -> date:
 
 
 def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Snapshot:
-    pf = with_contract_starts(pf)
     # From the first trade: its cost basis is converted at its trade-date FX.
     first = min((t.trade_date for t in pf.transactions), default=as_of)
     md = md or MarketData(min(first, previous_business_day(as_of)))
@@ -788,7 +694,6 @@ def history(
     the snapshot's total P&L."""
     if not pf.transactions:
         return [], []
-    pf = with_contract_starts(pf)
     first = min(t.trade_date for t in pf.transactions)
     start = max(start, first)
     days = business_days(start, end)

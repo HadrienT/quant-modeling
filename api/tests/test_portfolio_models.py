@@ -10,6 +10,7 @@ which model priced it."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from datetime import date
 
@@ -18,10 +19,12 @@ import pytest
 from api.app import portfolio_models as models
 from api.app import portfolio_valuation as pv
 from api.app import market_snapshot, stochastic_vol, valuation, vol_smile
+from api.app import portfolio_scripts as ps
 from api.app.portfolio_schemas import (
     DerivativeSpec,
     Instrument,
     Portfolio,
+    ScriptSpec,
     Trade,
 )
 from api.tests.test_portfolio_valuation import CLOSES, END, market  # noqa: F401
@@ -90,6 +93,12 @@ def _spec(product: str, expiry=date(2027, 3, 19), **params) -> DerivativeSpec:
 
 
 def _mark(spec: DerivativeSpec, d: date = END):
+    """The desk model's mark of a script position's view (a European, a
+    digital or a forward whose first date fixed its strike)."""
+    return pv.mark_view(spec, d, pv.MarketData(date(2026, 1, 5)), today=END)
+
+
+def _mark_position(spec: ScriptSpec, d: date = END):
     inst = Instrument(id="x", spec=spec)
     return pv.mark(inst, d, pv.MarketData(date(2026, 1, 5)), today=END)
 
@@ -184,14 +193,20 @@ def test_a_digital_on_the_smile_is_minus_the_strike_derivative_of_the_calls(smil
     assert abs(corr.value) > 1e-3
 
 
-# ── Path-dependent products: scripts with past fixings ───────────────────────
+# ── Path-dependent products: library scripts with past fixings ─────────────
 
 START = date(2026, 6, 1)
+EXPIRY = date(2027, 3, 19)
+S0 = CLOSES["AAA"][START]
 
 
-def _scripted(product: str, **params):
-    return _spec(
-        product, expiry=date(2027, 3, 19), start_date=START.isoformat(), **params
+def _scripted(slug: str, **levels) -> ScriptSpec:
+    """A library product booked on START, observed every close to EXPIRY,
+    its levels given in money (struck on the close of START)."""
+    terms = {k: v / S0 for k, v in levels.items()}
+    daily = None if slug.startswith("european") else "1D"
+    return ps.book(
+        slug, terms, START, "AAA", "EUR", end=EXPIRY, observation_frequency=daily
     )
 
 
@@ -208,27 +223,46 @@ def _no_heston(monkeypatch):
     monkeypatch.setattr(stochastic_vol, "calibrate", refuse)
 
 
-def test_local_vol_on_a_flat_surface_is_black_scholes(monkeypatch):
+def _bs_call(m, K: float, vol: float) -> float:
+    S = CLOSES["AAA"][END]
+    T = (EXPIRY - END).days / 365.25
+    r = next(p.value for p in m.model.params if p.name == "rate")
+    req = valuation.PRODUCTS["vanilla"].request.model_validate(
+        {
+            "spot": S,
+            "strike": K,
+            "maturity": T,
+            "rate": r,
+            "dividend": 0.0,
+            "vol": vol,
+            "is_call": True,
+            "engine": "analytic",
+        }
+    )
+    return valuation.price("vanilla", req).response.npv
+
+
+def test_local_vol_on_a_flat_surface_is_black_scholes(market, monkeypatch):
     """Where Heston cannot be fitted, Dupire local vol marks it; with
     σ_loc ≡ 20 % it is Black-Scholes at 20 %: the same script priced both
     ways agrees within Monte-Carlo error."""
     flat = _smile(flat_lv=0.2)
-    spec = _scripted("asian", average_type="arithmetic")
+    spec = _scripted("asian-call", strike=105.0)
     monkeypatch.setattr(vol_smile, "smile_for", lambda t, d, rate_at: flat)
     _no_heston(monkeypatch)
-    lv = _mark(spec)
+    lv = _mark_position(spec)
     assert "could not be here: not enough maturities" in lv.model.why
     monkeypatch.setattr(vol_smile, "smile_for", lambda t, d, rate_at: None)
     monkeypatch.setattr(pv.MarketData, "realised_vol", lambda self, t, d: (d, 0.2))
     monkeypatch.setattr(pv, "_STORE", pv.MarkStore())
-    bs = _mark(spec)
+    bs = _mark_position(spec)
     assert lv.model.model == "Dupire local volatility"
     assert bs.model.model == "Black-Scholes, flat volatility"
     se = math.hypot(lv.model.std_error, bs.model.std_error)
     assert lv.value == pytest.approx(bs.value, abs=4 * se)
 
 
-def test_path_dependent_marks_are_stochastic_local_vol(smile, monkeypatch):
+def test_path_dependent_marks_are_stochastic_local_vol(market, smile, monkeypatch):
     """Barriers, Asians and lookbacks are marked under SLV (#83), with the
     Heston parameters and fit error in the model details, and one
     calibration per snapshot however many positions and days use it."""
@@ -237,11 +271,11 @@ def test_path_dependent_marks_are_stochastic_local_vol(smile, monkeypatch):
     monkeypatch.setattr(
         stochastic_vol, "_calibrate", lambda m: fits.append(m.ticker) or real(m)
     )
-    for product, extra in (
-        ("barrier", dict(barrier_level=50.0, barrier_kind="down-and-out", rebate=0.0)),
-        ("asian", dict(average_type="arithmetic")),
+    for spec in (
+        _scripted("double-barrier-call", strike=105.0, low=50.0, high=1e4),
+        _scripted("asian-call", strike=105.0),
     ):
-        m = _mark(_scripted(product, **extra))
+        m = _mark_position(spec)
         assert m.model.model == "Stochastic-local volatility (Heston × leverage)"
         params = {p.name: p for p in m.model.params}
         for name in ("initial vol √v0", "mean reversion κ", "spot-vol correlation ρ"):
@@ -251,110 +285,83 @@ def test_path_dependent_marks_are_stochastic_local_vol(smile, monkeypatch):
     assert fits == ["AAA"]
 
 
-def test_slv_on_a_flat_surface_reprices_the_vanilla(monkeypatch):
+def test_slv_on_a_flat_surface_reprices_the_vanilla(market, monkeypatch):
     """The leverage makes SLV reproduce the surface's marginals: with
     σ_loc ≡ 20 %, a barrier too far to be touched is the Black-Scholes call
     at 20 %, whatever Heston's own smile."""
     monkeypatch.setattr(stochastic_vol, "SLV_PARTICLES", 50_000)
-    flat = _smile(flat_lv=0.2)
+    # the smile's carry the script's: the fake market stores no EUR curve,
+    # so the script runs at a rate of 0
+    flat = dataclasses.replace(_smile(flat_lv=0.2), rate=0.0)
     monkeypatch.setattr(vol_smile, "smile_for", lambda t, d, rate_at: flat)
-    m = _mark(
-        _scripted("barrier", barrier_level=1.0, barrier_kind="down-and-out", rebate=0.0)
+    m = _mark_position(
+        _scripted("double-barrier-call", strike=105.0, low=1.0, high=1e4)
     )
     assert m.model.model.startswith("Stochastic-local volatility")
-    S = CLOSES["AAA"][END]
-    T = (date(2027, 3, 19) - END).days / 365.25
-    r = next(p.value for p in m.model.params if p.name == "rate")
-    req = valuation.PRODUCTS["vanilla"].request.model_validate(
-        {
-            "spot": S,
-            "strike": 105.0,
-            "maturity": T,
-            "rate": r,
-            "dividend": 0.0,
-            "vol": 0.2,
-            "is_call": True,
-            "engine": "analytic",
-        }
-    )
-    bs = valuation.price("vanilla", req).response.npv
+    bs = _bs_call(m, 105.0, 0.2)
     assert m.value == pytest.approx(bs, abs=4 * m.model.std_error + 0.01 * bs)
 
 
-def test_an_asian_carries_the_average_already_fixed():
-    m = _mark(_scripted("asian", average_type="arithmetic"))
-    done = [c for d, c in sorted(CLOSES["AAA"].items()) if START <= d <= END]
-    state = {p.name: p.value for p in m.model.params}
-    assert state["average so far"] == pytest.approx(sum(done) / len(done))
-    assert state["fixings done"] == len(done)
+def test_a_mid_life_mark_moves_with_the_realised_path(market, monkeypatch):
+    """WP 36 lot 4: the same Asian, its past closes 10 % higher, is worth
+    more: its average already fixed is read off the closes."""
+    monkeypatch.setattr(vol_smile, "smile_for", lambda t, d, rate_at: None)
+    monkeypatch.setattr(pv.MarketData, "realised_vol", lambda self, t, d: (d, 0.2))
+    spec = _scripted("asian-call", strike=105.0)
+    base = _mark_position(spec)
+    lifted = {
+        d: c * (1.1 if START < d < END else 1.0) for d, c in CLOSES["AAA"].items()
+    }
+    from api.app import db
+
+    monkeypatch.setattr(
+        db,
+        "price_history",
+        lambda t, since: [(d, v) for d, v in sorted(lifted.items()) if d >= since],
+    )
+    monkeypatch.setattr(pv, "_STORE", pv.MarkStore())
+    up = _mark_position(spec)
+    se = math.hypot(base.model.std_error, up.model.std_error)
+    assert up.value > base.value + 4 * se
 
 
-def test_a_knocked_out_barrier_is_worth_nothing_and_a_knocked_in_one_the_vanilla():
-    level = min(c for d, c in CLOSES["AAA"].items() if START <= d <= END) * 1.001
-    out = _mark(
-        _scripted(
-            "barrier", barrier_level=level, barrier_kind="down-and-out", rebate=0.0
-        )
+def test_a_knocked_out_barrier_is_worth_nothing_and_a_knocked_in_one_the_vanilla(
+    market,
+):
+    low = min(c for d, c in CLOSES["AAA"].items() if START < d <= END) * 1.001
+    out = _mark_position(
+        _scripted("double-barrier-call", strike=105.0, low=low, high=1e4)
     )
     assert out.value == pytest.approx(0.0, abs=1e-12)
-    assert {p.name: p.value for p in out.model.params}["barrier crossed"] == 1.0
-    knocked_in = _mark(
-        _scripted(
-            "barrier", barrier_level=level, barrier_kind="down-and-in", rebate=0.0
-        )
-    )
-    vanilla = _mark(_spec("vanilla", engine="analytic", expiry=date(2027, 3, 19)))
+    knocked_in = _mark_position(_scripted("down-and-in-put", strike=105.0, barrier=low))
+    put = _mark_position(_scripted("european-put", strike=105.0))
     se = knocked_in.model.std_error
-    assert knocked_in.value == pytest.approx(
-        vanilla.value, abs=4 * se + 0.02 * vanilla.value
-    )
+    assert knocked_in.value == pytest.approx(put.value, abs=4 * se + 0.02 * put.value)
 
 
-def test_a_lookback_is_worth_at_least_the_extremum_already_reached():
-    m = _mark(
-        _scripted("lookback", style="fixed-strike", extremum="maximum", strike=90.0)
-    )
-    hi = max(c for d, c in CLOSES["AAA"].items() if START <= d <= END)
-    T = (date(2027, 3, 19) - END).days / 365.25
+def test_a_lookback_is_worth_at_least_the_extremum_already_reached(market):
+    m = _mark_position(_scripted("fixed-lookback-call", strike=90.0))
+    hi = max(c for d, c in CLOSES["AAA"].items() if START < d <= END)
+    T = (EXPIRY - END).days / 365.25
     r = next(p.value for p in m.model.params if p.name == "rate")
     assert m.value >= (hi - 90.0) * math.exp(-r * T) - 3 * m.model.std_error
-
-
-def test_a_path_dependent_product_starts_at_its_first_trade_when_no_start_is_given():
-    spec = _spec("asian", average_type="arithmetic")
-    pf = Portfolio(
-        id="p",
-        version=2,
-        instruments=[Instrument(id="a", spec=spec)],
-        transactions=[
-            Trade(
-                id="1",
-                instrument_id="a",
-                trade_date=date(2026, 7, 6),
-                quantity=1,
-                price=5.0,
-            )
-        ],
-    )
-    [inst] = pv.with_contract_starts(pf).instruments
-    assert inst.spec.params["start_date"] == "2026-07-06"
 
 
 # ── Every derivative mark says which model priced it ─────────────────────────
 
 
-def test_the_snapshot_carries_each_derivatives_model(smile):
-    spec = _spec("vanilla", engine="analytic")
+def test_the_snapshot_carries_each_derivatives_model(market, smile):
+    spec = _scripted("european-call", strike=105.0)
     pf = Portfolio(
         id="p",
-        version=2,
+        version=4,
         base_currency="EUR",
         instruments=[Instrument(id="c", spec=spec)],
         transactions=[
             Trade(
                 id="1",
                 instrument_id="c",
-                trade_date=date(2026, 9, 1),
+                trade_date=START,
                 quantity=2,
                 price=5.0,
             )
@@ -372,15 +379,5 @@ def test_a_change_of_method_never_serves_marks_stored_by_the_old_one(monkeypatch
     assert pv.MarkStore.key(inst) != before
 
 
-def test_the_policy_covers_every_product_the_trade_form_offers():
-    offered = {
-        "vanilla",
-        "american_vanilla",
-        "quanto",
-        "asian",
-        "barrier",
-        "digital",
-        "lookback",
-        "future",
-    }
-    assert offered <= set(models.POLICY) | models.SCRIPTED
+def test_the_policy_covers_every_closed_form_view():
+    assert {kind for kind, _ in ps.FIXED_STRIKE.values()} == set(models.POLICY)
