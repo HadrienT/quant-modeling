@@ -428,6 +428,7 @@ if(QM_BUILD_TESTS)
     tests/testScriptSeasoned.cpp
     tests/testSimulationEngine.cpp
     tests/testBSAna.cpp
+    tests/testZeroVolLimits.cpp
     tests/testLiteratureCorpus.cpp
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp

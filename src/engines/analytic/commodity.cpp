@@ -22,6 +22,8 @@ namespace quantModeling
             const T F = S * exp((r + u - y) * tau);
             const T df = exp(-r * tau);
             const T sqrt_T = sqrt(tau);
+            if (jet::value_of(sigma * sqrt_T) == 0.0) // sigma = 0 (#545): d1 is 0/0
+                return closed_form::black_zero_vol_limit(call, df, F, K, sigma * sqrt_T);
             const T d1 = (log(F / K) + 0.5 * sigma * sigma * tau) / (sigma * sqrt_T);
             const T d2 = d1 - sigma * sqrt_T;
             return call ? df * (F * normal_cdf(d1) - K * normal_cdf(d2)) : df * (K * normal_cdf(-d2) - F * normal_cdf(-d1));
@@ -76,6 +78,17 @@ namespace quantModeling
                           opt.notional);
 
         const Real F = m.forward(T);
+        if (sigma * std::sqrt(T) == 0.0)
+        {
+            // sigma = 0 (#545): the intrinsic value of the forward; at the
+            // forward gamma is a Dirac, no number.
+            if (closed_form::at_the_forward(F, K))
+                out.greeks.gamma.reset();
+            out.diagnostics = "CommodityAnalyticEngine:Black76 (F=" + std::to_string(F) +
+                              "; sigma = 0: the intrinsic value of the forward)";
+            res_ = out;
+            return;
+        }
         const Real d1 = (std::log(F / K) + 0.5 * sigma * sigma * T) / (sigma * std::sqrt(T));
         const Real d2 = d1 - sigma * std::sqrt(T);
         out.diagnostics = "CommodityAnalyticEngine:Black76 (F=" +

@@ -77,6 +77,8 @@ namespace quantModeling
             const T df = exp(-r * tau);
             const T F = S * exp(b_G * tau);
             const T stddev = sigma_G * sqrt(tau);
+            if (jet::value_of(stddev) == 0.0) // sigma = 0 (#545): d1 is 0/0
+                return closed_form::black_zero_vol_limit(call, df, F, K, stddev);
             const T d1 = (log(F / K) + 0.5 * stddev * stddev) / stddev;
             return df * call_or_put(call, F, K, d1, d1 - stddev);
         }
@@ -159,6 +161,10 @@ namespace quantModeling
         const auto in = closed_form::seed(S0, sigma, r, q, T);
         closed_form::fill(out, geometric_asian_price(in.S, in.sigma, in.r, in.q, in.T, K, type == OptionType::Call),
                           opt.notional);
+        // sigma = 0 at the forward: gamma is a Dirac, no number (#545).
+        if (sigma * std::sqrt(T) == 0.0 &&
+            closed_form::at_the_forward(S0 * std::exp(0.5 * (r - q) * T), K))
+            out.greeks.gamma.reset();
 
         res_ = out;
     }

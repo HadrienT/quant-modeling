@@ -20,10 +20,12 @@ namespace quantModeling
             using jet::normal_cdf;
             using std::exp, std::log, std::sqrt;
             const T sqrt_T = sqrt(tau);
-            const T d1 = (log(S / K) + (r_d - r_f + 0.5 * sigma * sigma) * tau) / (sigma * sqrt_T);
-            const T d2 = d1 - sigma * sqrt_T;
             const T df_d = exp(-r_d * tau);
             const T df_f = exp(-r_f * tau);
+            if (jet::value_of(sigma * sqrt_T) == 0.0) // sigma = 0 (#545): d1 is 0/0
+                return closed_form::black_zero_vol_limit(call, df_d, S * df_f / df_d, K, sigma * sqrt_T);
+            const T d1 = (log(S / K) + (r_d - r_f + 0.5 * sigma * sigma) * tau) / (sigma * sqrt_T);
+            const T d2 = d1 - sigma * sqrt_T;
             return call ? S * df_f * normal_cdf(d1) - K * df_d * normal_cdf(d2)
                         : K * df_d * normal_cdf(-d2) - S * df_f * normal_cdf(-d1);
         }
@@ -81,6 +83,16 @@ namespace quantModeling
         closed_form::fill(out, garman_kohlhagen_price(in.S, in.sigma, in.r, in.q, in.T, K, opt.is_call),
                           opt.notional);
 
+        if (sigma * std::sqrt(T) == 0.0)
+        {
+            // sigma = 0 (#545): the intrinsic value of the forward; at the
+            // forward gamma is a Dirac, no number.
+            if (closed_form::at_the_forward(S0 * std::exp((r_d - r_f) * T), K))
+                out.greeks.gamma.reset();
+            out.diagnostics = "FXAnalyticEngine:GarmanKohlhagen (sigma = 0: the intrinsic value of the forward)";
+            res_ = out;
+            return;
+        }
         const Real d1 = (std::log(S0 / K) + (r_d - r_f + 0.5 * sigma * sigma) * T) / (sigma * std::sqrt(T));
         const Real d2 = d1 - sigma * std::sqrt(T);
         out.diagnostics = "FXAnalyticEngine:GarmanKohlhagen (d1=" +
