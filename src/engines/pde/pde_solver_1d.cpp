@@ -255,8 +255,13 @@ namespace quantModeling::pde
                 centers.push_back(x_lo_barrier);
             if (ko->has_upper())
                 centers.push_back(x_hi_barrier);
-            sol.grid = make_anchored_grid(lo, hi, centers, settings.concentration * sd, settings.space_intervals,
-                                          anchors, 0.0);
+            // A discretely monitored barrier knocks the solution out on
+            // every date, a jump whose smoothing spans sigma sqrt(T/m), not
+            // sigma sqrt(T): the grid concentrates harder there (#489).
+            const bool discrete = !anchors.empty();
+            const Real alpha =
+                settings.concentration * sd * (discrete ? settings.discrete_barrier_concentration : 1.0);
+            sol.grid = make_anchored_grid(lo, hi, centers, alpha, settings.space_intervals, anchors, 0.0);
         }
         sol.u = terminal_values(sol.grid, problem, GT, x_kinks);
         if (cont_lo)
@@ -329,6 +334,8 @@ namespace quantModeling::pde
         sol.scheme = march_settings.scheme;
         Time tau = 0.0;
         bool restart = true; // after the payoff and after every event
+        const bool dated = ko_at_maturity || std::any_of(merged.begin(), merged.end(), [](const Cut &c)
+                                                         { return c.event; });
         for (const Cut &c : merged)
         {
             const Time next = c.tau;
@@ -343,8 +350,12 @@ namespace quantModeling::pde
             else
             {
                 L.set_drift(dlnF / (next - tau));
-                const auto steps = std::max<std::size_t>(
+                auto steps = std::max<std::size_t>(
                     1, static_cast<std::size_t>(std::lround(static_cast<Real>(settings.time_steps) * (next - tau) / T)));
+                // An interval that starts at a date (or at maturity, before
+                // the first one) gets its floor of steps.
+                if (dated && restart)
+                    steps = std::max(steps, settings.min_steps_per_event_interval);
                 // Crank-Nicolson restarts after every event (§4.4): the floor
                 // or the knock-out leaves a kink, as the payoff does.
                 march(sol.u, tau, next, steps, march_settings, L, restart, every_step);

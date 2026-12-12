@@ -221,6 +221,19 @@ namespace quantModeling
             return false;
         }
 
+        /// The likelihood-ratio part of the risks (#495). A parameter that
+        /// moves a draw the tape cannot follow -- a jump intensity, which
+        /// sets a Poisson count decided by a plain double -- has
+        ///   dE[f]/dtheta = E[pathwise derivative] + E[f * dlog p(path)/dtheta],
+        /// and only the first term is on the tape. When has_path_score() is
+        /// true, add_path_score() adds the score dlog p/dtheta_j of the last
+        /// generate_path() to `score[j]` (j indexes parameters()), and the
+        /// first-order adjoint engines add f times it to each risk. Second
+        /// order would need the score's own derivatives: those engines refuse
+        /// such a model.
+        virtual bool has_path_score() const { return false; }
+        virtual void add_path_score(std::span<Real> /*score*/) const {}
+
         /// Non-owning pointers to the model's own differentiable parameters.
         /// A book trap to reproduce exactly: these pointers are invalidated
         /// by copying the model (the copy's own members live at different

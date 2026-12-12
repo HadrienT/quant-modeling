@@ -190,6 +190,8 @@ namespace quantModeling
                 mc::fill_last_step(defline_[0], path[0], S, T(0.0));
             Time t_prev = 0.0;
             std::size_t g = 0;
+            path_jumps_ = 0.0;
+            path_time_ = 0.0;
             for (std::size_t i = 0; i < sim_timeline_.size(); ++i)
             {
                 const Time t = sim_timeline_[i];
@@ -208,6 +210,8 @@ namespace quantModeling
                 const T sqrt_v_plus = sqrt(v_plus);
 
                 const int n_jumps = sample_poisson(u_poisson, to_double(lambda_) * dt);
+                path_jumps_ += n_jumps;
+                path_time_ += dt;
                 const std::ptrdiff_t reached = event_index_of_step_[i];
                 const mc::KnockOutCorridor ko = has_knock_out_ && reached >= 0
                                                     ? mc::knock_out_corridor(defline_[static_cast<std::size_t>(reached)])
@@ -359,6 +363,20 @@ namespace quantModeling
             return true;
         }
 
+        /// The Poisson count's score (#495): given the jump sizes, a path
+        /// with N_i jumps on steps of length dt_i has dlog p/dlambda =
+        /// sum_i (N_i / lambda - dt_i), which the tape cannot see (the count
+        /// comes from a plain double). None at lambda = 0: no path has a
+        /// jump, so the N / lambda term's expectation (T E[f | one jump]) is
+        /// never sampled and the score would leave a bias of -T E[f]; the
+        /// risk there is the pathwise one (exact for Heston as a Bates
+        /// without jumps, whose jumps have zero size).
+        bool has_path_score() const override { return to_double(lambda_) > 0.0; }
+        void add_path_score(std::span<Real> score) const override
+        {
+            score[8] += path_jumps_ / to_double(lambda_) - path_time_;
+        }
+
         const std::vector<T *> &parameters() const override { return params_; }
         const std::vector<std::string> &parameter_labels() const override
         {
@@ -396,6 +414,10 @@ namespace quantModeling
                 carry_->append_parameters(params_, labels_);
         }
 
+        // The last generate_path()'s jump count and simulated time, for
+        // add_path_score() (per path, not part of the model's state).
+        mutable double path_jumps_ = 0.0;
+        mutable double path_time_ = 0.0;
         T s0_{}, r_{}, q_{}, v0_{}, kappa_{}, theta_{}, xi_{}, rho_{}, lambda_{},
             jump_mean_{}, jump_vol_{};
         Time max_dt_;

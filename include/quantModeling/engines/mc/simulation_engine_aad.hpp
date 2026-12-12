@@ -212,6 +212,7 @@ namespace quantModeling
             Scenario<Number> path;
             std::vector<Number> payoffs;
             std::vector<double> gauss, point;
+            std::vector<Real> score, score_term;
             std::optional<BridgedGaussians> bridge;
         };
         /// A batch's price mean and risks, folded in batch order afterwards.
@@ -227,6 +228,8 @@ namespace quantModeling
             allocate_scenario(w.path, product.defline(), w.model->n_underlyings());
             w.payoffs.resize(product.payoff_labels().size());
             w.gauss.assign(std::max<std::size_t>(dim, 1), 0.0);
+            w.score.assign(n_params, 0.0);
+            w.score_term.assign(n_params, 0.0);
             if (bridged)
             {
                 w.bridge.emplace(layout.times, layout.factors, layout.stride);
@@ -253,6 +256,10 @@ namespace quantModeling
                                  (static_cast<std::uint64_t>(static_cast<std::uint32_t>(seed)) << 32) |
                                      static_cast<std::uint64_t>(b));
             WelfordAccumulator batch_price;
+            // The likelihood-ratio part of the risks (ISimulationModel::
+            // has_path_score, #495): sum over the batch of f * score.
+            const bool scored = m.has_path_score() && n_params > 0;
+            std::fill(w.score_term.begin(), w.score_term.end(), 0.0);
             for (std::size_t p = 0; p < batch_size; ++p)
             {
                 t.rewind_to_mark(); // 5. forget the previous path
@@ -276,6 +283,13 @@ namespace quantModeling
                     product.payoffs(w.path, w.payoffs);
                 Number result = agg(w.payoffs);
                 batch_price.add(result.value());
+                if (scored)
+                {
+                    std::fill(w.score.begin(), w.score.end(), 0.0);
+                    m.add_path_score(w.score);
+                    for (std::size_t j = 0; j < n_params; ++j)
+                        w.score_term[j] += result.value() * w.score[j];
+                }
                 result.propagate_to_mark(); // 6. this path's adjoint -> up to the mark
             }
             BatchResult &r = results[b];
@@ -285,7 +299,7 @@ namespace quantModeling
             {
                 Number::propagate_mark_to_start(); // 7. mark -> parameters, once per batch
                 for (std::size_t j = 0; j < n_params; ++j)
-                    r.risks[j] = m.parameters()[j]->adjoint() / static_cast<Real>(batch_size);
+                    r.risks[j] = (m.parameters()[j]->adjoint() + w.score_term[j]) / static_cast<Real>(batch_size);
                 t.reset_adjoints_before_mark(); // next batch starts from zero
             }
         };
@@ -456,6 +470,9 @@ namespace quantModeling
         allocate_scenario(path, product.defline(), model.n_underlyings());
         std::vector<Number> payoffs(m);
         std::vector<double> gauss(std::max<std::size_t>(dim, 1));
+        // The likelihood-ratio part of the risks (#495), payoff-major as the risks.
+        const bool scored = model.has_path_score() && n_params > 0;
+        std::vector<Real> score(n_params), score_term(m * n_params);
 
         Pcg32 rng = RngFactory(seed).make(0);
         NormalBoxMuller bm;
@@ -471,6 +488,7 @@ namespace quantModeling
         {
             const std::size_t batch_size = std::min(BATCH, n_paths - done);
             std::vector<WelfordAccumulator> batch_price(m);
+            std::fill(score_term.begin(), score_term.end(), 0.0);
 
             for (std::size_t p = 0; p < batch_size; ++p)
             {
@@ -484,6 +502,14 @@ namespace quantModeling
                     batch_price[i].add(payoffs[i].value());
                     payoffs[i].adjoint(i) = 1.0; // seed this payoff's own component only
                 }
+                if (scored)
+                {
+                    std::fill(score.begin(), score.end(), 0.0);
+                    model.add_path_score(score);
+                    for (std::size_t i = 0; i < m; ++i)
+                        for (std::size_t j = 0; j < n_params; ++j)
+                            score_term[i * n_params + j] += payoffs[i].value() * score[j];
+                }
                 Number::propagate_to_mark_multi(); // one pass, every payoff at once
             }
 
@@ -493,7 +519,8 @@ namespace quantModeling
                 for (std::size_t j = 0; j < n_params; ++j)
                     for (std::size_t i = 0; i < m; ++i)
                         risk_acc[i * n_params + j].add(
-                            model.parameters()[j]->adjoint(i) / static_cast<Real>(batch_size));
+                            (model.parameters()[j]->adjoint(i) + score_term[i * n_params + j]) /
+                            static_cast<Real>(batch_size));
                 tape.reset_adjoints_before_mark(); // clears every payoff's row, not just one
             }
 

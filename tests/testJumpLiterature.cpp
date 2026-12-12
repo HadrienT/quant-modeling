@@ -48,6 +48,7 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
+#include "quantModeling/engines/mc/simulation_engine_aad2.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/equity/bates_sim_model.hpp"
 #include "quantModeling/models/equity/kou_jump_diffusion_sim_model.hpp"
@@ -424,24 +425,94 @@ namespace quantModeling
         }
     }
 
-    TEST(JumpEngines, JumpIntensityRiskMissesTheJumpCount)
+    TEST(JumpEngines, JumpIntensityRiskIsExact)
     {
-        // Issue #495. The jump count comes from a plain double
-        // draw, so the tape sees lambda only through the compensator
-        // -lambda k T: the "jump_intensity" risk drops dV/dlambda's main
-        // term, the value of one more jump.
+        // Issue #495. The jump count comes from a plain double draw, so the
+        // tape sees lambda only through the compensator -lambda k T; the
+        // value of one more jump comes from the count's score,
+        // E[f sum_i (N_i / lambda - dt_i)], which the models report through
+        // add_path_score(). Before it, BENCHOP problem 5 gave 25.9 for 16.4.
+        const auto central = [](auto price, double lambda)
+        {
+            const double h = 1e-5;
+            return (price(lambda + h) - price(lambda - h)) / (2.0 * h);
+        };
+        const auto check = [](const std::string &id, const AADSimulResults &r, std::size_t index, double truth)
+        {
+            ASSERT_EQ(r.risk_labels[index], "jump_intensity") << id;
+            record_margin("aad_jump_intensity_" + id, r.risks[index], truth, 3.5 * r.risk_std_errors[index],
+                          r.risk_std_errors[index]);
+            EXPECT_NEAR(r.risks[index], truth, 3.5 * r.risk_std_errors[index]) << id;
+        };
+
+        const MertonOracle mo = benchop(100);
+        check("merton_benchop5", merton_aad(mo, Payoff::Call, 100.0, 200000, 5), 4,
+              central(
+                  [&](double l)
+                  {
+                      MertonOracle b = mo;
+                      b.lambda = l;
+                      return b.call(100.0);
+                  },
+                  mo.lambda));
+
+        using aad::Number;
+        {
+            const KouOracle ko = kKou2002;
+            aad::Tape tape;
+            TapeSwitch guard(tape);
+            EuropeanT<Number> product(Payoff::Call, 98.0, ko.T);
+            KouJumpDiffusionSimModel<Number> model{Number(ko.S), Number(ko.r), Number(ko.q),
+                                                   Number(ko.sigma), Number(ko.lambda), Number(ko.p),
+                                                   Number(ko.eta1), Number(ko.eta2)};
+            check("kou2002", simulate_aad(product, model, 200000, 6), 4,
+                  central(
+                      [&](double l)
+                      {
+                          KouOracle b = ko;
+                          b.lambda = l;
+                          return b.call(98.0);
+                      },
+                      ko.lambda));
+        }
+        {
+            // Bates on a fine variance step, so that the Euler bias stays
+            // inside the risk's standard error.
+            const HestonLewisOracle h{100.0, 0.03, 0.0, 1.0, 0.0225, 2.0, 0.0225, 0.25, -0.5};
+            const BatesOracle bo{h, 0.4, -0.5, 0.4};
+            aad::Tape tape;
+            TapeSwitch guard(tape);
+            EuropeanT<Number> product(Payoff::Call, 100.0, h.T);
+            BatesSimModel<Number> model{Number(h.S), Number(h.r), Number(h.q), Number(h.v0),
+                                        Number(h.kappa), Number(h.theta), Number(h.xi), Number(h.rho),
+                                        Number(bo.lambda), Number(bo.mu), Number(bo.delta), 1.0 / 200.0};
+            check("bates", simulate_aad(product, model, 100000, 7), 8,
+                  central(
+                      [&](double l)
+                      {
+                          BatesOracle b = bo;
+                          b.lambda = l;
+                          return b.call(100.0);
+                      },
+                      bo.lambda));
+        }
+    }
+
+    TEST(JumpEngines, SecondOrderAadRefusesAJumpCount)
+    {
+        // The score's own derivatives are not implemented: the forward-over-
+        // adjoint engine refuses a model with a score rather than return a
+        // gamma without its likelihood-ratio part.
+        using aad::Number;
+        aad::Tape tape;
+        TapeSwitch guard(tape);
         const MertonOracle o = benchop(100);
-        const auto r = merton_aad(o, Payoff::Call, 100.0, 200000, 5);
-        ASSERT_EQ(r.risk_labels[4], "jump_intensity");
-        const double h = 1e-5;
-        MertonOracle up = o, dn = o;
-        up.lambda += h;
-        dn.lambda -= h;
-        const double truth = (up.call(100.0) - dn.call(100.0)) / (2.0 * h);
-        std::cout << "[known] jump_intensity aad=" << r.risks[4] << " se=" << r.risk_std_errors[4]
-                  << " exact=" << truth << "\n";
-        EXPECT_GT(std::abs(r.risks[4] - truth), 10.0 * r.risk_std_errors[4])
-            << "the jump_intensity risk now matches dV/dlambda: close #495 and assert the match";
+        EuropeanT<SecondOrderNumber> product(Payoff::Call, 100.0, o.T);
+        MertonJumpDiffusionSimModel<SecondOrderNumber> model{
+            SecondOrderNumber(o.S), SecondOrderNumber(o.r), SecondOrderNumber(o.q),
+            SecondOrderNumber(o.sigma), SecondOrderNumber(o.lambda), SecondOrderNumber(o.mu),
+            SecondOrderNumber(o.delta)};
+        EXPECT_THROW(simulate_aad_second_order(product, model, 0, 64), InvalidInput);
     }
 
     TEST(JumpEngines, KouMonteCarloMatchesThePublishedCases)
@@ -468,33 +539,21 @@ namespace quantModeling
         }
     }
 
-    TEST(JumpEngines, KouMonteCarloTruncatesTheJumpCount)
+    TEST(JumpEngines, KouMonteCarloStaysAMartingaleWhenLambdaTIsLarge)
     {
-        // Issue #496. The model applies at most
-        // max_jumps_per_step (10) jumps per step, and a European is one step
-        // of length T. At Kou-Wang (2004) Table 2's lambda = 7, T = 1, a
-        // count above 10 has probability 0.099. The compensator assumes every
-        // jump, so the truncated model is no longer a martingale: its mean is
-        // S0 e^{-lambda k T} sum_n P(N = n) (1 + k)^{min(n, 10)}, and the
-        // Monte Carlo lands on that mean, not on S0.
+        // Issue #496. A European is one step of length T, so at Kou-Wang
+        // (2004) Table 2's lambda = 7, T = 1 the jump count exceeds 10 with
+        // probability 0.099. The old fixed budget of 10 jumps per step cut
+        // it, and the deflated spot's mean fell to 99.799; the budget is now
+        // sized so that P(N > budget) < 1e-16.
         const KouOracle o{100.0, 0.05, 0.0, 1.0, 0.2, 7.0, 0.6, 25.0, 25.0};
-        const double k = o.k(), lt = o.lambda * o.T;
-        double w = std::exp(-lt), truncated = 0.0;
-        for (int n = 0; n < 200; ++n)
-        {
-            truncated += w * std::pow(1.0 + k, std::min(n, 10));
-            w *= lt / (n + 1.0);
-        }
-        truncated *= o.S * std::exp(-o.lambda * k * o.T);
         const auto r = kou_mc(o, Payoff::DeflatedSpot, 0.0, 400000, 31);
-        std::cout << "[known] kou deflated spot mc=" << r.npv() << " se=" << r.std_error()
-                  << " truncated_mean=" << truncated << " exact=100\n";
-        EXPECT_NEAR(r.npv(), truncated, 3.5 * r.std_error());
-        EXPECT_NEAR(truncated, 99.799022, 1e-6) << "the truncated mean moved, re-measure (#496)";
-        // The same cut on Kou-Wang's at-the-money European put.
+        record_margin("kou_martingale_lambda7", r.npv(), o.S, 3.5 * r.std_error(), r.std_error());
+        EXPECT_NEAR(r.npv(), o.S, 3.5 * r.std_error());
+        // Kou-Wang's at-the-money European put against the oracle.
         const auto put = kou_mc(o, Payoff::Put, 100.0, 400000, 32);
-        std::cout << "[known] kou put lambda=7 mc=" << put.npv() << " se=" << put.std_error()
-                  << " exact=" << o.put(100.0) << "\n";
+        record_margin("kou_put_lambda7", put.npv(), o.put(100.0), 3.5 * put.std_error(), put.std_error());
+        EXPECT_NEAR(put.npv(), o.put(100.0), 3.5 * put.std_error());
     }
 
     TEST(JumpEngines, KouJumpSideRiskIsExact)

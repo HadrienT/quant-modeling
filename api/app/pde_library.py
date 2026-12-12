@@ -64,10 +64,15 @@ PDE_MODELS = ("auto", "local_vol", "black_scholes")
 #: (and its error estimate misses it); 800 cells and 16 steps a date bring
 #: all three within 1e-4 of a 1600 x 8000 solve (8 a date leave 1e-3 on the
 #: double no-touch), its estimate then tracking the error, in 40 to 100 ms.
+#: Since #489 the C++ solver holds every interval between dates to 32 steps
+#: at least and concentrates the grid harder around a discrete barrier: on
+#: Fusai-Abrahams-Sgarra's down-and-out call (5 to 1000 dates, barriers 0.1 %
+#: to 10 % from the spot) 800 cells then leave at most 1.3e-4, against 1.3e-3
+#: at 16 steps a date on the old grid. 32 here says what the solver does.
 SPACE_STEPS = 400
 TIME_STEPS = 400
 DATED_SPACE_STEPS = 800
-STEPS_PER_DATE = 16
+STEPS_PER_DATE = 32
 
 
 def is_pde_product(slug: str) -> bool:

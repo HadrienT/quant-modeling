@@ -431,9 +431,10 @@ namespace quantModeling
                 PricingRequest{InstrumentKind::EquityBarrierOption, ModelKind::BlackScholes, e, PricingInput{in}});
         }
 
-        /// What the PDE reaches at 3200 cells and 16 steps per interval on
-        /// Fusai's rows (H at 1 % or less from the spot is the hard case).
-        constexpr double kPdeFusaiTolerance = 5e-4; // largest measured 4.1e-4, H = 99.9
+        /// What the PDE reaches at 3200 cells and 32 steps per interval on
+        /// Fusai's rows: 4.1e-4 at H = 99.9 before #489's grid, 9.3e-5 at
+        /// worst since (m = 100, the time error of 32 steps a date).
+        constexpr double kPdeFusaiTolerance = 1.5e-4;
 
         PdeLocalVolInput fusai_pde(int m, double H, int cells, int steps)
         {
@@ -459,9 +460,9 @@ namespace quantModeling
     {
         // 3200 cells and 32 time steps per monitoring interval. Each date
         // knocks the solution out below the barrier, a discontinuity the
-        // scheme smooths with Rannacher steps; with fewer steps per interval
-        // the time error dominates (measured on m = 100: 3.6e-2 at 2 steps,
-        // 7.1e-3 at 4, 2.5e-3 at 8, 1.3e-3 at 16 with 800 cells; issue #489).
+        // scheme smooths with Rannacher steps; the time error is second order
+        // in the steps of an interval (on m = 100 with the old grid: 3.6e-2
+        // at 2 steps, 7.1e-3 at 4, 2.5e-3 at 8, 1.3e-3 at 16; issue #489).
         for (const auto &row : kFusaiExact)
         {
             if (row.m > 100)
@@ -473,22 +474,41 @@ namespace quantModeling
         }
     }
 
+    TEST(DiscreteBarrierEngines, RegistryPdeDefaultsHoldEveryRow)
+    {
+        // The registry's PDE at its defaults (800 cells, 400 steps): until
+        // #489 400 steps were spread over the dates whatever their number, so
+        // m = 1000 got one step a date (2.8e-2 off) and m = 100 four (7.1e-3).
+        // The solver now gives every interval 32 steps at least and
+        // concentrates its grid at the barrier: 1.3e-4 at worst (m = 5,
+        // H = 99.9), 1.5e-5 at m = 1000.
+        for (const auto &row : kFusaiExact)
+        {
+            auto in = fusai_input(row.m, row.H);
+            const double v = registry_barrier(in, EngineKind::PDEFiniteDifference).npv;
+            const std::string id = "pde_registry_fusai_m" + std::to_string(row.m) + "_H" + std::to_string(row.H);
+            record_margin(id, v, row.price, 2e-4 + row.rounding);
+            EXPECT_NEAR(v, row.price, 2e-4 + row.rounding) << id;
+        }
+    }
+
     TEST(DiscreteBarrierEngines, PdeIsSecondOrderInSpace)
     {
-        // m = 5, H = 99 (1 % below the spot): 800 -> 1600 -> 3200 cells with
-        // 80 steps per interval.
+        // m = 5, H = 99 (1 % below the spot), 1600 steps per interval so that
+        // space dominates. Since #489 the grid concentrates around a discrete
+        // barrier at a tenth of the usual width: the error is no longer even
+        // from one refinement to the next (measured 1.8e-4, 9.6e-5, 1.8e-5,
+        // 1.8e-6 at 200 to 1600 cells), so the order is taken over the three
+        // doublings, 2.2.
         const double exact = 4.4891724312;
-        double previous = 0.0;
-        for (int cells : {800, 1600, 3200})
-        {
-            const double err = std::abs(price_pde_local_vol(fusai_pde(5, 99.0, cells, 400)).npv - exact);
-            if (previous > 0.0)
-            {
-                std::cout << "[order] cells=" << cells << " order=" << std::log2(previous / err) << "\n";
-                EXPECT_GT(std::log2(previous / err), 1.6) << "cells=" << cells;
-            }
-            previous = err;
-        }
+        const auto err = [&](int cells)
+        { return std::abs(price_pde_local_vol(fusai_pde(5, 99.0, cells, 8000)).npv - exact); };
+        const double coarse = err(200), fine = err(1600);
+        const double order = std::log2(coarse / fine) / 3.0;
+        std::cout << "[order] 200 -> 1600 cells: " << coarse << " -> " << fine << ", order " << order << "\n";
+        EXPECT_GT(order, 1.8);
+        // At the registry's 800 cells and 80 steps a date: 3.8e-5.
+        EXPECT_LT(std::abs(price_pde_local_vol(fusai_pde(5, 99.0, 800, 400)).npv - exact), 5e-5);
     }
 
     TEST(DiscreteBarrierEngines, MonteCarloOnDatesIsUnbiased)
