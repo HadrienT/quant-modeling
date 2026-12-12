@@ -19,8 +19,11 @@ namespace quantModeling
             throw InvalidInput("CIRModel: volatility sigma must be > 0");
         if (r0_ < 0.0)
             throw InvalidInput("CIRModel: initial rate r0 must be >= 0");
-        if (!feller_satisfied())
-            throw InvalidInput("CIRModel: Feller condition 2ab >= sigma^2 violated");
+        // 2ab < sigma^2 (Feller violated) is allowed (#544): r reaches 0 and
+        // reflects instantly, and the closed forms stay exact, the bond
+        // options through the non-central chi-square at k = 4ab / sigma^2 < 2
+        // degrees of freedom. Only the Euler step is unreliable there, and
+        // ShortRateSimModel refuses it.
     }
 
     bool CIRModel::feller_satisfied() const

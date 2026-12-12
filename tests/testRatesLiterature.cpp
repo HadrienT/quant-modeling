@@ -52,6 +52,7 @@
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "support/short_rate_oracle.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -96,6 +97,32 @@ namespace quantModeling
             {
                 const double f = 1.0 + 0.5 * Rx;
                 total += 100.0 * f * m.zcb_put(0.5 * k, 0.5 * (k + 1), 1.0 / f);
+            }
+            return total;
+        }
+
+        /// What a double evaluation of the CIR closed form can be trusted to,
+        /// on `notional`: 2e-14 of the price, plus the rounding of the two
+        /// terms it is the difference of, 20 eps of their size and 4.5 eps
+        /// more per unit of their exponent (a CDF tail e^{-E} is known to
+        /// eps E), on the side whose terms are the smaller: the library prices
+        /// that side directly and the other by parity (#543).
+        double cir_option_tolerance(const orc::Cir &m, bool call, double T, double S, double X, double notional)
+        {
+            const double legs = std::min(m.zcb_option_legs(true, T, S, X), m.zcb_option_legs(false, T, S, X));
+            const double price = call ? m.zcb_call(T, S, X) : m.zcb_put(T, S, X);
+            const double rounding = legs > 0.0 ? (4.4e-15 + 1e-15 * std::abs(std::log(legs))) * legs : 0.0;
+            return notional * (2e-14 * std::abs(price) + rounding);
+        }
+
+        /// The same bound summed over the caplets of cir_cap_random_caplets.
+        double cir_cap_tolerance(const orc::Cir &m, int life, double Rx)
+        {
+            double total = 0.0;
+            for (int k = 1; k < 2 * life; ++k)
+            {
+                const double f = 1.0 + 0.5 * Rx;
+                total += cir_option_tolerance(m, false, 0.5 * k, 0.5 * (k + 1), 1.0 / f, 100.0 * f);
             }
             return total;
         }
@@ -383,13 +410,17 @@ namespace quantModeling
         // oracle, which reproduces Fusai-Roncoroni and Hull-White 1990, on
         // Fusai-Roncoroni Table 5.16's six zero-coupon options (T = 0.25 is the
         // large non-centrality case), calls and puts, at the forward and 20 %
-        // either side, and on Hull-White 1990 Table 2's caps. The oracle is
-        // the less exact of the two: it takes puts by parity (2e-13 for a put
-        // worth 2e-204) and sits 2e-12 off on the ATM call at T = 0.25, so it
-        // bounds at 3e-12; a 50-digit mpmath evaluation of the same closed form
-        // pins the delicate cases at 1e-12 (caps at 2e-12). That is the
-        // formula's conditioning: a price of 1e-3 is the difference of two
-        // CDFs near 0.5, each to ~1e-16, so 6e-13 is measured on the ATM call.
+        // either side, and on Hull-White 1990 Table 2's caps. The oracle
+        // evaluates the closed form in long double, puts from the
+        // complementary CDFs, and is within 2.2e-15 of a 50-digit mpmath
+        // evaluation on every price here (caplets included) but the put worth
+        // 2e-206 (7e-14: its two terms cancel 5e3-fold) (#543). The bound is
+        // therefore the library's own: 2e-14 of the price plus the double
+        // rounding of the two terms the price is the difference of
+        // (cir_option_tolerance), which is the formula's conditioning: an ATM
+        // price of 1e-3 is the difference of two terms near 0.5, so 6e-13
+        // relative is measured on the ATM call at T = 0.25. mpmath pins the
+        // delicate cases below, the library's and the oracle's.
         const CIRModel m(kFR.a, kFR.b, kFR.sigma, kFR.r0);
         for (double T : {0.25, 1.0, 5.0, 30.0})
             EXPECT_NEAR(m.zcb_price(T), kFR.zcb(T), 2e-15 * kFR.zcb(T)) << "T=" << T;
@@ -413,7 +444,8 @@ namespace quantModeling
                     in.notional = 100.0;
                     const double oracle = 100.0 * (call ? kFR.zcb_call(T, S, K) : kFR.zcb_put(T, S, K));
                     const double lib = price_bond_option_short_rate_analytic(in).npv;
-                    EXPECT_NEAR(lib, oracle, std::max(3e-12 * oracle, 3e-13))
+                    // under 1e-30 (one put, 2e-204) absolutely
+                    EXPECT_NEAR(lib, oracle, std::max(cir_option_tolerance(kFR, call, T, S, K, 100.0), 1e-30))
                         << "T=" << T << " S=" << S << " m=" << moneyness << (call ? " call" : " put");
                 }
         // A strike above A(S - T): the bond can never be worth it.
@@ -427,9 +459,9 @@ namespace quantModeling
         };
         const Pinned pinned[] = {
             {0.25, 0.5, 1.0, true, 0.10645228646363863559},
-            {0.25, 0.5, 0.8, false, 0.0}, // ~1e-204
+            {0.25, 0.5, 0.8, false, 0.0}, // 1.6983030198210745e-204, below
             {0.25, 5.0, 0.8, false, 3.4984247740862578655e-6},
-            {1.0, 2.0, 0.8, false, 2.5701824716703019017e-11},
+            {1.0, 2.0, 0.8, false, 2.5701824716703533947e-11}, // at the strike from #543's zcb (2026-12-12)
             {1.0, 5.0, 0.8, false, 0.010302407828948455059},
             {5.0, 6.0, 0.8, false, 0.00039105595642654673449},
         };
@@ -438,7 +470,16 @@ namespace quantModeling
             const double K = p.moneyness * kFR.zcb(p.S) / kFR.zcb(p.T);
             const double lib = 100.0 * m.bond_option_price(p.call, K, p.T, p.S);
             EXPECT_NEAR(lib, p.value, std::max(1e-12 * p.value, 1e-200)) << "T=" << p.T << " S=" << p.S;
+            const double oracle = 100.0 * (p.call ? kFR.zcb_call(p.T, p.S, K) : kFR.zcb_put(p.T, p.S, K));
+            if (p.value > 0.0)
+            {
+                EXPECT_NEAR(oracle, p.value, 2e-15 * p.value) << "oracle T=" << p.T << " S=" << p.S;
+            }
         }
+        // The oracle's deepest tail, two terms of 4e-203 that cancel 5e3-fold
+        // (mpmath 1.698303019821074518570e-204; the oracle is 7e-14 off).
+        const double K_tail = 0.8 * kFR.zcb(0.5) / kFR.zcb(0.25);
+        EXPECT_NEAR(100.0 * kFR.zcb_put(0.25, 0.5, K_tail), 1.6983030198210745e-204, 2e-13 * 1.6983030198210745e-204);
 
         const double rates[5] = {0.08, 0.09, 0.10, 0.11, 0.12};
         for (int L = 1; L <= 5; ++L)
@@ -455,7 +496,11 @@ namespace quantModeling
                 in.strike = Rx;
                 in.notional = 100.0;
                 const double oracle = cir_cap_random_caplets(kHW90, L, Rx);
-                EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, oracle, 3e-11 * std::max(1.0, oracle))
+                // The library's non-central chi-square is 2.5e-13 off on the
+                // one-caplet caps at 8 % and 9 % (mpmath agrees with the
+                // oracle), its gamma prefactor in double: #594.
+                EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, oracle,
+                            std::max(cir_cap_tolerance(kHW90, L, Rx), 4e-13 * oracle))
                     << "L=" << L << " Rx=" << Rx;
             }
         const double caps_mp[3][3] = {{1, 0.11, 0.1027569907145588882}, {1, 0.12, 0.026797493673507584438}, {2, 0.11, 0.46568767834635640744}};

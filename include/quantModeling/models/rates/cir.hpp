@@ -14,8 +14,10 @@ namespace quantModeling
      *
      *   dr(t) = a (b − r(t)) dt + σ √r(t) dW(t)
      *
-     * Square-root diffusion — rates are always non-negative when the
-     * Feller condition 2ab ≥ σ² is satisfied.
+     * Square-root diffusion: rates stay non-negative. When the Feller
+     * condition 2ab ≥ σ² holds they never reach 0; when it fails, as
+     * calibrated parameters often do, r touches 0 and reflects instantly,
+     * and the closed forms below stay exact (#544).
      *
      * Closed forms for zero-coupon bond prices P(t, T | r) and for European
      * options on them (CIR 1985, through the non-central chi-square; Brigo &
@@ -28,7 +30,7 @@ namespace quantModeling
          * @param b     Long-term mean rate (b > 0).
          * @param sigma Volatility (σ > 0).
          * @param r0    Initial short rate r(0) ≥ 0.
-         * @throws InvalidInput if Feller condition 2ab ≥ σ² is violated.
+         * @throws InvalidInput unless a, b, σ > 0 and r0 ≥ 0 (2ab < σ² is allowed).
          */
         CIRModel(Real a, Real b, Real sigma, Real r0);
 

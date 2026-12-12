@@ -55,8 +55,9 @@ export function LanguageReference() {
 				))}
 			</dl>
 			<p className="text-2xs text-ink-muted">
-				Every event must fall strictly after the valuation date: this page has
-				no field for past fixings.
+				An event on the valuation date is fixed on today&apos;s spot: a level
+				struck there is known today. Every other event must fall after it: this
+				page has no field for past fixings.
 			</p>
 		</div>
 	);

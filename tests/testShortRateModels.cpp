@@ -58,10 +58,14 @@ TEST(ShortRateModels, CIRConstruction)
     EXPECT_TRUE(m.feller_satisfied());
 }
 
-TEST(ShortRateModels, CIRFellerViolation)
+TEST(ShortRateModels, CIRBelowFellerIsAcceptedButNotByTheMonteCarlo)
 {
-    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0
-    EXPECT_THROW(CIRModel(0.5, 0.05, 1.0, 0.04), InvalidInput);
+    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0: a valid CIR (#544), whose
+    // reflected Euler step the short-rate Monte Carlo refuses.
+    auto m = std::make_shared<CIRModel>(0.5, 0.05, 1.0, 0.04);
+    EXPECT_FALSE(m->feller_satisfied());
+    EXPECT_THROW(ShortRateSimModel{m}, InvalidInput);
+    EXPECT_NO_THROW(ShortRateSimModel{std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04)});
 }
 
 TEST(ShortRateModels, CIRNegativeR0)
@@ -706,5 +710,99 @@ TEST(CIRZCB, MonotonicInMaturity)
         const Real P = m.zcb_price(T);
         EXPECT_LT(P, prev) << "ZCB price should decrease with maturity";
         prev = P;
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+//  CIR below the Feller condition (#544)
+// ─────────────────────────────────────────────────────────────────────────
+
+// a = 0.1, b = 0.02, sigma = 0.1: 2ab = 0.004 < sigma^2 = 0.01, so k =
+// 4ab / sigma^2 = 0.8 degrees of freedom. Zero-coupon bonds, bond options,
+// caplets and caps price analytically and match the same closed forms
+// evaluated in mpmath at 50 digits (2026-12-12; the Poisson mixture of
+// regularized gammas summed past its mode to 1e-70), at the same double
+// strikes. The bound is 1e-13 relative or 5e-16 absolute: an option is
+// P(S) Q1 - K P(T) Q2 with Q1, Q2 distribution functions of order 1, each
+// to ~eps, so a few eps on a notional of 1 is the formula's conditioning
+// (2.9e-16 measured on the 1.01 call at T = 1, 1.4e-16 on the 5 % caplet).
+TEST(CIRBelowFeller, ClosedFormsMatchAHighPrecisionReference)
+{
+    constexpr Real a = 0.1, b = 0.02, sigma = 0.1, r0 = 0.03;
+    const CIRModel m(a, b, sigma, r0);
+    ASSERT_FALSE(m.feller_satisfied());
+
+    const std::pair<Real, Real> zcb[] = {{0.5, 0.9852389636897954215},
+                                         {1.0, 0.97095970331536456458},
+                                         {5.0, 0.87344084251526359402},
+                                         {10.0, 0.78461994214890423881},
+                                         {30.0, 0.56953289849022843662}};
+    for (const auto &[T, want] : zcb)
+    {
+        ShortRateZCBInput in{"cir", a, b, sigma, r0, T};
+        EXPECT_NEAR(price_zcb_short_rate(in).npv, want, 4e-16) << "T=" << T;
+    }
+
+    struct Option
+    {
+        Real T, S, moneyness;
+        bool call;
+        Real value;
+    };
+    const Option options[] = {
+        {1, 2, 0.8, true, 0.18876965555811896536},
+        {1, 2, 0.8, false, 1.7052858512856704545e-15},
+        {1, 2, 1.0, true, 0.0057491634806377421202},
+        {1, 2, 1.0, false, 0.0057491634806377611518},
+        {1, 2, 1.01, true, 0.0017604934110553469621},
+        {1, 2, 1.01, false, 0.011198976188961149101},
+        {1, 5, 0.8, true, 0.1747096264213940984},
+        {1, 5, 0.8, false, 0.000021457918341352378916},
+        {1, 5, 1.0, true, 0.017922011510746953751},
+        {1, 5, 1.0, false, 0.017922011510746919729},
+        {1, 5, 1.01, true, 0.01346600883689677407},
+        {1, 5, 1.01, false, 0.022200417262049359478},
+        {5, 10, 0.8, true, 0.15970740364043818164},
+        {5, 10, 0.8, false, 0.0027834152106574025927},
+        {5, 10, 1.0, true, 0.029424459884804466636},
+        {5, 10, 1.0, false, 0.029424459884804528286},
+        {5, 10, 1.01, true, 0.024699570959251454278},
+        {5, 10, 1.01, false, 0.032545770380740557963},
+    };
+    for (const Option &o : options)
+    {
+        ShortRateBondOptionInput in{};
+        in.model_type = "cir";
+        in.a = a;
+        in.b = b;
+        in.sigma = sigma;
+        in.r0 = r0;
+        in.option_maturity = o.T;
+        in.bond_maturity = o.S;
+        in.strike = o.moneyness * m.zcb_price(o.S) / m.zcb_price(o.T);
+        in.is_call = o.call;
+        const Real got = price_bond_option_short_rate_analytic(in).npv;
+        EXPECT_NEAR(got, o.value, std::max(1e-13 * o.value, 5e-16))
+            << "T=" << o.T << " S=" << o.S << " m=" << o.moneyness << (o.call ? " call" : " put");
+    }
+
+    // A caplet on [1, 1.5] and a cap with semiannual caplets from 0.5 to 5.
+    const Real strikes[3] = {0.02, 0.03, 0.05};
+    const Real caplets[3] = {0.0053744381213699975399, 0.0028001773453101117838, 0.00057153019095257829804};
+    const Real caps[3] = {0.048561218123145552696, 0.029594676239742475074, 0.010609550254159904806};
+    for (int i = 0; i < 3; ++i)
+    {
+        ShortRateCapletInput c{"cir", a, b, sigma, r0, 1.0, 1.5, strikes[i]};
+        EXPECT_NEAR(price_caplet_short_rate_analytic(c).npv, caplets[i], std::max(1e-13 * caplets[i], 5e-16)) << strikes[i];
+        ShortRateCapFloorInput cf{};
+        cf.model_type = "cir";
+        cf.a = a;
+        cf.b = b;
+        cf.sigma = sigma;
+        cf.r0 = r0;
+        for (int j = 1; j <= 10; ++j)
+            cf.schedule.push_back(0.5 * j);
+        cf.strike = strikes[i];
+        EXPECT_NEAR(price_capfloor_short_rate_analytic(cf).npv, caps[i], std::max(1e-13 * caps[i], 5e-16)) << strikes[i];
     }
 }

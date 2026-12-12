@@ -423,6 +423,7 @@ if(QM_BUILD_TESTS)
     tests/testSimulationEngine.cpp
     tests/testBSAna.cpp
     tests/testZeroVolLimits.cpp
+    tests/testBarrierSmallVol.cpp
     tests/testLiteratureCorpus.cpp
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp
