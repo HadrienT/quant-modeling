@@ -363,27 +363,3 @@ class PortfolioSummary(BaseModel):
     updated_at: str
     n_positions: int
     total_value: float
-
-
-# ---------------------------------------------------------------------------
-# Risk summary
-# ---------------------------------------------------------------------------
-
-
-class PortfolioRiskSummary(BaseModel):
-    """Aggregated risk metrics for a portfolio."""
-
-    total_npv: float
-    total_pnl: float
-    total_delta: float
-    total_gamma: float
-    total_vega: float
-    total_theta: float
-    total_rho: float
-    positions_priced: int
-    positions_total: int
-
-
-class BatchPriceResponse(BaseModel):
-    portfolio: Portfolio
-    risk_summary: PortfolioRiskSummary

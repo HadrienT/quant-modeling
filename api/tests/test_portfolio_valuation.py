@@ -20,16 +20,25 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from api.app import db, fx, portfolio_scripts, valuation
+from api.app import db, portfolio_models, portfolio_scripts
 from api.app import portfolio_valuation as pv
 from api.app.main import app
 from api.app.portfolio_schemas import (
-    DerivativeSpec,
     EquitySpec,
     Instrument,
     Portfolio,
     Trade,
 )
+
+
+def black_scholes_call(S, K, T, r, q, vol):
+    """Hull, ch. 15, written here independently of the pricers: the oracle
+    of the portfolio's marks."""
+    N = lambda x: 0.5 * math.erfc(-x / math.sqrt(2.0))  # noqa: E731
+    sd = vol * math.sqrt(T)
+    d1 = (math.log(S / K) + (r - q + 0.5 * vol * vol) * T) / sd
+    return S * math.exp(-q * T) * N(d1) - K * math.exp(-r * T) * N(d1 - sd)
+
 
 START = date(2026, 6, 1)
 END = date(2026, 9, 18)
@@ -246,18 +255,17 @@ def test_a_derivative_is_revalued_with_the_days_market():
     assert inputs["vol"].status == "proxied"  # realised vol, not the 90 % typed in
     assert inputs["rate"].status == "default"  # no curve in this fake market
     # the mark is the vanilla price on exactly those inputs
-    req = valuation.PRODUCTS["vanilla"].request.model_validate(
-        {
-            "spot": CLOSES["AAA"][END],
-            "strike": 105.0,
-            "maturity": inputs["time"].value,
-            "rate": inputs["rate"].value,
-            "dividend": 0.0,
-            "vol": inputs["vol"].value,
-            "is_call": True,
-        }
+    assert pos.mark == pytest.approx(
+        black_scholes_call(
+            CLOSES["AAA"][END],
+            105.0,
+            inputs["time"].value,
+            inputs["rate"].value,
+            0.0,
+            inputs["vol"].value,
+        ),
+        rel=1e-12,
     )
-    assert pos.mark == pytest.approx(valuation.price("vanilla", req).response.npv)
 
 
 def test_an_expired_derivative_is_not_valued_and_says_what_to_do():
@@ -269,8 +277,10 @@ def test_an_expired_derivative_is_not_valued_and_says_what_to_do():
 
 def test_a_past_days_mark_is_computed_once(monkeypatch, market):
     calls = []
-    real = valuation.price
-    monkeypatch.setattr(valuation, "price", lambda *a: calls.append(1) or real(*a))
+    real = portfolio_models._catalog
+    monkeypatch.setattr(
+        portfolio_models, "_catalog", lambda *a: calls.append(1) or real(*a)
+    )
     pf = _option_pf()
     pv.history(pf, date(2026, 9, 1), END)
     first = len(calls)
