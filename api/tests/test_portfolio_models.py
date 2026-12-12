@@ -18,7 +18,7 @@ import pytest
 
 from api.app import portfolio_models as models
 from api.app import portfolio_valuation as pv
-from api.app import market_snapshot, stochastic_vol, valuation, vol_smile
+from api.app import market_snapshot, stochastic_vol, vol_smile
 from api.app import portfolio_scripts as ps
 from api.app.portfolio_schemas import (
     DerivativeSpec,
@@ -27,7 +27,12 @@ from api.app.portfolio_schemas import (
     ScriptSpec,
     Trade,
 )
-from api.tests.test_portfolio_valuation import CLOSES, END, market  # noqa: F401
+from api.tests.test_portfolio_valuation import (  # noqa: F401
+    CLOSES,
+    END,
+    black_scholes_call,
+    market,
+)
 
 TTMS = (0.25, 0.5, 1.0, 2.0)
 
@@ -171,19 +176,7 @@ def test_a_digital_on_the_smile_is_minus_the_strike_derivative_of_the_calls(smil
     r = next(p.value for p in m.model.params if p.name == "rate")
 
     def call(K: float) -> float:
-        req = valuation.PRODUCTS["vanilla"].request.model_validate(
-            {
-                "spot": S,
-                "strike": K,
-                "maturity": T,
-                "rate": r,
-                "dividend": 0.0,
-                "vol": smile.implied_vol(K, T),
-                "is_call": True,
-                "engine": "analytic",
-            }
-        )
-        return valuation.price("vanilla", req).response.npv
+        return black_scholes_call(S, K, T, r, 0.0, smile.implied_vol(K, T))
 
     h = 0.05
     replication = -(call(105.0 + h) - call(105.0 - h)) / (2 * h)
@@ -227,19 +220,7 @@ def _bs_call(m, K: float, vol: float) -> float:
     S = CLOSES["AAA"][END]
     T = (EXPIRY - END).days / 365.25
     r = next(p.value for p in m.model.params if p.name == "rate")
-    req = valuation.PRODUCTS["vanilla"].request.model_validate(
-        {
-            "spot": S,
-            "strike": K,
-            "maturity": T,
-            "rate": r,
-            "dividend": 0.0,
-            "vol": vol,
-            "is_call": True,
-            "engine": "analytic",
-        }
-    )
-    return valuation.price("vanilla", req).response.npv
+    return black_scholes_call(S, K, T, r, 0.0, vol)
 
 
 def test_local_vol_on_a_flat_surface_is_black_scholes(market, monkeypatch):

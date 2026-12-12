@@ -7,14 +7,6 @@ from pydantic import BaseModel, Field, model_validator
 from .util import today_utc
 
 
-class EngineType(str, Enum):
-    analytic = "analytic"
-    mc = "mc"
-    binomial = "binomial"
-    trinomial = "trinomial"
-    pde = "pde"
-
-
 class ComputeDevice(str, Enum):
     """Where a Monte-Carlo pricing runs (blueprint/wp/19-gpu.md §8). `auto`
     takes the GPU when the server has one and the engine supports the request
@@ -32,143 +24,6 @@ class McRng(str, Enum):
 
     pcg32 = "pcg32"
     philox = "philox"
-
-
-class AmericanEngineType(str, Enum):
-    binomial = "binomial"
-    trinomial = "trinomial"
-    #: Longstaff-Schwartz on a script, a Bermudan on 50 dates a year (#313):
-    #: the engine the site offers; the trees stay for the portfolio's marks
-    #: and as its oracle.
-    mc = "mc"
-
-
-class AsianAverageType(str, Enum):
-    arithmetic = "arithmetic"
-    geometric = "geometric"
-
-
-class BarrierKind(str, Enum):
-    up_and_in = "up-and-in"
-    up_and_out = "up-and-out"
-    down_and_in = "down-and-in"
-    down_and_out = "down-and-out"
-
-
-class DigitalPayoffKind(str, Enum):
-    cash_or_nothing = "cash-or-nothing"
-    asset_or_nothing = "asset-or-nothing"
-
-
-class LookbackStyle(str, Enum):
-    fixed_strike = "fixed-strike"
-    floating_strike = "floating-strike"
-
-
-class LookbackExtremum(str, Enum):
-    minimum = "minimum"
-    maximum = "maximum"
-
-
-class VanillaRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    is_american: bool = False
-    engine: EngineType = EngineType.analytic
-    # Capped so that a CPU run (~15 M paths/s on one core) stays inside the
-    # 20 s pricing timeout: a timed-out request cannot stop its C++ thread.
-    n_paths: int = Field(200000, ge=1, le=100_000_000)
-    seed: int = 1
-    mc_epsilon: float = 0.0
-    tree_steps: int = Field(100, ge=10)
-    pde_space_steps: int = Field(100, ge=16)
-    pde_time_steps: int = Field(100, ge=10)
-    device: ComputeDevice = Field(
-        ComputeDevice.cpu,
-        description="Monte-Carlo only: where the paths run. Ignored by the other engines.",
-    )
-    rng: McRng = Field(
-        McRng.pcg32,
-        description="Monte-Carlo on the CPU only; a GPU run always uses Philox.",
-    )
-
-
-class AmericanVanillaRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    engine: AmericanEngineType = AmericanEngineType.binomial
-    tree_steps: int = Field(100, ge=10)
-    pde_space_steps: int = Field(100, ge=16)
-    pde_time_steps: int = Field(100, ge=10)
-    n_paths: int = Field(
-        100_000,
-        ge=1_000,
-        le=2_000_000,
-        description="engine='mc': pricing paths (the exercise rule's pilot is a quarter of them, 20,000 to 200,000).",
-    )
-    seed: int = Field(1, ge=1)
-    exercise_per_year: int = Field(
-        50,
-        ge=1,
-        le=252,
-        description="engine='mc': Bermudan exercise dates a year standing for continuous exercise.",
-    )
-
-
-class AsianRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    average_type: AsianAverageType = AsianAverageType.arithmetic
-    engine: EngineType = Field(
-        EngineType.pde,
-        description=(
-            "pde (default): Vecer's PDE, exact to about 1e-9, on the Monte Carlo's daily fixing dates "
-            "(round(252 T)); mc: Monte Carlo on the same dates; analytic: Turnbull-Wakeman's approximation on "
-            "the continuous average, up to 2.6 % high. A geometric Asian is always priced by its exact closed "
-            "form unless engine='mc'."
-        ),
-    )
-    n_paths: int = 200000
-    seed: int = 1
-    mc_epsilon: float = 0.0
-
-
-class DatedAsianRequest(BaseModel):
-    """Average-price Asian priced from calendar fixing dates through the
-    timeline / day-count architecture (distinct from the legacy AsianRequest,
-    which takes a single float maturity)."""
-
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    valuation_date: date = Field(
-        default_factory=today_utc,
-        description="Time 0. Defaults to today (UTC) when omitted.",
-    )
-    fixing_dates: List[date] = Field(..., min_length=1)
-    strike: float = Field(..., gt=0.0)
-    is_call: bool = True
-    geometric: bool = False
-    day_count: Literal["ACT/365F", "ACT/360", "30/360", "ACT/ACT"] = "ACT/365F"
-    sampler: Literal["pseudo", "sobol"] = "sobol"
-    n_paths: int = Field(200_000, ge=1_000, le=5_000_000)
-    seed: int = 1
 
 
 class ScriptUnderlying(BaseModel):
@@ -913,103 +768,6 @@ class ScriptValidateResponse(BaseModel):
     )
 
 
-class BarrierRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    barrier_level: float = Field(..., gt=0.0)
-    barrier_kind: BarrierKind
-    rebate: float = 0.0
-    # Barrier MC runs 9 path-variants per path (CRN Greek scheme);
-    # 50 000 paths keeps latency under ~2 s.  Raise for more precision.
-    n_paths: int = 50000
-    seed: int = 1
-    mc_epsilon: float = 0.0
-    # 0 = auto (50 steps/yr).  Pass > 0 to override.
-    n_steps: int = 0
-    brownian_bridge: bool = True
-
-
-class DigitalRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    payoff_type: DigitalPayoffKind = DigitalPayoffKind.cash_or_nothing
-    cash_amount: float = Field(1.0, gt=0.0)
-
-
-class LookbackRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    style: LookbackStyle = LookbackStyle.fixed_strike
-    # extremum is only relevant for fixed-strike; ignored for floating-strike.
-    extremum: LookbackExtremum = LookbackExtremum.maximum
-    n_steps: int = 0  # 0 = auto (252 × T steps)
-    n_paths: int = 200000
-    seed: int = 1
-    mc_antithetic: bool = True
-    mc_epsilon: float = 0.0
-
-
-class BasketRequest(BaseModel):
-    # Per-asset parameters (all lists must have the same length n ≥ 2)
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    weights: List[float] = Field(default_factory=list)
-    # Uniform pairwise correlation ρ ∈ (-1, 1).
-    # The full n×n correlation matrix is C[i][j] = ρ for i≠j, 1 for i=j.
-    pairwise_correlation: float = Field(0.0, ge=-0.999, le=0.999)
-    # Basket-level parameters
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    is_call: bool
-    n_paths: int = 200000
-    seed: int = 1
-    mc_antithetic: bool = True
-
-
-class FutureRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    notional: float = 1.0
-
-
-class ZeroCouponBondRequest(BaseModel):
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    notional: float = 1.0
-    discount_times: List[float] = Field(default_factory=list)
-    discount_factors: List[float] = Field(default_factory=list)
-
-
-class FixedRateBondRequest(BaseModel):
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    coupon_rate: float = Field(..., ge=0.0)
-    coupon_frequency: int = Field(1, ge=1)
-    notional: float = 1.0
-    discount_times: List[float] = Field(default_factory=list)
-    discount_factors: List[float] = Field(default_factory=list)
-
-
 class Greeks(BaseModel):
     delta: Optional[float] = None
     gamma: Optional[float] = None
@@ -1282,7 +1040,7 @@ class ModelChoice(BaseModel):
 
 class ComputeTimings(BaseModel):
     """compute_ms split by phase. The phases are exclusive: market + calibration
-    + engine + other = compute_ms. greeks_ms comes on top of it."""
+    + engine + other = compute_ms."""
 
     market_ms: float = Field(
         ...,
@@ -1304,12 +1062,6 @@ class ComputeTimings(BaseModel):
         ...,
         description="What no phase covers: script parsing, model choice, "
         "Python glue.",
-    )
-    greeks_ms: float = Field(
-        0.0,
-        description="The greeks the engine did not give, by bumping and "
-        "revaluing (bumped_greeks): each revaluation reloads its market. Not in "
-        "compute_ms.",
     )
 
 
@@ -1403,7 +1155,7 @@ class PricingResponse(BaseModel):
         None,
         description="Server-side wall time of the pricing, in milliseconds: "
         "market data, calibration and engine (`timings` splits it); excludes "
-        "network, request parsing and `timings.greeks_ms`.",
+        "network and request parsing.",
     )
     timings: Optional[ComputeTimings] = Field(
         None,
@@ -1413,7 +1165,7 @@ class PricingResponse(BaseModel):
     bumped_greeks: List[str] = Field(
         default_factory=list,
         description="The greeks the engine does not give, computed by bumping an "
-        "input and revaluing (greeks_fallback.py): finite differences, with no "
+        "input and revaluing (the rates pricers, a script's own bumps): finite differences, with no "
         "standard error. The others are the engine's own.",
     )
     device: Literal["cpu", "gpu"] = Field(
@@ -1633,40 +1385,9 @@ class RatesHistoryResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class AutocallRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    observation_dates: List[float] = Field(..., min_length=1)
-    autocall_barrier: float = Field(1.0, gt=0.0)
-    coupon_barrier: float = Field(0.8, gt=0.0)
-    put_barrier: float = Field(0.6, gt=0.0)
-    coupon_rate: float = Field(0.05, ge=0.0)
-    notional: float = 1000.0
-    memory_coupon: bool = True
-    ki_continuous: bool = False
-    n_paths: int = 200000
-    seed: int = 1
-
-
 # ---------------------------------------------------------------------------
 # Mountain / Himalaya
 # ---------------------------------------------------------------------------
-
-
-class MountainRequest(BaseModel):
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    correlations: List[List[float]] = Field(default_factory=list)
-    observation_dates: List[float] = Field(..., min_length=1)
-    strike: float = 0.0
-    is_call: bool = True
-    rate: float = 0.05
-    notional: float = 100.0
-    n_paths: int = 200000
-    seed: int = 1
 
 
 # ---------------------------------------------------------------------------
@@ -1684,48 +1405,9 @@ def _check_observation_window(
         raise ValueError(f"{product}: observation dates must lie in (0, maturity]")
 
 
-class VarianceSwapRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    strike_var: float = Field(..., ge=0.0, description="Annualised variance strike")
-    notional: float = 100.0
-    observation_dates: List[float] = Field(default_factory=list)
-    engine: EngineType = EngineType.analytic
-    n_paths: int = 200000
-    seed: int = 1
-
-    @model_validator(mode="after")
-    def _observation_window(self):
-        _check_observation_window("VarianceSwap", self.maturity, self.observation_dates)
-        return self
-
-
 # ---------------------------------------------------------------------------
 # Volatility Swap
 # ---------------------------------------------------------------------------
-
-
-class VolatilitySwapRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    strike_vol: float = Field(..., ge=0.0, description="Annualised vol strike")
-    notional: float = 100.0
-    observation_dates: List[float] = Field(default_factory=list)
-    n_paths: int = 200000
-    seed: int = 1
-
-    @model_validator(mode="after")
-    def _observation_window(self):
-        _check_observation_window(
-            "VolatilitySwap", self.maturity, self.observation_dates
-        )
-        return self
 
 
 # ---------------------------------------------------------------------------
@@ -1733,41 +1415,9 @@ class VolatilitySwapRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class DispersionSwapRequest(BaseModel):
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    weights: List[float] = Field(default_factory=list)
-    pairwise_correlation: float = Field(0.0, ge=-0.999, le=0.999)
-    maturity: float = Field(..., gt=0.0)
-    strike_spread: float = 0.0
-    rate: float = 0.05
-    notional: float = 100.0
-    observation_dates: List[float] = Field(default_factory=list)
-    n_paths: int = 200000
-    seed: int = 1
-
-    @model_validator(mode="after")
-    def _observation_window(self):
-        _check_observation_window(
-            "DispersionSwap", self.maturity, self.observation_dates
-        )
-        return self
-
-
 # ---------------------------------------------------------------------------
 # FX Forward
 # ---------------------------------------------------------------------------
-
-
-class FXForwardRequest(BaseModel):
-    spot: float = Field(..., gt=0.0, description="Spot FX rate (domestic per foreign)")
-    rate_domestic: float
-    rate_foreign: float
-    vol: float = Field(0.1, ge=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    notional: float = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -1775,58 +1425,9 @@ class FXForwardRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class FXOptionRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate_domestic: float
-    rate_foreign: float
-    vol: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    is_call: bool = True
-    notional: float = 1.0
-
-
-class QuantoRequest(BaseModel):
-    """A European option on a foreign-currency asset, paid in the domestic
-    currency at a conversion rate fixed in advance (Reiner 1992). Rates and
-    vols are decimals; `correlation` is corr(asset, FX) with the FX rate
-    quoted domestic per foreign (a EUR asset paid in USD: EUR/USD) — the
-    /market/fx/correlation endpoint estimates it."""
-
-    spot: float = Field(
-        ..., gt=0.0, description="Asset, in its own (foreign) currency."
-    )
-    strike: float = Field(..., gt=0.0, description="In the foreign currency.")
-    maturity: float = Field(..., gt=0.0)
-    rate_domestic: float = Field(description="Payment currency's rate.")
-    rate_foreign: float = Field(description="Asset currency's rate.")
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0, description="Asset volatility σ_S.")
-    fx_vol: float = Field(..., gt=0.0, description="FX volatility σ_X.")
-    correlation: float = Field(..., ge=-1.0, le=1.0)
-    fx_rate: float = Field(
-        1.0, gt=0.0, description="Fixed conversion rate, domestic per foreign."
-    )
-    is_call: bool = True
-    engine: Literal["analytic", "mc"] = "analytic"
-    n_paths: int = Field(200_000, ge=1_000, le=5_000_000)
-    seed: int = 1
-
-
 # ---------------------------------------------------------------------------
 # Commodity Forward
 # ---------------------------------------------------------------------------
-
-
-class CommodityForwardRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    storage_cost: float = 0.0
-    convenience_yield: float = 0.0
-    vol: float = Field(0.2, ge=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    notional: float = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -1834,41 +1435,9 @@ class CommodityForwardRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class CommodityOptionRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    storage_cost: float = 0.0
-    convenience_yield: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    is_call: bool = True
-    notional: float = 1.0
-
-
 # ---------------------------------------------------------------------------
 # Rainbow (worst-of / best-of)
 # ---------------------------------------------------------------------------
-
-
-class RainbowKind(str, Enum):
-    worst_of = "worst-of"
-    best_of = "best-of"
-
-
-class RainbowRequest(BaseModel):
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    pairwise_correlation: float = Field(0.0, ge=-0.999, le=0.999)
-    maturity: float = Field(..., gt=0.0)
-    strike: float = Field(1.0, description="Performance strike (1.0 = ATM)")
-    is_call: bool = True
-    rate: float = 0.05
-    notional: float = 100.0
-    rainbow_kind: RainbowKind = RainbowKind.worst_of
-    n_paths: int = 200000
-    seed: int = 1
 
 
 class LocalVolResponse(BaseModel):

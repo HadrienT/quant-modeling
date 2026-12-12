@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lots 1 to 4 delivered (schedules by dates or by interval; start later, already started, settled; the Analytic and PDE coverage tables and the greyed selector; the portfolio on term sheets only; §4); lot 5 remains. Tracking issue: #574. |
+| **Status** | *Done* (2026-12-12): design written; Q1, Q2 and Q3 answered by the maintainer the same day (D3, D4, D7, §7). Lots 1 to 5 delivered (schedules by dates or by interval; start later, already started, settled; the Analytic and PDE coverage tables and the greyed selector; the portfolio on term sheets only; the API cleaned of its hand-written payoff routes; §4). Set aside from D7: the C++ `script_builders` adapters stay as the oracles of the C++ literature tests until those tests read the `.qms` templates (#584). Tracking issue: #574. |
 | **Depends on** | WP 16 (the scripting language, `schedule()`, `ScriptedProduct`'s historical fixings), issue 313 (closed: every product of the site is a script of the library), WP 33 (the PDE's product table, `pde_library.py`), WP 31 / WP 32 (the market read on the valuation date) |
 | **Unlocks** | any product of the library priced or marked at any point of its life, with the same terms on the Pricing page and in the portfolio; #573 (seasoned variance, volatility and dispersion swaps) |
 
@@ -121,6 +121,15 @@ The cross-tests of D6 run for every entry and every start case it declares.
 - Lot 5 note: a script position's closed-form views (`portfolio_scripts._fixed_strike_view`) still call the hand-written vanilla, digital and forward pricers through `valuation.PRODUCTS`; lot 5 keeps those three functions or points the views at `pricing_service`'s closed forms.
 
 **Lot 5 — Cleaning the API** (D7). The hand-written routes, their schemas, their `valuation.PRODUCTS` entries and the C++ `script_builders` adapters are removed; `web/openapi.json` and `schema.gen.ts` are regenerated. Replay converts old events to term sheets (D7). `kernel_warmup.py` then warms only what the site prices. Tests: every event type recorded in the replay fixtures either replays to its recorded value through a term sheet or is reported as not replayable; no test or caller still reaches a removed route.
+
+*Delivered* (lot 5):
+- The 22 hand-written payoff routes (`/price/option/vanilla` … `/price/option/rainbow`, the bonds, the structured notes, the volatility, FX and commodity products) and their 14 `/convergence` siblings are gone, with their `*Request` schemas and enums, their `valuation.PRODUCTS` entries and their `pricing_service` pricers. `valuation.PRODUCTS` holds the script, the term sheet (`scripted_product`) and the two rates routes the Rates page prices on its own quotes (swap, swaption), which have no hand-written payoff. `greeks_fallback.py` (the bumped greeks of those routes) and `timings.greeks_ms` went with them.
+- The version-1 portfolio routes (`/positions`, the batch `/{id}/price` over the hand-written pricers) are gone; their positions are still read, as the source of the ledger's migration.
+- Replay (`replay.py`): an event of a retired route is replayed as the library term sheet of the same payoff on the same typed market and by the same method (`replayed_as`): a European vanilla by its closed form, its PDE or its Monte Carlo; an American by the PDE or the Monte Carlo; a cash-or-nothing digital and a forward by their closed form. Anything else (a tree, an asset-or-nothing digital, every path-dependent and multi-asset route) is answered "not replayable: route retired on 2026-12-12" with its recorded price, never priced by another method.
+- The portfolio's fixed-strike views read `pricing_service._black_scholes`, the term sheet's own closed form, and the tests check them against Black-Scholes written in the test.
+- `kernel_warmup.py` warms the page's requests and the library's scripts only: the hand-written catalogue's GPU seeds are gone.
+- Front: the home page's textbook call is the library's European call (Monte Carlo with adjoint greeks; the theta column is gone, the Monte Carlo has none), the `/dated-asian` preview page is removed, and the FX and commodity reference sheets carry no route. `web/openapi.json` and `schema.gen.ts` are regenerated.
+- Kept, against D7's letter: the C++ `script_builders` and the registry adapters they serve. The API no longer reaches them, so no payoff is written twice on the API side (§5), but eight C++ literature and parity tests use them as oracles; removing them first needs those tests to read the `.qms` templates (#584). The hand-written C++ engines and their bindings stay, as D7 says.
 
 ## 5. Acceptance
 

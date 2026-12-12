@@ -18,6 +18,14 @@ of the other three would hide exactly that bug.
 The tolerance is relative 1e-12, i.e. equality up to the last bits of a
 double: a replay runs the same code on the same inputs with the same seed, so
 anything larger is a real difference.
+
+An event of a hand-written payoff route retired by WP 36 lot 5 (`RETIRED`) is
+replayed as the equivalent library term sheet on the same typed market and
+by the same method (`replayed_as` names it); its code build differs from the
+recording's, so the outcome says `drifted_code` with the price gap. A request
+the library does not price the same way (a tree, an asset-or-nothing digital,
+an Asian...) is answered "not replayable", with its recorded price, and is
+never priced by another method.
 """
 
 from __future__ import annotations
@@ -57,6 +65,9 @@ class DriftedInput(BaseModel):
 class ReplayResponse(BaseModel):
     event_id: str
     product: str
+    #: For an event of a retired route (WP 36 lot 5): the library product it
+    #: was replayed as, `scripted_product:<slug>`; None for a current route.
+    replayed_as: str | None = None
     outcome: ReplayOutcome
     recorded_npv: float
     replayed_npv: float
@@ -114,6 +125,103 @@ def _drifted(
     return drifted
 
 
+#: The products of the hand-written payoff routes, retired by WP 36 lot 5.
+RETIRED = frozenset(
+    {
+        "vanilla",
+        "american_vanilla",
+        "asian",
+        "dated_asian",
+        "barrier",
+        "digital",
+        "lookback",
+        "basket",
+        "future",
+        "zero_coupon_bond",
+        "fixed_rate_bond",
+        "autocall",
+        "mountain",
+        "variance_swap",
+        "volatility_swap",
+        "dispersion_swap",
+        "fx_forward",
+        "fx_option",
+        "commodity_forward",
+        "commodity_option",
+        "quanto",
+        "rainbow",
+    }
+)
+
+#: The day the hand-written payoff routes left the API (WP 36 lot 5).
+ROUTES_RETIRED_ON = "2026-12-12"
+
+#: The engines of a retired route the library prices the same way.
+_SAME_METHOD = {"analytic": "analytic", "pde": "pde", "mc": "mc"}
+
+
+def _term_sheet(product_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
+    """The `scripted_product` request equivalent to a request of a retired
+    route, on the same typed market (spot, rate, dividend, flat vol) and with
+    the same method; None when the library has no such term sheet or does not
+    price it by that method (blueprint/wp/36-term-sheet-schedules.md D7, the
+    mapping of lot 4's portfolio migration)."""
+    r = request
+    spot = r.get("spot")
+    if not spot or "strike" not in r or "maturity" not in r:
+        return None
+    side = "call" if r.get("is_call", True) else "put"
+    k = float(r["strike"]) / float(spot)
+    engine = str(r.get("engine", "analytic"))
+    if product_id == "vanilla" and not r.get("is_american"):
+        slug, terms = f"european-{side}", {"strike": k}
+    elif product_id in ("vanilla", "american_vanilla"):
+        slug, terms = f"american-{side}", {"strike": k}
+    elif product_id == "digital" and r.get("payoff_type", "cash_or_nothing") == (
+        "cash_or_nothing"
+    ):
+        slug, terms = f"digital-{side}", {
+            "strike": k,
+            "payout": float(r.get("cash_amount", 1.0)),
+        }
+        engine = "analytic"
+    elif product_id == "future":
+        slug, terms = "equity-forward", {
+            "strike": k,
+            "notional": float(r.get("notional", 1.0)),
+        }
+        engine = "analytic"
+    else:
+        return None
+    method = _SAME_METHOD.get(engine)
+    if method is None:  # a binomial or trinomial tree: no library engine
+        return None
+    sheet: dict[str, Any] = {
+        "product": slug,
+        "terms": terms,
+        "maturity": float(r["maturity"]),
+        "engine": method,
+        "model": "black_scholes",
+        "spot": float(spot),
+        "rate": float(r.get("rate", 0.0)),
+        "dividend": float(r.get("dividend", 0.0)),
+        "vol": float(r.get("vol") or 0.2),
+    }
+    if method == "mc":
+        sheet["n_paths"] = min(max(int(r.get("n_paths", 50_000)), 1_000), 5_000_000)
+        sheet["seed"] = int(r.get("seed", 1))
+    return sheet
+
+
+def _retired(product_id: str, payload: dict[str, Any]) -> NotAValuation:
+    npv = payload.get("result", {}).get("npv")
+    return NotAValuation(
+        f"not replayable: route retired on {ROUTES_RETIRED_ON}; the library has "
+        f"no term sheet priced the same way for this {product_id} request "
+        f"(recorded npv {npv})"
+    )
+
+
 def replay(event: dict[str, Any]) -> ReplayResponse:
     if event.get("type") != "pricing.valuation":
         raise NotAValuation(
@@ -122,17 +230,25 @@ def replay(event: dict[str, Any]) -> ReplayResponse:
         )
     payload = event["payload"]
     product_id = payload.get("product")
-    product = valuation.PRODUCTS.get(product_id)
-    if product is None:
-        raise NotAValuation(f"unknown product {product_id!r}")
+    request = payload["request"]
+    run_as, replayed_as = product_id, None
+    if product_id not in valuation.PRODUCTS:
+        sheet = _term_sheet(product_id, request) if product_id in RETIRED else None
+        if sheet is None:
+            if product_id in RETIRED:
+                raise _retired(product_id, payload)
+            raise NotAValuation(f"unknown product {product_id!r}")
+        run_as, request = "scripted_product", sheet
+        replayed_as = f"scripted_product:{sheet['product']}"
+    product = valuation.PRODUCTS[run_as]
     try:
-        req = product.request.model_validate(payload["request"])
+        req = product.request.model_validate(request)
     except ValidationError as exc:
         raise NotAValuation(
             f"the recorded request is no longer valid for {product_id}: {exc}"
         ) from exc
 
-    priced = valuation.price(product_id, req)
+    priced = valuation.price(run_as, req)
 
     recorded_npv = float(payload["result"]["npv"])
     replayed_npv = float(priced.response.npv)
@@ -151,6 +267,7 @@ def replay(event: dict[str, Any]) -> ReplayResponse:
     return ReplayResponse(
         event_id=str(event["event_id"]),
         product=product_id,
+        replayed_as=replayed_as,
         outcome=outcome,
         recorded_npv=recorded_npv,
         replayed_npv=replayed_npv,

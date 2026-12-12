@@ -77,8 +77,6 @@ export type Position = Schemas["Position-Output"];
 export type PositionInput = Schemas["Position-Input"];
 export type PortfolioSummary = Schemas["PortfolioSummary"];
 export type AccountExport = Schemas["AccountExport"];
-export type PortfolioRiskSummary = Schemas["PortfolioRiskSummary"];
-export type BatchPriceResponse = Schemas["BatchPriceResponse"];
 
 export type BacktestUniverse = Schemas["UniverseResponse"];
 export type BacktestAsset = Schemas["Asset"];

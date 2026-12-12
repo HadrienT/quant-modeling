@@ -16,7 +16,6 @@ from .. import (
     cancellation,
     convergence,
     gpu_pool,
-    greeks_fallback,
     path_budget,
     telemetry,
     valuation,
@@ -35,25 +34,7 @@ from ..schemas import (
     ComputeDevicesResponse,
     ComputeTimings,
     ConvergenceResponse,
-    AmericanVanillaRequest,
-    AsianRequest,
-    AutocallRequest,
-    BarrierRequest,
-    BasketRequest,
-    CommodityForwardRequest,
-    CommodityOptionRequest,
-    DatedAsianRequest,
-    DigitalRequest,
-    DispersionSwapRequest,
-    FXForwardRequest,
-    FXOptionRequest,
-    FixedRateBondRequest,
-    FutureRequest,
-    LookbackRequest,
-    MountainRequest,
     PricingResponse,
-    QuantoRequest,
-    RainbowRequest,
     ScriptRequest,
     ScriptValidateRequest,
     ScriptValidateResponse,
@@ -62,10 +43,6 @@ from ..schemas import (
     RiskProfileRequest,
     RiskProfileResponse,
     RiskProfileRow,
-    VanillaRequest,
-    VarianceSwapRequest,
-    VolatilitySwapRequest,
-    ZeroCouponBondRequest,
 )
 
 router = APIRouter()
@@ -215,10 +192,6 @@ async def _price(
             "timings": _timings(priced),
         }
     )
-    if product_id not in _OWN_GREEKS:
-        start = time.perf_counter()
-        response = await _with_every_greek(product, req, response)
-        response.timings.greeks_ms = (time.perf_counter() - start) * 1000
     return response
 
 
@@ -236,41 +209,6 @@ def _timings(priced: valuation.Priced) -> ComputeTimings:
         engine_ms=engine,
         other_ms=max(priced.duration_s * 1000 - market - calibration - engine, 0.0),
     )
-
-
-#: Products whose sensitivities are not the five greeks of an option, or come
-#: by another route: rates (PV01, the workbench's own panel) and scripts (the
-#: adjoint risk report, or their own bumps).
-_OWN_GREEKS = frozenset(
-    {"interest_rate_swap", "swaption", "script", "scripted_product", "dated_asian"}
-)
-
-
-async def _with_every_greek(
-    product: valuation.Product, req: BaseModel, response: PricingResponse
-) -> PricingResponse:
-    """The greeks the engine left out, by bumping and revaluing
-    (greeks_fallback.py). They are an addition to the answer: when the bumps
-    fail or run out of time, the pricing is returned as it is."""
-
-    def run() -> PricingResponse:
-        completed, names = greeks_fallback.complete(
-            req, response, lambda r: product.price(r).npv
-        )
-        return completed.model_copy(update={"bumped_greeks": names})
-
-    try:
-        return await _run_with_timeout(run)
-    except Exception:  # noqa: BLE001 — never lose a price to its greeks
-        logger.warning("greeks by bump failed", exc_info=True)
-        return response
-
-
-@router.post("/price/option/vanilla", response_model=PricingResponse)
-async def price_vanilla_endpoint(req: VanillaRequest) -> PricingResponse:
-    # device="gpu" on a server without one is the caller's to fix: a 422 that
-    # says so, not a 500 (blueprint/wp/19-gpu.md §8).
-    return await _price("vanilla", req, user_errors=(qm.GpuUnavailable,))
 
 
 @functools.cache
@@ -293,23 +231,6 @@ def compute_devices_endpoint() -> ComputeDevicesResponse:
         gpus=list(qm.gpu_devices()),
         gpu_compiled=bool(qm.gpu_compiled()),
     )
-
-
-@router.post("/price/option/american-vanilla", response_model=PricingResponse)
-async def price_american_vanilla_endpoint(
-    req: AmericanVanillaRequest,
-) -> PricingResponse:
-    return await _price("american_vanilla", req)
-
-
-@router.post("/price/option/asian", response_model=PricingResponse)
-async def price_asian_endpoint(req: AsianRequest) -> PricingResponse:
-    return await _price("asian", req)
-
-
-@router.post("/price/option/dated-asian", response_model=PricingResponse)
-async def price_dated_asian_endpoint(req: DatedAsianRequest) -> PricingResponse:
-    return await _price("dated_asian", req)
 
 
 @router.post("/price/scripted", response_model=PricingResponse)
@@ -387,43 +308,6 @@ async def validate_script_endpoint(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/price/option/barrier", response_model=PricingResponse)
-async def price_barrier_endpoint(req: BarrierRequest) -> PricingResponse:
-    return await _price("barrier", req)
-
-
-@router.post("/price/option/digital", response_model=PricingResponse)
-async def price_digital_endpoint(req: DigitalRequest) -> PricingResponse:
-    return await _price("digital", req)
-
-
-@router.post("/price/option/lookback", response_model=PricingResponse)
-async def price_lookback_endpoint(req: LookbackRequest) -> PricingResponse:
-    return await _price("lookback", req)
-
-
-@router.post("/price/option/basket", response_model=PricingResponse)
-async def price_basket_endpoint(req: BasketRequest) -> PricingResponse:
-    return await _price("basket", req)
-
-
-@router.post("/price/future", response_model=PricingResponse)
-async def price_future_endpoint(req: FutureRequest) -> PricingResponse:
-    return await _price("future", req)
-
-
-@router.post("/price/bond/zero-coupon", response_model=PricingResponse)
-async def price_zero_coupon_bond_endpoint(
-    req: ZeroCouponBondRequest,
-) -> PricingResponse:
-    return await _price("zero_coupon_bond", req)
-
-
-@router.post("/price/bond/fixed-rate", response_model=PricingResponse)
-async def price_fixed_rate_bond_endpoint(req: FixedRateBondRequest) -> PricingResponse:
-    return await _price("fixed_rate_bond", req)
-
-
 # Rates: priced on the quotes the request carries. A RuntimeError is the C++
 # refusing them (quotes no curve can reprice, a swap past the curve...): the
 # user's input, not a server fault.
@@ -439,88 +323,12 @@ async def price_swaption_endpoint(req: SwaptionPricingRequest) -> PricingRespons
     return await _price("swaption", req, user_errors=(RuntimeError,))
 
 
-@router.post("/price/structured/autocall", response_model=PricingResponse)
-async def price_autocall_endpoint(req: AutocallRequest) -> PricingResponse:
-    return await _price("autocall", req)
-
-
-@router.post("/price/structured/mountain", response_model=PricingResponse)
-async def price_mountain_endpoint(req: MountainRequest) -> PricingResponse:
-    return await _price("mountain", req)
-
-
-@router.post("/price/volatility/variance-swap", response_model=PricingResponse)
-async def price_variance_swap_endpoint(req: VarianceSwapRequest) -> PricingResponse:
-    return await _price("variance_swap", req)
-
-
-@router.post("/price/volatility/volatility-swap", response_model=PricingResponse)
-async def price_volatility_swap_endpoint(req: VolatilitySwapRequest) -> PricingResponse:
-    return await _price("volatility_swap", req)
-
-
-@router.post("/price/volatility/dispersion-swap", response_model=PricingResponse)
-async def price_dispersion_swap_endpoint(req: DispersionSwapRequest) -> PricingResponse:
-    return await _price("dispersion_swap", req)
-
-
-@router.post("/price/fx/forward", response_model=PricingResponse)
-async def price_fx_forward_endpoint(req: FXForwardRequest) -> PricingResponse:
-    return await _price("fx_forward", req)
-
-
-@router.post("/price/option/quanto", response_model=PricingResponse)
-async def price_quanto_endpoint(req: QuantoRequest) -> PricingResponse:
-    """A foreign asset paid in the domestic currency at a fixed rate: Black-Scholes
-    with the quanto drift adjustment. `rho` in the greeks is the domestic-rate rho;
-    the model's inputs (rates, vols, correlation) are the caller's."""
-    return await _price("quanto", req, user_errors=(RuntimeError, ValueError))
-
-
-@router.post("/price/fx/option", response_model=PricingResponse)
-async def price_fx_option_endpoint(req: FXOptionRequest) -> PricingResponse:
-    return await _price("fx_option", req)
-
-
-@router.post("/price/commodity/forward", response_model=PricingResponse)
-async def price_commodity_forward_endpoint(
-    req: CommodityForwardRequest,
-) -> PricingResponse:
-    return await _price("commodity_forward", req)
-
-
-@router.post("/price/commodity/option", response_model=PricingResponse)
-async def price_commodity_option_endpoint(
-    req: CommodityOptionRequest,
-) -> PricingResponse:
-    return await _price("commodity_option", req)
-
-
-@router.post("/price/option/rainbow", response_model=PricingResponse)
-async def price_rainbow_endpoint(req: RainbowRequest) -> PricingResponse:
-    return await _price("rainbow", req)
-
-
 #: The Monte-Carlo pricing routes, each with a sibling `<route>/convergence`
 #: taking the same request (convergence.py). A test checks that this covers
 #: every product with a path count.
 MC_ROUTES = {
-    "/price/option/vanilla": "vanilla",
-    "/price/option/american-vanilla": "american_vanilla",
-    "/price/option/asian": "asian",
-    "/price/option/dated-asian": "dated_asian",
     "/price/scripted": "script",
     "/price/scripted-product": "scripted_product",
-    "/price/option/barrier": "barrier",
-    "/price/option/lookback": "lookback",
-    "/price/option/basket": "basket",
-    "/price/structured/autocall": "autocall",
-    "/price/structured/mountain": "mountain",
-    "/price/volatility/variance-swap": "variance_swap",
-    "/price/volatility/volatility-swap": "volatility_swap",
-    "/price/volatility/dispersion-swap": "dispersion_swap",
-    "/price/option/quanto": "quanto",
-    "/price/option/rainbow": "rainbow",
 }
 
 
@@ -536,9 +344,7 @@ def _convergence_route(product_id: str):
         except (convergence.NotMonteCarlo, qm.GpuUnavailable) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (RuntimeError, ValueError) as exc:
-            if product_id in ("script", "scripted_product"):
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            raise
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     endpoint.__name__ = f"convergence_{product_id}"
     return endpoint

@@ -7,7 +7,6 @@ export type ComputeTimings = {
 	calibration_ms: number;
 	engine_ms: number;
 	other_ms: number;
-	greeks_ms?: number;
 };
 
 type Segment = {
@@ -22,7 +21,7 @@ type Segment = {
  * Where a pricing's server time went: market data read from the database,
  * the model's calibration, the engine alone (the Monte-Carlo run, or the
  * closed form) and the rest. The phases are exclusive, so the bar's segments
- * add up to the compute time; the greeks by bump come on top of it.
+ * add up to the compute time.
  */
 export function ComputeBreakdown({
 	timings,
@@ -70,7 +69,6 @@ export function ComputeBreakdown({
 	// The engine is always listed (it is the question this answers); the
 	// others only when they took a measurable time.
 	const listed = segments.filter((s) => s.key === "engine" || s.ms >= 0.05);
-	const greeks = timings.greeks_ms ?? 0;
 	const summary = listed
 		.map((s) => `${s.label} ${formatDuration(s.ms)}`)
 		.join(", ");
@@ -104,15 +102,6 @@ export function ComputeBreakdown({
 						{formatDuration(s.ms)}
 					</li>
 				))}
-				{greeks >= 0.05 && (
-					<li
-						className="flex items-center gap-1"
-						title="The greeks the engine does not give, by bumping an input and revaluing. Not in the compute time."
-					>
-						<span className="text-ink-secondary">+ greeks by bump</span>
-						{formatDuration(greeks)}
-					</li>
-				)}
 			</ul>
 		</div>
 	);

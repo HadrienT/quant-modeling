@@ -28,12 +28,12 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from datetime import date
-from functools import lru_cache
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import stochastic_vol, valuation, vol_smile
+from . import stochastic_vol, vol_smile
 from . import fixings as fixings_of
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
 from .portfolio_schemas import DerivativeSpec
@@ -140,9 +140,36 @@ def _greeks(g) -> Dict[str, Optional[float]]:
     }
 
 
-def _catalog(product: str, params: dict):
-    req = valuation.PRODUCTS[product].request.model_validate(params)
-    return valuation.price(product, req).response
+def _catalog(product: str, params: dict) -> SimpleNamespace:
+    """The closed form of a fixed-strike view (vanilla, cash-or-nothing
+    digital, forward): the term sheet's own analytic pricer
+    (`pricing_service._black_scholes`), the strike K in money."""
+    from .pricing_service import _black_scholes
+
+    S, K = float(params["spot"]), float(params["strike"])
+    T, r, q = (
+        float(params["maturity"]),
+        float(params["rate"]),
+        float(params["dividend"]),
+    )
+    side = "call" if params.get("is_call", True) else "put"
+    if product == "future":
+        n = float(params.get("notional", 1.0))
+        dq, dr = math.exp(-q * T), math.exp(-r * T)
+        greeks = dict(
+            delta=n * dq,
+            gamma=0.0,
+            vega=0.0,
+            rho=n * K * T * dr,
+            theta=n * (q * S * dq - r * K * dr),
+        )
+        return SimpleNamespace(
+            npv=n * (S * dq - K * dr), greeks=SimpleNamespace(**greeks)
+        )
+    slug = f"european-{side}" if product == "vanilla" else f"digital-{side}"
+    terms = {"strike": K / S, "payout": float(params.get("cash_amount", 1.0))}
+    npv, greeks, _ = _black_scholes(slug, terms, S, r, q, float(params["vol"]), T)
+    return SimpleNamespace(npv=npv, greeks=SimpleNamespace(**greeks))
 
 
 # ── Vanillas ─────────────────────────────────────────────────────────────────
@@ -204,9 +231,7 @@ def _digital(spec, d, md, params, inputs) -> Mark:
                 "is_call",
             )
         }
-        vega = float(
-            _catalog("vanilla", {**vanilla, "engine": "analytic"}).greeks.vega or 0.0
-        )
+        vega = float(_catalog("vanilla", vanilla).greeks.vega or 0.0)
         cash = params.get("payoff_type", "cash-or-nothing") == "cash-or-nothing"
         scale = float(params.get("cash_amount", 1.0)) if cash else K
         sign = -1.0 if params.get("is_call", True) else 1.0
