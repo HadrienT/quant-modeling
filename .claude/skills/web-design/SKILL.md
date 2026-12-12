@@ -120,7 +120,10 @@ cannot read CSS variables).
 - The browser-tab icon is that `qm` badge: `web/public/favicon.svg` (the
   glyphs as outlines, a favicon cannot load the web font) and the 180 px
   `apple-touch-icon.png` rendered from it, full square. A change to the
-  accent or the badge changes both.
+  accent or the badge changes both. The link preview,
+  `web/public/og-image.png`, is a 1200×630 dark-theme capture of the live
+  home page (`https://quant.tramonihadrien.com/`, the domain `og:image`
+  must name): retake it after a change to the home page or the shell.
 - Pages are dense: `gap-3`/`gap-4` inside panels, `gap-6` between sections,
   content `max-w-page` (1,400 px) centred; a workbench (Pricing, Scripting) uses the
   full width with fixed side columns.
