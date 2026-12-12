@@ -7,7 +7,7 @@
 
 // The incomplete gamma and non-central chi-square of the CIR bond option
 // (#515): closed-form special cases, complements, and the test oracle's
-// independent summation (validated against 40-digit mpmath in WP 34 lot 11).
+// independent summation (long double, validated against 60-digit mpmath, #543).
 
 namespace quantModeling
 {
@@ -37,29 +37,42 @@ namespace quantModeling
         for (const double x : {0.01, 1.0, 5.0, 30.0})
             EXPECT_NEAR(noncentral_chi2_cdf(x, 2.0, 0.0), -std::expm1(-0.5 * x), 1e-15) << x;
         // The oracle, from small to very large non-centrality (short CIR
-        // expiries), where it is reliable: above 1e-12 (its sum stops on the
-        // weight alone, which a far tail needs past). CDF and complement add
-        // up to one, the weights being normalised by their own sum.
-        const double ks[] = {0.5, 4.0, 40.0};
+        // expiries), each side against its own sum, tails included: the
+        // oracle sums in long double with normalised weights and a stop on
+        // the bound of what it leaves out, and is within 2e-16 of a 60-digit
+        // mpmath sum on this whole grid (#543). What is left is the library's
+        // own rounding: a far tail e^{-E} known to a few eps E (its gamma
+        // prefactor's exponent; the pinned tail at E = 64 below holds it to
+        // 1.4 eps E), and eps sqrt(m) from the weight recurrence across the
+        // Poisson bulk.
+        const double ks[] = {0.5, 1.0, 4.0, 40.0}; // k = 1: Feller violated in CIR (#544)
         const double lambdas[] = {0.1, 10.0, 400.0, 5e4};
+        constexpr double eps = 2.2e-16;
         for (const double k : ks)
             for (const double lambda : lambdas)
                 for (const double q : {0.2, 0.8, 1.0, 1.25, 2.0})
                 {
                     const double x = q * (k + lambda);
                     const double ref = orc::noncentral_chi2_cdf(x, k, lambda);
+                    const double cref = orc::noncentral_chi2_ccdf(x, k, lambda);
                     const double cdf = noncentral_chi2_cdf(x, k, lambda);
                     const double ccdf = noncentral_chi2_ccdf(x, k, lambda);
-                    // The oracle writes its exponents directly: its weights
-                    // e^{j ln m - m - ln j!} carry eps m of error (6e-13 at
-                    // lambda = 5e4, where they no longer add up to one) and its
-                    // gamma prefactor eps a ln a (1.5e-13 at k = 40, lambda =
-                    // 400, where the library is 6e-16 from mpmath, pinned below).
-                    const double a = 0.5 * (k + lambda) + 1.0;
-                    const double oracle_error = 1e-14 + 2e-16 * (0.5 * lambda + a * std::log(a));
-                    if (ref > 1e-12)
+                    const double bulk = 4e-15 + eps * std::sqrt(0.5 * lambda);
+                    if (ref > 1e-300)
                     {
-                        EXPECT_NEAR(cdf, ref, oracle_error * ref) << k << " " << lambda << " " << x;
+                        EXPECT_NEAR(cdf, ref, (bulk + 2.0 * eps * std::abs(std::log(ref))) * ref) << k << " " << lambda << " " << x;
+                    }
+                    else
+                    {
+                        EXPECT_LE(cdf, 1e-300) << k << " " << lambda << " " << x;
+                    }
+                    if (cref > 1e-300)
+                    {
+                        EXPECT_NEAR(ccdf, cref, (bulk + 2.0 * eps * std::abs(std::log(cref))) * cref) << k << " " << lambda << " " << x;
+                    }
+                    else
+                    {
+                        EXPECT_LE(ccdf, 1e-300) << k << " " << lambda << " " << x;
                     }
                     EXPECT_NEAR(cdf + ccdf, 1.0, 5e-15) << k << " " << lambda << " " << x;
                 }
@@ -83,6 +96,9 @@ namespace quantModeling
             const double x = t.q * (t.k + t.lambda);
             EXPECT_NEAR(noncentral_chi2_cdf(x, t.k, t.lambda), t.cdf, 2e-14 * t.cdf) << t.k << " " << t.lambda;
             EXPECT_NEAR(noncentral_chi2_ccdf(x, t.k, t.lambda), t.ccdf, 2e-14 * t.ccdf) << t.k << " " << t.lambda;
+            // the oracle, to the rounding of the pinned values
+            EXPECT_NEAR(orc::noncentral_chi2_cdf(x, t.k, t.lambda), t.cdf, 4e-16 * t.cdf) << t.k << " " << t.lambda;
+            EXPECT_NEAR(orc::noncentral_chi2_ccdf(x, t.k, t.lambda), t.ccdf, 4e-16 * t.ccdf) << t.k << " " << t.lambda;
         }
         EXPECT_EQ(noncentral_chi2_cdf(0.0, 3.0, 1.0), 0.0);
         EXPECT_EQ(noncentral_chi2_ccdf(-1.0, 3.0, 1.0), 1.0);
