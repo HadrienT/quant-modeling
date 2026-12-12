@@ -1578,6 +1578,16 @@ class MountainRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _check_observation_window(
+    product: str, maturity: float, dates: List[float]
+) -> None:
+    """Observation dates lie in (0, maturity], as the library requires of
+    every engine (#540); the relative tolerance admits dates computed in
+    floating point."""
+    if any(not (t > 0.0) or not (t <= maturity * (1.0 + 1e-12)) for t in dates):
+        raise ValueError(f"{product}: observation dates must lie in (0, maturity]")
+
+
 class VarianceSwapRequest(BaseModel):
     spot: float = Field(..., gt=0.0)
     rate: float
@@ -1590,6 +1600,11 @@ class VarianceSwapRequest(BaseModel):
     engine: EngineType = EngineType.analytic
     n_paths: int = 200000
     seed: int = 1
+
+    @model_validator(mode="after")
+    def _observation_window(self):
+        _check_observation_window("VarianceSwap", self.maturity, self.observation_dates)
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -1608,6 +1623,13 @@ class VolatilitySwapRequest(BaseModel):
     observation_dates: List[float] = Field(default_factory=list)
     n_paths: int = 200000
     seed: int = 1
+
+    @model_validator(mode="after")
+    def _observation_window(self):
+        _check_observation_window(
+            "VolatilitySwap", self.maturity, self.observation_dates
+        )
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -1628,6 +1650,13 @@ class DispersionSwapRequest(BaseModel):
     observation_dates: List[float] = Field(default_factory=list)
     n_paths: int = 200000
     seed: int = 1
+
+    @model_validator(mode="after")
+    def _observation_window(self):
+        _check_observation_window(
+            "DispersionSwap", self.maturity, self.observation_dates
+        )
+        return self
 
 
 # ---------------------------------------------------------------------------
