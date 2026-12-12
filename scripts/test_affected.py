@@ -5,11 +5,12 @@ Three levels (CLAUDE.md, "Tests: three levels"):
 
   level 1, while developing (default): the C++ tests whose sources depend on a
       changed file (Ninja's recorded dependencies, plus the header named like a
-      changed .cpp) or that read a changed data file at run time (a directory
-      CMakeLists.txt hands them in a *_DIR definition: the script library,
-      tests/data), the GPU tests only when the change reaches them (all of them
-      when it reaches src/gpu/ or the compiled-script kernel), the API tests
-      that import a changed module (all of them when none does, as for a
+      changed .cpp; for a src/ .cpp the pricer registry reaches, every test
+      that includes pricers/registry.hpp, see below) or that read a changed
+      data file at run time (a directory CMakeLists.txt hands them in a *_DIR
+      definition: the script library, tests/data), the GPU tests only when
+      the change reaches them (all of them when it reaches src/gpu/ or the
+      compiled-script kernel), the API tests that import a changed module (all of them when none does, as for a
       router), and the front end's typecheck, lint and vitest when web/ changed;
   level 2, before opening a PR (--pr): the whole CPU suite, the whole GPU suite
       when the change reaches the CUDA code (the CI has no GPU), the whole
@@ -19,6 +20,20 @@ Three levels (CLAUDE.md, "Tests: three levels"):
     scripts/test_affected.py [--pr] [--base origin/main] [--build-dir build-cuda]
                              [--range A..B | --files F...] [--dry-run]
                              [--verbose]
+
+The registry rule (issue #546): a test that prices through default_registry()
+reaches adapters and engines whose headers it never includes, so their
+recorded dependencies miss it. A changed src/ .cpp is "reached by the
+registry" when it is in the closure of src/pricers/registry.cpp under "a .cpp
+is reached when an object already reached was compiled with a header of the
+same name" (registry.cpp -> adapters/equity_quanto.hpp ->
+adapters/equity_quanto.cpp -> engines/tree/trinomial.hpp ->
+engines/tree/trinomial.cpp, ...), read from the library objects' Ninja
+dependencies; any .cpp under src/pricers/ counts too. It over-selects a
+little (a header named like a .cpp it does not declare, a header included but
+not called), never under-selects along that chain, and leaves out the
+library parts the registry never includes (src/risk, the xVA engines, the
+calibrations), so a change there selects as before.
 
 --range lists the files changed by a commit range instead of the working tree
 against --base (to check what a past change would have run); --dry-run prints
@@ -165,6 +180,21 @@ def ninja_deps(build: Path, target: str) -> set[str]:
     return {line.strip() for line in out.splitlines()[1:] if line.startswith("    ")}
 
 
+def ninja_deps_many(build: Path, targets: list[str]) -> dict[str, set[str]]:
+    """`ninja_deps` for several objects in one call: {object: its deps}."""
+    deps: dict[str, set[str]] = {}
+    current: set[str] | None = None
+    for line in ninja(build, "-t", "deps", *targets).stdout.splitlines():
+        if line.startswith("    "):
+            if current is not None:
+                current.add(line.strip())
+        elif ": #deps" in line:
+            current = deps.setdefault(line.split(": #deps", 1)[0], set())
+        else:
+            current = None
+    return deps
+
+
 EXPLAIN_RE = re.compile(r"^ninja explain: (.*)$")
 PLANNED_RE = re.compile(r"^\[\d+/(\d+)\]")
 
@@ -227,6 +257,48 @@ def paired_headers(src_cpp: str) -> set[str]:
     return {p.as_posix() for p in (ROOT / "include").rglob(f"{stem}.hpp")}
 
 
+REGISTRY_CPP = "src/pricers/registry.cpp"
+REGISTRY_HPP = "include/quantModeling/pricers/registry.hpp"
+_registry_reach: dict[Path, set[str]] = {}
+
+
+def registry_reach(build: Path) -> set[str]:
+    """The library sources (repo-relative) the pricer registry can call
+    (issue #546): src/pricers/registry.cpp, then, as long as the set grows,
+    every src/ .cpp named like a header one of them was compiled with
+    (equity_quanto.hpp in registry.cpp's deps -> adapters/equity_quanto.cpp,
+    whose deps name tree/trinomial.hpp -> engines/tree/trinomial.cpp, ...).
+    A test that prices through default_registry() reaches all of these
+    without including their headers."""
+    if build in _registry_reach:
+        return _registry_reach[build]
+    lib = build / "CMakeFiles" / "quantModeling.dir"
+    objects = {}  # source -> object, for the sources that still exist
+    for obj in lib.rglob("*.cpp.o"):
+        src = obj.relative_to(lib).as_posix()[: -len(".o")]
+        if (ROOT / src).is_file():
+            objects[src] = obj.relative_to(build).as_posix()
+    reach: set[str] = set()
+    if REGISTRY_CPP in objects:
+        deps = ninja_deps_many(build, sorted(objects.values()))
+        by_stem: dict[str, set[str]] = {}
+        for src in objects:
+            by_stem.setdefault(Path(src).stem, set()).add(src)
+        prefixes = (str(ROOT / "include") + "/", str(ROOT / "src") + "/")
+        reach = {REGISTRY_CPP}
+        todo = [REGISTRY_CPP]
+        while todo:
+            for h in deps.get(objects[todo.pop()], ()):
+                if not h.startswith(prefixes) or not h.endswith((".hpp", ".h")):
+                    continue
+                for src in by_stem.get(Path(h).stem, ()):
+                    if src not in reach:
+                        reach.add(src)
+                        todo.append(src)
+    _registry_reach[build] = reach
+    return reach
+
+
 def affected_tests(
     build: Path, target_dir: str, changed: list[str]
 ) -> tuple[list[str], bool]:
@@ -237,6 +309,15 @@ def affected_tests(
     for c in changed:
         if c.startswith("src/") and c.endswith((".cpp", ".cu")):
             absolute |= paired_headers(c)
+    # A library source the registry reaches: every test that includes
+    # pricers/registry.hpp, directly or not, may price through it (#546).
+    sources = [c for c in changed if c.startswith("src/") and c.endswith(".cpp")]
+    # A source under src/pricers/ counts even before it has an object (a new
+    # adapter).
+    if any(c.startswith("src/pricers/") for c in sources) or (
+        sources and any(c in registry_reach(build) for c in sources)
+    ):
+        absolute.add(str(ROOT / REGISTRY_HPP))
     # A test that reads a changed data file, itself or through a header.
     absolute |= data_readers(changed)
     picked = []
