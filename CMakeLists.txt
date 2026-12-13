@@ -141,6 +141,7 @@ target_sources(quantModeling
         src/market/dupire_from_svi.cpp
         src/market/vol_surface_pipeline.cpp
         src/market/sabr_calibration.cpp
+        src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
@@ -442,6 +443,7 @@ if(QM_BUILD_TESTS)
     tests/testRatesLiterature.cpp
     tests/testSpecialFunctions.cpp
     tests/testFxCommodityLiterature.cpp
+    tests/testFxConventions.cpp
     tests/testCreditLiterature.cpp
     tests/testXvaLiterature.cpp
     tests/testQuanto.cpp

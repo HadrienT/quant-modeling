@@ -45,9 +45,11 @@
 // Black-76 = Black-Scholes with q = r on the forward (Hull section 18.7);
 // Schwartz-Smith -> Black-76 as sigma_chi -> 0.
 //
+// The library's FX quoting conventions (#524, market/fx_conventions.hpp) are
+// tested against the oracle and these tables in testFxConventions.cpp.
+//
 // Library gaps pinned rather than hidden: #523 (commodity Black-76 Greeks:
-// delta and gamma in the forward, theta and rho wrong), #524 (no FX quoting
-// conventions: the oracle stands in), #525 (Schwartz-Smith reached by no
+// delta and gamma in the forward, theta and rho wrong), #525 (Schwartz-Smith reached by no
 // pricer, no closed forms, no lambda_chi).
 
 #include <gtest/gtest.h>
