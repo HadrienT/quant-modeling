@@ -64,23 +64,30 @@ namespace quantModeling
         // ── the terms of a swap ──────────────────────────────────────────
 
         /// What a variance or volatility swap fixes: its schedule (empty:
-        /// continuous) and its annualisation A.
+        /// continuous), its annualisation A, its realised sum R and the known
+        /// part c of its straddling return.
         struct Terms
         {
             Time T = 0.0;
             std::vector<Time> dates;
             Real scale = 0.0;
+            Real realised = 0.0;
+            Real straddle = 0.0;
             bool discrete() const { return !dates.empty(); }
         };
 
         template <class Swap>
-        Terms terms_of(const Swap &vs, const char *name)
+        Terms terms_of(const Swap &vs, const char *name, Real spot)
         {
             const std::string who(name);
             if (!(vs.maturity > 0.0))
                 throw InvalidInput(who + ": maturity must be > 0");
             if (vs.notional == 0.0)
                 throw InvalidInput(who + ": notional must be non-zero");
+            if (!(vs.realised_sum_sq >= 0.0) || !std::isfinite(vs.realised_sum_sq))
+                throw InvalidInput(who + ": the realised sum of squares must be finite and >= 0");
+            if (!(vs.last_fixing >= 0.0) || !std::isfinite(vs.last_fixing))
+                throw InvalidInput(who + ": the last fixing must be finite and >= 0 (0: none)");
             if (!(vs.annualisation >= 0.0) || !std::isfinite(vs.annualisation))
                 throw InvalidInput(who + ": the annualisation must be finite and >= 0 (0: 1 / maturity)");
             Terms t;
@@ -93,7 +100,16 @@ namespace quantModeling
                 if (!(t.dates.front() > 0.0) || t.dates.back() > t.T * (1.0 + 1e-12))
                     throw InvalidInput(who + ": observation dates must lie in (0, maturity]");
             }
+            const bool seasoned = vs.realised_sum_sq > 0.0 || vs.last_fixing > 0.0;
+            if (seasoned && vs.annualisation == 0.0)
+                throw InvalidInput(who + ": a seasoned swap needs its annualisation (1 / its whole observation "
+                                         "period, or 252 / n), not 1 / the time left");
+            if (vs.last_fixing > 0.0 && !t.discrete())
+                throw InvalidInput(who + ": a continuously monitored swap has no last fixing (its realised part "
+                                         "is all in the realised sum of squares)");
             t.scale = vs.annualisation > 0.0 ? vs.annualisation : 1.0 / t.T;
+            t.realised = vs.realised_sum_sq;
+            t.straddle = vs.last_fixing > 0.0 ? std::log(spot / vs.last_fixing) : 0.0;
             return t;
         }
 
@@ -186,8 +202,9 @@ namespace quantModeling
 
         // ── variance ─────────────────────────────────────────────────────
 
-        /// E[sum of the squared returns]: E[(X + J)^2] = E[X^2] + 2 E[X] E[J]
-        /// + E[J^2], the jumps independent of the diffusion.
+        /// E[sum of the squared returns to come], the straddling one with
+        /// its known part c: E[(c + X + J)^2] = c^2 + 2 c E[X + J] + E[X^2] +
+        /// 2 E[X] E[J] + E[J^2], the jumps independent of the diffusion.
         Real expected_future_sum(const Terms &t, const Law &law)
         {
             const LogNormalJumps &j = law.jumps;
@@ -201,7 +218,8 @@ namespace quantModeling
                 const auto [EX, EX2] = law.diffusion_moments(prev, t.dates[i]);
                 const Real EJ = j.intensity * dt * j.mean;
                 const Real EJ2 = j.intensity * dt * jump_square + EJ * EJ;
-                sum += EX2 + 2.0 * EX * EJ + EJ2;
+                const Real c = i == 0 ? t.straddle : 0.0;
+                sum += c * c + 2.0 * c * (EX + EJ) + EX2 + 2.0 * EX * EJ + EJ2;
                 prev = t.dates[i];
             }
             return sum;
@@ -209,31 +227,32 @@ namespace quantModeling
 
         Real fair_variance(const Terms &t, const Law &law)
         {
-            return t.scale * expected_future_sum(t, law);
+            return t.scale * (t.realised + expected_future_sum(t, law));
         }
 
         // ── volatility ───────────────────────────────────────────────────
 
-        /// log E[e^{-s F}], F the sum of squared returns.
+        /// log E[e^{-s F}], F the future sum of squared returns.
         Real future_log_laplace(const Terms &t, const Law &law, Real s)
         {
             const LogNormalJumps &j = law.jumps;
             if (!t.discrete())
                 return law.integrated_variance_log_laplace(t.T, s) +
                        j.intensity * t.T * std::expm1(gaussian_square_log_laplace(j.mean, j.vol * j.vol, s));
-            // each return: given k jumps, N(mu dt + k a, sigma^2 dt + k b^2);
+            // each return: given k jumps, N(c + mu dt + k a, sigma^2 dt + k b^2);
             // E[e^{-s X^2}] - 1 summed term by term, so that it keeps its digits
             const Real sigma2 = law.gaussian_vol * law.gaussian_vol;
             Real total = 0.0, prev = 0.0;
             for (std::size_t i = 0; i < t.dates.size(); ++i)
             {
                 const Time dt = t.dates[i] - prev;
+                const Real c = i == 0 ? t.straddle : 0.0;
                 const Real m = j.intensity * dt;
                 Real pk = std::exp(-m), minus_one = 0.0, level = 0.0;
                 for (int n = 0; n < 400; ++n)
                 {
                     const Real kn = static_cast<Real>(n);
-                    const Real g = gaussian_square_log_laplace(law.gaussian_drift * dt + kn * j.mean,
+                    const Real g = gaussian_square_log_laplace(c + law.gaussian_drift * dt + kn * j.mean,
                                                                sigma2 * dt + kn * j.vol * j.vol, s);
                     minus_one += pk * std::expm1(g);
                     level += pk * std::exp(g);
@@ -249,7 +268,7 @@ namespace quantModeling
             return total;
         }
 
-        /// E[sqrt(Y)], Y = A F, by E[sqrt(Y)] = (1 / sqrt(pi))
+        /// E[sqrt(Y)], Y = A (R + F), by E[sqrt(Y)] = (1 / sqrt(pi))
         /// int_0^inf (1 - E e^{-u^2 Y}) u^{-2} du, u = e^y: the integrand
         /// (1 - L(e^{2y})) e^{-y} behaves as E[Y] e^{y} on the left and
         /// e^{-y} on the right; the trapezoidal rule at step 0.1 on the
@@ -268,7 +287,7 @@ namespace quantModeling
             {
                 const Real y = y_lo + h * static_cast<Real>(i);
                 const Real s = std::exp(2.0 * y);
-                const Real log_l = future_log_laplace(t, law, s * t.scale);
+                const Real log_l = -s * t.scale * t.realised + future_log_laplace(t, law, s * t.scale);
                 sum += -std::expm1(log_l) * std::exp(-y);
             }
             return h * sum / std::sqrt(kPi);
@@ -280,13 +299,15 @@ namespace quantModeling
             out.precision(10);
             out << engine << " (" << law.name << ", " << (t.discrete() ? "discrete" : "continuous") << ", " << what
                 << "=" << value;
+            if (t.realised > 0.0 || t.straddle != 0.0)
+                out << ", seasoned: realised " << t.scale * t.realised << " of the annualised variance";
             out << ")";
             return out.str();
         }
 
-        PricingResult variance_result(const VarianceSwap &vs, const Law &law, Real df, const char *engine)
+        PricingResult variance_result(const VarianceSwap &vs, const Law &law, Real spot, Real df, const char *engine)
         {
-            const Terms t = terms_of(vs, "VarianceSwap");
+            const Terms t = terms_of(vs, "VarianceSwap", spot);
             const Real fair = fair_variance(t, law);
             PricingResult out;
             out.npv = vs.notional * (fair - vs.strike_var) * df;
@@ -294,9 +315,10 @@ namespace quantModeling
             return out;
         }
 
-        PricingResult volatility_result(const VolatilitySwap &vs, const Law &law, Real df, const char *engine)
+        PricingResult volatility_result(const VolatilitySwap &vs, const Law &law, Real spot, Real df,
+                                        const char *engine)
         {
-            const Terms t = terms_of(vs, "VolatilitySwap");
+            const Terms t = terms_of(vs, "VolatilitySwap", spot);
             if (t.discrete() && law.gaussian_vol < 0.0)
                 throw UnsupportedInstrument(std::string(engine) +
                                             ": a discretely monitored volatility swap under stochastic variance "
@@ -332,42 +354,42 @@ namespace quantModeling
     void VarianceSwapAnalyticEngine::visit(const VarianceSwap &vs)
     {
         const auto &m = require_model<ILocalVolModel>("VarianceSwapAnalyticEngine");
-        res_ = variance_result(vs, black_scholes_law_of(m), m.discount_curve().discount(vs.maturity),
+        res_ = variance_result(vs, black_scholes_law_of(m), m.spot0(), m.discount_curve().discount(vs.maturity),
                                "VarianceSwapAnalyticEngine");
     }
 
     void VarianceSwapAnalyticEngine::visit(const VolatilitySwap &vs)
     {
         const auto &m = require_model<ILocalVolModel>("VarianceSwapAnalyticEngine");
-        res_ = volatility_result(vs, black_scholes_law_of(m), m.discount_curve().discount(vs.maturity),
+        res_ = volatility_result(vs, black_scholes_law_of(m), m.spot0(), m.discount_curve().discount(vs.maturity),
                                  "VarianceSwapAnalyticEngine");
     }
 
     void HestonVarianceSwapAnalyticEngine::visit(const VarianceSwap &vs)
     {
         const auto &m = require_model<BatesModel>("HestonVarianceSwapAnalyticEngine");
-        res_ = variance_result(vs, bates_law_of(m), std::exp(-m.rate * vs.maturity),
+        res_ = variance_result(vs, bates_law_of(m), m.spot, std::exp(-m.rate * vs.maturity),
                                "HestonVarianceSwapAnalyticEngine");
     }
 
     void HestonVarianceSwapAnalyticEngine::visit(const VolatilitySwap &vs)
     {
         const auto &m = require_model<BatesModel>("HestonVarianceSwapAnalyticEngine");
-        res_ = volatility_result(vs, bates_law_of(m), std::exp(-m.rate * vs.maturity),
+        res_ = volatility_result(vs, bates_law_of(m), m.spot, std::exp(-m.rate * vs.maturity),
                                  "HestonVarianceSwapAnalyticEngine");
     }
 
     void MertonVarianceSwapAnalyticEngine::visit(const VarianceSwap &vs)
     {
         const auto &m = require_model<MertonJumpDiffusionModel>("MertonVarianceSwapAnalyticEngine");
-        res_ = variance_result(vs, merton_law_of(m), std::exp(-m.rate * vs.maturity),
+        res_ = variance_result(vs, merton_law_of(m), m.spot, std::exp(-m.rate * vs.maturity),
                                "MertonVarianceSwapAnalyticEngine");
     }
 
     void MertonVarianceSwapAnalyticEngine::visit(const VolatilitySwap &vs)
     {
         const auto &m = require_model<MertonJumpDiffusionModel>("MertonVarianceSwapAnalyticEngine");
-        res_ = volatility_result(vs, merton_law_of(m), std::exp(-m.rate * vs.maturity),
+        res_ = volatility_result(vs, merton_law_of(m), m.spot, std::exp(-m.rate * vs.maturity),
                                  "MertonVarianceSwapAnalyticEngine");
     }
 

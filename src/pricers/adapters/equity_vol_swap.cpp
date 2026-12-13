@@ -12,10 +12,12 @@ namespace quantModeling
 {
     namespace
     {
-        /// The annualisation of an input on the instrument.
+        /// The seasoned part of an input (issue 573) on the instrument.
         template <class Swap, class Input>
-        Swap annualised(Swap swap, const Input &in)
+        Swap seasoned(Swap swap, const Input &in)
         {
+            swap.realised_sum_sq = in.realised_sum_sq;
+            swap.last_fixing = in.last_fixing;
             swap.annualisation = in.annualisation;
             return swap;
         }
@@ -45,38 +47,38 @@ namespace quantModeling
     {
         auto model = std::make_shared<BlackScholesModel>(in.spot, in.rate, in.dividend, in.vol);
         return run<VarianceSwapAnalyticEngine>(
-            annualised(VarianceSwap(in.maturity, in.strike_var, in.notional, in.observation_dates), in), model);
+            seasoned(VarianceSwap(in.maturity, in.strike_var, in.notional, in.observation_dates), in), model);
     }
 
     PricingResult price_volatility_swap_bs_analytic(const VolatilitySwapBSInput &in)
     {
         auto model = std::make_shared<BlackScholesModel>(in.spot, in.rate, in.dividend, in.vol);
         return run<VarianceSwapAnalyticEngine>(
-            annualised(VolatilitySwap(in.maturity, in.strike_vol, in.notional, in.observation_dates), in), model);
+            seasoned(VolatilitySwap(in.maturity, in.strike_vol, in.notional, in.observation_dates), in), model);
     }
 
     PricingResult price_variance_swap_heston_analytic(const RealisedVarianceHestonInput &in)
     {
         return run<HestonVarianceSwapAnalyticEngine>(
-            annualised(VarianceSwap(in.maturity, in.strike, in.notional, in.observation_dates), in), bates(in));
+            seasoned(VarianceSwap(in.maturity, in.strike, in.notional, in.observation_dates), in), bates(in));
     }
 
     PricingResult price_volatility_swap_heston_analytic(const RealisedVarianceHestonInput &in)
     {
         return run<HestonVarianceSwapAnalyticEngine>(
-            annualised(VolatilitySwap(in.maturity, in.strike, in.notional, in.observation_dates), in), bates(in));
+            seasoned(VolatilitySwap(in.maturity, in.strike, in.notional, in.observation_dates), in), bates(in));
     }
 
     PricingResult price_variance_swap_merton_analytic(const RealisedVarianceMertonInput &in)
     {
         return run<MertonVarianceSwapAnalyticEngine>(
-            annualised(VarianceSwap(in.maturity, in.strike, in.notional, in.observation_dates), in), merton(in));
+            seasoned(VarianceSwap(in.maturity, in.strike, in.notional, in.observation_dates), in), merton(in));
     }
 
     PricingResult price_volatility_swap_merton_analytic(const RealisedVarianceMertonInput &in)
     {
         return run<MertonVarianceSwapAnalyticEngine>(
-            annualised(VolatilitySwap(in.maturity, in.strike, in.notional, in.observation_dates), in), merton(in));
+            seasoned(VolatilitySwap(in.maturity, in.strike, in.notional, in.observation_dates), in), merton(in));
     }
 
 } // namespace quantModeling

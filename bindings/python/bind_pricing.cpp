@@ -398,7 +398,7 @@ void register_pricing(py::module_ &m)
 
     // ── Variance Swap ──────────────────────────────────────────────────────────────
     m.def("price_variance_swap_bs_analytic", [](const quantModeling::VarianceSwapBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_variance_swap_analytic_impl(in)); }, "Price a variance swap under Black-Scholes (analytic).");
+          { return pricing_result_to_dict(quantModeling::price_variance_swap_analytic_impl(in)); }, "Price a variance swap under Black-Scholes (analytic); seasoned with realised_sum_sq, last_fixing and annualisation.");
     m.def("price_volatility_swap_bs_analytic", [](const quantModeling::VolatilitySwapBSInput &in)
           { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
                 quantModeling::InstrumentKind::VolatilitySwap, quantModeling::ModelKind::BlackScholes, in)); }, "Price a volatility swap under Black-Scholes (analytic, Laplace transform).");

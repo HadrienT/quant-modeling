@@ -764,7 +764,9 @@ def _variance_swap_closed_form(
     first one starts from the last fixing, so it carries the known move to
     today's spot; the returns already fixed add their realised squares
     (WP 36, the state the past fixed). Exact for the discrete monitoring the
-    script observes."""
+    script observes. The price is the C++ engine's, given the realised part
+    (issue 573: `realised_sum_sq`, `last_fixing`, `annualisation` 252 / n);
+    the greeks are the derivatives of the same expectation, here."""
     from . import term_schedule
 
     N, K = float(terms["variance_notional"]), float(terms["vol_strike"])
@@ -778,6 +780,14 @@ def _variance_swap_closed_form(
     closes = [c for _, c in past]
     realised = sum(math.log(b / a) ** 2 for a, b in zip(closes, closes[1:]))
     prev = closes[-1] if closes else S
+    # a fixing on the valuation date (the start, for a swap started today)
+    # is today's spot: its return is realised, the next starts from it
+    on_fixing = any(e["date"] == val.isoformat() for e in all_dates)
+    dreal_dS = 0.0
+    if on_fixing:
+        realised += math.log(S / prev) ** 2
+        dreal_dS = 2.0 * math.log(S / prev) / S
+        prev = S
     drift = r - q - 0.5 * sigma * sigma
     ts = [0.0] + [e["t"] for e in events]
     expected = dexp_dsigma = dexp_dS = dexp_dr = 0.0
@@ -795,11 +805,12 @@ def _variance_swap_closed_form(
             d2exp_dS_dsigma += -2 * sigma * dt / S
     T = ts[-1]
     df = math.exp(-r * T)
-    level = 252.0 * (realised + expected) / n
-    npv = N * df * (level - K * K)
+    npv = _variance_swap_engine_npv(
+        N, K, S, r, q, sigma, ts[1:], realised, prev, 252.0 / n
+    )
     scale = N * df * 252.0 / n
     greeks = {
-        "delta": scale * dexp_dS,
+        "delta": scale * (dexp_dS + dreal_dS),
         "vega": scale * dexp_dsigma,
         "vanna": scale * d2exp_dS_dsigma,
         "volga": scale * d2exp_dsigma2,
@@ -807,7 +818,8 @@ def _variance_swap_closed_form(
     }
     diagnostics = (
         f"Analytic variance swap, Black-Scholes at vol {sigma:.4f} (typed): "
-        f"{len(closes) - 1 if closes else 0} of {n} returns realised "
+        f"{max(len(closes) - 1, 0) + (1 if on_fixing and closes else 0)} of {n} "
+        "returns realised "
         f"({252.0 * realised / n:.6f} of the annualised variance), the rest "
         f"expected; T = {T:.4f} y"
     )
@@ -815,6 +827,30 @@ def _variance_swap_closed_form(
         {"npv": npv, "greeks": greeks, "diagnostics": diagnostics}
     )
     return response.model_copy(update={"script": script})
+
+
+def _variance_swap_engine_npv(
+    N, K, S, r, q, sigma, dates, realised, last_fixing, annualisation
+) -> float:
+    """The C++ analytic engine's price of a variance swap, seasoned (issue
+    573): `dates` the returns still to come, in years from today, the first
+    from `last_fixing`; `realised` the sum of ln^2 of the returns already
+    fixed; the whole sum annualised by `annualisation`."""
+    inp = qm.VarianceSwapBSInput()
+    inp.spot, inp.rate, inp.dividend, inp.vol = (
+        float(S),
+        float(r),
+        float(q),
+        float(sigma),
+    )
+    inp.maturity = float(dates[-1])
+    inp.strike_var = float(K) ** 2
+    inp.notional = float(N)
+    inp.observation_dates = [float(t) for t in dates]
+    inp.realised_sum_sq = float(realised)
+    inp.last_fixing = float(last_fixing)
+    inp.annualisation = float(annualisation)
+    return float(qm.price_variance_swap_bs_analytic(inp)["npv"])
 
 
 def _closed_form(product, terms, S, r, q, rate, sigma, T, curve):

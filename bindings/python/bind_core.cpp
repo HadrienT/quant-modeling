@@ -354,6 +354,8 @@ void register_core(py::module_ &m)
         .def_readwrite("strike_var", &quantModeling::VarianceSwapBSInput::strike_var)
         .def_readwrite("notional", &quantModeling::VarianceSwapBSInput::notional)
         .def_readwrite("observation_dates", &quantModeling::VarianceSwapBSInput::observation_dates)
+        .def_readwrite("realised_sum_sq", &quantModeling::VarianceSwapBSInput::realised_sum_sq)
+        .def_readwrite("last_fixing", &quantModeling::VarianceSwapBSInput::last_fixing)
         .def_readwrite("annualisation", &quantModeling::VarianceSwapBSInput::annualisation);
     py::class_<quantModeling::VolatilitySwapBSInput>(m, "VolatilitySwapBSInput")
         .def(py::init<>())
@@ -365,6 +367,8 @@ void register_core(py::module_ &m)
         .def_readwrite("strike_vol", &quantModeling::VolatilitySwapBSInput::strike_vol)
         .def_readwrite("notional", &quantModeling::VolatilitySwapBSInput::notional)
         .def_readwrite("observation_dates", &quantModeling::VolatilitySwapBSInput::observation_dates)
+        .def_readwrite("realised_sum_sq", &quantModeling::VolatilitySwapBSInput::realised_sum_sq)
+        .def_readwrite("last_fixing", &quantModeling::VolatilitySwapBSInput::last_fixing)
         .def_readwrite("annualisation", &quantModeling::VolatilitySwapBSInput::annualisation);
     // Heston's five parameters as attributes of the input (HestonParams has
     // no Python class of its own).
@@ -403,6 +407,8 @@ void register_core(py::module_ &m)
         .def_readwrite("strike", &RVHeston::strike)
         .def_readwrite("notional", &RVHeston::notional)
         .def_readwrite("observation_dates", &RVHeston::observation_dates)
+        .def_readwrite("realised_sum_sq", &RVHeston::realised_sum_sq)
+        .def_readwrite("last_fixing", &RVHeston::last_fixing)
         .def_readwrite("annualisation", &RVHeston::annualisation);
     using RVMerton = quantModeling::RealisedVarianceMertonInput;
     py::class_<RVMerton>(m, "RealisedVarianceMertonInput")
@@ -418,6 +424,8 @@ void register_core(py::module_ &m)
         .def_readwrite("strike", &RVMerton::strike)
         .def_readwrite("notional", &RVMerton::notional)
         .def_readwrite("observation_dates", &RVMerton::observation_dates)
+        .def_readwrite("realised_sum_sq", &RVMerton::realised_sum_sq)
+        .def_readwrite("last_fixing", &RVMerton::last_fixing)
         .def_readwrite("annualisation", &RVMerton::annualisation);
     py::class_<quantModeling::FXForwardInput>(m, "FXForwardInput")
         .def(py::init<>())

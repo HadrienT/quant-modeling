@@ -324,6 +324,12 @@ namespace quantModeling
 
     /**
      * @brief Input for pricing a variance swap under Black-Scholes.
+     *
+     * The last three fields price a seasoned swap (issue 573; the
+     * instrument's doc, instruments/equity/variance_swap.hpp): the sum of
+     * ln^2 of the returns already fixed, the last fixing the next return
+     * starts from, and the annualisation of the whole sum. A fresh swap
+     * leaves them at 0.
      */
     struct VarianceSwapBSInput
     {
@@ -335,6 +341,8 @@ namespace quantModeling
         Real strike_var; ///< K_var (annualised variance strike)
         Real notional = 100.0;
         std::vector<Time> observation_dates; ///< optional discrete schedule
+        Real realised_sum_sq = 0.0;          ///< sum of ln^2 of the past returns
+        Real last_fixing = 0.0;              ///< the last past fixing (0: none)
         Real annualisation = 0.0;            ///< factor of the sum (0: 1 / maturity)
     };
 
@@ -352,6 +360,8 @@ namespace quantModeling
         Real strike_vol; ///< K_vol (annualised volatility strike)
         Real notional = 100.0;
         std::vector<Time> observation_dates;
+        Real realised_sum_sq = 0.0;
+        Real last_fixing = 0.0;
         Real annualisation = 0.0;
     };
 
@@ -374,6 +384,8 @@ namespace quantModeling
         Real strike;
         Real notional = 100.0;
         std::vector<Time> observation_dates;
+        Real realised_sum_sq = 0.0;
+        Real last_fixing = 0.0;
         Real annualisation = 0.0;
     };
 
@@ -395,6 +407,8 @@ namespace quantModeling
         Real strike;
         Real notional = 100.0;
         std::vector<Time> observation_dates;
+        Real realised_sum_sq = 0.0;
+        Real last_fixing = 0.0;
         Real annualisation = 0.0;
     };
 
