@@ -1,5 +1,6 @@
 #include "quantModeling/pricers/adapters/equity_vanilla_american.hpp"
 
+#include "quantModeling/engines/analytic/american_alo.hpp"
 #include "quantModeling/engines/pde/pde_engine_1d.hpp"
 #include "quantModeling/engines/tree/binomial.hpp"
 #include "quantModeling/engines/tree/trinomial.hpp"
@@ -41,6 +42,13 @@ namespace quantModeling
 
         switch (engine)
         {
+            case EngineKind::Analytic:
+            {
+                // Andersen-Lake-Offengenden (#486): the exercise boundary's
+                // integral equation by spectral collocation, about 1e-10.
+                BSAmericanAloEngine alo_engine(ctx);
+                return price(opt, alo_engine);
+            }
             case EngineKind::BinomialTree:
             {
                 BinomialVanillaEngine binomial_engine(ctx);
