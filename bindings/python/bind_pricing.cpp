@@ -5,6 +5,7 @@
 
 #include "quantModeling/pricers/inputs.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/engines/analytic/multi_asset.hpp"
 #include "quantModeling/engines/pde/pde_forward_1d.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/pricers/adapters/equity_barrier.hpp"
@@ -454,6 +455,51 @@ void register_pricing(py::module_ &m)
         py::arg("input"), py::arg("monte_carlo") = false,
         "European option on a commodity futures under Schwartz-Smith (2000): section 3.2's closed form, "
         "or exact simulation of (chi, xi) with monte_carlo=True.");
+
+    // ── Multi-asset closed forms (#502, #606) ─────────────────────────────────────────
+    // n lognormal assets at one maturity: forwards F_i, vols, an n x n
+    // row-major correlation, prices discounted by `discount`.
+    m.def(
+        "price_multi_asset_linear_analytic",
+        [](const std::vector<double> &forwards, const std::vector<double> &vols, const std::vector<double> &correlation,
+           double maturity, double discount, const std::vector<double> &weights, double strike, bool call,
+           double relative_tolerance)
+        {
+            using namespace quantModeling;
+            const analytic::QuadraturePrice p = analytic::linear_option(
+                analytic::LognormalAssets{forwards, vols, correlation, maturity, discount}, weights, strike, call,
+                relative_tolerance);
+            py::dict out;
+            out["npv"] = p.value;
+            out["error_estimate"] = p.error_estimate;
+            out["evaluations"] = p.evaluations;
+            return out;
+        },
+        py::arg("forwards"), py::arg("vols"), py::arg("correlation"), py::arg("maturity"), py::arg("discount"),
+        py::arg("weights"), py::arg("strike"), py::arg("call") = true, py::arg("relative_tolerance") = 1e-9,
+        "Discounted E[(sum w_i S_i(T) - K)^+] (call) or E[(K - sum w_i S_i(T))^+] (put) on correlated lognormal "
+        "assets, any weights (baskets, spreads), after Choi 2018: exact in the forward-weighted factor, the "
+        "residual factors by Gauss-Hermite refined until three levels agree. Returns npv, error_estimate, "
+        "evaluations.");
+    m.def("price_exchange_analytic", &quantModeling::analytic::exchange_option, py::arg("forward1"),
+          py::arg("forward2"), py::arg("vol1"), py::arg("vol2"), py::arg("rho"), py::arg("maturity"),
+          py::arg("discount"), "Margrabe 1978: discounted E[(S_1(T) - S_2(T))^+].");
+    m.def(
+        "price_min_max_analytic",
+        [](const std::vector<double> &forwards, const std::vector<double> &vols, const std::vector<double> &correlation,
+           double maturity, double discount, double strike, bool call, bool on_max)
+        {
+            using namespace quantModeling;
+            return analytic::min_max_option(analytic::LognormalAssets{forwards, vols, correlation, maturity, discount},
+                                            strike, call, on_max);
+        },
+        py::arg("forwards"), py::arg("vols"), py::arg("correlation"), py::arg("maturity"), py::arg("discount"),
+        py::arg("strike"), py::arg("call") = true, py::arg("on_max") = true,
+        "Calls and puts on the min or the max of 1 to 3 correlated lognormal assets: Stulz 1982 at two, Johnson "
+        "1987 at three (trivariate normal CDF by Plackett's reduction, Genz 2004). Discounted.");
+    m.def("trivariate_normal_cdf", &quantModeling::analytic::trivariate_normal_cdf, py::arg("h1"), py::arg("h2"),
+          py::arg("h3"), py::arg("r12"), py::arg("r13"), py::arg("r23"),
+          "P(X1 < h1, X2 < h2, X3 < h3), standard normals of a positive definite correlation.");
 
     // ── SABR calibration ──────────────────────────────────────────────────────────────
 }

@@ -159,6 +159,7 @@ export function ResultsPanel({
 					risks={r.risks ?? []}
 					names={underlyingNames(r, values)}
 					dynamics={dynamics}
+					method={isMc ? undefined : "central bumps of the closed form"}
 					secondOrder={
 						r.second_order_method
 							? { greeks: r.greeks, method: r.second_order_method }

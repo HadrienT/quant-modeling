@@ -6198,7 +6198,7 @@ export interface components {
             end?: string | null;
             /**
              * Engine
-             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
+             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included); the basket call (Choi 2018), the outperformance option (Margrabe at spread 0), the worst-of and best-of calls on three assets (Johnson 1987) under correlated Black-Scholes, each asset at its smile's implied vol at the strike k x its spot and the expiry, deltas and vegas per asset by central bumps (`risks`). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
              * @default mc
              * @enum {string}
              */
