@@ -360,8 +360,8 @@ namespace quantModeling::book
             }
             else if (p.mark)
             {
-                if (!std::isfinite(*p.mark))
-                    fail(who + "the mark must be finite");
+                if (!(*p.mark > 0.0) || !std::isfinite(*p.mark))
+                    fail(who + "the mark must be finite and > 0");
                 vol = pricer.implied_vol(*p.mark);
                 r.vol_source = "mark";
             }
