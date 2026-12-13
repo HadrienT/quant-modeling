@@ -12,6 +12,8 @@ import {
 	Uncertainty,
 } from "@/shared/ui";
 import { ErrorState, MetricRowSkeleton } from "@/shared/ui/states";
+import { DeltaDynamicsNote } from "./DeltaDynamics";
+import { smileDynamics } from "./deltaDynamics";
 import { GreeksTable } from "./GreeksTable";
 import { McAccuracy } from "./McAccuracy";
 import { MissingGreeks } from "./MissingGreeks";
@@ -23,6 +25,7 @@ import { SettlementPanel } from "./SettlementPanel";
 
 type Result = NonNullable<ReturnType<typeof usePricing>["data"]> & {
 	model_choice?: {
+		model?: string;
 		calibration?: unknown;
 		rates_calibration?: unknown;
 		underlyings?: { ticker?: string | null }[] | null;
@@ -87,6 +90,15 @@ export function ResultsPanel({
 
 	const r = q.data;
 	const g = r.greeks;
+	const rates = descriptor.scripted?.market === "rates";
+	const dynamics = smileDynamics({
+		engine,
+		model: r.model_choice?.model,
+		rates,
+		typed: values.source === "typed",
+	});
+	const hasDelta =
+		g?.delta != null || (r.risks ?? []).some((x) => /^spot/.test(x.label));
 	// every date past: the settlement, not a price (WP 36)
 	if (r.settlement)
 		return (
@@ -146,6 +158,7 @@ export function ResultsPanel({
 				<ScriptGreeks
 					risks={r.risks ?? []}
 					names={underlyingNames(r, values)}
+					dynamics={dynamics}
 					secondOrder={
 						r.second_order_method
 							? { greeks: r.greeks, method: r.second_order_method }
@@ -168,11 +181,13 @@ export function ResultsPanel({
 			) : (
 				<GreeksTable
 					greeks={g as Record<string, number | null | undefined>}
-					rates={descriptor.scripted?.market === "rates"}
+					rates={rates}
 					bumped={r.bumped_greeks ?? []}
 					sameDraws={isMc}
+					dynamics={dynamics}
 				/>
 			)}
+			{dynamics && hasDelta && <DeltaDynamicsNote dynamics={dynamics} />}
 			{/* a closed form on the curve: its exact rho by expiry (WP 32 F6) */}
 			{(r.risks ?? []).every((x) => PILLAR.test(x.label)) && (
 				<CurveRisks pillars={r.risks ?? []} exact />

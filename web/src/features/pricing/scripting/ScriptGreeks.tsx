@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import type { PricingResult } from "@/shared/api";
 import { Badge } from "@/shared/ui";
 import { Uncertainty } from "@/shared/ui/density";
+import type { SmileDynamics } from "../deltaDynamics";
+import { DynamicsBadge } from "../DeltaDynamics";
 import { CurveRisks, PILLAR } from "./CurveRisks";
 import { SecondOrderNote, SecondOrderRows } from "./SecondOrderGreeks";
 
@@ -88,6 +90,7 @@ export function ScriptGreeks({
 	secondOrder,
 	names = [],
 	footer,
+	dynamics,
 }: {
 	risks: Risk[];
 	/** the underlyings' tickers, spot(0) first, to name their greeks */
@@ -98,6 +101,8 @@ export function ScriptGreeks({
 	secondOrder?: { greeks: PricingResult["greeks"]; method: string };
 	/** what the table leaves out and how to get it (the Pricing page's) */
 	footer?: ReactNode;
+	/** the smile dynamics delta and gamma assume (issue 559) */
+	dynamics?: SmileDynamics | null;
 }) {
 	const grid = risks.filter((r) => GRID.test(r.label));
 	// An equity forward curve's pillars (a dividend yield among them) go to
@@ -134,6 +139,9 @@ export function ScriptGreeks({
 							<tr key={r.label} className="border-t border-hairline">
 								<td className="py-1 pr-2 text-ink">
 									{name}
+									{/^spot(\[\d+\])?$/.test(r.label) && (
+										<DynamicsBadge dynamics={dynamics} />
+									)}
 									{noise && (
 										<Badge tone="neutral" className="ml-2">
 											not significant
@@ -178,7 +186,9 @@ export function ScriptGreeks({
 						</tr>
 					))}
 				</tbody>
-				{secondOrder && <SecondOrderRows greeks={secondOrder.greeks} />}
+				{secondOrder && (
+					<SecondOrderRows greeks={secondOrder.greeks} dynamics={dynamics} />
+				)}
 			</table>
 			{secondOrder && <SecondOrderNote {...secondOrder} />}
 			<CurveRisks pillars={pillars} />

@@ -1,4 +1,6 @@
 import { NumberCell } from "@/shared/ui";
+import type { SmileDynamics } from "./deltaDynamics";
+import { DynamicsBadge } from "./DeltaDynamics";
 
 const GREEKS = ["delta", "gamma", "vega", "theta", "rho"] as const;
 
@@ -29,11 +31,14 @@ export function GreeksTable({
 	rates,
 	bumped,
 	sameDraws,
+	dynamics,
 }: {
 	greeks: Record<string, number | null | undefined>;
 	rates: boolean;
 	bumped: string[];
 	sameDraws: boolean;
+	/** the smile dynamics delta and gamma assume (issue 559) */
+	dynamics?: SmileDynamics | null;
 }) {
 	if (!GREEKS.some((n) => greeks[n] != null)) return null;
 	const units = rates ? RATES_GREEK_UNITS : GREEK_UNITS;
@@ -58,6 +63,9 @@ export function GreeksTable({
 						<tr key={name} className="border-t border-hairline">
 							<td className="px-3 py-2 text-left font-sans text-ink">
 								{units[name][0]}
+								{(name === "delta" || name === "gamma") && (
+									<DynamicsBadge dynamics={dynamics} />
+								)}
 								<span className="block text-2xs text-ink-muted sm:hidden">
 									{units[name][1]}
 								</span>
