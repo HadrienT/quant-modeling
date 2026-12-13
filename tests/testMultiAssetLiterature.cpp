@@ -33,6 +33,7 @@
 
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/analytic/multi_asset.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/equity/multi_asset_bs_sim_model.hpp"
@@ -561,6 +562,144 @@ namespace quantModeling
             record_margin(std::string("quanto_mc_call_rho") + std::to_string(rho), library_test::npv(mc),
                           analytic.npv, 3.0 * library_test::std_error(mc), library_test::std_error(mc));
             EXPECT_NEAR(library_test::npv(mc), analytic.npv, 3.0 * library_test::std_error(mc)) << rho;
+        }
+    }
+    // ── the analytic engine (#502) against the published values and the oracles ──
+
+    namespace
+    {
+        analytic::LognormalAssets lognormal(const Assets &a)
+        {
+            analytic::LognormalAssets out;
+            out.forwards = a.forwards();
+            out.vols = a.sigma;
+            const int n = static_cast<int>(a.S.size());
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j)
+                    out.correlation.push_back(a.corr(i, j));
+            out.maturity = a.T;
+            out.discount = std::exp(-a.r * a.T);
+            return out;
+        }
+
+        double engine_call(const Assets &a, const std::vector<double> &w, double K)
+        {
+            return analytic::linear_option(lognormal(a), w, K, true).value;
+        }
+    } // namespace
+
+    TEST(MultiAssetAnalytic, BivariateNormalIsTheOraclesIntegral)
+    {
+        // Genz 2004 against adaptive Gauss-Kronrod, every branch of Genz
+        // (|rho| < 0.3, < 0.75, < 0.925, beyond, and both signs).
+        double worst = 0.0;
+        for (const double rho : {-0.999, -0.95, -0.9, -0.6, -0.2, 0.0, 0.25, 0.5, 0.8, 0.93, 0.99, 0.9999})
+            for (const double a : {-4.0, -1.5, -0.3, 0.0, 0.7, 2.0, 5.0})
+                for (const double b : {-3.0, -0.8, 0.0, 0.4, 1.9})
+                {
+                    const double e = analytic::bivariate_normal_cdf(a, b, rho);
+                    const double o = test_support::bivariate_normal_cdf(a, b, rho);
+                    worst = std::max(worst, std::abs(e - o));
+                    EXPECT_NEAR(e, o, 1e-14) << a << " " << b << " " << rho;
+                }
+        record_margin("analytic_bivariate_normal_worst", worst, 0.0, 1e-14);
+        // rho = +-1: the min of the two marginals, or their overlap.
+        EXPECT_NEAR(analytic::bivariate_normal_cdf(0.3, -0.2, 1.0), test_support::norm_cdf(-0.2), 1e-15);
+        EXPECT_NEAR(analytic::bivariate_normal_cdf(0.3, 0.2, -1.0),
+                    test_support::norm_cdf(0.3) + test_support::norm_cdf(0.2) - 1.0, 1e-15);
+    }
+
+    TEST(MultiAssetAnalytic, ReproducesChoiAndLiZhouDengSpreads)
+    {
+        for (int i = 0; i < 11; ++i)
+        {
+            const double v = engine_call(choi_s1(), {1.0, -1.0}, kS1Strikes[i]);
+            record_margin("analytic_choi_S1_K" + std::to_string(kS1Strikes[i]), v, kS1[i], kSevenDecimals);
+            EXPECT_NEAR(v, kS1[i], kSevenDecimals);
+            EXPECT_NEAR(v, test_support::linear_call(choi_s1(), {1.0, -1.0}, kS1Strikes[i]), 1e-9);
+        }
+        for (int i = 0; i < 10; ++i)
+        {
+            const double v = engine_call(choi_s2(kS2Rho[i]), {1.0, -1.0}, 100.0);
+            record_margin("analytic_choi_S2_rho" + std::to_string(kS2Rho[i]), v, kS2[i], kSevenDecimals);
+            EXPECT_NEAR(v, kS2[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 5; ++i)
+            for (const double sigma : {0.3, 0.6})
+            {
+                const double v = engine_call(li_three(sigma), {1.0, -1.0, -1.0}, kLiStrikes[i]);
+                const double published = sigma == 0.3 ? kLi03[i] : kLi06[i];
+                record_margin("analytic_li_s" + std::to_string(sigma) + "_K" + std::to_string(kLiStrikes[i]), v,
+                              published, kFourDecimals);
+                EXPECT_NEAR(v, published, kFourDecimals);
+                // the oracle's adaptive Gauss-Kronrod is good to a few 1e-9 here
+                EXPECT_NEAR(v, test_support::linear_call(li_three(sigma), {1.0, -1.0, -1.0}, kLiStrikes[i]), 1e-8);
+            }
+    }
+
+    TEST(MultiAssetAnalytic, ReproducesChoiBaskets)
+    {
+        const std::vector<double> w(4, 0.25);
+        for (int i = 0; i < 11; ++i)
+        {
+            const double v = engine_call(choi_b1(0.5), w, kB1Strikes[i]);
+            record_margin("analytic_choi_B1_K" + std::to_string(kB1Strikes[i]), v, kB1K[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1K[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 6; ++i)
+        {
+            const double v = engine_call(choi_b1(kB1Rho[i]), w, 100.0);
+            record_margin("analytic_choi_B1_rho" + std::to_string(kB1Rho[i]), v, kB1R[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1R[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 7; ++i)
+        {
+            const double v = engine_call(choi_b1(0.5, kB1Sigma[i], 1.0), w, 100.0);
+            record_margin("analytic_choi_B1_sigma" + std::to_string(kB1Sigma[i]), v, kB1S[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1S[i], kSevenDecimals);
+        }
+        for (int t = 0; t < 4; ++t)
+            for (int k = 0; k < 3; ++k)
+            {
+                const analytic::QuadraturePrice p =
+                    analytic::linear_option(lognormal(choi_b2(kB2T[t])), kG7Weights, kB2Strikes[k], true);
+                const std::string id =
+                    "analytic_choi_B2_T" + std::to_string(kB2T[t]) + "_K" + std::to_string(kB2Strikes[k]);
+                record_margin(id, p.value, kB2[k][t], kSevenDecimals);
+                EXPECT_NEAR(p.value, kB2[k][t], kSevenDecimals) << p.evaluations << " evaluations";
+            }
+    }
+
+    TEST(MultiAssetAnalytic, MargrabeStulzAndParities)
+    {
+        const TwoAssets cases[] = {{100.0, 100.0, 0.0, 0.0, 0.3, 0.3, 0.5, 0.05, 1.0},
+                                   {100.0, 105.0, 0.06, 0.09, 0.11, 0.16, 0.63, 0.05, 0.5},
+                                   {1.0, 1.0, 0.02, 0.0, 0.2, 0.4, -0.3, 0.03, 2.0}};
+        for (const TwoAssets &a : cases)
+        {
+            const double F1 = a.S1 * std::exp((a.r - a.q1) * a.T), F2 = a.S2 * std::exp((a.r - a.q2) * a.T);
+            const double df = std::exp(-a.r * a.T);
+            const double margrabe = analytic::exchange_option(F1, F2, a.sigma1, a.sigma2, a.rho, a.T, df);
+            EXPECT_NEAR(margrabe, test_support::margrabe_exchange(a), 1e-13 * a.S1);
+            const Assets two{{a.S1, a.S2}, {a.q1, a.q2}, {a.sigma1, a.sigma2}, equicorrelation(2, a.rho), a.r, a.T};
+            EXPECT_NEAR(engine_call(two, {1.0, -1.0}, 0.0), margrabe, 1e-10 * a.S1);
+            for (const double K : {0.9 * a.S1, a.S1, 1.2 * a.S1})
+                for (const bool on_max : {false, true})
+                {
+                    const double c = analytic::min_max_option(F1, F2, a.sigma1, a.sigma2, a.rho, K, a.T, df, true, on_max);
+                    const double p = analytic::min_max_option(F1, F2, a.sigma1, a.sigma2, a.rho, K, a.T, df, false, on_max);
+                    EXPECT_NEAR(c, test_support::stulz_call(a, K, on_max), 1e-12 * a.S1);
+                    EXPECT_NEAR(p, test_support::stulz_put(a, K, on_max), 1e-12 * a.S1);
+                }
+            // Baskets: a put by parity, and the one-asset basket is Black.
+            const analytic::LognormalAssets l = lognormal(two);
+            const double call = analytic::linear_option(l, {0.4, 0.6}, a.S1, true).value;
+            const double put = analytic::linear_option(l, {0.4, 0.6}, a.S1, false).value;
+            EXPECT_NEAR(call - put, df * (0.4 * F1 + 0.6 * F2 - a.S1), 1e-12 * a.S1);
+            EXPECT_NEAR(analytic::linear_option(l, {1.0, 0.0}, a.S1, true).value,
+                        df * test_support::black_forward_call(F1, a.S1, a.sigma1 * std::sqrt(a.T)), 1e-12 * a.S1);
+            // All weights negative: the put on the flipped basket.
+            EXPECT_NEAR(analytic::linear_option(l, {-0.4, -0.6}, -a.S1, true).value, put, 1e-12 * a.S1);
         }
     }
 } // namespace quantModeling

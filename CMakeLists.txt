@@ -192,6 +192,7 @@ target_sources(quantModeling
         src/pricers/adapters/fx.cpp
         src/pricers/adapters/commodity.cpp
         src/engines/analytic/digital.cpp
+        src/engines/analytic/multi_asset.cpp
         src/instruments/equity/digital.cpp
         src/pricers/adapters/equity_digital.cpp
         src/utils/thread_pool.cpp
