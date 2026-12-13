@@ -211,8 +211,10 @@ namespace quantModeling
                     if (!changes(m))
                         for (std::size_t i = 0; i < n; ++i)
                         {
-                            below[i] |= regressors(m)[i] < reg.lo[i] ? 1 : 0;
-                            above[i] |= regressors(m)[i] > reg.hi[i] ? 1 : 0;
+                            if (regressors(m)[i] < reg.lo[i])
+                                below[i] = 1;
+                            if (regressors(m)[i] > reg.hi[i])
+                                above[i] = 1;
                         }
                 for (std::size_t i = 0; i < n; ++i)
                 {

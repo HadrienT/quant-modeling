@@ -347,7 +347,9 @@ namespace quantModeling
             const Real berm = solve_vanilla(c, bermudan(c, dates), 800, 400).value;
             const PricingResult amer = price_american(c, EngineKind::PDEFiniteDifference, 800, 400);
             if (row.T == 1)
+            {
                 EXPECT_NEAR(berm, row.value, 1e-3) << "S=" << row.S << " sigma=" << row.sigma;
+            }
             EXPECT_GE(amer.npv, row.value - 1e-3) << "S=" << row.S << " sigma=" << row.sigma << " T=" << row.T;
             EXPECT_NEAR(amer.npv, row.value, 1e-2) << "S=" << row.S << " sigma=" << row.sigma << " T=" << row.T;
             EXPECT_LT(berm, amer.npv) << "S=" << row.S << " sigma=" << row.sigma << " T=" << row.T;

@@ -37,13 +37,12 @@ namespace quantModeling
         const bool use_pde = engine == EngineKind::PDEFiniteDifference;
         const bool use_binomial = engine == EngineKind::BinomialTree;
         const bool use_trinomial = engine == EngineKind::TrinomialTree;
-        PricingSettings settings = {
-            use_mc ? in.n_paths : 0,
-            use_mc ? in.seed : 0,
-            true,
-            in.tree_steps,
-            in.pde_space_steps,
-            in.pde_time_steps};
+        PricingSettings settings;
+        settings.mc_paths = use_mc ? in.n_paths : 0;
+        settings.mc_seed = use_mc ? in.seed : 0;
+        settings.tree_steps = in.tree_steps;
+        settings.pde_space_steps = in.pde_space_steps;
+        settings.pde_time_steps = in.pde_time_steps;
         settings.mc_device = in.device;
         settings.mc_rng = in.rng;
         settings.tree_method = in.tree_method;

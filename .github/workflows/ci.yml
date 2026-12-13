@@ -121,7 +121,8 @@ jobs:
         run: ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Configure (preset)
-        run: cmake --preset default
+        # Warnings fail the build (#541).
+        run: cmake --preset default -DQM_WARNINGS_AS_ERRORS=ON
 
       - name: Build
         run: |

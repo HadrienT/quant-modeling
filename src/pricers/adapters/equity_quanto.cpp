@@ -37,7 +37,8 @@ namespace quantModeling
         if (engine != EngineKind::Analytic)
             throw UnsupportedInstrument("price_quanto_vanilla_bs: Analytic only (the Monte Carlo is the library's "
                                         "quanto-call script, WP 36 lot 6)");
-        PricingSettings settings = {0, 0, true, 100, 100, 100};
+        PricingSettings settings;
+        settings.tree_steps = settings.pde_space_steps = settings.pde_time_steps = 100;
         PricingContext ctx{MarketView{}, settings, model};
         BSEuroVanillaAnalyticEngine e(ctx);
         PricingResult out = price(opt, e);

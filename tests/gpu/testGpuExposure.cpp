@@ -486,10 +486,10 @@ namespace quantModeling
             if (c.margined)
             {
                 // One value per reporting date: ask the CPU for the dates.
-                const std::size_t m =
+                const std::size_t n_dates =
                     engine.simulate_netting_set(settings(16, ComputeDevice::Cpu), r).statistics.times.size();
-                r.collateral.initial_margin_received.assign(m, 3e5);
-                r.collateral.initial_margin_posted.assign(m, 2e5);
+                r.collateral.initial_margin_received.assign(n_dates, 3e5);
+                r.collateral.initial_margin_posted.assign(n_dates, 2e5);
             }
             const NettingSetExposure cpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), r);
             ExposureSimulationSettings launches = settings(paths, ComputeDevice::Gpu);

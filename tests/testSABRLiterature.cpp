@@ -261,7 +261,9 @@ namespace quantModeling
             std::cout << "[measure] hagan_beta0 T=" << T << " vol_error=" << vol_error << "\n";
             EXPECT_LT(std::abs(vol_error), 1e-5 * T * T) << "T=" << T;
             if (previous != 0.0)
+            {
                 EXPECT_GT(previous / vol_error, 4.0) << "T=" << T;
+            }
             previous = vol_error;
         }
     }

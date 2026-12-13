@@ -198,7 +198,9 @@ namespace quantModeling
         for (const SampleDef &d : ok.defline())
             for (const StepMonitor &m : d.monitors)
                 if (m.kind == StepQuantity::KnockOut)
+                {
                     EXPECT_DOUBLE_EQ(m.level, 120.0);
+                }
         // A term set on the date itself, after the statement as written.
         EXPECT_FALSE(ScriptedProduct<Real>("2025-06-03\n    knockOutAbove(b)\n    b = 120\n    pays 1\n", ctx())
                          .analysis()
