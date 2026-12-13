@@ -105,6 +105,7 @@ target_sources(quantModeling
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
         src/models/credit/merton_structural.cpp
+        src/models/commodity/schwartz_smith.cpp
         src/risk/exposure_metrics.cpp
         src/risk/xva.cpp
         src/risk/exposure_paths.cpp
@@ -141,6 +142,7 @@ target_sources(quantModeling
         src/market/dupire_from_svi.cpp
         src/market/vol_surface_pipeline.cpp
         src/market/sabr_calibration.cpp
+        src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
@@ -180,6 +182,7 @@ target_sources(quantModeling
         src/engines/analytic/variance_swap.cpp
         src/engines/analytic/fx.cpp
         src/engines/analytic/commodity.cpp
+        src/engines/analytic/schwartz_smith.cpp
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
         src/pricers/adapters/equity_barrier.cpp
@@ -194,6 +197,7 @@ target_sources(quantModeling
         src/pricers/adapters/equity_vol_swap.cpp
         src/pricers/adapters/fx.cpp
         src/pricers/adapters/commodity.cpp
+        src/pricers/adapters/commodity_schwartz_smith.cpp
         src/engines/analytic/digital.cpp
         src/engines/analytic/multi_asset.cpp
         src/instruments/equity/digital.cpp
@@ -442,6 +446,8 @@ if(QM_BUILD_TESTS)
     tests/testRatesLiterature.cpp
     tests/testSpecialFunctions.cpp
     tests/testFxCommodityLiterature.cpp
+    tests/testFxConventions.cpp
+    tests/testSchwartzSmith.cpp
     tests/testCreditLiterature.cpp
     tests/testXvaLiterature.cpp
     tests/testQuanto.cpp

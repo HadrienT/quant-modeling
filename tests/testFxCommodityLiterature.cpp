@@ -45,10 +45,14 @@
 // Black-76 = Black-Scholes with q = r on the forward (Hull section 18.7);
 // Schwartz-Smith -> Black-76 as sigma_chi -> 0.
 //
+// The library's FX quoting conventions (#524, market/fx_conventions.hpp) are
+// tested against the oracle and these tables in testFxConventions.cpp.
+//
+// Schwartz-Smith's closed forms, lambda_chi, futures and futures-option
+// pricers (#525) are tested in testSchwartzSmith.cpp.
+//
 // Library gaps pinned rather than hidden: #523 (commodity Black-76 Greeks:
-// delta and gamma in the forward, theta and rho wrong), #524 (no FX quoting
-// conventions: the oracle stands in), #525 (Schwartz-Smith reached by no
-// pricer, no closed forms, no lambda_chi).
+// delta and gamma in the forward, theta and rho wrong).
 
 #include <gtest/gtest.h>
 
@@ -309,9 +313,10 @@ namespace quantModeling
     TEST(FxLiterature, ClarkUsdJpyPremiumAdjustedAtm)
     {
         // Section 3.5.5: USDJPY quotes premium-adjusted deltas, so its ATM is
-        // the straddle neutral in that delta: F = 89.6125, K = 88.4798. The
-        // library has no premium-adjusted delta; it comes from its delta and
-        // price as Delta - V / S.
+        // the straddle neutral in that delta: F = 89.6125, K = 88.4798. Here
+        // the premium-adjusted delta comes from the engine's delta and price
+        // as Delta - V / S (market/fx_conventions.hpp's fx_delta is tested
+        // in testFxConventions.cpp).
         const LibFx lib{kClarkUsdJpy};
         const double s = 0.1595;
         EXPECT_DOUBLE_EQ(round_to(kClarkUsdJpy.fwd(), 1e-4), 89.6125);
@@ -592,12 +597,10 @@ namespace quantModeling
         SimulationMCResult simulate_ss(const orc::SchwartzSmith &p, double s0, double r, double chi0, double T,
                                        double K, int paths, int seed)
         {
-            // The library has no lambda_chi: a constant lambda_chi is chi
-            // shifted by lambda_chi / kappa (chi' = chi + lambda_chi / kappa
-            // has drift -kappa chi', and ln S = chi' + (xi - lambda_chi / kappa)
-            // is unchanged), so it enters through chi0.
-            SchwartzSmithSimModel<Real> model(s0, r, chi0 + p.lambda_chi / p.kappa, p.kappa, p.sigma_chi, p.mu_star,
-                                              p.sigma_xi, p.rho);
+            // lambda_chi explicit (#525); testSchwartzSmith.cpp checks it
+            // equals the shift chi0 + lambda_chi / kappa path by path.
+            SchwartzSmithSimModel<Real> model(s0, r, chi0, p.kappa, p.sigma_chi, p.mu_star, p.sigma_xi, p.rho,
+                                              p.lambda_chi);
             SpotOptionsT<Real> product(T, K);
             PricingSettings ps;
             ps.mc_paths = paths;

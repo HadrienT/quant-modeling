@@ -12,6 +12,7 @@
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
 #include "quantModeling/pricers/adapters/fx.hpp"
 #include "quantModeling/pricers/adapters/commodity.hpp"
+#include "quantModeling/pricers/adapters/commodity_schwartz_smith.hpp"
 
 namespace quantModeling
 {
@@ -314,6 +315,30 @@ namespace quantModeling
                 {
                     const auto &in = std::get<CommodityOptionInput>(request.input);
                     return price_commodity_option_analytic(in);
+                });
+
+            // ── Commodity: Schwartz-Smith futures and futures options (#525) ─
+
+            r.register_pricer(
+                {InstrumentKind::CommodityFuture, ModelKind::SchwartzSmith, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                {
+                    return price_commodity_future_schwartz_smith_analytic(
+                        std::get<SchwartzSmithFutureInput>(request.input));
+                });
+            r.register_pricer(
+                {InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                {
+                    return price_commodity_future_option_schwartz_smith_analytic(
+                        std::get<SchwartzSmithFutureOptionInput>(request.input));
+                });
+            r.register_pricer(
+                {InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith, EngineKind::MonteCarlo},
+                [](const PricingRequest &request)
+                {
+                    return price_commodity_future_option_schwartz_smith_mc(
+                        std::get<SchwartzSmithFutureOptionInput>(request.input));
                 });
 
             return r;

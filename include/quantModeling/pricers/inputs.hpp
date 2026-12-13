@@ -428,6 +428,45 @@ namespace quantModeling
         Real notional = 1.0;
     };
 
+    /**
+     * @brief The Schwartz-Smith (2000) model's inputs (issue #525):
+     *        SchwartzSmithModel / SchwartzSmithSimModel.
+     */
+    struct SchwartzSmithModelInput
+    {
+        Real spot;
+        Real rate;
+        Real chi0 = 0.0; ///< initial short-term deviation; xi0 = ln(spot) - chi0
+        Real kappa;
+        Real sigma_chi;
+        Real mu_xi; ///< risk-neutral drift of xi (the paper's mu*_xi)
+        Real sigma_xi;
+        Real rho = 0.0;
+        Real lambda_chi = 0.0; ///< short-term risk premium
+    };
+
+    /// A commodity futures maturing at `maturity`, entered at `strike`
+    /// (0: the NPV is the futures price).
+    struct SchwartzSmithFutureInput : SchwartzSmithModelInput
+    {
+        Time maturity = 0.0;
+        Real strike = 0.0;
+        Real notional = 1.0;
+    };
+
+    /// A European option expiring at `expiry` on the futures maturing at
+    /// `futures_maturity` >= expiry.
+    struct SchwartzSmithFutureOptionInput : SchwartzSmithModelInput
+    {
+        Real strike = 0.0;
+        Time expiry = 0.0;
+        Time futures_maturity = 0.0;
+        bool is_call = true;
+        Real notional = 1.0;
+        int n_paths = 200000; ///< Monte Carlo only
+        int seed = 1;         ///< Monte Carlo only
+    };
+
 } // namespace quantModeling
 
 #endif

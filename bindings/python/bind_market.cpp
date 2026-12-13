@@ -7,6 +7,7 @@
 #include "quantModeling/engines/mc/path_distribution.hpp"
 #include "quantModeling/engines/mc/path_simulation.hpp"
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
+#include "quantModeling/market/fx_conventions.hpp"
 #include "quantModeling/market/heston_calibration.hpp"
 #include "quantModeling/market/sabr_calibration.hpp"
 #include "quantModeling/market/slv_calibration.hpp"
@@ -893,4 +894,77 @@ void register_market(py::module_ &m)
         "instantaneous vol, martingale check, ATM vol term structure, vanilla "
         "smiles, forward smile and an up-and-out call, each with its standard "
         "error. Models: black_scholes, sabr (spot = the forward), local_vol, heston, slv.");
+
+    // ── FX quoting conventions (issue #524) ──────────────────────────────────────────
+    py::enum_<quantModeling::FxDeltaType>(m, "FxDeltaType")
+        .value("SpotPips", quantModeling::FxDeltaType::SpotPips)
+        .value("ForwardPips", quantModeling::FxDeltaType::ForwardPips)
+        .value("SpotPremiumAdjusted", quantModeling::FxDeltaType::SpotPremiumAdjusted)
+        .value("ForwardPremiumAdjusted", quantModeling::FxDeltaType::ForwardPremiumAdjusted);
+    py::enum_<quantModeling::FxAtmConvention>(m, "FxAtmConvention")
+        .value("Forward", quantModeling::FxAtmConvention::Forward)
+        .value("DeltaNeutral", quantModeling::FxAtmConvention::DeltaNeutral)
+        .value("DeltaNeutralPips", quantModeling::FxAtmConvention::DeltaNeutralPips);
+    m.def(
+        "fx_delta", [](double spot, double rate_domestic, double rate_foreign, double maturity, quantModeling::FxDeltaType type, double strike, double vol, bool is_call)
+        { return quantModeling::fx_delta({spot, rate_domestic, rate_foreign, maturity}, type, strike, vol, is_call); },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("type"),
+        py::arg("strike"), py::arg("vol"), py::arg("is_call"),
+        "FX delta of one of the four types (Reiswich-Wystup 2010 eqs. 10-17).");
+    m.def(
+        "fx_strike_from_delta", [](double spot, double rate_domestic, double rate_foreign, double maturity, quantModeling::FxDeltaType type, double delta, double vol, bool is_call)
+        { return quantModeling::fx_strike_from_delta({spot, rate_domestic, rate_foreign, maturity}, type, delta, vol, is_call); },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("type"),
+        py::arg("delta"), py::arg("vol"), py::arg("is_call"),
+        "The strike of a given FX delta (signed: puts < 0); premium-adjusted calls: the strike right of the delta's maximum.");
+    m.def(
+        "fx_atm_strike", [](double spot, double rate_domestic, double rate_foreign, double maturity, quantModeling::FxAtmConvention atm, quantModeling::FxDeltaType type, double atm_vol)
+        { return quantModeling::fx_atm_strike({spot, rate_domestic, rate_foreign, maturity}, atm, type, atm_vol); },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("atm"),
+        py::arg("type"), py::arg("atm_vol"), "The ATM strike of an FX convention (ATMF or delta-neutral straddle).");
+    m.def(
+        "calibrate_fx_smile",
+        [](double spot, double rate_domestic, double rate_foreign, double maturity, double atm_vol,
+           double risk_reversal, double broker_strangle, double delta, quantModeling::FxDeltaType type,
+           quantModeling::FxAtmConvention atm, const std::string &family)
+        {
+            const quantModeling::FxMarket mk{spot, rate_domestic, rate_foreign, maturity};
+            const quantModeling::FxSmileQuote q{atm_vol, risk_reversal, broker_strangle, delta, type, atm};
+            py::dict out;
+            quantModeling::FxSmileReport r;
+            if (family == "sabr")
+            {
+                const auto cal = quantModeling::calibrate_fx_sabr_smile(mk, q);
+                out["alpha"] = cal.params.alpha;
+                out["beta"] = cal.params.beta;
+                out["rho"] = cal.params.rho;
+                out["nu"] = cal.params.nu;
+                r = cal.report;
+            }
+            else if (family == "parabolic")
+            {
+                const auto cal = quantModeling::calibrate_fx_parabolic_smile(mk, q);
+                r = cal.report;
+            }
+            else
+                throw std::invalid_argument("calibrate_fx_smile: family must be 'sabr' or 'parabolic'");
+            out["atm_strike"] = r.atm_strike;
+            out["call_strike"] = r.call_strike;
+            out["put_strike"] = r.put_strike;
+            out["call_vol"] = r.call_vol;
+            out["put_vol"] = r.put_vol;
+            out["smile_strangle"] = r.smile_strangle;
+            out["market_strangle_vol"] = r.market_strangle.vol;
+            out["market_strangle_call_strike"] = r.market_strangle.call_strike;
+            out["market_strangle_put_strike"] = r.market_strangle.put_strike;
+            out["market_strangle_price"] = r.market_strangle.price;
+            out["max_residual"] = r.max_residual;
+            return out;
+        },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("atm_vol"),
+        py::arg("risk_reversal"), py::arg("broker_strangle"), py::arg("delta") = 0.25,
+        py::arg("type") = quantModeling::FxDeltaType::SpotPips,
+        py::arg("atm") = quantModeling::FxAtmConvention::DeltaNeutral, py::arg("family") = "sabr",
+        "One expiry's FX smile from ATM / risk reversal / broker strangle quotes (Clark 2011 s3.7): "
+        "family 'sabr' (beta = 1, Clark s3.10.1) or 'parabolic' (Reiswich-Wystup 2012).");
 }
