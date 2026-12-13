@@ -14,6 +14,21 @@ namespace quantModeling::pde
 {
     namespace
     {
+        /// The v grid's sinh alpha: v_concentration * v_max, tightened by
+        /// min(1, nu)^(3/2) with nu = 2 kappa theta / xi^2 the Feller ratio
+        /// (#498). Below Feller the density is singular at v = 0 and the
+        /// default grid converged at first order in v: on BENCHOP-SLV's
+        /// Heston (nu = 0.22, so alpha ~ V / 4850) the ATM call's error at the
+        /// default grid fell from 2.9e-4 to 7.5e-5, its order back to second.
+        /// The factor is continuous in the parameters, so calibrations do
+        /// not jump at nu = 1, and above it nothing moves.
+        Real v_alpha(Real concentration, Real vmax, const HestonParams &h)
+        {
+            const Real nu = 2.0 * h.kappa * h.theta / (h.xi * h.xi);
+            const Real tighten = nu < 1.0 ? nu * std::sqrt(nu) : 1.0;
+            return concentration * vmax * tighten;
+        }
+
         /// Central first-derivative weights at an interior node of a
         /// non-uniform grid: (u_{i-1}, u_i, u_{i+1}).
         std::array<Real, 3> d1_weights(Real h0, Real h1)
@@ -457,7 +472,7 @@ namespace quantModeling::pde
                                        0.0);
         const Real vmax = std::max(settings.v_max_factor * vref, settings.v_max_floor);
         const bool v0_on_node = h.v0 > 0.0 && h.v0 < vmax;
-        sol.vgrid = make_anchored_grid(0.0, vmax, {0.0}, settings.v_concentration * vmax, settings.v_intervals, {},
+        sol.vgrid = make_anchored_grid(0.0, vmax, {0.0}, v_alpha(settings.v_concentration, vmax, h), settings.v_intervals, {},
                                        v0_on_node ? h.v0 : 1e-3 * vmax);
         const Grid1D &xg = sol.xgrid, &vg = sol.vgrid;
         const std::size_t nx = xg.size(), nv = vg.size(), N = nx * nv;
@@ -698,7 +713,7 @@ namespace quantModeling::pde
             const Real vmax = std::max(st.v_max_factor * vref, st.v_max_floor);
             if (!(h.v0 > 0.0 && h.v0 < vmax))
                 throw std::invalid_argument("solve_forward_2d: needs 0 < v0 < v_max");
-            g.vg = make_anchored_grid(0.0, vmax, {0.0}, st.v_concentration * vmax, st.v_intervals, {}, h.v0);
+            g.vg = make_anchored_grid(0.0, vmax, {0.0}, v_alpha(st.v_concentration, vmax, h), st.v_intervals, {}, h.v0);
             return g;
         }
 
@@ -1019,7 +1034,7 @@ namespace quantModeling::pde
         const Real vmax = std::max(settings.v_max_factor * vref, settings.v_max_floor);
         if (!(h.v0 > 0.0 && h.v0 < vmax))
             throw std::invalid_argument("solve_pde_2d_strip: needs 0 < v0 < v_max");
-        out.vgrid = make_anchored_grid(0.0, vmax, {0.0}, settings.v_concentration * vmax, settings.v_intervals, {},
+        out.vgrid = make_anchored_grid(0.0, vmax, {0.0}, v_alpha(settings.v_concentration, vmax, h), settings.v_intervals, {},
                                        h.v0);
         const Grid1D &xg = out.xgrid, &vg = out.vgrid;
         const std::size_t nx = xg.size(), nv = vg.size(), N = nx * nv, B = strikes.size();

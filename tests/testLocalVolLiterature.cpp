@@ -219,9 +219,10 @@ namespace quantModeling
 
     // The production default grid (400 x 200 x 200). The article's own ADI
     // reaches about 1e-4 on the calls (its figures 3 to 6). Measured on
-    // 2026-12-10: calls within 2.9e-4 (A3 at S0 = 100, first order in v when
-    // Feller is violated, #498), double no-touch within 6.7e-5.
-    constexpr double kCallTolerance = 5e-4, kDntTolerance = 1e-4;
+    // 2026-12-13, with the v grid tightened below Feller (#498): calls within
+    // 1.11e-4 (A5 at S0 = 100; A3 at S0 = 100 fell from 2.9e-4 to 7.7e-5),
+    // double no-touch within 6.7e-5.
+    constexpr double kCallTolerance = 2e-4, kDntTolerance = 1e-4;
 
     namespace
     {
@@ -265,15 +266,19 @@ namespace quantModeling
         // Known issue #497: the x domain is sized on sqrt(max(v0, theta) T)
         // without the leverage, here 0.01 S = 1.25 at the spot and growing.
         // At the default domain the error floors (-2.91e-4, -2.48e-4,
-        // -2.39e-4 at n = 100, 200, 400); at 10 standard deviations it
-        // converges. When this test fails, re-measure and close #497.
+        // -2.39e-4 at n = 100, 200, 400 before the Feller v grid of #498,
+        // -2.22e-4 at n = 200 after it); at 10 standard deviations it
+        // converges (-1.3e-5). Widening the domain by the leverage at a
+        // fixed grid was measured and rejected: it loses more resolution
+        // than it gains (bounded skew leverage, S0 = 75: 3.6e-5 -> 2.4e-4).
+        // When this test fails, re-measure and close #497.
         const BenchopCase &c = kBenchopCases[2];
         const auto pb = benchop_problem(Product::Call);
         const auto model = benchop_model(Model::Qlsv, kSpots[2]);
         pde::PdeSettings2D s = benchop_pde_settings();
         const double floor_error = pde::solve_pde_2d(pb, model, s).value - c.value[2];
-        record_margin("pde_A5_S125_default_domain_pinned", floor_error, -2.48373e-4, 5e-6);
-        EXPECT_NEAR(floor_error, -2.48373e-4, 5e-6) << "the floor moved: re-measure #497";
+        record_margin("pde_A5_S125_default_domain_pinned", floor_error, -2.22235e-4, 5e-6);
+        EXPECT_NEAR(floor_error, -2.22235e-4, 5e-6) << "the floor moved: re-measure #497";
         s.domain_stddevs = 10.0;
         const double wide = pde::solve_pde_2d(pb, model, s).value;
         record_margin("pde_A5_S125_wide_domain", wide, c.value[2], kCallTolerance);
@@ -284,7 +289,7 @@ namespace quantModeling
     {
         // dS/S = c sqrt(v) dW is Heston in u = c^2 v: (c^2 v0, kappa,
         // c^2 theta, c xi, rho). Lewis prices the scaled Heston exactly.
-        // Measured: PDE within 4.3e-5 relative (first order in v, #498),
+        // Measured before #498: PDE within 4.3e-5 relative (first order in v),
         // Monte Carlo |z| <= 0.65.
         const double c = 1.5;
         for (int k = 0; k < 3; ++k)
