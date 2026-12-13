@@ -195,7 +195,7 @@ namespace quantModeling
         const Barrier barriers[] = {{BarrierType::UpAndOut, 104.0}, {BarrierType::DownAndOut, 99.5}};
         for (const bool continuous : {true, false})
             for (const auto &c : barriers)
-                for (const Real vol : {0.03, 0.01, 3e-3, 1e-3, 1e-4})
+                for (const Real vol : {0.03, 0.01, 3e-3, 1e-3, 1e-4, 1e-5, 1e-6, 1e-8})
                 {
                     const std::string id =
                         std::string(continuous ? "continuous_" : "dated_") + tag(c.type, true, 100.0, c.level, vol);
@@ -211,11 +211,46 @@ namespace quantModeling
                     };
                     ASSERT_TRUE(std::isfinite(engine)) << id;
                     const Real fine = pde(3200);
+                    // Below vol 1e-4 the drift-dominated cells are upwinded
+                    // (#593), at first order: the continuous down-and-out then
+                    // sits 3.5e-6 off after extrapolation, 8e-6 before it.
                     if (continuous)
-                        EXPECT_NEAR((4.0 * fine - pde(1600)) / 3.0, engine, 1e-6) << id;
+                        EXPECT_NEAR((4.0 * fine - pde(1600)) / 3.0, engine, vol >= 1e-4 ? 1e-6 : 4e-6) << id;
                     else
                         EXPECT_NEAR(fine, engine, 1.5e-4) << id;
                 }
+    }
+
+    // #593: below vol ~1e-5 the central drift broke the PDE down, by up to the
+    // whole price (a down-and-in put at 68 instead of 0). At the default grid
+    // (100 cells) the PDE now reaches the sigma = 0 limit within 1e-4.
+    TEST(BarrierSmallVol, ThePdeReachesTheZeroVolLimitAtTheDefaultGrid)
+    {
+        struct Case
+        {
+            BarrierType type;
+            bool call;
+            Real level;
+            bool continuous;
+        };
+        const Case cases[] = {{BarrierType::DownAndIn, false, 99.5, true},
+                              {BarrierType::DownAndOut, true, 99.5, true},
+                              {BarrierType::UpAndOut, true, 104.0, true},
+                              {BarrierType::DownAndIn, false, 99.5, false},
+                              {BarrierType::DownAndOut, true, 99.5, false}};
+        for (const Case &c : cases)
+            for (const Real vol : {1e-5, 1e-6, 1e-8})
+            {
+                const std::string id = std::string(c.continuous ? "continuous_" : "dated_") +
+                                       tag(c.type, c.call, 100.0, c.level, vol);
+                BarrierBSInput in = input(c.type, c.call, 100.0, c.level, vol, c.continuous, 0.0);
+                const PricingResult engine = price_equity_barrier_bs(in, EngineKind::Analytic);
+                const PricingResult pde = price_equity_barrier_bs(in, EngineKind::PDEFiniteDifference);
+                ASSERT_TRUE(std::isfinite(pde.npv)) << id;
+                EXPECT_NEAR(pde.npv, engine.npv, 1.2e-4) << id;
+                ASSERT_TRUE(pde.greeks.delta && engine.greeks.delta) << id;
+                EXPECT_NEAR(*pde.greeks.delta, *engine.greeks.delta, 1e-3) << id;
+            }
     }
 
 } // namespace quantModeling

@@ -63,6 +63,9 @@ namespace quantModeling
         /// A(τ) for CIR
         Real A(Real tau) const;
 
+        /// ln A(τ), computed in the log domain (see cir.cpp; #594)
+        Real log_A(Real tau) const;
+
         /// Check Feller condition 2ab ≥ σ²
         bool feller_satisfied() const;
 

@@ -280,24 +280,65 @@ namespace quantModeling
             return bonds_value(exercise_bonds[i], ex[i], x, model) / model.zcb(ex[i], TN, x);
         };
 
-        std::vector<Real> U(n);
-        for (std::size_t j = 0; j < n; ++j)
-            U[j] = std::max(deflated_exercise(ex.size() - 1, xs[j]), 0.0);
+        // Each date's value max(continuation, exercise) has a kink where the
+        // two cross, which falls between nodes: the linear interpolant then
+        // misses it by O(h) over one cell, an O(h^2) error whose constant
+        // moves with the kink's place in the cell (#518). The kinks are found
+        // on the true functions and added as breakpoints with their exact
+        // values, so that the interpolant is exact there too.
+        std::vector<Real> layer_x, layer_u; // the value at date i + 1, kinks included
+        const auto build_layer = [&](std::size_t i, const auto &continuation)
+        {
+            std::vector<Real> diff(n), u(n);
+            for (std::size_t j = 0; j < n; ++j)
+            {
+                const Real e = deflated_exercise(i, xs[j]), c = continuation(xs[j]);
+                diff[j] = e - c;
+                u[j] = std::max(e, c);
+            }
+            std::vector<Real> lx, lu;
+            lx.reserve(n + 4);
+            lu.reserve(n + 4);
+            for (std::size_t j = 0; j < n; ++j)
+            {
+                lx.push_back(xs[j]);
+                lu.push_back(u[j]);
+                if (j + 1 == n || (diff[j] > 0.0) == (diff[j + 1] > 0.0))
+                    continue;
+                Real a = xs[j], b = xs[j + 1];
+                const bool rising = diff[j + 1] > 0.0;
+                for (int it = 0; it < 200 && b - a > 1e-15 * (1.0 + std::abs(a)); ++it)
+                {
+                    const Real mid = 0.5 * (a + b);
+                    if ((deflated_exercise(i, mid) - continuation(mid) > 0.0) == rising)
+                        b = mid;
+                    else
+                        a = mid;
+                }
+                const Real root = 0.5 * (a + b), h = xs[j + 1] - xs[j];
+                if (root - xs[j] > 1e-12 * h && xs[j + 1] - root > 1e-12 * h)
+                {
+                    lx.push_back(root);
+                    lu.push_back(std::max(deflated_exercise(i, root), continuation(root)));
+                }
+            }
+            layer_x.swap(lx);
+            layer_u.swap(lu);
+        };
 
-        std::vector<Real> next(n);
+        build_layer(ex.size() - 1, [](Real)
+                    { return Real(0.0); });
         for (std::size_t i = ex.size() - 1; i-- > 0;)
         {
             const auto tr = model.transition(ex[i], ex[i + 1], TN);
             const Real s = std::sqrt(tr.variance);
-            for (std::size_t j = 0; j < n; ++j)
-            {
-                const Real cont = expect_piecewise_linear(xs, U, tr.decay * xs[j] + tr.drift, s);
-                next[j] = std::max(cont, deflated_exercise(i, xs[j]));
-            }
-            U.swap(next);
+            const std::vector<Real> above_x = layer_x, above_u = layer_u;
+            build_layer(i, [&](Real x)
+                        { return expect_piecewise_linear(above_x, above_u, tr.decay * x + tr.drift, s); });
         }
         const auto first = model.transition(0.0, ex.front(), TN);
-        return model.discount().discount(TN) * expect_piecewise_linear(xs, U, first.drift, std::sqrt(first.variance));
+        return model.discount().discount(TN) *
+               expect_piecewise_linear(layer_x, layer_u, first.drift, std::sqrt(first.variance));
     }
 
     void HullWhiteSwaptionEngine::visit(const InterestRateSwap &swap)

@@ -4,6 +4,8 @@
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/rates/cir.hpp"
+#include "quantModeling/models/rates/hull_white.hpp"
+#include "quantModeling/models/rates/vasicek.hpp"
 #include "quantModeling/models/rates/short_rate_model.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
@@ -21,11 +23,15 @@ namespace quantModeling
      *        script model (WP 26 P3): the catalogue's caplets, caps, floors
      *        and bond options become scripts on it.
      *
-     * The hand-written short-rate engine's dynamics, exactly: the model's
-     * own Euler step (IShortRateModel::euler_step) on a grid of steps no
-     * longer than `max_dt` (1/252 year by default) that holds every event
-     * date; the numeraire exp(∫ r dt), the integral by trapezes; and at each
-     * event the discount factors the script's df() asks for from the model's
+     * Vasicek and Hull-White (constant theta, so Vasicek with b = theta/a)
+     * step exactly (#517): (r(t), the integral of r) is jointly Gaussian
+     * given r(s), drawn from two gaussians per step, on the event dates
+     * only. CIR keeps its Euler step with reflection at 0, on a grid of
+     * steps no longer than `max_dt` (1/252 year by default), the integral by
+     * trapezes: biased at first order in the step, and refused below Feller
+     * (#544). Its exact route is #605.
+     * The numeraire is exp(integral of r dt). At each event the discount
+     * factors that the script's df() asks for come from the model's
      * closed-form zero-coupon bond, P(t, T, r_t). spot() reads the short
      * rate.
      *
@@ -42,10 +48,14 @@ namespace quantModeling
                 throw InvalidInput("ShortRateSimModel: no short-rate model");
             if (!(max_dt_ > 0.0))
                 throw InvalidInput("ShortRateSimModel: max_dt must be positive");
+            cir_ = dynamic_cast<const CIRModel *>(model_.get());
+            if (!cir_ && !dynamic_cast<const VasicekModel *>(model_.get()) &&
+                !dynamic_cast<const HullWhiteModel *>(model_.get()))
+                throw InvalidInput("ShortRateSimModel: " + model_->model_name() + " has no exact transition here");
             // Below Feller the mass near r = 0 is large, and the reflected
             // Euler step is not the CIR transition there: refuse rather than
-            // price with an unmeasured bias (#544; an exact or QE step, #517).
-            if (const auto *cir = dynamic_cast<const CIRModel *>(model_.get()); cir && !cir->feller_satisfied())
+            // price with an unmeasured bias (#544; the exact route, #605).
+            if (cir_ && !cir_->feller_satisfied())
                 throw InvalidInput("ShortRateSimModel: CIR parameters break the Feller condition (2ab < sigma^2), "
                                    "where the Monte Carlo's Euler step is biased; use the analytic engine");
         }
@@ -59,27 +69,37 @@ namespace quantModeling
                 if (!def.forward_mats.empty())
                     throw InvalidInput("ShortRateSimModel: no forward lookups (df() only)");
             timeline_ = canonical_timeline(product_timeline);
-            sim_timeline_ = add_monitoring_steps(timeline_, max_dt_);
+            // The Gaussian step is exact over any interval: the event dates suffice.
+            sim_timeline_ = cir_ ? add_monitoring_steps(timeline_, max_dt_) : timeline_;
             defline_ = defline;
             event_index_of_step_ = event_index_of_step(sim_timeline_, timeline_);
         }
 
         const TimeLine &sim_timeline() const override { return sim_timeline_; }
-        std::size_t sim_dim() const override { return sim_timeline_.size(); }
-        BrownianLayout brownian_layout() const override { return BrownianLayout{sim_timeline_, 1, 1}; }
+        std::size_t sim_dim() const override { return sim_timeline_.size() * factors(); }
+        BrownianLayout brownian_layout() const override
+        {
+            return BrownianLayout{sim_timeline_, factors(), factors()};
+        }
 
         void generate_path(std::span<const double> gaussians, Scenario<Real> &path) const override
         {
             Real r = model_->r0();
             Real integral = 0.0;
             Time t = 0.0;
+            const std::size_t f = factors();
             for (std::size_t k = 0; k < sim_timeline_.size(); ++k)
             {
                 const Time dt = sim_timeline_[k] - t;
-                const Real r_old = r;
-                r = model_->euler_step(r, t, dt, std::sqrt(dt) * gaussians[k]);
+                if (cir_)
+                {
+                    const Real r_old = r;
+                    r = model_->euler_step(r, t, dt, std::sqrt(dt) * gaussians[k * f]);
+                    integral += 0.5 * (r_old + r) * dt;
+                }
+                else
+                    gaussian_step(r, integral, dt, gaussians[k * f], gaussians[k * f + 1]);
                 t = sim_timeline_[k];
-                integral += 0.5 * (r_old + r) * dt;
 
                 const std::ptrdiff_t event = event_index_of_step_[k];
                 if (event < 0)
@@ -103,7 +123,45 @@ namespace quantModeling
         const std::vector<std::string> &parameter_labels() const override { return no_labels_; }
 
       private:
+        std::size_t factors() const { return cir_ ? 1 : 2; }
+
+        /// (r(s + dt), the integral of r over the step) | r(s), jointly Gaussian
+        /// for dr = a(b - r) dt + sigma dW, from two independent gaussians.
+        void gaussian_step(Real &r, Real &integral, Time dt, double z1, double z2) const
+        {
+            const Real a = model_->mean_reversion(), b = model_->long_term_rate(), s = model_->volatility();
+            const Real x = a * dt;
+            const Real one_m_e = -std::expm1(-x), one_m_e2 = -std::expm1(-2.0 * x);
+            const Real var_r = s * s * one_m_e2 / (2.0 * a);
+            const Real cov = s * s * one_m_e * one_m_e / (2.0 * a * a);
+            // Var of the integral = sigma^2 g(a dt) / a^3, g(x) = x - 2(1 - e^-x) + (1 - e^-2x)/2,
+            // by its series below x = 1, where the three terms cancel.
+            Real g = 0.0;
+            if (x < 1.0)
+            {
+                Real term = x * x * x / 6.0, p2 = 4.0; // x^n / n! and 2^(n-1), from n = 3
+                for (int n = 3; n < 40; ++n)
+                {
+                    const Real add = ((n % 2 == 1) ? 1.0 : -1.0) * (p2 - 2.0) * term;
+                    g += add;
+                    if (std::abs(add) <= 1e-17 * std::abs(g))
+                        break;
+                    term *= x / static_cast<Real>(n + 1);
+                    p2 *= 2.0;
+                }
+            }
+            else
+                g = x - 2.0 * one_m_e + 0.5 * one_m_e2;
+            const Real var_i = s * s * g / (a * a * a);
+            const Real mean_i = b * dt + (r - b) * one_m_e / a;
+            const Real sd_r = std::sqrt(var_r);
+            const Real rest = std::sqrt(std::max(var_i - cov * cov / var_r, Real(0.0)));
+            integral += mean_i + cov / sd_r * z1 + rest * z2;
+            r = b + (r - b) * (1.0 - one_m_e) + sd_r * z1;
+        }
+
         std::shared_ptr<const IShortRateModel> model_; ///< immutable: clones share it
+        const CIRModel *cir_ = nullptr;                ///< model_ as CIR, or null for the Gaussian models
         Time max_dt_;
         TimeLine timeline_, sim_timeline_;
         std::vector<SampleDef> defline_;

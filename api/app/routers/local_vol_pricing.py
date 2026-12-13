@@ -153,9 +153,11 @@ def delta_surface(
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
+    slices = sorted(result["slices"], key=lambda s: s["ttm"])
+    labels = vol_surface.tenor_labels([slc["ttm"] for slc in slices])
     rows = [
-        DeltaBucketRow(**vol_surface.delta_bucket_row(slc))
-        for slc in sorted(result["slices"], key=lambda s: s["ttm"])
+        DeltaBucketRow(**vol_surface.delta_bucket_row({**slc, "tenor_label": lab}))
+        for slc, lab in zip(slices, labels)
     ]
 
     return DeltaSurfaceResponse(

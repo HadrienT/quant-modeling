@@ -1,0 +1,76 @@
+#pragma once
+/**
+ * @file multi_asset.hpp
+ * @brief European options on several correlated lognormal assets, exact or
+ *        by a converged quadrature (#502).
+ *
+ * Every asset is Black-Scholes with forward F_i, vol sigma_i and the
+ * correlation C of their Brownian motions; prices are discounted by `df`.
+ *
+ * - `linear_option`: E[(sum_i w_i S_i(T) - K)^+] (a call; a put by parity)
+ *   for any weights: baskets, spreads. After Choi 2018 ("Sum of all
+ *   Black-Scholes-Merton models", J. Futures Markets 38(6), section 3): the
+ *   log-returns are split into the forward-weighted direction
+ *   Sigma g / sqrt(g' Sigma g), g = w F, and residual factors of small
+ *   variance. Given those, the payoff in the first factor z is
+ *   (sum_i c_i e^{v_i z} - K)^+, priced exactly between its crossings of K,
+ *   every real root of the exponential sum found by recursion on its
+ *   derivative (an m-term sum has at most m - 1). The residual factors are
+ *   integrated by tensor Gauss-Hermite, the nodes per factor in proportion
+ *   to its standard deviation, refined until three levels in a row agree.
+ * - `exchange_option`: Margrabe 1978, the right to receive asset 1 for
+ *   asset 2.
+ * - `min_max_option`: Stulz 1982, calls and puts on the minimum or the
+ *   maximum of two assets, through `bivariate_normal_cdf`, Genz 2004's
+ *   algorithm (Statistics and Computing 14, after Drezner-Wesolowsky 1990):
+ *   double precision.
+ *
+ * Cost (measured, one core): a four-asset basket in a few milliseconds,
+ * Choi's seven-asset G-7 basket in 0.2 to 1 s (10 s at worst) at the default
+ * tolerance, within its seven published decimals.
+ *
+ * The test oracles of WP 34 lot 9 (tests/support/multi_asset_oracle.hpp) are
+ * a separate implementation, by adaptive Gauss-Kronrod; they hold these.
+ */
+#include "quantModeling/core/types.hpp"
+
+#include <vector>
+
+namespace quantModeling::analytic
+{
+    /// n lognormal assets at one maturity. `correlation` is n x n, row-major.
+    struct LognormalAssets
+    {
+        std::vector<Real> forwards;
+        std::vector<Real> vols;
+        std::vector<Real> correlation;
+        Time maturity = 1.0;
+        Real discount = 1.0;
+    };
+
+    struct QuadraturePrice
+    {
+        Real value = 0.0;
+        /// |last level - the one before|: the quadrature's error estimate.
+        Real error_estimate = 0.0;
+        /// Integrand evaluations at the last level.
+        long evaluations = 0;
+    };
+
+    /// Discounted E[(sum w_i S_i(T) - K)^+] (call) or E[(K - sum w_i S_i(T))^+]
+    /// (put). The quadrature stops when three levels in a row agree within
+    /// `relative_tolerance` (sum |w_i| F_i + |K|), undiscounted.
+    QuadraturePrice linear_option(const LognormalAssets &assets, const std::vector<Real> &weights, Real strike,
+                                  bool call, Real relative_tolerance = 1e-9);
+
+    /// Margrabe: discounted E[(S_1(T) - S_2(T))^+].
+    Real exchange_option(Real F1, Real F2, Real sigma1, Real sigma2, Real rho, Time T, Real df);
+
+    /// Stulz: discounted E[(m - K)^+] (call) or E[(K - m)^+] (put), m the min
+    /// or the max of S_1(T), S_2(T). |rho| < 1, positive vols.
+    Real min_max_option(Real F1, Real F2, Real sigma1, Real sigma2, Real rho, Real K, Time T, Real df, bool call,
+                        bool on_max);
+
+    /// P(X < a, Y < b) for standard normals of correlation rho in [-1, 1].
+    Real bivariate_normal_cdf(Real a, Real b, Real rho);
+} // namespace quantModeling::analytic

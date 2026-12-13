@@ -192,6 +192,7 @@ target_sources(quantModeling
         src/pricers/adapters/fx.cpp
         src/pricers/adapters/commodity.cpp
         src/engines/analytic/digital.cpp
+        src/engines/analytic/multi_asset.cpp
         src/instruments/equity/digital.cpp
         src/pricers/adapters/equity_digital.cpp
         src/utils/thread_pool.cpp
@@ -455,6 +456,7 @@ if(QM_BUILD_TESTS)
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEBarrier.cpp
+    tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
     tests/testSLVPDE.cpp

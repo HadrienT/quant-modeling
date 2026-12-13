@@ -70,7 +70,8 @@ namespace quantModeling::pde
         Real v_max_factor = 5.0;
         Real v_max_floor = 5.0;
         /// The v grid's sinh alpha as a share of v_max: in 't Hout & Foulon
-        /// take V / 500.
+        /// take V / 500. Below Feller the solver tightens it by
+        /// min(1, 2 kappa theta / xi^2)^(3/2) (#498).
         Real v_concentration = 1.0 / 500.0;
     };
 
