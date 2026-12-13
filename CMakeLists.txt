@@ -71,6 +71,7 @@ target_sources(quantModeling
         src/engines/analytic/barrier.cpp
         src/engines/analytic/discrete_barrier.cpp
         src/engines/analytic/black_scholes.cpp
+        src/engines/analytic/american_alo.cpp
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
         src/engines/analytic/future.cpp
@@ -435,6 +436,7 @@ if(QM_BUILD_TESTS)
     tests/testLiteratureCorpus.cpp
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp
+    tests/testAmericanAlo.cpp
     tests/testBarrierLookbackLiterature.cpp
     tests/testAsianLiterature.cpp
     tests/testHestonLiterature.cpp
