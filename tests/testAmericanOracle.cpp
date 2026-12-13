@@ -25,6 +25,10 @@
 //   error falling on every put; Leisen-Reimer only halves CRR's error on
 //   these Americans, though it is of order 2 on Europeans.
 // - ALO itself reaches 1e-9 in about 1e-4 s: no engine of the library does.
+// - #610: in the drift-dominated regime (r - q >> sigma^2) the oracle's
+//   Jacobi-Newton iteration cycles; it once returned 0.564141 for 0.4544288
+//   without warning. It now accepts a boundary on its residual only, finishes
+//   by full Newton, and is held to the extrapolated PDE there (below).
 //
 // Tolerances below are the measured errors with a margin of about 1.5, named
 // as such: they say what the engines achieve, not what is acceptable.
@@ -37,7 +41,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 namespace quantModeling
@@ -113,6 +119,97 @@ namespace quantModeling
             EXPECT_NEAR(o.price(120.0, 3.0), 6.482425, 5e-7);
         }
 
+        // ── The oracle in the drift-dominated regime (#610) ──────────────────
+        // r - q from 4 to 80 sigma^2, where ALO (Section 6.2) find fixed point
+        // system A oscillating. The oracle once returned 0.564141 for the first
+        // case (true value 0.4544288) without warning: its iteration stopped on a
+        // small step far from the root. It now accepts a boundary only on the
+        // residual of eq. (17), and solves by full Newton when Jacobi-Newton cycles.
+
+        struct DriftCase
+        {
+            double S, T, r, q, vol;
+            double tol; ///< against the extrapolated PDE: 3 to 4 times the measured gap, in the comment
+        };
+
+        const DriftCase kDrift[] = {
+            {100, 1.0, 0.10, 0.00, 0.05, 5e-8}, // the case of #610; 1.4e-8
+            {100, 1.0, 0.20, 0.00, 0.05, 5e-7}, // 1.4e-7
+            {100, 1.0, 0.20, 0.00, 0.10, 1e-7}, // 2.6e-8
+            {102, 1.0, 0.20, 0.03, 0.05, 2e-8}, // 3.5e-9
+            {100, 1.0, 0.15, 0.05, 0.05, 5e-8}, // 1.2e-8
+            {100, 1.0, 0.20, 0.10, 0.05, 5e-8}, // 1.1e-8
+            {100, 3.0, 0.20, 0.02, 0.08, 1e-6}, // 3.7e-7
+            {101, 0.5, 0.12, 0.00, 0.05, 3e-8}, // 8.1e-9
+            {105, 2.0, 0.20, 0.00, 0.10, 3e-8}, // 9.8e-9
+        };
+
+        class DriftDominatedPuts : public ::testing::TestWithParam<DriftCase>
+        {
+        };
+
+        // Reference: the PDE engine (Crank-Nicolson + Rannacher) at 4000 and 8000
+        // nodes in space and time, Richardson-extrapolated at order 2. Its error
+        // falls by 4.0 to 4.2 per doubling on every case, which the test checks,
+        // so the extrapolation removes the leading term; what remains of the gap
+        // (1e-8 on most cases, 3.7e-7 at most) is the PDE's next order, largest
+        // where its error is largest (sigma = 0.05 with r = 0.2, T = 3).
+        TEST_P(DriftDominatedPuts, OracleMatchesTheExtrapolatedPde)
+        {
+            const DriftCase c = GetParam();
+            const double alo = oracle(100.0, c.r, c.q, c.vol).price(c.S, c.T);
+            const double p4 = american(EngineKind::PDEFiniteDifference, c.S, 100.0, c.T, c.r, c.q, c.vol, false, 4000);
+            const double p8 = american(EngineKind::PDEFiniteDifference, c.S, 100.0, c.T, c.r, c.q, c.vol, false, 8000);
+            const double ref = (4.0 * p8 - p4) / 3.0;
+            std::cout << "[oracle #610] S=" << c.S << " T=" << c.T << " r=" << c.r << " q=" << c.q
+                      << " vol=" << c.vol << ": ALO " << std::setprecision(10) << alo << ", PDE 4000 " << p4
+                      << ", PDE 8000 " << p8 << ", extrapolated " << ref << ", ALO - extrapolated "
+                      << std::setprecision(3) << alo - ref << ", PDE error ratio " << (p4 - alo) / (p8 - alo)
+                      << "\n";
+            EXPECT_NEAR(alo, ref, c.tol);
+            // Second order towards the oracle: the PDE converges to it, not near it.
+            EXPECT_GT((p4 - alo) / (p8 - alo), 3.6);
+            EXPECT_LT((p4 - alo) / (p8 - alo), 4.6);
+        }
+
+        // Systems A and B are two forms of the same boundary equation, solved by
+        // different iterations: they agree to the discretisation (3.5e-10 at most
+        // on this grid; 1.8e-9 at most over a sweep of 144 at-the-money puts, r up
+        // to 0.2, q up to 0.1, sigma from 0.05 to 0.5, T from 0.25 to 3), and each
+        // residual is below the tolerance of 1e-13.
+        TEST_P(DriftDominatedPuts, FixedPointSystemsAgree)
+        {
+            const DriftCase c = GetParam();
+            const AmericanPutAlo a = oracle(100.0, c.r, c.q, c.vol);
+            const AmericanPutAlo b = oracle(100.0, c.r, c.q, c.vol, 48, AmericanPutAlo::System::B);
+            EXPECT_LT(a.solve_boundary(c.T).residual, a.boundary_tolerance);
+            EXPECT_LT(b.solve_boundary(c.T).residual, b.boundary_tolerance);
+            const double pa = a.price(c.S, c.T), pb = b.price(c.S, c.T);
+            std::cout << "[oracle #610] system A (n = 32) - system B (n = 48): " << std::setprecision(3) << pa - pb
+                      << "\n";
+            EXPECT_NEAR(pa, pb, 1e-9); // measured 3.5e-10
+        }
+
+        std::string drift_name(const ::testing::TestParamInfo<DriftCase> &info)
+        {
+            const DriftCase &c = info.param;
+            const auto pct = [](double x)
+            { return std::to_string(static_cast<int>(std::lround(x * 100))); };
+            return "S" + std::to_string(static_cast<int>(c.S)) + "_T" + pct(c.T) + "_r" + pct(c.r) + "_q" + pct(c.q) +
+                   "_v" + pct(c.vol);
+        }
+
+        INSTANTIATE_TEST_SUITE_P(Grid, DriftDominatedPuts, ::testing::ValuesIn(kDrift), drift_name);
+
+        // Without its Newton stage the oracle cannot solve the case of #610 (system A
+        // cycles): it refuses, it does not return the boundary it stopped on.
+        TEST(AloOracle, RefusesABoundaryItDidNotSolve)
+        {
+            AmericanPutAlo o = oracle(100.0, 0.10, 0.0, 0.05);
+            o.max_newton_iterations = 0;
+            EXPECT_THROW(o.price(100.0, 1.0), std::runtime_error);
+        }
+
         // ── The 20 puts of Longstaff-Schwartz 2001, Table 1 ───────────────────
         // K = 40, r = 6 %, no dividend; S, sigma and T as tabulated, with the
         // "finite difference American" column the paper prints.
@@ -156,12 +253,10 @@ namespace quantModeling
             const double truth = oracle(K, r, 0.0, c.vol).price(c.S, c.T);
 
             // The oracle is converged in its discretisation, and fixed point system B
-            // agrees. B is iterated to 1e-11 only: below that it stalls with a
-            // contraction close to one, the weakness ALO note for it (Section 6.1.3).
+            // agrees. B's Jacobi-Newton contracts slowly (close to one, the weakness
+            // ALO note for it, Section 6.1.3); the oracle's Newton stage finishes it.
             EXPECT_NEAR(oracle(K, r, 0.0, c.vol, 48).price(c.S, c.T), truth, 2e-10);
-            AmericanPutAlo b = oracle(K, r, 0.0, c.vol, 48, AmericanPutAlo::System::B);
-            b.boundary_tolerance = 1e-11;
-            EXPECT_NEAR(b.price(c.S, c.T), truth, 1e-9);
+            EXPECT_NEAR(oracle(K, r, 0.0, c.vol, 48, AmericanPutAlo::System::B).price(c.S, c.T), truth, 1e-9);
 
             // The paper's finite difference value: low, by up to 0.0087.
             EXPECT_LT(c.published_fd - truth, 5e-4) << "published " << c.published_fd << ", oracle " << truth;
