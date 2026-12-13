@@ -505,6 +505,7 @@ if(QM_BUILD_TESTS)
     tests/testRates.cpp
     tests/testLsm.cpp
     tests/testHybrid.cpp
+    tests/testHestonHullWhite.cpp
     tests/testHybridCurveAdjoints.cpp
     tests/testCurveAwareBSSimModel.cpp
     tests/testRawVolSurface.cpp

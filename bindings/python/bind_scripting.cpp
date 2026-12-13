@@ -323,7 +323,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
         spec.xi_times = xi_times;
         spec.xi_values = xi_values;
     }
-    if (model == "hull_white")
+    if (model == "hull_white" || model == "heston_hull_white")
     {
         const auto get = [&](const char *k, double fallback)
         {
@@ -333,6 +333,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
         spec.hw_mean_reversion = get("mean_reversion", spec.hw_mean_reversion);
         spec.hw_sigma = get("sigma", spec.hw_sigma);
         spec.hw_rho = get("rho", spec.hw_rho);
+        spec.hw_rho_variance = get("rho_variance", spec.hw_rho_variance);
         spec.curve_times = curve_times;
         spec.curve_dfs = curve_dfs;
         spec.curve_factor_basis = curve_factor_basis;
@@ -377,6 +378,15 @@ static py::dict price_script(const std::string &script, double spot, double rate
         model_note = " | model hull_white (flat equity vol, Hull-White rates a=" +
                      std::to_string(spec.hw_mean_reversion) + " sigma=" + std::to_string(spec.hw_sigma) +
                      " rho=" + std::to_string(spec.hw_rho) +
+                     (curve_times.empty() ? ", flat curve)" : ", fitted to the discount curve)");
+    }
+    else if (model == "heston_hull_white")
+    {
+        spec.heston = heston_from_py(heston);
+        kind = scripting::ModelKind::Heston; // a stochastic vol: its own forward smile
+        model_note = " | model heston_hull_white (Heston by QE, " + steps + ", Hull-White rates a=" +
+                     std::to_string(spec.hw_mean_reversion) + " sigma=" + std::to_string(spec.hw_sigma) +
+                     " rho_S_r=" + std::to_string(spec.hw_rho) + " rho_v_r=" + std::to_string(spec.hw_rho_variance) +
                      (curve_times.empty() ? ", flat curve)" : ", fitted to the discount curve)");
     }
     else if (model == "heston" || model == "slv")
@@ -880,6 +890,9 @@ void register_scripting(py::module_ &m)
           "AAD risks: rate_vol (sigma, a held) and one per curve factor -- the pillar zero "
           "rates move by curve_factor_basis (pillars x factors, row-major) per unit of "
           "each factor named in curve_factor_labels; empty: one 'curve_parallel'. "
+          "model 'heston_hull_white': Heston (heston = {v0, kappa, theta, xi, rho}, the variance by QE "
+          "whatever variance_scheme) under the same Hull-White rates, hull_white = {mean_reversion, sigma, "
+          "rho (equity-rates), rho_variance (variance-rates)}; prices only (greeks by bump), CPU only. "
           "forward_times / forwards / forward_dfs: the market's forward curve (blueprint/wp/32-forward-curve.md): "
           "black_scholes, local_vol, heston, slv and rough_bergomi on one underlying step on its carry and "
           "discount on its DF(t) (forward_dfs empty: on the flat `rate`), and `rate` and `dividend` are then "

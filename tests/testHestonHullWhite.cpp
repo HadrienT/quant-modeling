@@ -1,0 +1,283 @@
+#include <gtest/gtest.h>
+
+#include "quantModeling/core/date.hpp"
+#include "quantModeling/engines/mc/script_engine.hpp"
+#include "quantModeling/engines/mc/simulation_engine.hpp"
+#include "quantModeling/instruments/scripted_product.hpp"
+#include "quantModeling/market/valuation_context.hpp"
+#include "quantModeling/models/device_model.hpp"
+#include "quantModeling/scripting/script_model_factory.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
+#include "quantModeling/aad/number.hpp"
+#include "support/heston_lewis_oracle.hpp"
+#include "support/short_rate_oracle.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <string>
+#include <vector>
+
+// Heston-Hull-White as a script model (issue #519):
+// models/hybrid/heston_hull_white_sim_model.hpp.
+namespace quantModeling
+{
+    namespace
+    {
+        namespace orc = test_support::rates;
+        using scripting::make_script_model;
+        using scripting::ScriptModelSpec;
+
+        const Date kToday = Date::from_iso("2024-06-03");
+
+        double years(const Date &d)
+        {
+            return (d - kToday) / 365.0;
+        }
+
+        /// An upward-sloping curve (continuously compounded zero rates 3 % to 4.5 %).
+        std::vector<double> curve_times()
+        {
+            return {0.5, 1, 2, 3, 5, 7, 10, 15, 20};
+        }
+        std::vector<double> curve_dfs()
+        {
+            std::vector<double> out;
+            for (double t : curve_times())
+                out.push_back(std::exp(-(0.03 + 0.0015 * std::min(t, 10.0)) * t));
+            return out;
+        }
+
+        /// BENCHOP-SLV problem 3 (von Sydow et al. 2019, Table A7): Vasicek
+        /// rates (a = 0.08, b = 0.10, sigma = 0.09, r0 = 0.10), here as
+        /// Hull-White fitted to the Vasicek curve on quarterly pillars --
+        /// the same short-rate law, so the same prices.
+        ScriptModelSpec benchop(double spot, double max_dt)
+        {
+            ScriptModelSpec s;
+            s.model = "heston_hull_white";
+            s.spot = spot;
+            s.heston = HestonParams{0.04, 0.5, 0.04, 1.0, -0.9};
+            s.hw_mean_reversion = 0.08;
+            s.hw_sigma = 0.09;
+            for (int i = 1; i <= 80; ++i)
+            {
+                s.curve_times.push_back(0.25 * i);
+                s.curve_dfs.push_back(orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, 0.25 * i));
+            }
+            s.max_dt = max_dt;
+            return s;
+        }
+
+        ScriptModelSpec hybrid(double rho_sr, double rho_vr, double xi = 0.5, double hw_sigma = 0.012)
+        {
+            ScriptModelSpec s;
+            s.model = "heston_hull_white";
+            s.spot = 100.0;
+            s.dividend = 0.01;
+            s.heston = HestonParams{0.04, 1.5, 0.04, xi, -0.5};
+            s.hw_mean_reversion = 0.05;
+            s.hw_sigma = hw_sigma;
+            s.hw_rho = rho_sr;
+            s.hw_rho_variance = rho_vr;
+            s.curve_times = curve_times();
+            s.curve_dfs = curve_dfs();
+            s.max_dt = 1.0 / 12.0;
+            return s;
+        }
+
+        SimulationMCResult run(const std::string &script, const ScriptModelSpec &spec, int paths,
+                               bool control_variate = true, int seed = 3)
+        {
+            ScriptedProduct<Real> product(script, ValuationContext{kToday});
+            auto model = make_script_model<Real>(spec);
+            PricingSettings s;
+            s.mc_paths = paths;
+            s.mc_seed = seed;
+            s.mc_control_variate = control_variate;
+            ThreadPool pool;
+            pool.start(7); // eight threads with the caller
+            return simulate<Real>(product, *model, s, &pool);
+        }
+
+        std::string call(const Date &T, double K)
+        {
+            return T.to_iso() + "\n    pays max(spot() - " + std::to_string(K) + ", 0)\n";
+        }
+    } // namespace
+
+    TEST(HestonHullWhite, ReproducesBenchopSlvProblem3)
+    {
+        // BENCHOP-SLV problem 3 (Table A7, Fourier-Gauss-Laguerre, error
+        // ~1e-16): T = 10, Feller violated (2 kappa eta / sigma1^2 = 0.04),
+        // rho12 = -0.9, rho13 = rho23 = 0. Only QE's own error is left
+        // (heston_hull_white_sim_model.hpp). At 16 steps a year its bias on
+        // the Heston part (sigma_r -> 0, S0 = K = 100), measured over 16
+        // seeds of 2^17 paths, is 0.001 +- 0.011 (-0.002 for the "heston"
+        // script model by QE): below the noise of 2^21 Sobol paths (~0.02 %).
+        const Date T = kToday + 3650;
+        const double published[3] = {35.437896876285350, 54.728065308229503, 75.397596834993621};
+        const double spots[3] = {75, 100, 125};
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto r = run(call(T, 100.0), benchop(spots[i], 1.0 / 16), 1 << 21);
+            std::cout << "[hhw] BENCHOP-SLV 3, S0 = " << spots[i] << ": " << r.npv() << " +- " << r.std_error()
+                      << " (published " << published[i] << ", gap " << r.npv() - published[i] << ")\n";
+            EXPECT_NEAR(r.npv(), published[i], 4.0 * r.std_error()) << "S0=" << spots[i];
+            EXPECT_LT(r.std_error(), 4e-4 * published[i]);
+        }
+    }
+
+    TEST(HestonHullWhite, TimeStepErrorIsFirstOrder)
+    {
+        // The equity-variance step's error against the exact price (the Lewis
+        // oracle, rho_{S,r} = rho_{v,r} = 0), Feller satisfied: halving the
+        // step halves it. Measured 2026-12-13 (2^22 paths): -0.039, -0.032,
+        // -0.015, -0.0083 at 1, 1/2, 1/4, 1/8 years; the yearly step is
+        // before the asymptotic regime, so the slope is fitted from 1/2 on.
+        const Date T = kToday + 3650;
+        const orc::HestonHullWhiteOracle oracle{100.0 * std::exp(-0.01 * 10.0), 10.0, std::exp(-0.045 * 10.0),
+                                                0.04, 1.5, 0.04, 0.3, -0.5, 0.05, 0.03};
+        const double exact = oracle.call(100.0);
+        std::vector<double> log_dt, log_err;
+        for (const double dt : {0.5, 0.25, 0.125})
+        {
+            auto spec = hybrid(0.0, 0.0, 0.3, 0.03);
+            spec.max_dt = dt;
+            const auto r = run(call(T, 100.0), spec, 1 << 22);
+            const double err = r.npv() - exact;
+            std::cout << "[hhw] dt = " << dt << ": error " << err << " +- " << r.std_error() << "\n";
+            EXPECT_GT(-err, 2.0 * r.std_error()) << "dt=" << dt; // a bias, below the exact price
+            log_dt.push_back(std::log(dt));
+            log_err.push_back(std::log(std::abs(err)));
+        }
+        double mx = 0.0, my = 0.0;
+        for (std::size_t i = 0; i < log_dt.size(); ++i)
+            mx += log_dt[i] / 3.0, my += log_err[i] / 3.0;
+        double sxy = 0.0, sxx = 0.0;
+        for (std::size_t i = 0; i < log_dt.size(); ++i)
+            sxy += (log_dt[i] - mx) * (log_err[i] - my), sxx += (log_dt[i] - mx) * (log_dt[i] - mx);
+        const double slope = sxy / sxx;
+        std::cout << "[hhw] log-log slope " << slope << "\n";
+        EXPECT_GT(slope, 0.75);
+        EXPECT_LT(slope, 1.25);
+    }
+
+    TEST(HestonHullWhite, VanishingVolOfVolIsBlackScholesUnderHullWhite)
+    {
+        // xi -> 0 with v0 = theta: Black-Scholes at sqrt(theta) under
+        // Hull-White rates, for any rho_{S,r} (Rabinovitch's closed form);
+        // the gap left is O(xi), xi = 1e-5. With rho_{S,v} = 0 the step is
+        // then exact: one step a year prices it. With rho_{S,v} != 0,
+        // Andersen's trapezoid for the integral of v (its part through
+        // (V' - V) / xi) leaves an O((kappa dt)^2) error a step -- measured
+        // 0.02 to 0.06 at dt = 1, kappa = 1.5 --, below the noise at a month.
+        const Date T = kToday + 3650;
+        const double P = std::exp(-0.045 * 10.0);
+        for (const double rho_sr : {-0.4, 0.0, 0.6})
+            for (const auto &[rho_sv, max_dt] : std::vector<std::pair<double, double>>{{0.0, 1.0}, {-0.5, 1.0 / 12}})
+            {
+                auto spec = hybrid(rho_sr, 0.3, 1e-5, 0.02);
+                spec.heston.rho = rho_sv;
+                spec.max_dt = max_dt;
+                const double V = orc::hybrid_forward_variance(0.2, 0.05, 0.02, rho_sr, 10.0);
+                for (const double K : {70.0, 120.0})
+                {
+                    const auto r = run(call(T, K), spec, 1 << 18);
+                    const double exact = orc::black_forward_call(100.0, K, 0.01, P, 10.0, V);
+                    EXPECT_NEAR(r.npv(), exact, 4.0 * r.std_error() + 1e-4)
+                        << "rho_sr=" << rho_sr << " rho_sv=" << rho_sv << " dt=" << max_dt << " K=" << K;
+                    EXPECT_LT(r.std_error(), 0.02);
+                }
+            }
+    }
+
+    TEST(HestonHullWhite, VanishingRateVolIsHeston)
+    {
+        // sigma_r -> 0: Heston on today's curve (the Lewis oracle on a flat
+        // 3 % rate), whatever the rates correlations.
+        const Date T = kToday + 1095;
+        ScriptModelSpec spec;
+        spec.model = "heston_hull_white";
+        spec.spot = 100.0;
+        spec.rate = 0.03; // no pillars: a flat curve
+        spec.heston = HestonParams{0.04, 1.5, 0.05, 0.6, -0.5};
+        spec.hw_mean_reversion = 0.1;
+        spec.hw_sigma = 1e-9;
+        spec.hw_rho = 0.3;
+        spec.hw_rho_variance = -0.2;
+        spec.max_dt = 1.0 / 32;
+        const test_support::HestonLewisOracle heston{100.0, 0.03, 0.0, 3.0, 0.04, 1.5, 0.05, 0.6, -0.5};
+        for (const double K : {80.0, 110.0, 140.0})
+        {
+            const auto r = run(call(T, K), spec, 1 << 19);
+            EXPECT_NEAR(r.npv(), heston.call(K), 4.0 * r.std_error()) << "K=" << K;
+            EXPECT_LT(r.std_error(), 2e-3 * heston.call(K));
+        }
+    }
+
+    TEST(HestonHullWhite, BondsAndTheDeflatedSpotAreMartingalesUnderCorrelation)
+    {
+        // With rho_{S,r} and rho_{v,r} != 0: pays 1 at T is worth P(0, T),
+        // so is df(T) read at an earlier date and paid there; the deflated
+        // spot has mean S0 e^{-qT}, so a forward at F = S0 e^{-qT} / P(0, T)
+        // is worth zero. Control variates off: the estimate is the plain one.
+        const Date t1 = kToday + 730, T = kToday + 2555;
+        const DiscountCurve curve(curve_times(), curve_dfs(), CurveExtrapolation::FlatForward);
+        const double P = curve.discount(years(T));
+        const double F = 100.0 * std::exp(-0.01 * years(T)) / P;
+        for (const auto &[rho_sr, rho_vr] : std::vector<std::pair<double, double>>{{-0.5, 0.4}, {0.6, -0.3}})
+        {
+            const ScriptModelSpec spec = hybrid(rho_sr, rho_vr, 0.8, 0.015);
+            const auto zcb = run(T.to_iso() + "\n    pays 1\n", spec, 1 << 18, false);
+            EXPECT_NEAR(zcb.npv(), P, 4.0 * zcb.std_error() + 1e-12) << rho_sr;
+            const auto via_df = run(t1.to_iso() + "\n    pays df(" + T.to_iso() + ")\n", spec, 1 << 18, false);
+            EXPECT_NEAR(via_df.npv(), P, 4.0 * via_df.std_error() + 1e-12) << rho_sr;
+            const auto fwd = run(T.to_iso() + "\n    pays spot() - " + std::to_string(F) + "\n", spec, 1 << 18, false);
+            EXPECT_NEAR(fwd.npv(), 0.0, 4.0 * fwd.std_error()) << rho_sr;
+            EXPECT_LT(fwd.std_error(), 0.05);
+        }
+    }
+
+    TEST(HestonHullWhite, ThePricesFollowTheEquityRatesCorrelation)
+    {
+        // With rho_{S,r} > 0 the stock is high when the bank account is: the
+        // forward measure's terminal law widens and a long call gains
+        // (Brigo & Mercurio 2006, §18.3), as under Hull-White alone.
+        const std::string c = call(kToday + 3650, 150.0);
+        const auto low = run(c, hybrid(-0.3, 0.0), 1 << 18);
+        const auto high = run(c, hybrid(0.3, 0.0), 1 << 18);
+        EXPECT_GT(high.npv() - low.npv(), 4.0 * std::hypot(high.std_error(), low.std_error()));
+    }
+
+    TEST(HestonHullWhite, RefusesWhatItCannotDo)
+    {
+        // A correlation matrix that is not positive semi-definite.
+        auto bad = hybrid(0.9, 0.9);
+        bad.heston.rho = -0.9;
+        EXPECT_THROW(make_script_model<Real>(bad), InvalidInput);
+        // Prices only: QE has no adjoint form.
+        EXPECT_THROW(make_script_model<aad::Number>(hybrid(0.2, 0.1)), std::invalid_argument);
+        // CPU only: no device description, so the GPU route refuses it by name.
+        auto model = make_script_model<Real>(hybrid(0.2, 0.1));
+        ScriptedProduct<Real> product(call(kToday + 365, 100.0), ValuationContext{kToday});
+        model->init(product.timeline(), product.defline());
+        DeviceModel dm;
+        EXPECT_FALSE(model->describe_device(dm));
+        PricingSettings gpu;
+        gpu.mc_paths = 1024;
+        gpu.mc_device = ComputeDevice::Gpu;
+        try
+        {
+            simulate_script(product, *model, gpu);
+            ADD_FAILURE() << "a GPU run was accepted";
+        }
+        catch (const InvalidInput &e)
+        {
+            EXPECT_NE(std::string(e.what()).find("runs on the CPU only"), std::string::npos) << e.what();
+        }
+        // A forward curve is the equity models' carry, not this one's.
+        auto curved = hybrid(0.2, 0.1);
+        curved.forward_curve = ForwardCurve::flat(100.0, 0.03, 0.0);
+        EXPECT_THROW(make_script_model<Real>(curved), InvalidInput);
+    }
+} // namespace quantModeling
