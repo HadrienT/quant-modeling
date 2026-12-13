@@ -1,0 +1,396 @@
+// Python bindings, book valuation (#566): value_book and replay_book for an
+// execution service calling the wheel in process with plain data
+// (docs/book_valuation.md). Every number of the request may be a string
+// (a decimal) or a number; the answer's numbers are floats.
+
+#include "common.hpp"
+
+#include "quantModeling/pricers/book_valuation.hpp"
+
+#include <charconv>
+#include <cmath>
+#include <map>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace py = pybind11;
+
+#ifndef QM_BUILD_SHA
+#define QM_BUILD_SHA "unknown"
+#endif
+
+namespace
+{
+    namespace bk = quantModeling::book;
+    using quantModeling::Real;
+
+    [[noreturn]] void bad(const std::string &what)
+    {
+        throw py::value_error("value_book: " + what);
+    }
+
+    Real num(const py::handle &h, const std::string &what)
+    {
+        if (h.is_none())
+            bad(what + " is missing");
+        if (py::isinstance<py::bool_>(h))
+            bad(what + " must be a number, not a boolean");
+        if (py::isinstance<py::str>(h))
+        {
+            const std::string s = h.cast<std::string>();
+            double v = 0.0;
+            const char *first = s.data(), *last = s.data() + s.size();
+            const auto [ptr, ec] = std::from_chars(first, last, v);
+            if (ec != std::errc() || ptr != last || s.empty())
+                bad(what + " is not a decimal: '" + s + "'");
+            if (!std::isfinite(v))
+                bad(what + " must be finite");
+            return v;
+        }
+        try
+        {
+            const double v = h.cast<double>();
+            if (!std::isfinite(v))
+                bad(what + " must be finite");
+            return v;
+        }
+        catch (const py::cast_error &)
+        {
+            bad(what + " must be a number or a decimal string");
+        }
+    }
+
+    std::string str(const py::handle &h, const std::string &what)
+    {
+        if (h.is_none() || !py::isinstance<py::str>(h))
+            bad(what + " must be a string");
+        return h.cast<std::string>();
+    }
+
+    py::object get(const py::dict &d, const char *key)
+    {
+        if (!d.contains(key))
+            return py::none();
+        return py::reinterpret_borrow<py::object>(d[key]);
+    }
+
+    py::dict as_dict(const py::handle &h, const std::string &what)
+    {
+        if (h.is_none())
+            return py::dict();
+        if (!py::isinstance<py::dict>(h))
+            bad(what + " must be a mapping");
+        return py::reinterpret_borrow<py::dict>(h);
+    }
+
+    /// A time on a curve or a surface: a number is in years, a date
+    /// (YYYY-MM-DD) is that day's New York close.
+    Real time_of(const py::handle &h, double t0, const std::string &what, const char *clock = "PM")
+    {
+        if (py::isinstance<py::str>(h))
+        {
+            const std::string s = h.cast<std::string>();
+            if (s.size() == 10 && s[4] == '-' && s[7] == '-')
+                return bk::year_fraction(t0, bk::new_york_seconds(s, clock));
+        }
+        return num(h, what);
+    }
+
+    std::vector<Real> nums(const py::handle &h, const std::string &what)
+    {
+        std::vector<Real> out;
+        if (h.is_none())
+            return out;
+        for (const auto &x : h)
+            out.push_back(num(x, what));
+        return out;
+    }
+
+    void read_rates(const py::dict &m, double t0, bk::Underlying &u, const std::string &who)
+    {
+        if (!get(m, "rate").is_none())
+        {
+            u.rate = num(m["rate"], who + " rate");
+            u.rate_times.clear();
+            u.zero_rates.clear();
+        }
+        if (!get(m, "rate_curve").is_none())
+        {
+            const py::dict c = as_dict(m["rate_curve"], who + " rate_curve");
+            const py::object times = !get(c, "times").is_none() ? get(c, "times") : get(c, "dates");
+            u.rate_times.clear();
+            for (const auto &t : times)
+                u.rate_times.push_back(time_of(t, t0, who + " rate_curve time"));
+            u.zero_rates = nums(get(c, "zero_rates"), who + " zero rate");
+        }
+    }
+
+    bk::Request parse(const py::dict &req, double &t0)
+    {
+        bk::Request r;
+        t0 = bk::utc_seconds(str(get(req, "as_of"), "as_of"));
+        const py::dict market = as_dict(get(req, "market"), "market");
+        const py::dict per = as_dict(get(market, "underlyings"), "market.underlyings");
+
+        bk::Underlying common;
+        read_rates(market, t0, common, "market");
+        for (const auto &[k, price] : as_dict(get(req, "underlyings"), "underlyings"))
+        {
+            bk::Underlying u = common;
+            u.key = py::str(k).cast<std::string>();
+            const std::string who = "underlying " + u.key;
+            u.spot = num(price, who + " price");
+            const py::dict m = as_dict(get(per, u.key.c_str()), who);
+            read_rates(m, t0, u, who);
+            if (!get(m, "dividend_yield").is_none())
+                u.dividend_yield = num(m["dividend_yield"], who + " dividend_yield");
+            const py::object divs = get(m, "dividends");
+            for (const auto &d : divs.is_none() ? py::list() : py::list(divs))
+            {
+                const py::dict dd = as_dict(d, who + " dividend");
+                bk::CashDividend cd;
+                // The spot drops at the open of the ex-date.
+                cd.time = !get(dd, "ex_date").is_none() ? time_of(dd["ex_date"], t0, who + " ex_date", "AM")
+                                                        : num(get(dd, "time"), who + " dividend time");
+                cd.amount = num(get(dd, "amount"), who + " dividend amount");
+                if (cd.time > 0.0) // paid already: in the spot
+                    u.dividends.push_back(cd);
+            }
+            if (!get(m, "vol").is_none())
+                u.vol = num(m["vol"], who + " vol");
+            if (!get(m, "vol_surface").is_none())
+            {
+                const py::dict s = as_dict(m["vol_surface"], who + " vol_surface");
+                for (const auto &t : get(s, "expiries"))
+                    u.vol_expiries.push_back(time_of(t, t0, who + " surface expiry"));
+                u.vol_strikes = nums(get(s, "strikes"), who + " surface strike");
+                for (const auto &row : get(s, "vols"))
+                    for (const auto &v : row)
+                        u.vols.push_back(num(v, who + " surface vol"));
+            }
+            r.underlyings.push_back(std::move(u));
+        }
+
+        const py::object positions = get(req, "positions");
+        for (const auto &ph : positions.is_none() ? py::list() : py::list(positions))
+        {
+            const py::dict p = as_dict(ph, "position");
+            bk::Position pos;
+            pos.key = str(get(p, "key"), "position key");
+            const std::string who = "position " + pos.key;
+            pos.underlying = str(get(p, "underlying"), who + " underlying");
+            const std::string kind = get(p, "instrument").is_none() ? "option" : str(p["instrument"], who + " instrument");
+            if (kind == "future")
+                pos.kind = bk::PositionKind::Future;
+            else if (kind != "option")
+                bad(who + ": instrument is 'option' or 'future'");
+            if (!get(p, "expiry_time").is_none())
+                pos.expiry = bk::year_fraction(t0, bk::utc_seconds(str(p["expiry_time"], who + " expiry_time")));
+            else
+            {
+                const std::string clock =
+                    get(p, "settlement_time").is_none() ? "PM" : str(p["settlement_time"], who + " settlement_time");
+                pos.expiry = bk::year_fraction(t0, bk::new_york_seconds(str(get(p, "expiry"), who + " expiry"), clock));
+            }
+            if (!get(p, "settlement_type").is_none())
+            {
+                const std::string st = str(p["settlement_type"], who + " settlement_type");
+                if (st != "cash" && st != "physical")
+                    bad(who + ": settlement_type is 'cash' or 'physical'");
+            }
+            pos.multiplier = get(p, "multiplier").is_none() ? 1.0 : num(p["multiplier"], who + " multiplier");
+            pos.quantity = num(get(p, "quantity"), who + " quantity");
+            if (pos.kind == bk::PositionKind::Option)
+            {
+                const std::string right = str(get(p, "right"), who + " right");
+                if (right != "C" && right != "P")
+                    bad(who + ": right is 'C' or 'P'");
+                pos.is_call = right == "C";
+                pos.strike = num(get(p, "strike"), who + " strike");
+                const std::string style =
+                    get(p, "exercise_style").is_none() ? "european" : str(p["exercise_style"], who + " exercise_style");
+                if (style != "european" && style != "american")
+                    bad(who + ": exercise_style is 'european' or 'american'");
+                pos.american = style == "american";
+                if (!get(p, "mark").is_none())
+                    pos.mark = num(p["mark"], who + " mark");
+                if (!get(p, "vol").is_none())
+                    pos.vol = num(p["vol"], who + " vol");
+            }
+            r.positions.push_back(std::move(pos));
+        }
+
+        const py::dict grid = as_dict(get(req, "grid"), "grid");
+        r.grid_spot_shocks = grid.contains("spot_shocks")
+                                 ? nums(grid["spot_shocks"], "grid spot shock")
+                                 : std::vector<Real>{-0.2, -0.1, -0.05, -0.02, -0.01, 0.0, 0.01, 0.02, 0.05, 0.1, 0.2};
+        r.grid_vol_shocks =
+            grid.contains("vol_shocks") ? nums(grid["vol_shocks"], "grid vol shock") : std::vector<Real>{-0.05, 0.0, 0.05, 0.1};
+
+        const py::object scenarios = get(req, "scenarios");
+        for (const auto &sh : scenarios.is_none() ? py::list() : py::list(scenarios))
+        {
+            const py::dict s = as_dict(sh, "scenario");
+            bk::Scenario sc;
+            sc.name = str(get(s, "name"), "scenario name");
+            const std::string who = "scenario " + sc.name;
+            if (!get(s, "spot_shock").is_none())
+                sc.spot_shock = num(s["spot_shock"], who + " spot_shock");
+            if (!get(s, "vol_shock").is_none())
+                sc.vol_shock = num(s["vol_shock"], who + " vol_shock");
+            for (const auto &[k, v] : as_dict(get(s, "spot_shocks"), who + " spot_shocks"))
+                sc.spot_shocks[py::str(k).cast<std::string>()] = num(v, who + " spot shock");
+            for (const auto &[k, v] : as_dict(get(s, "vol_shocks"), who + " vol_shocks"))
+                sc.vol_shocks[py::str(k).cast<std::string>()] = num(v, who + " vol shock");
+            r.scenarios.push_back(std::move(sc));
+        }
+
+        if (!get(req, "threads").is_none())
+            r.settings.threads = req["threads"].cast<int>();
+        const py::dict pde = as_dict(get(req, "pde"), "pde");
+        if (pde.contains("space_steps"))
+            r.settings.pde_space_steps = pde["space_steps"].cast<int>();
+        if (pde.contains("time_steps"))
+            r.settings.pde_time_steps = pde["time_steps"].cast<int>();
+        return r;
+    }
+
+    py::dict dollars(const bk::DollarRisk &d, bool shares = true)
+    {
+        py::dict o;
+        o["value"] = d.value;
+        if (shares)
+        {
+            o["delta_shares"] = d.delta_shares;
+            o["gamma_shares_1pct"] = d.gamma_shares_1pct;
+        }
+        o["delta_dollars"] = d.delta_dollars;
+        o["gamma_dollars_1pct"] = d.gamma_dollars_1pct;
+        o["vega_dollars"] = d.vega_dollars;
+        o["theta_dollars"] = d.theta_dollars;
+        return o;
+    }
+
+    py::list nested(const std::vector<Real> &flat, std::size_t nv)
+    {
+        py::list rows;
+        for (std::size_t i = 0; nv > 0 && i < flat.size() / nv; ++i)
+        {
+            py::list row;
+            for (std::size_t j = 0; j < nv; ++j)
+                row.append(flat[i * nv + j]);
+            rows.append(row);
+        }
+        return rows;
+    }
+
+    py::dict value_book_py(const py::dict &request)
+    {
+        double t0 = 0.0;
+        const bk::Request req = parse(request, t0);
+        bk::Result res;
+        {
+            py::gil_scoped_release release;
+            res = bk::value_book(req);
+        }
+        const std::size_t nv = req.grid_vol_shocks.size();
+
+        py::dict positions;
+        for (const bk::PositionResult &p : res.positions)
+        {
+            py::dict o;
+            o["underlying"] = p.underlying;
+            o["method"] = p.method;
+            o["diagnostics"] = p.diagnostics;
+            o["time_to_expiry"] = p.time_to_expiry;
+            o["rate"] = p.rate;
+            o["forward"] = p.forward;
+            o["price"] = p.price;
+            o["implied_vol"] = p.implied_vol;
+            o["vol_source"] = p.vol_source;
+            o["delta"] = p.delta;
+            o["gamma"] = p.gamma;
+            o["vega"] = p.vega;
+            o["theta"] = p.theta;
+            o["discretisation_bias"] = p.discretisation_bias ? py::object(py::float_(*p.discretisation_bias))
+                                                             : py::object(py::none());
+            o["dollars"] = dollars(p.dollars);
+            o["grid_prices"] = nested(p.grid_prices, nv);
+            o["grid_pnl"] = nested(p.grid_pnl, nv);
+            py::dict sc;
+            for (std::size_t k = 0; k < req.scenarios.size(); ++k)
+                sc[py::str(req.scenarios[k].name)] = p.scenario_pnl[k];
+            o["scenarios"] = sc;
+            positions[py::str(p.key)] = o;
+        }
+
+        py::dict underlyings;
+        for (const bk::AggregateResult &a : res.underlyings)
+        {
+            py::dict o = dollars(a.dollars);
+            o["spot"] = a.spot;
+            o["grid_pnl"] = nested(a.grid_pnl, nv);
+            py::dict sc;
+            for (std::size_t k = 0; k < req.scenarios.size(); ++k)
+                sc[py::str(req.scenarios[k].name)] = a.scenario_pnl[k];
+            o["scenarios"] = sc;
+            underlyings[py::str(a.key)] = o;
+        }
+
+        py::dict scenarios;
+        for (std::size_t k = 0; k < req.scenarios.size(); ++k)
+            scenarios[py::str(req.scenarios[k].name)] = res.total.scenario_pnl[k];
+
+        py::dict grid;
+        grid["spot_shocks"] = req.grid_spot_shocks;
+        grid["vol_shocks"] = req.grid_vol_shocks;
+        grid["pnl"] = nested(res.total.grid_pnl, nv);
+
+        const std::string canonical = bk::canonical_request(req);
+        py::dict build;
+        build["build_sha"] = std::string(QM_BUILD_SHA);
+        build["library"] = "quantmodeling";
+
+        py::dict replay;
+        replay["build_sha"] = std::string(QM_BUILD_SHA);
+        replay["digest"] = bk::fnv1a64_hex(canonical);
+        replay["canonical_request"] = canonical;
+        replay["request"] = py::module_::import("copy").attr("deepcopy")(request);
+
+        py::dict out;
+        out["positions"] = positions;
+        out["underlyings"] = underlyings;
+        out["total"] = dollars(res.total.dollars, false);
+        out["scenarios"] = scenarios;
+        out["grid"] = grid;
+        out["build_info"] = build;
+        out["replay"] = replay;
+        return out;
+    }
+
+    py::dict replay_book_py(const py::dict &record)
+    {
+        if (!record.contains("request") || !record.contains("digest"))
+            bad("a replay record holds 'request' and 'digest' (the 'replay' entry of an answer)");
+        py::dict out = value_book_py(py::reinterpret_borrow<py::dict>(record["request"]));
+        py::dict check;
+        const std::string digest = out["replay"]["digest"].cast<std::string>();
+        check["digest_matches"] = digest == record["digest"].cast<std::string>();
+        check["same_build"] =
+            record.contains("build_sha") && record["build_sha"].cast<std::string>() == std::string(QM_BUILD_SHA);
+        out["replay_check"] = check;
+        return out;
+    }
+} // namespace
+
+void register_book(py::module_ &m)
+{
+    m.def("value_book", &value_book_py, py::arg("request"),
+          "Value a book of equity options and futures (#566, docs/book_valuation.md): per position the mark, "
+          "implied vol, method and greeks (per unit and in dollars), a spot x vol grid and named scenarios, "
+          "summed per underlying and for the book, with a replay record. Deterministic whatever 'threads'.");
+    m.def("replay_book", &replay_book_py, py::arg("record"),
+          "Re-run the 'replay' record of a value_book answer: the same numbers bit for bit on the same build; "
+          "'replay_check' says whether the build and the request's digest match.");
+}

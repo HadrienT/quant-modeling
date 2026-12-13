@@ -42,6 +42,14 @@ namespace quantModeling::pde
     void shift_values(const Grid1D &grid, std::vector<Real> &u, Real c, const PdeKnockOut *ko,
                       std::size_t offset = 0, std::size_t stride = 1);
 
+    /// A cash dividend on a grid x = ln(S/F(t)): the values just before the
+    /// ex-date, U(t-, x), from those just after, U(t+, x'), where the spot
+    /// drops by D = F(t-) - F(t+) whatever its level:
+    /// F(t+) e^{x'} = max(F(t-) e^x - D, 0). Linear in y = e^x, the end
+    /// cells' lines extended beyond the grid (exact for the linear-in-S
+    /// tails), as shift_values.
+    void cash_dividend_values(const Grid1D &grid, std::vector<Real> &u, Real forward_before, Real forward_after);
+
     /// A discrete knock-out's date on one line (x = ln(S/S0)): beyond a
     /// barrier, the rebate; on it, the mean of both sides.
     void knock_out(const Grid1D &grid, std::vector<Real> &u, const PdeKnockOut &ko, Real S0,

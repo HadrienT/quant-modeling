@@ -409,6 +409,9 @@ namespace quantModeling::pde
         const PdeKnockOut *ko = problem.knock_out ? &*problem.knock_out : nullptr;
         if (ko != nullptr && problem.exercise)
             throw std::invalid_argument("solve_pde_2d: a knock-out with early exercise is not supported");
+        if (!problem.cash_dividend_times.empty())
+            throw std::invalid_argument("solve_pde_2d: cash dividends are not supported (proportional ones are, "
+                                        "as jumps of the forward curve)");
         const auto &h = model.heston;
         if (!(h.kappa >= 0.0 && h.theta >= 0.0 && h.xi >= 0.0 && h.v0 >= 0.0 && std::abs(h.rho) <= 1.0))
             throw std::invalid_argument("solve_pde_2d: invalid Heston parameters");

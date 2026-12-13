@@ -50,6 +50,7 @@ namespace quantModeling
                 { return std::max(call ? S - K : K - S, Real(0.0)); };
             if (!in.fixed_payout)
                 p.kinks = {K};
+            p.cash_dividend_times = in.cash_dividend_times;
             std::string &label = product.label;
             label = in.fixed_payout ? std::string("fixed payout")
                                     : std::string(in.digital ? "digital " : "") + (call ? "call" : "put");
@@ -78,6 +79,8 @@ namespace quantModeling
             const bool has_barrier = in.lower_barrier > 0.0 || in.upper_barrier > 0.0;
             if (has_barrier)
             {
+                if (!in.cash_dividend_times.empty())
+                    throw InvalidInput("price_pde_local_vol: a barrier with cash dividends is not supported");
                 if (p.exercise)
                     throw InvalidInput("price_pde_local_vol: a barrier with early exercise is not supported");
                 pde::PdeKnockOut ko;
@@ -127,6 +130,14 @@ namespace quantModeling
 
         ForwardCurve curve_of(const PdeLocalVolInput &in)
         {
+            if (!in.cash_dividend_times.empty())
+            {
+                if (!in.forward_times.empty())
+                    throw InvalidInput("PDE pricing: cash dividends build their own curve from the flat rate and "
+                                       "dividend yield; forward_times must be empty");
+                return cash_dividend_forward_curve(in.spot, in.rate, in.dividend, in.cash_dividend_times,
+                                                   in.cash_dividend_amounts, in.maturity);
+            }
             return in.forward_times.empty() ? ForwardCurve::flat(in.spot, in.rate, in.dividend)
                                             : ForwardCurve::from_pillars(in.spot, in.forward_times, in.forwards,
                                                                          in.forward_dfs);
@@ -160,10 +171,10 @@ namespace quantModeling
         if (in.space_steps < 16 || in.time_steps < 4)
             throw InvalidInput("price_pde_local_vol: needs space_steps >= 16 and time_steps >= 4");
 
-        const ForwardCurve curve = in.forward_times.empty()
-                                       ? ForwardCurve::flat(in.spot, in.rate, in.dividend)
-                                       : ForwardCurve::from_pillars(in.spot, in.forward_times, in.forwards,
-                                                                    in.forward_dfs);
+        const ForwardCurve curve = curve_of(in);
+        if (!in.cash_dividend_times.empty() && !in.surface.sigma_loc_flat.empty())
+            throw InvalidInput("price_pde_local_vol: cash dividends take a flat vol (a local-vol surface needs "
+                               "Buehler's pure process, not implemented)");
         std::unique_ptr<IVolatility> vol;
         if (in.surface.sigma_loc_flat.empty())
         {

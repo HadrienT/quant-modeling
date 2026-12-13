@@ -187,6 +187,7 @@ target_sources(quantModeling
         src/engines/analytic/schwartz_smith.cpp
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
+        src/pricers/book_valuation.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_vanilla.cpp
@@ -469,6 +470,8 @@ if(QM_BUILD_TESTS)
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEBarrier.cpp
+    tests/testPDECashDividend.cpp
+    tests/testBookValuation.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
