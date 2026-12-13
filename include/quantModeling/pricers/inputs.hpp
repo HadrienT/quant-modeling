@@ -5,7 +5,6 @@
 #include "quantModeling/instruments/equity/asian.hpp"
 #include "quantModeling/instruments/equity/barrier.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
-#include "quantModeling/instruments/equity/lookback.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include <string>
 #include <vector>
@@ -53,12 +52,6 @@ namespace quantModeling
         int pde_space_steps = 100; // For PDE
         int pde_time_steps = 100;  // For PDE
 
-        // Monte-Carlo (Longstaff-Schwartz on a script, #313)
-        int n_paths = 100000;
-        int seed = 1;
-        int exercise_per_year = 50; ///< Bermudan dates a year standing for continuous exercise
-        bool compute_greeks = true;
-        int threads = 1; ///< PricingSettings::mc_threads: 0 = the available CPUs, at most 16
         /// The binomial engine's lattice: BBSR, whose error at 250 steps is
         /// below CRR's at 2000 on Longstaff-Schwartz's puts (#487). Last, so
         /// that positional initialisers of the fields above still compile.
@@ -76,10 +69,7 @@ namespace quantModeling
         bool is_call;
         AsianAverageType average_type = AsianAverageType::Arithmetic;
 
-        int n_paths = 200000;
-        int seed = 1;
-        Real mc_epsilon = 0.0;
-        bool compute_greeks = true; ///< false: price only (Monte-Carlo)
+        bool compute_greeks = true; ///< false: price only (PDE)
     };
 
     struct EquityFutureInput
@@ -105,16 +95,12 @@ namespace quantModeling
         Real barrier_level = 0.0;
         Real rebate = 0.0;
         int n_steps = 0; ///< 0 = auto (52×T steps/yr, i.e. weekly monitoring)
+        /// true: continuous monitoring (Reiner-Rubinstein); false: the barrier
+        /// is watched on the n_steps dates only (the quadrature of #490).
         bool brownian_bridge = true;
 
-        // Barrier uses 9 FD path variants per MC path (CRN Greeks),
-        // so a lower default keeps latency manageable.
-        int n_paths = 50000;
-        /// false: price only, one simulation a path instead of nine (the
-        /// bumped variants of the Greeks are skipped; Greeks come back empty).
+        /// false: price only (the dated quadrature skips its Greeks).
         bool compute_greeks = true;
-        int seed = 1;
-        Real mc_epsilon = 0.0;
         /// The PDE engine's grid (EngineKind::PDEFiniteDifference).
         int pde_space_steps = 800;
         int pde_time_steps = 400;
@@ -133,49 +119,6 @@ namespace quantModeling
         Real cash_amount = 1.0; ///< used only for CashOrNothing
         int pde_space_steps = 400;
         int pde_time_steps = 200;
-    };
-
-    struct LookbackBSInput
-    {
-        Real spot;
-        Real strike;
-        Time maturity;
-        Real rate;
-        Real dividend;
-        Real vol;
-        bool is_call;
-        LookbackStyle style = LookbackStyle::FixedStrike;
-        // extremum selects S_max or S_min for fixed-strike payoffs.
-        // For floating-strike options the relevant extremum is derived from is_call
-        // (Float Call -> S_min, Float Put -> S_max) and this field is ignored.
-        LookbackExtremum extremum = LookbackExtremum::Maximum;
-        int n_steps = 0; ///< monitoring steps per path; 0 = auto (252 × T)
-
-        int n_paths = 200000;
-        int seed = 1;
-        bool mc_antithetic = true;
-        Real mc_epsilon = 0.0;      ///< reserved for future FD-Greeks use
-        bool compute_greeks = true; ///< false: price only
-    };
-
-    struct BasketBSInput
-    {
-        /// Per-asset parameters (all vectors must have the same length n >= 2)
-        std::vector<Real> spots;     ///< S0_i
-        std::vector<Real> vols;      ///< sigma_i
-        std::vector<Real> dividends; ///< q_i
-        std::vector<Real> weights;   ///< w_i  (should sum to 1)
-        /// Correlation matrix (n×n).  If empty, the identity matrix is used (zero pairwise correlation).
-        std::vector<std::vector<Real>> correlations;
-
-        Real strike = 100.0;
-        Time maturity = 1.0;
-        Real rate = 0.05;
-        bool is_call = true;
-
-        int n_paths = 200000;
-        int seed = 1;
-        bool mc_antithetic = true;
     };
 
     struct ZeroCouponBondInput
@@ -199,13 +142,13 @@ namespace quantModeling
     };
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  Local-vol surface params — embedded inside every *LocalVol* input struct
+    //  Local-vol surface params — the grid PdeLocalVolInput carries
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
      * @brief Reusable sub-struct carrying the Dupire σ_loc(K,T) grid.
      *
-     * Embed this inside any instrument-specific LocalVol input struct.
+     * PdeLocalVolInput carries it.
      * Grid layout: sigma_loc_flat[i * T_grid.size() + j] = σ_loc(K_grid[i], T_grid[j]).
      */
     struct LocalVolSurface
@@ -213,64 +156,6 @@ namespace quantModeling
         std::vector<Real> K_grid;         ///< Strictly increasing strike axis
         std::vector<Real> T_grid;         ///< Strictly increasing time axis
         std::vector<Real> sigma_loc_flat; ///< K-major flattened σ_loc values
-    };
-
-    struct BarrierLocalVolInput
-    {
-        Real spot;
-        Real strike;
-        Time maturity;
-        Real rate;
-        Real dividend;
-        bool is_call;
-        BarrierType barrier_type = BarrierType::DownAndOut;
-        Real barrier_level = 0.0;
-        Real rebate = 0.0;
-        int n_steps = 0; ///< 0 = auto (52 × T steps/yr)
-        bool brownian_bridge = true;
-
-        LocalVolSurface surface;
-
-        int n_paths = 50000;
-        /// false: price only (see BarrierBSInput::compute_greeks).
-        bool compute_greeks = true;
-        int seed = 1;
-    };
-
-    struct LookbackLocalVolInput
-    {
-        Real spot;
-        Real strike;
-        Time maturity;
-        Real rate;
-        Real dividend;
-        bool is_call;
-        LookbackStyle style = LookbackStyle::FixedStrike;
-        LookbackExtremum extremum = LookbackExtremum::Maximum;
-        int n_steps = 0; ///< 0 = auto (252 × T steps/yr)
-
-        LocalVolSurface surface;
-
-        int n_paths = 200000;
-        int seed = 1;
-        bool mc_antithetic = true;
-    };
-
-    struct AsianLocalVolInput
-    {
-        Real spot;
-        Real strike;
-        Time maturity;
-        Real rate;
-        Real dividend;
-        bool is_call;
-        AsianAverageType average_type = AsianAverageType::Arithmetic;
-
-        LocalVolSurface surface;
-
-        int n_paths = 200000;
-        int seed = 1;
-        bool mc_antithetic = true;
     };
 
     /**
@@ -344,42 +229,6 @@ namespace quantModeling
         int t_steps = 100;
     };
 
-    /**
-     * @brief Input for Dupire local-vol MC pricing (European vanilla).
-     *
-     * The local-vol surface is passed as a pre-evaluated grid so that the
-     * Python calibration pipeline (fetcher → cleaner → iv_surface → dupire)
-     * can run in Python while the hot MC loop runs in C++.
-     *
-     * Grid layout: sigma_loc_flat[i * n_T + j] = σ_loc(K_grid[i], T_grid[j]).
-     * The C++ engine bilinearly interpolates on this grid for every Euler step.
-     */
-    struct LocalVolInput
-    {
-        Real spot = 100.0;
-        Real strike = 100.0;
-        Real maturity = 1.0;
-        Real rate = 0.05;
-        Real dividend = 0.0;
-        bool is_call = true;
-
-        /// K axis of the local-vol grid (strictly increasing)
-        std::vector<Real> K_grid;
-        /// T axis of the local-vol grid (strictly increasing, ≥ 1 element)
-        std::vector<Real> T_grid;
-        /**
-         * Flattened σ_loc values, row-major (K-major):
-         *   sigma_loc_flat[i * T_grid.size() + j] = σ_loc(K_grid[i], T_grid[j])
-         */
-        std::vector<Real> sigma_loc_flat;
-
-        int n_paths = 50000;
-        int n_steps_per_year = 252;
-        int seed = 1;
-        bool mc_antithetic = true;
-        bool compute_greeks = true;
-    };
-
     // ─────────────────────────────────────────────────────────────────────────
     //  Short-rate model inputs
     // ─────────────────────────────────────────────────────────────────────────
@@ -429,9 +278,6 @@ namespace quantModeling
         Real strike;          ///< option strike K
         bool is_call = true;
         Real notional = 1.0;
-
-        int n_paths = 200000; ///< MC paths (used only by MC engine)
-        int seed = 1;
     };
 
     /**
@@ -448,57 +294,11 @@ namespace quantModeling
         Real strike;                ///< cap/floor rate K
         bool is_cap = true;
         Real notional = 1.0;
-
-        int n_paths = 200000;
-        int seed = 1;
     };
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  Structured products inputs
+    //  Short-rate caplet input
     // ─────────────────────────────────────────────────────────────────────────
-
-    /**
-     * @brief Input for pricing an Autocallable note under Black-Scholes.
-     */
-    struct AutocallBSInput
-    {
-        Real spot;
-        Real rate;
-        Real dividend = 0.0;
-        Real vol;
-        std::vector<Time> observation_dates; ///< T_1, ..., T_n  (sorted, > 0)
-        Real autocall_barrier;               ///< fraction of S0 (e.g. 1.0 = ATM)
-        Real coupon_barrier;                 ///< fraction of S0 for coupon trigger
-        Real put_barrier;                    ///< fraction of S0 for knock-in put
-        Real coupon_rate;                    ///< per-period coupon as fraction of notional
-        Real notional = 1000.0;
-        bool memory_coupon = true;
-        bool ki_continuous = false; ///< continuous vs. terminal KI monitoring
-
-        int n_paths = 200000;
-        int seed = 1;
-    };
-
-    /**
-     * @brief Input for pricing a Himalaya (Mountain) option under multi-asset BS.
-     */
-    struct MountainBSInput
-    {
-        std::vector<Real> spots;     ///< S0_i
-        std::vector<Real> vols;      ///< σ_i
-        std::vector<Real> dividends; ///< q_i
-        /// Correlation matrix (n×n).  Empty → identity.
-        std::vector<std::vector<Real>> correlations;
-
-        std::vector<Time> observation_dates; ///< one per asset
-        Real strike = 0.0;                   ///< strike on average return
-        bool is_call = true;
-        Real rate = 0.05;
-        Real notional = 100.0;
-
-        int n_paths = 200000;
-        int seed = 1;
-    };
 
     /**
      * @brief Input for pricing a standalone Caplet/Floorlet under a short-rate model.
@@ -515,9 +315,6 @@ namespace quantModeling
         Real strike; ///< cap/floor rate K
         bool is_cap = true;
         Real notional = 1.0;
-
-        int n_paths = 200000; ///< MC paths (used only by MC engine)
-        int seed = 1;
     };
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -537,52 +334,6 @@ namespace quantModeling
         Real strike_var; ///< K_var (annualised variance strike)
         Real notional = 100.0;
         std::vector<Time> observation_dates; ///< optional discrete schedule
-
-        int n_paths = 200000;
-        int seed = 1;
-    };
-
-    /**
-     * @brief Input for pricing a volatility swap under Black-Scholes.
-     */
-    struct VolatilitySwapBSInput
-    {
-        Real spot;
-        Real rate;
-        Real dividend = 0.0;
-        Real vol;
-        Time maturity;
-        Real strike_vol; ///< K_vol (annualised vol strike)
-        Real notional = 100.0;
-        std::vector<Time> observation_dates; ///< optional discrete schedule
-
-        int n_paths = 200000;
-        int seed = 1;
-    };
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Dispersion products inputs
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /**
-     * @brief Input for pricing a dispersion swap under multi-asset BS.
-     */
-    struct DispersionBSInput
-    {
-        std::vector<Real> spots;                     ///< S0_i
-        std::vector<Real> vols;                      ///< σ_i
-        std::vector<Real> dividends;                 ///< q_i
-        std::vector<Real> weights;                   ///< index constituent weights (sum to 1)
-        std::vector<std::vector<Real>> correlations; ///< n×n correlation matrix
-
-        Time maturity;
-        Real strike_spread = 0.0; ///< K_spread (annualised variance spread)
-        Real rate = 0.05;
-        Real notional = 100.0;
-        std::vector<Time> observation_dates; ///< optional
-
-        int n_paths = 200000;
-        int seed = 1;
     };
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -628,10 +379,6 @@ namespace quantModeling
         Real correlation;   ///< ρ(S, X), X = domestic per foreign
         Real fx_rate = 1.0; ///< X̄, the fixed conversion rate (domestic per foreign)
         bool is_call = true;
-
-        int n_paths = 200000;
-        int seed = 1;
-        Real mc_epsilon = 0.0;
     };
 
     struct FXOptionInput
@@ -679,30 +426,6 @@ namespace quantModeling
         Time maturity;
         bool is_call = true;
         Real notional = 1.0;
-    };
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Rainbow (worst-of / best-of) options inputs
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /**
-     * @brief Input for pricing worst-of or best-of options under multi-asset BS.
-     */
-    struct RainbowBSInput
-    {
-        std::vector<Real> spots;                     ///< S0_i
-        std::vector<Real> vols;                      ///< σ_i
-        std::vector<Real> dividends;                 ///< q_i
-        std::vector<std::vector<Real>> correlations; ///< n×n (empty → identity)
-
-        Time maturity;
-        Real strike = 1.0; ///< performance strike (1.0 = ATM)
-        bool is_call = true;
-        Real rate = 0.05;
-        Real notional = 100.0;
-
-        int n_paths = 200000;
-        int seed = 1;
     };
 
 } // namespace quantModeling

@@ -36,7 +36,7 @@ namespace quantModeling
         T reiner_rubinstein(BarrierType type, bool is_call, const T &S, Real K, const T &H, Real R, const T &tau,
                             const T &r, const T &q, const T &v)
         {
-            using std::exp, std::log, std::pow, std::sqrt;
+            using std::exp, std::log, std::sqrt;
             const bool up = type == BarrierType::UpAndIn || type == BarrierType::UpAndOut;
             const bool in = type == BarrierType::UpAndIn || type == BarrierType::DownAndIn;
             const T b = r - q;
@@ -61,15 +61,39 @@ namespace quantModeling
             const T y1 = log(H * H / (S * K)) / sd + (1.0 + mu) * sd;
             const T y2 = log(H / S) / sd + (1.0 + mu) * sd;
             const T carry = exp((b - r) * tau);
-            const T hs2mu1 = pow(H / S, 2.0 * (mu + 1.0));
-            const T hs2mu = pow(H / S, 2.0 * mu);
+
+            // The reflected terms (H/S)^{2 mu + 2 delta} N(eta (y - (1 - delta) sd)),
+            // delta = 1 or 0, y = y1 or y2. At a small vol the power overflows
+            // and the CDF underflows: their product, finite, is exp(E + g(z)),
+            // g(z) = ln N(z) + z^2 / 2 (jet::log_mills_cdf) and E = alpha h - z^2 / 2
+            // written out (#589). With h = ln(H/S), k = ln(K/S), the 1 / v^2
+            // part of E is a sum of squares, so no two large numbers cancel:
+            //   y1: E = -[(k - b tau)^2 + 4 h (h - k)] / (2 v^2 tau) + (delta - 1/2) (k - b tau)
+            //           - (delta - 1/2)^2 v^2 tau / 2,
+            //   y2: the same with (h - b tau)^2 and (h - b tau).
+            const T h = log(H / S);
+            const T k = T(std::log(K)) - log(S);
+            const T v2tau = v * v * tau;
+            auto reflected = [&](const T &y, Real delta, const T &square, const T &linear)
+            {
+                const T z = eta * (y - (1.0 - delta) * sd);
+                if (jet::value_of(z) >= 0.0)
+                    return T(exp((2.0 * mu + 2.0 * delta) * h)) * N(z);
+                const T E = -square / (2.0 * v2tau) + (delta - 0.5) * linear - (delta - 0.5) * (delta - 0.5) * v2tau / 2.0;
+                return T(exp(E + jet::log_mills_cdf(z)));
+            };
+            const T k_drift = k - b * tau, h_drift = h - b * tau;
+            const T square1 = k_drift * k_drift + 4.0 * h * (h - k);
+            const T square2 = h_drift * h_drift;
 
             const T A = phi * S * carry * N(phi * x1) - phi * K * disc * N(phi * x1 - phi * sd);
             const T B = phi * S * carry * N(phi * x2) - phi * K * disc * N(phi * x2 - phi * sd);
-            const T C = phi * S * carry * hs2mu1 * N(eta * y1) - phi * K * disc * hs2mu * N(eta * y1 - eta * sd);
-            const T D = phi * S * carry * hs2mu1 * N(eta * y2) - phi * K * disc * hs2mu * N(eta * y2 - eta * sd);
+            const T C = phi * S * carry * reflected(y1, 1.0, square1, k_drift) -
+                        phi * K * disc * reflected(y1, 0.0, square1, k_drift);
+            const T D = phi * S * carry * reflected(y2, 1.0, square2, h_drift) -
+                        phi * K * disc * reflected(y2, 0.0, square2, h_drift);
             // The knock-in's rebate, paid at maturity when never touched.
-            const T E = R * disc * (N(eta * x2 - eta * sd) - hs2mu * N(eta * y2 - eta * sd));
+            const T E = R * disc * (N(eta * x2 - eta * sd) - reflected(y2, 0.0, square2, h_drift));
             // The knock-out's rebate, paid at maturity when touched.
             const T F = R * disc - E;
 

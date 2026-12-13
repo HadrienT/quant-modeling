@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/models/rates/cir.hpp"
 #include "quantModeling/models/rates/short_rate_model.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
@@ -41,6 +42,12 @@ namespace quantModeling
                 throw InvalidInput("ShortRateSimModel: no short-rate model");
             if (!(max_dt_ > 0.0))
                 throw InvalidInput("ShortRateSimModel: max_dt must be positive");
+            // Below Feller the mass near r = 0 is large, and the reflected
+            // Euler step is not the CIR transition there: refuse rather than
+            // price with an unmeasured bias (#544; an exact or QE step, #517).
+            if (const auto *cir = dynamic_cast<const CIRModel *>(model_.get()); cir && !cir->feller_satisfied())
+                throw InvalidInput("ShortRateSimModel: CIR parameters break the Feller condition (2ab < sigma^2), "
+                                   "where the Monte Carlo's Euler step is biased; use the analytic engine");
         }
 
         std::size_t n_underlyings() const override { return 1; }

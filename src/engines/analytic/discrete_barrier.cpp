@@ -4,6 +4,8 @@
 #include "quantModeling/utils/gauss_legendre.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -87,33 +89,19 @@ namespace quantModeling
             return D * (itm + c.R * Phi(T((b - mean) / s)));
         }
 
-        /// The quadrature nodes and weights on [lo, hi]: panels that start
-        /// on lo (the barrier, unless it is out of reach).
-        struct Layout
+        /// The quadrature grid: panels of width w from lo (the barrier, unless
+        /// it is out of reach), sixteen Gauss-Legendre nodes each, numbered
+        /// (panel, node). It is never stored: at a small vol the drift spans
+        /// millions of panels while the density of one date covers a few
+        /// dozen (#589), so each date works on its own window of panels.
+        struct Grid
         {
-            std::vector<Real> y, w;
-        };
+            Real lo, w;
+            std::int64_t panels;
+            std::array<Real, GaussLegendre16::kNodes> x, weight; ///< nodes on [-1, 1], increasing
 
-        Layout make_layout(Real lo, Real hi, Real s)
-        {
-            static const GaussLegendre16 rule;
-            const int panels = std::max(1, static_cast<int>(std::ceil((hi - lo) / (kPanelDeviations * s))));
-            const Real width = (hi - lo) / panels;
-            Layout l;
-            l.y.reserve(static_cast<std::size_t>(panels) * GaussLegendre16::kNodes);
-            l.w.reserve(l.y.capacity());
-            for (int p = 0; p < panels; ++p)
-            {
-                const Real middle = lo + (p + 0.5) * width;
-                // The rule's nodes are in decreasing order: walk them backwards.
-                for (int i = GaussLegendre16::kNodes - 1; i >= 0; --i)
-                {
-                    l.y.push_back(middle + 0.5 * width * rule.node[i]);
-                    l.w.push_back(0.5 * width * rule.weight[i]);
-                }
-            }
-            return l;
-        }
+            Real y(std::int64_t p, int a) const { return lo + (static_cast<Real>(p) + 0.5 + 0.5 * x[a]) * w; }
+        };
 
         struct Parameters
         {
@@ -125,77 +113,132 @@ namespace quantModeling
             Real v, dy, dyy; ///< the knock-out's value and its derivatives in y at the spot
         };
 
-        /// The knock-out by the backward recursion, m >= 2, on a given layout.
-        Value knock_out(const Contract &c, const Parameters &p, const Layout &l)
+        /// The panels [first, last) where date k's density lives: around its
+        /// mean k mu, ten total deviations, the measure tilt and the kernel's
+        /// reach either side.
+        struct Window
         {
+            std::int64_t first = 0, last = 0;
+            std::size_t size() const { return static_cast<std::size_t>(std::max<std::int64_t>(last - first, 0)); }
+        };
+
+        Window window_for(const Grid &g, Real centre, Real half_width)
+        {
+            Window win;
+            win.first = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::floor((centre - half_width - g.lo) / g.w)));
+            win.last = std::min<std::int64_t>(g.panels,
+                                              static_cast<std::int64_t>(std::ceil((centre + half_width - g.lo) / g.w)));
+            return win;
+        }
+
+        /// The knock-out by the backward recursion, m >= 2, on a given grid.
+        Value knock_out(const Contract &c, const Parameters &p, const Grid &g)
+        {
+            constexpr int kN = GaussLegendre16::kNodes;
             const int m = c.m;
             const Real dt = p.T / m, s = p.sigma * std::sqrt(dt);
             const Real mu = c.sgn * (p.r - p.q - 0.5 * p.sigma * p.sigma) * dt;
             const Real D = std::exp(-p.r * dt);
             const Real b = c.sgn * std::log(c.H / p.S), k = c.sgn * std::log(c.K / p.S);
-            const std::size_t n = l.y.size();
+            const Real half_width = p.sigma * p.sigma * p.T + kDomainDeviations * p.sigma * std::sqrt(p.T) +
+                                    kKernelDeviations * s;
+
+            // The kernel D w_j phi((y_j - y_i - mu) / s) / s from node (p, a)
+            // to node (p + d, a'): the panels are equal, so it depends on a and
+            // on t = (d - d_first) 16 + a' only. Row a keeps the t where
+            // |y_j - y_i - mu| <= reach, a contiguous range.
+            const Real reach = kKernelDeviations * s;
+            const std::int64_t d_first = static_cast<std::int64_t>(std::floor((mu - reach) / g.w)) - 1;
+            const std::int64_t d_last = static_cast<std::int64_t>(std::ceil((mu + reach) / g.w)) + 1;
+            const std::size_t n_t = static_cast<std::size_t>(d_last - d_first + 1) * kN;
+            std::vector<Real> kernel(kN * n_t, 0.0);
+            std::array<std::size_t, kN> t_lo{}, t_hi{};
+            // d_first w - mu once, the small rest per entry: at a small vol
+            // d w and mu are many s each, and rounding them per entry would
+            // move the nodes by different fractions of s.
+            const Real shift = static_cast<Real>(d_first) * g.w - mu;
+            for (int a = 0; a < kN; ++a)
+            {
+                t_lo[a] = n_t;
+                t_hi[a] = 0;
+                for (std::size_t t = 0; t < n_t; ++t)
+                {
+                    const std::int64_t d = d_first + static_cast<std::int64_t>(t / kN);
+                    const int a2 = static_cast<int>(t % kN);
+                    const Real gap = shift + (static_cast<Real>(d - d_first) + 0.5 * (g.x[a2] - g.x[a])) * g.w;
+                    if (std::abs(gap) > reach)
+                        continue;
+                    kernel[a * n_t + t] = D * 0.5 * g.w * g.weight[a2] * phi(gap / s) / s;
+                    t_lo[a] = std::min(t_lo[a], t);
+                    t_hi[a] = t + 1;
+                }
+            }
+            // D Phi((b - y - mu) / s), the probability of dying over the next
+            // interval: zero to the last bit beyond 40 deviations.
+            auto dies = [&](Real y)
+            {
+                const Real u = (b - y - mu) / s;
+                return u < -40.0 ? 0.0 : D * Phi(u);
+            };
 
             // The value on the last monitoring date before maturity.
-            std::vector<Real> v(n), next(n);
-            for (std::size_t j = 0; j < n; ++j)
-                v[j] = last_interval<Real>(c, l.y[j], p.S, b, k, mu, s, D);
+            Window win = window_for(g, (m - 1) * mu, half_width);
+            std::vector<Real> v(win.size() * kN), next;
+            for (std::int64_t pp = win.first; pp < win.last; ++pp)
+                for (int a = 0; a < kN; ++a)
+                    v[static_cast<std::size_t>(pp - win.first) * kN + a] =
+                        last_interval<Real>(c, g.y(pp, a), p.S, b, k, mu, s, D);
 
-            if (m > 2)
+            // From date t_{k+1} back to t_k, k = m - 2 .. 1; the rebate of a
+            // path that dies on t_{k+1} is worth R e^{-r (T - t_{k+1})}.
+            for (int date = m - 2; date >= 1; --date)
             {
-                // The band of the kernel D w_j phi((y_j - y_i - mu) / s) / s,
-                // and the probability of dying over one interval from y_i.
-                const Real reach = kKernelDeviations * s;
-                std::vector<std::size_t> first(n), count(n), offset(n + 1, 0);
-                for (std::size_t i = 0; i < n; ++i)
+                const Real rebate = c.R * std::exp(-p.r * (m - date - 1) * dt);
+                const Window here = window_for(g, date * mu, half_width);
+                next.assign(here.size() * kN, 0.0);
+                const std::int64_t n_v = static_cast<std::int64_t>(v.size());
+                for (std::int64_t pp = here.first; pp < here.last; ++pp)
                 {
-                    const auto lo = std::lower_bound(l.y.begin(), l.y.end(), l.y[i] + mu - reach);
-                    const auto hi = std::upper_bound(lo, l.y.end(), l.y[i] + mu + reach);
-                    first[i] = static_cast<std::size_t>(lo - l.y.begin());
-                    count[i] = static_cast<std::size_t>(hi - lo);
-                    offset[i + 1] = offset[i] + count[i];
-                }
-                std::vector<Real> kernel(offset[n]), dies(n);
-                for (std::size_t i = 0; i < n; ++i)
-                {
-                    Real *row = kernel.data() + offset[i];
-                    for (std::size_t t = 0; t < count[i]; ++t)
+                    // Node t of a row sits at index base + t of v.
+                    const std::int64_t base = (pp + d_first - win.first) * kN;
+                    for (int a = 0; a < kN; ++a)
                     {
-                        const std::size_t j = first[i] + t;
-                        row[t] = D * l.w[j] * phi((l.y[j] - l.y[i] - mu) / s) / s;
-                    }
-                    dies[i] = D * Phi((b - l.y[i] - mu) / s);
-                }
-                // From date t_{k+1} back to t_k, k = m - 2 .. 1; the rebate
-                // of a path that dies on t_{k+1} is worth R e^{-r (T - t_{k+1})}.
-                for (int date = m - 2; date >= 1; --date)
-                {
-                    const Real rebate = c.R * std::exp(-p.r * (m - date - 1) * dt);
-                    for (std::size_t i = 0; i < n; ++i)
-                    {
-                        const Real *row = kernel.data() + offset[i];
-                        const Real *val = v.data() + first[i];
+                        const std::int64_t lo_t = std::max<std::int64_t>(static_cast<std::int64_t>(t_lo[a]), -base);
+                        const std::int64_t hi_t = std::min<std::int64_t>(static_cast<std::int64_t>(t_hi[a]), n_v - base);
+                        const Real *row = kernel.data() + a * n_t;
                         Real sum = 0.0;
-                        for (std::size_t t = 0; t < count[i]; ++t)
-                            sum += row[t] * val[t];
-                        next[i] = sum + rebate * dies[i];
+                        for (std::int64_t t = lo_t; t < hi_t; ++t)
+                            sum += row[t] * v[static_cast<std::size_t>(base + t)];
+                        const Real y = g.y(pp, a);
+                        next[static_cast<std::size_t>(pp - here.first) * kN + a] =
+                            c.R == 0.0 ? sum : sum + rebate * dies(y);
                     }
-                    v.swap(next);
                 }
+                v.swap(next);
+                win = here;
             }
 
             // From the first date back to the spot, y = 0, with the
             // derivatives in y of the kernel and of the death probability.
             const Real rebate = c.R * std::exp(-p.r * (m - 1) * dt);
             const Real s2 = s * s;
+            // z = y - mu measured from the panel that holds mu: from the grid's
+            // origin each node would carry its own rounding of |y| eps, which
+            // at a small vol is a fraction of s that the Gaussian weights do
+            // not average out (#589). One shared offset only shifts them all.
+            const std::int64_t p_mu = static_cast<std::int64_t>(std::floor((mu - g.lo) / g.w));
+            const Real offset_mu = (mu - g.lo) - static_cast<Real>(p_mu) * g.w;
             Real v0 = 0.0, d1 = 0.0, d2 = 0.0;
-            for (std::size_t j = 0; j < n; ++j)
-            {
-                const Real z = l.y[j] - mu;
-                const Real g = l.w[j] * phi(z / s) / s * v[j];
-                v0 += g;
-                d1 += g * z / s2;
-                d2 += g * (z * z / s2 - 1.0) / s2;
-            }
+            for (std::int64_t pp = win.first; pp < win.last; ++pp)
+                for (int a = 0; a < kN; ++a)
+                {
+                    const Real z = (static_cast<Real>(pp - p_mu) + 0.5 + 0.5 * g.x[a]) * g.w - offset_mu;
+                    const Real gw = 0.5 * g.w * g.weight[a] * phi(z / s) / s *
+                                    v[static_cast<std::size_t>(pp - win.first) * kN + a];
+                    v0 += gw;
+                    d1 += gw * z / s2;
+                    d2 += gw * (z * z / s2 - 1.0) / s2;
+                }
             const Real u = (b - mu) / s;
             v0 += rebate * Phi(u);
             d1 -= rebate * phi(u) / s;
@@ -217,14 +260,31 @@ namespace quantModeling
             return vanilla + t.rebate * exp(-in.r * in.T);
         }
 
-        Layout layout_for(const Contract &c, const Parameters &p)
+        /// The grid of a contract, laid out once for its price and the bumped
+        /// parameters of its greeks, so that they all see the same nodes: from
+        /// the barrier (or out of reach below) to past every date's mean, for
+        /// the base and the bumped drifts, vols and maturities.
+        Grid grid_for(const Contract &c, const Parameters &p)
         {
+            static const GaussLegendre16 rule;
             const Real dt = p.T / c.m, s = p.sigma * std::sqrt(dt);
-            const Real drift = std::abs(p.r - p.q - 0.5 * p.sigma * p.sigma) * p.T;
-            const Real reach =
-                drift + p.sigma * p.sigma * p.T + kDomainDeviations * p.sigma * std::sqrt(p.T) + kKernelDeviations * s;
+            const Real sigma_max = p.sigma + 2.0 * std::min(1e-3, 0.25 * p.sigma);
+            const Real T_max = p.T * (1.0 + 2e-3);
+            const Real drift = (std::abs(p.r - p.q) + 2e-3 + 0.5 * sigma_max * sigma_max) * T_max;
+            const Real reach = drift + sigma_max * sigma_max * T_max + kDomainDeviations * sigma_max * std::sqrt(T_max) +
+                               2.0 * kKernelDeviations * s;
             const Real b = c.sgn * std::log(c.H / p.S);
-            return make_layout(std::max(b, -reach), reach, s);
+            Grid g;
+            g.lo = std::max(b, -reach);
+            g.w = kPanelDeviations * s;
+            g.panels = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil((reach - g.lo) / g.w)));
+            // The rule's nodes are in decreasing order: walk them backwards.
+            for (int i = 0; i < GaussLegendre16::kNodes; ++i)
+            {
+                g.x[i] = rule.node[GaussLegendre16::kNodes - 1 - i];
+                g.weight[i] = rule.weight[GaussLegendre16::kNodes - 1 - i];
+            }
+            return g;
         }
     } // namespace
 
@@ -269,8 +329,8 @@ namespace quantModeling
         else
         {
             const Parameters p{t.spot, t.vol, t.rate, t.dividend, t.maturity};
-            const Layout l = layout_for(c, p);
-            const Value v = knock_out(c, p, l);
+            const Grid g = grid_for(c, p);
+            const Value v = knock_out(c, p, g);
             out.npv = v.v;
             if (compute_greeks)
             {
@@ -286,7 +346,7 @@ namespace quantModeling
                     {
                         Parameters q = p;
                         q.*field += e;
-                        return knock_out(c, q, l).v;
+                        return knock_out(c, q, g).v;
                     };
                     return (8.0 * (at(h) - at(-h)) - (at(2.0 * h) - at(-2.0 * h))) / (12.0 * h);
                 };

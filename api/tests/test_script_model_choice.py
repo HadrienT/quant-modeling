@@ -265,3 +265,38 @@ def test_validate_started_today_announces_what_the_pricing_page_picks(slug, mode
         ScriptValidateRequest(script=script, valuation_date=SNAP)
     )
     assert raw.recommendation.model == "slv"
+
+
+@pytest.mark.parametrize("slug", ["european-call", "worst-of-call"])
+def test_validate_a_script_already_started_today(slug):
+    # #514: the scripting page loads a library product on the valuation date
+    # and validates it as it is; counting its underlyings must not read the
+    # event there as a past date without a fixing.
+    from app import product_templates
+    from app.schemas import ScriptValidateRequest
+
+    started = product_templates.start_on(_library(slug), SNAP)
+    out = pricing_service.validate_script(
+        ScriptValidateRequest(script=started, valuation_date=SNAP, start_today=True)
+    )
+    assert out.analysis.n_underlyings == product_templates.get(slug).underlyings
+    assert all(date.fromisoformat(str(e.date)) > SNAP for e in out.events)
+
+
+def test_the_scripting_page_prices_a_european_started_today_as_the_pricing_page(
+    store,
+):
+    # #514: its script on the valuation date, the event there fixed on the
+    # day's spot (historical_fixings left empty): a European on local vol,
+    # not a forward start on SLV.
+    from app import product_templates
+
+    started = product_templates.start_on(_library("european-call"), SNAP)
+    resp = pricing_service.price_script(
+        _req(started, ticker="TEST", historical_fixings={})
+    )
+    assert (resp.model_choice.model, resp.model_choice.code) == (
+        "local_vol",
+        "terminal_smile",
+    )
+    assert store["stochastic"] == 0

@@ -322,6 +322,58 @@ namespace quantModeling
 
         namespace jet_detail
         {
+            /// g(z) = ln N(z) + z^2 / 2 = ln(erfcx(u) / 2), u = -z / sqrt 2,
+            /// for z <= 0, with g' = lambda + z and g'' = 1 - lambda (lambda + z),
+            /// lambda = phi(z) / N(z) the inverse Mills ratio (#589). Finite
+            /// where N(z) underflows. erfcx(u) is e^{u^2} erfc(u) below u = 10,
+            /// and beyond, sqrt(pi) erfcx(u) = 1 / (u + R(u)) with the continued
+            /// fraction R(u) = (1/2) / (u + 1 / (u + (3/2) / (u + 2 / (u + ...)))),
+            /// which also gives lambda + z = sqrt 2 R(u) without cancellation.
+            struct LogMillsCdf
+            {
+                double g, dg, d2g;
+            };
+            inline LogMillsCdf log_mills_cdf(double z)
+            {
+                constexpr double kSqrt2 = 1.41421356237309504880168872420969808;
+                constexpr double kSqrtPi = 1.77245385090551602729816748334114518;
+                const double u = -z / kSqrt2;
+                double g, lambda_plus_z, lambda;
+                if (u < 10.0)
+                {
+                    const double ec = std::erfc(u);
+                    g = std::log(0.5 * ec) + u * u;
+                    const double s = 1.0 / (kSqrtPi * std::exp(u * u) * ec); // u + R(u)
+                    lambda = kSqrt2 * s;
+                    lambda_plus_z = kSqrt2 * (s - u);
+                }
+                else
+                {
+                    double r = 0.0;
+                    for (int j = 60; j >= 1; --j)
+                        r = (0.5 * j) / (u + r);
+                    g = -std::log(2.0 * kSqrtPi * (u + r));
+                    lambda = kSqrt2 * (u + r);
+                    lambda_plus_z = kSqrt2 * r;
+                }
+                return {g, lambda_plus_z, 1.0 - lambda * lambda_plus_z};
+            }
+        } // namespace jet_detail
+
+        /// ln N(z) + z^2 / 2 for z <= 0 (jet_detail::log_mills_cdf).
+        inline double log_mills_cdf(double z)
+        {
+            return jet_detail::log_mills_cdf(z).g;
+        }
+        template <int N>
+        Jet<N> log_mills_cdf(const Jet<N> &z)
+        {
+            const auto m = jet_detail::log_mills_cdf(z.v);
+            return jet_detail::chain(z, m.g, m.dg, m.d2g);
+        }
+
+        namespace jet_detail
+        {
             /// exprel(x) = (e^x - 1) / x and its first two derivatives. By the
             /// series sum x^k / (k + 1)! for |x| <= 1, where the closed forms
             /// cancel; by those closed forms beyond. 1 / 27! < 1e-28, so 26

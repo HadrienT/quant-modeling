@@ -66,14 +66,7 @@ namespace quantModeling
             static_cast<Real>(in.vol));
 
         MarketView market = {};
-        const bool use_mc = engine == EngineKind::MonteCarlo;
-        PricingSettings settings = {
-            use_mc ? in.n_paths : 0,
-            use_mc ? in.seed : 0,
-            true,
-            0,  // tree_steps
-            0,  // pde_space_steps
-            0}; // pde_time_steps
+        const PricingSettings settings; // the defaults: no path count, no grid override
 
         PricingContext ctx{market, settings, model};
 

@@ -28,26 +28,6 @@ namespace quantModeling
         void accept(IInstrumentVisitor &v) const override { v.visit(*this); }
     };
 
-    /**
-     * @brief Volatility swap: pays N_vol × (σ_realized − K_vol) at maturity.
-     *
-     * Unlike a variance swap, the payoff is linear in realised volatility.
-     * No simple replication exists, so pricing is MC-only.
-     */
-    struct VolatilitySwap final : Instrument
-    {
-        Time maturity;                       ///< expiry
-        Real strike_vol;                     ///< K_vol (annualised vol)
-        Real notional = 100.0;               ///< vega notional
-        std::vector<Time> observation_dates; ///< discrete monitoring schedule (optional)
-
-        VolatilitySwap(Time mat, Real K_vol, Real notional_ = 100.0,
-                       std::vector<Time> obs = {})
-            : maturity(mat), strike_vol(K_vol), notional(notional_), observation_dates(std::move(obs)) {}
-
-        void accept(IInstrumentVisitor &v) const override { v.visit(*this); }
-    };
-
 } // namespace quantModeling
 
 #endif

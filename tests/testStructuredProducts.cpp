@@ -4,8 +4,6 @@
 #include "quantModeling/core/types.hpp"
 
 // ── Instruments ──────────────────────────────────────────────────────────────
-#include "quantModeling/instruments/equity/autocall.hpp"
-#include "quantModeling/instruments/equity/mountain.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
 #include "quantModeling/instruments/rates/caplet.hpp"
 #include "quantModeling/instruments/rates/capfloor.hpp"
@@ -32,36 +30,6 @@
 #include <vector>
 
 using namespace quantModeling;
-
-// ═════════════════════════════════════════════════════════════════════════════
-//  Autocall — construction & validation
-// ═════════════════════════════════════════════════════════════════════════════
-
-TEST(AutocallNote, Construction)
-{
-    AutocallNote note({0.5, 1.0, 1.5, 2.0}, 1.0, 0.7, 0.6, 0.05, 1000.0);
-    EXPECT_EQ(note.observation_dates.size(), 4u);
-    EXPECT_DOUBLE_EQ(note.autocall_barrier, 1.0);
-    EXPECT_DOUBLE_EQ(note.coupon_barrier, 0.7);
-    EXPECT_DOUBLE_EQ(note.put_barrier, 0.6);
-    EXPECT_DOUBLE_EQ(note.coupon_rate, 0.05);
-    EXPECT_DOUBLE_EQ(note.notional, 1000.0);
-    EXPECT_TRUE(note.memory_coupon);
-    EXPECT_FALSE(note.ki_continuous);
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-//  Mountain (Himalaya) — construction & validation
-// ═════════════════════════════════════════════════════════════════════════════
-
-TEST(MountainOption, Construction)
-{
-    MountainOption opt({1.0, 2.0, 3.0}, 0.0, true, 100.0);
-    EXPECT_EQ(opt.observation_dates.size(), 3u);
-    EXPECT_DOUBLE_EQ(opt.strike, 0.0);
-    EXPECT_TRUE(opt.is_call);
-    EXPECT_DOUBLE_EQ(opt.notional, 100.0);
-}
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  Caplet — construction
@@ -219,14 +187,4 @@ TEST(StructuredInstruments, CapletAccept)
     Caplet cap(0.5, 1.0, 0.05);
     cap.accept(engine);
     EXPECT_GT(engine.results().npv, 0.0);
-}
-
-TEST(StructuredInstruments, EquityEngineRejectsAutocall)
-{
-    auto model = std::make_shared<VasicekModel>(0.3, 0.06, 0.015, 0.05);
-    PricingContext ctx{MarketView{}, PricingSettings{}, model};
-    ShortRateAnalyticEngine engine(ctx);
-
-    AutocallNote note({1.0}, 1.0, 0.7, 0.6, 0.05);
-    EXPECT_THROW(note.accept(engine), UnsupportedInstrument);
 }
