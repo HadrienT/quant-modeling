@@ -98,6 +98,7 @@ target_sources(quantModeling
         src/market/credit_curve.cpp
         src/market/credit_bootstrap.cpp
         src/engines/analytic/cds.cpp
+        src/instruments/credit/standard_cds.cpp
         src/instruments/rates/swap.cpp
         src/market/multi_curve_bootstrap.cpp
         src/engines/analytic/swap.cpp
