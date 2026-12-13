@@ -2472,6 +2472,12 @@ export interface components {
             /** Atm Vol Stderr */
             atm_vol_stderr: (number | null)[];
             barrier?: components["schemas"]["BarrierOut"] | null;
+            /**
+             * Device
+             * @description Where the paths were simulated: 'cpu', or 'gpu (<card>)' for SABR when the server has a GPU (the same scheme and draws, issue #600).
+             * @default cpu
+             */
+            device: string;
             /** Dividend */
             dividend: number;
             forward_smile?: components["schemas"]["SmileOut"] | null;

@@ -35,14 +35,69 @@ namespace quantModeling
             }
         };
 
-        /// The q-quantile of sorted values, linear between order statistics
-        /// (Hyndman and Fan's definition 7).
-        Real quantile_sorted(const std::vector<Real> &sorted, Real q)
+        /// The q-quantiles of `values`, linear between order statistics
+        /// (Hyndman and Fan's definition 7), in the order of `levels`.
+        ///
+        /// Only the order statistics the levels need are placed, by
+        /// nth_element on what is left above the previous one, instead of a
+        /// sort of the whole column: the same values, so the same bits as
+        /// sorting (issue #600: the 502 sorts of the page's largest SABR
+        /// request took most of its time once the paths ran on the GPU).
+        /// One value per path at each date, the dates' rows in one buffer.
+        /// A row is an odd number of cache lines long: rows a power of two
+        /// apart (separate allocations are page-aligned) share their cache
+        /// sets, and the page's largest request, writing one value in each of
+        /// 502 rows per path, spent 170 ms of its 405 ms of measures in those
+        /// stores; padded, the measures take 355 ms (issue #600, 2026-12-13).
+        struct Columns
         {
-            const Real h = q * static_cast<Real>(sorted.size() - 1);
-            const auto lo = static_cast<std::size_t>(std::floor(h));
-            const std::size_t hi = std::min(lo + 1, sorted.size() - 1);
-            return sorted[lo] + (h - static_cast<Real>(lo)) * (sorted[hi] - sorted[lo]);
+            std::size_t stride;
+            std::vector<Real> data;
+            Columns(std::size_t rows, std::size_t n, Real fill)
+                : stride((n + 7) / 8 * 8)
+            {
+                if ((stride / 8) % 2 == 0)
+                    stride += 8;
+                data.assign(rows * stride, fill);
+            }
+            Real *row(std::size_t i) { return data.data() + i * stride; }
+        };
+
+        /// Places each rank of the sorted [r_lo, r_hi) at its sorted position
+        /// in values[from, to): the middle rank by nth_element, then each
+        /// side's ranks inside its side, n log(ranks) work in all.
+        void select_ranks(Real *values, std::size_t from, std::size_t to, const std::size_t *r_lo,
+                          const std::size_t *r_hi)
+        {
+            if (r_lo == r_hi)
+                return;
+            const std::size_t *mid = r_lo + (r_hi - r_lo) / 2;
+            std::nth_element(values + from, values + *mid, values + to);
+            select_ranks(values, from, *mid, r_lo, mid);
+            select_ranks(values, *mid + 1, to, mid + 1, r_hi);
+        }
+
+        std::vector<Real> quantiles_of(Real *values, std::size_t n, const std::vector<Real> &levels)
+        {
+            std::vector<std::size_t> ranks;
+            for (Real q : levels)
+            {
+                const auto lo = static_cast<std::size_t>(std::floor(q * static_cast<Real>(n - 1)));
+                ranks.push_back(lo);
+                ranks.push_back(std::min(lo + 1, n - 1));
+            }
+            std::sort(ranks.begin(), ranks.end());
+            ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
+            select_ranks(values, 0, n, ranks.data(), ranks.data() + ranks.size());
+            std::vector<Real> out;
+            for (Real q : levels)
+            {
+                const Real h = q * static_cast<Real>(n - 1);
+                const auto lo = static_cast<std::size_t>(std::floor(h));
+                const std::size_t hi = std::min(lo + 1, n - 1);
+                out.push_back(values[lo] + (h - static_cast<Real>(lo)) * (values[hi] - values[lo]));
+            }
+            return out;
         }
 
         /// Out-of-the-money payoff: the put below the forward, the call from it up.
@@ -112,8 +167,33 @@ namespace quantModeling
 
     } // namespace
 
+    ModelPathSource::ModelPathSource(ISimulationModel<Real> &model, std::uint64_t seed)
+        : model_(model), rng_(RngFactory(seed).make(0))
+    {
+    }
+
+    void ModelPathSource::init(const TimeLine &timeline, const std::vector<SampleDef> &defline, std::size_t)
+    {
+        model_.init(timeline, defline);
+        gaussians_.assign(model_.sim_dim(), 0.0);
+    }
+
+    void ModelPathSource::next_path(Scenario<Real> &scenario)
+    {
+        for (double &g : gaussians_)
+            g = bm_(rng_);
+        model_.generate_path(gaussians_, scenario);
+    }
+
     PathDistribution simulate_path_distribution(
         ISimulationModel<Real> &model, Real spot, Real r, Real q, Real ttm, const DistributionSettings &settings)
+    {
+        ModelPathSource source(model, settings.seed);
+        return simulate_path_distribution(source, spot, r, q, ttm, settings);
+    }
+
+    PathDistribution simulate_path_distribution(PathSource &source, Real spot, Real r, Real q, Real ttm,
+                                                const DistributionSettings &settings)
     {
         check(settings, spot, ttm);
         const std::size_t n = settings.n_steps;
@@ -127,7 +207,7 @@ namespace quantModeling
         std::vector<SampleDef> defline(n);
         for (SampleDef &d : defline)
             d.inst_vol = true;
-        model.init(timeline, defline);
+        source.init(timeline, defline, n_paths);
 
         PathDistribution out;
         out.n_paths = settings.n_paths;
@@ -144,9 +224,7 @@ namespace quantModeling
         }
 
         // Spots and vols by date, for the quantiles and histograms.
-        std::vector<std::vector<Real>> spots(n + 1, std::vector<Real>(n_paths));
-        std::vector<std::vector<Real>> vols(n + 1, std::vector<Real>(n_paths, kNaN));
-        std::fill(spots[0].begin(), spots[0].end(), spot);
+        Columns spots(n + 1, n_paths, spot), vols(n + 1, n_paths, kNaN);
 
         std::vector<Moments> deflated(n + 1), atm(n + 1);
         std::vector<std::vector<Moments>> smile_acc(settings.smile_dates.size(),
@@ -159,18 +237,13 @@ namespace quantModeling
         const Real B = settings.barrier * spot, Kb = settings.barrier_strike * spot;
 
         Scenario<Real> scenario;
-        allocate_scenario(scenario, defline, model.n_underlyings());
-        std::vector<double> gaussians(model.sim_dim());
-        Pcg32 rng = RngFactory(settings.seed).make(0);
-        NormalBoxMuller bm;
+        allocate_scenario(scenario, defline, source.n_underlyings());
         bool vol_filled = true;
         for (std::size_t p = 0; p < n_paths; ++p)
         {
-            for (double &g : gaussians)
-                g = bm(rng);
             for (Sample<Real> &s : scenario)
                 s.inst_vol = kNaN;
-            model.generate_path(gaussians, scenario);
+            source.next_path(scenario);
 
             deflated[0].add(spot);
             Real running_max = spot;
@@ -178,8 +251,8 @@ namespace quantModeling
             {
                 const Sample<Real> &smp = scenario[i - 1];
                 const Real S = smp.spots.front();
-                spots[i][p] = S;
-                vols[i][p] = smp.inst_vol;
+                spots.row(i)[p] = S;
+                vols.row(i)[p] = smp.inst_vol;
                 vol_filled = vol_filled && std::isfinite(smp.inst_vol);
                 deflated[i].add(S / smp.numeraire);
                 atm[i].add(std::max(S - forward[i], 0.0) / smp.numeraire);
@@ -217,9 +290,9 @@ namespace quantModeling
         for (std::size_t p = 0; p < n_display; ++p)
             for (std::size_t i = 0; i <= n; ++i)
             {
-                out.paths[p][i] = spots[i][p];
+                out.paths[p][i] = spots.row(i)[p];
                 if (vol_filled)
-                    out.vols[p][i] = vols[i][p];
+                    out.vols[p][i] = vols.row(i)[p];
             }
 
         // Quantiles and histograms, date by date.
@@ -234,20 +307,23 @@ namespace quantModeling
         out.hist_counts.assign(n + 1, std::vector<long long>(settings.n_bins, 0));
         for (std::size_t i = 0; i <= n; ++i)
         {
-            std::vector<Real> &col = spots[i];
-            std::sort(col.begin(), col.end());
+            Real *col = spots.row(i);
+            std::vector<Real> levels = settings.quantiles;
+            levels.push_back(0.005); // the histogram's range
+            levels.push_back(0.995);
+            const std::vector<Real> qs = quantiles_of(col, n_paths, levels);
             for (std::size_t k = 0; k < nq; ++k)
-                out.spot_quantiles[k][i] = quantile_sorted(col, settings.quantiles[k]);
+                out.spot_quantiles[k][i] = qs[k];
             if (i == 0)
                 continue;
-            const Real lo = quantile_sorted(col, 0.005), hi = quantile_sorted(col, 0.995);
+            const Real lo = qs[nq], hi = qs[nq + 1];
             out.hist_lo[i] = lo;
             out.hist_hi[i] = hi;
             if (hi > lo)
             {
                 const Real width = (hi - lo) / static_cast<Real>(settings.n_bins);
-                for (Real x : col)
-                    if (x >= lo && x <= hi)
+                for (std::size_t p = 0; p < n_paths; ++p)
+                    if (const Real x = col[p]; x >= lo && x <= hi)
                     {
                         const auto b = std::min(static_cast<std::size_t>((x - lo) / width), settings.n_bins - 1);
                         ++out.hist_counts[i][b];
@@ -255,10 +331,9 @@ namespace quantModeling
             }
             if (vol_filled)
             {
-                std::vector<Real> &vc = vols[i];
-                std::sort(vc.begin(), vc.end());
+                const std::vector<Real> vq = quantiles_of(vols.row(i), n_paths, settings.quantiles);
                 for (std::size_t k = 0; k < nq; ++k)
-                    out.vol_quantiles[k][i] = quantile_sorted(vc, settings.quantiles[k]);
+                    out.vol_quantiles[k][i] = vq[k];
             }
         }
 

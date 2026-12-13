@@ -10,6 +10,7 @@
 #include "quantModeling/utils/special_functions.hpp"
 
 #include <cmath>
+#include <iostream>
 #include <random>
 #include <span>
 #include <vector>
@@ -354,6 +355,65 @@ namespace quantModeling
             const double above = absorbed_besq_quantile(40.0 * (1.0 + 1e-12), 1.28125, z, false).s;
             EXPECT_NEAR(below, above, 1e-11 * above) << "z=" << z;
         }
+    }
+
+    TEST(CevTransition, StorageFreeEvaluationsMatchTheStoredWindows)
+    {
+        // Issue #600: the evaluations the CPU and the GPU share (no array but
+        // the expansion's coefficients) against the stored windows the AAD
+        // derivatives keep, on both sides and across the window, including
+        // points far enough out that a window end underflows. The two sum
+        // the same terms through other recurrences: rounding apart. Largest
+        // relative gap measured 8.4e-15 (value) and 7.8e-15 (density), on
+        // windows of up to some 900 terms, 2026-12-13.
+        using namespace cev_detail;
+        double worst_value = 0.0, worst_density = 0.0;
+        for (const double u : {0.05, 0.7, 3.0, 15.0, 39.5, 90.0, 600.0, 2300.0})
+            for (const double nu : {0.5, 1.28125, 2.5, 24.0})
+            {
+                Mixture stored(u, nu, false, scratch());
+                const MixtureWindow window(u, nu);
+                ASSERT_EQ(window.n_lo, stored.n_lo);
+                ASSERT_EQ(window.n_hi, stored.n_hi);
+                ASSERT_EQ(window.p0, stored.p0);
+                const double sd = std::sqrt(u + 1.0);
+                for (const double k : {-30.0, -12.0, -4.0, -1.0, 0.0, 0.5, 2.0, 6.0, 15.0, 40.0})
+                {
+                    const double s = std::max(u + k * sd, 1e-3 * (u + 1.0));
+                    for (const bool lower : {true, false})
+                    {
+                        double v0 = 0.0, d0 = 0.0, v1 = 0.0, d1 = 0.0;
+                        stored.evaluate(s, lower, v0, d0);
+                        window.evaluate(s, lower, v1, d1);
+                        EXPECT_NEAR(v1, v0, 1e-14 * v0 + 1e-300) << "u=" << u << " nu=" << nu << " s=" << s;
+                        EXPECT_NEAR(d1, d0, 1e-14 * d0 + 1e-300) << "u=" << u << " nu=" << nu << " s=" << s;
+                        if (v0 > 1e-290)
+                            worst_value = std::max(worst_value, std::abs(v1 / v0 - 1.0));
+                        if (d0 > 1e-290)
+                            worst_density = std::max(worst_density, std::abs(d1 / d0 - 1.0));
+                    }
+                }
+            }
+        for (const double u : {40.0, 90.0, 600.0, 2e4, 1.5e6})
+            for (const double nu : {0.5, 1.0, 1.28125, 2.5})
+            {
+                if (u < 4.0 * nu * nu)
+                    continue;
+                Asymptotic stored(u, nu, false, scratch());
+                const AsymptoticSeries series(u, nu);
+                for (const double w : {-2.5, -0.8, -0.1, 0.0, 0.3, 1.1, 2.9})
+                    for (const bool lower : {true, false})
+                    {
+                        double v0 = 0.0, d0 = 0.0, v1 = 0.0, d1 = 0.0;
+                        stored.evaluate(w, lower, v0, d0);
+                        series.evaluate(w, lower, v1, d1);
+                        EXPECT_NEAR(v1, v0, 1e-14 * v0 + 1e-300) << "u=" << u << " nu=" << nu << " w=" << w;
+                        EXPECT_NEAR(d1, d0, 1e-14 * d0 + 1e-300) << "u=" << u << " nu=" << nu << " w=" << w;
+                        worst_value = std::max(worst_value, std::abs(v1 / v0 - 1.0));
+                        worst_density = std::max(worst_density, std::abs(d1 / d0 - 1.0));
+                    }
+            }
+        std::cout << "[measure] storage_free worst_value=" << worst_value << " worst_density=" << worst_density << "\n";
     }
 
     TEST(SABRSimModel, AdjointsMatchBumpsNearTheBoundary)

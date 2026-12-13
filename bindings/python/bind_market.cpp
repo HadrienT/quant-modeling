@@ -6,6 +6,7 @@
 #include "quantModeling/pricers/inputs.hpp"
 #include "quantModeling/engines/mc/path_distribution.hpp"
 #include "quantModeling/engines/mc/path_simulation.hpp"
+#include "quantModeling/engines/mc/sabr_path_distribution.hpp"
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
 #include "quantModeling/market/fx_conventions.hpp"
 #include "quantModeling/market/heston_calibration.hpp"
@@ -561,6 +562,8 @@ static py::dict distribution_to_py(const quantModeling::PathDistribution &r)
     }
     else
         out["barrier"] = py::none();
+    out["device"] = r.device;
+    out["device_note"] = r.device_note;
     return out;
 }
 
@@ -823,9 +826,11 @@ void register_market(py::module_ &m)
            double ttm, std::size_t n_steps, long long n_paths, long long n_display, int seed,
            int steps_per_year, const std::vector<double> &quantiles, std::size_t n_bins,
            const std::vector<std::size_t> &smile_dates, const std::vector<double> &smile_moneyness,
-           std::size_t forward_start, double barrier, double barrier_strike)
+           std::size_t forward_start, double barrier, double barrier_strike, const std::string &device)
         {
             using namespace quantModeling;
+            if (device != "auto" && device != "cpu" && device != "gpu")
+                throw std::invalid_argument("simulate_path_distribution: device must be 'auto', 'cpu' or 'gpu'");
             DistributionSettings settings;
             settings.n_steps = n_steps;
             settings.n_paths = n_paths;
@@ -851,9 +856,16 @@ void register_market(py::module_ &m)
                         throw std::invalid_argument(std::string("simulate_path_distribution: sabr needs '") + k + "'");
                     return it->second;
                 };
-                SABRSimModel<Real> sim(spot, rate, get("alpha"), get("beta"), get("rho"), get("nu"), max_dt);
+                // Issue #600: the paths on the GPU when there is one (Auto),
+                // the CPU's exact scheme otherwise -- the same step code and
+                // the same draws, so the same numbers to the CPU/GPU
+                // tolerance.
+                const SabrPathModel m{spot, rate, get("alpha"), get("beta"), get("rho"), get("nu"), max_dt};
+                const ComputeDevice d = device == "gpu"   ? ComputeDevice::Gpu
+                                        : device == "cpu" ? ComputeDevice::Cpu
+                                                          : ComputeDevice::Auto;
                 py::gil_scoped_release release;
-                res = simulate_path_distribution(sim, spot, rate, rate, ttm, settings);
+                res = simulate_sabr_path_distribution(m, ttm, settings, d);
             }
             else
             {
@@ -888,12 +900,14 @@ void register_market(py::module_ &m)
         py::arg("quantiles") = std::vector<double>{0.05, 0.25, 0.5, 0.75, 0.95},
         py::arg("n_bins") = 50, py::arg("smile_dates") = std::vector<std::size_t>{},
         py::arg("smile_moneyness") = std::vector<double>{}, py::arg("forward_start") = 0,
-        py::arg("barrier") = 0.0, py::arg("barrier_strike") = 0.0,
+        py::arg("barrier") = 0.0, py::arg("barrier_strike") = 0.0, py::arg("device") = "auto",
         "The law of a model's paths and the prices they imply "
         "(engines/mc/path_distribution.hpp): quantiles and histograms of S_t, "
         "instantaneous vol, martingale check, ATM vol term structure, vanilla "
         "smiles, forward smile and an up-and-out call, each with its standard "
-        "error. Models: black_scholes, sabr (spot = the forward), local_vol, heston, slv.");
+        "error. Models: black_scholes, sabr (spot = the forward), local_vol, heston, slv. "
+        "device (sabr only; the others run on the CPU): 'auto' (the GPU when the server has one, "
+        "else the CPU), 'cpu' or 'gpu'; the result's 'device' says where the paths ran.");
 
     // ── FX quoting conventions (issue #524) ──────────────────────────────────────────
     py::enum_<quantModeling::FxDeltaType>(m, "FxDeltaType")

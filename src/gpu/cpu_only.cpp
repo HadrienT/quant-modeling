@@ -8,6 +8,7 @@
 #include "quantModeling/gpu/pde_adi.hpp"
 #include "quantModeling/gpu/slv_calibration.hpp"
 #include "quantModeling/gpu/rng.hpp"
+#include "quantModeling/gpu/sabr.hpp"
 #include "quantModeling/gpu/vanilla_bs.hpp"
 
 namespace quantModeling::gpu
@@ -62,6 +63,12 @@ namespace quantModeling::gpu
     }
 
     std::vector<double> terminal_spots(const PathModelSpec &, const std::vector<Time> &, uint32_t, uint64_t, int)
+    {
+        throw GpuUnavailable("GPU requested, but this server has no usable CUDA device (the pricing library was built "
+                             "without the CUDA backend: QM_ENABLE_CUDA=ON)");
+    }
+
+    SabrPaths simulate_sabr_paths(const SabrPathRequest &)
     {
         throw GpuUnavailable("GPU requested, but this server has no usable CUDA device (the pricing library was built "
                              "without the CUDA backend: QM_ENABLE_CUDA=ON)");

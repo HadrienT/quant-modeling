@@ -5,6 +5,7 @@
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/cev_transition.hpp"
+#include "quantModeling/models/equity/sabr_step.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
 #include <algorithm>
@@ -60,7 +61,8 @@ namespace quantModeling
      * which is why delta depends on rho), sampled by inverting its exact
      * distribution function (models/equity/cev_transition.hpp) on the
      * step's orthogonal gaussian. The integrated variance is the trapezoid
-     * on the step's two vol values.
+     * on the step's two vol values. The step itself is sabr_step.hpp's, the
+     * one the GPU path kernel runs (src/gpu/sabr.cu, issue #600).
      *
      * Hence: at rho = 0 the forward is the absorbed CEV run on the clock
      * int alpha^2 dt, exact up to the trapezoid (measured unbiased within
@@ -157,14 +159,10 @@ namespace quantModeling
                            Scenario<T> &path) const override
         {
             using std::exp;
-            using std::pow;
-            using std::sqrt;
 
-            const T rho_bar2 = 1.0 - rho_ * rho_;
-            const bool orthogonal = to_double(rho_bar2) > 0.0;
-            // The Bessel index (2 - delta) / 2 of the forward's step.
-            const T index = orthogonal && beta_ < 1.0 ? T(0.5 + beta_ / (2.0 * (1.0 - beta_) * rho_bar2)) : T(0.0);
-
+            // The step is models/equity/sabr_step.hpp's, shared with the GPU
+            // kernel (src/gpu/sabr.cu, issue #600).
+            const sabr_detail::StepConstants<T> c = sabr_detail::step_constants(rho_, nu_, beta_);
             T F = f0_;
             T alpha = alpha0_;
             Time t_prev = 0.0;
@@ -172,22 +170,9 @@ namespace quantModeling
             for (std::size_t i = 0; i < sim_timeline_.size(); ++i)
             {
                 const Time t = sim_timeline_[i];
-                const Time dt = t - t_prev;
-                const double sqdt = sqrt(dt);
-
                 const double z_f = gaussians[g++]; // the forward's orthogonal shock
                 const double z_v = gaussians[g++]; // the vol's
-
-                // exact lognormal update: dalpha/alpha = nu dW2, constant nu;
-                // dalpha / nu = alpha (e^x - 1) / nu, finite as nu -> 0.
-                const T w = sqdt * z_v - 0.5 * nu_ * dt;
-                const T x = nu_ * w;
-                const T alpha_next = alpha * exp(x);
-                const T dalpha_over_nu = alpha * w * exprel(x);
-                const T I = 0.5 * (alpha * alpha + alpha_next * alpha_next) * dt; // int alpha^2 dt
-                if (F > 0.0)
-                    F = forward_step(F, rho_ * dalpha_over_nu, I, rho_bar2, orthogonal, index, z_f);
-                alpha = alpha_next;
+                sabr_detail::step(c, F, alpha, t - t_prev, z_f, z_v);
                 t_prev = t;
 
                 const std::ptrdiff_t event = event_index_of_step_[i];
@@ -199,8 +184,8 @@ namespace quantModeling
                 smp.numeraire = exp(r_ * t);
 
                 const SampleDef &def = defline_[static_cast<std::size_t>(event)];
-                if (def.inst_vol) // d ln F = alpha F^(beta - 1) dW1; F = 0 is absorbing: no vol left
-                    smp.inst_vol = F > 0.0 ? T(alpha * pow(F, beta_ - 1.0)) : T(0.0);
+                if (def.inst_vol)
+                    smp.inst_vol = sabr_detail::inst_vol(F, alpha, beta_);
                 smp.discounts.resize(def.discount_mats.size());
                 for (std::size_t m = 0; m < def.discount_mats.size(); ++m)
                     smp.discounts[m] = exp(-r_ * (def.discount_mats[m] - t));
@@ -224,53 +209,6 @@ namespace quantModeling
         void set_param_pointers()
         {
             params_ = {&f0_, &r_, &alpha0_, &rho_, &nu_};
-        }
-
-        /// (e^x - 1) / x, by its series near 0 (where the difference cancels).
-        static T exprel(const T &x)
-        {
-            using std::exp;
-            const double xd = to_double(x);
-            if (std::abs(xd) < 0.05)
-                return 1.0 + x * (1.0 / 2.0 +
-                                  x * (1.0 / 6.0 +
-                                       x * (1.0 / 24.0 +
-                                            x * (1.0 / 120.0 +
-                                                 x * (1.0 / 720.0 +
-                                                      x * (1.0 / 5040.0 + x * (1.0 / 40320.0 + x / 362880.0)))))));
-            return (exp(x) - 1.0) / x;
-        }
-
-        /// One step of the forward, F > 0, given the vol step: the shift
-        /// rho dalpha / nu of Y = F^(1-beta) / (1-beta), then the Bessel
-        /// process on the clock (1 - rho^2) I (see the class comment).
-        T forward_step(const T &F, const T &shift, const T &I, const T &rho_bar2, bool orthogonal, const T &index,
-                       double z) const
-        {
-            using std::exp;
-            using std::pow;
-            using std::sqrt;
-            if (beta_ == 1.0) // lognormal given the vol path
-                return orthogonal ? T(F * exp(shift - 0.5 * I + sqrt(rho_bar2 * I) * z)) : T(F * exp(shift - 0.5 * I));
-            const Real b1 = 1.0 - beta_;
-            const T Y = pow(F, b1) / b1 + shift;
-            if (!(Y > 0.0)) // the correlated part alone took it to 0
-                return T(0.0);
-            if (!orthogonal) // |rho| = 1: no noise left, the drift's ODE d(Y^2) = -2c alpha^2 dt
-            {
-                const T X = Y * Y - beta_ / b1 * I;
-                return X > 0.0 ? T(pow(b1 * b1 * X, 0.5 / b1)) : T(0.0);
-            }
-            const T tau = rho_bar2 * I;
-            const T u = Y * Y / (2.0 * tau);
-            constexpr bool aad = !std::is_same_v<T, double>;
-            const BesselQuantile q = absorbed_besq_quantile(to_double(u), to_double(index), z, aad);
-            if (!(q.s > 0.0))
-                return T(0.0);
-            T s(q.s);
-            if constexpr (aad) // exact value, exact first derivatives (implicit function theorem)
-                s = q.s + q.ds_du * (u - to_double(u)) + q.ds_dnu * (index - to_double(index));
-            return pow(b1 * b1 * 2.0 * tau * s, 0.5 / b1);
         }
 
         T f0_{}, r_{}, alpha0_{}, rho_{}, nu_{};
