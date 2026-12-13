@@ -45,8 +45,11 @@
  * keep their terminal value. Crank-Nicolson with Rannacher's start
  * (engines/pde/core/time_stepping.hpp), then Richardson extrapolation on a
  * grid with twice the intervals and the steps, which is second order in
- * both. Delta and gamma come from the grid; vega, rho and theta from
- * central differences on the same grid, each price extrapolated.
+ * both. Delta and gamma come from the grid, theta from the PDE at t = 0;
+ * vega, rho and the dividend rho from one adjoint sweep of each grid's
+ * scheme (issue #568), its layout frozen and the nodes moving with Z0 as a
+ * bump moves them, extrapolated as the price is. Central differences on the
+ * same layout stay as the oracle (VecerAsianSettings::greeks_by_bumping).
  *
  * The Turnbull-Wakeman engine (engines/analytic/asian.hpp) stays as a
  * labelled approximation: it is up to 2.6 % high (Linetsky 2004, Table 3).
@@ -85,6 +88,13 @@ namespace quantModeling
         Real concentration = 0.25;
         /// Richardson extrapolation on two grids (false: the finer alone).
         bool richardson = true;
+        /// Vega, rho and theta by central differences repriced on the same
+        /// layout (12 more solves) instead of the adjoint and the PDE: the
+        /// test oracle.
+        bool greeks_by_bumping = false;
+        /// With the adjoint, also the risks "vol", "rate" and "div" (the
+        /// dividend rho) in PricingResult::risks.
+        bool risk_report = false;
     };
 
     /// The price of one unit, its greeks if asked (theta = -dV/dT per year,

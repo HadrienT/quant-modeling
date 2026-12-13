@@ -53,6 +53,13 @@ namespace quantModeling::pde
      */
     void build_operator(const Grid1D &grid, const Coefficients1D &coef, Tridiagonal &L);
 
+    /// The adjoint of build_operator (issue #568): from dV/dL on the three
+    /// diagonals to dV/da, dV/db, dV/dc on the nodes (coef_bar, resized and
+    /// overwritten). The upwinding switch is taken as build_operator takes
+    /// it, from coef: a branch, frozen.
+    void build_operator_adjoint(const Grid1D &grid, const Coefficients1D &coef, const Tridiagonal &L_bar,
+                                Coefficients1D &coef_bar);
+
     /// u_y and u_yy at an interior node, y = e^x: the slopes in y on each
     /// side, combined to second order. Exact for u linear in y.
     struct NodeDerivatives

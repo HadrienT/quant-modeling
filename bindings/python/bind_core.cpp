@@ -287,6 +287,7 @@ void register_core(py::module_ &m)
                     throw std::invalid_argument("scheme is 'auto', 'cn' or 'trbdf2'");
             })
         .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks)
+        .def_readwrite("risk_report", &PdeLocalVolInput::risk_report)
         .def_readwrite("cash_dividend_times", &PdeLocalVolInput::cash_dividend_times)
         .def_readwrite("cash_dividend_amounts", &PdeLocalVolInput::cash_dividend_amounts);
 
