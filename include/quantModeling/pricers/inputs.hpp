@@ -5,6 +5,7 @@
 #include "quantModeling/instruments/equity/asian.hpp"
 #include "quantModeling/instruments/equity/barrier.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
+#include "quantModeling/models/equity/heston.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include <string>
 #include <vector>
@@ -323,6 +324,12 @@ namespace quantModeling
 
     /**
      * @brief Input for pricing a variance swap under Black-Scholes.
+     *
+     * The last three fields price a seasoned swap (issue 573; the
+     * instrument's doc, instruments/equity/variance_swap.hpp): the sum of
+     * ln^2 of the returns already fixed, the last fixing the next return
+     * starts from, and the annualisation of the whole sum. A fresh swap
+     * leaves them at 0.
      */
     struct VarianceSwapBSInput
     {
@@ -334,6 +341,75 @@ namespace quantModeling
         Real strike_var; ///< K_var (annualised variance strike)
         Real notional = 100.0;
         std::vector<Time> observation_dates; ///< optional discrete schedule
+        Real realised_sum_sq = 0.0;          ///< sum of ln^2 of the past returns
+        Real last_fixing = 0.0;              ///< the last past fixing (0: none)
+        Real annualisation = 0.0;            ///< factor of the sum (0: 1 / maturity)
+    };
+
+    /**
+     * @brief Input for pricing a volatility swap under Black-Scholes: pays
+     *        notional x (sqrt(realised variance) - strike_vol).
+     */
+    struct VolatilitySwapBSInput
+    {
+        Real spot;
+        Real rate;
+        Real dividend = 0.0;
+        Real vol;
+        Time maturity;
+        Real strike_vol; ///< K_vol (annualised volatility strike)
+        Real notional = 100.0;
+        std::vector<Time> observation_dates;
+        Real realised_sum_sq = 0.0;
+        Real last_fixing = 0.0;
+        Real annualisation = 0.0;
+    };
+
+    /**
+     * @brief Variance or volatility swap under Heston, or Bates with a jump
+     *        intensity (log-jumps N(jump_mean, jump_vol^2) at rate
+     *        jump_intensity). `strike` is a variance for the variance swap,
+     *        a volatility for the volatility swap.
+     */
+    struct RealisedVarianceHestonInput
+    {
+        Real spot;
+        Real rate;
+        Real dividend = 0.0;
+        HestonParams heston;
+        Real jump_intensity = 0.0;
+        Real jump_mean = 0.0;
+        Real jump_vol = 0.0;
+        Time maturity;
+        Real strike;
+        Real notional = 100.0;
+        std::vector<Time> observation_dates;
+        Real realised_sum_sq = 0.0;
+        Real last_fixing = 0.0;
+        Real annualisation = 0.0;
+    };
+
+    /**
+     * @brief Variance or volatility swap under Merton's jump-diffusion: a
+     *        flat diffusion vol plus log-jumps N(jump_mean, jump_vol^2) at
+     *        rate jump_intensity. `strike` as in RealisedVarianceHestonInput.
+     */
+    struct RealisedVarianceMertonInput
+    {
+        Real spot;
+        Real rate;
+        Real dividend = 0.0;
+        Real vol;
+        Real jump_intensity = 0.0;
+        Real jump_mean = 0.0;
+        Real jump_vol = 0.0;
+        Time maturity;
+        Real strike;
+        Real notional = 100.0;
+        std::vector<Time> observation_dates;
+        Real realised_sum_sq = 0.0;
+        Real last_fixing = 0.0;
+        Real annualisation = 0.0;
     };
 
     // ─────────────────────────────────────────────────────────────────────────

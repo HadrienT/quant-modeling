@@ -443,6 +443,7 @@ if(QM_BUILD_TESTS)
     tests/testSABRLiterature.cpp
     tests/testMultiAssetLiterature.cpp
     tests/testVolDerivativesLiterature.cpp
+    tests/testSeasonedVarianceSwap.cpp
     tests/testRatesLiterature.cpp
     tests/testSpecialFunctions.cpp
     tests/testFxCommodityLiterature.cpp
