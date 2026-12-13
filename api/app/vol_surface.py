@@ -164,9 +164,10 @@ def solve_k_for_delta(
 
 def tenor_label(ttm: float) -> str:
     """Human tenor label from a year-fraction -- display only, a rounding
-    heuristic rather than exact ISDA tenor conventions."""
+    heuristic rather than exact ISDA tenor conventions. Under two weeks the
+    label is the day count: a 10-day expiry is not "1W" next to a 7-day one."""
     days = ttm * 365.0
-    if days < 10:
+    if days < 14:
         return f"{max(round(days), 1)}D"
     weeks = days / 7.0
     if weeks < 8:
@@ -175,6 +176,18 @@ def tenor_label(ttm: float) -> str:
     if months < 23:
         return f"{round(months)}M"
     return f"{days / 365.0:.1f}Y"
+
+
+def tenor_labels(ttms: List[float]) -> List[str]:
+    """tenor_label for each listed expiry, made unique: expiries whose rounded
+    labels collide (12 and 16 days are both "2W", #599) show their day count
+    instead, so no two rows of a table carry the same label."""
+    labels = [tenor_label(t) for t in ttms]
+    clashing = {lab for lab in labels if labels.count(lab) > 1}
+    return [
+        f"{max(round(t * 365.0), 1)}D" if lab in clashing else lab
+        for t, lab in zip(ttms, labels)
+    ]
 
 
 def delta_bucket_row(slc: dict) -> dict:
@@ -250,7 +263,7 @@ def delta_bucket_row(slc: dict) -> dict:
 
     return {
         "ttm": slc["ttm"],
-        "tenor_label": tenor_label(slc["ttm"]),
+        "tenor_label": slc.get("tenor_label") or tenor_label(slc["ttm"]),
         "vol_10p": vol_10p,
         "vol_25p": vol_25p,
         "vol_atm": vol_atm,
