@@ -128,7 +128,9 @@ namespace quantModeling::pde
         // the same as the reverse sweep, at half its cost.
         const std::size_t n = A.size();
         ensure(A_bar, n);
-        std::vector<Real> c(n), d(n);
+        thread_local std::vector<Real> c, d;
+        c.resize(n);
+        d.resize(n);
         // M^T: row i is upper[i-1] y[i-1] + (1 + s diag[i]) y[i] + lower[i+1] y[i+1].
         Real b = 1.0 + scale * A.diag[0];
         c[0] = (n > 1 ? scale * A.lower[1] : 0.0) / b;

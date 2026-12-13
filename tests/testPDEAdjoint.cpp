@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -372,4 +373,113 @@ namespace quantModeling
                     price_ms, greeks_ms, greeks_ms / price_ms, vol->sigma_loc().size());
     }
 
+} // namespace quantModeling
+
+namespace quantModeling
+{
+    namespace
+    {
+        VecerAsianTerms asian(bool call, Real K, std::vector<Time> fixings, Real T = 1.0)
+        {
+            VecerAsianTerms t;
+            t.spot = 100.0;
+            t.strike = K;
+            t.rate = 0.05;
+            t.dividend = 0.02;
+            t.vol = 0.3;
+            t.maturity = T;
+            t.is_call = call;
+            t.fixings = std::move(fixings);
+            return t;
+        }
+
+        double elapsed_ms(const std::function<void()> &f, int reps = 3)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int k = 0; k < reps; ++k)
+                f();
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / reps;
+        }
+    } // namespace
+
+    TEST(VecerAdjoint, MatchesTheBumpsOnTheFrozenLayout)
+    {
+        // Vega, rho and the dividend rho by adjoint against the central
+        // bumps the engine used to report (the same layout, the nodes moving
+        // with Z0), and theta from the PDE against the bumped maturity.
+        // Daily (252) and monthly fixings, one fixing today, the continuous
+        // average, and Z0 = 0 (the kink and the spot on one node: the price
+        // is read by a cubic through the moving nodes).
+        struct Asian
+        {
+            const char *name;
+            VecerAsianTerms terms;
+        };
+        std::vector<Time> monthly = even_fixings(1.0, 12);
+        std::vector<Time> today = monthly;
+        today.insert(today.begin(), 0.0);
+        // K = e^{rT} S0 Q0 puts Z0 at 0.
+        Real Q0 = 0.0;
+        for (Time ti : monthly)
+            Q0 += std::exp(-0.05 * (1.0 - ti) - 0.02 * ti) / 12.0;
+        const Real K_kink = std::exp(0.05) * 100.0 * Q0;
+        const std::vector<Asian> cases = {
+            {"call K=90, 252 fixings", asian(true, 90.0, even_fixings(1.0, 252))},
+            {"put K=100, 252 fixings", asian(false, 100.0, even_fixings(1.0, 252))},
+            {"call K=115, 12 fixings", asian(true, 115.0, monthly)},
+            {"put K=95, 12 + today", asian(false, 95.0, today)},
+            {"call K=100, continuous", asian(true, 100.0, {})},
+            {"put K=110, continuous, T=2", asian(false, 110.0, {}, 2.0)},
+            {"call at the kink, 12 fixings", asian(true, K_kink, monthly)},
+        };
+        for (const Asian &c : cases)
+        {
+            VecerAsianSettings adj, bump;
+            adj.risk_report = bump.risk_report = true;
+            bump.greeks_by_bumping = true;
+            const PricingResult a = price_arithmetic_asian_vecer(c.terms, adj);
+            const PricingResult b = price_arithmetic_asian_vecer(c.terms, bump);
+            ASSERT_TRUE(a.risks && b.risks) << c.name;
+            EXPECT_EQ(a.npv, b.npv) << c.name;
+            const auto rel = [&](Real x, Real y)
+            { return std::abs(x - y) / std::max(std::abs(y), 1e-3 * a.npv); };
+            const Real gv = rel(*a.greeks.vega, *b.greeks.vega), gr = rel(*a.greeks.rho, *b.greeks.rho);
+            const Real gq = rel(a.risks->values[2], b.risks->values[2]);
+            const Real gt = rel(*a.greeks.theta, *b.greeks.theta);
+            std::printf("[vecer adjoint] %-30s V %.8f vega %.8f (%.1e) rho %.8f (%.1e) div %.8f (%.1e) theta %.8f "
+                        "(%.1e)\n",
+                        c.name, a.npv, *a.greeks.vega, gv, *a.greeks.rho, gr, a.risks->values[2], gq, *a.greeks.theta,
+                        gt);
+            EXPECT_LT(gv, 1e-8) << c.name << " vega " << *a.greeks.vega << " bump " << *b.greeks.vega;
+            EXPECT_LT(gr, 1e-8) << c.name << " rho " << *a.greeks.rho << " bump " << *b.greeks.rho;
+            EXPECT_LT(gq, 1e-8) << c.name << " dividend rho " << a.risks->values[2] << " bump " << b.risks->values[2];
+            // Theta is the PDE's at t = 0, the bump the discrete price's
+            // slope in T: they differ by the discretisation (Richardson
+            // takes it below 1e-8 on the price).
+            EXPECT_LT(gt, 1e-6) << c.name << " theta " << *a.greeks.theta << " bump " << *b.greeks.theta;
+            EXPECT_EQ(*a.greeks.delta, *b.greeks.delta);
+            EXPECT_EQ(*a.greeks.gamma, *b.greeks.gamma);
+        }
+    }
+
+    TEST(VecerAdjoint, GreeksCostLittleOverThePrice)
+    {
+        // Measured, not asserted (a shared machine): the price, the price
+        // with its greeks by adjoint, and with the bumps it took before.
+        for (int n : {252, 12})
+        {
+            const VecerAsianTerms t = asian(true, 100.0, even_fixings(1.0, n));
+            VecerAsianSettings bump;
+            bump.greeks_by_bumping = true;
+            const double price = elapsed_ms([&]
+                                            { price_arithmetic_asian_vecer(t, {}, false); });
+            const double adjoint = elapsed_ms([&]
+                                              { price_arithmetic_asian_vecer(t, {}, true); });
+            const double bumped = elapsed_ms([&]
+                                             { price_arithmetic_asian_vecer(t, bump, true); });
+            std::printf("[vecer adjoint] %d fixings: price %.1f ms, with greeks by adjoint %.1f ms (%.2fx), by bumps "
+                        "%.1f ms (%.2fx)\n",
+                        n, price, adjoint, adjoint / price, bumped, bumped / price);
+        }
+    }
 } // namespace quantModeling
