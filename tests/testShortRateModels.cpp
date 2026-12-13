@@ -127,7 +127,7 @@ TEST(CIRExactStep, ConditionalDiscountAveragesToTheBondAndTheStepToTheMean)
             const Real P = m.zcb_price(0.0, dt, c.r);
             const Real want_mean = c.b + (c.r - c.b) * std::exp(-c.a * dt);
             EXPECT_NEAR(disc, P, (smooth ? 2e-13 : 5e-10) * P) << c.a << " " << c.sigma << " r=" << c.r << " dt=" << dt;
-            EXPECT_NEAR(mean, want_mean, (smooth ? 1e-14 : 1e-9) * want_mean)
+            EXPECT_NEAR(mean, want_mean, (smooth ? 1e-14 : 1e-9) * want_mean + 1e-17) // + rounding at r = 0
                 << c.a << " " << c.sigma << " r=" << c.r << " dt=" << dt;
         }
     }
