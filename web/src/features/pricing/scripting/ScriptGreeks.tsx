@@ -91,6 +91,7 @@ export function ScriptGreeks({
 	names = [],
 	footer,
 	dynamics,
+	method = "adjoint, same paths as the price",
 }: {
 	risks: Risk[];
 	/** the underlyings' tickers, spot(0) first, to name their greeks */
@@ -103,6 +104,8 @@ export function ScriptGreeks({
 	footer?: ReactNode;
 	/** the smile dynamics delta and gamma assume (issue 559) */
 	dynamics?: SmileDynamics | null;
+	/** how they were computed, in the heading (a closed form's bumps) */
+	method?: string;
 }) {
 	const grid = risks.filter((r) => GRID.test(r.label));
 	// An equity forward curve's pillars (a dividend yield among them) go to
@@ -119,7 +122,7 @@ export function ScriptGreeks({
 			className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-4"
 		>
 			<h2 className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
-				Greeks · adjoint, same paths as the price
+				Greeks · {method}
 			</h2>
 			<table className="w-full text-sm">
 				<thead>

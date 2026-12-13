@@ -158,4 +158,41 @@ namespace quantModeling
         weights.emplace_back(idx, w);
     }
 
+    ForwardCurve cash_dividend_forward_curve(Real spot, Real rate, Real dividend, const std::vector<Time> &times,
+                                             const std::vector<Real> &amounts, Time horizon)
+    {
+        if (times.size() != amounts.size())
+            throw InvalidInput("cash_dividend_forward_curve: one amount per ex-date");
+        if (!std::isfinite(rate) || !std::isfinite(dividend))
+            throw InvalidInput("cash_dividend_forward_curve: the rate and the dividend yield must be finite");
+        const Real mu = rate - dividend;
+        std::vector<Time> pillars;
+        std::vector<Real> forwards;
+        pillars.reserve(2 * times.size() + 1);
+        forwards.reserve(2 * times.size() + 1);
+        Real pv = 0.0; // sum of D_i e^{-mu t_i} paid so far
+        Time prev = 0.0;
+        for (std::size_t i = 0; i < times.size(); ++i)
+        {
+            const Time t = times[i];
+            if (!(t > prev + 2.0 * kCashDividendGap) || !std::isfinite(t))
+                throw InvalidInput("cash_dividend_forward_curve: ex-dates must be > 0, increasing and distinct");
+            if (!(amounts[i] >= 0.0) || !std::isfinite(amounts[i]))
+                throw InvalidInput("cash_dividend_forward_curve: dividend amounts must be finite and >= 0");
+            pillars.push_back(t);
+            forwards.push_back(std::exp(mu * t) * (spot - pv));
+            pv += amounts[i] * std::exp(-mu * t);
+            const Time ta = t + kCashDividendGap;
+            pillars.push_back(ta);
+            forwards.push_back(std::exp(mu * ta) * (spot - pv));
+            if (!(forwards.back() > 0.0))
+                throw InvalidInput("cash_dividend_forward_curve: the dividends exceed the forward");
+            prev = ta;
+        }
+        const Time last = std::max(prev, std::max(horizon, Time(0.0))) + 1.0;
+        pillars.push_back(last);
+        forwards.push_back(std::exp(mu * last) * (spot - pv));
+        return ForwardCurve(spot, DiscountCurve(rate), std::move(pillars), std::move(forwards));
+    }
+
 } // namespace quantModeling

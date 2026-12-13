@@ -48,9 +48,12 @@
 // eq. (6)) against the Reiner-Rubinstein barrier engine, and Black-Cox ->
 // Merton as the covenant boundary vanishes.
 //
-// Library gaps pinned rather than hidden: #528 (no standard CDS
-// conventions: dated IMM schedules, ACT/360 premium, step-in, seasoned
-// contracts, upfront), #530 (no first-passage structural model).
+// The ISDA standard conventions (#528) are the library's: dated IMM
+// schedules, ACT/360 premium, step-in T+1 and cash settlement T+3, seasoned
+// contracts, points upfront with the clean/dirty split, IMM-dated quotes in
+// the bootstrap (instruments/credit/standard_cds.hpp, value_dated_cds,
+// bootstrap_standard_cds_curve). Library gap pinned rather than hidden:
+// #530 (no first-passage structural model).
 // Not covered: Jarrow-Turnbull 1995's binomial example (recovery of
 // Treasury on a BDT tree, which the library does not model), Leland 1994
 // and Longstaff-Schwartz 1995 (no such models in the library).
@@ -64,6 +67,7 @@
 #include "quantModeling/market/conventions.hpp"
 #include "quantModeling/market/credit_bootstrap.hpp"
 #include "quantModeling/market/credit_curve.hpp"
+#include "quantModeling/instruments/credit/standard_cds.hpp"
 #include "quantModeling/models/credit/merton_structural.hpp"
 #include "quantModeling/pricers/registry.hpp"
 #include "support/credit_oracle.hpp"
@@ -134,97 +138,74 @@ namespace quantModeling
         /// is ACT/365F from the valuation date; the legs do not depend on that
         /// choice (on each piece they only use lambda Delta and f Delta, which
         /// the printed values fix).
+        ///
+        /// The contract is the seasoned one, as the library's DatedCds: its
+        /// current period accrues from 15 November 2007, each period ends on
+        /// the payment date (O'Kane's accrual factors run payment date to
+        /// payment date, 92/360 for the first), the risk starts at the
+        /// valuation date (his "T + 0 close of business", with the 64 accrued
+        /// days of the text) and the value is taken there (no T+3).
         struct OKaneExample
         {
             const Date valuation{2008, 1, 18};
             const Date previous_coupon{2007, 11, 15};
             std::vector<Time> times;
-            std::vector<Real> accruals; ///< ACT/360 of each full period
             DiscountCurve discount{0.0};
             CreditCurve credit{0.0};
+            DatedCds contract;
 
             OKaneExample()
             {
                 const auto &act365 = Actual365Fixed::instance();
-                const auto &act360 = Actual360::instance();
                 std::vector<Real> dfs, hazards;
-                Date start = previous_coupon;
                 Real previous_survival = 1.0;
                 Time previous_time = 0.0;
+                Date start = previous_coupon;
                 for (const auto &row : okane_rows())
                 {
                     const Date date(row.y, row.m, row.d);
                     const Time t = act365.year_fraction(valuation, date);
                     times.push_back(t);
-                    accruals.push_back(act360.year_fraction(start, date));
                     dfs.push_back(row.df);
                     hazards.push_back(-std::log(row.survival / previous_survival) / (t - previous_time));
                     previous_survival = row.survival;
                     previous_time = t;
+                    contract.periods.push_back({start, date, date});
                     start = date;
                 }
                 discount = DiscountCurve(times, dfs, CurveExtrapolation::FlatForward);
                 credit = CreditCurve(times, hazards);
+                contract.coupon = 0.0180;
+                contract.notional = 1e7;
+                contract.protection_buyer = false;
+                contract.trade_date = valuation;
+                contract.step_in = valuation;
+                contract.cash_settlement = valuation;
+                contract.observe_start_of_day = false;
             }
 
-            /// Days accrued since the previous coupon, over 360.
-            Real past_accrual() const { return Actual360::instance().year_fraction(previous_coupon, valuation); }
-
-            /// The contract seen from today: a new CDS whose first period is
-            /// the stub from today to 15 February 2008 (the library's CDS
-            /// starts accruing at time 0).
-            CreditDefaultSwap remaining(Real spread) const
-            {
-                CreditDefaultSwap cds;
-                cds.spread = spread;
-                cds.payment_times = times;
-                cds.accruals = accruals;
-                cds.accruals[0] -= past_accrual();
-                cds.protection_buyer = false;
-                return cds;
-            }
+            DatedCdsValue value(const DatedCds &cds) const { return value_dated_cds(cds, discount, credit, 0.40); }
         };
-
-        constexpr Real kOKaneRecovery = 0.40;
-        constexpr Real kOKaneNotional = 1e7;
-        constexpr Real kOKaneSpread = 0.0180;
-
-        /// The seasoned contract's risky PV01 (O'Kane section 6.5.1): the
-        /// remaining contract plus the premium already accrued, which is paid
-        /// at default if the name defaults before the next coupon and with
-        /// that coupon otherwise.
-        Real okane_full_rpv01(const OKaneExample &ex, const CdsLegs &remaining)
-        {
-            CreditDefaultSwap first = make_cds(ex.times[0], 0.0, 1);
-            first.payment_times = {ex.times[0]};
-            first.accruals = {ex.accruals[0]};
-            const CdsLegs first_period = cds_legs(first, ex.discount, ex.credit, kOKaneRecovery);
-            const Real paid_at_default = first_period.protection / (1.0 - kOKaneRecovery);
-            const Real paid_at_coupon = ex.discount.discount(ex.times[0]) * ex.credit.survival(ex.times[0]);
-            return remaining.risky_annuity + ex.past_accrual() * (paid_at_default + paid_at_coupon);
-        }
 
         TEST(OKane2008, SeasonedCdsFromThePrintedCurves)
         {
             const OKaneExample ex;
-            const CreditDefaultSwap cds = ex.remaining(kOKaneSpread);
-            const CdsLegs legs = cds_legs(cds, ex.discount, ex.credit, kOKaneRecovery);
-            const Real rpv01 = okane_full_rpv01(ex, legs);
-            const Real full_mtm = kOKaneNotional * (kOKaneSpread * rpv01 - legs.protection);
-            const Real accrued = kOKaneNotional * kOKaneSpread * ex.past_accrual();
+            const DatedCdsValue v = ex.value(ex.contract);
 
             // 64 days of 180 bp on $10m: exact.
-            EXPECT_NEAR(ex.past_accrual() * 360.0, 64.0, 1e-12);
-            record_margin("okane2008_7_8_accrued", accrued, 32000.0, 1e-6);
-            EXPECT_NEAR(accrued, 32000.0, 1e-6);
+            EXPECT_NEAR(ex.contract.accrued_fraction() * 360.0, 64.0, 1e-12);
+            record_margin("okane2008_7_8_accrued", v.accrued, 32000.0, 1e-6);
+            EXPECT_NEAR(v.accrued, 32000.0, 1e-6);
+            // The first coupon is paid in full: the 92 days of the table.
+            EXPECT_NEAR(to_time_axis(ex.contract).accruals.front() * 360.0, 92.0, 1e-12);
 
             // The library's exact risky PV01 is 4.208289. O'Kane's approximate
             // formula (section 6.6.1) on the same table gives 4.208244, which
             // prints 4.2082: the 8.9e-5 gap is 4.6e-5 of his approximation
             // (checked in the next test) and 4.4e-5 of rounding. Band: 5e-5
             // each.
-            record_margin("okane2008_7_8_rpv01", rpv01, 4.2082, 1e-4);
-            EXPECT_NEAR(rpv01, 4.2082, 1e-4);
+            record_margin("okane2008_7_8_rpv01", v.risky_annuity, 4.2082, 1e-4);
+            EXPECT_NEAR(v.risky_annuity, 4.2082, 1e-4);
 
             // Full MTM -110 816 against -110 785. With his RPV01 the printed
             // MTM implies a protection leg of 0.0868269 per unit; the library
@@ -235,18 +216,53 @@ namespace quantModeling
             // reference's hazard steps at the IMM maturities of its quotes (and
             // its Figure 7.3 disagrees with the column before 2Y, see the
             // header). Band: $9 for the RPV01 approximation plus that.
-            record_margin("okane2008_7_8_full_mtm", full_mtm, -110785.0, 52.0);
-            EXPECT_NEAR(full_mtm, -110785.0, 52.0);
-            record_margin("okane2008_7_8_clean_mtm", full_mtm - accrued, -142785.0, 52.0);
-            EXPECT_NEAR(full_mtm - accrued, -142785.0, 52.0);
+            record_margin("okane2008_7_8_full_mtm", v.full_value, -110785.0, 52.0);
+            EXPECT_NEAR(v.full_value, -110785.0, 52.0);
+            // Settlement on the valuation date: dirty = full.
+            EXPECT_DOUBLE_EQ(v.dirty, v.full_value);
+            record_margin("okane2008_7_8_clean_mtm", v.clean, -142785.0, 52.0);
+            EXPECT_NEAR(v.clean, -142785.0, 52.0);
+            EXPECT_NEAR(v.clean, v.full_value - v.accrued, 1e-9);
 
             // 206.3 bp is protection / RPV01 of this (seasoned) contract.
-            const Real replication_bp = 1e4 * legs.protection / rpv01;
+            const Real replication_bp = 1e4 * v.legs.par_spread();
             record_margin("okane2008_7_8_replication_spread_bp", replication_bp, 206.3, 0.06);
             EXPECT_NEAR(replication_bp, 206.3, 0.06);
             // The breakeven of a new contract with the short first stub the
             // text describes is not 206.3 but 215.4 bp (paper finding).
-            EXPECT_NEAR(1e4 * legs.par_spread(), 215.40, 0.01);
+            DatedCds fresh = ex.contract;
+            fresh.periods.front().accrual_start = ex.valuation;
+            EXPECT_NEAR(1e4 * ex.value(fresh).legs.par_spread(), 215.40, 0.01);
+            // The clean par spread takes the accrued out undiscounted (the
+            // converter's simplification), not as paid with the coupon: 215.43.
+            EXPECT_NEAR(v.par_spread, v.legs.protection / (v.risky_annuity - ex.contract.accrued_fraction()), 1e-15);
+        }
+
+        TEST(OKane2008, SeasonedLegsAreTheRemainingContractPlusTheAccrued)
+        {
+            // Section 6.5.1: the accrued since the last coupon is paid at
+            // default before the next coupon and with it otherwise. The
+            // seasoned contract's risky PV01 is then that of the remaining
+            // contract (first period from today, accrual reduced by the past
+            // days) plus the accrued times (P(default before t1) at the
+            // default's discount + S(t1) DF(t1)): lot 13's hand construction,
+            // which the library now reproduces.
+            const OKaneExample ex;
+            const CreditDefaultSwap seasoned = to_time_axis(ex.contract);
+            CreditDefaultSwap remaining = seasoned;
+            const Real past = ex.contract.accrued_fraction();
+            remaining.accrual_start = 0.0;
+            remaining.accruals[0] -= past;
+            const CdsLegs rest = cds_legs(remaining, ex.discount, ex.credit, 0.40);
+            CreditDefaultSwap first = make_cds(ex.times[0], 0.0, 1);
+            first.accruals = {1.0};
+            const Real paid_at_default = cds_legs(first, ex.discount, ex.credit, 0.40).protection / 0.60;
+            const Real paid_at_coupon = ex.discount.discount(ex.times[0]) * ex.credit.survival(ex.times[0]);
+            const CdsLegs full = cds_legs(seasoned, ex.discount, ex.credit, 0.40);
+            EXPECT_NEAR(full.risky_annuity, rest.risky_annuity + past * (paid_at_default + paid_at_coupon), 1e-14);
+            EXPECT_NEAR(full.protection, rest.protection, 1e-16);
+            EXPECT_NEAR(full.accrued, past, 1e-15);
+            EXPECT_EQ(rest.accrued, 0.0);
         }
 
         TEST(OKane2008, ExactRiskyPV01AgreesWithTheBooksApproximation)
@@ -257,17 +273,68 @@ namespace quantModeling
             // O(1e-5); here it is 4.6e-5, and it is what he printed (4.208244).
             const OKaneExample ex;
             const auto &rows = okane_rows();
-            const Real past = ex.past_accrual(), stub = ex.accruals[0] - past;
+            const CreditDefaultSwap axis = to_time_axis(ex.contract);
+            const Real past = ex.contract.accrued_fraction(), stub = axis.accruals[0] - past;
             const Real z1 = rows[0].df, q1 = rows[0].survival;
-            Real approx = past * z1 * (1.0 - q1) + 0.5 * stub * z1 * (1.0 - q1) + ex.accruals[0] * z1 * q1;
+            Real approx = past * z1 * (1.0 - q1) + 0.5 * stub * z1 * (1.0 - q1) + axis.accruals[0] * z1 * q1;
             for (std::size_t i = 1; i < rows.size(); ++i)
-                approx += 0.5 * ex.accruals[i] * rows[i].df * (rows[i - 1].survival + rows[i].survival);
+                approx += 0.5 * axis.accruals[i] * rows[i].df * (rows[i - 1].survival + rows[i].survival);
 
-            const CdsLegs legs = cds_legs(ex.remaining(kOKaneSpread), ex.discount, ex.credit, kOKaneRecovery);
-            const Real exact = okane_full_rpv01(ex, legs);
+            const Real exact = ex.value(ex.contract).risky_annuity;
             record_margin("okane2008_6_6_1_rpv01_approximation", exact, approx, 5e-5);
             EXPECT_NEAR(exact, approx, 5e-5);
             EXPECT_NEAR(approx, 4.2082, 5e-5); // the printed value
+        }
+
+        TEST(OKane2008, QuotesMatureOnImmDates)
+        {
+            // Section 7.8: the contracts behind the quotes of 18 January 2008
+            // mature on IMM dates, "the 5Y quote is for a contract which
+            // matures not on 18 January 2013 but on the next IMM date which
+            // is 20 March 2013", so the hazard steps sit near 0.67, 1.17,
+            // 2.17 years.
+            const Date t0(2008, 1, 18);
+            const std::vector<std::pair<Period, Date>> expected = {
+                {Period(6, TimeUnit::Months), Date(2008, 9, 20)}, {Period(1, TimeUnit::Years), Date(2009, 3, 20)}, {Period(2, TimeUnit::Years), Date(2010, 3, 20)}, {Period(3, TimeUnit::Years), Date(2011, 3, 20)}, {Period(4, TimeUnit::Years), Date(2012, 3, 20)}, {Period(5, TimeUnit::Years), Date(2013, 3, 20)}, {Period(7, TimeUnit::Years), Date(2015, 3, 20)}, {Period(10, TimeUnit::Years), Date(2018, 3, 20)}};
+            for (const auto &[tenor, maturity] : expected)
+                EXPECT_EQ(standard_cds_maturity(t0, tenor), maturity) << tenor.to_string();
+
+            const OKaneExample ex;
+            const std::vector<CdsTenorQuote> quotes = {
+                {Period(6, TimeUnit::Months), 0.0145}, {Period(1, TimeUnit::Years), 0.0145}, {Period(2, TimeUnit::Years), 0.0160}, {Period(3, TimeUnit::Years), 0.0175}, {Period(4, TimeUnit::Years), 0.0190}, {Period(5, TimeUnit::Years), 0.0220}, {Period(7, TimeUnit::Years), 0.0245}, {Period(10, TimeUnit::Years), 0.0270}};
+            const CreditCurve curve = bootstrap_standard_cds_curve(t0, quotes, ex.discount, 0.40);
+            ASSERT_EQ(curve.times().size(), quotes.size());
+            const auto &act365 = Actual365Fixed::instance();
+            for (std::size_t i = 0; i < quotes.size(); ++i)
+                EXPECT_NEAR(curve.times()[i], act365.year_fraction(t0, expected[i].second), 1e-15) << i;
+            EXPECT_NEAR(curve.times()[0], 0.67, 0.01);
+            EXPECT_NEAR(curve.times()[1], 1.17, 0.01);
+            EXPECT_NEAR(curve.times()[2], 2.17, 0.01);
+            // Each standard contract reprices at par (clean value zero).
+            for (const auto &q : quotes)
+            {
+                const DatedCds cds = make_standard_cds(t0, q.tenor, q.spread);
+                EXPECT_NEAR(value_dated_cds(cds, ex.discount, curve, 0.40).points_upfront, 0.0, 1e-13);
+                EXPECT_NEAR(value_dated_cds(cds, ex.discount, curve, 0.40).par_spread, q.spread, 1e-12);
+            }
+            // From 2Y on, the printed survival column and the curve agree in
+            // their forward default rates (the paper finding of the next test
+            // is about the first months, which only shift the level): the
+            // survival from 15 Feb 2010 (row 8) to each later schedule date
+            // matches the printed one within 0.07 %.
+            const auto &rows = okane_rows();
+            const std::size_t ref = 8;
+            Real worst = 0.0;
+            for (std::size_t i = ref + 1; i < rows.size(); ++i)
+            {
+                const Real boot = curve.survival(ex.times[i]) / curve.survival(ex.times[ref]);
+                const Real printed = rows[i].survival / rows[ref].survival;
+                worst = std::max(worst, std::abs(boot / printed - 1.0));
+            }
+            std::cout << "[okane 7.8] worst forward survival gap after 15 Feb 2010: " << worst << "\n";
+            EXPECT_LT(worst, 1e-3);
+            // The level is off by 0.44 % at 1Y already, from the first months.
+            EXPECT_GT(curve.survival(ex.times[4]) / rows[4].survival - 1.0, 4e-3);
         }
 
         TEST(OKane2008, SurvivalColumnIsNotTheBootstrapOfThePrintedQuotes)
@@ -275,14 +342,17 @@ namespace quantModeling
             // Paper finding, kept as a test so that it is not lost: the first
             // printed survival probability implies a 3.38 % hazard, while a
             // 145 bp quote (both the 6M and the 1Y) at R = 40 % gives about
-            // 145 bp / 0.6 = 2.4 % (credit triangle) and the library's
-            // bootstrap on the printed discount curve agrees with it.
+            // 145 bp / 0.6 x 365 / 360 = 2.45 % (credit triangle on ACT/360
+            // coupons) and the library's bootstrap of the IMM-dated 6M
+            // contract on the printed discount curve agrees with it.
             const OKaneExample ex;
             const Real table_hazard = -std::log(okane_rows()[0].survival) / ex.times[0];
             EXPECT_NEAR(table_hazard, 0.03382, 1e-5);
-            const Real six_month_imm = Actual365Fixed::instance().year_fraction(ex.valuation, Date(2008, 9, 20));
-            const Real boot = flat_hazard_from_spread(six_month_imm, 0.0145, ex.discount, kOKaneRecovery);
-            EXPECT_NEAR(boot, 0.0145 / 0.6, 1e-3);
+            const CreditCurve six_month =
+                bootstrap_standard_cds_curve(ex.valuation, {{Period(6, TimeUnit::Months), 0.0145}}, ex.discount, 0.40);
+            const Real boot = six_month.hazards().front();
+            // 2.434 %: 0.65 % under the zero-rate triangle (discounting).
+            EXPECT_NEAR(boot, 0.0145 / 0.6 * 365.0 / 360.0, 2e-4);
             EXPECT_GT(table_hazard / boot, 1.35);
         }
 
@@ -447,57 +517,21 @@ namespace quantModeling
             EXPECT_LT(worst_band, 1e-13);
         }
 
-        // ── ISDA Standard CDS Examples: the standard coupon schedule ─────────
+        // ── ISDA Standard CDS Examples: the standard contract ────────────────
 
-        struct StandardCoupon
+        /// Days of a period, its accrual end inclusive as the paper prints it.
+        long days_of(const CdsPeriod &p)
         {
-            Date accrual_start, accrual_end, payment;
-            long days;
-        };
-
-        /// The rules of "Standard CDS Examples", items 1-3 and 5, written with
-        /// the library's dates: unadjusted 20 Mar/Jun/Sep/Dec maturities;
-        /// payment dates the same, adjusted Following on weekends; accrual
-        /// from the previous payment date through the payment date - 1, the
-        /// last period through the unadjusted maturity included; the first
-        /// coupon the first payment date after T+1. The library has no such
-        /// schedule (#528).
-        std::vector<StandardCoupon> standard_cds_coupons(const Date &trade, const Date &maturity)
-        {
-            const Calendar &cal = NullCalendar::instance();
-            auto quarter_dates = [&](int year0, int year1)
-            {
-                std::vector<Date> out;
-                for (int y = year0; y <= year1; ++y)
-                    for (const unsigned m : {3u, 6u, 9u, 12u})
-                        out.push_back(Date(y, m, 20));
-                return out;
-            };
-            const auto unadjusted = quarter_dates(trade.year() - 1, maturity.year());
-            std::size_t first = 0;
-            while (cal.adjust(unadjusted[first]) <= trade + 1)
-                ++first;
-            std::vector<StandardCoupon> coupons;
-            for (std::size_t i = first; i < unadjusted.size() && unadjusted[i - 1] < maturity; ++i)
-            {
-                const bool last = unadjusted[i] == maturity;
-                StandardCoupon c;
-                c.accrual_start = cal.adjust(unadjusted[i - 1]);
-                c.payment = cal.adjust(unadjusted[i]);
-                c.accrual_end = last ? maturity : c.payment - 1;
-                c.days = Actual360::instance().day_count(c.accrual_start, c.accrual_end) + 1;
-                coupons.push_back(c);
-                if (last)
-                    break;
-            }
-            return coupons;
+            return p.accrual_end - p.accrual_start;
         }
 
         TEST(IsdaStandardCds, Table1ScheduleAndCoupons)
         {
             // Table 1: a 1y $36mm 100bp standard CDS traded in Feb09,
             // maturing Sat 20Mar10.
-            const auto c = standard_cds_coupons(Date(2009, 2, 20), Date(2010, 3, 20));
+            EXPECT_EQ(standard_cds_maturity(Date(2009, 2, 20), Period(1, TimeUnit::Years)), Date(2010, 3, 20));
+            const DatedCds cds = make_standard_cds(Date(2009, 2, 20), Date(2010, 3, 20), 0.01, NullCalendar::instance(), 36e6);
+            const auto &c = cds.periods;
             ASSERT_EQ(c.size(), 5u);
             const std::vector<Date> starts = {Date(2008, 12, 22), Date(2009, 3, 20), Date(2009, 6, 22),
                                               Date(2009, 9, 21), Date(2009, 12, 21)};
@@ -506,45 +540,175 @@ namespace quantModeling
             const std::vector<Date> pays = {Date(2009, 3, 20), Date(2009, 6, 22), Date(2009, 9, 21),
                                             Date(2009, 12, 21), Date(2010, 3, 22)};
             const std::vector<long> days = {88, 94, 91, 91, 90};
+            const CreditDefaultSwap axis = to_time_axis(cds);
             long total = 0;
             for (std::size_t i = 0; i < 5; ++i)
             {
                 EXPECT_EQ(c[i].accrual_start, starts[i]) << i;
-                EXPECT_EQ(c[i].accrual_end, ends[i]) << i;
+                EXPECT_EQ(c[i].accrual_end - 1, ends[i]) << i;
                 EXPECT_EQ(c[i].payment, pays[i]) << i;
-                EXPECT_EQ(c[i].days, days[i]) << i;
-                // (annual coupon / 360) x days on $36mm: $88k, $94k, ...
-                EXPECT_NEAR(36e6 * 0.01 / 360.0 * static_cast<double>(c[i].days), 1000.0 * static_cast<double>(days[i]), 1e-6);
-                total += c[i].days;
+                EXPECT_EQ(days_of(c[i]), days[i]) << i;
+                // ACT/360 accruals: (annual coupon / 360) x days on $36mm,
+                // $88k, $94k, ...
+                EXPECT_NEAR(cds.notional * cds.coupon * axis.accruals[i], 1000.0 * static_cast<double>(days[i]), 1e-6);
+                // Coupons are discounted at the payment date; the risk of
+                // period i ends with the last day it accrues.
+                EXPECT_NEAR(axis.payment_times[i], (pays[i] - Date(2009, 2, 20)) / 365.0, 1e-15) << i;
+                EXPECT_NEAR(axis.period_ends[i], (ends[i] - Date(2009, 2, 20)) / 365.0, 1e-15) << i;
+                total += days_of(c[i]);
             }
             // Converter assumptions, example 1: 454 coupon days, of which 61
-            // riskless (22Dec08 to T = 20Feb09 inclusive) and 393 risky.
+            // riskless (22Dec08 to T = 20Feb09 inclusive) and 393 risky: the
+            // risk starts at the end of T, the protection end is the maturity.
             EXPECT_EQ(total, 454);
-            const long riskless = (Date(2009, 2, 20) - starts[0]) + 1;
-            EXPECT_EQ(riskless, 61);
-            EXPECT_EQ(total - riskless, 393);
-            // Item 3: 2 points upfront on $36mm, accrued 61/360 x 1% x $36mm.
-            EXPECT_NEAR(0.02 * 36e6 - static_cast<double>(riskless) / 360.0 * 0.01 * 36e6, 659000.0, 1e-6);
+            EXPECT_NEAR(cds.accrued_fraction() * 360.0, 61.0, 1e-12);
+            EXPECT_EQ(axis.protection_start, 0.0);
+            EXPECT_NEAR((axis.maturity() - axis.protection_start) * 365.0, 393.0, 1e-12);
+            EXPECT_NEAR(axis.accrual_start * 365.0, -61.0, 1e-12); // end of 21Dec08
+            // Step-in T+1 and cash settlement T+3 business days (item 4: 25Feb09).
+            EXPECT_EQ(cds.step_in, Date(2009, 2, 21));
+            EXPECT_EQ(cds.cash_settlement, Date(2009, 2, 25));
+        }
+
+        TEST(IsdaStandardCds, PointsUpfrontCleanDirtyAndAccruedRebate)
+        {
+            // Item 3: quoted at 2 points upfront, the buyer pays the clean price
+            // 2 % x $36mm = $720k, the seller the accrued 61/360 x $36mm x 100bp
+            // = $61k: net $659k. The hazard is the converter's flat one at
+            // which the contract is worth 2 points; the zero-rate curve keeps
+            // the test about the conventions.
+            const DatedCds cds = make_standard_cds(Date(2009, 2, 20), Date(2010, 3, 20), 0.01, NullCalendar::instance(), 36e6);
+            const DiscountCurve discount(0.02);
+            const Real lambda = flat_hazard_from_quote(cds, 0.01, 0.02, discount, 0.40);
+            const DatedCdsValue v = value_dated_cds(cds, discount, CreditCurve(lambda), 0.40);
+            EXPECT_NEAR(v.points_upfront, 0.02, 1e-13);
+            EXPECT_NEAR(v.clean, 720000.0, 1e-5);
+            EXPECT_NEAR(v.accrued, 61000.0, 1e-8);
+            EXPECT_NEAR(v.dirty, 659000.0, 1e-5);
+            // The dirty value is the full value at T carried to the settlement
+            // date (25Feb09, 5 days at 2 %).
+            EXPECT_NEAR(v.dirty, v.full_value / discount.discount(5.0 / 365.0), 1e-8);
+            // The seller's side is the opposite, accrued unsigned.
+            DatedCds sold = cds;
+            sold.protection_buyer = false;
+            const DatedCdsValue s = value_dated_cds(sold, discount, CreditCurve(lambda), 0.40);
+            EXPECT_NEAR(s.clean, -720000.0, 1e-5);
+            EXPECT_NEAR(s.dirty, -659000.0, 1e-5);
+            EXPECT_NEAR(s.accrued, 61000.0, 1e-8);
+            EXPECT_NEAR(s.points_upfront, 0.02, 1e-13);
+        }
+
+        TEST(IsdaStandardCds, ConverterRoundTripsAndParAtTheCoupon)
+        {
+            // The converter's two directions are inverse; a quoted spread
+            // equal to the coupon is zero points; points rise with the spread.
+            const Date t0(2009, 2, 20);
+            const DiscountCurve discount(0.03);
+            for (const Real coupon : {0.01, 0.05})
+                for (const int years : {1, 3, 5, 10})
+                {
+                    const DatedCds cds = make_standard_cds(t0, Period(years, TimeUnit::Years), coupon);
+                    EXPECT_NEAR(points_upfront_from_quoted_spread(cds, coupon, discount, 0.40), 0.0, 1e-13);
+                    Real previous = -1.0;
+                    for (const Real quoted : {0.002, 0.008, 0.02, 0.06, 0.15})
+                    {
+                        const Real points = points_upfront_from_quoted_spread(cds, quoted, discount, 0.40);
+                        EXPECT_GT(points, previous);
+                        EXPECT_EQ(points > 0.0, quoted > coupon);
+                        EXPECT_NEAR(quoted_spread_from_points_upfront(cds, points, discount, 0.40), quoted, 1e-11)
+                            << coupon << " " << years << "y " << quoted;
+                        previous = points;
+                    }
+                }
+        }
+
+        TEST(IsdaStandardCds, Act360PremiumGivesTheTriangleTimes365Over360)
+        {
+            // At zero rates the premium leg with accrued on default is
+            // (365/360) x the integral of the survival (one integration by
+            // parts per period), seasoned first period included once its
+            // accrued is taken out (the clean value), so the flat hazard of a
+            // standard contract is exactly spread / (1 - R) x 365 / 360, about
+            // 1.4 % above the year-fraction contract's spread / (1 - R): the
+            // gap of #528.
+            const DiscountCurve zero(0.0);
+            for (const Date t0 : {Date(2009, 2, 20), Date(2009, 3, 19), Date(2008, 1, 18)})
+                for (const int years : {1, 5})
+                {
+                    const DatedCds cds = make_standard_cds(t0, Period(years, TimeUnit::Years), 0.01);
+                    const Real lambda = flat_hazard_from_quote(cds, 0.0150, 0.0, zero, 0.40);
+                    EXPECT_NEAR(lambda, 0.0150 / 0.60 * 365.0 / 360.0, 1e-13);
+                    const Real year_fraction = flat_hazard_from_spread(to_time_axis(cds).maturity(), 0.0150, zero, 0.40);
+                    EXPECT_NEAR(year_fraction, 0.0150 / 0.60, 1e-13);
+                }
         }
 
         TEST(IsdaStandardCds, FirstCouponRuleAndStandardAmounts)
         {
             // Item 5: the first coupon follows T+1.
-            EXPECT_EQ(standard_cds_coupons(Date(2009, 2, 20), Date(2010, 3, 20)).front().payment, Date(2009, 3, 20));
-            EXPECT_EQ(standard_cds_coupons(Date(2009, 3, 18), Date(2010, 3, 20)).front().payment, Date(2009, 3, 20));
-            const auto c19 = standard_cds_coupons(Date(2009, 3, 19), Date(2010, 3, 20)).front();
+            auto first = [](const Date &trade, const Date &maturity)
+            { return standard_cds_schedule(trade, maturity).front(); };
+            EXPECT_EQ(first(Date(2009, 2, 20), Date(2010, 3, 20)).payment, Date(2009, 3, 20));
+            EXPECT_EQ(first(Date(2009, 3, 18), Date(2010, 3, 20)).payment, Date(2009, 3, 20));
+            const auto c19 = first(Date(2009, 3, 19), Date(2010, 3, 20));
             EXPECT_EQ(c19.payment, Date(2009, 6, 22));
-            EXPECT_EQ(c19.days, 94);
-            EXPECT_EQ(standard_cds_coupons(Date(2009, 6, 20), Date(2010, 6, 20)).front().payment, Date(2009, 6, 22));
-            EXPECT_EQ(standard_cds_coupons(Date(2009, 6, 21), Date(2010, 6, 20)).front().payment, Date(2009, 9, 21));
+            EXPECT_EQ(days_of(c19), 94);
+            EXPECT_EQ(first(Date(2009, 6, 20), Date(2010, 6, 20)).payment, Date(2009, 6, 22));
+            EXPECT_EQ(first(Date(2009, 6, 21), Date(2010, 6, 20)).payment, Date(2009, 9, 21));
             // Item 4a: every $10mm 100bp contract pays $26,111 on Mon 22Jun09,
             // and one maturing 20Jun09 pays its final $25,833 that day.
-            const auto c = standard_cds_coupons(Date(2009, 4, 1), Date(2014, 3, 20)).front();
+            const auto c = first(Date(2009, 4, 1), Date(2014, 3, 20));
             EXPECT_EQ(c.payment, Date(2009, 6, 22));
-            EXPECT_NEAR(1e7 * 0.01 * static_cast<double>(c.days) / 360.0, 26111.11, 0.01);
-            const auto last = standard_cds_coupons(Date(2009, 4, 1), Date(2009, 6, 20)).back();
+            EXPECT_NEAR(1e7 * 0.01 * static_cast<double>(days_of(c)) / 360.0, 26111.11, 0.01);
+            const auto last = standard_cds_schedule(Date(2009, 4, 1), Date(2009, 6, 20)).back();
             EXPECT_EQ(last.payment, Date(2009, 6, 22));
-            EXPECT_NEAR(1e7 * 0.01 * static_cast<double>(last.days) / 360.0, 25833.33, 0.01);
+            EXPECT_NEAR(1e7 * 0.01 * static_cast<double>(days_of(last)) / 360.0, 25833.33, 0.01);
+            // Item 4b: a 20Mar14 contract and a 20Mar15 one have the same
+            // cash flows until 2Q14, the first unhedged coupon on 20Jun14.
+            const auto five = standard_cds_schedule(Date(2009, 4, 1), Date(2014, 3, 20));
+            const auto six = standard_cds_schedule(Date(2009, 4, 1), Date(2015, 3, 20));
+            ASSERT_EQ(six.size(), five.size() + 4);
+            for (std::size_t i = 0; i + 1 < five.size(); ++i)
+            {
+                EXPECT_EQ(five[i].payment, six[i].payment) << i;
+                EXPECT_EQ(days_of(five[i]), days_of(six[i])) << i;
+            }
+            EXPECT_EQ(five.back().payment, six[five.size() - 1].payment);
+            EXPECT_EQ(days_of(five.back()), days_of(six[five.size() - 1]) + 1); // maturity day included
+            EXPECT_EQ(six[five.size()].payment, Date(2014, 6, 20));
+            // Not a standard maturity.
+            EXPECT_THROW(standard_cds_schedule(Date(2009, 4, 1), Date(2014, 3, 21)), InvalidInput);
+        }
+
+        TEST(IsdaStandardCds, BusinessDayCalendarAndRollRules)
+        {
+            // Settlement is T+3 business days: over Presidents' Day (Mon
+            // 16Feb09) it takes a day more on the US calendar than on
+            // weekends alone.
+            const Date t0(2009, 2, 13);
+            EXPECT_EQ(make_standard_cds(t0, Date(2014, 3, 20), 0.01).cash_settlement, Date(2009, 2, 18));
+            EXPECT_EQ(make_standard_cds(t0, Date(2014, 3, 20), 0.01, UnitedStates::instance()).cash_settlement,
+                      Date(2009, 2, 19));
+            // A payment date on a holiday rolls Following: Juneteenth 2022
+            // (Sun 19 Jun) is observed on Mon 20 Jun, so the 2Q22 coupon is
+            // paid on Tue 21 Jun on the US calendar, and the next period
+            // accrues from there.
+            const auto weekends = standard_cds_schedule(Date(2022, 4, 1), Date(2027, 6, 20));
+            const auto us = standard_cds_schedule(Date(2022, 4, 1), Date(2027, 6, 20), UnitedStates::instance());
+            EXPECT_EQ(weekends.front().payment, Date(2022, 6, 20));
+            EXPECT_EQ(us.front().payment, Date(2022, 6, 21));
+            EXPECT_EQ(us[1].accrual_start, Date(2022, 6, 21));
+            EXPECT_EQ(days_of(us.front()) - days_of(weekends.front()), 1);
+            // Roll rules: quarterly until 2015; from 21 December 2015 the
+            // maturities are 20 Jun / 20 Dec only, rolling on 20 Mar / 20 Sep.
+            EXPECT_EQ(standard_cds_maturity(Date(2009, 3, 19), Period(5, TimeUnit::Years)), Date(2014, 3, 20));
+            EXPECT_EQ(standard_cds_maturity(Date(2009, 3, 20), Period(5, TimeUnit::Years)), Date(2014, 6, 20));
+            const auto semi = CdsRollRule::SemiAnnual2015;
+            EXPECT_EQ(standard_cds_maturity(Date(2016, 1, 4), Period(5, TimeUnit::Years), semi), Date(2020, 12, 20));
+            EXPECT_EQ(standard_cds_maturity(Date(2016, 3, 19), Period(5, TimeUnit::Years), semi), Date(2020, 12, 20));
+            EXPECT_EQ(standard_cds_maturity(Date(2016, 3, 20), Period(5, TimeUnit::Years), semi), Date(2021, 6, 20));
+            EXPECT_EQ(standard_cds_maturity(Date(2016, 7, 1), Period(5, TimeUnit::Years), semi), Date(2021, 6, 20));
+            EXPECT_EQ(standard_cds_maturity(Date(2016, 9, 20), Period(5, TimeUnit::Years), semi), Date(2021, 12, 20));
         }
 
         // ── Merton 1974 ──────────────────────────────────────────────────────

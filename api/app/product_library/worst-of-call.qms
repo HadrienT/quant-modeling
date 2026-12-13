@@ -2,6 +2,7 @@
 # category: Multi-asset
 # underlyings: 3
 # source: Stulz, Options on the Minimum or the Maximum of Two Risky Assets, Journal of Financial Economics, 1982
+# source: Johnson, Options on the Maximum or the Minimum of Several Assets, Journal of Financial and Quantitative Analysis, 1987
 # source: Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010
 # summary: A call on the worst performer of three stocks: it pays only if all three rose, so it is cheap and long correlation.
 # param: notional = 1000 | amount | Notional

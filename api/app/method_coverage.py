@@ -68,6 +68,12 @@ ANALYTIC: Dict[str, Coverage] = {
             "which the closed form does not replicate: it takes a typed flat vol",
         },
     ),
+    # issue 606 (multi_asset_closed_form.py): started today, on performances;
+    # rainbow-call stays Monte Carlo
+    "basket-call": Coverage((NOW,)),
+    "outperformance-option": Coverage((NOW,)),
+    "worst-of-call": Coverage((NOW,)),
+    "best-of-call": Coverage((NOW,)),
     "zero-coupon-bond": Coverage((NOW,)),
     "fixed-rate-bond": Coverage((NOW,)),
     "interest-rate-swap": Coverage((NOW,)),

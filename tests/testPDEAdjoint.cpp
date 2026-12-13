@@ -257,6 +257,29 @@ namespace quantModeling
         check(j, 1e-8);
     }
 
+    TEST(PdeAdjoint, CashDividendJumpAndTheFloorBeforeIt)
+    {
+        // A cash dividend of 3 at t = 0.5 (#566): the values interpolated at
+        // the spot less the amount, transposed in the adjoint, and for the
+        // American call the floor taken just before the drop. The curve's
+        // shifts move both pillars of the jump by e^{dmu t} (ForwardCurve::
+        // shifted), so the bumps and the adjoint scale the amount with them.
+        for (bool american : {false, true})
+        {
+            Case s;
+            s.name = american ? "American call, cash dividend" : "European call, cash dividend";
+            s.problem = vanilla(true, 95.0, 1.0);
+            s.problem.cash_dividend_times = {0.5};
+            if (american)
+                s.problem.exercise = pde::PdeExercise{s.problem.payoff, true, {}};
+            s.curve = cash_dividend_forward_curve(100.0, 0.05, 0.0, {0.5}, {3.0}, 1.0);
+            s.vol = std::make_shared<FlatVol>(0.25);
+            s.settings.march.scheme = PdeScheme::CrankNicolsonRannacher;
+            s.step = s.rate_step = american ? 0.01 : 1.0;
+            check(s, 1e-8);
+        }
+    }
+
     TEST(PdeAdjoint, LocalVolParallelVega)
     {
         for (bool american : {false, true})

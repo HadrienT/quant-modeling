@@ -217,6 +217,17 @@ namespace quantModeling
         /// for a flat vol or "lvol[i,j]" per node of the surface (K_grid[i],
         /// T_grid[j]), whose sum is the vega.
         bool risk_report = false;
+
+        /// Cash dividends (#566; blueprint/wp/33-pde.md §4.6): ex-dates
+        /// (years) and amounts. The spot drops by the amount at its ex-date
+        /// whatever its level (Haug, Haug & Lewis 2003), so an American
+        /// call may be exercised just before. The curve is then built from
+        /// the flat (rate, dividend) with a jump of the forward at each
+        /// ex-date; not with forward_times nor a local-vol surface (a
+        /// surface in ln(K/F) is consistent with cash dividends only through
+        /// Buehler's pure process, a later lot).
+        std::vector<Time> cash_dividend_times;
+        std::vector<Real> cash_dividend_amounts;
     };
 
     /**

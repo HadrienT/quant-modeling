@@ -640,8 +640,15 @@ def _price_scripted_analytic(
     depends on the forward smile)."""
     from types import SimpleNamespace
 
-    from . import market_snapshot, method_coverage, product_templates
+    from . import (
+        market_snapshot,
+        method_coverage,
+        multi_asset_closed_form,
+        product_templates,
+    )
 
+    if req.product in multi_asset_closed_form.PRODUCTS:
+        return _price_multi_asset_closed_form(req, placed)
     typed = not req.ticker
     if typed and (req.spot is None or req.vol is None):
         raise ValueError(
@@ -744,6 +751,36 @@ def _price_scripted_analytic(
             "warnings": [] if typed else list(market.warnings),
         }
     )
+
+
+def _price_multi_asset_closed_form(
+    req: ScriptedProductRequest, placed: "Placed" = None
+) -> PricingResponse:
+    """A multi-asset library product by its closed form
+    (multi_asset_closed_form.py: Choi's basket and spread, Margrabe,
+    Johnson's worst-of and best-of), started today: each asset at the
+    implied vol of its smile at the product's moneyness and expiry (issue
+    606), or typed."""
+    from . import multi_asset_closed_form, product_templates
+
+    val = req.valuation_date
+    n = multi_asset_closed_form.PRODUCTS[req.product][0]
+    script = (
+        placed.script
+        if placed is not None and placed.fixings is not None
+        else render_term_sheet(req, val, start=val)
+    )
+    # the start fixed today (its level does not enter a performance)
+    events = qm.validate_script(
+        script,
+        val.isoformat(),
+        req.day_count,
+        historical_fixings={val.isoformat(): [1.0] * n},
+    )["events"]
+    T = max(events[-1]["t"], 1e-6)
+    defaults = {p.name: p.default for p in product_templates.get(req.product).params}
+    terms = {**defaults, **req.terms}
+    return multi_asset_closed_form.price(req, script, T, terms)
 
 
 def _rubinstein(product, k, S, r, q, sigma, t1, T):
@@ -1394,7 +1431,11 @@ def _price_scripted_product(req, template) -> PricingResponse:
     case = method_coverage.start_case(
         req.start if dated(req) else None, req.valuation_date
     )
-    why = method_coverage.refusal(req.product, req.engine, case, not req.ticker)
+    # typed: no ticker, and no underlying read from the database
+    typed = not req.ticker and not any(
+        u.ticker or u.fx for u in (req.underlyings or [])
+    )
+    why = method_coverage.refusal(req.product, req.engine, case, typed)
     if why is not None:
         raise ValueError(why + ".")
     if req.engine == "pde":

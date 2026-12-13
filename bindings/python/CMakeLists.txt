@@ -21,6 +21,7 @@ pybind11_add_module(quantmodeling
   bind_market.cpp
   bind_xva.cpp
   bind_scripting.cpp
+  bind_book.cpp
 )
 
 target_include_directories(quantmodeling PRIVATE

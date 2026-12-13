@@ -74,6 +74,7 @@ TYPED_CASES = [
     (slug, terms, None)
     for slug in method_coverage.ANALYTIC
     if product_templates.get(slug).market != "rates"
+    and product_templates.get(slug).underlyings == 1
     for terms in (
         [{}]
         if slug in ("equity-forward", "variance-swap")

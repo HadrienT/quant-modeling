@@ -744,6 +744,7 @@
 		"category": "Multi-asset",
 		"underlyings": 3,
 		"sources": [
+			"Choi, Sum of All Black-Scholes-Merton Models: An Efficient Pricing Method for Spread, Basket, and Asian Options, Journal of Futures Markets, 2018",
 			"Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010"
 		],
 		"summary": "A call on the equally weighted average performance of three stocks: diversification makes it cheaper than three calls.",
@@ -771,12 +772,12 @@
 		"methods": {
 			"analytic": {
 				"now": {
-					"market": "Analytic: no closed form for Basket call",
-					"typed": "Analytic: no closed form for Basket call"
+					"market": null,
+					"typed": null
 				},
 				"later": {
-					"market": "Analytic: no closed form for Basket call",
-					"typed": "Analytic: no closed form for Basket call"
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
 				},
 				"already": {
 					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
@@ -911,6 +912,7 @@
 		"underlyings": 3,
 		"sources": [
 			"Stulz, Options on the Minimum or the Maximum of Two Risky Assets, Journal of Financial Economics, 1982",
+			"Johnson, Options on the Maximum or the Minimum of Several Assets, Journal of Financial and Quantitative Analysis, 1987",
 			"Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010"
 		],
 		"summary": "A call on the best performer of three stocks: expensive, and worth more the less the stocks move together.",
@@ -938,12 +940,12 @@
 		"methods": {
 			"analytic": {
 				"now": {
-					"market": "Analytic: no closed form for Best-of call",
-					"typed": "Analytic: no closed form for Best-of call"
+					"market": null,
+					"typed": null
 				},
 				"later": {
-					"market": "Analytic: no closed form for Best-of call",
-					"typed": "Analytic: no closed form for Best-of call"
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
 				},
 				"already": {
 					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
@@ -3395,12 +3397,12 @@
 		"methods": {
 			"analytic": {
 				"now": {
-					"market": "Analytic: no closed form for Outperformance option",
-					"typed": "Analytic: no closed form for Outperformance option"
+					"market": null,
+					"typed": null
 				},
 				"later": {
-					"market": "Analytic: no closed form for Outperformance option",
-					"typed": "Analytic: no closed form for Outperformance option"
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
 				},
 				"already": {
 					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",
@@ -4507,6 +4509,7 @@
 		"underlyings": 3,
 		"sources": [
 			"Stulz, Options on the Minimum or the Maximum of Two Risky Assets, Journal of Financial Economics, 1982",
+			"Johnson, Options on the Maximum or the Minimum of Several Assets, Journal of Financial and Quantitative Analysis, 1987",
 			"Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010"
 		],
 		"summary": "A call on the worst performer of three stocks: it pays only if all three rose, so it is cheap and long correlation.",
@@ -4534,12 +4537,12 @@
 		"methods": {
 			"analytic": {
 				"now": {
-					"market": "Analytic: no closed form for Worst-of call",
-					"typed": "Analytic: no closed form for Worst-of call"
+					"market": null,
+					"typed": null
 				},
 				"later": {
-					"market": "Analytic: no closed form for Worst-of call",
-					"typed": "Analytic: no closed form for Worst-of call"
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
 				},
 				"already": {
 					"market": "Analytic: no correlated history of its underlyings is stored, so it cannot start in the past",

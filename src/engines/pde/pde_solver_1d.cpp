@@ -350,6 +350,36 @@ namespace quantModeling::pde
             throw std::invalid_argument("solve_pde_1d: the upper barrier must lie above the lower one");
 
         const ForwardCurve &curve = model.forward_curve();
+        // Each cash dividend's jump on the curve: the pillars (t-, t+) just
+        // before and after its ex-date.
+        struct CashJump
+        {
+            Time before, after;
+        };
+        std::vector<CashJump> cash_jumps;
+        if (!problem.cash_dividend_times.empty())
+        {
+            if (ko != nullptr)
+                throw std::invalid_argument("solve_pde_1d: cash dividends with a knock-out are not supported");
+            const auto &pillars = curve.pillar_times();
+            for (Time td : problem.cash_dividend_times)
+            {
+                if (!(td > 0.0) || !(td < T))
+                    continue; // paid already, or after maturity
+                std::size_t i = 0;
+                for (std::size_t j = 1; j < pillars.size(); ++j)
+                    if (std::abs(pillars[j] - td) < std::abs(pillars[i] - td))
+                        i = j;
+                if (pillars.size() < 2 || i + 1 >= pillars.size() || !(std::abs(pillars[i] - td) <= 1e-9) ||
+                    !(pillars[i + 1] - pillars[i] < kJumpSegment))
+                    throw std::invalid_argument(
+                        "solve_pde_1d: a cash dividend needs its jump on the forward curve, two pillars less "
+                        "than kJumpSegment apart, the first at the ex-date");
+                if (!(pillars[i + 1] < T))
+                    throw std::invalid_argument("solve_pde_1d: a cash dividend's jump must end before maturity");
+                cash_jumps.push_back({pillars[i], pillars[i + 1]});
+            }
+        }
         const Real S0 = curve.spot();
         const Real FT = curve.forward(T);
         const Real DF = curve.discount(T);
@@ -454,6 +484,9 @@ namespace quantModeling::pde
             bool event;
             bool exercise = false;
             bool monitor = false;
+            /// The cut at a cash dividend's ex-date (index in cash_jumps):
+            /// the segment that ends here is the jump, applied at once.
+            int dividend = -1;
         };
         std::vector<Cut> cuts;
         if (exercise)
@@ -468,6 +501,11 @@ namespace quantModeling::pde
             for (Time p : curve.pillar_times())
                 if (p > 0.0 && p < T)
                     cuts.push_back({T - p, false});
+        for (std::size_t k = 0; k < cash_jumps.size(); ++k)
+        {
+            cuts.push_back({T - cash_jumps[k].after, false});
+            cuts.push_back({T - cash_jumps[k].before, true, false, false, static_cast<int>(k)});
+        }
         cuts.push_back({T, false});
         std::sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b)
                   { return a.tau < b.tau; });
@@ -487,6 +525,7 @@ namespace quantModeling::pde
                 merged.back().event = merged.back().event || c.event;
                 merged.back().exercise = merged.back().exercise || c.exercise;
                 merged.back().monitor = merged.back().monitor || c.monitor;
+                merged.back().dividend = std::max(merged.back().dividend, c.dividend);
             }
             else
                 merged.push_back(c);
@@ -515,6 +554,9 @@ namespace quantModeling::pde
             MarchTape tape;
             std::vector<Real> before; // the values before the jump or the projection
             bool monitor = false, exercise = false;
+            int dividend = -1;                // a cash dividend's jump (index in cash_jumps)
+            std::vector<Real> cash_before;    // the values the jump was applied to
+            std::vector<Real> cash_projected; // and the American floor after it
         };
         std::vector<Segment> segments;
         if (sensitivities != nullptr)
@@ -535,7 +577,27 @@ namespace quantModeling::pde
                 rec->monitor = c.monitor;
                 rec->exercise = c.exercise;
             }
-            if (frame.spot && next - tau < kJumpSegment)
+            if (c.dividend >= 0)
+            {
+                // A cash dividend (the forward's jump, in the forward's
+                // frame): the spot drops by F(t-) - F(t+), whatever its
+                // level. The few seconds of the jump are not marched.
+                const CashJump &jump = cash_jumps[static_cast<std::size_t>(c.dividend)];
+                if (rec != nullptr)
+                {
+                    rec->dividend = c.dividend;
+                    rec->cash_before = sol.u;
+                }
+                cash_dividend_values(sol.grid, sol.u, curve.forward(jump.before), curve.forward(jump.after));
+                // An American may be exercised just before the drop.
+                if (exercise && problem.exercise->continuous)
+                {
+                    if (rec != nullptr)
+                        rec->cash_projected = sol.u;
+                    exercise->project(sol.u, next);
+                }
+            }
+            else if (frame.spot && next - tau < kJumpSegment)
             {
                 // A jump of the forward (a proportional dividend): the spot
                 // moves by F(t+)/F(t-), the values with it.
@@ -618,6 +680,20 @@ namespace quantModeling::pde
                 exercise->project_adjoint(seg.before, u_bar, seg.tau1);
             if (seg.monitor)
                 knock_out_adjoint(sol.grid, u_bar, *ko, S0);
+            if (seg.dividend >= 0)
+            {
+                // The cash dividend's jump, then the floor taken before it
+                // (applied after it), reversed.
+                const CashJump &jump = cash_jumps[static_cast<std::size_t>(seg.dividend)];
+                if (!seg.cash_projected.empty())
+                    exercise->project_adjoint(seg.cash_projected, u_bar, seg.tau1);
+                Real before_bar = 0.0, after_bar = 0.0;
+                cash_dividend_values_adjoint(sol.grid, seg.cash_before, curve.forward(jump.before),
+                                             curve.forward(jump.after), u_bar, before_bar, after_bar);
+                sens.add_log_forward(jump.before, before_bar);
+                sens.add_log_forward(jump.after, after_bar);
+                continue;
+            }
             if (seg.jump)
             {
                 Real c_bar = 0.0;

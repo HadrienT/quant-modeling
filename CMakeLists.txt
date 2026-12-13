@@ -99,6 +99,7 @@ target_sources(quantModeling
         src/market/credit_curve.cpp
         src/market/credit_bootstrap.cpp
         src/engines/analytic/cds.cpp
+        src/instruments/credit/standard_cds.cpp
         src/instruments/rates/swap.cpp
         src/market/multi_curve_bootstrap.cpp
         src/engines/analytic/swap.cpp
@@ -187,6 +188,7 @@ target_sources(quantModeling
         src/engines/analytic/schwartz_smith.cpp
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
+        src/pricers/book_valuation.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_vanilla.cpp
@@ -470,6 +472,8 @@ if(QM_BUILD_TESTS)
     tests/testPDE.cpp
     tests/testPDEAdjoint.cpp
     tests/testPDEBarrier.cpp
+    tests/testPDECashDividend.cpp
+    tests/testBookValuation.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
@@ -507,6 +511,7 @@ if(QM_BUILD_TESTS)
     tests/testRates.cpp
     tests/testLsm.cpp
     tests/testHybrid.cpp
+    tests/testHestonHullWhite.cpp
     tests/testHybridCurveAdjoints.cpp
     tests/testCurveAwareBSSimModel.cpp
     tests/testRawVolSurface.cpp
