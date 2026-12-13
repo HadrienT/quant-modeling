@@ -58,14 +58,13 @@ TEST(ShortRateModels, CIRConstruction)
     EXPECT_TRUE(m.feller_satisfied());
 }
 
-TEST(ShortRateModels, CIRBelowFellerIsAcceptedButNotByTheMonteCarlo)
+TEST(ShortRateModels, CIRBelowFellerIsAcceptedByTheMonteCarloToo)
 {
-    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0: a valid CIR (#544), whose
-    // reflected Euler step the short-rate Monte Carlo refuses.
+    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0: a valid CIR (#544). The
+    // short-rate Monte Carlo draws its exact transition (#517), so it takes it.
     auto m = std::make_shared<CIRModel>(0.5, 0.05, 1.0, 0.04);
     EXPECT_FALSE(m->feller_satisfied());
-    EXPECT_THROW(ShortRateSimModel{m}, InvalidInput);
-    EXPECT_NO_THROW(ShortRateSimModel{std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04)});
+    EXPECT_NO_THROW(ShortRateSimModel{m});
 }
 
 TEST(ShortRateModels, CIRNegativeR0)

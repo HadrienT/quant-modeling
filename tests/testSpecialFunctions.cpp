@@ -103,4 +103,37 @@ namespace quantModeling
         EXPECT_EQ(noncentral_chi2_cdf(0.0, 3.0, 1.0), 0.0);
         EXPECT_EQ(noncentral_chi2_ccdf(-1.0, 3.0, 1.0), 1.0);
     }
+
+    // #517: the exact CIR step draws r by this quantile. Round trip on both
+    // tails, at degrees of freedom below and above 2 (Feller broken or not)
+    // and non-centralities up to 400.
+    TEST(SpecialFunctions, NonCentralChiSquareQuantileInvertsTheCdfOnBothTails)
+    {
+        for (const Real k : {0.2, 1.0, 2.0, 7.4, 40.0})
+            for (const Real lambda : {0.0, 0.5, 10.0, 211.0, 400.0})
+                for (const Real z : {-7.0, -3.0, -1.0, -1e-3, 0.0, 0.4, 2.0, 5.0, 8.0})
+                {
+                    const Real x = noncentral_chi2_quantile_from_normal(z, k, lambda);
+                    ASSERT_TRUE(x >= 0.0 && std::isfinite(x)) << k << " " << lambda << " " << z;
+                    const Real side = z > 0.0 ? noncentral_chi2_ccdf(x, k, lambda) : noncentral_chi2_cdf(x, k, lambda);
+                    const Real want = 0.5 * std::erfc(std::abs(z) / std::sqrt(2.0));
+                    EXPECT_NEAR(side, want, 1e-13 * want) << "k=" << k << " lambda=" << lambda << " z=" << z;
+                }
+        EXPECT_THROW(noncentral_chi2_quantile_from_normal(0.0, 0.0, 1.0), InvalidInput);
+    }
+
+    TEST(SpecialFunctions, NonCentralChiSquarePdfIsTheCdfsSlope)
+    {
+        for (const Real k : {0.6, 3.0, 22.2})
+            for (const Real lambda : {0.0, 4.0, 211.0})
+                for (const Real x : {0.05, 1.0, 5.0, 30.0, 250.0})
+                {
+                    const Real h = 1e-4 * x;
+                    const Real slope =
+                        (noncentral_chi2_cdf(x + h, k, lambda) - noncentral_chi2_cdf(x - h, k, lambda)) / (2.0 * h);
+                    const Real pdf = noncentral_chi2_pdf(x, k, lambda);
+                    EXPECT_NEAR(pdf, slope, 1e-7 * std::max(pdf, Real(1e-300)) + 1e-14)
+                        << "k=" << k << " lambda=" << lambda << " x=" << x;
+                }
+    }
 } // namespace quantModeling

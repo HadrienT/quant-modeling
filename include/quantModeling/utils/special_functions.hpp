@@ -29,6 +29,17 @@ namespace quantModeling
 
     /// 1 - noncentral_chi2_cdf, summed from Q directly.
     Real noncentral_chi2_ccdf(Real x, Real k, Real lambda);
+
+    /// Density of the same non-central chi-square at x > 0.
+    Real noncentral_chi2_pdf(Real x, Real k, Real lambda);
+
+    /// Quantile of the same non-central chi-square at the standard normal
+    /// quantile z, that is at p = Phi(z): the x with CDF(x) = Phi(z), solved
+    /// on the CDF below the median and on the complementary CDF above it, so
+    /// that both tails keep their relative precision (#517). Newton from
+    /// Patnaik's scaled chi-square with Wilson-Hilferty, kept in a bracket
+    /// and falling back on bisection.
+    Real noncentral_chi2_quantile_from_normal(Real z, Real k, Real lambda);
 } // namespace quantModeling
 
 #endif

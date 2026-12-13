@@ -22,8 +22,8 @@ namespace quantModeling
         // 2ab < sigma^2 (Feller violated) is allowed (#544): r reaches 0 and
         // reflects instantly, and the closed forms stay exact, the bond
         // options through the non-central chi-square at k = 4ab / sigma^2 < 2
-        // degrees of freedom. Only the Euler step is unreliable there, and
-        // ShortRateSimModel refuses it.
+        // degrees of freedom. The Euler step is unreliable there, and
+        // ShortRateSimModel draws the exact transition instead (#517).
     }
 
     bool CIRModel::feller_satisfied() const

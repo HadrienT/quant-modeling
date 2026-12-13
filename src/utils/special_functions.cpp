@@ -1,10 +1,12 @@
 #include "quantModeling/utils/special_functions.hpp"
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/utils/stats.hpp"
 
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace quantModeling
 {
@@ -180,6 +182,133 @@ namespace quantModeling
             return 1.0;
         return poisson_mixture(k, lambda, [x](Real a)
                                { return regularized_gamma_q(a, 0.5 * x); });
+    }
+
+    Real noncentral_chi2_pdf(Real x, Real k, Real lambda)
+    {
+        if (!(x > 0.0))
+            return 0.0;
+        // The Gamma(a) density at x/2 is gamma_prefactor(a, x/2) / (x/2), and
+        // the chi-square's is half of it.
+        return poisson_mixture(k, lambda, [x](Real a)
+                               { return gamma_prefactor(a, 0.5 * x); }) /
+               x;
+    }
+
+    namespace
+    {
+        /// CDF (or, `upper`, complementary CDF) and density of the
+        /// non-central chi-square at x > 0 in one pass, for the quantile's
+        /// Newton steps (#517). The Poisson weights span the mode +- 14 sd
+        /// (the rest weighs under e^-98), and the regularized gammas of the
+        /// window come by recurrence from one evaluation at an end:
+        /// Q(a + 1, y) = Q(a, y) + G(a) upwards and P(a, y) = P(a + 1, y) + G(a)
+        /// downwards, G(a) = y^a e^-y / Gamma(a + 1), both sums of positive
+        /// terms. noncentral_chi2_cdf evaluates each gamma afresh, which costs
+        /// a thousand incomplete gammas at the noncentrality of a one-day CIR
+        /// step.
+        void chi2_side_and_pdf(Real x, Real k, Real lambda, bool upper, Real &side, Real &pdf)
+        {
+            const Real y = 0.5 * x, m = 0.5 * lambda, a0 = 0.5 * k;
+            const Real spread = 14.0 * std::sqrt(m) + 30.0;
+            const long mode = static_cast<long>(std::floor(m));
+            const long j_lo = std::max(0L, static_cast<long>(std::floor(m - spread)));
+            const long j_hi = static_cast<long>(std::ceil(m + spread));
+            const std::size_t n = static_cast<std::size_t>(j_hi - j_lo + 1);
+
+            // Poisson weights, relative to the mode's, by recurrence.
+            std::vector<Real> w(n);
+            const std::size_t im = static_cast<std::size_t>(std::max(mode, j_lo) - j_lo);
+            w[im] = 1.0;
+            for (std::size_t i = im; i-- > 0;)
+                w[i] = w[i + 1] * static_cast<Real>(j_lo + static_cast<long>(i) + 1) / m;
+            for (std::size_t i = im + 1; i < n; ++i)
+                w[i] = w[i - 1] * m / static_cast<Real>(j_lo + static_cast<long>(i));
+            Real weights = 0.0;
+            for (Real v : w)
+                weights += v;
+
+            // G(a) along the window, from the mode both ways, where the
+            // weights that matter lie: G(a + 1) = G(a) y / (a + 1).
+            const auto a_of = [&](std::size_t i)
+            { return a0 + static_cast<Real>(j_lo + static_cast<long>(i)); };
+            std::vector<Real> G(n);
+            G[im] = gamma_prefactor(a_of(im), y) / a_of(im);
+            for (std::size_t i = im; i-- > 0;)
+                G[i] = G[i + 1] * a_of(i + 1) / y;
+            for (std::size_t i = im + 1; i < n; ++i)
+                G[i] = G[i - 1] * y / a_of(i);
+
+            Real sum = 0.0, dens = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+                dens += w[i] * G[i] * a_of(i) / y;
+            if (upper)
+            {
+                Real Q = regularized_gamma_q(a0 + static_cast<Real>(j_lo), y);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    sum += w[i] * Q;
+                    Q += G[i];
+                }
+            }
+            else
+            {
+                Real P = regularized_gamma_p(a0 + static_cast<Real>(j_hi), y);
+                for (std::size_t i = n; i-- > 0;)
+                {
+                    sum += w[i] * P;
+                    if (i > 0)
+                        P += G[i - 1];
+                }
+            }
+            side = sum / weights;
+            pdf = 0.5 * dens / weights; // the chi-square's density is half the gamma's at x / 2
+        }
+    } // namespace
+
+    Real noncentral_chi2_quantile_from_normal(Real z, Real k, Real lambda)
+    {
+        if (!(k > 0.0) || !(lambda >= 0.0))
+            throw InvalidInput("noncentral chi-square quantile: need k > 0 and lambda >= 0");
+        if (!std::isfinite(z))
+            return z > 0.0 ? INFINITY : 0.0;
+        const bool upper = z > 0.0;
+        // The target probability on the side being solved, to full relative precision.
+        const Real target = norm_cdf(upper ? -z : z);
+
+        // Patnaik: c chi2(nu), c = (k + 2 lambda) / (k + lambda), nu = (k + lambda)^2 / (k + 2 lambda);
+        // Wilson-Hilferty for chi2(nu).
+        const Real c = (k + 2.0 * lambda) / (k + lambda), nu = (k + lambda) * (k + lambda) / (k + 2.0 * lambda);
+        const Real h = 2.0 / (9.0 * nu), w = 1.0 - h + z * std::sqrt(h);
+        Real x = c * nu * std::max(w * w * w, Real(1e-6));
+
+        Real lo = 0.0, hi = INFINITY;
+        for (int it = 0; it < 200; ++it)
+        {
+            Real value = 0.0, pdf = 0.0;
+            chi2_side_and_pdf(x, k, lambda, upper, value, pdf);
+            const Real f = value - target; // decreasing in x on the upper side, increasing below
+            if (f == 0.0)
+                return x;
+            if (upper ? f > 0.0 : f < 0.0) // x is left of the root
+                lo = x;
+            else
+                hi = x;
+            const Real step = pdf > 0.0 ? (upper ? f : -f) / pdf : NAN;
+            // Newton is done once its step is below what the CDF's own
+            // rounding (about 1e-13 of the probability in a far tail) can resolve.
+            if (std::abs(step) <= 1e-14 * x)
+                return x + step;
+            Real next = x + step;
+            // Outside the bracket, or a leap where the density is tiny: bisect,
+            // or double up while the root is not bracketed yet.
+            if (!(next >= lo && next <= hi) || (std::isinf(hi) && next > 2.0 * x + 1.0))
+                next = std::isinf(hi) ? 2.0 * x + 1.0 : 0.5 * (lo + hi);
+            if (std::isfinite(hi) && hi - lo <= 1e-15 * hi)
+                return 0.5 * (lo + hi);
+            x = next;
+        }
+        throw PricingError("noncentral chi-square quantile: no convergence");
     }
 
 } // namespace quantModeling
