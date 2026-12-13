@@ -171,6 +171,7 @@ target_sources(quantModeling
         src/market/rough_bergomi_calibration.cpp
         src/engines/mc/path_simulation.cpp
         src/engines/mc/path_distribution.cpp
+        src/engines/mc/sabr_path_distribution.cpp
         src/engines/mc/script_engine.cpp
         src/models/rates/flat_rate.cpp
         src/models/rates/vasicek.cpp
@@ -232,6 +233,7 @@ if(QM_ENABLE_CUDA)
           src/gpu/vanilla_bs.cu
           src/gpu/rng.cu
           src/gpu/paths.cu
+          src/gpu/sabr.cu
           src/gpu/script.cu
           src/gpu/exposure.cu
           src/gpu/slv_calibration.cu
@@ -611,6 +613,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuSlvCalibration.cpp
       tests/gpu/testGpuPdeAdi.cpp
       tests/gpu/testGpuOutOfMemory.cpp
+      tests/gpu/testGpuSabr.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
@@ -649,6 +652,10 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # WP 33 lot G: a strip of strikes by the 2D ADI PDE, CPU against GPU.
   add_executable(qm_gpu_pde_adi_bench benchmarks/gpu_pde_adi.cpp)
   target_link_libraries(qm_gpu_pde_adi_bench PRIVATE quantModeling)
+  # Issue #600: the /simulation page's SABR distribution, CPU against GPU.
+  add_executable(qm_sabr_distribution_bench benchmarks/sabr_distribution.cpp)
+  target_link_libraries(qm_sabr_distribution_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_sabr_distribution_bench PRIVATE QM_BENCH_SABR_DEVICE)
   add_executable(qm_gpu_bench benchmarks/gpu_time_to_error.cpp)
   target_link_libraries(qm_gpu_bench PRIVATE quantModeling)
   # Lot X7 of blueprint/wp/23-xva.md: the exposure of a netting set, time for

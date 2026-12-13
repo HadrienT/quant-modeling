@@ -2,6 +2,8 @@
 #define QM_MODELS_EQUITY_CEV_TRANSITION_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/core/platform.hpp"
+#include "quantModeling/utils/incomplete_gamma.hpp"
 #include "quantModeling/utils/special_functions.hpp"
 
 #include <algorithm>
@@ -65,6 +67,12 @@
  * call: 0.3 to 0.7 us for u >= 400, 1.5 to 3 us for u between 5 and 70
  * (the server under load).
  *
+ * Host and device (issue #600): absorbed_besq_quantile_value evaluates the
+ * law without storage (MixtureWindow, AsymptoticSeries below: bounded loops,
+ * no allocation, no exception), the code the CPU model and the GPU path
+ * kernel (src/gpu/sabr.cu) both run. The stored windows (Mixture,
+ * Asymptotic) remain for the derivatives only, on the host.
+ *
  * Derivatives (for the AAD tape): ds/du and ds/dnu at the solution, by the
  * implicit function theorem, ds/dtheta = -(dC/dtheta) / g, with closed forms
  * of dC/du and dC/dnu (in each evaluator below). An absorbed draw has zero
@@ -91,41 +99,24 @@ namespace quantModeling
         constexpr Real kAsymptoticU = 40.0;
         constexpr Real kEps = 1e-18; ///< a term below kEps times the sum is dropped
 
-        /// log(1 + t) - t, by its series where the two cancel.
-        inline Real log1pmx(Real t)
-        {
-            if (std::abs(t) > 0.5)
-                return std::log1p(t) - t;
-            Real term = t, sum = 0.0;
-            for (int n = 2; n < 200; ++n)
-            {
-                term *= -t;
-                const Real add = term / n;
-                sum += add;
-                if (std::abs(add) <= 1e-17 * std::abs(sum))
-                    break;
-            }
-            return sum;
-        }
-
-        /// ln Gamma(a) - [(a - 1/2) ln a - a + ln(2 pi) / 2], a >= 10.
-        inline Real stirling_remainder(Real a)
-        {
-            const Real ia = 1.0 / a, ia2 = ia * ia;
-            return ia * (1.0 / 12.0 +
-                         ia2 * (-1.0 / 360.0 +
-                                ia2 * (1.0 / 1260.0 +
-                                       ia2 * (-1.0 / 1680.0 +
-                                              ia2 * (1.0 / 1188.0 + ia2 * (-691.0 / 360360.0 + ia2 / 156.0))))));
-        }
+        // log(1 + t) - t and Stirling's remainder: the incomplete gammas' own
+        // (utils/incomplete_gamma.hpp), host and device.
+        using gamma_detail::log1pmx;
+        using gamma_detail::stirling_remainder;
 
         /// ln t_n(s) = ln(e^-s s^n / n!), n >= 0, s > 0, without the
         /// cancellation of n ln s against ln n! for large n.
-        inline Real log_poisson(Real n, Real s)
+        QM_HOST_DEVICE inline Real log_poisson(Real n, Real s)
         {
+            using std::lgamma;
+            using std::log;
             if (n < 10.0)
-                return n * std::log(s) - s - std::lgamma(n + 1.0);
-            return n * log1pmx((s - n) / n) - 0.5 * std::log(n) - kLnSqrt2Pi - stirling_remainder(n);
+                return n * log(s) - s - lgamma(n + 1.0);
+            // Below s = n / 2, log1p((s - n) / n) would take 1 + t from a
+            // rounded t, losing eps n / s of it (1e-11 at s = 1e-3 n):
+            // log(s / n) keeps it.
+            const Real head = s < 0.5 * n ? n * log(s / n) - (s - n) : n * log1pmx((s - n) / n);
+            return head - 0.5 * log(n) - kLnSqrt2Pi - stirling_remainder(n);
         }
 
         /// The digamma function, x > 0: recurrence up to 10, then the
@@ -506,15 +497,311 @@ namespace quantModeling
             Scratch &sc_;
         };
 
+        /// A Poisson term below this (e^-690) is dropped: the passes start
+        /// past it, where the smallest normal double (e^-708) is still far.
+        constexpr Real kTiny = 1e-300;
+
+        QM_HOST_DEVICE inline bool finite(Real x)
+        {
+            return x - x == 0.0; // false for an infinity and for NaN
+        }
+
+        /**
+         * The mixture's law of s (small u), without storage: host and
+         * device (issue #600).
+         *
+         * The window [n_lo, n_hi] of the weights w_n and their total are
+         * Mixture's, to the bit: the same loops from the mode outwards. An
+         * evaluation then runs once through the window, carrying the weight
+         * and the Poisson term by their recurrences and the partial sums the
+         * distribution function needs, instead of reading them from arrays:
+         *
+         *   lower: P(0 < s' <= s) = sum_n w_n P(N >= n + 1), from n_hi down,
+         *   upper: P(s' > s)      = sum_n w_n P(N <= n),     from n_lo up,
+         *
+         * N Poisson of mean s, each tail accumulated from its own small end,
+         * as Mixture sums V_k and W_k (the same sums, regrouped). The Poisson
+         * term is Mixture's at its mode in the window, walked by its
+         * recurrence to the end the pass leaves from, or to the last term
+         * above 1e-300 (those beyond are dropped: they stand against a sum
+         * that holds the mode's term). Each term thus goes through two
+         * recurrences where Mixture's goes through one, each the inverse of
+         * the other's operation rather than a product by a rounded 1/u or
+         * 1/s (whose rounding would add up over the window): the two agree
+         * within 8e-15 relative on windows of up to 900 terms, rounding
+         * (tests/testSABRSimModel.cpp, CevTransition).
+         */
+        class MixtureWindow
+        {
+          public:
+            Real u, nu, p0, survival;
+            long mode = 0, n_lo = 0, n_hi = 0;
+            Real w_lo = 0.0, w_hi = 0.0; ///< the normalised weights at the window's ends
+
+            QM_HOST_DEVICE MixtureWindow(Real u_, Real nu_)
+                : u(u_), nu(nu_)
+            {
+                using std::ceil;
+                if (u < nu + 1.0)
+                {
+                    survival = gamma_detail::gamma_p(nu, u);
+                    p0 = 1.0 - survival;
+                }
+                else
+                {
+                    p0 = gamma_detail::gamma_q(nu, u);
+                    survival = 1.0 - p0;
+                }
+                const Real m = ceil(u - nu - 1.0);
+                mode = m > 0.0 ? static_cast<long>(m) : 0L;
+                Real total = 1.0, wv = 1.0, lo_rel = 1.0, hi_rel = 1.0;
+                const Real inv_u = 1.0 / u;
+                long n_down = 0, n_up = 0;
+                for (long n = mode; n > 0; --n)
+                {
+                    wv *= (static_cast<Real>(n) + nu) * inv_u; // w_{n-1} / w_n
+                    if (wv < kEps * total)
+                        break;
+                    total += wv;
+                    lo_rel = wv;
+                    ++n_down;
+                }
+                wv = 1.0;
+                for (long n = mode;; ++n)
+                {
+                    wv *= u / (static_cast<Real>(n) + nu + 1.0); // w_{n+1} / w_n
+                    if (wv < kEps * total)
+                        break;
+                    total += wv;
+                    hi_rel = wv;
+                    ++n_up;
+                }
+                n_lo = mode - n_down;
+                n_hi = mode + n_up;
+                const Real scale = survival / total;
+                w_lo = lo_rel * scale;
+                w_hi = hi_rel * scale;
+            }
+
+            /// lower: P(0 < s' <= s); upper: P(s' > s); and the density g(s).
+            QM_HOST_DEVICE void evaluate(Real s, bool lower, Real &value, Real &density) const
+            {
+                using std::exp;
+                using std::floor;
+                const long top = n_hi + 1;
+                const Real fs = floor(s);
+                // the Poisson term nearest its mode inside [n_lo, top], as Mixture::fill_window
+                const long c = fs <= static_cast<Real>(n_lo) ? n_lo : fs >= static_cast<Real>(top) ? top
+                                                                                                   : static_cast<long>(fs);
+                const Real tc = exp(log_poisson(static_cast<Real>(c), s));
+                const Real inv_u = 1.0 / u;
+                value = 0.0;
+                density = 0.0;
+                if (lower)
+                {
+                    // From t_c up to the window's top, or to the last term
+                    // above kTiny: the pass below starts there.
+                    long a = c;
+                    Real ta = tc;
+                    while (a < top)
+                    {
+                        const Real next = ta * s / static_cast<Real>(a + 1);
+                        if (next < kTiny)
+                            break;
+                        ta = next;
+                        ++a;
+                    }
+                    // sum_{k > top} t_k, as Mixture::tail_up
+                    Real tail = 0.0;
+                    const long k0 = top + 1;
+                    if (s > static_cast<Real>(k0))
+                        tail = gamma_detail::gamma_p(static_cast<Real>(k0), s);
+                    else if (a == top)
+                    {
+                        Real tk = ta;
+                        for (long k = k0;; ++k)
+                        {
+                            tk *= s / static_cast<Real>(k);
+                            tail += tk;
+                            if (tk <= kEps * tail || tk == 0.0)
+                                break;
+                        }
+                    }
+                    Real T = tail, w = w_hi, t_next = a == top ? ta : 0.0; // t_{n+1}
+                    for (long n = n_hi; n >= n_lo; --n)
+                    {
+                        T += t_next; // P(N >= n + 1)
+                        const Real tn = n + 1 <= a ? t_next * static_cast<Real>(n + 1) / s : n == a ? ta
+                                                                                                    : 0.0;
+                        value += w * T;
+                        density += w * tn;
+                        // w_{n-1}: the constructor's own ratio below the
+                        // mode, its inverse above (no drift of 1/u's rounding)
+                        if (n <= mode)
+                            w *= (static_cast<Real>(n) + nu) * inv_u;
+                        else
+                            w /= u / (static_cast<Real>(n) + nu);
+                        t_next = tn;
+                    }
+                    return;
+                }
+                // From t_c down to the window's bottom, or to the last term above kTiny.
+                long b = c;
+                Real tb = tc;
+                while (b > n_lo)
+                {
+                    const Real next = tb * static_cast<Real>(b) / s; // t_{b-1}
+                    if (next < kTiny)
+                        break;
+                    tb = next;
+                    --b;
+                }
+                // sum_{k < n_lo} t_k, as Mixture::tail_down
+                Real tail = 0.0;
+                if (n_lo > 0)
+                {
+                    if (s < static_cast<Real>(n_lo - 1))
+                        tail = gamma_detail::gamma_q(static_cast<Real>(n_lo), s);
+                    else if (b == n_lo)
+                    {
+                        Real tk = tb;
+                        for (long k = n_lo; k > 0; --k)
+                        {
+                            tk *= static_cast<Real>(k) / s; // t_{k-1}
+                            tail += tk;
+                            if (tk <= kEps * tail || tk == 0.0)
+                                break;
+                        }
+                    }
+                }
+                Real Q = tail, w = w_lo, tn = b == n_lo ? tb : 0.0;
+                for (long n = n_lo; n <= n_hi; ++n)
+                {
+                    Q += tn; // P(N <= n)
+                    value += w * Q;
+                    density += w * tn;
+                    if (n >= mode) // w_{n+1}, as for w_{n-1} above
+                        w *= u / (static_cast<Real>(n) + nu + 1.0);
+                    else
+                        w /= (static_cast<Real>(n + 1) + nu) * inv_u;
+                    tn = n >= b ? tn * s / static_cast<Real>(n + 1) : n + 1 == b ? tb
+                                                                                 : 0.0;
+                }
+            }
+        };
+
+        /**
+         * The large-u law of y' = sqrt(s), as Asymptotic, without the
+         * derivatives and with one fixed array (the series' coefficients):
+         * host and device (issue #600). The coefficients are Asymptotic's,
+         * summed row by row in the same order (the scale (-1)^j y^-j / j!
+         * factored out of the rows); the moments are carried by their
+         * recurrence instead of stored.
+         */
+        class AsymptoticSeries
+        {
+          public:
+            static constexpr int kMaxK = 64, kMaxJ = 96;
+            Real y, nu;
+            int J = kMaxJ;
+            Real r[kMaxJ];
+
+            QM_HOST_DEVICE AsymptoticSeries(Real u, Real nu_)
+                : y(std::sqrt(u)), nu(nu_)
+            {
+                using std::fabs;
+                const Real m = nu - 0.5;
+                // The cut in j of Asymptotic, with Gamma((j + 1) / 2) by its
+                // recurrence from Gamma(1/2) and Gamma(1).
+                {
+                    Real poch = 1.0, scale = 1.0, previous = 1.0;
+                    Real g_j = kSqrtPi, g_j1 = 1.0; // Gamma((j + 1) / 2), Gamma((j + 2) / 2)
+                    for (int j = 0; j < kMaxJ; ++j)
+                    {
+                        const Real size = fabs(scale) * poch * g_j;
+                        if (j >= 8 && ((size < 1e-19 && previous < 1e-19) || size > previous))
+                        {
+                            J = j;
+                            break;
+                        }
+                        previous = size;
+                        poch *= fabs(m) + 1.0 + j;
+                        scale *= -1.0 / (y * (j + 1.0));
+                        const Real g_j2 = g_j * 0.5 * (j + 1.0);
+                        g_j = g_j1;
+                        g_j1 = g_j2;
+                    }
+                }
+                for (int j = 0; j < J; ++j)
+                    r[j] = 0.0;
+                // Hankel's b_k, row by row: r_j += b_k (m + k)_j.
+                Real a = 1.0, pw = 1.0;
+                const Real step = -0.5 / u;
+                for (int k = 0; k < kMaxK; ++k)
+                {
+                    const Real b = a * pw;
+                    const Real p = m + k;
+                    Real poch = b;
+                    for (int j = 0; j < J; ++j)
+                    {
+                        r[j] += poch;
+                        poch *= p + j;
+                    }
+                    if (k > 0 && fabs(b) < 1e-19)
+                        break;
+                    const Real f = 4.0 * nu * nu - (2.0 * k + 1.0) * (2.0 * k + 1.0);
+                    a = a * f / (8.0 * (k + 1));
+                    pw *= step;
+                }
+                Real scale = 1.0; // (-1)^j y^-j / j!
+                const Real minus_inv_y = -1.0 / y;
+                for (int j = 0; j < J; ++j)
+                {
+                    if (j > 0)
+                        scale *= minus_inv_y / j;
+                    r[j] *= scale;
+                }
+            }
+
+            /// lower: P(y' <= y + w); upper: P(y' > y + w); and the density
+            /// in y' at y + w.
+            QM_HOST_DEVICE void evaluate(Real w, bool lower, Real &value, Real &density) const
+            {
+                using std::erfc;
+                using std::exp;
+                const Real g = exp(-w * w) / kSqrtPi, e = (lower ? -0.5 : 0.5) * g;
+                Real m2 = 0.5 * erfc(lower ? -w : w); // M_{j-2}, then M_{j-1}
+                value = r[0] * m2;
+                if (J > 1)
+                {
+                    Real m1 = e, pw = w;
+                    value += r[1] * m1;
+                    for (int j = 2; j < J; ++j)
+                    {
+                        const Real mj = pw * e + 0.5 * static_cast<Real>(j - 1) * m2;
+                        value += r[j] * mj;
+                        m2 = m1;
+                        m1 = mj;
+                        pw *= w;
+                    }
+                }
+                Real poly = 0.0;
+                for (int j = J; j-- > 0;)
+                    poly = poly * w + r[j];
+                density = g * poly;
+            }
+        };
+
         /// Safeguarded Newton on an increasing f with derivative fp, from x,
         /// inside (lo, hi): bisection when a step leaves the bracket (or
         /// doubling while hi is open). It stops after a Newton step of at most
         /// 1e-8 scale: the convergence is quadratic, so the error left is
         /// O(1e-16 scale), rounding. A fixed rule: the same inputs give the
-        /// same bits.
+        /// same bits. At most 200 evaluations: a bounded loop on the device.
         template <class F>
-        Real solve(F &&f, Real x, Real lo, Real hi, Real scale)
+        QM_HOST_DEVICE Real solve(F &&f, Real x, Real lo, Real hi, Real scale)
         {
+            using std::fabs;
             for (int it = 0; it < 200; ++it)
             {
                 Real value = 0.0, slope = 0.0;
@@ -525,95 +812,118 @@ namespace quantModeling
                     hi = x;
                 else
                     return x;
-                const Real newton = slope > 0.0 ? x - value / slope : std::numeric_limits<Real>::quiet_NaN();
-                const Real step = std::abs(newton - x);
+                const Real newton = slope > 0.0 ? x - value / slope : NAN;
+                const Real step = fabs(newton - x);
                 // Kept inside the bracket, or once at the stopping size (the
                 // bracket may have closed on it by rounding).
                 if (step <= 1e-8 * scale)
                     return newton;
                 x = newton >= lo && newton <= hi ? newton
-                    : std::isfinite(hi)          ? 0.5 * (lo + hi)
-                                                 : lo + 2.0 * (std::abs(lo) + scale);
+                    : finite(hi)                 ? 0.5 * (lo + hi)
+                                                 : lo + 2.0 * (fabs(lo) + scale);
             }
             return x;
+        }
+
+        /// Which evaluation a call takes: the expansion is in (y' - y) / y,
+        /// kept to |z| <= y / 2, where that ratio stays below about 0.35 (its
+        /// truncation then stays at rounding); the far tails go to the mixture.
+        QM_HOST_DEVICE inline bool use_asymptotic(Real u, Real nu, Real z, Real y)
+        {
+            return u >= kAsymptoticU && u >= 4.0 * nu * nu && (z < 0.0 ? -z : z) <= 0.5 * y;
         }
     } // namespace cev_detail
 
     /**
-     * @brief The quantile of s = X_tau / (2 tau) at the probability Phi(z),
-     *        for a squared Bessel process of index nu = (2 - delta) / 2 > 0
-     *        absorbed at 0 and started at u = X_0 / (2 tau) > 0.
+     * @brief The quantile s = X_tau / (2 tau) at the probability Phi(z), for
+     *        a squared Bessel process of index nu = (2 - delta) / 2 > 0
+     *        absorbed at 0 and started at u = X_0 / (2 tau): 0 when absorbed.
      *
-     * With want_derivatives, also ds/du and ds/dnu at fixed z (implicit
-     * function theorem).
+     * No allocation, no exception, every loop bounded: the CPU model and the
+     * GPU kernel call this same code (issue #600).
      */
-    inline BesselQuantile absorbed_besq_quantile(Real u, Real nu, Real z, bool want_derivatives)
+    QM_HOST_DEVICE inline Real absorbed_besq_quantile_value(Real u, Real nu, Real z)
     {
         using namespace cev_detail;
-        BesselQuantile out;
+        using std::erfc;
+        using std::fmax;
+        using std::sqrt;
         if (!(u > 0.0))
-            return out;
-        Scratch &sc = scratch();
+            return 0.0;
         const bool lower = z <= 0.0;
-        const Real target = 0.5 * std::erfc((lower ? -z : z) / kSqrt2); // Phi(z), or Phi(-z) above
-        const Real y = std::sqrt(u);
-
-        // The expansion is in (y' - y) / y: kept to |z| <= y / 2, where that
-        // ratio stays below about 0.35 (its truncation then stays at
-        // rounding); the far tails go to the mixture.
-        if (u >= kAsymptoticU && u >= 4.0 * nu * nu && std::abs(z) <= 0.5 * y)
+        const Real target = 0.5 * erfc((lower ? -z : z) / kSqrt2); // Phi(z), or Phi(-z) above
+        const Real y = sqrt(u);
+        if (use_asymptotic(u, nu, z, y))
         {
-            Asymptotic a(u, nu, want_derivatives, sc);
-            Real value = 0.0, density = 0.0;
+            const AsymptoticSeries a(u, nu);
             // In w = y' - y, from the gaussian's quantile plus the Bessel
             // drift (1 - 2 nu) / (4 y).
             const Real w = solve(
                 [&](Real x, Real &f, Real &fp)
                 {
+                    Real value = 0.0, density = 0.0;
                     a.evaluate(x, lower, value, density);
                     f = lower ? value - target : target - value;
                     fp = density;
                 },
-                z / kSqrt2 + (1.0 - 2.0 * nu) / (4.0 * y), -y, std::numeric_limits<Real>::infinity(), 1.0);
+                z / kSqrt2 + (1.0 - 2.0 * nu) / (4.0 * y), -y, HUGE_VAL, 1.0);
             const Real yp = y + w;
-            out.s = yp * yp;
-            if (want_derivatives)
-            {
-                a.evaluate(w, lower, value, density);
-                Real dC_dy = 0.0, dC_dnu = 0.0;
-                a.derivatives(lower, density, dC_dy, dC_dnu);
-                // C(y'; y, nu) = Phi(z): dy'/dtheta = -C_theta / density;
-                // s = y'^2, u = y^2.
-                out.ds_du = yp / y * (-dC_dy / density);
-                out.ds_dnu = 2.0 * yp * (-dC_dnu / density);
-            }
-            return out;
+            return yp * yp;
         }
-
-        Mixture mix(u, nu, want_derivatives, sc);
+        const MixtureWindow mix(u, nu);
         // Absorbed: Phi(z) <= Q(nu, u), the atom at 0.
         if (lower ? target <= mix.p0 : mix.survival <= target)
-            return out;
+            return 0.0;
         const Real goal = lower ? target - mix.p0 : target; // the continuous part's share
-        Real value = 0.0, density = 0.0;
-        const Real start = std::max(y + z / kSqrt2 + (1.0 - 2.0 * nu) / (4.0 * std::max(y, 1.0)), 0.25 * y + 0.1);
+        const Real start = fmax(y + z / kSqrt2 + (1.0 - 2.0 * nu) / (4.0 * fmax(y, 1.0)), 0.25 * y + 0.1);
         const Real yp = solve(
             [&](Real x, Real &f, Real &fp)
             {
+                Real value = 0.0, density = 0.0;
                 mix.evaluate(x * x, lower, value, density);
                 f = lower ? value - goal : goal - value;
                 fp = 2.0 * x * density;
             },
-            start, 0.0, std::numeric_limits<Real>::infinity(), std::max(y, 1.0));
-        out.s = yp * yp;
-        if (want_derivatives)
+            start, 0.0, HUGE_VAL, fmax(y, 1.0));
+        return yp * yp;
+    }
+
+    /**
+     * @brief absorbed_besq_quantile_value, with want_derivatives also ds/du
+     *        and ds/dnu at fixed z (implicit function theorem): the AAD
+     *        tape's (host only, through the stored windows of Mixture and
+     *        Asymptotic, at the s solved above).
+     */
+    inline BesselQuantile absorbed_besq_quantile(Real u, Real nu, Real z, bool want_derivatives)
+    {
+        using namespace cev_detail;
+        BesselQuantile out;
+        out.s = absorbed_besq_quantile_value(u, nu, z);
+        if (!want_derivatives || !(out.s > 0.0))
+            return out;
+        Scratch &sc = scratch();
+        const bool lower = z <= 0.0;
+        const Real y = std::sqrt(u);
+        Real value = 0.0, density = 0.0;
+        if (use_asymptotic(u, nu, z, y))
         {
-            mix.evaluate(out.s, lower, value, density);
-            Real dC_du = 0.0, dC_dnu = 0.0;
-            mix.derivatives(dC_du, dC_dnu);
-            out.ds_du = -dC_du / density;
-            out.ds_dnu = -dC_dnu / density;
+            Asymptotic a(u, nu, true, sc);
+            const Real yp = std::sqrt(out.s);
+            a.evaluate(yp - y, lower, value, density);
+            Real dC_dy = 0.0, dC_dnu = 0.0;
+            a.derivatives(lower, density, dC_dy, dC_dnu);
+            // C(y'; y, nu) = Phi(z): dy'/dtheta = -C_theta / density;
+            // s = y'^2, u = y^2.
+            out.ds_du = yp / y * (-dC_dy / density);
+            out.ds_dnu = 2.0 * yp * (-dC_dnu / density);
+            return out;
         }
+        Mixture mix(u, nu, true, sc);
+        mix.evaluate(out.s, lower, value, density);
+        Real dC_du = 0.0, dC_dnu = 0.0;
+        mix.derivatives(dC_du, dC_dnu);
+        out.ds_du = -dC_du / density;
+        out.ds_dnu = -dC_dnu / density;
         return out;
     }
 } // namespace quantModeling

@@ -1730,6 +1730,11 @@ class DistributionResponse(BaseModel):
     forward_smile: Optional[SmileOut] = None
     barrier: Optional[BarrierOut] = None
     market: Optional[DistributionMarket] = None
+    device: str = Field(
+        "cpu",
+        description="Where the paths were simulated: 'cpu', or 'gpu (<card>)' "
+        "for SABR when the server has a GPU (the same scheme and draws, issue #600).",
+    )
 
 
 class RiskProfileRequest(BaseModel):

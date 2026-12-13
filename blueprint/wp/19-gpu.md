@@ -1,6 +1,6 @@
 # WP 19 — Monte-Carlo sur GPU (les deux V100)
 
-**Status:** Done (lots G0 to G4). The levers it noted for later (occupancy, a more compact interpreter) were taken up by WP 26 and WP 27.
+**Status:** Done (lots G0 to G4). The levers it noted for later (occupancy, a more compact interpreter) were taken up by WP 26 and WP 27. Since then: SABR's exact scheme on the GPU for the `/simulation` route (#600, §4.1).
 
 > Chantier 3 de la [roadmap](../../etc/roadmap.md). Conception, pas code : les
 > lots G0–G4 ([§11](#11-séquencement)) livrent chacun un critère vérifiable.
@@ -387,6 +387,69 @@ comparés avant / après). Le kernel `gpu::terminal_spots` les exécute sur le
 device : nourri des mêmes tirages Philox, chaque chemin GPU égale le chemin CPU à
 10⁻¹¹ près. Le pas de Black-Scholes (mono et multi-actifs) n'a pas encore son
 foncteur : une ligne, ajoutée avec le kernel des scripts (G2).
+
+### 4.1 SABR, the exact absorbed-CEV scheme (issue #600, 2026-12-13)
+
+**Status: Done** for the `/simulation` distribution route; SABR is not a
+script model, so the script kernels still do not run it.
+
+- *One step code.* `models/equity/sabr_step.hpp` holds `SABRSimModel`'s step
+  (the vol's exact lognormal step, the integrated variance, the forward
+  conditional on the vol path by the absorbed squared-Bessel quantile of
+  `models/equity/cev_transition.hpp`), `QM_HOST_DEVICE` and templated on T;
+  the CPU model and `src/gpu/sabr.cu` both call it. The quadrature of
+  `int alpha^2 dt` (the trapezoid today) has one home,
+  `sabr_detail::sabr_integrated_variance`: a change of it (issue #601) reaches
+  both devices.
+- *The quantile without storage.* The CPU's evaluations of the law kept their
+  windows in thread-local `std::vector`s (up to ~900 terms near the
+  boundary). The value path is now `absorbed_besq_quantile_value`: the
+  mixture walks its window once per evaluation, carrying the weight and the
+  Poisson term by their recurrences (`MixtureWindow`), and the large-argument
+  expansion keeps one array of 96 coefficients (`AsymptoticSeries`); every
+  loop is bounded (Newton at most 200 evaluations), nothing is allocated or
+  thrown. It is exact to rounding, not approximate: within 8e-15 relative of
+  the stored windows, which the AAD derivatives still use on the CPU. The
+  incomplete gammas moved to a header for the device
+  (`utils/incomplete_gamma.hpp`), unchanged. 912 bytes of stack a thread, 128
+  registers.
+- *The same draws.* The route draws PCG32 stream 0 with Box-Muller, path
+  after path; GPU thread p skips to its `2 n_steps p`-th uniform (`Pcg32` and
+  `box_muller` are host and device). Fed the same draws, every GPU path is
+  the CPU path within 5e-14 of the forward's scale and 5e-15 relative on the
+  vol (`tests/gpu/testGpuSabr.cpp`); the route's every number is the CPU's
+  within 1e-12 of the forward's scale. The paths go back to the host
+  (date-major, rows padded to an odd number of cache lines) and are measured
+  there by the CPU's own code, in path order: no reduction on the device.
+- *Device choice.* `simulate_sabr_path_distribution` (`ComputeDevice::Auto`
+  from the binding): the GPU when the server has one, the CPU when not or
+  when the card fails (out of memory), with `device_note` saying why; the
+  response's `device` says which ran.
+- *Literature on the GPU.* BENCHOP-SLV set I within 3 standard errors of
+  1.3e-4 (1M paths, F_T as control variate), set II within its known
+  correlation-shift bias (+1.8e-4 to +2.2e-4, #601) plus 3 standard errors,
+  Antonov-Spector's exact price at rho = 0 within 0.3 standard errors of
+  1e-4 (set I) and 2e-5 (set II's parameters at T = 3), 2M paths.
+
+Measured (`qm_sabr_distribution_bench 3 both`, page's SABR F = 100, alpha =
+0.2, beta = 0.5, rho = -0.4, nu = 0.5, steps of 1/252; one V100, the server
+under its usual load, 2026-12-13; median of 3):
+
+| Case | CPU before | CPU after | GPU |
+|---|---|---|---|
+| page defaults (T = 1, 60 dates, 10,000 paths) | 1,252 ms | 1,099 ms | 61 ms |
+| form maximum (T = 5, 250 dates, 20,000 paths) | 12,545 ms | 10,753 ms | 599 ms |
+| BENCHOP set II, defaults | 2,308 ms | 2,173 ms | 176 ms |
+| BENCHOP set II, maximum | 12,400 ms | 11,272 ms | 667 ms |
+
+At the maximum the kernel takes some 60 to 90 ms and the copy of the 80 MB
+of paths 10 to 20 ms; the rest is the host's measures, common to every model
+of the page: their quantiles now select the order statistics they need
+(nth_element, the same values as the sort it replaces: 2.7 times faster on a
+20,000-path column) and the dates' columns live in one buffer whose rows do
+not share cache sets (those stores cost 170 ms of the largest request's
+405 ms of host measures; the padding took the measures to 355 ms). Left: some 200 ms of quantile selection over 502 columns and
+the per-path loop, a lead for the page as a whole rather than for SABR.
 
 ## 5. Réduction et estimateurs
 
