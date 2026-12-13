@@ -411,6 +411,35 @@ void register_core(py::module_ &m)
         .def_readwrite("maturity", &quantModeling::CommodityOptionInput::maturity)
         .def_readwrite("is_call", &quantModeling::CommodityOptionInput::is_call)
         .def_readwrite("notional", &quantModeling::CommodityOptionInput::notional);
+    py::class_<quantModeling::SchwartzSmithModelInput>(m, "SchwartzSmithModelInput")
+        .def(py::init<>())
+        .def_readwrite("spot", &quantModeling::SchwartzSmithModelInput::spot)
+        .def_readwrite("rate", &quantModeling::SchwartzSmithModelInput::rate)
+        .def_readwrite("chi0", &quantModeling::SchwartzSmithModelInput::chi0)
+        .def_readwrite("kappa", &quantModeling::SchwartzSmithModelInput::kappa)
+        .def_readwrite("sigma_chi", &quantModeling::SchwartzSmithModelInput::sigma_chi)
+        .def_readwrite("mu_xi", &quantModeling::SchwartzSmithModelInput::mu_xi)
+        .def_readwrite("sigma_xi", &quantModeling::SchwartzSmithModelInput::sigma_xi)
+        .def_readwrite("rho", &quantModeling::SchwartzSmithModelInput::rho)
+        .def_readwrite("lambda_chi", &quantModeling::SchwartzSmithModelInput::lambda_chi);
+
+    py::class_<quantModeling::SchwartzSmithFutureInput, quantModeling::SchwartzSmithModelInput>(m, "SchwartzSmithFutureInput")
+        .def(py::init<>())
+        .def_readwrite("maturity", &quantModeling::SchwartzSmithFutureInput::maturity)
+        .def_readwrite("strike", &quantModeling::SchwartzSmithFutureInput::strike)
+        .def_readwrite("notional", &quantModeling::SchwartzSmithFutureInput::notional);
+
+    py::class_<quantModeling::SchwartzSmithFutureOptionInput, quantModeling::SchwartzSmithModelInput>(
+        m, "SchwartzSmithFutureOptionInput")
+        .def(py::init<>())
+        .def_readwrite("strike", &quantModeling::SchwartzSmithFutureOptionInput::strike)
+        .def_readwrite("expiry", &quantModeling::SchwartzSmithFutureOptionInput::expiry)
+        .def_readwrite("futures_maturity", &quantModeling::SchwartzSmithFutureOptionInput::futures_maturity)
+        .def_readwrite("is_call", &quantModeling::SchwartzSmithFutureOptionInput::is_call)
+        .def_readwrite("notional", &quantModeling::SchwartzSmithFutureOptionInput::notional)
+        .def_readwrite("n_paths", &quantModeling::SchwartzSmithFutureOptionInput::n_paths)
+        .def_readwrite("seed", &quantModeling::SchwartzSmithFutureOptionInput::seed);
+
     py::class_<quantModeling::SABRSliceQuote>(m, "SABRSliceQuote")
         .def(py::init<>())
         .def_readwrite("strike", &quantModeling::SABRSliceQuote::strike)

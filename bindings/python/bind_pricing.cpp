@@ -405,5 +405,26 @@ void register_pricing(py::module_ &m)
     m.def("price_commodity_option_analytic", [](const quantModeling::CommodityOptionInput &in)
           { return pricing_result_to_dict(quantModeling::price_commodity_option_impl(in)); }, "Price a European commodity option (Black 76 analytic).");
 
+    // ── Commodity: Schwartz-Smith futures and futures options (#525) ───────────────
+    m.def(
+        "price_commodity_future_schwartz_smith", [](const quantModeling::SchwartzSmithFutureInput &in)
+        {
+            using namespace quantModeling;
+            return pricing_result_to_dict(default_registry().price(
+                PricingRequest{InstrumentKind::CommodityFuture, ModelKind::SchwartzSmith, EngineKind::Analytic, PricingInput{in}})); },
+        "Commodity futures under Schwartz-Smith (2000), equation (9): notional x (F_T - strike), undiscounted.");
+    m.def(
+        "price_commodity_future_option_schwartz_smith",
+        [](const quantModeling::SchwartzSmithFutureOptionInput &in, bool monte_carlo)
+        {
+            using namespace quantModeling;
+            return pricing_result_to_dict(default_registry().price(PricingRequest{
+                InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith,
+                monte_carlo ? EngineKind::MonteCarlo : EngineKind::Analytic, PricingInput{in}}));
+        },
+        py::arg("input"), py::arg("monte_carlo") = false,
+        "European option on a commodity futures under Schwartz-Smith (2000): section 3.2's closed form, "
+        "or exact simulation of (chi, xi) with monte_carlo=True.");
+
     // ── SABR calibration ──────────────────────────────────────────────────────────────
 }
