@@ -193,7 +193,7 @@ namespace quantModeling
         EXPECT_NEAR(sigma_chi.adjoint(), bump, 1e-4);
     }
 
-    TEST(SchwartzSmithSimModel, SimulateAadReportsAllEightParameters)
+    TEST(SchwartzSmithSimModel, SimulateAadReportsAllNineParameters)
     {
         Tape tape;
         TapeSwitch guard(tape);
@@ -205,13 +205,14 @@ namespace quantModeling
 
         const AADSimulResults res = simulate_aad(product, model, 40000, 4);
 
-        ASSERT_EQ(res.risk_labels.size(), 8u);
+        ASSERT_EQ(res.risk_labels.size(), 9u);
         EXPECT_EQ(res.risk_labels[0], "spot");
         EXPECT_EQ(res.risk_labels[1], "rate");
         EXPECT_EQ(res.risk_labels[2], "chi0");
         EXPECT_EQ(res.risk_labels[3], "kappa");
         EXPECT_EQ(res.risk_labels[5], "mu_xi");
         EXPECT_EQ(res.risk_labels[7], "rho");
+        EXPECT_EQ(res.risk_labels[8], "lambda_chi");
 
         EXPECT_TRUE(std::isfinite(res.price));
         for (std::size_t i = 0; i < res.risks.size(); ++i)
@@ -226,6 +227,7 @@ namespace quantModeling
         //   d/d(rate)  = 0
         //   d/d(chi0)  = e^{-kappa*T} - 1        (chi0's own decay, minus xi_0's -chi0 term)
         //   d/d(mu_xi) = T                       (mean_xi's mu_xi*dt term, summed)
+        //   d/d(lambda_chi) = -(1 - e^{-kappa*T}) / kappa   (chi's drift shift, #525)
         // kappa, sigma_chi, sigma_xi and rho, by contrast, also shape the
         // *volatility* terms multiplying z1/z2 -- their risk is genuinely
         // path-dependent, checked below only for a positive standard error
@@ -237,6 +239,7 @@ namespace quantModeling
         EXPECT_NEAR(res.risks[1], 0.0, 1e-9);
         EXPECT_NEAR(res.risks[2], std::exp(-kappa * Tm) - 1.0, 1e-6);
         EXPECT_NEAR(res.risks[5], Tm, 1e-6);
+        EXPECT_NEAR(res.risks[8], -(1.0 - std::exp(-kappa * Tm)) / kappa, 1e-6);
 
         for (std::size_t i : {3u, 4u, 6u, 7u})
             EXPECT_GT(res.risk_std_errors[i], 0.0) << res.risk_labels[i];

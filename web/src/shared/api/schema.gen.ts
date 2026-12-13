@@ -1641,6 +1641,29 @@ export interface components {
             /** Series Id */
             series_id: string;
         };
+        /**
+         * BlackCoxResponse
+         * @description Black-Cox (1976), calibrated to the same inputs as Merton, the covenant
+         *     at covenant_ratio of the debt's riskless value. Per maturity of the
+         *     StructuralResponse: spreads, default probabilities by the covenant or at
+         *     maturity, and by the covenant alone.
+         */
+        BlackCoxResponse: {
+            /** Asset Value */
+            asset_value: number;
+            /** Asset Vol */
+            asset_vol: number;
+            /** Covenant Default Probabilities */
+            covenant_default_probabilities: number[];
+            /** Covenant Ratio */
+            covenant_ratio: number;
+            /** Default Probabilities */
+            default_probabilities: number[];
+            /** Iterations */
+            iterations: number;
+            /** Spreads */
+            spreads: number[];
+        };
         /** BondAnalytics */
         BondAnalytics: {
             /** Convexity */
@@ -4043,9 +4066,14 @@ export interface components {
         ModelCalibration: {
             /**
              * Flat Vol
-             * @description Flat Black-Scholes on a ticker: the at-the-money implied vol of the stored smile at the script's last date.
+             * @description Flat Black-Scholes on a ticker: the implied vol of the stored smile at the script's last date, read where flat_vol_point says (a library product's strike or touch level, as the analytic and PDE tabs read it; a script a user wrote, at the money).
              */
             flat_vol?: number | null;
+            /**
+             * Flat Vol Point
+             * @description Where flat_vol was read on the smile: the strike, the touch level or the money.
+             */
+            flat_vol_point?: string | null;
             heston?: components["schemas"]["HestonFit"] | null;
             leverage?: components["schemas"]["LeverageFit"] | null;
             /**
@@ -5872,7 +5900,7 @@ export interface components {
             mlmc_eps: number;
             /**
              * Mlmc Rel Eps
-             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.
+             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).
              * @default 0.002
              */
             mlmc_rel_eps: number;
@@ -6231,7 +6259,7 @@ export interface components {
             mlmc_eps: number;
             /**
              * Mlmc Rel Eps
-             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.
+             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).
              * @default 0.002
              */
             mlmc_rel_eps: number;
@@ -6870,6 +6898,7 @@ export interface components {
             asset_value?: number | null;
             /** Asset Vol */
             asset_vol?: number | null;
+            black_cox?: components["schemas"]["BlackCoxResponse"] | null;
             company: components["schemas"]["CompanySummary"];
             /** Default Probabilities */
             default_probabilities?: number[] | null;

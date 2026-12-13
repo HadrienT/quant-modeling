@@ -12,6 +12,7 @@
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
 #include "quantModeling/pricers/adapters/fx.hpp"
 #include "quantModeling/pricers/adapters/commodity.hpp"
+#include "quantModeling/pricers/adapters/commodity_schwartz_smith.hpp"
 
 namespace quantModeling
 {
@@ -103,6 +104,14 @@ namespace quantModeling
                 {
                     const auto &in = std::get<VanillaBSInput>(request.input);
                     return price_equity_vanilla_bs(in, EngineKind::TrinomialTree);
+                });
+
+            r.register_pricer(
+                {InstrumentKind::EquityAmericanVanillaOption, ModelKind::BlackScholes, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                {
+                    const auto &in = std::get<AmericanVanillaBSInput>(request.input);
+                    return price_equity_vanilla_american_bs(in, EngineKind::Analytic);
                 });
 
             r.register_pricer(
@@ -276,6 +285,40 @@ namespace quantModeling
                     return price_variance_swap_bs_analytic(in);
                 });
 
+            // ── Volatility: variance and volatility swaps under Heston, Bates
+            //    and Merton, and the volatility swap under BS — Analytic (#506)
+
+            r.register_pricer(
+                {InstrumentKind::VolatilitySwap, ModelKind::BlackScholes, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                { return price_volatility_swap_bs_analytic(std::get<VolatilitySwapBSInput>(request.input)); });
+
+            const auto heston_input = [](const PricingRequest &request) -> const RealisedVarianceHestonInput &
+            {
+                const auto &in = std::get<RealisedVarianceHestonInput>(request.input);
+                if (request.model == ModelKind::Heston && in.jump_intensity != 0.0)
+                    throw InvalidInput("Heston has no jumps: a jump intensity asks for ModelKind::Bates");
+                return in;
+            };
+            for (auto mk : {ModelKind::Heston, ModelKind::Bates})
+            {
+                r.register_pricer({InstrumentKind::VarianceSwap, mk, EngineKind::Analytic},
+                                  [heston_input](const PricingRequest &request)
+                                  { return price_variance_swap_heston_analytic(heston_input(request)); });
+                r.register_pricer({InstrumentKind::VolatilitySwap, mk, EngineKind::Analytic},
+                                  [heston_input](const PricingRequest &request)
+                                  { return price_volatility_swap_heston_analytic(heston_input(request)); });
+            }
+
+            r.register_pricer(
+                {InstrumentKind::VarianceSwap, ModelKind::MertonJumpDiffusion, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                { return price_variance_swap_merton_analytic(std::get<RealisedVarianceMertonInput>(request.input)); });
+            r.register_pricer(
+                {InstrumentKind::VolatilitySwap, ModelKind::MertonJumpDiffusion, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                { return price_volatility_swap_merton_analytic(std::get<RealisedVarianceMertonInput>(request.input)); });
+
             // ── FX: Forward — Analytic ───────────────────────────────────────
 
             r.register_pricer(
@@ -314,6 +357,30 @@ namespace quantModeling
                 {
                     const auto &in = std::get<CommodityOptionInput>(request.input);
                     return price_commodity_option_analytic(in);
+                });
+
+            // ── Commodity: Schwartz-Smith futures and futures options (#525) ─
+
+            r.register_pricer(
+                {InstrumentKind::CommodityFuture, ModelKind::SchwartzSmith, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                {
+                    return price_commodity_future_schwartz_smith_analytic(
+                        std::get<SchwartzSmithFutureInput>(request.input));
+                });
+            r.register_pricer(
+                {InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                {
+                    return price_commodity_future_option_schwartz_smith_analytic(
+                        std::get<SchwartzSmithFutureOptionInput>(request.input));
+                });
+            r.register_pricer(
+                {InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith, EngineKind::MonteCarlo},
+                [](const PricingRequest &request)
+                {
+                    return price_commodity_future_option_schwartz_smith_mc(
+                        std::get<SchwartzSmithFutureOptionInput>(request.input));
                 });
 
             return r;

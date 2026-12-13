@@ -71,6 +71,7 @@ target_sources(quantModeling
         src/engines/analytic/barrier.cpp
         src/engines/analytic/discrete_barrier.cpp
         src/engines/analytic/black_scholes.cpp
+        src/engines/analytic/american_alo.cpp
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
         src/engines/analytic/future.cpp
@@ -105,6 +106,7 @@ target_sources(quantModeling
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
         src/models/credit/merton_structural.cpp
+        src/models/commodity/schwartz_smith.cpp
         src/risk/exposure_metrics.cpp
         src/risk/xva.cpp
         src/risk/exposure_paths.cpp
@@ -141,6 +143,7 @@ target_sources(quantModeling
         src/market/dupire_from_svi.cpp
         src/market/vol_surface_pipeline.cpp
         src/market/sabr_calibration.cpp
+        src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
@@ -180,6 +183,7 @@ target_sources(quantModeling
         src/engines/analytic/variance_swap.cpp
         src/engines/analytic/fx.cpp
         src/engines/analytic/commodity.cpp
+        src/engines/analytic/schwartz_smith.cpp
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
         src/pricers/adapters/equity_barrier.cpp
@@ -194,6 +198,7 @@ target_sources(quantModeling
         src/pricers/adapters/equity_vol_swap.cpp
         src/pricers/adapters/fx.cpp
         src/pricers/adapters/commodity.cpp
+        src/pricers/adapters/commodity_schwartz_smith.cpp
         src/engines/analytic/digital.cpp
         src/engines/analytic/multi_asset.cpp
         src/instruments/equity/digital.cpp
@@ -431,6 +436,7 @@ if(QM_BUILD_TESTS)
     tests/testLiteratureCorpus.cpp
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp
+    tests/testAmericanAlo.cpp
     tests/testBarrierLookbackLiterature.cpp
     tests/testAsianLiterature.cpp
     tests/testHestonLiterature.cpp
@@ -439,9 +445,12 @@ if(QM_BUILD_TESTS)
     tests/testSABRLiterature.cpp
     tests/testMultiAssetLiterature.cpp
     tests/testVolDerivativesLiterature.cpp
+    tests/testSeasonedVarianceSwap.cpp
     tests/testRatesLiterature.cpp
     tests/testSpecialFunctions.cpp
     tests/testFxCommodityLiterature.cpp
+    tests/testFxConventions.cpp
+    tests/testSchwartzSmith.cpp
     tests/testCreditLiterature.cpp
     tests/testXvaLiterature.cpp
     tests/testQuanto.cpp
@@ -470,6 +479,7 @@ if(QM_BUILD_TESTS)
     tests/testCurveBootstrap.cpp
     tests/testCredit.cpp
     tests/testMertonStructural.cpp
+    tests/testBlackCoxStructural.cpp
     tests/testExposureMetrics.cpp
     tests/testXvaIntegrals.cpp
     tests/testExposureEngine.cpp
@@ -595,6 +605,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuExposure.cpp
       tests/gpu/testGpuSlvCalibration.cpp
       tests/gpu/testGpuPdeAdi.cpp
+      tests/gpu/testGpuOutOfMemory.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE

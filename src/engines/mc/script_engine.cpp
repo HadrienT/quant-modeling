@@ -532,6 +532,15 @@ namespace quantModeling
                             throw InvalidInput(std::string("GPU: ") + e.what());
                         gpu_off = std::string("; not on the GPU: ") + e.what();
                     }
+                    catch (const gpu::GpuUnavailable &e)
+                    {
+                        // a card that fails during the run (out of memory:
+                        // the cards are shared): Auto starts over on the CPU
+                        // (#485)
+                        if (explicit_gpu)
+                            throw;
+                        gpu_off = std::string("; the GPU failed: ") + e.what();
+                    }
                 }
                 if (!done)
                     try
@@ -776,31 +785,50 @@ namespace quantModeling
             return res;
         }
 
-        if (!settings.mc_importance_drift)
-            return run_on_gpu(product, model, dm, mats, settings, nullptr);
+        auto on_gpu = [&]() -> SimulationMCResult
+        {
+            if (!settings.mc_importance_drift)
+                return run_on_gpu(product, model, dm, mats, settings, nullptr);
 
-        // Importance sampling as simulate() decides it: the drift searched on
-        // the host, the pilot -- same seed and draws as the CPU's -- on the
-        // device.
-        const mc::ImportanceDrift drift = mc::find_importance_drift(product, model);
-        if (drift.theta.empty())
+            // Importance sampling as simulate() decides it: the drift
+            // searched on the host, the pilot -- same seed and draws as the
+            // CPU's -- on the device.
+            const mc::ImportanceDrift drift = mc::find_importance_drift(product, model);
+            if (drift.theta.empty())
+            {
+                SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, nullptr);
+                res.diagnostics += " (no importance sampling: " + drift.why_none + ")";
+                return res;
+            }
+            const PricingSettings pilot = detail::importance_pilot(settings);
+            const Real plain_se = run_on_gpu(product, model, dm, mats, pilot, nullptr).std_error();
+            const Real is_se = run_on_gpu(product, model, dm, mats, pilot, &drift.theta).std_error();
+            if (!mc::importance_sampling_pays(plain_se, is_se))
+            {
+                SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, nullptr);
+                res.diagnostics += " (no importance sampling: the drift did not lower the pilot's variance)";
+                return res;
+            }
+            SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, &drift.theta);
+            res.diagnostics += mc::importance_note(drift, plain_se, is_se);
+            return res;
+        };
+        try
         {
-            SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, nullptr);
-            res.diagnostics += " (no importance sampling: " + drift.why_none + ")";
+            return on_gpu();
+        }
+        catch (const gpu::GpuUnavailable &e)
+        {
+            // A card that fails during the run (out of memory: the cards are
+            // shared with other services) is no error of the request under
+            // Auto: the CPU prices it, within the CPU/GPU tolerance of what
+            // the card would have given. Gpu keeps the error (#485).
+            if (explicit_gpu)
+                throw;
+            SimulationMCResult res = simulate<Real>(product, model, settings, pool);
+            res.diagnostics += std::string(" (on the CPU: the GPU failed: ") + e.what() + ")";
             return res;
         }
-        const PricingSettings pilot = detail::importance_pilot(settings);
-        const Real plain_se = run_on_gpu(product, model, dm, mats, pilot, nullptr).std_error();
-        const Real is_se = run_on_gpu(product, model, dm, mats, pilot, &drift.theta).std_error();
-        if (!mc::importance_sampling_pays(plain_se, is_se))
-        {
-            SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, nullptr);
-            res.diagnostics += " (no importance sampling: the drift did not lower the pilot's variance)";
-            return res;
-        }
-        SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, &drift.theta);
-        res.diagnostics += mc::importance_note(drift, plain_se, is_se);
-        return res;
     }
 
     std::optional<AADSimulResults> simulate_script_aad_gpu(const ScriptedProduct<Real> &product,

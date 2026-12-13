@@ -141,8 +141,8 @@ def apply_single(
     if "flat_vol" in given:
         if market is None:
             raise ValueError(
-                "model_overrides.flat_vol replaces a ticker's at-the-money implied "
-                "vol; with typed inputs the vol is `vol`"
+                "model_overrides.flat_vol replaces the implied vol read off a "
+                "ticker's smile; with typed inputs the vol is `vol`"
             )
         params.append(
             ScenarioParameter(

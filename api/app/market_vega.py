@@ -79,15 +79,17 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
     m = market_snapshot.local_vol_market(
         req.ticker, req.rate, req.valuation_date, _market_horizon(req, False)
     )
-    from .pricing_service import place_term_sheet
+    from .pricing_service import _fix_past, place_term_sheet
 
     placed = place_term_sheet(req, product_templates.get(req.product))
     if placed.settlement is not None:
         raise ValueError("every date of the product is past: it is settled, no vega")
     if placed.fixings is None:
-        script, fixings = (
-            product_templates.render(req.product, req.terms, m.valuation_date),
-            {},
+        # not dated: started on the market date, fixed on its spot, as the
+        # price route starts it (#577) -- the same product, so the buckets
+        # add up to the parallel vega shown beside the price
+        script, fixings = _fix_past(
+            req, placed.script, m.valuation_date, [m.spot], start_today=True
         )
     else:
         # the term sheet's dates; its past fixed on the closes, the market

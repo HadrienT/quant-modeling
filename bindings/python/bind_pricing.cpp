@@ -136,6 +136,20 @@ namespace quantModeling
         return default_registry().price(request);
     }
 
+    /// The volatility swap under BS, and both swaps under Heston (Bates
+    /// with a jump intensity) and Merton (#506).
+    template <class Input>
+    static PricingResult price_realised_variance_impl(InstrumentKind instrument, ModelKind model, const Input &in)
+    {
+        PricingRequest request{instrument, model, EngineKind::Analytic, PricingInput{in}};
+        return default_registry().price(request);
+    }
+
+    static ModelKind heston_or_bates(const RealisedVarianceHestonInput &in)
+    {
+        return in.jump_intensity > 0.0 ? ModelKind::Bates : ModelKind::Heston;
+    }
+
     // ── FX Forward ──────────────────────────────────────────────────────
 
     static PricingResult price_fx_forward_impl(const FXForwardInput &in)
@@ -384,7 +398,22 @@ void register_pricing(py::module_ &m)
 
     // ── Variance Swap ──────────────────────────────────────────────────────────────
     m.def("price_variance_swap_bs_analytic", [](const quantModeling::VarianceSwapBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_variance_swap_analytic_impl(in)); }, "Price a variance swap under Black-Scholes (analytic).");
+          { return pricing_result_to_dict(quantModeling::price_variance_swap_analytic_impl(in)); }, "Price a variance swap under Black-Scholes (analytic); seasoned with realised_sum_sq, last_fixing and annualisation.");
+    m.def("price_volatility_swap_bs_analytic", [](const quantModeling::VolatilitySwapBSInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VolatilitySwap, quantModeling::ModelKind::BlackScholes, in)); }, "Price a volatility swap under Black-Scholes (analytic, Laplace transform).");
+    m.def("price_variance_swap_heston_analytic", [](const quantModeling::RealisedVarianceHestonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VarianceSwap, quantModeling::heston_or_bates(in), in)); }, "Price a variance swap under Heston, or Bates with a jump intensity (analytic).");
+    m.def("price_volatility_swap_heston_analytic", [](const quantModeling::RealisedVarianceHestonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VolatilitySwap, quantModeling::heston_or_bates(in), in)); }, "Price a continuously monitored volatility swap under Heston, or Bates (analytic, Laplace transform).");
+    m.def("price_variance_swap_merton_analytic", [](const quantModeling::RealisedVarianceMertonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VarianceSwap, quantModeling::ModelKind::MertonJumpDiffusion, in)); }, "Price a variance swap under Merton's jump-diffusion (analytic).");
+    m.def("price_volatility_swap_merton_analytic", [](const quantModeling::RealisedVarianceMertonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VolatilitySwap, quantModeling::ModelKind::MertonJumpDiffusion, in)); }, "Price a volatility swap under Merton's jump-diffusion (analytic, Laplace transform).");
 
     // ── FX Forward ─────────────────────────────────────────────────────────────────
     m.def("price_fx_forward_analytic", [](const quantModeling::FXForwardInput &in)
@@ -404,6 +433,27 @@ void register_pricing(py::module_ &m)
     // ── Commodity Option ───────────────────────────────────────────────────────────
     m.def("price_commodity_option_analytic", [](const quantModeling::CommodityOptionInput &in)
           { return pricing_result_to_dict(quantModeling::price_commodity_option_impl(in)); }, "Price a European commodity option (Black 76 analytic).");
+
+    // ── Commodity: Schwartz-Smith futures and futures options (#525) ───────────────
+    m.def(
+        "price_commodity_future_schwartz_smith", [](const quantModeling::SchwartzSmithFutureInput &in)
+        {
+            using namespace quantModeling;
+            return pricing_result_to_dict(default_registry().price(
+                PricingRequest{InstrumentKind::CommodityFuture, ModelKind::SchwartzSmith, EngineKind::Analytic, PricingInput{in}})); },
+        "Commodity futures under Schwartz-Smith (2000), equation (9): notional x (F_T - strike), undiscounted.");
+    m.def(
+        "price_commodity_future_option_schwartz_smith",
+        [](const quantModeling::SchwartzSmithFutureOptionInput &in, bool monte_carlo)
+        {
+            using namespace quantModeling;
+            return pricing_result_to_dict(default_registry().price(PricingRequest{
+                InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith,
+                monte_carlo ? EngineKind::MonteCarlo : EngineKind::Analytic, PricingInput{in}}));
+        },
+        py::arg("input"), py::arg("monte_carlo") = false,
+        "European option on a commodity futures under Schwartz-Smith (2000): section 3.2's closed form, "
+        "or exact simulation of (chi, xi) with monte_carlo=True.");
 
     // ── SABR calibration ──────────────────────────────────────────────────────────────
 }

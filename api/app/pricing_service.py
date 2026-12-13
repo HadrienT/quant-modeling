@@ -1,3 +1,4 @@
+import contextvars
 import math
 import re
 import time
@@ -27,19 +28,30 @@ from .schemas import (
 from . import cancellation, precision
 from .telemetry import tracer
 
+#: The path count at which the relative multilevel target is mlmc_rel_eps
+#: (#553): the Pricing page's default. A multilevel run has no path count of
+#: its own -- its levels are sized to a root-mean-square target -- so
+#: n_paths scales the target as it would a plain run's error, 1/sqrt(n): a
+#: million paths ask a target sqrt(20) = 4.5 times tighter, at about 20
+#: times the cost, as a plain run's would.
+MLMC_REFERENCE_PATHS = 50_000
+
 
 def _multilevel(req, model: str) -> Dict:
     """price_script's multilevel and bias arguments for a script request
     (WP 26 §9.4, §9.5): MLMC by default under local vol, where it was
     measured fast, and under any model that refines its grid with
-    mlmc="on"; to a share of the price unless an absolute target is given;
-    the plain run's bias estimated either way. Within a route, a multilevel
-    run stops when the route gives up (time_limit, issue #383): no check
-    can stop a run already in the C++."""
+    mlmc="on"; to a share of the price unless an absolute target is given,
+    that share scaled by the paths asked (MLMC_REFERENCE_PATHS); the plain
+    run's bias estimated either way. Within a route, a multilevel run stops
+    when the route gives up (time_limit, issue #383): no check can stop a
+    run already in the C++."""
     on = req.mlmc == "on" or (req.mlmc == "auto" and model == "local_vol")
+    paths = getattr(req, "n_paths", None) or MLMC_REFERENCE_PATHS
+    rel = req.mlmc_rel_eps * math.sqrt(MLMC_REFERENCE_PATHS / paths)
     return dict(
         mlmc_eps=req.mlmc_eps if on else 0.0,
-        mlmc_rel_eps=req.mlmc_rel_eps if on and req.mlmc_eps == 0.0 else 0.0,
+        mlmc_rel_eps=rel if on and req.mlmc_eps == 0.0 else 0.0,
         bias_estimate=req.bias_estimate,
         time_limit=cancellation.engine_time_limit(),
     )
@@ -764,7 +776,9 @@ def _variance_swap_closed_form(
     first one starts from the last fixing, so it carries the known move to
     today's spot; the returns already fixed add their realised squares
     (WP 36, the state the past fixed). Exact for the discrete monitoring the
-    script observes."""
+    script observes. The price is the C++ engine's, given the realised part
+    (issue 573: `realised_sum_sq`, `last_fixing`, `annualisation` 252 / n);
+    the greeks are the derivatives of the same expectation, here."""
     from . import term_schedule
 
     N, K = float(terms["variance_notional"]), float(terms["vol_strike"])
@@ -778,6 +792,14 @@ def _variance_swap_closed_form(
     closes = [c for _, c in past]
     realised = sum(math.log(b / a) ** 2 for a, b in zip(closes, closes[1:]))
     prev = closes[-1] if closes else S
+    # a fixing on the valuation date (the start, for a swap started today)
+    # is today's spot: its return is realised, the next starts from it
+    on_fixing = any(e["date"] == val.isoformat() for e in all_dates)
+    dreal_dS = 0.0
+    if on_fixing:
+        realised += math.log(S / prev) ** 2
+        dreal_dS = 2.0 * math.log(S / prev) / S
+        prev = S
     drift = r - q - 0.5 * sigma * sigma
     ts = [0.0] + [e["t"] for e in events]
     expected = dexp_dsigma = dexp_dS = dexp_dr = 0.0
@@ -795,11 +817,12 @@ def _variance_swap_closed_form(
             d2exp_dS_dsigma += -2 * sigma * dt / S
     T = ts[-1]
     df = math.exp(-r * T)
-    level = 252.0 * (realised + expected) / n
-    npv = N * df * (level - K * K)
+    npv = _variance_swap_engine_npv(
+        N, K, S, r, q, sigma, ts[1:], realised, prev, 252.0 / n
+    )
     scale = N * df * 252.0 / n
     greeks = {
-        "delta": scale * dexp_dS,
+        "delta": scale * (dexp_dS + dreal_dS),
         "vega": scale * dexp_dsigma,
         "vanna": scale * d2exp_dS_dsigma,
         "volga": scale * d2exp_dsigma2,
@@ -807,7 +830,8 @@ def _variance_swap_closed_form(
     }
     diagnostics = (
         f"Analytic variance swap, Black-Scholes at vol {sigma:.4f} (typed): "
-        f"{len(closes) - 1 if closes else 0} of {n} returns realised "
+        f"{max(len(closes) - 1, 0) + (1 if on_fixing and closes else 0)} of {n} "
+        "returns realised "
         f"({252.0 * realised / n:.6f} of the annualised variance), the rest "
         f"expected; T = {T:.4f} y"
     )
@@ -815,6 +839,30 @@ def _variance_swap_closed_form(
         {"npv": npv, "greeks": greeks, "diagnostics": diagnostics}
     )
     return response.model_copy(update={"script": script})
+
+
+def _variance_swap_engine_npv(
+    N, K, S, r, q, sigma, dates, realised, last_fixing, annualisation
+) -> float:
+    """The C++ analytic engine's price of a variance swap, seasoned (issue
+    573): `dates` the returns still to come, in years from today, the first
+    from `last_fixing`; `realised` the sum of ln^2 of the returns already
+    fixed; the whole sum annualised by `annualisation`."""
+    inp = qm.VarianceSwapBSInput()
+    inp.spot, inp.rate, inp.dividend, inp.vol = (
+        float(S),
+        float(r),
+        float(q),
+        float(sigma),
+    )
+    inp.maturity = float(dates[-1])
+    inp.strike_var = float(K) ** 2
+    inp.notional = float(N)
+    inp.observation_dates = [float(t) for t in dates]
+    inp.realised_sum_sq = float(realised)
+    inp.last_fixing = float(last_fixing)
+    inp.annualisation = float(annualisation)
+    return float(qm.price_variance_swap_bs_analytic(inp)["npv"])
 
 
 def _closed_form(product, terms, S, r, q, rate, sigma, T, curve):
@@ -1306,6 +1354,35 @@ def _settled_response(req, placed: Placed) -> PricingResponse:
     )
 
 
+#: Where the Monte-Carlo's flat Black-Scholes reads the smile for the
+#: library product being priced (#595): (where, fraction of the initial
+#: level or None at the money, the initial level or None for today's spot),
+#: set by _price_scripted_product around its Monte-Carlo routes, which reach
+#: price_script through several paths (parts, knock-out and last-step
+#: fallbacks). Unset: a script a user wrote, priced at the money.
+_SMILE_POINT: contextvars.ContextVar = contextvars.ContextVar(
+    "smile_point", default=None
+)
+
+
+def _flat_vol_of(req, market, valuation_date, start_today):
+    """The flat Black-Scholes vol of the Monte-Carlo and where it was read:
+    a library product at the point the analytic and PDE tabs read it
+    (pde_library.smile_point: its strike, its touch level, or the money),
+    so that the three engines price one Black-Scholes (#595); a script a
+    user wrote, or a library product outside that list, at the money."""
+    point = _SMILE_POINT.get()
+    if point is None:
+        where = "at the money and the script's last date"
+        return _atm_implied_vol(req, market, valuation_date, start_today), where
+    where, fraction, s0 = point
+    if fraction is None:
+        return _atm_implied_vol(req, market, valuation_date, start_today), where
+    strike = fraction * (market.spot if s0 is None else s0)
+    vol = _atm_implied_vol(req, market, valuation_date, start_today, strike=strike)
+    return vol, where.format(strike)
+
+
 def _price_scripted_product(req, template) -> PricingResponse:
     from . import product_templates
 
@@ -1340,6 +1417,24 @@ def _price_scripted_product(req, template) -> PricingResponse:
         if template.market == "rates":
             return _price_rates_on_the_curve(req)
         return _price_scripted_analytic(req, placed)
+    from . import pde_library
+
+    point = pde_library.smile_point(req.product, req.terms)
+    if point is None:
+        point = ("at the money and the script's last date", None)
+    s0 = None
+    if placed.fixings and req.start is not None:
+        s0 = (placed.fixings.get(req.start.isoformat()) or [None])[0]
+    token = _SMILE_POINT.set((*point, s0))
+    try:
+        return _price_scripted_mc(req, template, placed)
+    finally:
+        _SMILE_POINT.reset(token)
+
+
+def _price_scripted_mc(req, template, placed) -> PricingResponse:
+    from . import product_templates
+
     script = placed.script
     fields = req.model_dump(
         exclude={"product", "terms", "engine", "maturity", "expiry", "start"}
@@ -1862,8 +1957,9 @@ def price_script(
         k_grid, t_grid = market.K_grid, market.T_grid
         if model in ("black_scholes", "hull_white"):
             with phase("calibration"):
-                vol = _atm_implied_vol(req, market, valuation_date, start_today)
+                vol, where = _flat_vol_of(req, market, valuation_date, start_today)
             choice["calibration"]["flat_vol"] = vol
+            choice["calibration"]["flat_vol_point"] = where
     else:
         spot, dividend, vol = req.spot, req.dividend, req.vol
         k_grid, t_grid = [], []

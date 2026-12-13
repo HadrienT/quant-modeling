@@ -642,6 +642,59 @@
         "title": "BenchmarkRate",
         "type": "object"
       },
+      "BlackCoxResponse": {
+        "description": "Black-Cox (1976), calibrated to the same inputs as Merton, the covenant\nat covenant_ratio of the debt's riskless value. Per maturity of the\nStructuralResponse: spreads, default probabilities by the covenant or at\nmaturity, and by the covenant alone.",
+        "properties": {
+          "asset_value": {
+            "title": "Asset Value",
+            "type": "number"
+          },
+          "asset_vol": {
+            "title": "Asset Vol",
+            "type": "number"
+          },
+          "covenant_default_probabilities": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Covenant Default Probabilities",
+            "type": "array"
+          },
+          "covenant_ratio": {
+            "title": "Covenant Ratio",
+            "type": "number"
+          },
+          "default_probabilities": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Default Probabilities",
+            "type": "array"
+          },
+          "iterations": {
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "spreads": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Spreads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "covenant_ratio",
+          "asset_value",
+          "asset_vol",
+          "iterations",
+          "spreads",
+          "default_probabilities",
+          "covenant_default_probabilities"
+        ],
+        "title": "BlackCoxResponse",
+        "type": "object"
+      },
       "BondAnalytics": {
         "properties": {
           "convexity": {
@@ -6332,8 +6385,20 @@
                 "type": "null"
               }
             ],
-            "description": "Flat Black-Scholes on a ticker: the at-the-money implied vol of the stored smile at the script's last date.",
+            "description": "Flat Black-Scholes on a ticker: the implied vol of the stored smile at the script's last date, read where flat_vol_point says (a library product's strike or touch level, as the analytic and PDE tabs read it; a script a user wrote, at the money).",
             "title": "Flat Vol"
+          },
+          "flat_vol_point": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where flat_vol was read on the smile: the strike, the touch level or the money.",
+            "title": "Flat Vol Point"
           },
           "heston": {
             "anyOf": [
@@ -10403,7 +10468,7 @@
           },
           "mlmc_rel_eps": {
             "default": 0.002,
-            "description": "Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.",
+            "description": "Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).",
             "exclusiveMinimum": 0.0,
             "maximum": 0.1,
             "title": "Mlmc Rel Eps",
@@ -11057,7 +11122,7 @@
           },
           "mlmc_rel_eps": {
             "default": 0.002,
-            "description": "Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.",
+            "description": "Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).",
             "exclusiveMinimum": 0.0,
             "maximum": 0.1,
             "title": "Mlmc Rel Eps",
@@ -12752,6 +12817,16 @@
               }
             ],
             "title": "Asset Vol"
+          },
+          "black_cox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlackCoxResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "company": {
             "$ref": "#/components/schemas/CompanySummary"

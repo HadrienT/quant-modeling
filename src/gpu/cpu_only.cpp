@@ -23,6 +23,13 @@ namespace quantModeling::gpu
         return 0;
     }
 
+    void simulate_out_of_memory(bool) noexcept {}
+
+    bool out_of_memory_simulated() noexcept
+    {
+        return false;
+    }
+
     std::string device_name(int)
     {
         return "";

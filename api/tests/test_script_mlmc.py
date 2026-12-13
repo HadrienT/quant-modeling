@@ -13,8 +13,11 @@ from test_script_model_choice import VANILLA, _req, store  # noqa: F401 (fixture
 
 
 def test_multilevel_is_the_default_under_local_vol_and_returns_its_bias(store):
-    resp = pricing_service.price_script(_req(VANILLA, ticker="TEST", model="local_vol"))
-    # the default sampler, Sobol: multilevel QMC (WP 26 P5), 0.2 % of the price
+    resp = pricing_service.price_script(
+        _req(VANILLA, ticker="TEST", model="local_vol", n_paths=50_000)
+    )
+    # the default sampler, Sobol: multilevel QMC (WP 26 P5), 0.2 % of the
+    # price at the reference 50,000 paths (#553 scales it with n_paths)
     assert "multilevel QMC" in resp.diagnostics
     eps = 0.002 * resp.npv
     assert resp.mc_std_error <= 1.02 * eps / 2**0.5
@@ -145,3 +148,26 @@ def test_aad_greeks_come_from_the_multilevel_levels_on_the_gpu(store):
     assert "multilevel" not in plain.diagnostics
     tol = 4.0 * (resp.greeks.delta_std_error + plain.greeks.delta_std_error) + 2e-3
     assert resp.greeks.delta == pytest.approx(plain.greeks.delta, abs=tol)
+
+
+def _target(diagnostics: str) -> float:
+    return float(diagnostics.split("target RMS error ")[1].split()[0].rstrip(",;)"))
+
+
+def test_the_paths_asked_scale_the_multilevel_target(store):
+    # #553: a multilevel run sizes its levels to its target, not to a path
+    # count; n_paths scales that target as it would a plain run's error,
+    # 0.2 % of the price at 50,000 paths
+    runs = {
+        n: pricing_service.price_script(
+            _req(VANILLA, ticker="TEST", model="local_vol", n_paths=n)
+        )
+        for n in (50_000, 800_000)
+    }
+    for n, r in runs.items():
+        assert "multilevel QMC" in r.diagnostics
+        eps = 0.002 * (50_000 / n) ** 0.5 * r.npv
+        # the target is a share of the pilot's price, close to the final one
+        assert _target(r.diagnostics) == pytest.approx(eps, rel=0.05)
+        assert r.mc_std_error <= 1.02 * eps / 2**0.5
+    assert runs[800_000].mc_std_error < runs[50_000].mc_std_error

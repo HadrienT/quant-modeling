@@ -353,7 +353,80 @@ void register_core(py::module_ &m)
         .def_readwrite("maturity", &quantModeling::VarianceSwapBSInput::maturity)
         .def_readwrite("strike_var", &quantModeling::VarianceSwapBSInput::strike_var)
         .def_readwrite("notional", &quantModeling::VarianceSwapBSInput::notional)
-        .def_readwrite("observation_dates", &quantModeling::VarianceSwapBSInput::observation_dates);
+        .def_readwrite("observation_dates", &quantModeling::VarianceSwapBSInput::observation_dates)
+        .def_readwrite("realised_sum_sq", &quantModeling::VarianceSwapBSInput::realised_sum_sq)
+        .def_readwrite("last_fixing", &quantModeling::VarianceSwapBSInput::last_fixing)
+        .def_readwrite("annualisation", &quantModeling::VarianceSwapBSInput::annualisation);
+    py::class_<quantModeling::VolatilitySwapBSInput>(m, "VolatilitySwapBSInput")
+        .def(py::init<>())
+        .def_readwrite("spot", &quantModeling::VolatilitySwapBSInput::spot)
+        .def_readwrite("rate", &quantModeling::VolatilitySwapBSInput::rate)
+        .def_readwrite("dividend", &quantModeling::VolatilitySwapBSInput::dividend)
+        .def_readwrite("vol", &quantModeling::VolatilitySwapBSInput::vol)
+        .def_readwrite("maturity", &quantModeling::VolatilitySwapBSInput::maturity)
+        .def_readwrite("strike_vol", &quantModeling::VolatilitySwapBSInput::strike_vol)
+        .def_readwrite("notional", &quantModeling::VolatilitySwapBSInput::notional)
+        .def_readwrite("observation_dates", &quantModeling::VolatilitySwapBSInput::observation_dates)
+        .def_readwrite("realised_sum_sq", &quantModeling::VolatilitySwapBSInput::realised_sum_sq)
+        .def_readwrite("last_fixing", &quantModeling::VolatilitySwapBSInput::last_fixing)
+        .def_readwrite("annualisation", &quantModeling::VolatilitySwapBSInput::annualisation);
+    // Heston's five parameters as attributes of the input (HestonParams has
+    // no Python class of its own).
+    using RVHeston = quantModeling::RealisedVarianceHestonInput;
+    py::class_<RVHeston>(m, "RealisedVarianceHestonInput")
+        .def(py::init<>())
+        .def_readwrite("spot", &RVHeston::spot)
+        .def_readwrite("rate", &RVHeston::rate)
+        .def_readwrite("dividend", &RVHeston::dividend)
+        .def_property(
+            "v0", [](const RVHeston &in)
+            { return in.heston.v0; }, [](RVHeston &in, double v)
+            { in.heston.v0 = v; })
+        .def_property(
+            "kappa", [](const RVHeston &in)
+            { return in.heston.kappa; },
+            [](RVHeston &in, double v)
+            { in.heston.kappa = v; })
+        .def_property(
+            "theta", [](const RVHeston &in)
+            { return in.heston.theta; },
+            [](RVHeston &in, double v)
+            { in.heston.theta = v; })
+        .def_property(
+            "xi", [](const RVHeston &in)
+            { return in.heston.xi; }, [](RVHeston &in, double v)
+            { in.heston.xi = v; })
+        .def_property(
+            "rho", [](const RVHeston &in)
+            { return in.heston.rho; }, [](RVHeston &in, double v)
+            { in.heston.rho = v; })
+        .def_readwrite("jump_intensity", &RVHeston::jump_intensity)
+        .def_readwrite("jump_mean", &RVHeston::jump_mean)
+        .def_readwrite("jump_vol", &RVHeston::jump_vol)
+        .def_readwrite("maturity", &RVHeston::maturity)
+        .def_readwrite("strike", &RVHeston::strike)
+        .def_readwrite("notional", &RVHeston::notional)
+        .def_readwrite("observation_dates", &RVHeston::observation_dates)
+        .def_readwrite("realised_sum_sq", &RVHeston::realised_sum_sq)
+        .def_readwrite("last_fixing", &RVHeston::last_fixing)
+        .def_readwrite("annualisation", &RVHeston::annualisation);
+    using RVMerton = quantModeling::RealisedVarianceMertonInput;
+    py::class_<RVMerton>(m, "RealisedVarianceMertonInput")
+        .def(py::init<>())
+        .def_readwrite("spot", &RVMerton::spot)
+        .def_readwrite("rate", &RVMerton::rate)
+        .def_readwrite("dividend", &RVMerton::dividend)
+        .def_readwrite("vol", &RVMerton::vol)
+        .def_readwrite("jump_intensity", &RVMerton::jump_intensity)
+        .def_readwrite("jump_mean", &RVMerton::jump_mean)
+        .def_readwrite("jump_vol", &RVMerton::jump_vol)
+        .def_readwrite("maturity", &RVMerton::maturity)
+        .def_readwrite("strike", &RVMerton::strike)
+        .def_readwrite("notional", &RVMerton::notional)
+        .def_readwrite("observation_dates", &RVMerton::observation_dates)
+        .def_readwrite("realised_sum_sq", &RVMerton::realised_sum_sq)
+        .def_readwrite("last_fixing", &RVMerton::last_fixing)
+        .def_readwrite("annualisation", &RVMerton::annualisation);
     py::class_<quantModeling::FXForwardInput>(m, "FXForwardInput")
         .def(py::init<>())
         .def_readwrite("spot", &quantModeling::FXForwardInput::spot)
@@ -411,6 +484,35 @@ void register_core(py::module_ &m)
         .def_readwrite("maturity", &quantModeling::CommodityOptionInput::maturity)
         .def_readwrite("is_call", &quantModeling::CommodityOptionInput::is_call)
         .def_readwrite("notional", &quantModeling::CommodityOptionInput::notional);
+    py::class_<quantModeling::SchwartzSmithModelInput>(m, "SchwartzSmithModelInput")
+        .def(py::init<>())
+        .def_readwrite("spot", &quantModeling::SchwartzSmithModelInput::spot)
+        .def_readwrite("rate", &quantModeling::SchwartzSmithModelInput::rate)
+        .def_readwrite("chi0", &quantModeling::SchwartzSmithModelInput::chi0)
+        .def_readwrite("kappa", &quantModeling::SchwartzSmithModelInput::kappa)
+        .def_readwrite("sigma_chi", &quantModeling::SchwartzSmithModelInput::sigma_chi)
+        .def_readwrite("mu_xi", &quantModeling::SchwartzSmithModelInput::mu_xi)
+        .def_readwrite("sigma_xi", &quantModeling::SchwartzSmithModelInput::sigma_xi)
+        .def_readwrite("rho", &quantModeling::SchwartzSmithModelInput::rho)
+        .def_readwrite("lambda_chi", &quantModeling::SchwartzSmithModelInput::lambda_chi);
+
+    py::class_<quantModeling::SchwartzSmithFutureInput, quantModeling::SchwartzSmithModelInput>(m, "SchwartzSmithFutureInput")
+        .def(py::init<>())
+        .def_readwrite("maturity", &quantModeling::SchwartzSmithFutureInput::maturity)
+        .def_readwrite("strike", &quantModeling::SchwartzSmithFutureInput::strike)
+        .def_readwrite("notional", &quantModeling::SchwartzSmithFutureInput::notional);
+
+    py::class_<quantModeling::SchwartzSmithFutureOptionInput, quantModeling::SchwartzSmithModelInput>(
+        m, "SchwartzSmithFutureOptionInput")
+        .def(py::init<>())
+        .def_readwrite("strike", &quantModeling::SchwartzSmithFutureOptionInput::strike)
+        .def_readwrite("expiry", &quantModeling::SchwartzSmithFutureOptionInput::expiry)
+        .def_readwrite("futures_maturity", &quantModeling::SchwartzSmithFutureOptionInput::futures_maturity)
+        .def_readwrite("is_call", &quantModeling::SchwartzSmithFutureOptionInput::is_call)
+        .def_readwrite("notional", &quantModeling::SchwartzSmithFutureOptionInput::notional)
+        .def_readwrite("n_paths", &quantModeling::SchwartzSmithFutureOptionInput::n_paths)
+        .def_readwrite("seed", &quantModeling::SchwartzSmithFutureOptionInput::seed);
+
     py::class_<quantModeling::SABRSliceQuote>(m, "SABRSliceQuote")
         .def(py::init<>())
         .def_readwrite("strike", &quantModeling::SABRSliceQuote::strike)
