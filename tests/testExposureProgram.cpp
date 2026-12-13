@@ -325,8 +325,10 @@ namespace quantModeling
             }
             // Euler: the shares add up to the netting set's CVA.
             if (!collateralised)
+            {
                 EXPECT_NEAR(marginal_sum, direct.weighted_positive.value,
                             1e-12 * std::abs(direct.weighted_positive.value));
+            }
         }
     }
 

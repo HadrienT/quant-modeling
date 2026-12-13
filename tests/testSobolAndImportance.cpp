@@ -58,25 +58,6 @@ namespace quantModeling
                     g.push_back(T(0.22 + 0.3 * (100.0 - k) / 100.0 + 0.005 * t));
             return g;
         }
-
-        std::vector<std::vector<Time>> discount_mats(const ScriptedProduct<Real> &p)
-        {
-            std::vector<std::vector<Time>> out;
-            for (const SampleDef &d : p.defline())
-                out.push_back(d.discount_mats);
-            return out;
-        }
-
-        void expect_risks_near(const std::vector<Real> &got, const AADSimulResults &cpu, const std::string &what,
-                               double rel)
-        {
-            ASSERT_EQ(got.size(), cpu.risks.size()) << what;
-            double scale = 1.0;
-            for (Real r : cpu.risks)
-                scale = std::max(scale, std::abs(r));
-            for (std::size_t i = 0; i < got.size(); ++i)
-                EXPECT_NEAR(got[i], cpu.risks[i], rel * scale) << what << " " << cpu.risk_labels[i];
-        }
     } // namespace
 
     // ── the flat Sobol point + bridge is the generic engine's ─────────────

@@ -103,4 +103,105 @@ namespace quantModeling
         EXPECT_EQ(noncentral_chi2_cdf(0.0, 3.0, 1.0), 0.0);
         EXPECT_EQ(noncentral_chi2_ccdf(-1.0, 3.0, 1.0), 1.0);
     }
+
+    // #517: the exact CIR step draws r by this quantile. Round trip on both
+    // tails, at degrees of freedom below and above 2 (Feller broken or not)
+    // and non-centralities up to 400.
+    TEST(SpecialFunctions, NonCentralChiSquareQuantileInvertsTheCdfOnBothTails)
+    {
+        for (const Real k : {0.2, 1.0, 2.0, 7.4, 40.0})
+            for (const Real lambda : {0.0, 0.5, 10.0, 211.0, 400.0})
+                for (const Real z : {-7.0, -3.0, -1.0, -1e-3, 0.0, 0.4, 2.0, 5.0, 8.0})
+                {
+                    const Real x = noncentral_chi2_quantile_from_normal(z, k, lambda);
+                    ASSERT_TRUE(x >= 0.0 && std::isfinite(x)) << k << " " << lambda << " " << z;
+                    const Real side = z > 0.0 ? noncentral_chi2_ccdf(x, k, lambda) : noncentral_chi2_cdf(x, k, lambda);
+                    const Real want = 0.5 * std::erfc(std::abs(z) / std::sqrt(2.0));
+                    EXPECT_NEAR(side, want, 1e-13 * want) << "k=" << k << " lambda=" << lambda << " z=" << z;
+                }
+        EXPECT_THROW(noncentral_chi2_quantile_from_normal(0.0, 0.0, 1.0), InvalidInput);
+    }
+
+    TEST(SpecialFunctions, NonCentralChiSquarePdfIsTheCdfsSlope)
+    {
+        for (const Real k : {0.6, 3.0, 22.2})
+            for (const Real lambda : {0.0, 4.0, 211.0})
+                for (const Real x : {0.05, 1.0, 5.0, 30.0, 250.0})
+                {
+                    // The slope of the smaller side, which keeps its digits,
+                    // Richardson-extrapolated (error O(h^4)).
+                    const bool low = noncentral_chi2_cdf(x, k, lambda) < 0.5;
+                    const auto diff = [&](Real h)
+                    {
+                        return low ? (noncentral_chi2_cdf(x + h, k, lambda) - noncentral_chi2_cdf(x - h, k, lambda)) /
+                                         (2.0 * h)
+                                   : (noncentral_chi2_ccdf(x - h, k, lambda) - noncentral_chi2_ccdf(x + h, k, lambda)) /
+                                         (2.0 * h);
+                    };
+                    const Real h = 1e-3 * x;
+                    const Real slope = (4.0 * diff(0.5 * h) - diff(h)) / 3.0;
+                    const Real pdf = noncentral_chi2_pdf(x, k, lambda);
+                    EXPECT_NEAR(pdf, slope, 1e-7 * std::max(pdf, Real(1e-300)) + 1e-14)
+                        << "k=" << k << " lambda=" << lambda << " x=" << x;
+                }
+    }
+
+    // #605: the CIR conditional discount takes ln I_nu(x) - x at arguments
+    // from 1e-3 to several thousand. Against the standard library where it
+    // does not overflow, the half-integer closed form at any x, and mpmath
+    // where neither applies (index -0.6, the Feller-broken range; index 499).
+    TEST(SpecialFunctions, ScaledBesselIMatchesTheStandardLibraryAndMpmath)
+    {
+        for (const Real nu : {0.0, 0.4, 1.0, 3.7, 20.0})
+            for (const Real x : {1e-3, 0.5, 5.0, 40.0, 53.9, 54.1, 120.0, 600.0})
+            {
+                const Real want = std::log(std::cyl_bessel_i(nu, x)) - x;
+                EXPECT_NEAR(log_bessel_i_scaled(nu, x), want, 2e-15 * (x + nu) + 2e-14 * std::max(Real(1.0), std::abs(want)))
+                    << "nu=" << nu << " x=" << x;
+            }
+        // I_{1/2}(x) = sqrt(2 / (pi x)) sinh x.
+        for (const Real x : {1e-3, 1.0, 30.0, 60.0, 5e3, 5e5})
+        {
+            const Real want = 0.5 * std::log(2.0 / (M_PI * x)) + std::log(-std::expm1(-2.0 * x) / 2.0);
+            EXPECT_NEAR(log_bessel_i_scaled(0.5, x), want, 2e-14 * std::max(Real(1.0), std::abs(want))) << x;
+        }
+        // ln I_nu(x) - x from mpmath at 40 digits (2026-12-13). The series
+        // carries an absolute error of a few eps times its largest log-term,
+        // of order x + nu, hence the bound: 1e-10 at x = 5e5, index 499.
+        struct Ref
+        {
+            Real nu, x, value;
+        };
+        const Ref refs[] = {
+#include "support/bessel_i_scaled_refs.inc"
+        };
+        for (const Ref &r : refs)
+            EXPECT_NEAR(log_bessel_i_scaled(r.nu, r.x), r.value,
+                        2e-15 * (r.x + std::abs(r.nu)) + 2e-14 * std::max(Real(1.0), std::abs(r.value)))
+                << "nu=" << r.nu << " x=" << r.x;
+        EXPECT_THROW(log_bessel_i_scaled(-1.0, 1.0), InvalidInput);
+        EXPECT_THROW(log_bessel_i_scaled(0.5, 0.0), InvalidInput);
+    }
+
+    // The difference ln I_nu(x e^l) - ln I_nu(x), each of order x, to the
+    // relative precision of the difference itself where l is small: the
+    // CIR one-day step (index 499, x = 4e5) carried 8.6e-11 relative on its
+    // discount when formed from two logarithms (#605).
+    TEST(SpecialFunctions, BesselIRatioKeepsTheDigitsOfASmallDifference)
+    {
+        struct Ref
+        {
+            Real nu, x, l, value;
+        };
+        const Ref refs[] = {
+#include "support/bessel_i_ratio_refs.inc"
+        };
+        for (const Ref &r : refs)
+        {
+            const Real got = log_bessel_i_ratio(r.nu, r.x, r.l);
+            const Real tol = std::abs(r.l) > 0.1 ? 2e-15 * r.x + 1e-14 : 5e-13 * std::abs(r.value) + 1e-300;
+            EXPECT_NEAR(got, r.value, tol) << "nu=" << r.nu << " x=" << r.x << " l=" << r.l;
+        }
+        EXPECT_EQ(log_bessel_i_ratio(3.0, 10.0, 0.0), 0.0);
+    }
 } // namespace quantModeling

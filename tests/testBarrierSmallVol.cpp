@@ -214,10 +214,16 @@ namespace quantModeling
                     // Below vol 1e-4 the drift-dominated cells are upwinded
                     // (#593), at first order: the continuous down-and-out then
                     // sits 3.5e-6 off after extrapolation, 8e-6 before it.
+                    // Dated: the steps after each date refine with the cells
+                    // since #603 (a fixed floor of 32 a date held the error
+                    // at 7e-5 whatever the grid); extrapolated, 1e-12 to
+                    // 8e-7 from vol 1e-4 up, 8.3e-6 on the upwinded
+                    // down-and-out below (2026-12-13).
+                    const Real extrapolated = (4.0 * fine - pde(1600)) / 3.0;
                     if (continuous)
-                        EXPECT_NEAR((4.0 * fine - pde(1600)) / 3.0, engine, vol >= 1e-4 ? 1e-6 : 4e-6) << id;
+                        EXPECT_NEAR(extrapolated, engine, vol >= 1e-4 ? 1e-6 : 4e-6) << id;
                     else
-                        EXPECT_NEAR(fine, engine, 1.5e-4) << id;
+                        EXPECT_NEAR(extrapolated, engine, vol >= 1e-4 ? 1e-6 : 1e-5) << id;
                 }
     }
 

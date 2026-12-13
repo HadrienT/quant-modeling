@@ -256,7 +256,9 @@ namespace quantModeling
         DeviceModel dm;
         dm.kind = DeviceModel::Kind::BlackScholes;
         if (gpu::script_jit_enabled())
+        {
             EXPECT_EQ(gpu::script_gpu_unsupported(prod.program(), dm, {{}}), "");
+        }
         dm.kind = DeviceModel::Kind::Heston;
         EXPECT_NE(gpu::script_gpu_unsupported(prod.program(), dm, {{}}).find("survivalAbove"), std::string::npos);
         dm.kind = DeviceModel::Kind::BlackScholes;

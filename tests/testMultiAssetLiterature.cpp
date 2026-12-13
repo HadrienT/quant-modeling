@@ -262,7 +262,9 @@ namespace quantModeling
             record_margin(id, lb, published, kFourDecimals);
             EXPECT_NEAR(lb, published, kFourDecimals) << id;
             if (misprint)
+            {
                 EXPECT_NEAR(lb - row.lb_fa1, 6.6e-5, 1e-6) << id;
+            }
             const double exact = test_support::basket_call(a, kDlvWeights, row.K, {40});
             EXPECT_LE(row.lb_opt, exact + kFourDecimals) << id;
             EXPECT_LE(exact, row.ub + kFourDecimals) << id;

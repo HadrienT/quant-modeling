@@ -450,8 +450,8 @@ namespace quantModeling
         {
             d[j] = T[j] - (j ? T[j - 1] : 0.0);
             w[j] = std::max(weight[j], Real(1e-300));
-            mean_w += w[j] / n;
-            mean_d += d[j] / n;
+            mean_w += w[j] / static_cast<Real>(n);
+            mean_d += d[j] / static_cast<Real>(n);
             // start from the data's forward variances, floored
             f[j] = std::max(v_min, (theta_hat[j] - (j ? theta_hat[j - 1] : 0.0)) / d[j]);
         }

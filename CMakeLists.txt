@@ -18,6 +18,9 @@ option(QM_ENABLE_CUDA "Build the CUDA Monte-Carlo backend (blueprint/wp/19-gpu.m
 # executable, after every change. Without mold nothing changes -- the CI and
 # the production image keep GNU ld. QM_USE_MOLD=OFF forces GNU ld.
 option(QM_USE_MOLD "Link with mold when it is installed" ON)
+# CI turns it on (#541): a warning in the project's own C++ fails the build.
+# Third-party headers come in as system includes, so they cannot trip it.
+option(QM_WARNINGS_AS_ERRORS "Treat compiler warnings in the project's C++ as errors" OFF)
 if(QM_USE_MOLD AND NOT DEFINED CMAKE_LINKER_TYPE)
   find_program(QM_MOLD_PROGRAM mold)
   if(QM_MOLD_PROGRAM)
@@ -717,4 +720,14 @@ if(QM_BUILD_PYTHON)
   message(STATUS "quantmodeling build stamp: ${QM_BUILD_SHA}")
 
   add_subdirectory(bindings/python)
+endif()
+
+# ---- Warnings as errors (#541) ----
+# On every C++ target of the project that carries the warning flags above.
+if(QM_WARNINGS_AS_ERRORS)
+  foreach(qm_target quantModeling quantModeling_cli qm_price_script quantModeling_tests quantModeling_gpu_tests)
+    if(TARGET ${qm_target})
+      target_compile_options(${qm_target} PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Werror>)
+    endif()
+  endforeach()
 endif()

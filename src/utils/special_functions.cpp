@@ -1,10 +1,13 @@
 #include "quantModeling/utils/special_functions.hpp"
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/utils/stats.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace quantModeling
 {
@@ -180,6 +183,275 @@ namespace quantModeling
             return 1.0;
         return poisson_mixture(k, lambda, [x](Real a)
                                { return regularized_gamma_q(a, 0.5 * x); });
+    }
+
+    Real noncentral_chi2_pdf(Real x, Real k, Real lambda)
+    {
+        if (!(x > 0.0))
+            return 0.0;
+        // The Gamma(a) density at x/2 is gamma_prefactor(a, x/2) / (x/2), and
+        // the chi-square's is half of it.
+        return poisson_mixture(k, lambda, [x](Real a)
+                               { return gamma_prefactor(a, 0.5 * x); }) /
+               x;
+    }
+
+    namespace
+    {
+        /// CDF (or, `upper`, complementary CDF) and density of the
+        /// non-central chi-square at x > 0 in one pass, for the quantile's
+        /// Newton steps (#517). The Poisson weights span the mode +- 14 sd
+        /// (the rest weighs under e^-98), and the regularized gammas of the
+        /// window come by recurrence from one evaluation at an end:
+        /// Q(a + 1, y) = Q(a, y) + G(a) upwards and P(a, y) = P(a + 1, y) + G(a)
+        /// downwards, G(a) = y^a e^-y / Gamma(a + 1), both sums of positive
+        /// terms. noncentral_chi2_cdf evaluates each gamma afresh, which costs
+        /// a thousand incomplete gammas at the noncentrality of a one-day CIR
+        /// step.
+        void chi2_side_and_pdf(Real x, Real k, Real lambda, bool upper, Real sd_cut, Real &side, Real &pdf)
+        {
+            const Real y = 0.5 * x, m = 0.5 * lambda, a0 = 0.5 * k;
+            const Real spread = sd_cut * std::sqrt(m) + 30.0;
+            const long mode = static_cast<long>(std::floor(m));
+            const long j_lo = std::max(0L, static_cast<long>(std::floor(m - spread)));
+            const long j_hi = static_cast<long>(std::ceil(m + spread));
+            const std::size_t n = static_cast<std::size_t>(j_hi - j_lo + 1);
+
+            // Poisson weights, relative to the mode's, by recurrence.
+            std::vector<Real> w(n);
+            const std::size_t im = static_cast<std::size_t>(std::max(mode, j_lo) - j_lo);
+            w[im] = 1.0;
+            for (std::size_t i = im; i-- > 0;)
+                w[i] = w[i + 1] * static_cast<Real>(j_lo + static_cast<long>(i) + 1) / m;
+            for (std::size_t i = im + 1; i < n; ++i)
+                w[i] = w[i - 1] * m / static_cast<Real>(j_lo + static_cast<long>(i));
+            Real weights = 0.0;
+            for (Real v : w)
+                weights += v;
+
+            // G(a) along the window, from its own largest term (a near y)
+            // both ways, G(a + 1) = G(a) y / (a + 1), so that what underflows
+            // is negligible next to that term. Anchored at the Poisson mode
+            // instead, G underflowed to 0 over the whole window when x is far
+            // in the lower tail (x ~ 1e-120 at k = 0.2, #605).
+            const auto a_of = [&](std::size_t i)
+            { return a0 + static_cast<Real>(j_lo + static_cast<long>(i)); };
+            std::vector<Real> G(n);
+            const Real ig = std::clamp(std::floor(y - a0) - static_cast<Real>(j_lo), Real(0.0),
+                                       static_cast<Real>(n - 1));
+            const std::size_t ia = static_cast<std::size_t>(ig);
+            G[ia] = gamma_prefactor(a_of(ia), y) / a_of(ia);
+            for (std::size_t i = ia; i-- > 0;)
+                G[i] = G[i + 1] * a_of(i + 1) / y;
+            for (std::size_t i = ia + 1; i < n; ++i)
+                G[i] = G[i - 1] * y / a_of(i);
+
+            Real sum = 0.0, dens = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+                dens += w[i] * G[i] * a_of(i) / y;
+            if (upper)
+            {
+                Real Q = regularized_gamma_q(a0 + static_cast<Real>(j_lo), y);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    sum += w[i] * Q;
+                    Q += G[i];
+                }
+            }
+            else
+            {
+                Real P = regularized_gamma_p(a0 + static_cast<Real>(j_hi), y);
+                for (std::size_t i = n; i-- > 0;)
+                {
+                    sum += w[i] * P;
+                    if (i > 0)
+                        P += G[i - 1];
+                }
+            }
+            side = sum / weights;
+            pdf = 0.5 * dens / weights; // the chi-square's density is half the gamma's at x / 2
+        }
+    } // namespace
+
+    Real noncentral_chi2_quantile_from_normal(Real z, Real k, Real lambda)
+    {
+        if (!(k > 0.0) || !(lambda >= 0.0))
+            throw InvalidInput("noncentral chi-square quantile: need k > 0 and lambda >= 0");
+        if (!std::isfinite(z))
+            return z > 0.0 ? INFINITY : 0.0;
+        const bool upper = z > 0.0;
+        // The target probability on the side being solved, to full relative precision.
+        const Real target = norm_cdf(upper ? -z : z);
+
+        // Patnaik: c chi2(nu), c = (k + 2 lambda) / (k + lambda), nu = (k + lambda)^2 / (k + 2 lambda);
+        // Wilson-Hilferty for chi2(nu).
+        const Real c = (k + 2.0 * lambda) / (k + lambda), nu = (k + lambda) * (k + lambda) / (k + 2.0 * lambda);
+        const Real h = 2.0 / (9.0 * nu), w = 1.0 - h + z * std::sqrt(h);
+        Real x = c * nu * std::max(w * w * w, Real(1e-6));
+
+        // The Poisson window must hold the weights that matter at this tail:
+        // 14 sd (e^-98) for |z| up to 8, wider beyond (#605's quadratures).
+        const Real sd_cut = std::max(Real(14.0), 1.5 * std::abs(z) + 4.0);
+        const Real log_target = std::log(target);
+        // Newton on the log of the side solved for, which a power-law lower
+        // tail (CDF ~ x^(k/2) as x -> 0, a quantile of 1e-120 at k = 0.2 and
+        // z = -7) and an exponential upper tail both make nearly linear: in
+        // ln x below the median, in x above it.
+        Real lo = 0.0, hi = INFINITY;
+        for (int it = 0; it < 300; ++it)
+        {
+            Real value = 0.0, pdf = 0.0;
+            chi2_side_and_pdf(x, k, lambda, upper, sd_cut, value, pdf);
+            const Real res = value > 0.0 ? std::log(value) - log_target : -INFINITY;
+            // ln(value) carries a rounding of a few eps times |ln target|
+            // (245 at z = -22): below that the residual is noise.
+            if (std::abs(res) <= 8e-16 * std::max(Real(1.0), std::abs(log_target)))
+                return x;
+            if (upper ? res > 0.0 : res < 0.0) // x is left of the root
+                lo = x;
+            else
+                hi = x;
+            Real next = NAN;
+            if (std::isfinite(res) && pdf > 0.0)
+            {
+                if (upper)
+                {
+                    const Real step = res * value / pdf;
+                    if (std::abs(step) <= 1e-14 * x)
+                        return x + step;
+                    next = x + step;
+                }
+                else
+                {
+                    const Real du = -res * value / (x * pdf);
+                    if (std::abs(du) <= 1e-14)
+                        return x * std::exp(du);
+                    next = x * std::exp(std::clamp(du, Real(-50.0), Real(50.0)));
+                }
+            }
+            // Outside the bracket (or no usable step): bisect, geometrically
+            // below the median; double up while the root is not bracketed.
+            if (!(next > lo && next < hi))
+            {
+                if (std::isinf(hi))
+                    next = 2.0 * x + 1.0;
+                else if (!upper && lo == 0.0)
+                    next = 1e-3 * hi;
+                else
+                    next = upper ? 0.5 * (lo + hi) : std::sqrt(lo) * std::sqrt(hi); // lo hi underflows near 1e-188
+            }
+            if (std::isfinite(hi) && hi - lo <= 1e-15 * hi)
+                return 0.5 * (lo + hi);
+            if (next == x) // no representable progress: a quantile among the subnormals (z < -24, k < 1)
+                return x;
+            x = next;
+        }
+        throw PricingError("noncentral chi-square quantile: no convergence at z = " + std::to_string(z) +
+                           ", k = " + std::to_string(k) + ", lambda = " + std::to_string(lambda));
+    }
+
+    Real log_bessel_i_scaled(Real nu, Real x)
+    {
+        if (!(nu > -1.0) || !(x > 0.0) || !std::isfinite(x))
+            throw InvalidInput("log_bessel_i_scaled: need nu > -1 and a finite x > 0");
+        const Real mu = 4.0 * nu * nu;
+        if (x >= mu + 50.0)
+        {
+            // sqrt(2 pi x) e^-x I_nu(x) = sum_k (-1)^k a_k / x^k,
+            // a_k = prod_{j <= k} (mu - (2j - 1)^2) / (k! 8^k). The terms fall
+            // by at least 1/8 a step until k ~ 2x; stop once below rounding.
+            Real term = 1.0, sum = 1.0;
+            for (int k = 1; k < 400; ++k)
+            {
+                const Real odd = 2.0 * k - 1.0;
+                term *= -(mu - odd * odd) / (8.0 * k * x);
+                sum += term;
+                if (std::abs(term) <= 1e-17 * std::abs(sum))
+                    break;
+            }
+            return std::log(sum) - 0.5 * std::log(2.0 * 3.141592653589793238462643383279502884 * x);
+        }
+        // t_k = y^k / (k! Gamma(nu + k + 1)), y = x^2 / 4, peaks at the largest
+        // k with k (k + nu) <= y.
+        const Real y = 0.25 * x * x, log_y = std::log(y);
+        const Real peak = std::floor(0.5 * (-nu + std::sqrt(nu * nu + 4.0 * y)));
+        const Real k0 = std::max(Real(0.0), peak);
+        const Real log_t0 = k0 * log_y - std::lgamma(k0 + 1.0) - std::lgamma(nu + k0 + 1.0);
+        Real sum = 1.0, term = 1.0;
+        for (Real k = k0; k < k0 + 1e7; k += 1.0) // upwards: t_{k+1} = t_k y / ((k + 1)(k + 1 + nu))
+        {
+            term *= y / ((k + 1.0) * (k + 1.0 + nu));
+            sum += term;
+            if (term <= 1e-18 * sum)
+                break;
+        }
+        term = 1.0;
+        for (Real k = k0; k > 0.0; k -= 1.0) // downwards: t_{k-1} = t_k k (k + nu) / y
+        {
+            term *= k * (k + nu) / y;
+            sum += term;
+            if (term <= 1e-18 * sum)
+                break;
+        }
+        return nu * std::log(0.5 * x) + log_t0 + std::log(sum) - x;
+    }
+
+    namespace
+    {
+        /// Hankel's sum sqrt(2 pi x) e^-x I_nu(x) (x >= 4 nu^2 + 50).
+        Real hankel_sum(Real mu, Real x)
+        {
+            Real term = 1.0, sum = 1.0;
+            for (int k = 1; k < 400; ++k)
+            {
+                const Real odd = 2.0 * k - 1.0;
+                term *= -(mu - odd * odd) / (8.0 * k * x);
+                sum += term;
+                if (std::abs(term) <= 1e-17 * std::abs(sum))
+                    break;
+            }
+            return sum;
+        }
+    } // namespace
+
+    Real log_bessel_i_ratio(Real nu, Real x, Real l)
+    {
+        if (!(nu > -1.0) || !(x > 0.0) || !std::isfinite(x) || !std::isfinite(l))
+            throw InvalidInput("log_bessel_i_ratio: need nu > -1, a finite x > 0 and a finite l");
+        if (l == 0.0)
+            return 0.0;
+        const Real x_hi = x * std::exp(l);
+        if (std::abs(l) > 0.1)
+            return log_bessel_i_scaled(nu, x_hi) - log_bessel_i_scaled(nu, x) + (x_hi - x);
+        const Real mu = 4.0 * nu * nu;
+        if (std::min(x, x_hi) >= mu + 50.0)
+            return -0.5 * l + std::log(hankel_sum(mu, x_hi) / hankel_sum(mu, x)) + x * std::expm1(l);
+        // Series at y = x^2 / 4, terms c_k relative to the largest, c_k0 = 1;
+        // at x e^l each term is c_k e^(2 k l).
+        const Real y = 0.25 * x * x, two_l = 2.0 * l;
+        const Real k0 = std::max(Real(0.0), std::floor(0.5 * (-nu + std::sqrt(nu * nu + 4.0 * y))));
+        Real sum = 1.0, moved = 0.0, c = 1.0; // sum c_k and sum c_k expm1(2 (k - k0) l)
+        for (Real j = 1.0; j < 1e7; j += 1.0)
+        {
+            const Real k = k0 + j - 1.0;
+            c *= y / ((k + 1.0) * (k + 1.0 + nu));
+            const Real m = std::expm1(two_l * j);
+            sum += c;
+            moved += c * m;
+            if (c * std::max(Real(1.0), 1.0 + m) <= 1e-18 * sum)
+                break;
+        }
+        c = 1.0;
+        for (Real k = k0; k > 0.0; k -= 1.0)
+        {
+            c *= k * (k + nu) / y;
+            const Real m = std::expm1(two_l * (k - 1.0 - k0));
+            sum += c;
+            moved += c * m;
+            if (c * std::max(Real(1.0), 1.0 + m) <= 1e-18 * sum)
+                break;
+        }
+        return nu * l + k0 * two_l + std::log1p(moved / sum);
     }
 
 } // namespace quantModeling

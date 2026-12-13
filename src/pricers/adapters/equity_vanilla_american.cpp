@@ -32,13 +32,10 @@ namespace quantModeling
             static_cast<Real>(in.vol));
 
         MarketView market = {};
-        PricingSettings settings = {
-            0,    // mc_paths
-            0,    // mc_seed
-            true, // mc_antithetic
-            in.tree_steps,
-            in.pde_space_steps,
-            in.pde_time_steps};
+        PricingSettings settings;
+        settings.tree_steps = in.tree_steps;
+        settings.pde_space_steps = in.pde_space_steps;
+        settings.pde_time_steps = in.pde_time_steps;
         settings.tree_method = in.tree_method;
         PricingContext ctx{market, settings, model};
 

@@ -355,7 +355,9 @@ namespace quantModeling::pde
                 // An interval that starts at a date (or at maturity, before
                 // the first one) gets its floor of steps.
                 if (dated && restart)
-                    steps = std::max(steps, settings.min_steps_per_event_interval);
+                    steps = std::max({steps, settings.min_steps_per_event_interval,
+                                      static_cast<std::size_t>(std::lround(settings.event_steps_per_cell *
+                                                                           static_cast<Real>(settings.space_intervals)))});
                 // Crank-Nicolson restarts after every event (§4.4): the floor
                 // or the knock-out leaves a kink, as the payoff does.
                 march(sol.u, tau, next, steps, march_settings, L, restart, every_step);

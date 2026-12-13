@@ -23,14 +23,20 @@ namespace quantModeling
      *        script model (WP 26 P3): the catalogue's caplets, caps, floors
      *        and bond options become scripts on it.
      *
-     * Vasicek and Hull-White (constant theta, so Vasicek with b = theta/a)
-     * step exactly (#517): (r(t), the integral of r) is jointly Gaussian
-     * given r(s), drawn from two gaussians per step, on the event dates
-     * only. CIR keeps its Euler step with reflection at 0, on a grid of
-     * steps no longer than `max_dt` (1/252 year by default), the integral by
-     * trapezes: biased at first order in the step, and refused below Feller
-     * (#544). Its exact route is #605.
-     * The numeraire is exp(integral of r dt). At each event the discount
+     * Every model steps exactly, on the event dates only, whatever `max_dt`
+     * (kept for the factory's signature):
+     *  - Vasicek and Hull-White (constant theta, so Vasicek with b = theta/a),
+     *    #517: (r(t), the integral of r) is jointly Gaussian given r(s),
+     *    drawn from two gaussians per step;
+     *  - CIR, #605: r(t) | r(s) is a scaled non-central chi-square, drawn by
+     *    inverting its distribution function at one gaussian, and the
+     *    discount over the step is its expectation conditional on both ends
+     *    (Broadie & Kaya 2006, CIRModel::log_conditional_discount). A payoff
+     *    that reads r on the event dates only is then priced without bias
+     *    (Rao-Blackwell), with or without Feller's condition.
+     *
+     * The numeraire is exp(integral of r dt) (for CIR, the inverse of the
+     * product of the conditional discounts). At each event the discount
      * factors that the script's df() asks for come from the model's
      * closed-form zero-coupon bond, P(t, T, r_t). spot() reads the short
      * rate.
@@ -42,22 +48,16 @@ namespace quantModeling
     {
       public:
         explicit ShortRateSimModel(std::shared_ptr<const IShortRateModel> model, Time max_dt = 1.0 / 252.0)
-            : model_(std::move(model)), max_dt_(max_dt)
+            : model_(std::move(model))
         {
             if (!model_)
                 throw InvalidInput("ShortRateSimModel: no short-rate model");
-            if (!(max_dt_ > 0.0))
+            if (!(max_dt > 0.0))
                 throw InvalidInput("ShortRateSimModel: max_dt must be positive");
             cir_ = dynamic_cast<const CIRModel *>(model_.get());
             if (!cir_ && !dynamic_cast<const VasicekModel *>(model_.get()) &&
                 !dynamic_cast<const HullWhiteModel *>(model_.get()))
                 throw InvalidInput("ShortRateSimModel: " + model_->model_name() + " has no exact transition here");
-            // Below Feller the mass near r = 0 is large, and the reflected
-            // Euler step is not the CIR transition there: refuse rather than
-            // price with an unmeasured bias (#544; the exact route, #605).
-            if (cir_ && !cir_->feller_satisfied())
-                throw InvalidInput("ShortRateSimModel: CIR parameters break the Feller condition (2ab < sigma^2), "
-                                   "where the Monte Carlo's Euler step is biased; use the analytic engine");
         }
 
         std::size_t n_underlyings() const override { return 1; }
@@ -69,8 +69,8 @@ namespace quantModeling
                 if (!def.forward_mats.empty())
                     throw InvalidInput("ShortRateSimModel: no forward lookups (df() only)");
             timeline_ = canonical_timeline(product_timeline);
-            // The Gaussian step is exact over any interval: the event dates suffice.
-            sim_timeline_ = cir_ ? add_monitoring_steps(timeline_, max_dt_) : timeline_;
+            // Every step is exact over any interval: the event dates suffice.
+            sim_timeline_ = timeline_;
             defline_ = defline;
             event_index_of_step_ = event_index_of_step(sim_timeline_, timeline_);
         }
@@ -94,8 +94,8 @@ namespace quantModeling
                 if (cir_)
                 {
                     const Real r_old = r;
-                    r = model_->euler_step(r, t, dt, std::sqrt(dt) * gaussians[k * f]);
-                    integral += 0.5 * (r_old + r) * dt;
+                    r = cir_->exact_step(r, dt, gaussians[k * f]);
+                    integral -= cir_->log_conditional_discount(r_old, r, dt);
                 }
                 else
                     gaussian_step(r, integral, dt, gaussians[k * f], gaussians[k * f + 1]);
@@ -162,7 +162,6 @@ namespace quantModeling
 
         std::shared_ptr<const IShortRateModel> model_; ///< immutable: clones share it
         const CIRModel *cir_ = nullptr;                ///< model_ as CIR, or null for the Gaussian models
-        Time max_dt_;
         TimeLine timeline_, sim_timeline_;
         std::vector<SampleDef> defline_;
         std::vector<std::ptrdiff_t> event_index_of_step_;
