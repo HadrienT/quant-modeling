@@ -496,11 +496,9 @@ namespace quantModeling
                 in.strike = Rx;
                 in.notional = 100.0;
                 const double oracle = cir_cap_random_caplets(kHW90, L, Rx);
-                // The library's non-central chi-square is 2.5e-13 off on the
-                // one-caplet caps at 8 % and 9 % (mpmath agrees with the
-                // oracle), its gamma prefactor in double: #594.
-                EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, oracle,
-                            std::max(cir_cap_tolerance(kHW90, L, Rx), 4e-13 * oracle))
+                // The one-caplet caps at 8 % and 9 % were 2.5e-13 off while A(tau)
+                // went through pow (#594); in the log domain they meet the bound.
+                EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, oracle, cir_cap_tolerance(kHW90, L, Rx))
                     << "L=" << L << " Rx=" << Rx;
             }
         const double caps_mp[3][3] = {{1, 0.11, 0.1027569907145588882}, {1, 0.12, 0.026797493673507584438}, {2, 0.11, 0.46568767834635640744}};
