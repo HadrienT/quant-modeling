@@ -190,6 +190,36 @@ namespace quantModeling::pde
             throw std::invalid_argument("solve_pde_1d: the upper barrier must lie above the lower one");
 
         const ForwardCurve &curve = model.forward_curve();
+        // Each cash dividend's jump on the curve: the pillars (t-, t+) just
+        // before and after its ex-date.
+        struct CashJump
+        {
+            Time before, after;
+        };
+        std::vector<CashJump> cash_jumps;
+        if (!problem.cash_dividend_times.empty())
+        {
+            if (ko != nullptr)
+                throw std::invalid_argument("solve_pde_1d: cash dividends with a knock-out are not supported");
+            const auto &pillars = curve.pillar_times();
+            for (Time td : problem.cash_dividend_times)
+            {
+                if (!(td > 0.0) || !(td < T))
+                    continue; // paid already, or after maturity
+                std::size_t i = 0;
+                for (std::size_t j = 1; j < pillars.size(); ++j)
+                    if (std::abs(pillars[j] - td) < std::abs(pillars[i] - td))
+                        i = j;
+                if (pillars.size() < 2 || i + 1 >= pillars.size() || !(std::abs(pillars[i] - td) <= 1e-9) ||
+                    !(pillars[i + 1] - pillars[i] < kJumpSegment))
+                    throw std::invalid_argument(
+                        "solve_pde_1d: a cash dividend needs its jump on the forward curve, two pillars less "
+                        "than kJumpSegment apart, the first at the ex-date");
+                if (!(pillars[i + 1] < T))
+                    throw std::invalid_argument("solve_pde_1d: a cash dividend's jump must end before maturity");
+                cash_jumps.push_back({pillars[i], pillars[i + 1]});
+            }
+        }
         const Real S0 = curve.spot();
         const Real FT = curve.forward(T);
         const Real DF = curve.discount(T);
@@ -287,6 +317,9 @@ namespace quantModeling::pde
             bool event;
             bool exercise = false;
             bool monitor = false;
+            /// The cut at a cash dividend's ex-date (index in cash_jumps):
+            /// the segment that ends here is the jump, applied at once.
+            int dividend = -1;
         };
         std::vector<Cut> cuts;
         if (exercise)
@@ -301,6 +334,11 @@ namespace quantModeling::pde
             for (Time p : curve.pillar_times())
                 if (p > 0.0 && p < T)
                     cuts.push_back({T - p, false});
+        for (std::size_t k = 0; k < cash_jumps.size(); ++k)
+        {
+            cuts.push_back({T - cash_jumps[k].after, false});
+            cuts.push_back({T - cash_jumps[k].before, true, false, false, static_cast<int>(k)});
+        }
         cuts.push_back({T, false});
         std::sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b)
                   { return a.tau < b.tau; });
@@ -320,6 +358,7 @@ namespace quantModeling::pde
                 merged.back().event = merged.back().event || c.event;
                 merged.back().exercise = merged.back().exercise || c.exercise;
                 merged.back().monitor = merged.back().monitor || c.monitor;
+                merged.back().dividend = std::max(merged.back().dividend, c.dividend);
             }
             else
                 merged.push_back(c);
@@ -341,7 +380,18 @@ namespace quantModeling::pde
             const Time next = c.tau;
             const Time t_hi = T - tau, t_lo = T - next;
             const Real dlnF = frame.spot ? curve.carry(t_lo, t_hi) : 0.0;
-            if (frame.spot && next - tau < kJumpSegment)
+            if (c.dividend >= 0)
+            {
+                // A cash dividend (the forward's jump, in the forward's
+                // frame): the spot drops by F(t-) - F(t+), whatever its
+                // level. The few seconds of the jump are not marched.
+                const CashJump &jump = cash_jumps[static_cast<std::size_t>(c.dividend)];
+                cash_dividend_values(sol.grid, sol.u, curve.forward(jump.before), curve.forward(jump.after));
+                // An American may be exercised just before the drop.
+                if (exercise && problem.exercise->continuous)
+                    exercise->project(sol.u, next);
+            }
+            else if (frame.spot && next - tau < kJumpSegment)
             {
                 // A jump of the forward (a proportional dividend): the spot
                 // moves by F(t+)/F(t-), the values with it.

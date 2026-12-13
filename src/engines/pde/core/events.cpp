@@ -1,5 +1,9 @@
 #include "quantModeling/engines/pde/core/events.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
 namespace quantModeling::pde
 {
     void shift_values(const Grid1D &grid, std::vector<Real> &u, Real c, const PdeKnockOut *ko, std::size_t offset,
@@ -31,6 +35,29 @@ namespace quantModeling::pde
             const Real y0 = std::exp(x[k]), y1 = std::exp(x[k + 1]), ys = std::exp(xs);
             const Real w = (ys - y0) / (y1 - y0);
             ui = old[k] + w * (old[k + 1] - old[k]);
+        }
+    }
+
+    void cash_dividend_values(const Grid1D &grid, std::vector<Real> &u, Real forward_before, Real forward_after)
+    {
+        const auto &x = grid.x;
+        const std::size_t n = x.size();
+        if (n < 2 || u.size() != n)
+            throw std::invalid_argument("cash_dividend_values: the values must lie on the grid");
+        if (!(forward_before > 0.0) || !(forward_after > 0.0))
+            throw std::invalid_argument("cash_dividend_values: the forwards must be > 0");
+        const std::vector<Real> old = u;
+        const Real D = forward_before - forward_after;
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            // The spot after the drop, in units of the forward after it.
+            const Real ys = std::max(forward_before * std::exp(x[i]) - D, Real(0.0)) / forward_after;
+            while (k + 2 < n && std::exp(x[k + 1]) < ys)
+                ++k;
+            const Real y0 = std::exp(x[k]), y1 = std::exp(x[k + 1]);
+            const Real w = (ys - y0) / (y1 - y0);
+            u[i] = old[k] + w * (old[k + 1] - old[k]);
         }
     }
 

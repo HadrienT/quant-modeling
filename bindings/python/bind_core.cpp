@@ -286,7 +286,9 @@ void register_core(py::module_ &m)
                 else
                     throw std::invalid_argument("scheme is 'auto', 'cn' or 'trbdf2'");
             })
-        .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks);
+        .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks)
+        .def_readwrite("cash_dividend_times", &PdeLocalVolInput::cash_dividend_times)
+        .def_readwrite("cash_dividend_amounts", &PdeLocalVolInput::cash_dividend_amounts);
 
     // The same product under Heston or SLV, for the 2D PDE (WP 33 P3, P4).
     using quantModeling::PdeStochVolInput;
