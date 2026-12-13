@@ -12,9 +12,9 @@
 //   eq. (7): survival to T of a firm whose assets follow a GBM with payout a
 //   and an absorbing safety-covenant boundary C e^{-gamma (T - t)}, and the
 //   stock (eq. (6)'s boundary problem with a = 0) by the method of images:
-//   the killed density of ln V_T integrated against (V_T - P)^+. The library
-//   has no Black-Cox model; its Reiner-Rubinstein barrier engine is checked
-//   against this.
+//   the killed density of ln V_T integrated against (V_T - P)^+. The library's
+//   Reiner-Rubinstein barrier engine, and BlackCoxFirm built on it (#530,
+//   tests/testBlackCoxStructural.cpp), are checked against this.
 // - O'Kane 2008 (`o-kane-2008-modelling-single-name-multi`), section 3.9.3
 //   and 3.10: flat hazard, flat rate, continuous premium: the protection
 //   leg and the risky annuity in closed form, par spread = lambda (1 - R).

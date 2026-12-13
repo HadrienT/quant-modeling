@@ -9,7 +9,8 @@ import { bp, count, pct, tenorLabel, usd } from "./format";
  * (price, share count, realised vol, debt), the calibrated asset value and
  * volatility, and the model's spread and default probability by maturity —
  * drawn against the market's investment-grade spreads, because the gap
- * between the two is the model's known limitation.
+ * between the two is the model's known limitation. Black-Cox (first-passage
+ * default at a covenant) is calibrated to the same inputs and shown beside it.
  */
 export function StructuralPanel({ ticker }: { ticker: string }) {
 	const model = useStructural(ticker);
@@ -22,10 +23,11 @@ export function StructuralPanel({ ticker }: { ticker: string }) {
 
 	const i = r.inputs;
 	const m = r.maturities ?? [];
+	const bc = r.black_cox;
 	return (
 		<section className="flex flex-col gap-3">
 			<h2 className="text-sm font-semibold text-ink">
-				Structural credit model (Merton 1974)
+				Structural credit models (Merton 1974, Black-Cox 1976)
 			</h2>
 			<WarningList warnings={r.warnings} />
 			{r.unavailable ? (
@@ -72,6 +74,18 @@ export function StructuralPanel({ ticker }: { ticker: string }) {
 										markers: true,
 										points: m.map((t, k) => ({ x: t, y: r.spreads![k]! })),
 									},
+									...(bc
+										? [
+												{
+													label: `Black-Cox spread, covenant ${pct(bc.covenant_ratio, 0)}`,
+													markers: true,
+													points: m.map((t, k) => ({
+														x: t,
+														y: bc.spreads[k]!,
+													})),
+												},
+											]
+										: []),
 									{
 										label: "Market: US IG OAS by bucket",
 										line: false,
@@ -83,43 +97,67 @@ export function StructuralPanel({ ticker }: { ticker: string }) {
 									},
 								]}
 							/>
-							<table className="h-fit w-full rounded-sm border border-hairline text-sm">
-								<thead className="bg-surface-raised text-xs text-ink-secondary">
-									<tr>
-										<th className="px-2 py-1.5 text-left font-medium">T</th>
-										<th className="px-2 py-1.5 text-right font-medium">
-											Spread
-										</th>
-										<th className="px-2 py-1.5 text-right font-medium">
-											PD (Q)
-										</th>
-										<th className="px-2 py-1.5 text-right font-medium">DD</th>
-										<th className="px-2 py-1.5 text-right font-medium">E[R]</th>
-									</tr>
-								</thead>
-								<tbody>
-									{m.map((t, k) => (
-										<tr
-											key={t}
-											className="border-t border-hairline tabular-nums"
-										>
-											<td className="px-2 py-1">{tenorLabel(t)}</td>
-											<td className="px-2 py-1 text-right">
-												{bp(r.spreads![k])}
-											</td>
-											<td className="px-2 py-1 text-right">
-												{pct(r.default_probabilities![k], 3)}
-											</td>
-											<td className="px-2 py-1 text-right">
-												{r.distances_to_default![k]!.toFixed(2)}
-											</td>
-											<td className="px-2 py-1 text-right">
-												{pct(r.expected_recoveries![k], 0)}
-											</td>
+							<div className="h-fit min-w-0 overflow-x-auto">
+								<table className="w-full rounded-sm border border-hairline text-sm">
+									<thead className="bg-surface-raised text-xs text-ink-secondary">
+										<tr>
+											<th className="px-2 py-1.5 text-left font-medium">T</th>
+											<th className="px-2 py-1.5 text-right font-medium">
+												Spread
+											</th>
+											<th className="px-2 py-1.5 text-right font-medium">
+												PD (Q)
+											</th>
+											<th className="px-2 py-1.5 text-right font-medium">DD</th>
+											<th className="px-2 py-1.5 text-right font-medium">
+												E[R]
+											</th>
+											{bc && (
+												<>
+													<th className="px-2 py-1.5 text-right font-medium">
+														BC spread
+													</th>
+													<th className="px-2 py-1.5 text-right font-medium">
+														BC PD (Q)
+													</th>
+												</>
+											)}
 										</tr>
-									))}
-								</tbody>
-							</table>
+									</thead>
+									<tbody>
+										{m.map((t, k) => (
+											<tr
+												key={t}
+												className="border-t border-hairline tabular-nums"
+											>
+												<td className="px-2 py-1">{tenorLabel(t)}</td>
+												<td className="px-2 py-1 text-right">
+													{bp(r.spreads![k])}
+												</td>
+												<td className="px-2 py-1 text-right">
+													{pct(r.default_probabilities![k], 3)}
+												</td>
+												<td className="px-2 py-1 text-right">
+													{r.distances_to_default![k]!.toFixed(2)}
+												</td>
+												<td className="px-2 py-1 text-right">
+													{pct(r.expected_recoveries![k], 0)}
+												</td>
+												{bc && (
+													<>
+														<td className="px-2 py-1 text-right">
+															{bp(bc.spreads[k])}
+														</td>
+														<td className="px-2 py-1 text-right">
+															{pct(bc.default_probabilities[k], 3)}
+														</td>
+													</>
+												)}
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
 						</div>
 					</>
 				)

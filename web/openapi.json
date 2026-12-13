@@ -642,6 +642,59 @@
         "title": "BenchmarkRate",
         "type": "object"
       },
+      "BlackCoxResponse": {
+        "description": "Black-Cox (1976), calibrated to the same inputs as Merton, the covenant\nat covenant_ratio of the debt's riskless value. Per maturity of the\nStructuralResponse: spreads, default probabilities by the covenant or at\nmaturity, and by the covenant alone.",
+        "properties": {
+          "asset_value": {
+            "title": "Asset Value",
+            "type": "number"
+          },
+          "asset_vol": {
+            "title": "Asset Vol",
+            "type": "number"
+          },
+          "covenant_default_probabilities": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Covenant Default Probabilities",
+            "type": "array"
+          },
+          "covenant_ratio": {
+            "title": "Covenant Ratio",
+            "type": "number"
+          },
+          "default_probabilities": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Default Probabilities",
+            "type": "array"
+          },
+          "iterations": {
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "spreads": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Spreads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "covenant_ratio",
+          "asset_value",
+          "asset_vol",
+          "iterations",
+          "spreads",
+          "default_probabilities",
+          "covenant_default_probabilities"
+        ],
+        "title": "BlackCoxResponse",
+        "type": "object"
+      },
       "BondAnalytics": {
         "properties": {
           "convexity": {
@@ -12764,6 +12817,16 @@
               }
             ],
             "title": "Asset Vol"
+          },
+          "black_cox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlackCoxResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "company": {
             "$ref": "#/components/schemas/CompanySummary"

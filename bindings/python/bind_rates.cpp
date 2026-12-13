@@ -196,6 +196,49 @@ static py::dict merton_term_structure_impl(quantModeling::Real asset_value,
     return out;
 }
 
+static py::dict black_cox_calibrate_impl(quantModeling::Real equity_value,
+                                         quantModeling::Real equity_vol,
+                                         quantModeling::Real debt_face, quantModeling::Real rate,
+                                         quantModeling::Real covenant_ratio,
+                                         quantModeling::Time horizon)
+{
+    // Black-Cox section III's covenant (C = ratio x D, gamma = r): the same
+    // boundary at every maturity of the term structure below.
+    const auto c = quantModeling::calibrate_black_cox(
+        equity_value, equity_vol, debt_face, rate, covenant_ratio * debt_face, rate, horizon);
+    py::dict out;
+    out["asset_value"] = c.firm.asset_value;
+    out["asset_vol"] = c.firm.asset_vol;
+    out["iterations"] = c.iterations;
+    out["converged"] = c.converged;
+    out["relative_residual"] = c.relative_residual;
+    return out;
+}
+
+static py::dict black_cox_term_structure_impl(quantModeling::Real asset_value,
+                                              quantModeling::Real asset_vol,
+                                              quantModeling::Real debt_face,
+                                              quantModeling::Real rate,
+                                              quantModeling::Real covenant_ratio,
+                                              const std::vector<quantModeling::Time> &maturities)
+{
+    const quantModeling::BlackCoxFirm firm =
+        quantModeling::black_cox_covenant(asset_value, asset_vol, debt_face, rate, covenant_ratio);
+    std::vector<quantModeling::Real> spread, pd, survival;
+    for (const quantModeling::Time T : maturities)
+    {
+        spread.push_back(firm.credit_spread(T));
+        pd.push_back(firm.default_probability(T));
+        survival.push_back(firm.survival_probability(T));
+    }
+    py::dict out;
+    out["maturities"] = maturities;
+    out["credit_spread"] = spread;
+    out["default_probability"] = pd;
+    out["covenant_survival"] = survival;
+    return out;
+}
+
 // ── Rates (market/multi_curve_bootstrap.hpp, engines/analytic/swap.hpp,
 //    hull_white_swaption.hpp, market/hull_white_calibration.hpp) ──────────────
 //
@@ -485,6 +528,19 @@ void register_rates(py::module_ &m)
           py::arg("asset_vol"), py::arg("debt_face"), py::arg("rate"), py::arg("maturities"),
           "Risk-neutral Merton credit spread, default probability, distance to default and "
           "expected recovery at each maturity.");
+    m.def("black_cox_calibrate", &black_cox_calibrate_impl, py::arg("equity_value"),
+          py::arg("equity_vol"), py::arg("debt_face"), py::arg("rate"),
+          py::arg("covenant_ratio"), py::arg("horizon") = 1.0,
+          "Black-Cox (1976) first-passage model with the covenant covenant_ratio x debt_face x "
+          "e^{-rate (T - t)}: the asset value and asset volatility that reproduce the observed "
+          "equity value and equity volatility for a zero-coupon debt of face debt_face at "
+          "`horizon`.");
+    m.def("black_cox_term_structure", &black_cox_term_structure_impl, py::arg("asset_value"),
+          py::arg("asset_vol"), py::arg("debt_face"), py::arg("rate"), py::arg("covenant_ratio"),
+          py::arg("maturities"),
+          "Risk-neutral Black-Cox credit spread, default probability (by the covenant or at "
+          "maturity) and covenant survival at each maturity, the covenant at covenant_ratio of "
+          "the debt's riskless value.");
     m.def("bootstrap_ois_curve", &bootstrap_ois_curve_impl, py::arg("deposits"), py::arg("ois"),
           "Bootstrap the OIS discount curve from deposits [(maturity, simple rate)] and par OIS "
           "swaps [(maturity, rate)] (annual coupons). Returns {'times', 'discount_factors'}.");
