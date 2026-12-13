@@ -13,14 +13,24 @@ namespace quantModeling
         {
             if (cds.payment_times.empty() || cds.payment_times.size() != cds.accruals.size())
                 throw InvalidInput("CDS: payment_times and accruals must match and be non-empty");
-            Time previous = 0.0;
+            if (!cds.period_ends.empty() && cds.period_ends.size() != cds.payment_times.size())
+                throw InvalidInput("CDS: period_ends must be empty or match payment_times");
+            if (!(cds.protection_start >= 0.0))
+                throw InvalidInput("CDS: protection_start must be >= 0 (the curves' origin)");
+            if (!(cds.accrual_start <= cds.protection_start))
+                throw InvalidInput("CDS: the first period cannot start after protection_start");
+            Time previous_payment = 0.0;
+            Time previous_end = cds.protection_start;
             for (std::size_t i = 0; i < cds.payment_times.size(); ++i)
             {
-                if (!(cds.payment_times[i] > previous))
+                if (!(cds.payment_times[i] > previous_payment))
                     throw InvalidInput("CDS: payment times must be > 0 and strictly increasing");
+                if (!(cds.period_end(i) > previous_end))
+                    throw InvalidInput("CDS: period ends must be strictly increasing and after protection_start");
                 if (!(cds.accruals[i] > 0.0))
                     throw InvalidInput("CDS: accruals must be > 0");
-                previous = cds.payment_times[i];
+                previous_payment = cds.payment_times[i];
+                previous_end = cds.period_end(i);
             }
         }
 
@@ -107,17 +117,23 @@ namespace quantModeling
 
         CdsLegs legs;
         Real protection = 0.0;
-        Time period_start = 0.0;
+        Time period_start = cds.accrual_start;
         for (std::size_t i = 0; i < cds.payment_times.size(); ++i)
         {
-            const Time period_end = cds.payment_times[i];
+            const Time period_end = cds.period_end(i);
             const Real accrual = cds.accruals[i];
-            legs.risky_annuity += accrual * discount.discount(period_end) * credit.survival(period_end);
+            legs.risky_annuity += accrual * discount.discount(cds.payment_times[i]) * credit.survival(period_end);
 
             // Default in (a, b] costs the premium accrued since period_start,
-            // accrual · (τ - period_start) / (period_end - period_start).
+            // accrual · (τ - period_start) / (period_end - period_start), and
+            // is covered from protection_start on. In a seasoned first period
+            // (period_start < protection_start) that includes the premium
+            // already accrued, paid at default instead of with the coupon
+            // (O'Kane 2008, section 6.5.1).
             const Real accrual_rate = accrual / (period_end - period_start);
-            Time a = period_start;
+            Time a = std::max(period_start, cds.protection_start);
+            if (period_start < cds.protection_start)
+                legs.accrued = accrual_rate * (cds.protection_start - period_start);
             auto next = std::upper_bound(knots.begin(), knots.end(), a);
             while (a < period_end)
             {
@@ -149,6 +165,28 @@ namespace quantModeling
     {
         const Real buyer = legs.protection - cds.spread * legs.risky_annuity;
         return cds.notional * (cds.protection_buyer ? buyer : -buyer);
+    }
+
+    DatedCdsValue value_dated_cds(const DatedCds &cds, const DiscountCurve &discount,
+                                  const CreditCurve &credit, Real recovery, const DayCounter &curve_basis)
+    {
+        const CreditDefaultSwap axis = to_time_axis(cds, curve_basis);
+        DatedCdsValue out;
+        out.legs = cds_legs(axis, discount, credit, recovery);
+        out.risky_annuity = out.legs.risky_annuity;
+        const Real side = cds.protection_buyer ? 1.0 : -1.0;
+        const Real settlement_df = discount.discount(curve_basis.year_fraction(cds.trade_date, cds.cash_settlement));
+        const Real accrued = cds.accrued_fraction();
+        const Real buyer_full = out.legs.protection - cds.coupon * out.legs.risky_annuity;
+        const Real buyer_clean = buyer_full / settlement_df + cds.coupon * accrued;
+        out.full_value = side * cds.notional * buyer_full;
+        out.dirty = out.full_value / settlement_df;
+        out.accrued = cds.notional * cds.coupon * accrued;
+        out.clean = side * cds.notional * buyer_clean;
+        out.points_upfront = buyer_clean;
+        // buyer_clean(c) = protection / DF_s - c (annuity / DF_s - accrued).
+        out.par_spread = out.legs.protection / (out.legs.risky_annuity - accrued * settlement_df);
+        return out;
     }
 
     void CdsAnalyticEngine::visit(const CreditDefaultSwap &cds)

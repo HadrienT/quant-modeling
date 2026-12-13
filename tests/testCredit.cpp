@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/analytic/cds.hpp"
+#include "quantModeling/instruments/credit/standard_cds.hpp"
 #include "quantModeling/market/credit_bootstrap.hpp"
 #include "quantModeling/market/credit_curve.hpp"
 #include "quantModeling/market/curve_bootstrap.hpp"
 #include "quantModeling/models/credit/intensity.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -210,6 +212,85 @@ namespace quantModeling
         const Real high = flat_hazard_from_spread(5.0, 0.012, dc, 0.6);
         EXPECT_GT(high, low);
         EXPECT_NEAR(high / low, 0.8 / 0.4, 0.01);
+    }
+
+    // ── Dated contracts (#528) ───────────────────────────────────────────────
+
+    TEST(DatedCds, SeasonedStandardLegsMatchQuadrature)
+    {
+        // A seasoned standard contract (61 days accrued) on a sloped discount
+        // curve and a stepped hazard curve: both legs against a midpoint
+        // quadrature of their definitions, the premium accrued at default
+        // counted from the first period's start (O'Kane 2008, section 6.5.1).
+        const DatedCds cds = make_standard_cds(Date(2009, 2, 20), Date(2014, 3, 20), 0.01);
+        const CreditDefaultSwap axis = to_time_axis(cds);
+        ASSERT_LT(axis.accrual_start, 0.0);
+        const DiscountCurve dc = sloped_curve();
+        const CreditCurve cc({0.6, 1.5, 3.0, 6.0}, {0.010, 0.018, 0.025, 0.031});
+        const Real R = 0.35;
+        const CdsLegs legs = cds_legs(axis, dc, cc, R);
+
+        Real protection = 0.0, premium = 0.0;
+        Time start = axis.accrual_start;
+        for (std::size_t i = 0; i < axis.payment_times.size(); ++i)
+        {
+            const Time end = axis.period_end(i);
+            const Real rate = axis.accruals[i] / (end - start);
+            premium += axis.accruals[i] * dc.discount(axis.payment_times[i]) * cc.survival(end);
+            const Time from = std::max(start, axis.protection_start);
+            const int steps = 20000;
+            const Time h = (end - from) / steps;
+            for (int k = 0; k < steps; ++k)
+            {
+                const Time a = from + k * h, b = a + h, mid = 0.5 * (a + b);
+                const Real dq = dc.discount(mid) * (cc.survival(a) - cc.survival(b));
+                protection += dq;
+                premium += rate * (mid - start) * dq;
+            }
+            start = end;
+        }
+        EXPECT_NEAR(legs.protection, (1.0 - R) * protection, 1e-9);
+        EXPECT_NEAR(legs.risky_annuity, premium, 1e-9);
+        EXPECT_NEAR(legs.accrued, 61.0 / 360.0, 1e-15);
+    }
+
+    TEST(DatedCds, EngineValueIsTheFullValueAndSidesAreOpposite)
+    {
+        DatedCds cds = make_standard_cds(Date(2009, 2, 20), Date(2014, 3, 20), 0.05, NullCalendar::instance(), 1e7);
+        const DiscountCurve dc = sloped_curve();
+        const CreditCurve cc(0.03);
+        auto model = std::make_shared<IntensityModel>(dc, cc, 0.40);
+        PricingContext ctx{MarketView{}, PricingSettings{}, model};
+        const DatedCdsValue buyer = value_dated_cds(cds, dc, cc, 0.40);
+        CdsAnalyticEngine engine(ctx);
+        to_time_axis(cds).accept(engine);
+        EXPECT_NEAR(engine.results().npv, buyer.full_value, 1e-8);
+        cds.protection_buyer = false;
+        const DatedCdsValue seller = value_dated_cds(cds, dc, cc, 0.40);
+        EXPECT_NEAR(seller.full_value, -buyer.full_value, 1e-8);
+        EXPECT_NEAR(seller.clean, -buyer.clean, 1e-8);
+        EXPECT_EQ(seller.points_upfront, buyer.points_upfront);
+        // A 500bp coupon over a 3 % hazard at 40 % recovery (about 180bp
+        // fair) is paid for by the seller: negative points.
+        EXPECT_LT(buyer.points_upfront, 0.0);
+    }
+
+    TEST(DatedCds, InvalidSchedulesAreRejected)
+    {
+        // Traded the day before the maturity: no coupon left after T+1.
+        EXPECT_THROW(standard_cds_schedule(Date(2014, 3, 19), Date(2014, 3, 20)), InvalidInput);
+        // Not a 20 Mar/Jun/Sep/Dec.
+        EXPECT_THROW(make_standard_cds(Date(2009, 2, 20), Date(2014, 3, 15), 0.01), InvalidInput);
+        DatedCds gap = make_standard_cds(Date(2009, 2, 20), Date(2010, 3, 20), 0.01);
+        gap.periods[2].accrual_start = gap.periods[2].accrual_start + 1;
+        EXPECT_THROW(to_time_axis(gap), InvalidInput);
+        DatedCds early = make_standard_cds(Date(2009, 2, 20), Date(2010, 3, 20), 0.01);
+        early.step_in = early.trade_date; // risk before the curves' origin
+        EXPECT_THROW(to_time_axis(early), InvalidInput);
+        // The year-fraction contract still validates as before.
+        CreditDefaultSwap bad = make_cds(2.0, 0.01);
+        bad.accrual_start = 0.1; // after the protection start
+        EXPECT_THROW(cds_legs(bad, DiscountCurve(0.03), CreditCurve(0.02), 0.4), InvalidInput);
     }
 
 } // namespace quantModeling
