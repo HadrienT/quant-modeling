@@ -235,7 +235,7 @@ def test_parts_are_read_with_their_signs_and_must_span_the_scripts_dates():
 # ── the phoenix: autocall triggers as knock-outs with a rebate (#370 L3) ────
 
 
-def _phoenix_hard(response, model: str):
+def _phoenix_hard(response, model: str, **kw):
     """The phoenix as its hard script before #370: an alive flag, the
     redemption and the last date as comparisons, on the same terms and
     dates as the knock-out script the response priced."""
@@ -296,6 +296,7 @@ def _phoenix_hard(response, model: str):
             seed=5,
             device="cpu",
             greeks_method="none",
+            **kw,
         ),
         library=True,
         start_today=True,
@@ -319,12 +320,16 @@ def test_the_library_phoenix_is_a_knock_out_with_its_redemption_as_rebate():
 def test_the_phoenix_prices_its_hard_script_and_smooths_only_the_coupon(
     store, model
 ):  # noqa: F811
-    r = _library("phoenix-autocall", model, maturity=2, n_paths=8000)
+    # the conditioning's variance reduction compared at the same paths: a
+    # multilevel run (local vol's default) stops at its target error, which
+    # since #553 scales with n_paths, so both would end on it
+    plain = {"mlmc": "off"} if model == "local_vol" else {}
+    r = _library("phoenix-autocall", model, maturity=2, n_paths=8000, **plain)
     assert "comparisons smoothed at eps 1, the knock-outs still conditioned" in (
         r.diagnostics
     )
     assert r.greeks.delta is not None and r.risks
-    hard = _phoenix_hard(r, model)
+    hard = _phoenix_hard(r, model, **plain)
     err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5
     assert abs(r.npv - hard.npv) < 4 * err, (r.npv, hard.npv, err)
     assert r.mc_std_error < hard.mc_std_error

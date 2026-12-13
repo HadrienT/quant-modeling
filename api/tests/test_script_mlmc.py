@@ -13,8 +13,11 @@ from test_script_model_choice import VANILLA, _req, store  # noqa: F401 (fixture
 
 
 def test_multilevel_is_the_default_under_local_vol_and_returns_its_bias(store):
-    resp = pricing_service.price_script(_req(VANILLA, ticker="TEST", model="local_vol"))
-    # the default sampler, Sobol: multilevel QMC (WP 26 P5), 0.2 % of the price
+    resp = pricing_service.price_script(
+        _req(VANILLA, ticker="TEST", model="local_vol", n_paths=50_000)
+    )
+    # the default sampler, Sobol: multilevel QMC (WP 26 P5), 0.2 % of the
+    # price at the reference 50,000 paths (#553 scales it with n_paths)
     assert "multilevel QMC" in resp.diagnostics
     eps = 0.002 * resp.npv
     assert resp.mc_std_error <= 1.02 * eps / 2**0.5

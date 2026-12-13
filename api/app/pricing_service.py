@@ -1433,6 +1433,8 @@ def _price_scripted_product(req, template) -> PricingResponse:
 
 
 def _price_scripted_mc(req, template, placed) -> PricingResponse:
+    from . import product_templates
+
     script = placed.script
     fields = req.model_dump(
         exclude={"product", "terms", "engine", "maturity", "expiry", "start"}
