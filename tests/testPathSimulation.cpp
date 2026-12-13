@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/mc/path_simulation.hpp"
+#include "quantModeling/models/equity/sabr_sim_model.hpp"
 
 #include <cmath>
 #include <numeric>
@@ -145,6 +146,18 @@ namespace quantModeling
         const auto a = simulate_sabr_paths(100.0, p, 1.0, small_settings());
         const auto b = simulate_sabr_paths(100.0, p, 1.0, small_settings());
         EXPECT_EQ(a.paths, b.paths);
+    }
+
+    TEST(PathSimulation, SABRPathsAreThoseOfSABRSimModel)
+    {
+        // #602: the chart draws from the same law as the distribution and the
+        // Monte Carlo prices, not from a step of its own.
+        const SABRParams p{0.6, 0.5, -0.4, 0.8};
+        const auto s = simulate_sabr_paths(100.0, p, 2.0, small_settings());
+        SABRSimModel<Real> model(100.0, 0.0, p.alpha, p.beta, p.rho, p.nu);
+        const auto m = simulate_model_paths(model, 100.0, 2.0, small_settings());
+        EXPECT_EQ(s.time_grid, m.time_grid);
+        EXPECT_EQ(s.paths, m.paths);
     }
 
     TEST(PathSimulation, SABRDegenerateInputsReturnEmptyWithoutCrashing)

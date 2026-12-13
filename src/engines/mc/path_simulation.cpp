@@ -1,6 +1,7 @@
 #include "quantModeling/engines/mc/path_simulation.hpp"
 
 #include "quantModeling/core/sample.hpp"
+#include "quantModeling/models/equity/sabr_sim_model.hpp"
 
 #include "quantModeling/utils/inverse_normal.hpp"
 #include "quantModeling/utils/rng.hpp"
@@ -60,41 +61,12 @@ namespace quantModeling
     SimulatedPaths simulate_sabr_paths(
         Real forward, const SABRParams &params, Real ttm, const PathSimulationSettings &settings)
     {
-        SimulatedPaths result;
         if (ttm <= 0.0 || settings.n_paths <= 0 || settings.n_steps == 0)
-            return result;
-
-        const std::size_t n = settings.n_steps;
-        const Real dt = ttm / static_cast<Real>(n);
-        const Real sqrt_dt = std::sqrt(dt);
-        const Real sqrt_one_minus_rho2 = std::sqrt(std::max(1.0 - params.rho * params.rho, 0.0));
-
-        result.time_grid = make_time_grid(ttm, n);
-        result.paths.assign(static_cast<std::size_t>(settings.n_paths), std::vector<Real>(n + 1));
-
-        RngFactory factory(settings.seed);
-        Pcg32 rng = factory.make(0);
-
-        for (auto &path : result.paths)
-        {
-            path[0] = forward;
-            Real alpha = params.alpha;
-
-            for (std::size_t i = 1; i <= n; ++i)
-            {
-                const Real z1 = normal_draw(rng);
-                const Real z2_indep = normal_draw(rng);
-                const Real z2 = params.rho * z1 + sqrt_one_minus_rho2 * z2_indep;
-
-                const Real f_prev = path[i - 1];
-                const Real f_pow_beta = f_prev > 0.0 ? std::pow(f_prev, params.beta) : 0.0;
-                const Real f_next = f_prev + alpha * f_pow_beta * sqrt_dt * z1;
-                path[i] = std::max(f_next, Real(0.0)); // absorbed at 0 -- F^beta undefined below for non-integer beta
-
-                alpha *= std::exp(-0.5 * params.nu * params.nu * dt + params.nu * sqrt_dt * z2); // exact for alpha's own driftless GBM
-            }
-        }
-        return result;
+            return {};
+        // The same law as every other SABR simulation (#602): the forward is
+        // a martingale, so the rate only discounts and is irrelevant here.
+        SABRSimModel<Real> model(forward, 0.0, params.alpha, params.beta, params.rho, params.nu);
+        return simulate_model_paths(model, forward, ttm, settings);
     }
 
     SimulatedPaths simulate_model_paths(
