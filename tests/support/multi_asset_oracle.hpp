@@ -33,6 +33,13 @@
  *   conditioning on sum_i w_i F_i sigma_i W_i(T)
  *   (`deelstra-et-al-2004-pricing-arithmetic-basket-options`, sections 3-4),
  *   both a call on a sum of lognormals driven by one normal, in closed form.
+ * - `trivariate_normal_cdf`: P(X1 < h1, X2 < h2, X3 < h3) by integrating
+ *   X1 out, the bivariate CDF of (X2, X3) given X1 = x under the integral
+ *   (nested adaptive Gauss-Kronrod): not Plackett's route the engine takes.
+ * - `johnson_by_integration`: calls on the min or the max of three assets
+ *   (Johnson 1987) by integrating the third asset out: given it, the first
+ *   two are a bivariate lognormal pair, priced by `stulz_call` (the same
+ *   reduction as `stulz_by_integration`, one dimension up).
  */
 #include "lewis_fourier.hpp"
 
@@ -427,5 +434,70 @@ namespace quantModeling::test_support
                 throw std::invalid_argument("basket_conditional_lower: negative r_i");
         }
         return std::exp(-a.r * a.T) * comonotonic_call(c, s, K);
+    }
+    /// P(X1 < h1, X2 < h2, X3 < h3), standard normals of a positive definite
+    /// correlation, by integrating X1 out.
+    inline double trivariate_normal_cdf(double h1, double h2, double h3, double r12, double r13, double r23)
+    {
+        const double s2 = std::sqrt(1.0 - r12 * r12), s3 = std::sqrt(1.0 - r13 * r13);
+        const double r = (r23 - r12 * r13) / (s2 * s3);
+        const auto g = [&](double x)
+        { return norm_pdf(x) * bivariate_normal_cdf((h2 - r12 * x) / s2, (h3 - r13 * x) / s3, r); };
+        const double lo = -12.0;
+        if (h1 <= lo)
+            return 0.0;
+        double sum = 0.0, left = lo;
+        for (const double edge : {-5.0, -2.0, 0.0, 2.0, 5.0, 12.0})
+        {
+            const double right = std::min(edge, h1);
+            if (right > left)
+                sum += gauss_kronrod(g, left, right);
+            left = std::max(left, right);
+            if (right >= h1)
+                break;
+        }
+        return sum;
+    }
+
+    /// Call on min or max of three assets (forward measure, discounted at
+    /// a.r), K > 0, by integrating asset 3 out: given z3, (S1, S2) is a
+    /// bivariate lognormal pair, and
+    ///   min: (min(m12, x3) - K)^+ = 1{x3 > K} ((m12 - K)^+ - (m12 - x3)^+),
+    ///   max: (max(m12, x3) - K)^+ = (x3 - K)^+ + (m12 - max(K, x3))^+.
+    inline double johnson_by_integration(const Assets &a, double K, bool on_max)
+    {
+        if (a.S.size() != 3)
+            throw std::invalid_argument("johnson_by_integration: three assets");
+        const auto F = a.forwards();
+        const double sT = std::sqrt(a.T);
+        const double r13 = a.corr(0, 2), r23 = a.corr(1, 2);
+        const double v1 = a.sigma[0] * std::sqrt(1.0 - r13 * r13), v2 = a.sigma[1] * std::sqrt(1.0 - r23 * r23);
+        const double rc = (a.corr(0, 1) - r13 * r23) / std::sqrt((1.0 - r13 * r13) * (1.0 - r23 * r23));
+        const auto f = [&](double z)
+        {
+            const double x3 = F[2] * std::exp(a.sigma[2] * sT * z - 0.5 * a.sigma[2] * a.sigma[2] * a.T);
+            // conditional forwards of assets 1 and 2
+            const double m1 = F[0] * std::exp(a.sigma[0] * sT * r13 * z - 0.5 * a.sigma[0] * a.sigma[0] * a.T * r13 * r13);
+            const double m2 = F[1] * std::exp(a.sigma[1] * sT * r23 * z - 0.5 * a.sigma[1] * a.sigma[1] * a.T * r23 * r23);
+            const TwoAssets c{m1, m2, 0.0, 0.0, v1, v2, rc, 0.0, a.T};
+            if (on_max)
+                return std::max(x3 - K, 0.0) + stulz_call(c, std::max(K, x3), true);
+            if (x3 <= K)
+                return 0.0;
+            return stulz_call(c, K, false) - stulz_call(c, x3, false);
+        };
+        // the panels of gaussian_expectation, split at the kink x3 = K
+        const double kink = (std::log(K / F[2]) + 0.5 * a.sigma[2] * a.sigma[2] * a.T) / (a.sigma[2] * sT);
+        std::vector<double> edges{-12.0, -8.0, -5.0, -3.0, -1.5, 0.0, 1.5, 3.0, 5.0, 8.0, 12.0};
+        if (kink > -12.0 && kink < 12.0)
+            edges.push_back(kink);
+        std::sort(edges.begin(), edges.end());
+        const auto g = [&](double u)
+        { return f(u) * norm_pdf(u); };
+        double sum = 0.0;
+        for (std::size_t i = 0; i + 1 < edges.size(); ++i)
+            if (edges[i + 1] > edges[i])
+                sum += gauss_kronrod(g, edges[i], edges[i + 1]);
+        return std::exp(-a.r * a.T) * sum;
     }
 } // namespace quantModeling::test_support
