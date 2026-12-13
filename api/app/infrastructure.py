@@ -218,7 +218,7 @@ DATASETS: Tuple[Dataset, ...] = (
         "SEC EDGAR",
         "fundamentals.sec_facts",
         "every Saturday",
-        ("Credit: Merton structural model",),
+        ("Credit: Merton and Black-Cox structural models",),
         date_column="filed",
     ),
     Dataset(

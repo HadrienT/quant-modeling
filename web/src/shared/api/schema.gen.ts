@@ -1641,6 +1641,29 @@ export interface components {
             /** Series Id */
             series_id: string;
         };
+        /**
+         * BlackCoxResponse
+         * @description Black-Cox (1976), calibrated to the same inputs as Merton, the covenant
+         *     at covenant_ratio of the debt's riskless value. Per maturity of the
+         *     StructuralResponse: spreads, default probabilities by the covenant or at
+         *     maturity, and by the covenant alone.
+         */
+        BlackCoxResponse: {
+            /** Asset Value */
+            asset_value: number;
+            /** Asset Vol */
+            asset_vol: number;
+            /** Covenant Default Probabilities */
+            covenant_default_probabilities: number[];
+            /** Covenant Ratio */
+            covenant_ratio: number;
+            /** Default Probabilities */
+            default_probabilities: number[];
+            /** Iterations */
+            iterations: number;
+            /** Spreads */
+            spreads: number[];
+        };
         /** BondAnalytics */
         BondAnalytics: {
             /** Convexity */
@@ -6870,6 +6893,7 @@ export interface components {
             asset_value?: number | null;
             /** Asset Vol */
             asset_vol?: number | null;
+            black_cox?: components["schemas"]["BlackCoxResponse"] | null;
             company: components["schemas"]["CompanySummary"];
             /** Default Probabilities */
             default_probabilities?: number[] | null;

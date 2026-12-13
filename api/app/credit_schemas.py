@@ -152,6 +152,21 @@ class StructuralInputsResponse(BaseModel):
     rate: float
 
 
+class BlackCoxResponse(BaseModel):
+    """Black-Cox (1976), calibrated to the same inputs as Merton, the covenant
+    at covenant_ratio of the debt's riskless value. Per maturity of the
+    StructuralResponse: spreads, default probabilities by the covenant or at
+    maturity, and by the covenant alone."""
+
+    covenant_ratio: float
+    asset_value: float
+    asset_vol: float
+    iterations: int
+    spreads: List[float]
+    default_probabilities: List[float]
+    covenant_default_probabilities: List[float]
+
+
 class StructuralResponse(BaseModel):
     company: CompanySummary
     ticker: str
@@ -166,5 +181,6 @@ class StructuralResponse(BaseModel):
     default_probabilities: Optional[List[float]] = None
     distances_to_default: Optional[List[float]] = None
     expected_recoveries: Optional[List[float]] = None
+    black_cox: Optional[BlackCoxResponse] = None
     methodology: List[MethodologySection]
     warnings: List[str]

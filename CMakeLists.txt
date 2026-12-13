@@ -470,6 +470,7 @@ if(QM_BUILD_TESTS)
     tests/testCurveBootstrap.cpp
     tests/testCredit.cpp
     tests/testMertonStructural.cpp
+    tests/testBlackCoxStructural.cpp
     tests/testExposureMetrics.cpp
     tests/testXvaIntegrals.cpp
     tests/testExposureEngine.cpp
