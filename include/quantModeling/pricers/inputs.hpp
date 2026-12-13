@@ -209,8 +209,14 @@ namespace quantModeling
         int space_steps = 400;
         int time_steps = 200;
         PdeScheme scheme = PdeScheme::Auto;
-        /// Vega (local vol +-1 point) and rho (+-1 bp) by bumps.
+        /// Vega (a parallel shift of the local vol) and rho (the rate, the
+        /// forward moving with it), by the adjoint of the scheme (#568).
         bool compute_greeks = true;
+        /// With compute_greeks, the adjoint's whole report in
+        /// PricingResult::risks: "rate", "div" (the dividend rho), and "vol"
+        /// for a flat vol or "lvol[i,j]" per node of the surface (K_grid[i],
+        /// T_grid[j]), whose sum is the vega.
+        bool risk_report = false;
     };
 
     /**

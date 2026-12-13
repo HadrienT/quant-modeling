@@ -277,8 +277,9 @@ def price(req, placed=None) -> PricingResponse:
         )
         + (
             "Vanna and volga by central bumps of the vol by 1 point (a "
-            "parallel shift of the whole surface under local vol, as the "
-            "vega's), off the grid's delta and price. "
+            "parallel shift of the whole surface under local vol, the shift "
+            "the vega differentiates), off the grid's delta and price; vega "
+            "and rho by the adjoint of the scheme, exact on its grid. "
             if inp.compute_greeks
             else ""
         )
@@ -308,9 +309,9 @@ def price(req, placed=None) -> PricingResponse:
     )
 
 
-#: The vol bump of vanna and volga: the C++ PDE's own vega bump (one vol
-#: point, pde::price_local_vol_pde), so the solves at sigma +- VOL_BUMP are
-#: those its vega differences.
+#: The vol bump of vanna and volga, one vol point along the shift the C++
+#: PDE's vega differentiates (pde::shifted_vol; the vega itself comes from
+#: the scheme's adjoint, issue 568).
 VOL_BUMP = 0.01
 
 
@@ -322,18 +323,18 @@ def _vol_second_order(inp, npv: float) -> Dict[str, float]:
         vanna = (delta(sigma + h) - delta(sigma - h)) / 2h,
         volga = (V(sigma + h) - 2 V(sigma) + V(sigma - h)) / h^2,
 
-    the volga being the central difference of the vega the PDE reports, on
-    the same three solves. The shift is the PDE vega's (shifted_vol in
+    the volga the second difference of the price on the three solves. The
+    shift is the one the PDE's vega differentiates (shifted_vol in
     pde_pricing.cpp): a flat vol moved by h, or every node of the local-vol
     grid moved by h (its interpolation weights sum to one, so the surface
     moves in parallel, floored at 1e-6 as the C++ floors it); the forward
     curve and the grid's shape held.
 
-    Cost: two more calls, without their own bumps; each is one solve at the
+    Cost: two more calls, without their own greeks; each is one solve at the
     grid's size plus the two coarser ones of the discretisation estimate (a
     quarter and a sixteenth of its work), so about 2.6 fine solves against
-    the 5.3 of the priced call (the fine, its coarser two, two vega and two
-    rho solves): about half as long again."""
+    the 3 to 4 of the priced call (the fine, its coarser two, and the
+    adjoint sweep that gives vega and rho, issue 568)."""
     flat = len(inp.sigma_loc_flat) == 0
     vol, grid = inp.vol, list(inp.sigma_loc_flat)
     inp.compute_greeks = False

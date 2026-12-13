@@ -286,7 +286,8 @@ void register_core(py::module_ &m)
                 else
                     throw std::invalid_argument("scheme is 'auto', 'cn' or 'trbdf2'");
             })
-        .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks);
+        .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks)
+        .def_readwrite("risk_report", &PdeLocalVolInput::risk_report);
 
     // The same product under Heston or SLV, for the 2D PDE (WP 33 P3, P4).
     using quantModeling::PdeStochVolInput;

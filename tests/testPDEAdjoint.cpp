@@ -483,3 +483,50 @@ namespace quantModeling
         }
     }
 } // namespace quantModeling
+
+#include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
+
+namespace quantModeling
+{
+    TEST(PdeAdjoint, AdapterReportsTheSurfaceBuckets)
+    {
+        // price_pde_local_vol: vega and rho as before (no risks unless
+        // asked); with risk_report, rate, div and one lvol[i,j] per node,
+        // summing to the vega.
+        const auto vol = smile();
+        PdeLocalVolInput in;
+        in.surface.K_grid = vol->K_grid();
+        in.surface.T_grid = vol->T_grid();
+        in.surface.sigma_loc_flat = vol->sigma_loc();
+        in.rate = 0.03;
+        in.dividend = 0.01;
+        in.strike = 105.0;
+        in.exercise = "american";
+        in.is_call = false;
+        in.notional = 3.0;
+        const PricingResult plain = price_pde_local_vol(in);
+        EXPECT_FALSE(plain.risks);
+        in.risk_report = true;
+        const PricingResult r = price_pde_local_vol(in);
+        ASSERT_TRUE(r.risks);
+        EXPECT_EQ(r.npv, plain.npv);
+        EXPECT_EQ(*r.greeks.vega, *plain.greeks.vega);
+        ASSERT_EQ(r.risks->labels.size(), 2 + vol->sigma_loc().size());
+        EXPECT_EQ(r.risks->labels[0], "rate");
+        EXPECT_EQ(r.risks->labels[1], "div");
+        EXPECT_EQ(r.risks->labels[2 + 7], "lvol[1,2]"); // K-major, 5 expiries
+        EXPECT_NEAR(r.risks->values[0], *r.greeks.rho, 1e-12 * std::abs(*r.greeks.rho));
+        Real sum = 0.0;
+        for (std::size_t k = 2; k < r.risks->values.size(); ++k)
+            sum += r.risks->values[k];
+        EXPECT_NEAR(sum, *r.greeks.vega, 1e-11 * std::abs(*r.greeks.vega));
+
+        in.surface = {};
+        in.vol = 0.25;
+        const PricingResult flat = price_pde_local_vol(in);
+        ASSERT_TRUE(flat.risks);
+        ASSERT_EQ(flat.risks->labels.size(), 3u);
+        EXPECT_EQ(flat.risks->labels[2], "vol");
+        EXPECT_EQ(flat.risks->values[2], *flat.greeks.vega);
+    }
+} // namespace quantModeling

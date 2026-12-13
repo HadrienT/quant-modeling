@@ -186,7 +186,32 @@ namespace quantModeling
         settings.march.scheme = in.scheme;
         pde::PdeBumps bumps;
         bumps.vega = bumps.rho = in.compute_greeks;
-        return pde::price_local_vol_pde(legs, curve, *vol, settings, in.notional, label, bumps);
+        pde::PdeSensitivities1D sens;
+        PricingResult out = pde::price_local_vol_pde(legs, curve, *vol, settings, in.notional, label, bumps,
+                                                     in.risk_report ? &sens : nullptr);
+        if (in.compute_greeks && in.risk_report)
+        {
+            RiskReport risks;
+            risks.labels = {"rate", "div"};
+            risks.values = {sens.rho(), sens.dividend_rho()};
+            if (sens.vol_nodes.empty())
+            {
+                risks.labels.push_back("vol");
+                risks.values.push_back(sens.vol_parallel);
+            }
+            else
+            {
+                const std::size_t nT = in.surface.T_grid.size();
+                for (std::size_t k = 0; k < sens.vol_nodes.size(); ++k)
+                {
+                    risks.labels.push_back("lvol[" + std::to_string(k / nT) + "," + std::to_string(k % nT) + "]");
+                    risks.values.push_back(sens.vol_nodes[k]);
+                }
+            }
+            risks.std_errors.assign(risks.values.size(), 0.0);
+            out.risks = risks;
+        }
+        return out;
     }
 
     PricingResult price_pde_stoch_vol(const PdeStochVolInput &sin)
