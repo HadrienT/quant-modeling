@@ -39,6 +39,7 @@ ON_A_MARKET = [
     for slug, cov in method_coverage.ANALYTIC.items()
     if method_coverage.refusal(slug, "analytic", method_coverage.NOW, False) is None
     and product_templates.get(slug).market != "rates"
+    and product_templates.get(slug).underlyings == 1
 ]
 
 
