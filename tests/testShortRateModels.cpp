@@ -21,6 +21,8 @@
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
 
+#include <Eigen/Dense>
+
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -58,14 +60,93 @@ TEST(ShortRateModels, CIRConstruction)
     EXPECT_TRUE(m.feller_satisfied());
 }
 
-TEST(ShortRateModels, CIRBelowFellerIsAcceptedButNotByTheMonteCarlo)
+TEST(ShortRateModels, CIRBelowFellerIsAcceptedByTheMonteCarloToo)
 {
-    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0: a valid CIR (#544), whose
-    // reflected Euler step the short-rate Monte Carlo refuses.
+    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0: a valid CIR (#544), which
+    // the short-rate Monte Carlo now steps exactly (#605) instead of refusing.
     auto m = std::make_shared<CIRModel>(0.5, 0.05, 1.0, 0.04);
     EXPECT_FALSE(m->feller_satisfied());
-    EXPECT_THROW(ShortRateSimModel{m}, InvalidInput);
+    EXPECT_NO_THROW(ShortRateSimModel{m});
     EXPECT_NO_THROW(ShortRateSimModel{std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04)});
+}
+
+namespace
+{
+    /// Probabilists' Gauss-Hermite nodes and weights (summing to 1), Golub-Welsch.
+    void gauss_hermite_nodes(int m, std::vector<double> &x, std::vector<double> &w)
+    {
+        Eigen::MatrixXd J = Eigen::MatrixXd::Zero(m, m);
+        for (int k = 1; k < m; ++k)
+            J(k, k - 1) = J(k - 1, k) = std::sqrt(static_cast<double>(k));
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(J);
+        x.resize(m);
+        w.resize(m);
+        for (int k = 0; k < m; ++k)
+        {
+            x[k] = es.eigenvalues()(k);
+            w[k] = es.eigenvectors()(0, k) * es.eigenvectors()(0, k);
+        }
+    }
+} // namespace
+
+// #605: the exact CIR step and its conditional discount. Averaged over the
+// step's end by Gauss-Hermite in the gaussian that draws it, the transition
+// has the CIR mean and the conditional discount gives back the bond
+// P(s, s + dt | r_s): E[E[exp(-int r) | r_s, r_t] | r_s] = P. From one-day
+// steps (terms of order r / (sigma^2 dt) ~ 1e6, which the differences must
+// not cancel) to five years, with Feller's condition and without (index
+// 2ab/sigma^2 - 1 = -0.9 and -0.6), and from r_s = 0.
+TEST(CIRExactStep, ConditionalDiscountAveragesToTheBondAndTheStepToTheMean)
+{
+    struct Case
+    {
+        Real a, b, sigma, r;
+    };
+    const Case cases[] = {{0.5, 0.05, 0.01, 0.04}, {0.1, 0.1, 0.1, 0.05}, {0.5, 0.05, 0.3, 0.04}, {0.1, 0.02, 0.1, 0.03}, {0.5, 0.05, 0.1, 0.0}, {2.0, 0.03, 0.2, 0.15}};
+    std::vector<double> z, w;
+    gauss_hermite_nodes(160, z, w);
+    for (const Case &c : cases)
+    {
+        const CIRModel m(c.a, c.b, c.sigma, c.r);
+        // Measured (2026-12-13): 1e-15 to 9e-14 on the discount with Feller;
+        // below it the quadrature, not the code, limits: r_t(z) has an
+        // algebraic tail at 0 that Gauss-Hermite resolves to 1.8e-10.
+        const bool smooth = m.feller_satisfied();
+        for (const Time dt : {1.0 / 252.0, 1.0 / 12.0, 0.25, 1.0, 5.0})
+        {
+            Real disc = 0.0, mean = 0.0;
+            for (std::size_t i = 0; i < z.size(); ++i)
+            {
+                const Real rt = m.exact_step(c.r, dt, z[i]);
+                ASSERT_TRUE(rt >= 0.0 && std::isfinite(rt));
+                const Real ld = m.log_conditional_discount(c.r, rt, dt);
+                ASSERT_TRUE(std::isfinite(ld)) << c.sigma << " " << dt << " " << z[i];
+                disc += w[i] * std::exp(ld);
+                mean += w[i] * rt;
+            }
+            const Real P = m.zcb_price(0.0, dt, c.r);
+            const Real want_mean = c.b + (c.r - c.b) * std::exp(-c.a * dt);
+            EXPECT_NEAR(disc, P, (smooth ? 2e-13 : 5e-10) * P) << c.a << " " << c.sigma << " r=" << c.r << " dt=" << dt;
+            EXPECT_NEAR(mean, want_mean, (smooth ? 1e-14 : 1e-9) * want_mean)
+                << c.a << " " << c.sigma << " r=" << c.r << " dt=" << dt;
+        }
+    }
+}
+
+// Over a short step the conditional discount tends to the trapezoid,
+// -(r_s + r_t) dt / 2, with an O(dt^2) correction; and it is symmetric in
+// its two ends (the bridge is reversible given both).
+TEST(CIRExactStep, ConditionalDiscountTendsToTheTrapezoidAndIsSymmetric)
+{
+    const CIRModel m(0.5, 0.05, 0.1, 0.04);
+    for (const Real dt : {1e-2, 1e-3, 1e-4})
+    {
+        const Real rs = 0.04, rt = 0.043;
+        const Real ld = m.log_conditional_discount(rs, rt, dt);
+        EXPECT_NEAR(ld, -0.5 * (rs + rt) * dt, 2.0 * dt * dt) << dt;
+        EXPECT_EQ(m.log_conditional_discount(rt, rs, dt), ld) << dt;
+    }
+    EXPECT_EQ(m.log_conditional_discount(0.04, 0.05, 0.0), 0.0);
 }
 
 TEST(ShortRateModels, CIRNegativeR0)
@@ -496,7 +577,8 @@ TEST(ShortRateScript, CIRZCBConvergence)
     auto model = std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04);
     const auto res = short_rate_script(model, on(2) + "\n    pays 100\n");
     const Real analytic = 100.0 * model->zcb_price(2.0);
-    EXPECT_NEAR(res.npv(), analytic, 4.0 * res.std_error() + 1e-4 * analytic);
+    // Exact since #605: no discretisation slack.
+    EXPECT_NEAR(res.npv(), analytic, 4.0 * res.std_error());
 }
 
 // df() reads the model's closed-form bond P(t, S, r_t) at the event.

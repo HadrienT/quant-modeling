@@ -544,62 +544,56 @@ namespace quantModeling
                 }
     }
 
-    TEST(RatesEngines, ShortRateMonteCarloCarriesAFirstOrderEulerBias)
+    TEST(RatesEngines, CirShortRateMonteCarloIsExact)
     {
-        // The short-rate Monte Carlo steps CIR by Euler with reflection at 0
-        // and discounts by trapezes, at most 1/252 a year. Against the exact
-        // price of Fusai-Roncoroni's T = 1, S = 2 call it is biased high at
-        // first order in the step. Pinned: #605 (the Gaussian models step
-        // exactly since #517, below).
+        // CIR steps exactly on the event dates (#605): r by the non-central
+        // chi-square quantile, the discount by its expectation given both
+        // ends (Broadie-Kaya). Fusai-Roncoroni's T = 1, S = 2 call within 3
+        // standard errors of the closed form at 1M paths, and the same below
+        // Feller (a = 0.1, b = 0.02, sigma = 0.1: 0.8 degrees of freedom),
+        // which the Euler route refused (#544). Euler was z = 19 high at the
+        // default 1/252.
         struct Case
         {
-            std::string type;
-            double a, b, sigma, r0, T, S, K, exact;
+            std::string name;
+            orc::Cir m;
+            double T, S, K;
         };
-        const Case cases[] = {
-            {"cir", kFR.a, kFR.b, kFR.sigma, kFR.r0, 1.0, 2.0, 0.945136, 100.0 * kFR.zcb_call(1.0, 2.0, 0.945136)}};
+        const orc::Cir below{0.1, 0.02, 0.1, 0.03};
+        const Case cases[] = {{"fusai_roncoroni", kFR, 1.0, 2.0, 0.945136},
+                              {"below_feller", below, 1.0, 3.0, below.zcb(3.0) / below.zcb(1.0)}};
         for (const Case &c : cases)
         {
-            double gaps[3], ses[3];
-            const int steps[3] = {63, 126, 252};
-            for (int i = 0; i < 3; ++i)
+            const double exact = 100.0 * c.m.zcb_call(c.T, c.S, c.K);
+            ScriptRoute route;
+            route.valuation = Date::from_iso("2026-01-01");
+            route.maturity = c.T;
+            route.model.model = "short_rate";
+            route.model.short_rate_type = "cir";
+            route.model.sr_a = c.m.a;
+            route.model.sr_b = c.m.b;
+            route.model.sr_sigma = c.m.sigma;
+            route.model.sr_r0 = c.m.r0;
+            route.name = "bond call";
+            const int expiry = ticks_for(c.T), bond = ticks_for(c.S);
+            // The model's test, not a product's: the call on the bond
+            // written here (the library has no bond option, WP 36 lot 6).
+            char k[32];
+            std::snprintf(k, sizeof k, "%.17g", c.K);
+            const std::string strike = k;
+            const Date valuation = route.valuation;
+            route.script = [strike, expiry, bond, valuation](const scripting::ScriptModelSpec &, int shift)
             {
-                ScriptRoute route;
-                route.valuation = Date::from_iso("2026-01-01");
-                route.maturity = c.T;
-                route.model.model = "short_rate";
-                route.model.short_rate_type = c.type;
-                route.model.sr_a = c.a;
-                route.model.sr_b = c.b;
-                route.model.sr_sigma = c.sigma;
-                route.model.sr_r0 = c.r0;
-                route.model.max_dt = 1.0 / steps[i];
-                route.name = "bond call";
-                const int expiry = ticks_for(c.T), bond = ticks_for(c.S);
-                // The model's test, not a product's: the call on the bond
-                // written here (the library has no bond option, WP 36 lot 6).
-                char k[32];
-                std::snprintf(k, sizeof k, "%.17g", c.K);
-                const std::string strike = k;
-                const Date valuation = route.valuation;
-                route.script = [strike, expiry, bond, valuation](const scripting::ScriptModelSpec &, int shift)
-                {
-                    return (valuation + expiry + shift).to_iso() + "\n    pays 100 * max(df(" +
-                           (valuation + bond).to_iso() + ") - " + strike + ", 0)\n";
-                };
-                PricingSettings settings;
-                settings.mc_paths = 1000000;
-                settings.mc_seed = 7;
-                settings.mc_device = ComputeDevice::Auto;
-                const auto mc = price_by_script(route, settings, false);
-                gaps[i] = mc.npv - c.exact;
-                ses[i] = mc.mc_std_error;
-                record_margin("euler_" + c.type + "_dt1/" + std::to_string(steps[i]), mc.npv, c.exact,
-                              3.0 * mc.mc_std_error, mc.mc_std_error);
-            }
-            EXPECT_GT(gaps[2], 4.0 * ses[2]) << c.type;         // the default step: biased
-            EXPECT_NEAR(gaps[0] / gaps[2], 4.0, 1.0) << c.type; // first order
-            EXPECT_NEAR(gaps[0] / gaps[1], 2.0, 0.5) << c.type;
+                return (valuation + expiry + shift).to_iso() + "\n    pays 100 * max(df(" +
+                       (valuation + bond).to_iso() + ") - " + strike + ", 0)\n";
+            };
+            PricingSettings settings;
+            settings.mc_paths = 1000000;
+            settings.mc_seed = 7;
+            settings.mc_device = ComputeDevice::Auto;
+            const auto mc = price_by_script(route, settings, false);
+            record_margin("exact_cir_" + c.name, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << c.name;
         }
     }
 
