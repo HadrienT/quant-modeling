@@ -2,13 +2,58 @@
 #define ENGINE_PDE_PDE_MODEL_1D_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/pde/core/operator_1d.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/volatility.hpp"
 
+#include <stdexcept>
 #include <vector>
 
 namespace quantModeling::pde
 {
+    /**
+     * @brief What one adjoint sweep of a 1D PDE returns (issue #568): the
+     *        sensitivities of the discrete price, on its frozen grid, to the
+     *        model and the curve.
+     *
+     * The curve's are held as time-weighted sums, which is what a parallel
+     * shift of the rate or of the dividend yield reads
+     * (ForwardCurve::shifted): F(t) e^{(dr - dq) t} and DF(t) e^{-dr t}.
+     */
+    struct PdeSensitivities1D
+    {
+        /// dV/dh for the volatility shifted to sigma(S, t) + h everywhere
+        /// (the parallel vega, as shifted_vol moves it).
+        Real vol_parallel = 0.0;
+        /// dV/d sigma_loc[i * n_T + j] of a GridLocalVol, K-major like the
+        /// surface (empty for any other volatility).
+        std::vector<Real> vol_nodes;
+        /// sum over the uses of the curve of t dV/d ln F(t).
+        Real log_forward_time = 0.0;
+        /// sum over the uses of the curve of t dV/d ln DF(t).
+        Real log_discount_time = 0.0;
+
+        void add_log_forward(Time t, Real v) { log_forward_time += t * v; }
+        void add_log_discount(Time t, Real v) { log_discount_time += t * v; }
+
+        /// dV/dr, the forward moving with the rate (ForwardCurve::shifted(dr, 0)).
+        Real rho() const { return log_forward_time - log_discount_time; }
+        /// dV/dq (ForwardCurve::shifted(0, dq)).
+        Real dividend_rho() const { return -log_forward_time; }
+
+        /// this += weight * other.
+        void add(const PdeSensitivities1D &other, Real weight)
+        {
+            vol_parallel += weight * other.vol_parallel;
+            if (vol_nodes.size() < other.vol_nodes.size())
+                vol_nodes.resize(other.vol_nodes.size(), 0.0);
+            for (std::size_t i = 0; i < other.vol_nodes.size(); ++i)
+                vol_nodes[i] += weight * other.vol_nodes[i];
+            log_forward_time += weight * other.log_forward_time;
+            log_discount_time += weight * other.log_discount_time;
+        }
+    };
+
     /**
      * @brief What a 1D PDE engine needs of a model (blueprint/wp/33-pde.md
      *        §4.1): the generator of the forward value on x = ln(S/F(t)).
@@ -37,6 +82,19 @@ namespace quantModeling::pde
         /// A volatility no smaller than the model's over [0, horizon] near
         /// the forward: it sizes the domain (Kangro & Nicolaides 2000).
         virtual Real reference_vol(Time horizon) const = 0;
+
+        /**
+         * @brief The adjoint of coefficients(t, x, ...) (issue #568): adds
+         *        to `sens` the model's share of dV given dV/da, dV/db, dV/dc
+         *        on the nodes, and returns dV/dy for a uniform shift y of
+         *        every node at fixed t (x -> x + y), which is dV/d ln F(t)
+         *        through the coefficients when the model reads S = F(t) e^x.
+         */
+        virtual Real coefficients_adjoint(Time /*t*/, const std::vector<Real> & /*x*/,
+                                          const Coefficients1D & /*coef_bar*/, PdeSensitivities1D & /*sens*/) const
+        {
+            throw std::logic_error("IPdeModel1D: this model has no adjoint");
+        }
     };
 
     /**
@@ -56,11 +114,18 @@ namespace quantModeling::pde
                           std::vector<Real> &b, std::vector<Real> &c) const override;
         bool time_homogeneous() const override { return flat_; }
         Real reference_vol(Time horizon) const override;
+        /// a = sigma^2 / 2: sigma_bar = a_bar sigma, into the parallel vega
+        /// and, on a GridLocalVol, into its nodes (the interpolation's own
+        /// weights); the shift through d sigma / d ln S (the Hermite's slope
+        /// on a grid, a central difference of 1e-6 in ln S otherwise).
+        Real coefficients_adjoint(Time t, const std::vector<Real> &x, const Coefficients1D &coef_bar,
+                                  PdeSensitivities1D &sens) const override;
 
       private:
         ForwardCurve curve_;
         const IVolatility &vol_;
         bool flat_;
+        const GridLocalVol *grid_;
     };
 
 } // namespace quantModeling::pde

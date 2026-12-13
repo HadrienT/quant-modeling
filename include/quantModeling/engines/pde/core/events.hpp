@@ -42,6 +42,16 @@ namespace quantModeling::pde
     void shift_values(const Grid1D &grid, std::vector<Real> &u, Real c, const PdeKnockOut *ko,
                       std::size_t offset = 0, std::size_t stride = 1);
 
+    /// The adjoint of shift_values on one line (issue #568): `old` the values
+    /// before the shift; u_bar holds dV/du after it on entry, dV/d(old) on
+    /// return, and dV/dc is added to c_bar.
+    void shift_values_adjoint(const Grid1D &grid, const std::vector<Real> &old, Real c, const PdeKnockOut *ko,
+                              std::vector<Real> &u_bar, Real &c_bar);
+
+    /// The adjoint of knock_out: u_bar holds dV/du after it on entry, before
+    /// it on return (the rebate is a constant).
+    void knock_out_adjoint(const Grid1D &grid, std::vector<Real> &u_bar, const PdeKnockOut &ko, Real S0);
+
     /// A discrete knock-out's date on one line (x = ln(S/S0)): beyond a
     /// barrier, the rebate; on it, the mean of both sides.
     void knock_out(const Grid1D &grid, std::vector<Real> &u, const PdeKnockOut &ko, Real S0,

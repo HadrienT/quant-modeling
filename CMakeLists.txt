@@ -79,6 +79,7 @@ target_sources(quantModeling
         src/engines/mc/black_scholes.cpp
         src/engines/tree/binomial.cpp
         src/engines/tree/trinomial.cpp
+        src/engines/pde/core/adjoint.cpp
         src/engines/pde/core/events.cpp
         src/engines/pde/core/grid.cpp
         src/engines/pde/core/lcp.cpp
@@ -467,6 +468,7 @@ if(QM_BUILD_TESTS)
     tests/testBinomial.cpp
     tests/testTrinomial.cpp
     tests/testPDE.cpp
+    tests/testPDEAdjoint.cpp
     tests/testPDEBarrier.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp

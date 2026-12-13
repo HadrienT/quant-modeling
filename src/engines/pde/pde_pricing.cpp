@@ -23,15 +23,25 @@ namespace quantModeling::pde
             Real shift_;
         };
 
-        /// The combination's solution: values and grid Greeks add up.
+        /// The combination's solution: values and grid Greeks add up, and
+        /// the adjoint's sensitivities when asked. `grids`: each leg's grid,
+        /// kept when `keep` is set, imposed when `frozen` is.
         PdeSolution1D solve_legs(const std::vector<PdeLeg> &legs, const IPdeModel1D &model,
-                                 const PdeSettings1D &settings)
+                                 const PdeSettings1D &settings, PdeSensitivities1D *sens = nullptr,
+                                 std::vector<Grid1D> *keep = nullptr, const std::vector<Grid1D> *frozen = nullptr)
         {
             PdeSolution1D sum;
             bool first = true;
-            for (const PdeLeg &leg : legs)
+            for (std::size_t k = 0; k < legs.size(); ++k)
             {
-                const PdeSolution1D s = solve_pde_1d(leg.problem, model, settings);
+                const PdeLeg &leg = legs[k];
+                PdeSensitivities1D leg_sens;
+                const PdeSolution1D s = solve_pde_1d(leg.problem, model, settings, sens != nullptr ? &leg_sens : nullptr,
+                                                     frozen != nullptr ? &(*frozen)[k] : nullptr);
+                if (sens != nullptr)
+                    sens->add(leg_sens, leg.weight);
+                if (keep != nullptr)
+                    keep->push_back(s.grid);
                 if (first)
                 {
                     sum.scheme = s.scheme;
@@ -73,7 +83,8 @@ namespace quantModeling::pde
 
     PricingResult price_local_vol_pde(const std::vector<PdeLeg> &legs, const ForwardCurve &curve,
                                       const IVolatility &vol, const PdeSettings1D &settings, Real notional,
-                                      const std::string &label, const PdeBumps &bumps)
+                                      const std::string &label, const PdeBumps &bumps,
+                                      PdeSensitivities1D *sensitivities)
     {
         if (legs.empty())
             throw std::invalid_argument("price_local_vol_pde: no problem to price");
@@ -83,7 +94,10 @@ namespace quantModeling::pde
             throw std::invalid_argument("PDE requires at least 4 time steps");
 
         const LocalVolPdeModel1D model(curve, vol);
-        const PdeSolution1D fine = solve_legs(legs, model, settings);
+        const bool adjoint = (bumps.vega || bumps.rho) && !bumps.by_bumping;
+        PdeSensitivities1D sens;
+        std::vector<Grid1D> grids;
+        const PdeSolution1D fine = solve_legs(legs, model, settings, adjoint ? &sens : nullptr, &grids);
         const auto coarser = [&](std::size_t f)
         {
             PdeSettings1D c = settings;
@@ -115,20 +129,35 @@ namespace quantModeling::pde
         out.greeks.theta = N * fine.theta;
         out.discretisation_bias = N * bias;
 
-        if (bumps.vega)
+        if (adjoint)
         {
-            const Real dv = 0.01;
-            const auto up = shifted_vol(vol, dv), dn = shifted_vol(vol, -dv);
-            const Real vu = solve_legs(legs, LocalVolPdeModel1D(curve, *up), settings).value;
-            const Real vd = solve_legs(legs, LocalVolPdeModel1D(curve, *dn), settings).value;
-            out.greeks.vega = N * (vu - vd) / (2.0 * dv);
+            if (bumps.vega)
+                out.greeks.vega = N * sens.vol_parallel;
+            if (bumps.rho)
+                out.greeks.rho = N * sens.rho();
+            if (sensitivities != nullptr)
+            {
+                *sensitivities = PdeSensitivities1D{};
+                sensitivities->add(sens, N);
+            }
         }
-        if (bumps.rho)
+        else
         {
-            const Real dr = 1e-4;
-            const Real vu = solve_legs(legs, LocalVolPdeModel1D(curve.shifted(dr, 0.0), vol), settings).value;
-            const Real vd = solve_legs(legs, LocalVolPdeModel1D(curve.shifted(-dr, 0.0), vol), settings).value;
-            out.greeks.rho = N * (vu - vd) / (2.0 * dr);
+            // The oracle: central bumps repriced on the fine solve's grids.
+            const auto reprice = [&](const ForwardCurve &c, const IVolatility &v)
+            { return solve_legs(legs, LocalVolPdeModel1D(c, v), settings, nullptr, nullptr, &grids).value; };
+            if (bumps.vega)
+            {
+                const Real dv = bumps.vol_bump;
+                const auto up = shifted_vol(vol, dv), dn = shifted_vol(vol, -dv);
+                out.greeks.vega = N * (reprice(curve, *up) - reprice(curve, *dn)) / (2.0 * dv);
+            }
+            if (bumps.rho)
+            {
+                const Real dr = bumps.rate_bump;
+                out.greeks.rho = N * (reprice(curve.shifted(dr, 0.0), vol) - reprice(curve.shifted(-dr, 0.0), vol)) /
+                                 (2.0 * dr);
+            }
         }
 
         char order_text[16];

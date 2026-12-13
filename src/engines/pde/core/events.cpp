@@ -1,5 +1,7 @@
 #include "quantModeling/engines/pde/core/events.hpp"
 
+#include <utility>
+
 namespace quantModeling::pde
 {
     void shift_values(const Grid1D &grid, std::vector<Real> &u, Real c, const PdeKnockOut *ko, std::size_t offset,
@@ -31,6 +33,53 @@ namespace quantModeling::pde
             const Real y0 = std::exp(x[k]), y1 = std::exp(x[k + 1]), ys = std::exp(xs);
             const Real w = (ys - y0) / (y1 - y0);
             ui = old[k] + w * (old[k + 1] - old[k]);
+        }
+    }
+
+    void shift_values_adjoint(const Grid1D &grid, const std::vector<Real> &old, Real c, const PdeKnockOut *ko,
+                              std::vector<Real> &u_bar, Real &c_bar)
+    {
+        const auto &x = grid.x;
+        const std::size_t n = x.size();
+        const bool dir_lo = ko != nullptr && ko->continuous && ko->has_lower();
+        const bool dir_hi = ko != nullptr && ko->continuous && ko->has_upper();
+        std::vector<Real> out(n, 0.0);
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const Real ub = u_bar[i];
+            const Real xs = x[i] + c;
+            if ((xs < x[0] && dir_lo) || (xs > x[n - 1] && dir_hi))
+                continue; // the rebate
+            if ((dir_lo && i == 0) || (dir_hi && i + 1 == n))
+            {
+                out[i] += ub; // kept as it was
+                continue;
+            }
+            while (k + 2 < n && x[k + 1] < xs)
+                ++k;
+            while (k > 0 && x[k] > xs)
+                --k;
+            const Real y0 = std::exp(x[k]), y1 = std::exp(x[k + 1]), ys = std::exp(xs);
+            const Real w = (ys - y0) / (y1 - y0);
+            out[k] += (1.0 - w) * ub;
+            out[k + 1] += w * ub;
+            c_bar += ub * (old[k + 1] - old[k]) * ys / (y1 - y0);
+        }
+        u_bar = std::move(out);
+    }
+
+    void knock_out_adjoint(const Grid1D &grid, std::vector<Real> &u_bar, const PdeKnockOut &ko, Real S0)
+    {
+        const Real xl = ko.has_lower() ? std::log(ko.lower / S0) : -std::numeric_limits<Real>::infinity();
+        const Real xu = ko.has_upper() ? std::log(ko.upper / S0) : std::numeric_limits<Real>::infinity();
+        for (std::size_t i = 0; i < grid.size(); ++i)
+        {
+            const Real xi = grid.x[i];
+            if (xi < xl || xi > xu)
+                u_bar[i] = 0.0;
+            else if (xi == xl || xi == xu)
+                u_bar[i] *= 0.5;
         }
     }
 
