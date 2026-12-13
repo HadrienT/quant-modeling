@@ -455,6 +455,7 @@ if(QM_BUILD_TESTS)
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEBarrier.cpp
+    tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
     tests/testSLVPDE.cpp
