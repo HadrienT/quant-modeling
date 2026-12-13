@@ -19,6 +19,7 @@ namespace quantModeling
     struct CapFloor;
     struct Caplet;
     struct VarianceSwap;
+    struct VolatilitySwap;
     struct FXForward;
     struct FXOption;
     struct CrossCurrencySwap;
@@ -103,6 +104,7 @@ namespace quantModeling
         virtual void visit(const EquityFuture &) { throw UnsupportedInstrument("Equity future is not supported by this engine."); }
         virtual void visit(const ZeroCouponBond &) { throw UnsupportedInstrument("Zero-coupon bond is not supported by this engine."); }
         virtual void visit(const FixedRateBond &) { throw UnsupportedInstrument("Fixed-rate bond is not supported by this engine."); }
+        virtual void visit(const VolatilitySwap &) { throw UnsupportedInstrument("Volatility swap is not supported by this engine."); }
     };
 
     struct Instrument

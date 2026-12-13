@@ -29,7 +29,8 @@ namespace quantModeling
         FXForward,
         FXOption,
         CommodityForward,
-        CommodityOption
+        CommodityOption,
+        VolatilitySwap
     };
 
     enum class ModelKind
@@ -42,7 +43,10 @@ namespace quantModeling
         HullWhite,
         GarmanKohlhagen,
         CommodityBlack,
-        QuantoBlackScholes
+        QuantoBlackScholes,
+        Heston,
+        Bates,
+        MertonJumpDiffusion
     };
 
     enum class EngineKind
@@ -73,7 +77,10 @@ namespace quantModeling
         FXForwardInput,
         FXOptionInput,
         CommodityForwardInput,
-        CommodityOptionInput>;
+        CommodityOptionInput,
+        VolatilitySwapBSInput,
+        RealisedVarianceHestonInput,
+        RealisedVarianceMertonInput>;
 
     struct PricingRequest
     {
