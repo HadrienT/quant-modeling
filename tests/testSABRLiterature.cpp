@@ -66,15 +66,21 @@ namespace quantModeling
             ::testing::Test::RecordProperty(id + ".tolerance", std::to_string(tolerance));
         }
 
+        /// Calls at several strikes on one maturity, one label each: one run
+        /// prices them all on the same paths.
         template <class T>
-        struct EuroCallT final : ISimulatableProduct<T>
+        struct CallStripT final : ISimulatableProduct<T>
         {
-            Real K;
+            std::vector<Real> K;
             TimeLine tl_;
             std::vector<SampleDef> dl_;
-            std::vector<std::string> labels_{"price"};
-            EuroCallT(Real k, Real maturity)
-                : K(k), tl_{maturity}, dl_(1) {}
+            std::vector<std::string> labels_;
+            CallStripT(std::vector<Real> strikes, Real maturity)
+                : K(std::move(strikes)), tl_{maturity}, dl_(1), labels_(K.size())
+            {
+                for (std::size_t i = 0; i < K.size(); ++i)
+                    labels_[i] = "K" + std::to_string(i);
+            }
             const TimeLine &timeline() const override { return tl_; }
             const std::vector<SampleDef> &defline() const override { return dl_; }
             const std::vector<std::string> &payoff_labels() const override { return labels_; }
@@ -82,7 +88,9 @@ namespace quantModeling
             void payoffs(const Scenario<T> &p, std::vector<T> &out) const override
             {
                 using std::max;
-                out.assign(1, max(p[0].spots[0] - K, 0.0) / p[0].numeraire);
+                out.resize(K.size());
+                for (std::size_t i = 0; i < K.size(); ++i)
+                    out[i] = max(p[0].spots[0] - K[i], 0.0) / p[0].numeraire;
             }
         };
 
@@ -131,10 +139,10 @@ namespace quantModeling
             return black76_call_price(F, K, T, sabr_implied_vol(F, K, T, p), 1.0);
         }
 
-        SimulationMCResult sabr_mc(const BenchopSet &s, int i, double max_dt, long long paths,
-                                   std::uint64_t seed)
+        /// The three BENCHOP strikes of a set, on the same paths.
+        SimulationMCResult sabr_mc(const BenchopSet &s, double max_dt, int paths, int seed)
         {
-            EuroCallT<Real> product(benchop_strike(s, i), s.T);
+            CallStripT<Real> product({benchop_strike(s, 0), benchop_strike(s, 1), benchop_strike(s, 2)}, s.T);
             SABRSimModel<Real> model(s.F0, 0.0, s.alpha, s.beta, s.rho, s.nu, max_dt);
             PricingSettings settings;
             settings.mc_paths = paths;
@@ -372,38 +380,70 @@ namespace quantModeling
 
     // ── the Monte Carlo ────────────────────────────────────────────────────
 
-    TEST(SABRMonteCarlo, EulerIsBiasedHighAtTheDefaultStep)
+    namespace
     {
-        // Known issue #499: the forward's Euler step, floored at 0, is
-        // biased high at the default max_dt = 1/50: +0.42 % on set I and
-        // +3.6 % to +4.0 % on set II, 5 to 8 standard errors at 100,000
-        // antithetic paths. When this test fails, re-measure and close #499.
-        for (const BenchopSet *s : {&kSetI, &kSetII})
+        /// The three strikes of a set at the default step, within 3
+        /// standard errors of BENCHOP's values.
+        void expect_benchop_at_default_step(const BenchopSet &s)
+        {
+            const auto mc = sabr_mc(s, 1.0 / 50.0, 100000, 7);
             for (int i = 0; i < 3; ++i)
             {
-                const auto mc = sabr_mc(*s, i, 1.0 / 50.0, 100000, 7);
-                const double relative_bias = (mc.npv() - s->value[i]) / s->value[i];
-                std::cout << "[measure] mc_" << s->name << "_" << i << " bias=" << mc.npv() - s->value[i]
-                          << " se=" << mc.std_error() << " relative=" << relative_bias << "\n";
-                EXPECT_GT(mc.npv() - s->value[i], 4.0 * mc.std_error())
-                    << "set " << s->name << " i=" << i << ": the bias is gone, close #499";
+                const double v = mc.values[static_cast<std::size_t>(i)];
+                const double se = mc.std_errors[static_cast<std::size_t>(i)];
+                record_margin(std::string("mc_") + s.name + "_" + std::to_string(i), v, s.value[i], 3.0 * se, se);
+                EXPECT_NEAR(v, s.value[i], 3.0 * se) << "set " << s.name << " i=" << i;
             }
+        }
+    } // namespace
+
+    // Issue #499: the forward is stepped conditionally on the vol path, by
+    // the exact absorbed-CEV transition (models/equity/sabr_sim_model.hpp).
+    // The Euler step it replaced was high by +0.42 % on set I and +3.6 % to
+    // +4.0 % on set II at the default 1/50, 5 to 8 standard errors.
+
+    TEST(SABRMonteCarlo, MatchesBenchopSlvSetIAtTheDefaultStep)
+    {
+        // rho = 0: exact up to the trapezoid on int alpha^2 dt, whose error
+        // is 1.5e-6 at 1/50 (measured on common vol paths against 1/200).
+        expect_benchop_at_default_step(kSetI);
     }
 
-    TEST(SABRMonteCarlo, EulerBiasIsFirstOrderInTheStep)
+    TEST(SABRMonteCarlo, MatchesBenchopSlvSetIIAtTheDefaultStep)
     {
-        // Against the exact set I price, the bias falls in proportion to the
-        // step: 1/25 -> 1/100 divides it by about 4. Its sign and order are
-        // what #499 has to remove.
-        const int i = 1;
-        const auto coarse = sabr_mc(kSetI, i, 1.0 / 25.0, 200000, 21);
-        const auto fine = sabr_mc(kSetI, i, 1.0 / 100.0, 200000, 22);
-        const double b_coarse = coarse.npv() - kSetI.value[i], b_fine = fine.npv() - kSetI.value[i];
-        std::cout << "[measure] mc_order bias(1/25)=" << b_coarse << " +- " << coarse.std_error()
-                  << " bias(1/100)=" << b_fine << " +- " << fine.std_error() << "\n";
-        EXPECT_GT(b_fine, 0.0);
-        EXPECT_GT(b_coarse / b_fine, 2.5);
-        EXPECT_LT(b_coarse / b_fine, 6.0);
+        // rho = -0.6: the correlation shift taken once per step leaves a
+        // first-order error, +1.9e-4 at the money (+0.4 %) at 1/50 with 8
+        // million paths, under the noise of 100,000 (std error ~1.9e-4).
+        expect_benchop_at_default_step(kSetII);
+    }
+
+    TEST(SABRMonteCarlo, ZeroCorrelationIsExactOnACoarseStep)
+    {
+        // At rho = 0 the forward is the absorbed CEV run on the clock int
+        // alpha^2 dt, and its transitions compose: the step only enters
+        // through the trapezoid, second order, +3.3e-5 at 1/4 (+1.4e-4 at
+        // 1/2), measured on common vol paths against 1/200, under the noise.
+        const auto mc = sabr_mc(kSetI, 0.25, 100000, 11);
+        for (int i = 0; i < 3; ++i)
+        {
+            const double v = mc.values[static_cast<std::size_t>(i)];
+            const double se = mc.std_errors[static_cast<std::size_t>(i)];
+            record_margin("mc_I_coarse_" + std::to_string(i), v, kSetI.value[i], 3.0 * se, se);
+            EXPECT_NEAR(v, kSetI.value[i], 3.0 * se) << "i=" << i;
+        }
+    }
+
+    TEST(SABRMonteCarlo, CorrelationShiftErrorShowsOnACoarseStep)
+    {
+        // What the step still costs at rho != 0: on set II at 1/4 the price
+        // is high by 1.73e-3 at the money (8 million paths; 7.1e-4 at 1/10,
+        // 3.6e-4 at 1/25, 1.9e-4 at 1/50: first order). Pinned as a band
+        // around that value, so that a change of the scheme shows here.
+        const auto mc = sabr_mc(kSetII, 0.25, 100000, 13);
+        const double bias = mc.values[1] - kSetII.value[1], se = mc.std_errors[1];
+        std::cout << "[measure] mc_II_quarter bias=" << bias << " se=" << se << "\n";
+        EXPECT_GT(bias, 4.0 * se);
+        EXPECT_NEAR(bias, 1.73e-3, 4.0 * se + 2e-4);
     }
 
     // ── rough Bergomi ──────────────────────────────────────────────────────
