@@ -73,6 +73,14 @@ namespace quantModeling::pde
         /// m = 100, 3.7e-4 at 16 a date, 9.3e-5 at 32, 2.5e-5 at 64; with
         /// 400 steps for 1000 dates, as the registry gave, 2.8e-2.
         std::size_t min_steps_per_event_interval = 32;
+        /// The same floor in proportion to the cells, so that refining the
+        /// space grid refines the steps after each date with it: the time
+        /// error after a date is second order in that interval's step, the
+        /// space error second order in the cell, and a fixed floor left the
+        /// first (7.4e-5 on a 52-date down-and-out call at H = 99.5, vol 0.03)
+        /// whatever the cells (#603). 0.08 gives 32 at the default 400 cells;
+        /// the floor is the larger of the two.
+        Real event_steps_per_cell = 0.08;
         /// The sinh map's alpha around a discretely monitored barrier, as a
         /// fraction of concentration x sd (#489). On the same down-and-out
         /// call at 800 cells, m = 5, H from 90 to 99.9, and m = 25 to 1000 at

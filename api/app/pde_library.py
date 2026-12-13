@@ -69,7 +69,9 @@ PDE_MODELS = method_coverage.MODELS["pde"]
 #: at least and concentrates the grid harder around a discrete barrier: on
 #: Fusai-Abrahams-Sgarra's down-and-out call (5 to 1000 dates, barriers 0.1 %
 #: to 10 % from the spot) 800 cells then leave at most 1.3e-4, against 1.3e-3
-#: at 16 steps a date on the old grid. 32 here says what the solver does.
+#: at 16 steps a date on the old grid. Since #603 that floor also grows with
+#: the cells (0.08 a cell), so that a finer grid refines the steps after each
+#: date too: 64 a date at DATED_SPACE_STEPS, whatever STEPS_PER_DATE asks.
 SPACE_STEPS = 400
 TIME_STEPS = 400
 DATED_SPACE_STEPS = 800
