@@ -40,6 +40,10 @@ namespace quantModeling::pde
      * exactly: the discrete forward is a martingale, put-call parity holds
      * to rounding, and the forward Fokker-Planck scheme (P2) conserves mass
      * and the forward. b u_x takes central differences, and c the diagonal.
+     * Where a cell is so drift-dominated that central differences break
+     * down (a cell Peclet number past 1e3, a vol near 0, #593), b u_x is
+     * upwinded as a one-sided slope in y instead. That slope is exact on 1
+     * and e^x too, so the cell stays monotone and martingale.
      *
      * **Boundaries.** Both ends take "linear in S", V_SS = 0
      * (Windcliff, Forsyth & Vetzal 2004), which depends on no product

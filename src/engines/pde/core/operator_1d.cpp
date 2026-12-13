@@ -5,6 +5,11 @@
 
 namespace quantModeling::pde
 {
+    namespace
+    {
+        constexpr Real kUpwindPeclet = 1e3;
+    }
+
     void build_operator(const Grid1D &grid, const Coefficients1D &coef, Tridiagonal &L)
     {
         const std::size_t n = grid.size();
@@ -26,9 +31,28 @@ namespace quantModeling::pde
             const Real bm = -h1 / (h0 * (h0 + h1));
             const Real b0 = (h1 - h0) / (h0 * h1);
             const Real bp = h0 / (h1 * (h0 + h1));
-            L.lower[i] = dn + coef.b[i] * bm;
-            L.diag[i] = -(up + dn) + coef.b[i] * b0 + coef.c[i];
-            L.upper[i] = up + coef.b[i] * bp;
+            Real lo = dn + coef.b[i] * bm, hi = up + coef.b[i] * bp;
+            Real di = -(up + dn) + coef.b[i] * b0;
+            // Cell Peclet number |b| h / 2a. Central differences lose their
+            // positive weights from Pe ~ 1 but stay accurate well beyond, and
+            // upwinding is first order, so it takes over only past
+            // kUpwindPeclet. Measured on the barriers of #593 (3200 cells):
+            // at 1e3 every price equals the central scheme's down to vol
+            // 1e-4, within 2e-7 of the closed form; at 1e4 the continuous
+            // down-and-out at vol 1e-5 already breaks down.
+            const Real pe = std::abs(coef.b[i]) * 0.5 * (h0 + h1) / (2.0 * coef.a[i]);
+            if ((lo < 0.0 || hi < 0.0) && !(pe <= kUpwindPeclet))
+            {
+                // Drift-dominated cell (a vol near 0, #593): the drift is
+                // upwinded, as a one-sided slope in y. That slope is exact for
+                // u linear in y, so 1 and e^x stay annihilated exactly.
+                lo = dn + (coef.b[i] < 0.0 ? -coef.b[i] / -std::expm1(-h0) : 0.0);
+                hi = up + (coef.b[i] > 0.0 ? coef.b[i] / std::expm1(h1) : 0.0);
+                di = -(lo + hi);
+            }
+            L.lower[i] = lo;
+            L.diag[i] = di + coef.c[i];
+            L.upper[i] = hi;
         }
 
         // Linear in S: the diffusion term vanishes; b u_x one-sided, c u.

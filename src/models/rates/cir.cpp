@@ -52,16 +52,24 @@ namespace quantModeling
     }
 
     // ── A(τ) = [2γ e^{(a+γ)τ/2} / ((γ+a)(e^{γτ}−1) + 2γ)]^{2ab/σ²} ───────
+    //
+    // In the log domain, ln A = (2ab/σ²) [(a+γ)τ/2 − log1p((γ+a)(e^{γτ}−1)/(2γ))]
+    // (#594): pow of the bracket multiplies the bracket's few-ulp error by the
+    // exponent 2ab/σ² (22 at Hull-White 1990's parameters), which put 2e-15 on
+    // P(0, T) and 2.4e-14 on the bond option's r̄, then 2.5e-13 on a cap.
+
+    Real CIRModel::log_A(Real tau) const
+    {
+        if (tau <= 0.0)
+            return 0.0;
+        const Real g = gamma();
+        const Real exponent = 2.0 * a_ * b_ / (sigma_ * sigma_);
+        return exponent * ((a_ + g) * tau * 0.5 - std::log1p((g + a_) * std::expm1(g * tau) / (2.0 * g)));
+    }
 
     Real CIRModel::A(Real tau) const
     {
-        if (tau <= 0.0)
-            return 1.0;
-        const Real g = gamma();
-        const Real denom = (g + a_) * std::expm1(g * tau) + 2.0 * g;
-        const Real numer = 2.0 * g * std::exp((a_ + g) * tau * 0.5);
-        const Real exponent = 2.0 * a_ * b_ / (sigma_ * sigma_);
-        return std::pow(numer / denom, exponent);
+        return std::exp(log_A(tau));
     }
 
     // ── European option on a zero-coupon bond (CIR 1985) ────────────────────
@@ -70,7 +78,7 @@ namespace quantModeling
     //        − K P(0,T) χ²(2r̄(ρ+ψ); k, 2ρ²r0 e^{γT}/(ρ+ψ))
     //
     // with ρ = 2γ / (σ²(e^{γT} − 1)), ψ = (a + γ)/σ², k = 4ab/σ², B = B(S − T)
-    // and r̄ = ln(A(S − T)/K) / B, the rate at T below which the bond is worth
+    // and r̄ = (ln A(S − T) − ln K) / B, the rate at T below which the bond is worth
     // more than K (Brigo & Mercurio 2006 eq. 3.78). The put is the same with
     // the complementary distribution functions. Whichever of the two is the
     // smaller is computed directly and the other follows by parity, so that a
@@ -82,14 +90,14 @@ namespace quantModeling
         const Real P0T = zcb_price(T_option);
         const Real P0S = zcb_price(T_bond);
         const Real tau = T_bond - T_option;
-        const Real Atau = A(tau), Btau = B(tau);
-        if (!(K < Atau)) // P(T, S) = A e^{−B r} <= A <= K: the call is worthless
+        const Real logAtau = log_A(tau), Btau = B(tau);
+        if (!(std::log(K) < logAtau)) // P(T, S) = A e^{−B r} <= A <= K: the call is worthless
             return is_call ? 0.0 : K * P0T - P0S;
 
         const Real g = gamma(), s2 = sigma_ * sigma_;
         const Real rho = 2.0 * g / (s2 * std::expm1(g * T_option));
         const Real psi = (a_ + g) / s2;
-        const Real rbar = std::log(Atau / K) / Btau;
+        const Real rbar = (logAtau - std::log(K)) / Btau;
         const Real k = 4.0 * a_ * b_ / s2;
         const Real c = 2.0 * rho * rho * r0_ * std::exp(g * T_option);
         const Real x1 = 2.0 * rbar * (rho + psi + Btau), l1 = c / (rho + psi + Btau);
@@ -118,7 +126,7 @@ namespace quantModeling
         if (T <= t)
             return 1.0;
         const Real tau = T - t;
-        return A(tau) * std::exp(-B(tau) * r_t);
+        return std::exp(log_A(tau) - B(tau) * r_t);
     }
 
     // ── Euler step with reflection ───────────────────────────────────────────

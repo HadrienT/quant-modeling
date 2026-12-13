@@ -4,10 +4,13 @@
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
+#include "quantModeling/models/equity/cev_transition.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
+#include "quantModeling/utils/special_functions.hpp"
 
 #include <cmath>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -109,8 +112,9 @@ namespace quantModeling
     // already cross-validated against an arbitrage-free PDE solver in
     // testSABRPDE.cpp). Moderate, realistic parameters and an ATM strike --
     // where Hagan's asymptotic formula is most accurate -- keep the formula's
-    // own approximation error well inside the tolerance below, alongside
-    // this model's Euler discretisation error on F ─────────────────────────
+    // own approximation error inside the tolerance below (the 0.3 band is
+    // Hagan's, #500; the simulation itself is within its noise of the exact
+    // price, testSABRLiterature.cpp) ─────────────────────────────────────
 
     TEST(SABRSimModel, AtmPriceMatchesHaganBlack76)
     {
@@ -140,8 +144,8 @@ namespace quantModeling
     // "dividend leakage" identity already hit for Kou/Bates (issue #37),
     // except here it is r itself playing q's role, since F carries no
     // drift to compensate for the numeraire's own growth. Holds regardless
-    // of alpha/beta/rho/nu, the identity the Euler-CEV scheme's absorption
-    // at F=0 has to preserve ────────────────────────────────────────────
+    // of alpha/beta/rho/nu, the identity the absorbed CEV transition at F=0
+    // has to preserve ───────────────────────────────────────────────────
 
     TEST(SABRSimModel, DiscountedForwardIsAMartingale)
     {
@@ -173,8 +177,9 @@ namespace quantModeling
     }
 
     // ── nu's adjoint matches a common-random-number bump on the same path:
-    // nu never affects any discrete decision (there is none in this model --
-    // F's absorption at 0 is a continuous clamp, not a branch), so there is
+    // the forward's step inverts a continuous distribution function (its
+    // derivative comes from the implicit function theorem) and an absorbed
+    // step starts where that function's atom ends, continuously, so there is
     // no discreteness to trip over here ─────────────────────────────────────
 
     TEST(SABRSimModel, NuAdjointMatchesCommonRandomNumberBump)
@@ -245,6 +250,179 @@ namespace quantModeling
         EXPECT_GT(res.risks[0], 0.0); // delta of an ATM call: positive
         for (double se : res.risk_std_errors)
             EXPECT_GT(se, 0.0);
+    }
+
+    // ── the absorbed CEV transition (models/equity/cev_transition.hpp) ───
+
+    namespace
+    {
+        double normal_cdf(double z)
+        {
+            return 0.5 * std::erfc(-z / std::sqrt(2.0));
+        }
+
+        /// The absorbed squared Bessel law through its duality with the
+        /// non-central chi-square (Schroder 1989): P(s' <= s) = 1 -
+        /// F_chi2(2u; 2 nu, 2s), each side computed on its own.
+        double lower_cdf(double u, double nu, double s)
+        {
+            return noncentral_chi2_ccdf(2.0 * u, 2.0 * nu, 2.0 * s);
+        }
+        double upper_cdf(double u, double nu, double s)
+        {
+            return noncentral_chi2_cdf(2.0 * u, 2.0 * nu, 2.0 * s);
+        }
+    } // namespace
+
+    TEST(CevTransition, QuantileInvertsTheNonCentralChiSquare)
+    {
+        // Both evaluations (the mixture below u = 40, the large-argument
+        // expansion above) against the library's non-central chi-square,
+        // summed term by term from incomplete gammas: an independent route.
+        for (const double u : {0.05, 0.7, 3.0, 15.0, 39.5, 40.5, 90.0, 600.0, 2e4})
+            for (const double nu : {0.5, 1.0, 1.28125, 2.5})
+                for (const double z : {-4.0, -1.5, -0.2, 0.0, 0.4, 1.7, 3.5})
+                {
+                    const BesselQuantile q = absorbed_besq_quantile(u, nu, z, false);
+                    const double p0 = regularized_gamma_q(nu, u); // the atom at 0
+                    if (q.s == 0.0)
+                    {
+                        EXPECT_LE(normal_cdf(z), p0 * (1.0 + 1e-12)) << "u=" << u << " nu=" << nu << " z=" << z;
+                        continue;
+                    }
+                    const double target = z <= 0.0 ? normal_cdf(z) : normal_cdf(-z);
+                    const double got = z <= 0.0 ? lower_cdf(u, nu, q.s) : upper_cdf(u, nu, q.s);
+                    EXPECT_NEAR(got, target, 1e-10 * target) << "u=" << u << " nu=" << nu << " z=" << z;
+                }
+    }
+
+    TEST(CevTransition, IndexOneHalfIsTheAbsorbedBrownianMotion)
+    {
+        // nu = 1/2 is dimension 1: y' = sqrt(s) is y + G / sqrt(2) absorbed
+        // at 0, whose law the reflection principle gives in closed form.
+        const double sigma = 1.0 / std::sqrt(2.0);
+        for (const double u : {0.3, 4.0, 60.0})
+        {
+            const double y = std::sqrt(u);
+            const double p0 = 2.0 * normal_cdf(-y / sigma);
+            for (const double z : {-2.5, -0.6, 0.1, 1.2, 2.8})
+            {
+                const BesselQuantile q = absorbed_besq_quantile(u, 0.5, z, false);
+                if (normal_cdf(z) <= p0)
+                {
+                    EXPECT_EQ(q.s, 0.0) << "u=" << u << " z=" << z;
+                    continue;
+                }
+                const double v = std::sqrt(q.s);
+                const double cdf = p0 + (normal_cdf((v - y) / sigma) - normal_cdf(-y / sigma)) -
+                                   (normal_cdf((v + y) / sigma) - normal_cdf(y / sigma));
+                EXPECT_NEAR(cdf, normal_cdf(z), 1e-13) << "u=" << u << " z=" << z;
+            }
+        }
+    }
+
+    TEST(CevTransition, DerivativesMatchCentralDifferences)
+    {
+        // ds/du and ds/dnu by the implicit function theorem, in both
+        // evaluations, against a five-point difference of the quantile.
+        for (const double u : {0.8, 12.0, 35.0, 55.0, 400.0, 1e4})
+            for (const double nu : {0.5, 1.28125, 3.0})
+                for (const double z : {-1.8, -0.3, 0.5, 2.2})
+                {
+                    const BesselQuantile q = absorbed_besq_quantile(u, nu, z, true);
+                    if (q.s == 0.0)
+                        continue;
+                    auto s_at = [&](double uu, double nn)
+                    { return absorbed_besq_quantile(uu, nn, z, false).s; };
+                    const double hu = 1e-3 * u, hn = 1e-3 * nu;
+                    const double du = (-s_at(u + 2 * hu, nu) + 8 * s_at(u + hu, nu) - 8 * s_at(u - hu, nu) +
+                                       s_at(u - 2 * hu, nu)) /
+                                      (12 * hu);
+                    const double dn = (-s_at(u, nu + 2 * hn) + 8 * s_at(u, nu + hn) - 8 * s_at(u, nu - hn) +
+                                       s_at(u, nu - 2 * hn)) /
+                                      (12 * hn);
+                    EXPECT_NEAR(q.ds_du, du, 1e-6 * std::abs(du) + 1e-9) << "u=" << u << " nu=" << nu << " z=" << z;
+                    EXPECT_NEAR(q.ds_dnu, dn, 1e-6 * std::abs(dn) + 1e-9) << "u=" << u << " nu=" << nu << " z=" << z;
+                }
+    }
+
+    TEST(CevTransition, IsContinuousAcrossItsTwoEvaluations)
+    {
+        for (const double z : {-2.0, -0.5, 0.7, 2.5})
+        {
+            const double below = absorbed_besq_quantile(40.0 * (1.0 - 1e-12), 1.28125, z, false).s;
+            const double above = absorbed_besq_quantile(40.0 * (1.0 + 1e-12), 1.28125, z, false).s;
+            EXPECT_NEAR(below, above, 1e-11 * above) << "z=" << z;
+        }
+    }
+
+    TEST(SABRSimModel, AdjointsMatchBumpsNearTheBoundary)
+    {
+        // BENCHOP set II's low forward and high vol of vol, on 3 years:
+        // paths absorbed, paths through the mixture and through the
+        // expansion. Every adjoint of the call against a common-random-number
+        // central bump over the same 200 paths.
+        const double F0 = 0.07, alpha0 = 0.4, beta = 0.5, rho = -0.6, nu = 0.8, Tm = 3.0, K = 0.07;
+        EuroCallT<Number> product(K, Tm);
+        std::mt19937_64 gen(17);
+        std::normal_distribution<double> normal;
+        SABRSimModel<Real> probe(F0, 0.0, alpha0, beta, rho, nu);
+        probe.init(product.timeline(), product.defline());
+        std::vector<std::vector<double>> draws(200, std::vector<double>(probe.sim_dim()));
+        for (auto &z : draws)
+            for (double &x : z)
+                x = normal(gen);
+
+        auto price_real = [&](const double p[4])
+        {
+            EuroCallT<Real> call(K, Tm);
+            SABRSimModel<Real> m(p[0], 0.0, p[1], beta, p[2], p[3]);
+            m.init(call.timeline(), call.defline());
+            Scenario<Real> path;
+            allocate_scenario(path, call.defline(), m.n_underlyings());
+            std::vector<Real> out(1);
+            double sum = 0.0;
+            for (const auto &z : draws)
+            {
+                m.generate_path(std::span<const double>(z), path);
+                call.payoffs(path, out);
+                sum += out[0];
+            }
+            return sum / static_cast<double>(draws.size());
+        };
+
+        Tape tape;
+        TapeSwitch guard(tape);
+        Number f(F0), r(0.0), a(alpha0), c(rho), n(nu);
+        SABRSimModel<Number> model(f, r, a, beta, c, n);
+        model.init(product.timeline(), product.defline());
+        Scenario<Number> path;
+        allocate_scenario(path, product.defline(), model.n_underlyings());
+        std::vector<Number> out(1);
+        Number total(0.0);
+        for (const auto &z : draws)
+        {
+            model.generate_path(std::span<const double>(z), path);
+            product.payoffs(path, out);
+            total = total + out[0];
+        }
+        total = total / static_cast<double>(draws.size());
+        total.propagate_to_start();
+
+        const double base[4] = {F0, alpha0, rho, nu};
+        const double adjoints[4] = {f.adjoint(), a.adjoint(), c.adjoint(), n.adjoint()};
+        EXPECT_NEAR(total.value(), price_real(base), 1e-15);
+        for (int i = 0; i < 4; ++i)
+        {
+            const double h = 1e-6 * std::abs(base[i]);
+            double up[4], down[4];
+            for (int j = 0; j < 4; ++j)
+                up[j] = down[j] = base[j];
+            up[i] += h;
+            down[i] -= h;
+            const double bump = (price_real(up) - price_real(down)) / (2.0 * h);
+            EXPECT_NEAR(adjoints[i], bump, 1e-6 * std::abs(bump) + 1e-9) << "parameter " << i;
+        }
     }
 
 } // namespace quantModeling

@@ -311,8 +311,9 @@ namespace quantModeling
         { return hull_white_bermudan_swaption(b, m, {n, 8.0}); };
         const Real v1 = at(101), v2 = at(201), v3 = at(401);
         const Real ratio = (v1 - v2) / (v2 - v3);
-        EXPECT_GT(ratio, 3.0);
-        EXPECT_LT(ratio, 5.5);
+        // 3.93 with a breakpoint on each date's kink (#518), 3.52 without.
+        EXPECT_GT(ratio, 3.7);
+        EXPECT_LT(ratio, 4.3);
     }
 
     // ── Calibration ─────────────────────────────────────────────────────────
