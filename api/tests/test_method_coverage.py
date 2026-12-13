@@ -244,10 +244,6 @@ def _pde_agrees(product, pde, mc):
     if product.startswith("american"):
         # Longstaff-Schwartz is a lower bound: the American only from above
         assert mc.npv - 4 * mc.mc_std_error < pde.npv < mc.npv + 0.02 * pde.npv
-    elif product == "double-no-touch":
-        # the library's Monte Carlo conditions on both knock-outs of a close
-        # and comes out above (#467)
-        assert abs(pde.npv - mc.npv) < 4 * mc.mc_std_error + 0.03 * pde.npv
     else:
         _agree(pde, mc, rel=2e-3)
 
