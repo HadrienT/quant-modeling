@@ -4,6 +4,7 @@
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/equity/rough_bergomi_sim_model.hpp"
+#include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
 #include "quantModeling/models/hybrid/hull_white_equity_sim_model.hpp"
 #include "quantModeling/models/equity/bates_sim_model.hpp"
 #include "quantModeling/models/equity/bs_sim_model.hpp"
@@ -88,8 +89,13 @@ namespace quantModeling::scripting
         double hw_mean_reversion = 0.03;
         double hw_sigma = 0.01;
         double hw_rho = 0.0;
+        /// heston_hull_white: the variance's correlation with the short
+        /// rate (hw_rho is the equity's, heston.rho the equity-variance one).
+        double hw_rho_variance = 0.0;
         std::vector<double> curve_times;
         std::vector<double> curve_dfs;
+        /// heston_hull_white reads the same curve, hw_mean_reversion,
+        /// hw_sigma, the heston parameters and max_dt.
         /// hull_white: the directions its curve is differentiated in
         /// (CurveFactors: pillars x factors, row-major, and their labels);
         /// empty: one parallel factor.
@@ -125,6 +131,11 @@ namespace quantModeling::scripting
      *                   rates fitted to a discount curve, correlated
      *                   (models/hybrid/hull_white_equity_sim_model.hpp);
      *                   df(T) reads the simulated curve.
+     *  "heston_hull_white": Heston (variance by QE) under the same
+     *                   curve-fitted Hull-White rates, rho_{S,r} = hw_rho,
+     *                   rho_{v,r} = hw_rho_variance
+     *                   (models/hybrid/heston_hull_white_sim_model.hpp);
+     *                   prices only (T = Real), CPU only.
      *  "slv":           stochastic-local volatility -- the calibrated Heston
      *                   dynamics times a leverage L(S, t) calibrated so that
      *                   the marginals are the Dupire surface's
@@ -170,7 +181,8 @@ namespace quantModeling::scripting
         const ForwardCurve *fwd_curve = nullptr;
         if (s.forward_curve)
         {
-            if (s.spots.size() > 1 || s.model == "hull_white" || s.model == "short_rate")
+            if (s.spots.size() > 1 || s.model == "hull_white" || s.model == "heston_hull_white" ||
+                s.model == "short_rate")
                 throw InvalidInput("price_script: a forward curve is read by the single-underlying equity models "
                                    "(black_scholes, local_vol, heston, slv, rough_bergomi), not by '" +
                                    s.model + (s.spots.size() > 1 ? "' on several underlyings" : "'"));
@@ -262,6 +274,24 @@ namespace quantModeling::scripting
                 T(s.spot), T(s.dividend), T(s.vol), HullWhiteCurveModel(s.hw_mean_reversion, s.hw_sigma, curve),
                 s.hw_rho, CurveFactors{s.curve_factor_basis, s.curve_factor_labels});
         }
+        if (s.model == "heston_hull_white")
+        {
+            if constexpr (!std::is_same_v<T, Real>)
+                throw std::invalid_argument("price_script: heston_hull_white prices only (its QE variance step has "
+                                            "no adjoint form): use bump greeks");
+            else
+            {
+                if (s.curve_times.size() != s.curve_dfs.size())
+                    throw InvalidInput("price_script: heston_hull_white needs as many curve times as discount factors");
+                DiscountCurve curve = s.curve_times.empty()
+                                          ? DiscountCurve(s.rate)
+                                          : DiscountCurve(s.curve_times, s.curve_dfs, CurveExtrapolation::FlatForward);
+                return std::make_unique<HestonHullWhiteSimModel>(
+                    s.spot, s.dividend, mc::HestonParamsT<double>{h.v0, h.kappa, h.theta, h.xi, h.rho},
+                    HullWhiteCurveModel(s.hw_mean_reversion, s.hw_sigma, curve),
+                    HestonHullWhiteCorrelations{h.rho, s.hw_rho, s.hw_rho_variance}, s.max_dt);
+            }
+        }
         if (s.model == "short_rate")
         {
             if constexpr (!std::is_same_v<T, Real>)
@@ -290,7 +320,8 @@ namespace quantModeling::scripting
         }
         throw std::invalid_argument(
             "price_script: unknown model '" + s.model +
-            "' (expected 'black_scholes', 'local_vol', 'heston', 'slv', 'rough_bergomi' or 'hull_white')");
+            "' (expected 'black_scholes', 'local_vol', 'heston', 'slv', 'rough_bergomi', 'hull_white', "
+            "'heston_hull_white' or 'short_rate')");
     }
 
 } // namespace quantModeling::scripting
