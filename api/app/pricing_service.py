@@ -518,7 +518,10 @@ def _black_scholes(
 ):
     """Price and greeks of the library's vanilla products, the strike k of
     today's spot (they start today): Black-Scholes (Hull, ch. 15 and 26).
-    Greeks per unit of spot, of volatility and of rate; theta per year."""
+    Greeks per unit of spot, of volatility and of rate; theta per year.
+    Vanna (d delta / d sigma) and volga (d vega / d sigma) per unit of spot
+    and of volatility, as the Monte Carlo's second order gives them (Haug,
+    The Complete Guide to Option Pricing Formulas, ch. 2)."""
     k = float(terms["strike"])
     K = k * S
     sd = sigma * math.sqrt(T)
@@ -534,6 +537,8 @@ def _black_scholes(
                 delta=n * dq,  # the strike K fixed in money
                 gamma=0.0,
                 vega=0.0,
+                vanna=0.0,
+                volga=0.0,
                 rho=n * K * T * dr,
                 theta=n * (q * S * dq - r * K * dr),
             ),
@@ -554,6 +559,8 @@ def _black_scholes(
                 delta=w * dq * _norm_cdf(w * d1),
                 gamma=dq * _norm_pdf(d1) / (S * sd),
                 vega=S * dq * _norm_pdf(d1) * math.sqrt(T),
+                vanna=-dq * _norm_pdf(d1) * d2 / sigma,
+                volga=S * dq * _norm_pdf(d1) * math.sqrt(T) * d1 * d2 / sigma,
                 rho=w * K * T * dr * _norm_cdf(w * d2),
                 theta=theta,
             ),
@@ -571,6 +578,11 @@ def _black_scholes(
             delta=w * P * dr * _norm_pdf(d2) * dd2_dS,
             gamma=-w * P * dr * _norm_pdf(d2) * (d2 + sd) / (S * S * sd * sd),
             vega=w * P * dr * _norm_pdf(d2) * dd2_dsig,
+            # d/dS and d/dsigma of -w P e^{-rT} phi(d2) d1 / sigma, with
+            # dd1/dS = dd2/dS = 1/(S sd), dd1/dsigma = -d2/sigma and
+            # dd2/dsigma = -d1/sigma
+            vanna=-w * P * dr * _norm_pdf(d2) * (1.0 - d1 * d2) / (sigma * S * sd),
+            volga=-w * P * dr * _norm_pdf(d2) * (d1 * d1 * d2 - d1 - d2) / sigma**2,
             rho=P
             * dr
             * (-T * _norm_cdf(w * d2) + w * _norm_pdf(d2) * math.sqrt(T) / sigma),
@@ -606,7 +618,9 @@ def _price_scripted_analytic(
     digital is the strike derivative of that market price (the call or put
     spread's limit), so it carries the skew term, -vega x dsigma/dK, which a
     single vol misses. Typed, one flat vol: the plain Black-Scholes
-    formulas, the oracle of its Monte-Carlo.
+    formulas, the oracle of its Monte-Carlo. Vanna and volga are closed
+    forms too (issue 549), per unit of spot and of vol as the Monte Carlo's;
+    on the smile they move every strike's vol by one amount, as its vega.
 
     Started today, the strike is k of today's spot; already started, k of
     the start's close (WP 36, the state the past fixed); started later, a
@@ -724,7 +738,9 @@ def _rubinstein(product, k, S, r, q, sigma, t1, T):
     """A European struck at k of the spot on a later date t1 (Rubinstein,
     "Pricing Options with Path-Dependent Payoffs", 1991; Hull, ch. 26): under
     Black-Scholes it is e^{-q t1} S times the option at strike k on a spot of
-    1 over T - t1, so linear in S (gamma zero)."""
+    1 over T - t1, so linear in S (gamma zero): its vanna is the unit
+    option's vega and its volga S times the unit option's, the vol flat
+    over both periods."""
     tau = max(T - t1, 1e-6)
     unit, g, what = _black_scholes(product, {"strike": k}, 1.0, r, q, sigma, tau)
     w = math.exp(-q * t1)
@@ -732,6 +748,8 @@ def _rubinstein(product, k, S, r, q, sigma, t1, T):
         "delta": w * unit,
         "gamma": 0.0,
         "vega": S * w * g["vega"],
+        "vanna": w * g["vega"],
+        "volga": S * w * g["volga"],
         "rho": S * w * g["rho"],
     }
     return S * w * unit, greeks, f"forward-start {what} (Rubinstein)"
@@ -763,14 +781,18 @@ def _variance_swap_closed_form(
     drift = r - q - 0.5 * sigma * sigma
     ts = [0.0] + [e["t"] for e in events]
     expected = dexp_dsigma = dexp_dS = dexp_dr = 0.0
+    d2exp_dsigma2 = d2exp_dS_dsigma = 0.0
     for i, (a, b) in enumerate(zip(ts, ts[1:])):
         dt = b - a
         m = drift * dt + (math.log(S / prev) if i == 0 else 0.0)
         expected += sigma * sigma * dt + m * m
+        # dm/dsigma = -sigma dt
         dexp_dsigma += 2 * sigma * dt - 2 * m * sigma * dt
+        d2exp_dsigma2 += 2 * dt - 2 * m * dt + 2 * sigma * sigma * dt * dt
         dexp_dr += 2 * m * dt
         if i == 0:
             dexp_dS += 2 * m / S
+            d2exp_dS_dsigma += -2 * sigma * dt / S
     T = ts[-1]
     df = math.exp(-r * T)
     level = 252.0 * (realised + expected) / n
@@ -779,6 +801,8 @@ def _variance_swap_closed_form(
     greeks = {
         "delta": scale * dexp_dS,
         "vega": scale * dexp_dsigma,
+        "vanna": scale * d2exp_dS_dsigma,
+        "volga": scale * d2exp_dsigma2,
         "rho": -T * npv + scale * dexp_dr,
     }
     diagnostics = (
@@ -818,7 +842,10 @@ def _digital_on_the_smile(product, terms, S, r, q, rate, T, curve, smile_vol):
     -vega x dsigma/dK, that Black-Scholes at one vol misses (about 0.13 of
     the payout at the money on SPY, 2026-12-11). Its greeks and per-expiry
     risks are the same difference of the vanillas' exact ones, so they sum
-    as the price does: sticky strike, each vol held at its strike."""
+    as the price does: sticky strike, each vol held at its strike. Its vega,
+    vanna and volga are then the derivatives in a parallel shift of the
+    smile: every strike's vol moves by the same amount, the skew between
+    the two strikes held."""
     call = product == "digital-call"
     vanilla = "european-call" if call else "european-put"
     k = float(terms["strike"])

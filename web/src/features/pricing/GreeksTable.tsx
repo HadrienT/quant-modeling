@@ -2,7 +2,15 @@ import { NumberCell } from "@/shared/ui";
 import type { SmileDynamics } from "./deltaDynamics";
 import { DynamicsBadge } from "./DeltaDynamics";
 
-const GREEKS = ["delta", "gamma", "vega", "theta", "rho"] as const;
+const GREEKS = [
+	"delta",
+	"gamma",
+	"vega",
+	"theta",
+	"rho",
+	"vanna",
+	"volga",
+] as const;
 
 /** Each greek's name and unit, as the adjoint table gives them. */
 const GREEK_UNITS: Record<(typeof GREEKS)[number], [string, string]> = {
@@ -11,6 +19,9 @@ const GREEK_UNITS: Record<(typeof GREEKS)[number], [string, string]> = {
 	vega: ["Vega", "per 1.00 of vol (÷100 for one vol point)"],
 	theta: ["Theta", "per year (÷365 for one day)"],
 	rho: ["Rho", "per 1.00 of rate (÷10,000 for one bp)"],
+	// the analytic and PDE engines' (issue 549), in the Monte Carlo's units
+	vanna: ["Vanna", "d delta / d vol, per 1.00 of vol (÷100 for one vol point)"],
+	volga: ["Volga", "d vega / d vol, per 1.00 of vol (÷100 for one vol point)"],
 };
 
 /** A rates product's: the rate is the underlying, sigma the short rate's. */

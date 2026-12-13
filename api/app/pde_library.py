@@ -252,6 +252,8 @@ def price(req, placed=None) -> PricingResponse:
 
     with phase("engine"):
         result = qm.price_pde_local_vol(inp)
+        if inp.compute_greeks:
+            result["greeks"].update(_vol_second_order(inp, result["npv"]))
     response = ps._pricing_response_from_dict(result)
     bias = result.get("discretisation_bias")
     reason = (
@@ -267,6 +269,13 @@ def price(req, placed=None) -> PricingResponse:
             f"Its discretisation error is about {abs(bias):.2g}, estimated "
             "from coarser grids. "
             if bias is not None
+            else ""
+        )
+        + (
+            "Vanna and volga by central bumps of the vol by 1 point (a "
+            "parallel shift of the whole surface under local vol, as the "
+            "vega's), off the grid's delta and price. "
+            if inp.compute_greeks
             else ""
         )
         + "Monte Carlo stays available as a check."
@@ -295,13 +304,65 @@ def price(req, placed=None) -> PricingResponse:
     )
 
 
+#: The vol bump of vanna and volga: the C++ PDE's own vega bump (one vol
+#: point, pde::price_local_vol_pde), so the solves at sigma +- VOL_BUMP are
+#: those its vega differences.
+VOL_BUMP = 0.01
+
+
+def _vol_second_order(inp, npv: float) -> Dict[str, float]:
+    """Vanna and volga of the PDE (issue 549): the grid's delta and price
+    re-solved with the vol shifted by +-VOL_BUMP, per unit of spot and of
+    vol as the Monte Carlo's second order gives them,
+
+        vanna = (delta(sigma + h) - delta(sigma - h)) / 2h,
+        volga = (V(sigma + h) - 2 V(sigma) + V(sigma - h)) / h^2,
+
+    the volga being the central difference of the vega the PDE reports, on
+    the same three solves. The shift is the PDE vega's (shifted_vol in
+    pde_pricing.cpp): a flat vol moved by h, or every node of the local-vol
+    grid moved by h (its interpolation weights sum to one, so the surface
+    moves in parallel, floored at 1e-6 as the C++ floors it); the forward
+    curve and the grid's shape held.
+
+    Cost: two more calls, without their own bumps; each is one solve at the
+    grid's size plus the two coarser ones of the discretisation estimate (a
+    quarter and a sixteenth of its work), so about 2.6 fine solves against
+    the 5.3 of the priced call (the fine, its coarser two, two vega and two
+    rho solves): about half as long again."""
+    flat = len(inp.sigma_loc_flat) == 0
+    vol, grid = inp.vol, list(inp.sigma_loc_flat)
+    inp.compute_greeks = False
+    bumped = []
+    try:
+        for h in (VOL_BUMP, -VOL_BUMP):
+            if flat:
+                inp.vol = max(vol + h, 1e-6)  # as shifted_vol floors it
+            else:
+                inp.sigma_loc_flat = [v + h for v in grid]
+            bumped.append(qm.price_pde_local_vol(inp))
+    finally:
+        inp.compute_greeks = True
+        inp.vol = vol
+        if not flat:
+            inp.sigma_loc_flat = grid
+    up, down = bumped
+    h = VOL_BUMP
+    return {
+        "vanna": (up["greeks"]["delta"] - down["greeks"]["delta"]) / (2 * h),
+        "volga": (up["npv"] - 2 * npv + down["npv"]) / (h * h),
+    }
+
+
 def _knocked_out(req, script, hit, market, typed) -> PricingResponse:
     """A knock-out crossed on a past close: nothing left to pay."""
     from .schemas import Greeks
 
     return PricingResponse(
         npv=0.0,
-        greeks=Greeks(delta=0.0, gamma=0.0, vega=0.0, rho=0.0, theta=0.0),
+        greeks=Greeks(
+            delta=0.0, gamma=0.0, vega=0.0, rho=0.0, theta=0.0, vanna=0.0, volga=0.0
+        ),
         diagnostics=(
             f"knocked out: a past close {hit:.4f} since the start on "
             f"{req.start.isoformat()} crossed its barrier, so it pays nothing"
