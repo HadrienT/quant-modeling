@@ -541,23 +541,18 @@ namespace quantModeling
 
     TEST(RatesEngines, ShortRateMonteCarloCarriesAFirstOrderEulerBias)
     {
-        // The short-rate Monte Carlo steps r by Euler (CIR with reflection at
-        // 0) and discounts by trapezes, at most 1/252 a year. Against the exact
-        // prices it is biased high at first order in the step: CIR on
-        // Fusai-Roncoroni's T = 1, S = 2 call and Vasicek on an at-the-money
-        // 2y-into-7y call. The Gaussian models have exact transitions and CIR
-        // an exact non-central chi-square one. Pinned: #517.
+        // The short-rate Monte Carlo steps CIR by Euler with reflection at 0
+        // and discounts by trapezes, at most 1/252 a year. Against the exact
+        // price of Fusai-Roncoroni's T = 1, S = 2 call it is biased high at
+        // first order in the step. Pinned: #605 (the Gaussian models step
+        // exactly since #517, below).
         struct Case
         {
             std::string type;
             double a, b, sigma, r0, T, S, K, exact;
         };
-        const double va = 0.15, vb = 0.045, vs = 0.012, vr = 0.03;
-        const double vP2 = orc::vasicek_zcb(va, vb, vs, vr, 2.0), vP7 = orc::vasicek_zcb(va, vb, vs, vr, 7.0);
         const Case cases[] = {
-            {"cir", kFR.a, kFR.b, kFR.sigma, kFR.r0, 1.0, 2.0, 0.945136, 100.0 * kFR.zcb_call(1.0, 2.0, 0.945136)},
-            {"vasicek", va, vb, vs, vr, 2.0, 7.0, vP7 / vP2,
-             100.0 * orc::gaussian_zcb_option(true, vP7 / vP2, vP2, vP7, orc::gaussian_bond_vol(va, vs, 2.0, 7.0))}};
+            {"cir", kFR.a, kFR.b, kFR.sigma, kFR.r0, 1.0, 2.0, 0.945136, 100.0 * kFR.zcb_call(1.0, 2.0, 0.945136)}};
         for (const Case &c : cases)
         {
             double gaps[3], ses[3];
@@ -601,6 +596,51 @@ namespace quantModeling
             EXPECT_NEAR(gaps[0] / gaps[2], 4.0, 1.0) << c.type; // first order
             EXPECT_NEAR(gaps[0] / gaps[1], 2.0, 0.5) << c.type;
         }
+    }
+
+    TEST(RatesEngines, GaussianShortRateMonteCarloIsExact)
+    {
+        // Vasicek and Hull-White draw (r, its integral) exactly (#517), on the
+        // event dates only: an at-the-money 2y-into-7y call within 3 standard
+        // errors of the closed form at 1M paths, whatever max_dt. Euler was
+        // 3.06e-4 high (z = 10.5) at 1/252.
+        const double va = 0.15, vb = 0.045, vs = 0.012, vr = 0.03;
+        const double vP2 = orc::vasicek_zcb(va, vb, vs, vr, 2.0), vP7 = orc::vasicek_zcb(va, vb, vs, vr, 7.0);
+        const double K = vP7 / vP2;
+        const double exact = 100.0 * orc::gaussian_zcb_option(true, K, vP2, vP7, orc::gaussian_bond_vol(va, vs, 2.0, 7.0));
+        for (const std::string type : {"vasicek", "hull_white"})
+            for (const double max_dt : {1.0 / 252.0, 1.0})
+            {
+                ScriptRoute route;
+                route.valuation = Date::from_iso("2026-01-01");
+                route.maturity = 2.0;
+                route.model.model = "short_rate";
+                route.model.short_rate_type = type;
+                route.model.sr_a = va;
+                route.model.sr_b = vb; // Hull-White: theta = a b
+                route.model.sr_sigma = vs;
+                route.model.sr_r0 = vr;
+                route.model.max_dt = max_dt;
+                route.name = "bond call";
+                char k[32];
+                std::snprintf(k, sizeof k, "%.17g", K);
+                const std::string strike = k;
+                const Date valuation = route.valuation;
+                const int expiry = ticks_for(2.0), bond = ticks_for(7.0);
+                route.script = [strike, expiry, bond, valuation](const scripting::ScriptModelSpec &, int shift)
+                {
+                    return (valuation + expiry + shift).to_iso() + "\n    pays 100 * max(df(" +
+                           (valuation + bond).to_iso() + ") - " + strike + ", 0)\n";
+                };
+                PricingSettings settings;
+                settings.mc_paths = 1000000;
+                settings.mc_seed = 7;
+                settings.mc_device = ComputeDevice::Auto;
+                const auto mc = price_by_script(route, settings, false);
+                const std::string id = type + (max_dt < 0.5 ? "_dt1/252" : "_dt1");
+                record_margin("exact_" + id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
+                EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
+            }
     }
 
     TEST(RatesEngines, HullWhiteSwaptionMatchesHenrardTheorem2)
