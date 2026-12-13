@@ -4043,9 +4043,14 @@ export interface components {
         ModelCalibration: {
             /**
              * Flat Vol
-             * @description Flat Black-Scholes on a ticker: the at-the-money implied vol of the stored smile at the script's last date.
+             * @description Flat Black-Scholes on a ticker: the implied vol of the stored smile at the script's last date, read where flat_vol_point says (a library product's strike or touch level, as the analytic and PDE tabs read it; a script a user wrote, at the money).
              */
             flat_vol?: number | null;
+            /**
+             * Flat Vol Point
+             * @description Where flat_vol was read on the smile: the strike, the touch level or the money.
+             */
+            flat_vol_point?: string | null;
             heston?: components["schemas"]["HestonFit"] | null;
             leverage?: components["schemas"]["LeverageFit"] | null;
             /**

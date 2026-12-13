@@ -158,3 +158,45 @@ def test_flat_black_scholes_reads_a_touch_at_its_level(smile):
     level = pt.get("one-touch").params
     level = next(p.default for p in level if p.name == "level")
     assert f"at the touch level {level * smile.spot:.4f}" in pde.model_choice.reason
+
+
+@pytest.mark.parametrize("product", ["european-put", "digital-call"])
+def test_the_three_engines_price_one_black_scholes(smile, product):
+    # #595: the Monte Carlo's black_scholes reads the smile where the analytic
+    # and PDE tabs do (pde_library.smile_point), not at the money: a K = 85 %
+    # put agrees on all three within the MC's error, a 110 % digital on the
+    # PDE and the MC (the analytic digital is the smile's call spread, skew
+    # included since #555, which one flat vol does not price)
+    from test_market_vega import RATE, SNAP
+
+    strike = 0.85 if product == "european-put" else 1.1
+    req = dict(
+        product=product,
+        ticker="TEST",
+        rate=RATE,
+        valuation_date=SNAP,
+        terms={"strike": strike},
+        greeks_method="none",
+        model="black_scholes",
+    )
+    pde = ps.price_scripted_product(ScriptedProductRequest(**req, engine="pde"))
+    mc = ps.price_scripted_product(
+        ScriptedProductRequest(**req, engine="mc", n_paths=400_000, seed=5)
+    )
+    if product == "european-put":
+        exact = ps.price_scripted_product(
+            ScriptedProductRequest(**req, engine="analytic")
+        )
+        assert pde.npv == pytest.approx(exact.npv, rel=2e-4)
+    assert abs(mc.npv - pde.npv) < 4 * mc.mc_std_error + 2e-4 * pde.npv
+    where = mc.model_choice.calibration.flat_vol_point
+    assert where == f"at the option's strike {strike * smile.spot:.4f} and expiry"
+
+
+def test_the_smile_point_of_each_kind_of_product():
+    # #595: strike, touch level, the money, or undefined (a product the list
+    # does not hold, priced at the money by the Monte Carlo)
+    assert pde_library.smile_point("asian-call", {}) is None
+    assert pde_library.smile_point("double-no-touch", {})[1] is None
+    assert pde_library.smile_point("one-touch", {"level": 0.9})[1] == 0.9
+    assert pde_library.smile_point("european-call", {"strike": 1.2})[1] == 1.2

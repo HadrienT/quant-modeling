@@ -6332,8 +6332,20 @@
                 "type": "null"
               }
             ],
-            "description": "Flat Black-Scholes on a ticker: the at-the-money implied vol of the stored smile at the script's last date.",
+            "description": "Flat Black-Scholes on a ticker: the implied vol of the stored smile at the script's last date, read where flat_vol_point says (a library product's strike or touch level, as the analytic and PDE tabs read it; a script a user wrote, at the money).",
             "title": "Flat Vol"
+          },
+          "flat_vol_point": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where flat_vol was read on the smile: the strike, the touch level or the money.",
+            "title": "Flat Vol Point"
           },
           "heston": {
             "anyOf": [

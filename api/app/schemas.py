@@ -886,8 +886,15 @@ class ModelCalibration(BaseModel):
     rough_bergomi: Optional[RoughBergomiFit] = None
     flat_vol: Optional[float] = Field(
         None,
-        description="Flat Black-Scholes on a ticker: the at-the-money implied "
-        "vol of the stored smile at the script's last date.",
+        description="Flat Black-Scholes on a ticker: the implied vol of the "
+        "stored smile at the script's last date, read where flat_vol_point says "
+        "(a library product's strike or touch level, as the analytic and PDE "
+        "tabs read it; a script a user wrote, at the money).",
+    )
+    flat_vol_point: Optional[str] = Field(
+        None,
+        description="Where flat_vol was read on the smile: the strike, the "
+        "touch level or the money.",
     )
     rates_curve: Optional[str] = Field(
         None,

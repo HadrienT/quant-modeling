@@ -237,7 +237,7 @@ def price(req, placed=None) -> PricingResponse:
     )
     inp.compute_greeks = req.greeks_method != "none"
     if not typed and model == "black_scholes":
-        where, at = _flat_vol_point(spec, inp, lower, upper)
+        where, at = _flat_vol_point(req.product, req.terms, s0)
         from types import SimpleNamespace
 
         with phase("calibration"):
@@ -358,21 +358,42 @@ def _vol_second_order(inp, npv: float) -> Dict[str, float]:
     }
 
 
-def _flat_vol_point(spec: PdeProduct, inp, lower, upper):
-    """Where a flat Black-Scholes reads the smile (#558), and why: sticky
-    strike, as the analytic tab. A product with a strike -- a vanilla, a
-    digital, an American, a barrier call or put -- takes the vol at its
-    strike, the level its payoff turns on; a one-touch, at its level (it is
-    about two digitals struck there); a double no-touch, which has neither,
-    at the money. A barrier's own level is not otherwise priced in: flat
-    Black-Scholes has one vol, the local vol prices the smile between."""
+def smile_point(slug: str, terms: dict):
+    """Where a flat Black-Scholes reads the smile for a library product
+    (#558, #595), and why: sticky strike, as the analytic tab. A product
+    with a strike -- a vanilla, a digital, an American, a barrier call or
+    put -- takes the vol at its strike, the level its payoff turns on; a
+    one-touch, at its level (it is about two digitals struck there); a
+    double no-touch, which has neither, at the money. A barrier's own level
+    is not otherwise priced in: flat Black-Scholes has one vol, the local
+    vol prices the smile between.
+
+    Returns (where, fraction): the fraction of the initial level to read
+    the smile at (None: at the money), or None for a product outside
+    PDE_PRODUCTS, whose point is not defined here (the caller says it
+    stays at the money). `terms`: the request's, over the defaults."""
+    from . import product_templates
+
+    spec = PDE_PRODUCTS.get(slug)
+    if spec is None:
+        return None
+    defaults = {p.name: p.default for p in product_templates.get(slug).params}
+    t = {**defaults, **(terms or {})}
     if spec.payoff in ("vanilla", "digital"):
-        return f"at the option's strike {inp.strike:.4f} and expiry", inp.strike
-    level = lower if lower is not None and upper is None else None
-    level = upper if upper is not None and lower is None else level
-    if level is not None:
-        return f"at the touch level {level:.4f} and the expiry", level
+        return "at the option's strike {:.4f} and expiry", float(t["strike"])
+    if spec.lower is not None and spec.upper is None:
+        return "at the touch level {:.4f} and the expiry", float(t[spec.lower])
+    if spec.upper is not None and spec.lower is None:
+        return "at the touch level {:.4f} and the expiry", float(t[spec.upper])
     return "at the money (no strike, two levels) and the expiry", None
+
+
+def _flat_vol_point(slug: str, terms: dict, s0: float):
+    """smile_point in money: (where, strike), the strike None at the money."""
+    where, fraction = smile_point(slug, terms)
+    if fraction is None:
+        return where, None
+    return where.format(fraction * s0), fraction * s0
 
 
 def _knocked_out(req, script, hit, market, typed) -> PricingResponse:

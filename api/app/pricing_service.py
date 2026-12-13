@@ -1,3 +1,4 @@
+import contextvars
 import math
 import re
 import time
@@ -26,7 +27,6 @@ from .schemas import (
 )
 from . import cancellation, precision
 from .telemetry import tracer
-
 
 #: The path count at which the relative multilevel target is mlmc_rel_eps
 #: (#553): the Pricing page's default. A multilevel run has no path count of
@@ -1318,6 +1318,35 @@ def _settled_response(req, placed: Placed) -> PricingResponse:
     )
 
 
+#: Where the Monte-Carlo's flat Black-Scholes reads the smile for the
+#: library product being priced (#595): (where, fraction of the initial
+#: level or None at the money, the initial level or None for today's spot),
+#: set by _price_scripted_product around its Monte-Carlo routes, which reach
+#: price_script through several paths (parts, knock-out and last-step
+#: fallbacks). Unset: a script a user wrote, priced at the money.
+_SMILE_POINT: contextvars.ContextVar = contextvars.ContextVar(
+    "smile_point", default=None
+)
+
+
+def _flat_vol_of(req, market, valuation_date, start_today):
+    """The flat Black-Scholes vol of the Monte-Carlo and where it was read:
+    a library product at the point the analytic and PDE tabs read it
+    (pde_library.smile_point: its strike, its touch level, or the money),
+    so that the three engines price one Black-Scholes (#595); a script a
+    user wrote, or a library product outside that list, at the money."""
+    point = _SMILE_POINT.get()
+    if point is None:
+        where = "at the money and the script's last date"
+        return _atm_implied_vol(req, market, valuation_date, start_today), where
+    where, fraction, s0 = point
+    if fraction is None:
+        return _atm_implied_vol(req, market, valuation_date, start_today), where
+    strike = fraction * (market.spot if s0 is None else s0)
+    vol = _atm_implied_vol(req, market, valuation_date, start_today, strike=strike)
+    return vol, where.format(strike)
+
+
 def _price_scripted_product(req, template) -> PricingResponse:
     from . import product_templates
 
@@ -1352,6 +1381,22 @@ def _price_scripted_product(req, template) -> PricingResponse:
         if template.market == "rates":
             return _price_rates_on_the_curve(req)
         return _price_scripted_analytic(req, placed)
+    from . import pde_library
+
+    point = pde_library.smile_point(req.product, req.terms)
+    if point is None:
+        point = ("at the money and the script's last date", None)
+    s0 = None
+    if placed.fixings and req.start is not None:
+        s0 = (placed.fixings.get(req.start.isoformat()) or [None])[0]
+    token = _SMILE_POINT.set((*point, s0))
+    try:
+        return _price_scripted_mc(req, template, placed)
+    finally:
+        _SMILE_POINT.reset(token)
+
+
+def _price_scripted_mc(req, template, placed) -> PricingResponse:
     script = placed.script
     fields = req.model_dump(
         exclude={"product", "terms", "engine", "maturity", "expiry", "start"}
@@ -1874,8 +1919,9 @@ def price_script(
         k_grid, t_grid = market.K_grid, market.T_grid
         if model in ("black_scholes", "hull_white"):
             with phase("calibration"):
-                vol = _atm_implied_vol(req, market, valuation_date, start_today)
+                vol, where = _flat_vol_of(req, market, valuation_date, start_today)
             choice["calibration"]["flat_vol"] = vol
+            choice["calibration"]["flat_vol_point"] = where
     else:
         spot, dividend, vol = req.spot, req.dividend, req.vol
         k_grid, t_grid = [], []
