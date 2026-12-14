@@ -148,7 +148,7 @@ namespace quantModeling
             std::string script = "2026-07-01\n    alive = 1\n";
             for (int m = 1; m <= months; ++m)
             {
-                char date[16];
+                char date[32]; // room for any int the format could print (-Wformat-truncation)
                 std::snprintf(date, sizeof date, "20%02d-%02d-01", 26 + (6 + m) / 12, 1 + (6 + m) % 12);
                 script += std::string(date) + "\n    if spot() >= " + std::to_string(barrier) +
                           " then alive = 0 endIf\n";

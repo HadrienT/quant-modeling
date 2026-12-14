@@ -213,10 +213,14 @@ namespace quantModeling
                    p = 0.35, eta1 = 3.0, K = 100.0, Tm = 1.0;
         const double base_eta2 = 4.0;
         const double h = 1e-4;
-        // diffusion, poisson-uniform, then max_jumps_per_step (default 10)
-        // jump-slot draws
+        // diffusion, poisson-uniform, then the step's jump-slot draws: as
+        // many as the model's budget, which depends on lambda dt since #496
+        // (a hand-written 10 read past the end of z, caught by ASan)
+        EuroCallT<Real> sizing(K, Tm);
+        KouJumpDiffusionSimModel<Real> dims(S0, r, q, sigma, lambda, p, eta1, base_eta2);
+        dims.init(sizing.timeline(), sizing.defline());
         std::vector<double> z = {0.3, 0.95};
-        z.resize(2 + 10, -1.5); // a handful of "down" draws so >=1 jump lands and is exercised
+        z.resize(dims.sim_dim(), -1.5); // a handful of "down" draws so >=1 jump lands and is exercised
 
         EuroCallT<Number> product(K, Tm);
 
