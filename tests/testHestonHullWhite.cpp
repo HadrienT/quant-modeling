@@ -103,6 +103,11 @@ namespace quantModeling
         {
             return T.to_iso() + "\n    pays max(spot() - " + std::to_string(K) + ", 0)\n";
         }
+
+        std::string put(const Date &T, double K)
+        {
+            return T.to_iso() + "\n    pays max(" + std::to_string(K) + " - spot(), 0)\n";
+        }
     } // namespace
 
     TEST(HestonHullWhite, ReproducesBenchopSlvProblem3)
@@ -155,6 +160,55 @@ namespace quantModeling
             mx += log_dt[i] / 3.0, my += log_err[i] / 3.0;
         double sxy = 0.0, sxx = 0.0;
         for (std::size_t i = 0; i < log_dt.size(); ++i)
+            sxy += (log_dt[i] - mx) * (log_err[i] - my), sxx += (log_dt[i] - mx) * (log_dt[i] - mx);
+        const double slope = sxy / sxx;
+        std::cout << "[hhw] log-log slope " << slope << "\n";
+        EXPECT_GT(slope, 0.75);
+        EXPECT_LT(slope, 1.25);
+    }
+
+    TEST(HestonHullWhite, CorrelatedTimeStepErrorIsFirstOrderWithFellerViolated)
+    {
+        // BENCHOP-SLV problem 3's parameters (2 kappa theta / xi^2 = 0.04)
+        // with rho_{S,r} = -0.5 and rho_{v,r} = 0.5 (issue 616): no closed
+        // form, so the error is read against a run at dt = 1/32. With the
+        // cross terms as they were (the trapezoid of int sqrt(v), z_v's
+        // Gaussian copula unscaled) the at-the-money call moved by 0.072,
+        // 0.070, 0.048, 0.030 from dt = 0.625 to 0.039 (2^22 paths), a
+        // slope near 0.3: both cross terms erred by O(1) near v = 0. With
+        // their corrections (detail::HhwCouplingTable) the put's errors are
+        // 0.209, 0.125, 0.060, 0.027 at dt = 2.5 to 0.3125 (2026-12-14),
+        // a slope of 0.99. The put rather than the call: same bias (the
+        // discounted spot is a martingale of the scheme), less variance.
+        const Date T = kToday + 3650;
+        auto spec = benchop(100.0, 1.0 / 32);
+        spec.hw_rho = -0.5;
+        spec.hw_rho_variance = 0.5;
+        const auto ref = run(put(T, 100.0), spec, 1 << 22);
+        std::cout << "[hhw] problem 3, rho_sr = -0.5, rho_vr = 0.5, dt = 1/32: " << ref.npv() << " +- "
+                  << ref.std_error() << "\n";
+        const std::vector<double> dts{2.5, 1.25, 0.625, 0.3125};
+        std::vector<double> log_dt, log_err;
+        for (const double dt : dts)
+        {
+            spec.max_dt = dt;
+            const auto r = run(put(T, 100.0), spec, 1 << 22);
+            const double err = r.npv() - ref.npv();
+            const double noise = std::hypot(r.std_error(), ref.std_error());
+            std::cout << "[hhw] dt = " << dt << ": " << r.npv() << " +- " << r.std_error() << ", error " << err
+                      << " +- " << noise << "\n";
+            EXPECT_GT(err, 0.0) << "dt=" << dt; // the bias is from above
+            if (dt >= 1.0)
+                EXPECT_GT(err, 10.0 * noise) << "dt=" << dt;
+            log_dt.push_back(std::log(dt));
+            log_err.push_back(std::log(std::abs(err)));
+        }
+        const double n = static_cast<double>(dts.size());
+        double mx = 0.0, my = 0.0;
+        for (std::size_t i = 0; i < dts.size(); ++i)
+            mx += log_dt[i] / n, my += log_err[i] / n;
+        double sxy = 0.0, sxx = 0.0;
+        for (std::size_t i = 0; i < dts.size(); ++i)
             sxy += (log_dt[i] - mx) * (log_err[i] - my), sxx += (log_dt[i] - mx) * (log_dt[i] - mx);
         const double slope = sxy / sxx;
         std::cout << "[hhw] log-log slope " << slope << "\n";
