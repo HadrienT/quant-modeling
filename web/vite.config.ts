@@ -69,6 +69,9 @@ export default defineConfig({
 		environment: "jsdom",
 		setupFiles: ["./tests/setup.ts"],
 		css: false,
+		// Above the 5 s asyncUtilTimeout of tests/setup.ts, so that a test with
+		// several waits under machine load does not hit the 5 s default (#627).
+		testTimeout: 20000,
 		include: [
 			"src/**/*.{test,spec}.{ts,tsx}",
 			"tests/**/*.{test,spec}.{ts,tsx}",
