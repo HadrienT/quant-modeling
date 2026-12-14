@@ -167,6 +167,7 @@ target_sources(quantModeling
         src/models/equity/sabr_pde_2d.cpp
         src/models/equity/heston.cpp
         src/engines/analytic/heston_cos.cpp
+        src/engines/analytic/heston_hull_white_h1.cpp
         src/engines/mc/heston_qe.cpp
         src/engines/mc/rough_bergomi_hybrid.cpp
         src/engines/mc/rough_bergomi_surface.cpp
@@ -523,6 +524,7 @@ if(QM_BUILD_TESTS)
     tests/testLsm.cpp
     tests/testHybrid.cpp
     tests/testHestonHullWhite.cpp
+    tests/testHestonHullWhiteH1.cpp
     tests/testHybridCurveAdjoints.cpp
     tests/testCurveAwareBSSimModel.cpp
     tests/testRawVolSurface.cpp

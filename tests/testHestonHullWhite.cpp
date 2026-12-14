@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/core/date.hpp"
+#include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
@@ -103,6 +104,11 @@ namespace quantModeling
         {
             return T.to_iso() + "\n    pays max(spot() - " + std::to_string(K) + ", 0)\n";
         }
+
+        std::string put(const Date &T, double K)
+        {
+            return T.to_iso() + "\n    pays max(" + std::to_string(K) + " - spot(), 0)\n";
+        }
     } // namespace
 
     TEST(HestonHullWhite, ReproducesBenchopSlvProblem3)
@@ -160,6 +166,92 @@ namespace quantModeling
         std::cout << "[hhw] log-log slope " << slope << "\n";
         EXPECT_GT(slope, 0.75);
         EXPECT_LT(slope, 1.25);
+    }
+
+    TEST(HestonHullWhite, CorrelatedTimeStepErrorIsFirstOrderWithFellerViolated)
+    {
+        // BENCHOP-SLV problem 3's parameters (2 kappa theta / xi^2 = 0.04)
+        // with rho_{S,r} = -0.5 and rho_{v,r} = 0.5 (issue 616): no closed
+        // form, so the error is read against a run at dt = 1/32. With the
+        // cross terms as they were (the trapezoid of int sqrt(v), z_v's
+        // Gaussian copula unscaled) the at-the-money call moved by 0.072,
+        // 0.070, 0.048, 0.030 from dt = 0.625 to 0.039 (2^22 paths), a
+        // slope near 0.3: both cross terms erred by O(1) near v = 0. With
+        // their corrections (detail::HhwCouplingTable) the put's errors are
+        // 0.209, 0.125, 0.060, 0.027 at dt = 2.5 to 0.3125 (2026-12-14),
+        // a slope of 0.99. The put rather than the call: same bias (the
+        // discounted spot is a martingale of the scheme), less variance.
+        const Date T = kToday + 3650;
+        auto spec = benchop(100.0, 1.0 / 32);
+        spec.hw_rho = -0.5;
+        spec.hw_rho_variance = 0.5;
+        const auto ref = run(put(T, 100.0), spec, 1 << 22);
+        std::cout << "[hhw] problem 3, rho_sr = -0.5, rho_vr = 0.5, dt = 1/32: " << ref.npv() << " +- "
+                  << ref.std_error() << "\n";
+        const std::vector<double> dts{2.5, 1.25, 0.625, 0.3125};
+        std::vector<double> log_dt, log_err;
+        for (const double dt : dts)
+        {
+            spec.max_dt = dt;
+            const auto r = run(put(T, 100.0), spec, 1 << 22);
+            const double err = r.npv() - ref.npv();
+            const double noise = std::hypot(r.std_error(), ref.std_error());
+            std::cout << "[hhw] dt = " << dt << ": " << r.npv() << " +- " << r.std_error() << ", error " << err
+                      << " +- " << noise << "\n";
+            EXPECT_GT(err, 0.0) << "dt=" << dt; // the bias is from above
+            if (dt >= 1.0)
+                EXPECT_GT(err, 10.0 * noise) << "dt=" << dt;
+            log_dt.push_back(std::log(dt));
+            log_err.push_back(std::log(std::abs(err)));
+        }
+        const double n = static_cast<double>(dts.size());
+        double mx = 0.0, my = 0.0;
+        for (std::size_t i = 0; i < dts.size(); ++i)
+            mx += log_dt[i] / n, my += log_err[i] / n;
+        double sxy = 0.0, sxx = 0.0;
+        for (std::size_t i = 0; i < dts.size(); ++i)
+            sxy += (log_dt[i] - mx) * (log_err[i] - my), sxx += (log_dt[i] - mx) * (log_dt[i] - mx);
+        const double slope = sxy / sxx;
+        std::cout << "[hhw] log-log slope " << slope << "\n";
+        EXPECT_GT(slope, 0.75);
+        EXPECT_LT(slope, 1.25);
+    }
+
+    TEST(HestonHullWhite, H1HwApproximatesTheVarianceRatesCoupling)
+    {
+        // rho_{v,r} has no closed form; Grzelak-Oosterlee's H1-HW
+        // (heston_hull_white_h1.hpp) replaces sqrt(v) by its mean in the
+        // cross terms. Its price and the move from rho_{v,r} = -0.5 to +0.5
+        // against this model's: same sign, the size within H1-HW's own
+        // approximation. Measured 2026-12-14 on a flat 4 % curve (dt = 1/96,
+        // 2^20 paths): the move -0.992 here, -0.939 +- 0.026 by an
+        // independent full-truncation Euler at dt = 1/100 (8e6 paths),
+        // -0.864 by H1-HW, which also prices 0.1 % and 0.4 % above. Here
+        // (dt = 1/48): -0.992 against -0.890 (90 %), prices 40.988 / 41.014
+        // and 39.996 / 40.124 (MC / H1-HW). H1-HW thus underestimates the
+        // coupling by about 10 %: a calibration aid, not a pricer.
+        const Date T = kToday + 3650;
+        const DiscountCurve curve(curve_times(), curve_dfs(), CurveExtrapolation::FlatForward);
+        const double P = curve.discount(years(T)), F = 100.0 * std::exp(-0.01 * years(T)) / P;
+        double mc[2], mc_se[2], h1[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            const double rho_vr = i == 0 ? -0.5 : 0.5;
+            auto spec = hybrid(0.3, rho_vr, 0.5, 0.03);
+            spec.max_dt = 1.0 / 48;
+            const auto r = run(call(T, 100.0), spec, 1 << 20);
+            mc[i] = r.npv();
+            mc_se[i] = r.std_error();
+            h1[i] = h1hw_cos_prices(F, {100.0}, years(T), P, spec.heston, {0.05, 0.03, 0.3, rho_vr}, true)[0];
+            std::cout << "[hhw] rho_vr = " << rho_vr << ": MC " << r.npv() << " +- " << r.std_error() << ", H1-HW "
+                      << h1[i] << "\n";
+            EXPECT_NEAR(h1[i], mc[i], 6e-3 * mc[i]) << "rho_vr=" << rho_vr;
+        }
+        const double move_mc = mc[1] - mc[0], move_h1 = h1[1] - h1[0];
+        EXPECT_LT(move_mc, -10.0 * std::hypot(mc_se[0], mc_se[1]));
+        EXPECT_LT(move_h1, 0.0);
+        EXPECT_GT(move_h1 / move_mc, 0.75);
+        EXPECT_LT(move_h1 / move_mc, 1.0);
     }
 
     TEST(HestonHullWhite, VanishingVolOfVolIsBlackScholesUnderHullWhite)

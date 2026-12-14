@@ -32,8 +32,12 @@ export function RunPanel({ s }: { s: ScriptingForm }) {
 					recommendation={s.validate.data?.recommendation}
 					multi={s.n > 1}
 				/>
-				{s.model === "hull_white" && (
-					<HullWhiteFields value={s.hw} onChange={s.setHw} />
+				{(s.model === "hull_white" || s.model === "heston_hull_white") && (
+					<HullWhiteFields
+						value={s.hw}
+						onChange={s.setHw}
+						variance={s.model === "heston_hull_white"}
+					/>
 				)}
 				{s.n > 1 && (
 					<UnderlyingsFields n={s.n} market={s.market} u={s.underlyings} />

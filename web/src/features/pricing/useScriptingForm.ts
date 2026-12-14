@@ -15,7 +15,10 @@ import {
 	underlyingsRequest,
 	useUnderlyings,
 } from "./scripting/underlyings";
-import { DEFAULT_HULL_WHITE } from "./scripting/HullWhiteFields";
+import {
+	DEFAULT_HULL_WHITE,
+	hullWhiteRequest,
+} from "./scripting/hullWhite";
 import {
 	DEFAULT_VARIANCE_REDUCTION,
 	varianceReductionRequest,
@@ -54,6 +57,8 @@ export function useScriptingForm() {
 	const underlyings = useUnderlyings();
 	const n = useMemo(() => countUnderlyings(script), [script]);
 	const market = model !== "black_scholes" && model !== "hull_white";
+	// Heston-Hull-White prices only: its QE variance step has no adjoint.
+	const adjoint = model !== "heston_hull_white";
 
 	const price = usePricing({
 		endpoint: request ? "/price/scripted" : null,
@@ -82,14 +87,14 @@ export function useScriptingForm() {
 			day_count: dayCount,
 			fuzzy,
 			default_eps: Number(defaultEps),
-			greeks_method: greeks === "none" ? "none" : "aad",
-			...(greeks === "second" ? { second_order: true } : {}),
+			greeks_method: greeks === "none" || !adjoint ? "none" : "aad",
+			...(greeks === "second" && adjoint ? { second_order: true } : {}),
 			...varianceReductionRequest(vr),
 			n_paths: Number(nPaths),
 			seed: Number(seed),
 			...(device ? { device } : {}),
 			...(device && device !== "cpu" ? { rng: "philox" } : {}),
-			...(model === "hull_white" ? { hull_white: hw } : {}),
+			...hullWhiteRequest(model, hw),
 			...(startsToday ? { historical_fixings: {} } : {}),
 		});
 
@@ -100,7 +105,7 @@ export function useScriptingForm() {
 		...{ dayCount, setDayCount, fuzzy, setFuzzy, greeks, setGreeks },
 		...{ defaultEps, setDefaultEps, vr, setVr, nPaths, setNPaths },
 		...{ seed, setSeed, device, setDevice, model, setModel },
-		...{ ticker, setTicker, hw, setHw, underlyings, n, market },
+		...{ ticker, setTicker, hw, setHw, underlyings, n, market, adjoint },
 		...{ price, validate, r, error, diagnostic, submit },
 		validateScript: () =>
 			validate.mutate({

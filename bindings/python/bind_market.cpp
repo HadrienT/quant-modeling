@@ -247,10 +247,29 @@ static py::dict calibrate_sabr_slice_impl(
 // ── Stochastic-vol calibration: Heston on an implied-vol surface, then the
 //    SLV leverage on the Dupire grid of that same surface ───────────────────
 
+// The Hull-White rates of a Heston fit under stochastic rates (issue 616):
+// {mean_reversion, sigma, rho, rho_variance}; empty: deterministic rates.
+static std::optional<quantModeling::HullWhiteRatesForEquity>
+hull_white_rates_from_py(const std::map<std::string, double> &hw)
+{
+    if (hw.empty())
+        return std::nullopt;
+    const auto get = [&](const char *k)
+    {
+        const auto it = hw.find(k);
+        if (it == hw.end())
+            throw std::invalid_argument(std::string("hull_white: missing '") + k + "'");
+        return it->second;
+    };
+    return quantModeling::HullWhiteRatesForEquity{get("mean_reversion"), get("sigma"), get("rho"),
+                                                  get("rho_variance")};
+}
+
 static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
                                       const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols,
-                                      double spot, double rate, double dividend)
+                                      double spot, double rate, double dividend,
+                                      const std::map<std::string, double> &hull_white)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -264,7 +283,9 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
     HestonCalibration res;
     {
         py::gil_scoped_release release;
-        res = calibrate_heston(std::move(quotes), spot, rate, dividend);
+        const auto rates = hull_white_rates_from_py(hull_white);
+        res = rates ? calibrate_heston_hull_white(std::move(quotes), spot, rate, dividend, *rates)
+                    : calibrate_heston(std::move(quotes), spot, rate, dividend);
     }
 
     py::dict out;
@@ -292,7 +313,8 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
 // calibrated parameters give the calibration's own iv_rmse and iv_worst.
 static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols, double spot, double rate,
-                                      double dividend, const std::map<std::string, double> &heston)
+                                      double dividend, const std::map<std::string, double> &heston,
+                                      const std::map<std::string, double> &hull_white)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -316,7 +338,8 @@ static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const 
     std::vector<Real> errors;
     {
         py::gil_scoped_release release;
-        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend);
+        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend, {},
+                                               hull_white_rates_from_py(hull_white));
         errors = objective.implied_vol_errors(p);
     }
     double sum2 = 0.0, worst = 0.0;
@@ -667,12 +690,17 @@ void register_market(py::module_ &m)
           "(market/superbucket.hpp, essvi_superbucket; WP 30 E3).");
     m.def("calibrate_heston", &calibrate_heston_impl, py::arg("strikes"),
           py::arg("ttms"), py::arg("implied_vols"), py::arg("spot"), py::arg("rate"),
-          py::arg("dividend"),
+          py::arg("dividend"), py::arg("hull_white") = std::map<std::string, double>{},
           "Fit Heston (v0, kappa, theta, xi, rho) to an implied-vol surface by "
           "Levenberg-Marquardt on COS prices (market/heston_calibration.hpp). "
-          "iv_rmse / iv_worst are the exact implied-vol errors, in vol points.");
+          "iv_rmse / iv_worst are the exact implied-vol errors, in vol points. "
+          "hull_white = {mean_reversion, sigma, rho, rho_variance}: Heston under "
+          "those Hull-White rates, each quote priced by Grzelak-Oosterlee's "
+          "H1-HW approximation (calibrate_heston_hull_white); rho then stays "
+          "where the (S, v, r) correlation matrix is positive semi-definite.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
+          py::arg("hull_white") = std::map<std::string, double>{},
           "Implied-vol errors (model - market, vol points) of given Heston parameters on the surface "
           "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller.");
     m.def("rough_bergomi_iv_errors", &rough_bergomi_iv_errors_impl, py::arg("targets"), py::arg("xi_times"),
