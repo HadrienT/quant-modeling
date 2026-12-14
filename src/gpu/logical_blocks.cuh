@@ -33,6 +33,10 @@ namespace quantModeling::gpu::detail
         const int n = device_count();
         if (n == 0)
             throw GpuUnavailable("GPU requested, but this server has no usable CUDA device");
+        // A compile-only process (issue #560) compiles script kernels and
+        // launches nothing: any other GPU run is unavailable there.
+        if (compile_only_arch() != 0)
+            throw GpuUnavailable("this process only compiles GPU kernels (QM_KERNEL_COMPILE_ONLY)");
         if (device < 0 || device >= n)
             throw GpuUnavailable("GPU " + std::to_string(device) + " requested, but this server has " +
                                  std::to_string(n) + " usable CUDA device(s)");

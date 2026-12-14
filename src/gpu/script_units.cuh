@@ -31,11 +31,15 @@ struct QmFrame
     const double *tm;
     const double *gK;
     const double *gT;
-    int nK, nT, grid0, reserved;
+    int nK, nT, grid0;
+    /// The forward curve's pillar j's adjoint at lpil[j * pil_stride]: the
+    /// launch's rows, so that the pillars' count is the request's data, not
+    /// the kernel's (issue #560).
+    int pil_stride;
     void *cell;
     void *hint; // the path's mc::GridHint: its last grid indices
     const double *gS; // the strike nodes' slope coefficients (GridView::slope)
-    double *lpil;     // the forward curve's pillars' adjoints, this path's (#361)
+    double *lpil;     // the forward curve's pillars' adjoints, this path's (#361, #560)
 };
 
 namespace quantModeling::gpu::detail
@@ -170,6 +174,12 @@ namespace quantModeling::gpu::detail
         std::int32_t *trail_count = nullptr;
         std::int32_t trail_cap = 0;
         long rows = 0;
+        /// The forward curve's pillar shifts the adjoint differentiates
+        /// (ir::PathLayout::n_pillars), pillar j's adjoint of the path at
+        /// pillar_adjoints[j * rows + row]: data, so that one kernel serves
+        /// every curve whatever its number of pillars (issue #560).
+        double *pillar_adjoints = nullptr;
+        int n_pillars = 0;
     };
 
 } // namespace quantModeling::gpu::detail

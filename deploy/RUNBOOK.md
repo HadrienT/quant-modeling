@@ -529,49 +529,55 @@ Depuis `~/quant-modeling-prod`. `dc` = `docker compose -f docker-compose.prod.ym
 
 ---
 
-## GPU script kernels: the cache on the data volume
+## GPU script kernels: compiled with the image, cached on the data volume
 
 (New content, in English as the repository's convention now asks.)
 
 The GPU prices a script with a kernel compiled at run time (about three
 seconds each, and a pricing with greeks needs two: the price's and the
-adjoint's). Compiled kernels are kept in `/app/data/kernels`
-(`QM_KERNEL_CACHE_DIR`, on the `qm_data` volume): a restart or a deployment
-reads them back. A kernel depends on the product's shape, the model and the
-market's layout: the forward curve and its number of pillars (WP 32), which
-changes with each day's option chain. So the warm-up (issue #403) works from
-the Pricing page's own requests, `api/app/page_requests.json` (every product
-at its defaults under each model the page offers; the front-end test
-`web/src/features/pricing/pageRequests.test.ts` writes it from the page's
-request builder and fails when it is out of date):
+adjoint's). A kernel depends on the product's shape, the model and the
+library's build only: the product's terms, its dates and the market's
+numbers -- the forward curve's number of pillars included since issue #560
+-- are data. So the known set is compiled once, **on the CPU, while the
+image builds** (issue #560):
 
-1. **Before the swap**: `scripts/deploy.sh` runs
-   `python -m api.app.kernel_warmup --page` in the new image while the old
-   container keeps serving (only when a container is running another image:
-   not on boot). It prices those requests on the default ticker's market and
-   prints `page shapes: N of M ready (K compiled), F failed, S s`. With the
-   kernels already on disk this takes a few minutes; after a change of the
-   embedded kernel, up to the 40 min timeout (`QM_PREWARM_TIMEOUT`).
-   `QM_PREWARM=0` in the environment of `deploy.sh` skips it.
-2. **At start** (`QM_KERNEL_WARMUP=1`): the page's requests again (default
-   ticker first, then the default model on every ticker with an option
-   chain), then the kernels a new image made stale, then the synthetic
-   seeds (typed inputs, the classic catalogue). Logs
-   `kernel warm-up, at start: ... page shapes ready ...` and
-   `kernel warm-up: ... rebuilt ..., ... seeds priced ...`.
-3. **Every 30 minutes** it looks for a ticker's new snapshot (data-ingest
-   adds one after the close) and prices that ticker's page requests again,
-   logged as `kernel warm-up, new snapshot of ...`.
+1. **Image build** (`web/Dockerfile.prod`, stage `kernel-builder`):
+   `python -m api.app.kernel_warmup --compile --arch 70 --out /app/kernels`
+   compiles every library product (`api/app/product_library/*.qms`, the
+   products of `api/app/page_requests.json`) under each model the Pricing
+   page offers and each run the page makes of it, on synthetic inputs with a
+   forward curve, in a compile-only process (`QM_KERNEL_COMPILE_ONLY=70`):
+   NVRTC and nvJitLink for sm_70, no GPU, no driver, nothing launched. It
+   prints `known set for sm_70: N runs, ... K kernels in /app/kernels, S s`
+   and the runs that failed (those then compile live). A BuildKit cache
+   mount keeps the previous build's kernels, so only the kernels a change
+   touched compile again. `QM_KERNEL_COMPILE_JOBS` (build arg, default 4)
+   bounds the parallel compilations.
+2. **Runtime**: the image's kernels are in `/app/kernels`
+   (`QM_KERNEL_BAKED_DIR`, read-only). A kernel the cache on the data volume
+   (`/app/data/kernels`, `QM_KERNEL_CACHE_DIR`) lacks is read there before it
+   is compiled, and copied into the cache.
+3. **At start** (`QM_KERNEL_WARMUP=1`): the kernels the cache holds from an
+   older build (the scripts users wrote) are compiled again from the source
+   stored with them, on the CPU, each read from `/app/kernels` when the image
+   has it. Nothing is priced and no GPU memory is taken. Logs
+   `kernel warm-up: N stale kernels rebuilt (...), the image's kernels in
+   /app/kernels, S s`.
 
-A library product's numbers are its terms, read as data by its kernel, so
-one kernel serves every term sheet. Nothing depends on the warm-up: a missing
-kernel is compiled by the request that needs it.
+`scripts/deploy.sh` no longer prices anything on the GPUs before the swap,
+and the API no longer prices the page's requests at start nor when a
+ticker's snapshot changes: the deployment's GPU warm-up held up to
+`QM_GPU_POOL_RETAIN_MB` per card for its own process (11.8 GB of the 32 GB
+after the reboot of 2026-12-11). Scripts a user writes, and kernels the known
+set does not cover (the `QM_OPTION_DATA=legacy` rollback's flat carry, for
+instance), are compiled by the request that needs them, a few seconds each.
 
-- The directory can be deleted at any time (`rm -rf` inside the volume): the
-  next start refills it in the background (about 6 minutes from empty on the
-  V100s: some 190 kernels; a minute when they are all on disk).
-- `QM_KERNEL_CACHE=0` turns the disk cache off; `QM_KERNEL_WARMUP=0` the
-  warm-up.
+- The cache directory can be deleted at any time (`rm -rf` inside the
+  volume): the image's kernels are read again from `/app/kernels`.
+- `QM_KERNEL_CACHE=0` turns the disk cache off (the image's kernels are then
+  not read either); `QM_KERNEL_WARMUP=0` the start-up rebuild.
+- To compile the known set by hand (on the server, outside Docker):
+  `QM_KERNEL_CACHE_DIR=/tmp/kernels python -m api.app.kernel_warmup --compile`.
 
 ## Scripting assistant: the Anthropic API key
 

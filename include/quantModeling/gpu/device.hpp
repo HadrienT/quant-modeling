@@ -26,8 +26,31 @@ namespace quantModeling::gpu
         using PricingError::PricingError;
     };
 
+    /// Thrown by a GPU script run in a compile-only process (below) once the
+    /// kernels it needs are compiled and stored in the kernel cache: nothing
+    /// was launched, so there is no result. Neither an InvalidInput nor a
+    /// GpuUnavailable: Auto must not take it for a reason to price on the CPU.
+    struct KernelsCompiledOnly : PricingError
+    {
+        using PricingError::PricingError;
+    };
+
     /// True when the library was compiled with the CUDA backend.
     bool compiled_with_cuda() noexcept;
+
+    /**
+     * The architecture of a compile-only process (70 for sm_70), 0 for any
+     * other (issue #560). QM_KERNEL_COMPILE_ONLY=70 (or sm_70), read once:
+     * the process then compiles the script kernels its GPU runs would need,
+     * with NVRTC and nvJitLink for that architecture, stores them in the
+     * kernel cache (QM_KERNEL_CACHE_DIR) and throws KernelsCompiledOnly
+     * instead of launching them. It never calls the CUDA driver nor the
+     * runtime's device functions: it runs where there is no GPU nor driver
+     * (the production image's build). device_count() is then 1, a device
+     * no run can reach; every other GPU entry point throws GpuUnavailable.
+     * Always 0 on a CPU-only build.
+     */
+    int compile_only_arch() noexcept;
 
     /// Usable CUDA devices, probed once (0 on a CPU-only build, with no
     /// driver, or with CUDA_VISIBLE_DEVICES empty).

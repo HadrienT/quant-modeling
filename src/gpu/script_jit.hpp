@@ -30,6 +30,11 @@
  * else $XDG_CACHE_HOME/quantmodeling/kernels, else
  * ~/.cache/quantmodeling/kernels; QM_KERNEL_CACHE=0 turns it off. A cache
  * that cannot be read or written is ignored: the script compiles.
+ *
+ * Issue #560: the production image is built with the Pricing page's kernels
+ * compiled on the CPU (QM_KERNEL_COMPILE_ONLY, gpu/device.hpp) into
+ * QM_KERNEL_BAKED_DIR, a read-only directory read when the cache lacks a
+ * kernel; a kernel found there is copied into the cache.
  */
 
 namespace quantModeling::gpu::jit
@@ -62,6 +67,12 @@ namespace quantModeling::gpu::jit
 
     /// The directory of the kernel cache on disk; empty when it is off.
     std::string disk_cache_dir();
+
+    /// The kernels the production image was built with (issue #560):
+    /// QM_KERNEL_BAKED_DIR, read-only. A kernel the cache lacks is read
+    /// there before it is compiled, and copied into the cache. Empty when
+    /// unset or when the cache is off.
+    std::string disk_baked_dir();
 
     /// What rebuild_stale() found in the cache directory.
     struct Rebuilt
