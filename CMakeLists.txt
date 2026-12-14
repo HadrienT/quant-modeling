@@ -373,6 +373,12 @@ if(QM_BUILD_CLI)
   target_link_libraries(qm_script_ir_adjoint_bench PRIVATE quantModeling)
   target_compile_definitions(qm_script_ir_adjoint_bench PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
+  # Issue #615: the page's multi-asset default under 'auto' (local vol on
+  # three Dupire surfaces, the CPU tape's adjoint), on the production's cores.
+  add_executable(qm_multi_asset_lv_bench benchmarks/multi_asset_local_vol_bench.cpp)
+  target_link_libraries(qm_multi_asset_lv_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_multi_asset_lv_bench PRIVATE
+    QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
   add_executable(qm_script_cpu_bench benchmarks/script_cpu_bench.cpp)
   target_link_libraries(qm_script_cpu_bench PRIVATE quantModeling)
   target_include_directories(qm_script_cpu_bench PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
@@ -400,6 +406,7 @@ if(QM_BUILD_TESTS)
     tests/testAADSecondOrder.cpp
     tests/testMultiAssetBSSimModel.cpp
     tests/testMultiAssetLocalVolSimModel.cpp
+    tests/testLocalVolStepAad.cpp
     tests/testLocalVolSimModel.cpp
     tests/testMlmc.cpp
     tests/testMertonJumpDiffusionSimModel.cpp

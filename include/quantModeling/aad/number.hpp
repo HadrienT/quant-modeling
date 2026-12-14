@@ -96,6 +96,28 @@ namespace quantModeling::aad
             node.arg_adjoints_[n] = Tape::is_multi() ? node_->adjoints_multi_ : &node_->adjoint();
         }
 
+        /// One node of N arguments whose value and local derivatives d value
+        /// / d args[i] the caller computed: a step worked out by hand on
+        /// doubles instead of recorded operation by operation (issue #615,
+        /// models/equity/local_vol_step_aad.hpp). An argument may appear
+        /// twice (its two derivatives add up on the backward sweep), and the
+        /// result may be assigned to one of the arguments: their nodes are
+        /// read before this returns.
+        template <std::size_t N>
+        static Number from_partials(double value, const Number *const (&args)[N], const double (&partials)[N])
+        {
+            Number out;
+            out.value_ = value;
+            out.node_ = tape->record_node<N>();
+            const bool multi = Tape::is_multi();
+            for (std::size_t i = 0; i < N; ++i)
+            {
+                out.node_->derivatives_[i] = partials[i];
+                out.node_->arg_adjoints_[i] = multi ? args[i]->node_->adjoints_multi_ : &args[i]->node_->adjoint();
+            }
+            return out;
+        }
+
         /// (Re-)registers this Number as a leaf, keeping its current value.
         /// Used to put a model's parameters on the tape at the start of a
         /// simulation (lot 17b).
