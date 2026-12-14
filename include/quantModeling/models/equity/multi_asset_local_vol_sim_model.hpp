@@ -5,6 +5,7 @@
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/correlation_factor.hpp"
+#include "quantModeling/models/equity/local_vol_step_aad.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
@@ -14,6 +15,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace quantModeling
@@ -71,12 +73,13 @@ namespace quantModeling
                                        "T_grid.size()");
             }
             chol_ = correlation_factor(corr, "MultiAssetLocalVolSimModel");
+            set_slopes();
             set_param_pointers();
         }
 
         /// params_ points into this object's members: a copy re-points them.
         MultiAssetLocalVolSimModel(const MultiAssetLocalVolSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), surfaces_(other.surfaces_), max_dt_(other.max_dt_), chol_(other.chol_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), surfaces_(other.surfaces_), max_dt_(other.max_dt_), chol_(other.chol_), slopes_(other.slopes_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_)
         {
             set_param_pointers();
         }
@@ -107,6 +110,8 @@ namespace quantModeling
             const std::size_t n = s0_.size();
             std::vector<T> S = s0_;
             std::vector<double> z(n);
+            // Each asset's last cell: the next step's search starts there.
+            std::vector<mc::GridHint> hints(n);
             Time t_prev = 0.0;
             std::size_t g = 0;
             for (std::size_t k = 0; k < sim_timeline_.size(); ++k)
@@ -122,8 +127,13 @@ namespace quantModeling
                     z[a] = acc;
                 }
                 g += n;
+                // On the tape, one node per asset and step instead of the
+                // lookup's ~29 (issue #615): the same value to the bit.
                 for (std::size_t a = 0; a < n; ++a)
-                    mc::local_vol_step(grid(a), r_, q_[a], S[a], t, dt, z[a]);
+                    if constexpr (std::is_same_v<T, aad::Number>)
+                        mc::local_vol_step_fused(grid(a), r_, q_[a], S[a], t, dt, z[a], &hints[a]);
+                    else
+                        mc::local_vol_step(grid(a), r_, q_[a], S[a], t, dt, z[a], &hints[a]);
                 t_prev = t;
 
                 const std::ptrdiff_t event = event_index_of_step_[k];
@@ -167,7 +177,20 @@ namespace quantModeling
         {
             const Surface &s = surfaces_[a];
             return {s.K_grid.data(), static_cast<int>(s.K_grid.size()), s.T_grid.data(),
-                    static_cast<int>(s.T_grid.size()), s.sigma_loc.data()};
+                    static_cast<int>(s.T_grid.size()), s.sigma_loc.data(), slopes_[a].data()};
+        }
+
+        /// Each grid's node_slopes(), once: the lookup reads them instead of
+        /// working out the strike slopes' four divisions every step (the
+        /// same expressions, so the same bits; GridView::slope).
+        void set_slopes()
+        {
+            slopes_.clear();
+            for (const Surface &s : surfaces_)
+                slopes_.push_back(mc::GridView<T>{s.K_grid.data(), static_cast<int>(s.K_grid.size()),
+                                                  s.T_grid.data(), static_cast<int>(s.T_grid.size()),
+                                                  s.sigma_loc.data()}
+                                      .node_slopes());
         }
 
         void set_param_pointers()
@@ -206,6 +229,7 @@ namespace quantModeling
         std::vector<Surface> surfaces_;
         Time max_dt_;
         Eigen::MatrixXd chol_;
+        std::vector<std::vector<double>> slopes_; ///< set_slopes(), one table per surface
 
         TimeLine timeline_;
         TimeLine sim_timeline_;

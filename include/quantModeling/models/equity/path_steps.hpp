@@ -342,14 +342,16 @@ namespace quantModeling::mc
     /// Euler step of the log-spot under local vol: S *= exp((r - q - σ²/2)dt + σ√dt z).
     /// Returns the step's variance of the log-spot, σ² dt, for the barrier
     /// monitoring of bridge_survival() (unused, it costs nothing).
-    /// `z` may be a T: a knock-out's conditioned draw (#369).
+    /// `z` may be a T: a knock-out's conditioned draw (#369). `hint`, when
+    /// given, starts the cell searches from the path's previous cell (the
+    /// same cell, so the same bits).
     template <class T, class Z = double>
     QM_HOST_DEVICE T local_vol_step(const GridView<T> &sigma_loc, const T &r, const T &q, T &S, double t,
-                                    double dt, const Z &z)
+                                    double dt, const Z &z, GridHint *hint = nullptr)
     {
         using std::exp;
         using std::sqrt;
-        const T sig = local_vol_bilinear(sigma_loc, S, t);
+        const T sig = local_vol_bilinear(sigma_loc, S, t, hint);
         const T drift = (r - q - 0.5 * sig * sig) * dt;
         const T vol_sqrt_dt = sig * sqrt(dt);
         S *= exp(drift + vol_sqrt_dt * z);
