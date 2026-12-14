@@ -215,7 +215,10 @@ namespace quantModeling
         /// With compute_greeks, the adjoint's whole report in
         /// PricingResult::risks: "rate", "div" (the dividend rho), and "vol"
         /// for a flat vol or "lvol[i,j]" per node of the surface (K_grid[i],
-        /// T_grid[j]), whose sum is the vega.
+        /// T_grid[j]), whose sum is the vega. Under the 2D PDE
+        /// (PdeStochVolInput, #614): "v0", "kappa", "theta", "xi", "rho",
+        /// "rate", "div" and, for SLV, "lev[i,j]" per leverage node
+        /// (lev_K_grid[i], lev_T_grid[j]).
         bool risk_report = false;
 
         /// Cash dividends (#566; blueprint/wp/33-pde.md §4.6): ex-dates

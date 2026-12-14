@@ -473,6 +473,7 @@ if(QM_BUILD_TESTS)
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEAdjoint.cpp
+    tests/testPDEAdjoint2D.cpp
     tests/testPDEBarrier.cpp
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
