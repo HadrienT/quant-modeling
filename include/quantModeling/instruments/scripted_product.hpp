@@ -689,6 +689,126 @@ namespace quantModeling
             return exercise_pilot_tree(path, *state.evaluator);
         }
 
+        /**
+         * @brief One thread's state for the dual (upper) bound of an
+         *        early-exercise script (engines/mc/lsm_dual.hpp): the pilot's
+         *        buffers, and the never-exercised run of the last outer path,
+         *        kept at the start of every event so that a sub-simulation
+         *        branching off that path restarts there.
+         */
+        struct DualState
+        {
+            std::unique_ptr<PilotState> pilot;
+            std::vector<typename scripting::Evaluator<T>::State> at_start; ///< tree evaluator
+            double never = 0.0;                                            ///< the outer path never exercised
+        };
+
+        std::unique_ptr<DualState> make_dual_state() const
+        {
+            if (!has_exercise_ || !policy_set_)
+                throw InvalidInput("dual bound: the script needs exercise() / call() and a fitted exercise rule");
+            auto s = std::make_unique<DualState>();
+            s->pilot = make_pilot_state();
+            return s;
+        }
+
+        /// The outer path of the dual bound: exercise_pilot's values, the
+        /// never-exercised run kept in `s` for dual_continuation.
+        ExercisePilotPath dual_outer(const Scenario<T> &path, DualState &s) const
+        {
+            ExercisePilotPath out = compiled_ ? exercise_pilot_compiled(path, s.pilot->buffers, s.pilot->scratch)
+                                              : exercise_pilot_tree(path, *s.pilot->evaluator, &s.at_start);
+            s.never = out.never;
+            return out;
+        }
+
+        /**
+         * @brief A sub-simulation of the dual bound: the value of `path`,
+         *        which coincides with the last dual_outer path on every event
+         *        before `first`, under the exercise rule from event `first`
+         *        on, the right unexercised before (Andersen & Broadie 2004).
+         *
+         * Restarts from the outer path's never-exercised state at the start
+         * of event `first`, so the events before it are not run again;
+         * `first` past the last event is the outer path never exercised.
+         */
+        double dual_continuation(const Scenario<T> &path, std::size_t first, DualState &s) const
+        {
+            return dual_restart(path, first, -1, s);
+        }
+
+        /// A sub-simulation of the dual bound: the value of `path` (as
+        /// dual_continuation's) with the right exercised at `event`, a date
+        /// where the outer path reached exercise() / call(). Its mean over
+        /// the sub-simulations is the value of exercising there, given the
+        /// path so far, when what exercising pays depends on what follows.
+        double dual_exercised(const Scenario<T> &path, std::size_t event, DualState &s) const
+        {
+            return dual_restart(path, event, static_cast<std::int64_t>(event), s);
+        }
+
+        /// A sub-simulation of the dual bound: the value of `path` (as
+        /// dual_continuation's) never exercised from event `first` on.
+        double dual_never(const Scenario<T> &path, std::size_t first, DualState &s) const
+        {
+            return dual_restart(path, first, -2, s);
+        }
+
+      private:
+        /// From the outer path's never-exercised state at the start of
+        /// `first`: under the rule (`at` = -1), never exercised (-2), or
+        /// exercised at event `at` (>= 0).
+        double dual_restart(const Scenario<T> &path, std::size_t first, std::int64_t at, DualState &s) const
+        {
+            const std::size_t n_events = events_.size();
+            if (first >= n_events)
+                return s.never;
+            if (!compiled_)
+            {
+                scripting::Evaluator<T> &ev = *s.pilot->evaluator;
+                if (at == -1)
+                    ev.set_exercise_policy(&policy_);
+                else if (at == -2)
+                    ev.set_exercise_never();
+                else
+                    ev.set_exercise_at(static_cast<std::size_t>(at));
+                ev.restore(s.at_start[first]);
+                for (std::size_t i = first; i < n_events; ++i)
+                    run_event(path, i, ev);
+                const double value = static_cast<double>(ev.payoff());
+                ev.set_exercise_policy(&policy_);
+                return value;
+            }
+            MachineBuffers &b = s.pilot->buffers;
+            const PilotScratch &w = s.pilot->scratch;
+            const std::size_t n_vars = static_cast<std::size_t>(program_.n_vars);
+            std::copy_n(w.vars.begin() + static_cast<std::ptrdiff_t>(first * n_vars), n_vars, b.vars.begin());
+            scripting::Machine<T> m{b.vars.data(), b.stack.data(), b.degrees.data(), b.if_slots.data(),
+                                    b.if_mode.data(), w.payoffs[first]};
+            const scripting::ProgramView view = program_.view();
+            const scripting::ExerciseView rule = exercise_view();
+            m.exercise = &rule;
+            if (at == -2)
+                m.exercise_mode = scripting::ExerciseMode::Never;
+            else if (at >= 0)
+            {
+                m.exercise_mode = scripting::ExerciseMode::AtEvent;
+                m.exercise_at = static_cast<std::int32_t>(at);
+            }
+            for (std::size_t i = first; i < n_events; ++i)
+            {
+                const Sample<T> &smp = path[i];
+                check_event_sizes(smp, i);
+                scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
+                                     smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
+                                     smp.forwards.data());
+            }
+            if (m.exercise_twice)
+                throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
+            return static_cast<double>(m.payoff);
+        }
+
+      public:
         /// The tree evaluator's per-thread state (bytecode off, or an early
         /// exercise the bytecode does not take): a copy of the product's evaluator -- its variables,
         /// baseline and settings, and the exercise rule it points to, which
@@ -929,12 +1049,17 @@ namespace quantModeling
         /// branch exercised at event e is the same path up to e, so it
         /// restarts there), then once per decision reached. Leaves `ev`
         /// under the product's rule.
-        ExercisePilotPath exercise_pilot_tree(const Scenario<T> &path, scripting::Evaluator<T> &ev) const
+        /// `keep`: where the states at the start of every event go (the
+        /// dual bound restarts its sub-simulations there); null: a local.
+        ExercisePilotPath exercise_pilot_tree(const Scenario<T> &path, scripting::Evaluator<T> &ev,
+                                              std::vector<typename scripting::Evaluator<T>::State> *keep = nullptr) const
         {
             using Eval = scripting::Evaluator<T>;
             ExercisePilotPath out;
             std::vector<typename Eval::ExerciseObservation> seen;
-            std::vector<typename Eval::State> at_start;
+            std::vector<typename Eval::State> local;
+            std::vector<typename Eval::State> &at_start = keep != nullptr ? *keep : local;
+            at_start.clear();
             at_start.reserve(events_.size());
             ev.set_exercise_never();
             ev.record_exercises(&seen);

@@ -189,6 +189,14 @@ namespace quantModeling
         PdeScheme pde_scheme = PdeScheme::Auto;
         /// The binomial engine's lattice (#487).
         TreeMethod tree_method = TreeMethod::CRR;
+        /// Early exercise (a script with exercise() / call(), #488), opt-in:
+        /// the Andersen-Broadie dual bound of the fitted rule
+        /// (engines/mc/lsm_dual.hpp) on this many outer paths, returned
+        /// next to the price (PricingResult::dual_bound). 0: off, nothing
+        /// computed, no number changes.
+        int lsm_dual_paths = 0;
+        /// Its sub-simulations per exercise date reached (antithetic pairs).
+        int lsm_dual_inner_paths = 500;
     };
 
     struct MarketView

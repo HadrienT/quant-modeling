@@ -297,7 +297,9 @@ namespace quantModeling
         // a regressed, suboptimal policy: it is a lower bound of the American put.
         // Measured on the 20 rows: 2 to 6 standard errors below the oracle (0.005
         // to 0.018), within noise of the paper's own LSM, with a standard error
-        // about four times smaller than theirs.
+        // about four times smaller than theirs. Issue #488 (testLsmDual): the
+        // Bermudan accounts for 0.003 to 0.009 of it, the rule for the rest; the
+        // rule's dual bound brackets the American on every row.
 
         struct LsmRow
         {
