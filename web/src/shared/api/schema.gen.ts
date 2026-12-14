@@ -3518,6 +3518,11 @@ export interface components {
             date: string;
             /** Market Value */
             market_value: number | null;
+            /**
+             * Pnl Since
+             * @description The daily P&L is measured from the portfolio's value on this earlier date, the business days in between having no mark; absent when it is measured from the previous business day.
+             */
+            pnl_since?: string | null;
         };
         /** HistoryRequest */
         HistoryRequest: {
@@ -4640,6 +4645,11 @@ export interface components {
             currency: string;
             /** Day Pnl Base */
             day_pnl_base: number | null;
+            /**
+             * Day Pnl Since
+             * @description The day P&L is measured from the position's mark on this earlier date, the previous business day having none; absent when it is measured from the previous business day.
+             */
+            day_pnl_since?: string | null;
             /** Fees Base */
             fees_base: number;
             /**
