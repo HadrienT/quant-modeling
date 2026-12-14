@@ -79,24 +79,24 @@ export function useScriptingForm() {
 	const startsToday = startsOnValuationDate(script, valuationDate);
 	// Price's request; Compile sends the same one.
 	const body = () => ({
-			script,
-			model,
-			...(n > 1 ? underlyingsRequest(n, market, underlyings) : single),
-			...rateRequest(ratePct),
-			valuation_date: valuationDate,
-			day_count: dayCount,
-			fuzzy,
-			default_eps: Number(defaultEps),
-			greeks_method: greeks === "none" ? "none" : "aad",
-			...(greeks === "second" ? { second_order: true } : {}),
-			...varianceReductionRequest(vr),
-			n_paths: Number(nPaths),
-			seed: Number(seed),
-			...(device ? { device } : {}),
-			...(device && device !== "cpu" ? { rng: "philox" } : {}),
-			...(model === "hull_white" ? { hull_white: hw } : {}),
-			...(startsToday ? { historical_fixings: {} } : {}),
-		});
+		script,
+		model,
+		...(n > 1 ? underlyingsRequest(n, market, underlyings) : single),
+		...rateRequest(ratePct),
+		valuation_date: valuationDate,
+		day_count: dayCount,
+		fuzzy,
+		default_eps: Number(defaultEps),
+		greeks_method: greeks === "none" ? "none" : "aad",
+		...(greeks === "second" ? { second_order: true } : {}),
+		...varianceReductionRequest(vr),
+		n_paths: Number(nPaths),
+		seed: Number(seed),
+		...(device ? { device } : {}),
+		...(device && device !== "cpu" ? { rng: "philox" } : {}),
+		...(model === "hull_white" ? { hull_white: hw } : {}),
+		...(startsToday ? { historical_fixings: {} } : {}),
+	});
 	const submit = () => setRequest(body());
 
 	return {

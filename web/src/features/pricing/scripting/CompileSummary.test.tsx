@@ -19,7 +19,9 @@ describe("CompileSummary", () => {
 		expect(screen.getByText("1 of 2 compiled · 4.21 s")).toBeInTheDocument();
 		const rows = screen.getAllByRole("listitem");
 		expect(rows[0]).toHaveTextContent("Pricecompiled3.10 s");
-		expect(rows[1]).toHaveTextContent("Adjoint, risksread from the cache2.40 ms");
+		expect(rows[1]).toHaveTextContent(
+			"Adjoint, risksread from the cache2.40 ms",
+		);
 	});
 
 	it("counts kernels found compiled as ready, without a time", () => {

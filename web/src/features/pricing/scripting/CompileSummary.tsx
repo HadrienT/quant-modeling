@@ -57,7 +57,9 @@ export function CompileSummary({ result }: { result: CompileResult }) {
 					))}
 				</ul>
 			) : null}
-			{result.note && <p className="text-xs text-ink-secondary">{result.note}</p>}
+			{result.note && (
+				<p className="text-xs text-ink-secondary">{result.note}</p>
+			)}
 		</section>
 	);
 }
