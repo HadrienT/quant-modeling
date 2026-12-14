@@ -164,6 +164,7 @@ target_sources(quantModeling
         src/instruments/rates/fixed_rate_bond.cpp
         src/models/equity/sabr.cpp
         src/models/equity/sabr_pde.cpp
+        src/models/equity/sabr_pde_2d.cpp
         src/models/equity/heston.cpp
         src/engines/analytic/heston_cos.cpp
         src/engines/mc/heston_qe.cpp
