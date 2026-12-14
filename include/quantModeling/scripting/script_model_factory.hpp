@@ -101,6 +101,11 @@ namespace quantModeling::scripting
         /// empty: one parallel factor.
         std::vector<double> curve_factor_basis;
         std::vector<std::string> curve_factor_labels;
+        /// Each factor's move of the mean reversion and of sigma
+        /// (CurveFactors, issue #320: a calibration followed); empty: none.
+        /// Non-empty also reports the risk to the mean reversion.
+        std::vector<double> curve_factor_mean_reversion;
+        std::vector<double> curve_factor_sigma;
         /// short_rate (WP 26 P3, the catalogue's rate products; prices only):
         /// "vasicek", "cir" or "hull_white" and their parameters, as the
         /// short-rate adapters read them; Euler steps of at most max_dt.
@@ -272,7 +277,9 @@ namespace quantModeling::scripting
                                       : DiscountCurve(s.curve_times, s.curve_dfs, CurveExtrapolation::FlatForward);
             return std::make_unique<HullWhiteEquitySimModel<T>>(
                 T(s.spot), T(s.dividend), T(s.vol), HullWhiteCurveModel(s.hw_mean_reversion, s.hw_sigma, curve),
-                s.hw_rho, CurveFactors{s.curve_factor_basis, s.curve_factor_labels});
+                s.hw_rho,
+                CurveFactors{s.curve_factor_basis, s.curve_factor_labels, s.curve_factor_mean_reversion,
+                             s.curve_factor_sigma, !s.curve_factor_mean_reversion.empty()});
         }
         if (s.model == "heston_hull_white")
         {

@@ -436,6 +436,37 @@ static py::dict hull_white_vol_errors_impl(std::vector<qm_::Time> dt, std::vecto
     return out;
 }
 
+// How Hull-White (a, sigma) calibrated to ATM swaption vols on one curve move
+// with the vols and the curve's zero rates (implicit function theorem at the
+// optimum, market/hull_white_calibration.hpp; issue #320): what turns the
+// risks to a and sigma into vegas to the quoted vols, and a DV01 into one
+// that follows the recalibration.
+static py::dict hull_white_calibration_sensitivity_impl(
+    std::vector<qm_::Time> times, std::vector<qm_::Real> dfs, qm_::Real mean_reversion, qm_::Real sigma,
+    const std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>> &quotes, int fixed_frequency,
+    int float_frequency, bool mean_reversion_fixed)
+{
+    const qm_::DiscountCurve curve = rate_curve(std::move(times), std::move(dfs));
+    const qm_::HullWhiteCurveModel model(mean_reversion, sigma, curve);
+    std::vector<qm_::SwaptionVolQuote> q;
+    for (const auto &[e, t, v] : quotes)
+        q.push_back({e, t, v});
+    const auto s = qm_::hull_white_calibration_sensitivity(model, q, fixed_frequency, float_frequency,
+                                                           mean_reversion_fixed);
+    const auto rows = [](const std::vector<std::array<qm_::Real, 2>> &x)
+    {
+        std::vector<std::pair<qm_::Real, qm_::Real>> out;
+        for (const auto &r : x)
+            out.emplace_back(r[0], r[1]);
+        return out;
+    };
+    py::dict out;
+    out["mean_reversion_free"] = s.mean_reversion_free;
+    out["to_vols"] = rows(s.to_vols);
+    out["to_zero_rates"] = rows(s.to_zero_rates);
+    return out;
+}
+
 // A swap and its swaptions on explicit dates (the script's own, issue 313
 // lot b2b): the single-curve Hull-White model the script simulates
 // (HullWhiteCurveModel on one curve, which both discounts and projects), so
@@ -481,6 +512,13 @@ static py::dict hull_white_swap_on_dates_impl(std::vector<qm_::Time> times, std:
 
 void register_rates(py::module_ &m)
 {
+    m.def("hull_white_calibration_sensitivity", &hull_white_calibration_sensitivity_impl, py::arg("times"),
+          py::arg("discount_factors"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("quotes"),
+          py::arg("fixed_frequency") = 1, py::arg("float_frequency") = 1, py::arg("mean_reversion_fixed") = false,
+          "How Hull-White (a, sigma), calibrated by calibrate_hull_white to the ATM normal vols "
+          "quotes [(expiry, tenor, vol)] on one curve (it discounts and projects), move at the "
+          "optimum: 'to_vols' [(da, dsigma) / d vol] per quote, 'to_zero_rates' [(da, dsigma) / d "
+          "zero rate] per curve pillar, 'mean_reversion_free' (False: a fixed or at a bound, da = 0).");
     m.def("hull_white_swap_on_dates", &hull_white_swap_on_dates_impl, py::arg("times"),
           py::arg("discount_factors"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("periods"),
           py::arg("strike"), py::arg("payer") = true, py::arg("notional") = 1.0,

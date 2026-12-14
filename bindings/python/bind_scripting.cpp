@@ -244,6 +244,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              bool second_order, bool terms_as_parameters,
                              const std::vector<double> &curve_factor_basis,
                              const std::vector<std::string> &curve_factor_labels,
+                             const std::vector<double> &curve_factor_mean_reversion,
+                             const std::vector<double> &curve_factor_sigma,
                              bool past_rights_unexercised, const std::string &variance_scheme,
                              bool knock_outs_as_thresholds, double time_limit,
                              const std::vector<double> &forward_times, const std::vector<double> &forwards,
@@ -338,6 +340,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
         spec.curve_dfs = curve_dfs;
         spec.curve_factor_basis = curve_factor_basis;
         spec.curve_factor_labels = curve_factor_labels;
+        spec.curve_factor_mean_reversion = curve_factor_mean_reversion;
+        spec.curve_factor_sigma = curve_factor_sigma;
     }
 
     scripting::ModelKind kind = scripting::ModelKind::BlackScholesFlatVol;
@@ -849,6 +853,8 @@ void register_scripting(py::module_ &m)
           py::arg("terms_as_parameters") = false,
           py::arg("curve_factor_basis") = std::vector<double>{},
           py::arg("curve_factor_labels") = std::vector<std::string>{},
+          py::arg("curve_factor_mean_reversion") = std::vector<double>{},
+          py::arg("curve_factor_sigma") = std::vector<double>{},
           py::arg("past_rights_unexercised") = false, py::arg("variance_scheme") = "euler",
           py::arg("knock_outs_as_thresholds") = false, py::arg("time_limit") = 0.0,
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
@@ -890,6 +896,9 @@ void register_scripting(py::module_ &m)
           "AAD risks: rate_vol (sigma, a held) and one per curve factor -- the pillar zero "
           "rates move by curve_factor_basis (pillars x factors, row-major) per unit of "
           "each factor named in curve_factor_labels; empty: one 'curve_parallel'. "
+          "curve_factor_mean_reversion / curve_factor_sigma: each factor's move of a and sigma "
+          "(a calibration followed: the risk to a swaption vol, or to a swap rate with a and sigma "
+          "recalibrated); given, the risks add 'mean_reversion' (a itself), last. "
           "model 'heston_hull_white': Heston (heston = {v0, kappa, theta, xi, rho}, the variance by QE "
           "whatever variance_scheme) under the same Hull-White rates, hull_white = {mean_reversion, sigma, "
           "rho (equity-rates), rho_variance (variance-rates)}; prices only (greeks by bump), CPU only. "

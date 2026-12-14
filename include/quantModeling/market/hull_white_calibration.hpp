@@ -5,6 +5,7 @@
 #include "quantModeling/market/discount_curve.hpp"
 #include "quantModeling/models/rates/hull_white_curve.hpp"
 
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -53,6 +54,42 @@ namespace quantModeling
                                               const std::vector<SwaptionVolQuote> &quotes,
                                               int fixed_frequency = 1, int float_frequency = 4,
                                               std::optional<Real> fixed_mean_reversion = std::nullopt);
+
+    /**
+     * @brief How a calibration of (a, σ) moves with what it was fitted to:
+     *        the swaption vols and the curve's zero rates (WP 23 §14.13, lot
+     *        X8; issue #320).
+     *
+     * At the optimum the gradient of the cost vanishes,
+     * F(θ; z, m) = J(θ, z)ᵀ W (v(θ, z) − m) = 0, v the model's vols and
+     * J = ∂v/∂θ, so by the implicit function theorem
+     * dθ/dm = (∂F/∂θ)⁻¹ JᵀW and dθ/dz = −(∂F/∂θ)⁻¹ ∂F/∂z. ∂F/∂θ keeps the
+     * second derivatives of the vols (two parameters do not fit six quotes:
+     * the residuals are not small). A mean reversion fixed, or at a bound of
+     * calibrate_hull_white, is frozen: its rows are 0. The derivatives of
+     * these smooth closed forms are central differences (error ~1e-9).
+     *
+     * The curve is the model's discount curve, which also projects (one
+     * curve, as the SOFR market of the library's swaps); a zero rate z_k is
+     * that of its k-th pillar, the curve rebuilt from the moved zero rates
+     * with its own extrapolation.
+     */
+    struct HullWhiteCalibrationSensitivity
+    {
+        /// False when a was fixed or sits at a bound: only σ moves.
+        bool mean_reversion_free = false;
+        /// (da, dσ) / d vol_j, one per quote.
+        std::vector<std::array<Real, 2>> to_vols;
+        /// (da, dσ) / d z_k, one per pillar of the model's discount curve.
+        std::vector<std::array<Real, 2>> to_zero_rates;
+    };
+
+    /// @throws InvalidInput without a quote, or when the vols do not
+    ///         determine a and σ separately (∂F/∂θ singular).
+    HullWhiteCalibrationSensitivity hull_white_calibration_sensitivity(const HullWhiteCurveModel &model,
+                                                                       const std::vector<SwaptionVolQuote> &quotes,
+                                                                       int fixed_frequency, int float_frequency,
+                                                                       bool mean_reversion_fixed);
 
 } // namespace quantModeling
 
