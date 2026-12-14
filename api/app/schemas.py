@@ -54,7 +54,30 @@ class HullWhiteInputs(BaseModel):
     sigma: float = Field(
         0.01, gt=0.0, le=0.1, description="Short-rate vol, rate units (0.01 = 100bp)."
     )
-    rho: float = Field(0.0, ge=-1.0, le=1.0, description="Equity-rates correlation.")
+    rho: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        description="Equity-rates correlation rho_{S,r}. 0 by default: no "
+        "traded instrument implies it.",
+    )
+    rho_historical: bool = Field(
+        False,
+        description="model='heston_hull_white' on a ticker: rho_{S,r} is the "
+        "historical estimate instead of `rho` -- weekly log returns of the "
+        "ticker against weekly changes of the 5-year Treasury yield over three "
+        "years (the xVA page's estimate), with its 95 % interval in the "
+        "response.",
+    )
+    rho_variance: float = Field(
+        0.0,
+        gt=-1.0,
+        lt=1.0,
+        description="model='heston_hull_white': the correlation rho_{v,r} of "
+        "the Heston variance with the short rate. 0 by default: no stored "
+        "series gives the variance's history to estimate it from, and at 0 "
+        "the H1-HW approximation the Heston fit uses is exact.",
+    )
     currency: Literal["USD", "EUR", "GBP", "CHF", "JPY"] = "USD"
     curve: Literal["government", "sofr", "flat"] = Field(
         "government",
@@ -220,6 +243,7 @@ class ScriptPricingInputs(BaseModel):
         "slv",
         "rough_bergomi",
         "hull_white",
+        "heston_hull_white",
     ] = Field(
         "auto",
         description=(
@@ -238,11 +262,18 @@ class ScriptPricingInputs(BaseModel):
             "dividend then come from the database. 'hull_white': the equity at a "
             "flat vol (as black_scholes) under stochastic Hull-White rates fitted "
             "to the government curve of `hull_white.currency`; df() in the script "
-            "reads the simulated curve (equity-rates hybrids, rates products)."
+            "reads the simulated curve (equity-rates hybrids, rates products). "
+            "'heston_hull_white': Heston under those Hull-White rates, its five "
+            "parameters fitted to the ticker's surface given the rates and the "
+            "correlations hull_white.rho and hull_white.rho_variance "
+            "(Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with "
+            "greeks_method='none' (no adjoint of its QE variance step)."
         ),
     )
     hull_white: Optional[HullWhiteInputs] = Field(
-        None, description="Parameters of model='hull_white' (defaults when omitted)."
+        None,
+        description="Parameters of model='hull_white' and model='heston_hull_white' "
+        "(defaults when omitted).",
     )
     model_overrides: Optional[ModelOverrides] = Field(
         None,
@@ -883,10 +914,44 @@ class RoughBergomiFit(BaseModel):
     mc_vol_error: float
 
 
+class ParameterSource(BaseModel):
+    """One parameter of a calibrated model and where its value comes from."""
+
+    name: str
+    value: float
+    source: str
+
+
+class HestonHullWhiteFit(BaseModel):
+    """model='heston_hull_white': Heston fitted to the stored surface under
+    the Hull-White rates and the two rates correlations, each quote priced
+    by Grzelak-Oosterlee's H1-HW approximation (C++
+    market/heston_calibration.hpp, calibrate_heston_hull_white).
+    iv_rmse / iv_worst: exact implied-vol errors of that approximation over
+    the fitted points, in vol (0.01 = one vol point)."""
+
+    iv_rmse: float
+    iv_worst: float
+    n_quotes: int
+    n_maturities: int
+    feller: bool = Field(..., description="2 kappa theta > xi^2.")
+    rho_bounds: List[float] = Field(
+        ...,
+        description="The interval rho_{S,v} was fitted in: the (S, v, r) "
+        "correlation matrix is positive semi-definite inside it.",
+    )
+    parameters: List[ParameterSource] = Field(
+        ...,
+        description="Every parameter of the model, Heston's and the rates', "
+        "with its source.",
+    )
+
+
 class ModelCalibration(BaseModel):
     ticker: str
     snapshot: date
     heston: Optional[HestonFit] = None
+    heston_hull_white: Optional[HestonHullWhiteFit] = None
     leverage: Optional[LeverageFit] = None
     rough_bergomi: Optional[RoughBergomiFit] = None
     flat_vol: Optional[float] = Field(
@@ -1026,9 +1091,16 @@ class ModelChoice(BaseModel):
         "slv",
         "rough_bergomi",
         "hull_white",
+        "heston_hull_white",
     ]
     model: Literal[
-        "black_scholes", "local_vol", "heston", "slv", "rough_bergomi", "hull_white"
+        "black_scholes",
+        "local_vol",
+        "heston",
+        "slv",
+        "rough_bergomi",
+        "hull_white",
+        "heston_hull_white",
     ]
     code: str = Field(
         ..., description="Stable key of the reason ('user' when chosen by hand)."

@@ -3367,6 +3367,40 @@ export interface components {
             xi: number;
         };
         /**
+         * HestonHullWhiteFit
+         * @description model='heston_hull_white': Heston fitted to the stored surface under
+         *     the Hull-White rates and the two rates correlations, each quote priced
+         *     by Grzelak-Oosterlee's H1-HW approximation (C++
+         *     market/heston_calibration.hpp, calibrate_heston_hull_white).
+         *     iv_rmse / iv_worst: exact implied-vol errors of that approximation over
+         *     the fitted points, in vol (0.01 = one vol point).
+         */
+        HestonHullWhiteFit: {
+            /**
+             * Feller
+             * @description 2 kappa theta > xi^2.
+             */
+            feller: boolean;
+            /** Iv Rmse */
+            iv_rmse: number;
+            /** Iv Worst */
+            iv_worst: number;
+            /** N Maturities */
+            n_maturities: number;
+            /** N Quotes */
+            n_quotes: number;
+            /**
+             * Parameters
+             * @description Every parameter of the model, Heston's and the rates', with its source.
+             */
+            parameters: components["schemas"]["ParameterSource"][];
+            /**
+             * Rho Bounds
+             * @description The interval rho_{S,v} was fitted in: the (S, v, r) correlation matrix is positive semi-definite inside it.
+             */
+            rho_bounds: number[];
+        };
+        /**
          * HestonOverrides
          * @description Hand-edited Heston parameters (issue 402): each one given replaces
          *     the calibrated value, the others stay calibrated. Feller is reported,
@@ -3601,10 +3635,22 @@ export interface components {
             mean_reversion: number;
             /**
              * Rho
-             * @description Equity-rates correlation.
+             * @description Equity-rates correlation rho_{S,r}. 0 by default: no traded instrument implies it.
              * @default 0
              */
             rho: number;
+            /**
+             * Rho Historical
+             * @description model='heston_hull_white' on a ticker: rho_{S,r} is the historical estimate instead of `rho` -- weekly log returns of the ticker against weekly changes of the 5-year Treasury yield over three years (the xVA page's estimate), with its 95 % interval in the response.
+             * @default false
+             */
+            rho_historical: boolean;
+            /**
+             * Rho Variance
+             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: no stored series gives the variance's history to estimate it from, and at 0 the H1-HW approximation the Heston fit uses is exact.
+             * @default 0
+             */
+            rho_variance: number;
             /**
              * Sigma
              * @description Short-rate vol, rate units (0.01 = 100bp).
@@ -4081,6 +4127,7 @@ export interface components {
              */
             flat_vol_point?: string | null;
             heston?: components["schemas"]["HestonFit"] | null;
+            heston_hull_white?: components["schemas"]["HestonHullWhiteFit"] | null;
             leverage?: components["schemas"]["LeverageFit"] | null;
             /**
              * Rates Curve
@@ -4121,7 +4168,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            model: "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description hull_white.curve = 'sofr': the SOFR curve and Hull-White calibrated to the traded swaptions. */
             rates_calibration?: components["schemas"]["HullWhiteRatesFit"] | null;
             /** Reason */
@@ -4130,7 +4177,7 @@ export interface components {
              * Requested
              * @enum {string}
              */
-            requested: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            requested: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description Set when model_overrides replaced calibrated parameters: which, their calibrated values, and the repricing error before and after. The price is then not market-consistent. */
             scenario?: components["schemas"]["ModelScenario"] | null;
             /**
@@ -4324,6 +4371,18 @@ export interface components {
             probability: number | null;
             /** Splits */
             splits: number;
+        };
+        /**
+         * ParameterSource
+         * @description One parameter of a calibrated model and where its value comes from.
+         */
+        ParameterSource: {
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Value */
+            value: number;
         };
         /** Participation */
         Participation: {
@@ -5871,7 +5930,7 @@ export interface components {
             historical_fixings?: {
                 [key: string]: number[];
             } | null;
-            /** @description Parameters of model='hull_white' (defaults when omitted). */
+            /** @description Parameters of model='hull_white' and model='heston_hull_white' (defaults when omitted). */
             hull_white?: components["schemas"]["HullWhiteInputs"] | null;
             /**
              * Importance Sampling
@@ -5912,11 +5971,11 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
-            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
             model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
@@ -6231,7 +6290,7 @@ export interface components {
              * @enum {string}
              */
             greeks_method: "none" | "aad";
-            /** @description Parameters of model='hull_white' (defaults when omitted). */
+            /** @description Parameters of model='hull_white' and model='heston_hull_white' (defaults when omitted). */
             hull_white?: components["schemas"]["HullWhiteInputs"] | null;
             /**
              * Importance Sampling
@@ -6271,11 +6330,11 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
-            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
             model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
