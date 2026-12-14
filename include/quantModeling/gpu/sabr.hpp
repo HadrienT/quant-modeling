@@ -12,11 +12,13 @@
  * @brief SABR paths on the GPU, one thread per path (issue #600).
  *
  * The step is SABRSimModel's own (models/equity/sabr_step.hpp): the vol's
- * exact lognormal step, then the forward conditional on the vol path by the
- * absorbed squared-Bessel quantile (models/equity/cev_transition.hpp), the
- * same code the CPU runs. Path p draws the gaussians the CPU route draws
- * for it: the PCG32 stream 0 of `seed` (RngFactory(seed).make(0)), skipped
- * to its 2 n_steps p-th uniform, then Box-Muller, z_f then z_v at each
+ * exact lognormal step through its mid-step bridge, then the forward
+ * conditional on the vol path by the Strang split around the absorbed
+ * squared-Bessel quantile (models/equity/cev_transition.hpp, issue #601),
+ * the same code the CPU runs. Path p draws the gaussians the CPU route
+ * draws for it: NormalBoxMuller on the PCG32 stream 0 of `seed`
+ * (RngFactory(seed).make(0)) from its 3 n_steps p-th gaussian on (the
+ * second half of a pair when that index is odd), z_f, z_v then z_m at each
  * step. Fed the same draws, CPU and GPU follow the same path to the
  * library's CPU/GPU tolerance (device libm; tests/gpu/testGpuSabr.cpp).
  *

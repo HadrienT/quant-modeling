@@ -316,22 +316,25 @@ namespace quantModeling
     TEST_F(GpuSabrTest, MatchesBenchopSlvSetsIAndII)
     {
         // tests/testSABRLiterature.cpp's check of the CPU, at its default
-        // step 1/50, on 1,000,000 paths. Set I (rho = 0) with F_T as control
-        // variate: within 3 standard errors of 1.3e-4 to 1.5e-4 (measured
-        // errors +2.5e-5 to +4.3e-5, 2026-12-13). Set II's own bias, the
-        // correlation shift taken once per step (+1.9e-4 at the money,
-        // measured there on 8 million paths; #601 works on it), is above the
-        // noise of these paths (standard errors 1.2e-4 to 1.3e-4, no control:
-        // F is a martingale only up to that bias): set II is held to 2.5e-4
-        // plus 3 standard errors (measured +1.8e-4 to +2.2e-4), a band around
-        // the known bias, not a check of exactness.
+        // step 1/50. Set I (rho = 0) on 1,000,000 paths with F_T as control
+        // variate: within 3 standard errors of 1.3e-4 to 1.5e-4. Set II
+        // (rho = -0.6) on 4,000,000 paths, no control (F is a martingale only
+        // up to the scheme's bias): within 3 standard errors of 6e-5, with no
+        // allowance for a bias since the symmetric split of the correlation
+        // shift (issue #601; +1.6e-6 at the money, std error 1.6e-5, on 64
+        // million paths; the Lie split before it was high by +1.9e-4). This
+        // seed's draw is a low one, -1.7e-4 at the money (2.7 standard
+        // errors): over seeds 1 to 12 on 4,000,000 paths each, the 48
+        // million paths are within +6.9e-6 (std error 1.8e-5), seed 8 the
+        // lowest of the twelve (2026-12-14). Kept, not swapped for a seed
+        // that passes by more.
         const double values[2][3] = {{0.221383196830866, 0.193836689413803, 0.166240814653231},
                                      {0.052450313614407, 0.046585753491306, 0.039291470612989}};
         int k = 0;
         for (const Params *p : {&kSetI, &kSetII})
         {
             const std::vector<double> K{benchop_strike(*p, 0), benchop_strike(*p, 1), benchop_strike(*p, 2)};
-            const Strip s = gpu_calls(*p, 1.0 / 50.0, 1000000, static_cast<uint64_t>(7 + k), K, k == 0);
+            const Strip s = gpu_calls(*p, 1.0 / 50.0, k == 0 ? 1000000 : 4000000, static_cast<uint64_t>(7 + k), K, k == 0);
             for (int i = 0; i < 3; ++i)
             {
                 const double err = s.price[static_cast<std::size_t>(i)] - values[k][i];
@@ -339,8 +342,7 @@ namespace quantModeling
                 std::cout << "[measure] gpu_benchop_" << p->name << "_" << i << std::setprecision(10)
                           << " price=" << s.price[static_cast<std::size_t>(i)] << " error=" << err << " se=" << se
                           << "\n";
-                const double allowed = k == 0 ? 3.0 * se : 2.5e-4 + 3.0 * se;
-                EXPECT_LT(std::abs(err), allowed) << p->name << " i=" << i;
+                EXPECT_LT(std::abs(err), 3.0 * se) << p->name << " i=" << i;
             }
             ++k;
         }
@@ -348,8 +350,9 @@ namespace quantModeling
 
     TEST_F(GpuSabrTest, ZeroCorrelationMeetsAntonovSpector)
     {
-        // At rho = 0 the scheme is exact up to the trapezoid on int alpha^2
-        // dt (1.5e-6 on set I at 1/50, testSABRLiterature.cpp): against
+        // At rho = 0 the scheme is exact up to the mid-point clock on int
+        // alpha^2 dt (second order, some 1e-6 on set I at 1/50, issue #601;
+        // testSABRLiterature.cpp): against
         // Antonov-Spector's exact price, within 3 standard errors of
         // 2,000,000 paths with F_T as control variate, on set I and on set
         // II's parameters at rho = 0 and T = 3 (the low forward: paths

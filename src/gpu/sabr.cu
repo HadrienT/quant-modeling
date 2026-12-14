@@ -36,20 +36,46 @@ namespace quantModeling::gpu
             const uint32_t p = blockIdx.x * blockDim.x + threadIdx.x;
             if (p >= a.n_paths)
                 return;
-            // The CPU route's stream: path p's 2 n_steps uniforms follow the
-            // previous paths' (engines/mc/path_distribution.cpp).
+            // The CPU route's stream (engines/mc/path_distribution.cpp):
+            // NormalBoxMuller's gaussians, 3 n_steps per path, path p's
+            // following the previous paths'. A pair of uniforms makes two
+            // gaussians, so a path starting at an odd gaussian index takes
+            // the second half of its first pair.
+            const uint64_t g0 = (a.first_path + p) * 3u * static_cast<uint64_t>(a.n_steps);
             Pcg32 rng(a.seed, 0);
-            rng.skip((a.first_path + p) * 2u * static_cast<uint64_t>(a.n_steps));
+            rng.skip(g0 / 2u * 2u);
+            double spare = 0.0;
+            bool has_spare = false;
+            if (g0 % 2u != 0u)
+            {
+                const double u1 = uniform01(rng);
+                const double u2 = uniform01(rng);
+                double z0 = 0.0;
+                box_muller(u1, u2, z0, spare);
+                has_spare = true;
+            }
+            auto gaussian = [&]() {
+                if (has_spare)
+                {
+                    has_spare = false;
+                    return spare;
+                }
+                const double u1 = uniform01(rng);
+                const double u2 = uniform01(rng);
+                double z0 = 0.0;
+                box_muller(u1, u2, z0, spare);
+                has_spare = true;
+                return z0;
+            };
             double F = a.f0, alpha = a.alpha0;
             Time t_prev = 0.0;
             for (int i = 0; i < a.n_steps; ++i)
             {
                 const Time t = a.times[i];
-                const double u1 = uniform01(rng);
-                const double u2 = uniform01(rng);
-                double z_f = 0.0, z_v = 0.0;
-                box_muller(u1, u2, z_f, z_v);
-                sabr_detail::step(a.c, F, alpha, t - t_prev, z_f, z_v);
+                const double z_f = gaussian(); // the forward's orthogonal shock
+                const double z_v = gaussian(); // the vol's increment over the step
+                const double z_m = gaussian(); // the vol's Brownian bridge at mid-step
+                sabr_detail::step(a.c, F, alpha, t - t_prev, z_f, z_v, z_m);
                 t_prev = t;
                 const int e = a.event_of_step[i];
                 if (e < 0)

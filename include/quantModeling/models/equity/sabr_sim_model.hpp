@@ -53,36 +53,67 @@ namespace quantModeling
      *   dY = (rho / nu) dalpha + sqrt(1 - rho^2) alpha dW - c alpha^2 / Y dt,
      *   c  = beta / (2 (1 - beta)),
      *
-     * since alpha dW2 = dalpha / nu. Each step applies the first term,
-     * known from the vol's own step, as a shift of Y, then the rest exactly:
-     * on the clock tau = (1 - rho^2) int alpha^2 dt, Y is a Bessel process of
+     * since alpha dW2 = dalpha / nu. The first term is known from the vol
+     * path, a shift of Y; the rest is solved exactly with alpha frozen: on
+     * the clock tau = (1 - rho^2) int alpha^2 dt, Y is a Bessel process of
      * dimension delta = 1 - beta / ((1 - beta)(1 - rho^2)) absorbed at 0
      * (the whole drift -c alpha^2 / Y sits on the orthogonal part's clock,
      * which is why delta depends on rho), sampled by inverting its exact
      * distribution function (models/equity/cev_transition.hpp) on the
-     * step's orthogonal gaussian. The integrated variance is the trapezoid
-     * on the step's two vol values. The step itself is sabr_step.hpp's, the
-     * one the GPU path kernel runs (src/gpu/sabr.cu, issue #600).
+     * step's orthogonal gaussian.
      *
-     * Hence: at rho = 0 the forward is the absorbed CEV run on the clock
-     * int alpha^2 dt, exact up to the trapezoid (measured unbiased within
-     * 8e-5 on BENCHOP-SLV set I at the default step); at rho != 0 the shift
-     * taken in one piece leaves a first-order error, eight times smaller
-     * than the former Euler step's on set II at the default step (+1.9e-4,
-     * +0.4 %, against +1.6e-3; 8 million paths). beta = 1 is lognormal given the vol path, F' = F exp(rho
-     * dalpha / nu - I / 2 + sqrt((1 - rho^2) I) z); beta = 0 is the absorbed
-     * Brownian motion (delta = 1). F = 0 is absorbing: once hit, it stays.
+     * The two are composed symmetrically (Strang splitting, issue #601):
+     * each step draws the vol at mid-step from its Brownian bridge, applies
+     * the shift accrued over the first half step, the Bessel step on the
+     * whole step's clock, then the shift accrued over the second half. The
+     * Bessel step freezes alpha at its mid-step value, clock (1 - rho^2)
+     * alpha_mid^2 dt, as the split's middle operator should. Taking the whole shift before the
+     * Bessel step (the scheme of #499, a Lie splitting, as in Chen,
+     * Oosterlee & van der Weide 2012) left an error of first order in the
+     * step at rho != 0: +1.7e-3, +7.5e-4 and +1.9e-4 at the money of
+     * BENCHOP-SLV set II (T = 10, rho = -0.6) at 1/4, 1/10 and 1/50.
+     * The symmetric step, measured on the GPU's paths (the same code) with
+     * 64 million paths, standard error 1.6e-5: +1.15e-3, +4.5e-4, +1.2e-4,
+     * +2.7e-5 and +1.6e-6 at the money at 1/2, 1/4, 1/10, 1/25 and 1/50,
+     * an observed order rising from 1.3 to 1.6 where the Lie step's was 1:
+     * set II is within noise at the default step. The mid-point clock
+     * against the other quadratures of int alpha^2 dt (64 million paths,
+     * 2026-12-14): on set II at 1/2, +1.15e-3 against +1.82e-3 by
+     * Simpson's rule on the three vol values and +3.61e-3 by the
+     * trapezoid; on set I (rho = 0, no shift) it costs more, -4.5e-4 at 1/2
+     * and -1.2e-4 at 1/4 against Simpson's -1.0e-4 and -3.3e-5 and the
+     * trapezoid's +1.1e-4 and +2.6e-5, but there at second order (-2.0e-5
+     * at 1/10, so some 1e-6 at 1/50) and on a price four times larger. One
+     * quadrature for every rho: a switch on rho would break the rho risk.
      *
-     * Draws: two gaussians per step, the forward's orthogonal shock and the
-     * vol's, both Brownian increments (brownian_layout), so Sobol's
-     * Brownian bridge and the multilevel engine's summed increments apply.
-     * The inverse distribution function is monotone in its gaussian, which
-     * is what couples a coarse multilevel step to its fine steps.
+     * At rho = 0 the shift vanishes and the forward is the absorbed CEV run
+     * on the clock sum alpha_mid^2 dt, whose transitions compose: exact up
+     * to that quadrature of the integrated variance (the mid-point rule on a
+     * vol mid-point drawn from its exact bridge). beta = 1 is lognormal
+     * given the vol path, F' = F exp(rho dalpha / nu - I / 2 + sqrt((1 -
+     * rho^2) I) z), with no splitting at all (I by Simpson's rule on the
+     * step's three vol values); beta = 0 is the absorbed Brownian motion
+     * (delta = 1). F = 0 is absorbing: once hit, it stays, including when
+     * either half of the shift takes Y below 0. The step itself is
+     * sabr_step.hpp's, the one the GPU path kernel runs (src/gpu/sabr.cu,
+     * issue #600).
+     *
+     * Draws: three gaussians per step, the forward's orthogonal shock, the
+     * vol's increment over the step and the vol's bridge at mid-step (W2 at
+     * dt/2 = W2(dt) / 2 + sqrt(dt) / 2 z), all laid out per step
+     * (brownian_layout), so Sobol's Brownian bridge and the multilevel
+     * engine's summed increments apply: the vol at the grid points depends
+     * on the increments only, so a coarse multilevel step sees exactly the
+     * fine steps' vol at its ends (its own mid-step bridge is an
+     * independent draw, a valid but looser coupling). The inverse
+     * distribution function is monotone in its gaussian, which is what
+     * couples a coarse multilevel step to its fine steps.
      *
      * Cost: one quantile per step, 0.3 to 3 us (cev_transition.hpp), where
      * the Euler step it replaced took some 0.03 us: the price of removing
      * its bias rather than shrinking it (Euler would need a step near 1/800
-     * to sit under the noise of 100,000 paths on set I).
+     * to sit under the noise of 100,000 paths on set I). The symmetric
+     * step adds one gaussian and two exponentials per step to it.
      *
      * AAD: the quantile is solved in double; its derivatives in u and in
      * the dimension's index come from the implicit function theorem and are
@@ -130,9 +161,10 @@ namespace quantModeling
 
             event_index_of_step_ = event_index_of_step(sim_timeline_, timeline_);
 
-            // Every fine-grid step draws two independent gaussians: the
-            // forward's orthogonal shock and the vol's.
-            sim_dim_ = 2 * sim_timeline_.size();
+            // Every fine-grid step draws three independent gaussians: the
+            // forward's orthogonal shock, the vol's increment and the vol's
+            // bridge at mid-step.
+            sim_dim_ = 3 * sim_timeline_.size();
         }
 
         /// Multilevel Monte Carlo (WP 26 §9.5): each max_dt step split into
@@ -149,10 +181,11 @@ namespace quantModeling
         const TimeLine &sim_timeline() const override { return sim_timeline_; }
         std::size_t sim_dim() const override { return sim_dim_; }
 
-        /// Every fine-grid step draws: the forward's orthogonal shock, then the vol's.
+        /// Every fine-grid step draws: the forward's orthogonal shock, the
+        /// vol's increment, then the vol's bridge at mid-step.
         BrownianLayout brownian_layout() const override
         {
-            return BrownianLayout{sim_timeline_, 2, 2};
+            return BrownianLayout{sim_timeline_, 3, 3};
         }
 
         void generate_path(std::span<const double> gaussians,
@@ -171,8 +204,9 @@ namespace quantModeling
             {
                 const Time t = sim_timeline_[i];
                 const double z_f = gaussians[g++]; // the forward's orthogonal shock
-                const double z_v = gaussians[g++]; // the vol's
-                sabr_detail::step(c, F, alpha, t - t_prev, z_f, z_v);
+                const double z_v = gaussians[g++]; // the vol's increment over the step
+                const double z_m = gaussians[g++]; // the vol's Brownian bridge at mid-step
+                sabr_detail::step(c, F, alpha, t - t_prev, z_f, z_v, z_m);
                 t_prev = t;
 
                 const std::ptrdiff_t event = event_index_of_step_[i];

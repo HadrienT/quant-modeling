@@ -400,22 +400,24 @@ namespace quantModeling
     } // namespace
 
     // Issue #499: the forward is stepped conditionally on the vol path, by
-    // the exact absorbed-CEV transition (models/equity/sabr_sim_model.hpp).
+    // the exact absorbed-CEV transition (models/equity/sabr_sim_model.hpp),
+    // between the two halves of the correlation shift since issue #601.
     // The Euler step it replaced was high by +0.42 % on set I and +3.6 % to
     // +4.0 % on set II at the default 1/50, 5 to 8 standard errors.
 
     TEST(SABRMonteCarlo, MatchesBenchopSlvSetIAtTheDefaultStep)
     {
-        // rho = 0: exact up to the trapezoid on int alpha^2 dt, whose error
-        // is 1.5e-6 at 1/50 (measured on common vol paths against 1/200).
+        // rho = 0: exact up to the mid-point clock on int alpha^2 dt, a
+        // second-order error, -2.0e-5 at 1/10 (64 million GPU paths, F_T as
+        // control variate, issue #601), so some 1e-6 at 1/50.
         expect_benchop_at_default_step(kSetI);
     }
 
     TEST(SABRMonteCarlo, MatchesBenchopSlvSetIIAtTheDefaultStep)
     {
-        // rho = -0.6: the correlation shift taken once per step leaves a
-        // first-order error, +1.9e-4 at the money (+0.4 %) at 1/50 with 8
-        // million paths, under the noise of 100,000 (std error ~1.9e-4).
+        // rho = -0.6: the symmetric split of the correlation shift (issue
+        // #601) leaves +1.6e-6 at the money at 1/50, standard error 1.6e-5
+        // on 64 million GPU paths (the Lie split before it: +1.9e-4).
         expect_benchop_at_default_step(kSetII);
     }
 
@@ -423,8 +425,9 @@ namespace quantModeling
     {
         // At rho = 0 the forward is the absorbed CEV run on the clock int
         // alpha^2 dt, and its transitions compose: the step only enters
-        // through the trapezoid, second order, +3.3e-5 at 1/4 (+1.4e-4 at
-        // 1/2), measured on common vol paths against 1/200, under the noise.
+        // through the mid-point clock, second order, -1.2e-4 at 1/4 (-4.5e-4
+        // at 1/2; 64 million GPU paths, F_T as control variate, issue #601),
+        // under the noise of these paths (std error ~4e-4).
         const auto mc = sabr_mc(kSetI, 0.25, 100000, 11);
         for (int i = 0; i < 3; ++i)
         {
@@ -437,15 +440,17 @@ namespace quantModeling
 
     TEST(SABRMonteCarlo, CorrelationShiftErrorShowsOnACoarseStep)
     {
-        // What the step still costs at rho != 0: on set II at 1/4 the price
-        // is high by 1.73e-3 at the money (8 million paths; 7.1e-4 at 1/10,
-        // 3.6e-4 at 1/25, 1.9e-4 at 1/50: first order). Pinned as a band
-        // around that value, so that a change of the scheme shows here.
-        const auto mc = sabr_mc(kSetII, 0.25, 100000, 13);
+        // What the step still costs at rho != 0 (issue #601): on set II at
+        // 1/2 the price is high by 1.147e-3 at the money (64 million GPU
+        // paths, the same step code, std error 1.6e-5), against 3.47e-3 when
+        // the whole shift came before the Bessel step (#499). Pinned within
+        // 4 standard errors of both runs, so that a change of the scheme
+        // shows here: 200,000 paths resolve it to about 8 standard errors.
+        const auto mc = sabr_mc(kSetII, 0.5, 200000, 13);
         const double bias = mc.values[1] - kSetII.value[1], se = mc.std_errors[1];
-        std::cout << "[measure] mc_II_quarter bias=" << bias << " se=" << se << "\n";
+        std::cout << "[measure] mc_II_half bias=" << bias << " se=" << se << "\n";
         EXPECT_GT(bias, 4.0 * se);
-        EXPECT_NEAR(bias, 1.73e-3, 4.0 * se + 2e-4);
+        EXPECT_NEAR(bias, 1.147e-3, 4.0 * std::hypot(se, 1.6e-5));
     }
 
     // ── rough Bergomi ──────────────────────────────────────────────────────
