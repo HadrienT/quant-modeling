@@ -1,6 +1,7 @@
 #ifndef GPU_SCRIPT_JIT_HPP
 #define GPU_SCRIPT_JIT_HPP
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -88,6 +89,24 @@ namespace quantModeling::gpu::jit
     /// changed the embedded kernel, the scripts seen before are ready before
     /// anyone asks for them. `stop`, when given, is polled between kernels.
     Rebuilt rebuild_stale(int device, const bool *stop = nullptr);
+
+    /// What prune_stale() did to the cache directory.
+    struct Pruned
+    {
+        int current = 0; ///< kernels linked with this build's kernel, kept
+        int recent = 0;  ///< stale ones used within the age limit, kept
+        int removed = 0; ///< stale ones (or abandoned temporaries) removed
+        std::uintmax_t removed_bytes = 0;
+        std::uintmax_t kept_bytes = 0;
+    };
+
+    /// The development cache's clean-up (issue #620): every kernel not
+    /// linked with this build's embedded kernel and not used for
+    /// `max_age_days` is removed, with the temporaries an interrupted write
+    /// left behind. A read touches its file, so the age is that of the last
+    /// use: another branch's or worktree's kernels survive while it runs.
+    /// Needs neither a device nor the driver; nothing compiles.
+    Pruned prune_stale(int max_age_days);
 
     /// The kernel `name` of `c`, loaded on `device` (made current), as a
     /// CUfunction; null and `why` when the module has no such kernel or

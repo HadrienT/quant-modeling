@@ -2,6 +2,7 @@
 
 #include "../support/cpu_gpu_tolerance.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -253,6 +254,75 @@ namespace quantModeling
         unsetenv("QM_KERNEL_CACHE");
         unsetenv("QM_KERNEL_CACHE_DIR");
         std::filesystem::remove_all(dir);
+    }
+
+    // Issue #620: the development cache keeps this build's kernels and those
+    // of older builds read within the age limit; an older build's kernel
+    // unused for longer, and a temporary an interrupted write left, go. A
+    // read refreshes its file's date.
+    TEST_F(GpuScriptJitTest, PruningKeepsTheCurrentAndRecentlyUsedKernels)
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("qm-kernel-prune-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        setenv("QM_KERNEL_CACHE_DIR", dir.c_str(), 1);
+        const std::string script = "2027-06-01\n    pays max(spot() - 103.4567, 0)\n";
+        const ScriptedProduct<Real> product(script, kCtx);
+        const auto price = [&]()
+        {
+            auto m = model(Dyn::BlackScholes, 1);
+            return simulate_script(product, *m, settings(SamplerKind::PseudoRandom));
+        };
+        gpu::forget_compiled_scripts();
+        EXPECT_NE(price().diagnostics.find("compiled in"), std::string::npos);
+        fs::path current;
+        for (const auto &entry : fs::directory_iterator(dir))
+            current = entry.path();
+        ASSERT_FALSE(current.empty());
+
+        const auto older_build = [&](const char *name)
+        {
+            const fs::path p = dir / name;
+            fs::copy_file(current, p);
+            std::fstream f(p, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(8); // the embedded kernel's hash
+            const char other[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+            f.write(other, sizeof other);
+            return p;
+        };
+        const auto days_ago = [](const fs::path &p, int days)
+        { fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::hours(24 * days)); };
+        const fs::path unused = older_build("0000000000000001-sm70.qmk");
+        const fs::path in_use = older_build("0000000000000002-sm70.qmk");
+        const fs::path abandoned = dir / "0000000000000003-sm70.qmk.tmp123";
+        const fs::path foreign = dir / "notes.txt";
+        std::ofstream(abandoned) << "half";
+        std::ofstream(foreign) << "not the cache's";
+        days_ago(unused, 10);
+        days_ago(in_use, 2);
+        days_ago(abandoned, 10);
+        days_ago(foreign, 10);
+        days_ago(current, 30); // this build's: kept whatever its age
+
+        const gpu::ScriptKernelsPruned r = gpu::prune_script_kernels(7);
+        EXPECT_EQ(r.current, 1);
+        EXPECT_EQ(r.recent, 1);
+        EXPECT_EQ(r.removed, 2);
+        EXPECT_GT(r.removed_bytes, 0u);
+        EXPECT_TRUE(fs::exists(current));
+        EXPECT_TRUE(fs::exists(in_use));
+        EXPECT_FALSE(fs::exists(unused));
+        EXPECT_FALSE(fs::exists(abandoned));
+        EXPECT_TRUE(fs::exists(foreign));
+
+        // A read refreshes the date.
+        gpu::forget_compiled_scripts();
+        EXPECT_NE(price().diagnostics.find("read from the kernel cache"), std::string::npos);
+        EXPECT_LT(fs::file_time_type::clock::now() - fs::last_write_time(current), std::chrono::hours(1));
+
+        unsetenv("QM_KERNEL_CACHE_DIR");
+        gpu::forget_compiled_scripts();
+        fs::remove_all(dir);
     }
 
     // Issue #560: the kernels the production image was built with

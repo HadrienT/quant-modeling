@@ -348,6 +348,20 @@ def reaches_kernels(build: Path, changed: list[str]) -> bool:
     return any(ninja_deps(build, t) & absolute for t in targets)
 
 
+def prune_kernel_cache(build: Path, console: "Console") -> None:
+    """Before the GPU suite, the kernel cache's clean-up (issue #620): the
+    cubins of older builds of the embedded script kernel that nothing read
+    for a week are removed, and a cold cache is announced -- every script
+    test then compiles its kernels again, which multiplies the suite's
+    time by about five."""
+    tool = build / "qm_kernel_cache"
+    if not tool.exists():
+        return
+    r = run([str(tool), "prune", "7"])
+    for line in r.stdout.splitlines():
+        console.say(f"GPU: {line}")
+
+
 def script_tests(changed: list[str]) -> set[str]:
     """The tests of the repository's scripts (scripts/tests/) a change
     reaches: a changed test itself, for scripts/<name>.py the tests named
@@ -1022,7 +1036,7 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
     steps: list[Step] = []
     if cpp_changed:
         targets = ["quantModeling_tests"] + (
-            ["quantModeling_gpu_tests"] if has_gpu_build else []
+            ["quantModeling_gpu_tests", "qm_kernel_cache"] if has_gpu_build else []
         )
         if not args.dry_run:
             b = Step(
@@ -1087,6 +1101,9 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
             gpu_sources, gpu_all = affected_tests(
                 build, "quantModeling_gpu_tests.dir", changed
             )
+            selected = gpu_all or reaches_kernels(build, changed) or gpu_sources
+            if selected and not args.dry_run:
+                prune_kernel_cache(build, console)
             if gpu_all or reaches_kernels(build, changed):
                 console.say(
                     "GPU: the change reaches the CUDA code -- the whole GPU suite"

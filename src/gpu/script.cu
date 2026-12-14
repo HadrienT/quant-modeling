@@ -891,6 +891,12 @@ namespace quantModeling::gpu
         return {r.current, r.rebuilt, r.failed};
     }
 
+    ScriptKernelsPruned prune_script_kernels(int max_age_days)
+    {
+        const jit::Pruned p = jit::prune_stale(max_age_days);
+        return {p.current, p.recent, p.removed, p.removed_bytes, p.kept_bytes};
+    }
+
     std::string script_kernel_cache_dir()
     {
         return jit::disk_cache_dir();

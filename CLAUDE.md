@@ -84,8 +84,15 @@ Copy `.env.placeholder` to `.env`.
 
 ## Tests: three levels
 
-Running everything after every change is slow (the GPU suite alone takes 4 to 7
+Running everything after every change is slow (the GPU suite alone takes about 9
 minutes, pytest 2.5, and each run rebuilds), and the CI runs everything anyway.
+The GPU suite takes 40 to 50 minutes once after any change to the embedded script
+kernel (`src/gpu/script_jit_kernel.cu` and the headers it includes, listed in
+`build-cuda/qm_script_jit_kernel_0.fatbin.d`, `core/types.hpp` and `utils/rng.hpp`
+among them): every cached cubin is then stale and each script test compiles its
+kernels again (#620). `test_affected.py` says so before the suite ("kernel cache:
+cold"), and prunes the cache first (`build-cuda/qm_kernel_cache prune 7`: an older
+build's kernels unused for a week).
 
 1. **While developing**: `scripts/test_affected.py`: the C++, GPU, API and front-end
    tests the files changed against `origin/main` can affect (selection rules in the
