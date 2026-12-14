@@ -9,6 +9,8 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <tuple>
+#include <utility>
 
 namespace quantModeling::pde
 {
@@ -383,6 +385,27 @@ namespace quantModeling::pde
             std::vector<Real> line_in_, line_out_;
         };
 
+        /// The largest leverage on the body of the distribution, F(t)
+        /// e^{-sd}, F(t), F(t) e^{+sd} at t = 0, T/2 and T, floored at 1
+        /// (#497): the factor the x domain widens by.
+        Real leverage_scale(const PdeModel2D &model, Time T, Real sd)
+        {
+            if (!model.leverage)
+                return 1.0;
+            Real m = 1.0;
+            std::vector<Real> S(3), L(3);
+            for (const Time t : {Time(0.0), 0.5 * T, T})
+            {
+                const Real F = model.curve.forward(t);
+                S = {F * std::exp(-sd), F, F * std::exp(sd)};
+                model.leverage(t, S, L);
+                for (Real l : L)
+                    if (std::isfinite(l))
+                        m = std::max(m, l);
+            }
+            return m;
+        }
+
         Real scheme_theta(AdiScheme s)
         {
             switch (s)
@@ -431,7 +454,13 @@ namespace quantModeling::pde
 
         // ── Grids ───────────────────────────────────────────────────────
         const Real vref = std::max({h.v0, h.theta, Real(1e-4)});
-        const Real sd = std::sqrt(vref * T);
+        // The spot's vol is L sqrt(v): where the leverage exceeds 1 on the
+        // body of the distribution, the domain widens by its largest value
+        // there, and the nodes with it, so that the spacing stays the same
+        // (#497). A leverage of at most 1 changes nothing.
+        const Real sd0 = std::sqrt(vref * T);
+        const Real lev_scale = leverage_scale(model, T, sd0);
+        const Real sd = sd0 * lev_scale;
         std::vector<Real> x_kinks;
         for (Real K : problem.kinks)
             if (K > 0.0)
@@ -452,12 +481,13 @@ namespace quantModeling::pde
             if (ko->has_upper())
                 anchors.push_back(xhb), hi = std::max(hi, xhb);
         }
-        lo -= settings.domain_stddevs * sd;
-        hi += settings.domain_stddevs * sd;
-        if (cont_lo)
-            lo = xlb;
-        if (cont_hi)
-            hi = xhb;
+        const Real lo_body = lo, hi_body = hi;
+        const auto ends = [&](Real s)
+        {
+            return std::pair<Real, Real>{cont_lo ? xlb : lo_body - settings.domain_stddevs * s,
+                                         cont_hi ? xhb : hi_body + settings.domain_stddevs * s};
+        };
+        std::tie(lo, hi) = ends(sd);
         std::vector<Real> centers;
         for (Real xk : x_kinks)
             if (xk > lo && xk < hi)
@@ -468,11 +498,30 @@ namespace quantModeling::pde
             centers.push_back(xhb);
         if (centers.empty())
             centers.push_back(0.0);
+        // The node density stays the leverage-free grid's (the same centers
+        // and alpha): the cells grow with the length the density gives the
+        // wider domain, J = sum_k alpha asinh((x - c_k) / alpha), so the
+        // spacing is the same at every x and the extra nodes sit in the
+        // extension.
+        const Real alpha = settings.x_concentration * sd0;
+        std::size_t x_intervals = settings.x_intervals;
+        if (lev_scale > 1.0)
+        {
+            const auto J = [&](Real x)
+            {
+                Real s = 0.0;
+                for (Real c : centers)
+                    s += alpha * std::asinh((x - c) / alpha);
+                return s;
+            };
+            const auto [lo0, hi0] = ends(sd0);
+            x_intervals = static_cast<std::size_t>(
+                std::lround(static_cast<Real>(x_intervals) * (J(hi) - J(lo)) / (J(hi0) - J(lo0))));
+        }
 
         PdeSolution2D sol;
         sol.spot_frame = spot_frame;
-        sol.xgrid = make_anchored_grid(lo, hi, centers, settings.x_concentration * sd, settings.x_intervals, anchors,
-                                       0.0);
+        sol.xgrid = make_anchored_grid(lo, hi, centers, alpha, x_intervals, anchors, 0.0);
         const Real vmax = std::max(settings.v_max_factor * vref, settings.v_max_floor);
         const bool v0_on_node = h.v0 > 0.0 && h.v0 < vmax;
         sol.vgrid = make_anchored_grid(0.0, vmax, {0.0}, v_alpha(settings.v_concentration, vmax, h), settings.v_intervals, {},

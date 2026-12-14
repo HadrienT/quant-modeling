@@ -59,7 +59,11 @@ namespace quantModeling::pde
         /// (Rannacher's idea for ADI, in 't Hout & Foulon 2010 §4).
         std::size_t damping_steps = 2;
         /// x's half-width in standard deviations of ln S at maturity, at the
-        /// larger of v0 and theta; the sinh alpha in the same units.
+        /// larger of v0 and theta; the sinh alpha in the same units. A
+        /// leverage above 1 on the body of the distribution (F(t) e^{+-1
+        /// sd} at t = 0, T/2, T) widens the half-width by its largest value
+        /// there, with cells added so that the spacing stays the same at
+        /// every x (#497).
         Real domain_stddevs = 6.0;
         Real x_concentration = 1.0;
         /// v's upper end: max(v_max_factor * max(v0, theta), v_max_floor).

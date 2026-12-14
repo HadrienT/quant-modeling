@@ -220,9 +220,12 @@ namespace quantModeling
     // The production default grid (400 x 200 x 200). The article's own ADI
     // reaches about 1e-4 on the calls (its figures 3 to 6). Measured on
     // 2026-12-13, with the v grid tightened below Feller (#498): calls within
-    // 1.11e-4 (A5 at S0 = 100; A3 at S0 = 100 fell from 2.9e-4 to 7.7e-5),
-    // double no-touch within 6.7e-5.
-    constexpr double kCallTolerance = 2e-4, kDntTolerance = 1e-4;
+    // 1.11e-4 (A5 at S0 = 100; A3 at S0 = 100 fell from 2.9e-4 to 7.7e-5).
+    // On 2026-12-14, with the x domain widened by the leverage (#497): A5
+    // within 5.2e-5 (S0 = 100; it was 1.11e-4, and 2.2e-4 at S0 = 125, now
+    // 4.7e-7), so the calls within 7.7e-5 (A3 at S0 = 100); double no-touch
+    // within 8.4e-5 (A4 at S0 = 125).
+    constexpr double kCallTolerance = 1e-4, kDntTolerance = 1e-4;
 
     namespace
     {
@@ -250,10 +253,9 @@ namespace quantModeling
         check_benchop_pde(kBenchopCases[1], {0, 1, 2});
     }
 
-    // S0 = 125 is the known issue below (#497).
     TEST(LocalVolEngines, BenchopQlsvCallPde)
     {
-        check_benchop_pde(kBenchopCases[2], {0, 1});
+        check_benchop_pde(kBenchopCases[2], {0, 1, 2});
     }
 
     TEST(LocalVolEngines, BenchopQlsvDoubleNoTouchPde)
@@ -261,28 +263,33 @@ namespace quantModeling
         check_benchop_pde(kBenchopCases[3], {0, 1, 2});
     }
 
-    TEST(LocalVolEngines, QlsvCallDomainIgnoresTheLeverage)
+    TEST(LocalVolEngines, QlsvCallConvergesOnTheLeveragedDomain)
     {
-        // Known issue #497: the x domain is sized on sqrt(max(v0, theta) T)
-        // without the leverage, here 0.01 S = 1.25 at the spot and growing.
-        // At the default domain the error floors (-2.91e-4, -2.48e-4,
-        // -2.39e-4 at n = 100, 200, 400 before the Feller v grid of #498,
-        // -2.22e-4 at n = 200 after it); at 10 standard deviations it
-        // converges (-1.3e-5). Widening the domain by the leverage at a
-        // fixed grid was measured and rejected: it loses more resolution
-        // than it gains (bounded skew leverage, S0 = 75: 3.6e-5 -> 2.4e-4).
-        // When this test fails, re-measure and close #497.
+        // #497: the x domain is sized on sqrt(max(v0, theta) T) and widened
+        // by the leverage on the body of the distribution, here 0.01 S =
+        // 1.25 at the spot and 1.76 one standard deviation above, with cells
+        // added at the same spacing. Before, the default domain floored the
+        // error at -2.2e-4 (-2.91e-4, -2.48e-4, -2.39e-4 at n = 100, 200,
+        // 400; -2.22e-4 at n = 200 after the Feller v grid of #498).
+        // Measured on 2026-12-14: 5.0e-5, 1.2e-5, 4.7e-7, -6.8e-6, -9.6e-6 at
+        // n = 100, 150, 200, 300, 400 (2n x n x n). QLSV's spot is a strict
+        // local martingale, so its call depends on the far boundary more
+        // than a true martingale's: the 1e-5 left at n = 300 and 400 is of
+        // that order (a domain of 14 standard deviations gave 7.6e-6).
         const BenchopCase &c = kBenchopCases[2];
         const auto pb = benchop_problem(Product::Call);
         const auto model = benchop_model(Model::Qlsv, kSpots[2]);
-        pde::PdeSettings2D s = benchop_pde_settings();
-        const double floor_error = pde::solve_pde_2d(pb, model, s).value - c.value[2];
-        record_margin("pde_A5_S125_default_domain_pinned", floor_error, -2.22235e-4, 5e-6);
-        EXPECT_NEAR(floor_error, -2.22235e-4, 5e-6) << "the floor moved: re-measure #497";
-        s.domain_stddevs = 10.0;
-        const double wide = pde::solve_pde_2d(pb, model, s).value;
-        record_margin("pde_A5_S125_wide_domain", wide, c.value[2], kCallTolerance);
-        EXPECT_NEAR(wide, c.value[2], kCallTolerance);
+        pde::PdeSettings2D coarse = benchop_pde_settings();
+        coarse.x_intervals /= 2;
+        coarse.v_intervals /= 2;
+        coarse.time_steps /= 2;
+        const double e_coarse = pde::solve_pde_2d(pb, model, coarse).value - c.value[2];
+        const double e_default = pde::solve_pde_2d(pb, model, benchop_pde_settings()).value - c.value[2];
+        record_margin("pde_A5_S125_half_grid", e_coarse, 0.0, 1e-4);
+        record_margin("pde_A5_S125_default_grid", e_default, 0.0, 2e-5);
+        EXPECT_LT(std::abs(e_coarse), 1e-4);
+        EXPECT_LT(std::abs(e_default), 2e-5);
+        EXPECT_LT(std::abs(e_default), 0.25 * std::abs(e_coarse)) << "the error must fall with the grid";
     }
 
     TEST(LocalVolEngines, ConstantLeverageIsAScaledHeston)
