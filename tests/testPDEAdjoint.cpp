@@ -363,17 +363,19 @@ namespace quantModeling
         pde::PdeSettings1D settings;
         pde::PdeBumps adjoint{true, true};
         const auto a = pde::price_local_vol_pde(legs, curve, *vol, settings, 1.0, "test", adjoint);
-        // The oracle, Richardson-extrapolated in its steps.
+        // The oracle, Richardson-extrapolated in its steps. The rate step
+        // balances rounding against truncation: rho = 1.44 is the
+        // difference of the two legs' (+-50), so a 2e-5 step left 1.6e-8
+        // (2.7e-8 on CI's machine) of rounding; 1e-4 leaves 1.4e-10, 2e-4
+        // 3e-9 and 1e-3 5e-6 of truncation (measured).
         const auto oracle = [&](Real f)
-        { return pde::price_local_vol_pde(legs, curve, *vol, settings, 1.0, "test", {true, true, true, 2e-4 * f, 2e-5 * f}); };
+        { return pde::price_local_vol_pde(legs, curve, *vol, settings, 1.0, "test", {true, true, true, 2e-4 * f, 1e-4 * f}); };
         const auto b1 = oracle(1.0), b2 = oracle(0.5);
         const Real vega = (4.0 * *b2.greeks.vega - *b1.greeks.vega) / 3.0;
         const Real rho = (4.0 * *b2.greeks.rho - *b1.greeks.rho) / 3.0;
         EXPECT_EQ(a.npv, b1.npv);
         EXPECT_NEAR(*a.greeks.vega, vega, 1e-8 * std::abs(vega));
-        // rho = 1.44 is the difference of the two legs' (+-50): the
-        // oracle's rounding is 1e-8 of that.
-        EXPECT_NEAR(*a.greeks.rho, rho, 2e-8 * std::abs(rho));
+        EXPECT_NEAR(*a.greeks.rho, rho, 1e-8 * std::abs(rho));
         std::printf("[pde adjoint] knock-in, two legs: vega %.10f (bumps %.10f) rho %.10f (bumps %.10f)\n",
                     *a.greeks.vega, vega, *a.greeks.rho, rho);
 
