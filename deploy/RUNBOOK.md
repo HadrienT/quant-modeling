@@ -564,20 +564,41 @@ image builds** (issue #560):
    `kernel warm-up: N stale kernels rebuilt (...), the image's kernels in
    /app/kernels, S s`.
 
-`scripts/deploy.sh` no longer prices anything on the GPUs before the swap,
-and the API no longer prices the page's requests at start nor when a
-ticker's snapshot changes: the deployment's GPU warm-up held up to
-`QM_GPU_POOL_RETAIN_MB` per card for its own process (11.8 GB of the 32 GB
-after the reboot of 2026-12-11). Scripts a user writes, and kernels the known
-set does not cover (the `QM_OPTION_DATA=legacy` rollback's flat carry, for
-instance), are compiled by the request that needs them, a few seconds each.
+4. **Before the swap**: `scripts/deploy.sh` runs
+   `python -m api.app.kernel_warmup --compile --page` in the new image
+   while the old container keeps serving (only on a swap, `QM_PREWARM=0`
+   skips it, `QM_PREWARM_TIMEOUT` bounds it, 20 min by default). It sends
+   the Pricing page's own requests (`api/app/page_requests.json`) through
+   the pricing service on the default ticker's real market, in a
+   compile-only process: every kernel they read and the image lacks is
+   compiled on the CPU into the cache, nothing is launched, no GPU memory is
+   taken (a run whose kernel is ready is priced again on the CPU on 256
+   paths, so that the request's next runs are reached too). This covers what
+   the image's synthetic inputs cannot: the service's rewriting of a request
+   on the market (a product's signed parts, a smoothed price run, a term at
+   0 folded into the script). Measured 2026-12-14: the image's set alone
+   left 26 of the page's 219 requests to compile live, 3 to 5 s each on a
+   visitor's first pricing; after this pass, none. It prints
+   `page requests for sm_70: N priced, K runs reached their kernel, F
+   failed, S s`.
+
+Nothing prices on the GPUs for the warm-up any more, and the API no longer
+prices the page's requests at start nor when a ticker's snapshot changes:
+the deployment's GPU warm-up held up to `QM_GPU_POOL_RETAIN_MB` per card for
+its own process (11.8 GB of the 32 GB after the reboot of 2026-12-11).
+Scripts a user writes, and kernels neither pass covers (the
+`QM_OPTION_DATA=legacy` rollback's flat carry, for instance), are compiled
+by the request that needs them, a few seconds each.
 
 - The cache directory can be deleted at any time (`rm -rf` inside the
   volume): the image's kernels are read again from `/app/kernels`.
 - `QM_KERNEL_CACHE=0` turns the disk cache off (the image's kernels are then
   not read either); `QM_KERNEL_WARMUP=0` the start-up rebuild.
 - To compile the known set by hand (on the server, outside Docker):
-  `QM_KERNEL_CACHE_DIR=/tmp/kernels python -m api.app.kernel_warmup --compile`.
+  `QM_KERNEL_CACHE_DIR=/tmp/kernels python -m api.app.kernel_warmup --compile`,
+  with a CUDA build of the module and the GPUs visible: nvJitLink loads the
+  driver when one is installed and fails under `CUDA_VISIBLE_DEVICES=`
+  (every run then reports it needs no kernel). Nothing is launched.
 
 ## Scripting assistant: the Anthropic API key
 

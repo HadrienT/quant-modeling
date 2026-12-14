@@ -72,8 +72,22 @@ python3 scripts/code_stats.py || echo "⚠ code stats skipped: the page shows �
 "${COMPOSE[@]}" build
 
 # The GPU kernels of the Pricing page are compiled on the CPU while the image
-# builds and baked into it (issue #560, web/Dockerfile.prod's kernel stage):
-# nothing is warmed on the GPUs before the swap any more.
+# builds and baked into it (issue #560, web/Dockerfile.prod's kernel stage).
+# What the image's synthetic inputs cannot reach (the service's rewriting of
+# a request on the real market: a product's signed parts, a smoothed price
+# run; 26 of the page's 219 requests, 3 to 5 s each on a first pricing) is
+# compiled here, in the new image before the swap: the page's own requests on
+# the default ticker's market, in a compile-only process (QM_KERNEL_COMPILE_
+# ONLY): NVRTC and nvJitLink on the CPU, nothing launched, no GPU memory. The
+# running container keeps serving. Only on a swap; QM_PREWARM=0 skips it.
+running="$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' quant-modeling 2>/dev/null || true)"
+if [[ "${QM_PREWARM:-1}" == "1" && "$running" == "true "* && "$running" != "true $IMAGE:$COMMIT_SHA" ]]; then
+  echo "→ compiling the Pricing page's missing GPU kernels in the new image (CPU only) before the swap"
+  timeout "${QM_PREWARM_TIMEOUT:-20m}" "${COMPOSE[@]}" run --rm --no-deps -T \
+    -e QM_KERNEL_WARMUP=0 -e QM_CALIBRATION_WARMUP=0 app \
+    python -m api.app.kernel_warmup --compile --page \
+    || echo "⚠ the kernel pass did not finish: a missing kernel compiles on its first request"
+fi
 
 "${COMPOSE[@]}" up -d --remove-orphans
 

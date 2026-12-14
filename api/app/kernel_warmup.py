@@ -19,6 +19,12 @@ So the known set is compiled once, on the CPU, where the library is built:
   for sm_70 and store it, and nothing is launched -- no GPU, no driver, no
   GPU memory. The production image runs it in a build stage and bakes the
   kernels into /app/kernels (web/Dockerfile.prod).
+- `python -m api.app.kernel_warmup --compile --page` (compile_page) sends
+  the Pricing page's own requests through pricing_service on the real
+  market, compile-only too: what synthetic inputs cannot reach (the
+  service's rewriting of a request: a product's signed parts, a smoothed
+  price run, a term at 0 folded into the script). scripts/deploy.sh runs it
+  in the new image before the swap; it compiles only what the image lacks.
 - A process reads a kernel its cache (QM_KERNEL_CACHE_DIR, the data volume)
   lacks among the image's (QM_KERNEL_BAKED_DIR, read-only) before compiling
   it, and copies it into the cache (src/gpu/script_jit.cpp).
@@ -100,6 +106,20 @@ def _page_variants(t) -> List[Tuple[str, bool, bool]]:
     return [("none", False, False), ("aad", False, True)]
 
 
+def _page_terms() -> dict:
+    """{product: its terms and maturity} as the Pricing page sends them
+    (page_requests.json: every model of a product shares them)."""
+    _, requests = page_requests()
+    out: dict = {}
+    for r in requests:
+        b = r["body"]
+        if "product" in b and b["product"] not in out:
+            out[b["product"]] = {
+                k: b[k] for k in ("terms", "maturity", "expiry", "rng") if k in b
+            }
+    return out
+
+
 def _synthetic_curve(spot: float, rate: float, div: float) -> dict:
     """A forward curve as market_snapshot.LocalVolMarket.curve_kwargs()
     gives it under QM_OPTION_DATA=chain_iv (WP 32): its number of pillars is
@@ -139,14 +159,33 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
     # (rank, label, pricing): rank 0 the page's default runs under the models
     # `auto` picks, 1 the same under the others, 2 every other variant.
     ranked: List[Tuple[int, str, Callable]] = []
+    page_terms = _page_terms()
     for slug, t in sorted(product_templates.templates().items()):
         if t.market == "rates":
             continue  # Hull-White on the curve: the CPU prices it, no kernel
-        if "exercise(" in t.script or "call(" in t.script:
-            continue  # Longstaff-Schwartz runs on the CPU: no kernel
-        # as the Price page prices it: started today, fixed on today's spot
-        script = product_templates.render(slug, {}, today, start=today)
+        # As the Price page prices it: started today, fixed on today's spot,
+        # with the page's terms and maturity -- the number of dates is the
+        # script's, so the kernel's -- and the template's defaults when they
+        # differ. Early exercise is not skipped: pricing_service sends it to
+        # the GPU like the rest (a run the CPU takes is reported, no kernel).
+        scripts = [product_templates.render(slug, {}, today, start=today)]
+        if slug in page_terms:
+            page_script = ps.render_term_sheet(
+                ScriptedProductRequest(
+                    product=slug, ticker="WARMUP", **page_terms[slug]
+                ),
+                today,
+                start=today,
+            )
+            if page_script not in scripts:
+                scripts.insert(0, page_script)
         n = t.underlyings
+        # the page's generator (philox), else the request's default
+        page_rng = (
+            {"rng": page_terms[slug]["rng"]}
+            if "rng" in page_terms.get(slug, {})
+            else {}
+        )
         fixings = {today.isoformat(): [spot] * n}
         page = _page_variants(t)
         variants = page + [
@@ -154,85 +193,90 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
             for g, sec in LIBRARY_VARIANTS
             if (g, sec, False) not in page
         ]
-        for model in LIBRARY_MODELS.get(n, LIBRARY_MODELS_MULTI):
-            for greeks, second, fuzzy in variants:
-                # Only for pricing_service's choices (device, multilevel):
-                # never priced, so its ticker reads no market.
-                req = ScriptedProductRequest(
-                    product=slug,
-                    ticker="WARMUP",
-                    rate=rate,
-                    spot=spot,
-                    vol=vol,
-                    model=model,
-                    greeks_method=greeks,
-                    second_order=second,
-                    n_paths=SEED_PATHS,
-                )
-                device = ps._device(req, model)
-                if device == "cpu":
-                    continue  # no kernel: the CPU prices it
-                kw = dict(
-                    day_count=req.day_count,
-                    fuzzy=fuzzy,
-                    default_eps=t.eps if fuzzy else req.default_eps,
-                    n_paths=SEED_PATHS,
-                    seed=1,
-                    sampler=req.sampler,
-                    greeks_method=greeks,
-                    model=model,
-                    steps_per_year=ps._steps_per_year(req, model),
-                    device=device,
-                    rng=req.rng.value,
-                    control_variate=req.control_variate,
-                    antithetic=req.antithetic,
-                    importance_sampling=req.importance_sampling,
-                    second_order=second and greeks == "aad",
-                    terms_as_parameters=True,
-                    historical_fixings=fixings,
-                    **ps._multilevel(req, model),
-                )
-                if n > 1:
-                    kw.update(
-                        spots=[spot] * n,
-                        dividends=[div] * n,
-                        vols=[vol + 0.05 * i for i in range(n)],
-                        correlation=[
-                            1.0 if i == j else 0.5 for i in range(n) for j in range(n)
-                        ],
+        for which, script in enumerate(scripts):
+            for model in LIBRARY_MODELS.get(n, LIBRARY_MODELS_MULTI):
+                for greeks, second, fuzzy in variants:
+                    # Only for pricing_service's choices (device, multilevel):
+                    # never priced, so its ticker reads no market.
+                    req = ScriptedProductRequest(
+                        product=slug,
+                        ticker="WARMUP",
+                        rate=rate,
+                        spot=spot,
+                        vol=vol,
+                        model=model,
+                        greeks_method=greeks,
+                        second_order=second,
+                        n_paths=SEED_PATHS,
+                        **page_rng,
                     )
-                elif model in ("local_vol", "slv"):
-                    kw.update(K_grid=strikes, T_grid=tenors)
-                    kw.update(
-                        sigma_loc_flat=(
-                            sigma if model == "local_vol" else [1.0] * len(sigma)
+                    device = ps._device(req, model)
+                    if device == "cpu":
+                        continue  # no kernel: the CPU prices it
+                    kw = dict(
+                        day_count=req.day_count,
+                        fuzzy=fuzzy,
+                        default_eps=t.eps if fuzzy else req.default_eps,
+                        n_paths=SEED_PATHS,
+                        seed=1,
+                        sampler=req.sampler,
+                        greeks_method=greeks,
+                        model=model,
+                        steps_per_year=ps._steps_per_year(req, model, script, today),
+                        device=device,
+                        rng=req.rng.value,
+                        control_variate=req.control_variate,
+                        antithetic=req.antithetic,
+                        importance_sampling=req.importance_sampling,
+                        second_order=second and greeks == "aad",
+                        terms_as_parameters=True,
+                        historical_fixings=fixings,
+                        **ps._multilevel(req, model),
+                    )
+                    if n > 1:
+                        kw.update(
+                            spots=[spot] * n,
+                            dividends=[div] * n,
+                            vols=[vol + 0.05 * i for i in range(n)],
+                            correlation=[
+                                1.0 if i == j else 0.5
+                                for i in range(n)
+                                for j in range(n)
+                            ],
+                        )
+                    elif model in ("local_vol", "slv"):
+                        kw.update(K_grid=strikes, T_grid=tenors)
+                        kw.update(
+                            sigma_loc_flat=(
+                                sigma if model == "local_vol" else [1.0] * len(sigma)
+                            )
+                        )
+                    if model == "slv":
+                        kw["leverage_flat"] = kw.pop("sigma_loc_flat")
+                    if model in ("heston", "slv"):
+                        kw["heston"] = heston
+                        # the page's price runs step the variance by QE, its
+                        # adjoint runs by Euler (pricing_service, #317)
+                        kw["variance_scheme"] = "qe" if greeks == "none" else "euler"
+                    if curve and n == 1 and model in ps.CURVE_MODELS:
+                        kw.update(_synthetic_curve(spot, rate, div))
+                    variant = (
+                        greeks
+                        + (" second order" if second else "")
+                        + (f" smoothed at {t.eps:g}" if fuzzy else "")
+                    )
+                    default = (greeks, second, fuzzy) in page
+                    rank = (0 if model in AUTO_MODELS else 1) if default else 2
+                    ranked.append(
+                        (
+                            rank,
+                            f"library {slug} {model} {variant}"
+                            + (", template defaults" if which else ""),
+                            lambda script=script, kw=kw: q.price_script(
+                                script, spot, rate, div, vol, today.isoformat(), **kw
+                            ),
                         )
                     )
-                if model == "slv":
-                    kw["leverage_flat"] = kw.pop("sigma_loc_flat")
-                if model in ("heston", "slv"):
-                    kw["heston"] = heston
-                    # the page's price runs step the variance by QE, its
-                    # adjoint runs by Euler (pricing_service, #317)
-                    kw["variance_scheme"] = "qe" if greeks == "none" else "euler"
-                if curve and n == 1 and model in ps.CURVE_MODELS:
-                    kw.update(_synthetic_curve(spot, rate, div))
-                variant = (
-                    greeks
-                    + (" second order" if second else "")
-                    + (f" smoothed at {t.eps:g}" if fuzzy else "")
-                )
-                default = (greeks, second, fuzzy) in page
-                rank = (0 if model in AUTO_MODELS else 1) if default else 2
-                ranked.append(
-                    (
-                        rank,
-                        f"library {slug} {model} {variant}",
-                        lambda script=script, kw=kw: q.price_script(
-                            script, spot, rate, div, vol, today.isoformat(), **kw
-                        ),
-                    )
-                )
     ranked.sort(key=lambda r: r[0])  # stable: by product within a rank
     return [(label, price) for _, label, price in ranked]
 
@@ -310,6 +354,79 @@ def compile_known_set(
     return done
 
 
+#: Paths of the CPU stand-in run of compile_page: a result of the right
+#: shape for the service to go on with, its numbers dropped.
+STAND_IN_PATHS = 256
+
+
+def compile_page() -> dict:
+    """The Pricing page's own requests (page_requests.json) through
+    pricing_service on the real market, in this compile-only process: every
+    kernel they read is compiled into QM_KERNEL_CACHE_DIR and none is
+    launched. What the known set cannot reach from synthetic inputs -- the
+    service's own rewriting of a request (a product's signed parts, a
+    smoothed price run, a term at 0 folded into the script) -- is covered
+    here; the image's kernels (QM_KERNEL_BAKED_DIR) are read, not compiled
+    again. scripts/deploy.sh runs it in the new image before the swap
+    (issue #560's coverage check: 26 of the page's 219 requests missed the
+    baked set, 3 to 5 s each on a visitor's first pricing).
+
+    A run whose kernel is now in the cache raises KernelsCompiledOnly; it is
+    priced again on the CPU on STAND_IN_PATHS paths, so that the service
+    goes on to the request's next runs (its parts, the Euler risks after a
+    QE price) and their kernels compile too. Returns {"requests", "compiled",
+    "failed": [labels], "seconds"}: `compiled` the runs that reached a
+    kernel (compiled, or read from the cache or the image)."""
+    import quantmodeling as qm
+
+    from . import pricing_service
+    from .schemas import ScriptedProductRequest
+
+    if qm.gpu_compile_only_arch() == 0:
+        raise RuntimeError(
+            "compile_page needs a compile-only process (QM_KERNEL_COMPILE_ONLY "
+            "set before quantmodeling is imported) and a CUDA build"
+        )
+    started = time.perf_counter()
+    done = {"requests": 0, "compiled": 0, "failed": [], "seconds": 0.0}
+    real = qm.price_script
+
+    def compile_then_stand_in(*args, **kw):
+        try:
+            return real(*args, **kw)
+        except qm.KernelsCompiledOnly as exc:
+            if "no kernel to compile" not in str(exc):
+                done["compiled"] += 1
+            args = list(args)
+            if len(args) > 9:
+                args[9] = STAND_IN_PATHS
+            else:
+                kw["n_paths"] = STAND_IN_PATHS
+            kw["device"] = "cpu"
+            for k in ("mlmc_eps", "mlmc_rel_eps"):
+                if k in kw:
+                    kw[k] = 0.0
+            return real(*args, **kw)
+
+    _, requests = page_requests()
+    qm.price_script = compile_then_stand_in
+    try:
+        for r in requests:
+            if _stop.is_set():
+                break
+            done["requests"] += 1
+            try:
+                pricing_service.price_scripted_product(
+                    ScriptedProductRequest.model_validate(r["body"])
+                )
+            except Exception as exc:  # noqa: BLE001 -- reported, the others go on
+                done["failed"].append(f"{r['product']} {r['model']}: {exc}")
+    finally:
+        qm.price_script = real
+    done["seconds"] = time.perf_counter() - started
+    return done
+
+
 # ── at API start ────────────────────────────────────────────────────────────
 
 
@@ -369,8 +486,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     """`python -m api.app.kernel_warmup --compile`: compile the known set
     into QM_KERNEL_CACHE_DIR (or --out) without a GPU, for the production
     image's build. Prints the seeds that fail to compile (the API then
-    compiles them live); --strict exits 1 on any. Without --compile, the
-    start-up warm-up (copy the image's kernels, rebuild the stale ones)."""
+    compiles them live); --strict exits 1 on any. `--compile --page`: the
+    Pricing page's own requests on the real market instead (compile_page),
+    for scripts/deploy.sh before the swap; it always exits 0 (a kernel it
+    misses compiles on demand). Without --compile, the start-up warm-up
+    (copy the image's kernels, rebuild the stale ones)."""
     import argparse
     import sys
 
@@ -383,6 +503,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--jobs", type=int, default=int(os.environ.get("QM_KERNEL_COMPILE_JOBS", 4))
     )
     parser.add_argument("--out", help="the kernel cache directory to fill")
+    parser.add_argument(
+        "--page",
+        action="store_true",
+        help="with --compile: the page's requests on the real market",
+    )
     parser.add_argument("--strict", action="store_true", help="exit 1 if a seed fails")
     parser.add_argument(
         "--no-curve",
@@ -397,6 +522,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.compile:
         _run()
         return 0
+    if args.page:
+        import multiprocessing as mp
+
+        # spawned: the module is imported with the variable already set
+        os.environ["QM_KERNEL_COMPILE_ONLY"] = str(args.arch)
+        with mp.get_context("spawn").Pool(1) as pool:
+            done = pool.apply(compile_page)
+        for line in done["failed"][:20]:
+            print(f"failed: {line}")
+        print(
+            f"page requests for sm_{args.arch}: {done['requests']} priced, "
+            f"{done['compiled']} runs reached their kernel, {len(done['failed'])} "
+            f"failed, {done['seconds']:.0f} s"
+        )
+        return 0
     done = compile_known_set(args.arch, max(1, args.jobs), curve=not args.no_curve)
     for line in done["failed"]:
         print(f"failed: {line}")
@@ -406,6 +546,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"{done['kernels']} kernels in {os.environ.get('QM_KERNEL_CACHE_DIR', '')}, "
         f"{done['seconds']:.0f} s"
     )
+    if done["seeds"] and not done["compiled"]:
+        # Every run said it needs no kernel: the compiler did not start (a
+        # CPU-only module, or nvJitLink under CUDA_VISIBLE_DEVICES= with a
+        # driver installed). An image baked with no kernel would warm on the
+        # GPUs again at the first requests: fail the build instead.
+        print(f"error: no run reached its kernel; first reason: {done['nothing'][:1]}")
+        return 1
     return 1 if args.strict and done["failed"] else 0
 
 

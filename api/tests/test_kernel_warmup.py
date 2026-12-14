@@ -76,9 +76,36 @@ def test_the_known_set_compiles_without_a_gpu(tmp_path):
     assert list(tmp_path.glob("*-sm70.qmk"))
 
 
+def test_a_compile_that_reaches_no_kernel_fails_the_build(monkeypatch, tmp_path):
+    # A known set where every run "needs no kernel" means the compiler never
+    # started (a CPU-only module, nvJitLink under CUDA_VISIBLE_DEVICES=):
+    # the image's build must stop rather than bake an empty set.
+    def none_compiled(arch, jobs, curve=True, today=None):
+        return {
+            "seeds": 3,
+            "compiled": 0,
+            "nothing": ["a: nvJitLink could not start"] * 3,
+            "failed": [],
+            "kernels": 0,
+            "seconds": 0.0,
+        }
+
+    # main() points QM_KERNEL_CACHE_DIR at --out: restored after the test
+    monkeypatch.setenv("QM_KERNEL_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(kernel_warmup, "compile_known_set", none_compiled)
+    assert kernel_warmup.main(["--compile", "--out", str(tmp_path)]) == 1
+
+    def some_compiled(arch, jobs, curve=True, today=None):
+        return {**none_compiled(arch, jobs), "compiled": 2, "nothing": ["c: CPU"]}
+
+    monkeypatch.setattr(kernel_warmup, "compile_known_set", some_compiled)
+    assert kernel_warmup.main(["--compile", "--out", str(tmp_path)]) == 0
+
+
 def test_every_library_product_is_seeded_with_its_terms_as_data(monkeypatch):
     # Each product of the script library (but the rates products, on the
-    # CPU), under each model the GPU runs it with, as the pricing page asks for it; never a CPU-only run (nothing
+    # CPU), under each model the GPU runs it with, as the pricing page asks
+    # for it (its terms and maturity, page_requests.json); never a CPU-only run (nothing
     # to compile), always with its numbers as terms (one kernel for every
     # term sheet).
     from app import product_templates
@@ -88,11 +115,14 @@ def test_every_library_product_is_seeded_with_its_terms_as_data(monkeypatch):
     assert len(set(labels)) == len(labels)
     for slug, t in product_templates.templates().items():
         mine = [label for label in labels if label.split()[1] == slug]
-        if t.market == "rates" or "exercise(" in t.script:
-            # Hull-White on the curve, and Longstaff-Schwartz, run on the
-            # CPU: no kernel to build
+        if t.market == "rates":
+            # Hull-White on the curve runs on the CPU: no kernel to build
             assert not mine, slug
             continue
+        # Early exercise is seeded too: the Pricing page prices it on the GPU
+        # (a compiled script with its regression), and the known set missed
+        # it while it was skipped here (issue #560's coverage check, 43 of
+        # the page's 219 requests compiled live, 2026-12-14).
         assert mine, slug
         if t.eps is not None:
             # the page's adjoint run is smoothed at the product's width
@@ -137,3 +167,101 @@ def test_one_seed_per_model_prices():
         result = price()
         assert result["npv"] == result["npv"], label  # not NaN
     assert seen == {"black_scholes", "local_vol", "heston", "slv"}
+
+
+def test_the_seeds_render_the_pages_own_term_sheets(monkeypatch):
+    # The number of a script's dates is its kernel's: a product seeded with
+    # the template's default maturity compiles a kernel the Pricing page
+    # never reads (issue #560's coverage check). Every product the page
+    # sends is seeded with the script its own terms and maturity render.
+    from datetime import date
+
+    from app import pricing_service as ps
+    from app import product_templates
+    from app.schemas import ScriptedProductRequest
+
+    today = date(2026, 12, 1)
+    scripts = {}
+    monkeypatch.setattr(
+        qm,
+        "price_script",
+        lambda script, *a, **kw: scripts.setdefault(script, True) or {"npv": 0.0},
+    )
+    for _, price in kernel_warmup._library_seeds(qm, today):
+        price()
+    for slug, terms in kernel_warmup._page_terms().items():
+        if product_templates.get(slug).market == "rates":
+            continue  # Hull-White on the curve: no kernel, no seed
+        req = ScriptedProductRequest(product=slug, ticker="WARMUP", **terms)
+        page = ps.render_term_sheet(req, today, start=today)
+        assert page in scripts, slug
+
+
+def test_compile_page_goes_on_past_each_compiled_kernel(monkeypatch):
+    # Issue #560: the page's requests on the real market, compile-only. A
+    # run whose kernel is now compiled raises KernelsCompiledOnly; it is
+    # priced again on the CPU on a few paths so that the service reaches
+    # the request's next runs (its parts, the Euler risks after a QE price),
+    # whose kernels then compile too. Nothing is launched on a GPU.
+    from app import pricing_service
+
+    monkeypatch.setattr(qm, "gpu_compile_only_arch", lambda: 70)
+    calls = []
+
+    def fake_price_script(*args, **kw):
+        calls.append(dict(kw, n_paths=args[9] if len(args) > 9 else kw.get("n_paths")))
+        if kw.get("device") != "cpu":
+            raise qm.KernelsCompiledOnly("compile only: compiled")
+        return {"npv": 1.0}
+
+    def fake_service(req):
+        # two runs a request, as Heston's QE price then Euler risks
+        for _ in range(2):
+            qm.price_script(
+                "s",
+                100.0,
+                0.0,
+                0.0,
+                0.2,
+                "2026-12-01",
+                "ACT/365F",
+                False,
+                0.01,
+                50000,
+                device="auto",
+                mlmc_eps=0.01,
+            )
+
+    monkeypatch.setattr(qm, "price_script", fake_price_script)
+    monkeypatch.setattr(pricing_service, "price_scripted_product", fake_service)
+    monkeypatch.setattr(
+        kernel_warmup,
+        "page_requests",
+        lambda: (
+            "european-call",
+            [
+                {
+                    "product": "european-call",
+                    "model": "auto",
+                    "body": {"product": "european-call", "ticker": "SPY"},
+                }
+            ],
+        ),
+    )
+    done = kernel_warmup.compile_page()
+    assert done["requests"] == 1 and done["compiled"] == 2 and not done["failed"]
+    gpu, stand_ins = calls[0::2], calls[1::2]
+    assert all(c["device"] == "auto" and c["n_paths"] == 50000 for c in gpu)
+    assert all(
+        c["device"] == "cpu"
+        and c["n_paths"] == kernel_warmup.STAND_IN_PATHS
+        and c["mlmc_eps"] == 0.0
+        for c in stand_ins
+    )
+    assert qm.price_script is fake_price_script  # put back
+
+
+def test_compile_page_refuses_a_process_that_would_launch(monkeypatch):
+    monkeypatch.setattr(qm, "gpu_compile_only_arch", lambda: 0)
+    with pytest.raises(RuntimeError, match="compile-only"):
+        kernel_warmup.compile_page()

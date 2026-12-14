@@ -44,11 +44,16 @@ namespace quantModeling::gpu
      * the process then compiles the script kernels its GPU runs would need,
      * with NVRTC and nvJitLink for that architecture, stores them in the
      * kernel cache (QM_KERNEL_CACHE_DIR) and throws KernelsCompiledOnly
-     * instead of launching them. It never calls the CUDA driver nor the
-     * runtime's device functions: it runs where there is no GPU nor driver
-     * (the production image's build). device_count() is then 1, a device
-     * no run can reach; every other GPU entry point throws GpuUnavailable.
-     * Always 0 on a CPU-only build.
+     * instead of launching them. The library never calls the CUDA driver
+     * nor the runtime's device functions there: it runs where there is no
+     * GPU nor driver (the production image's build). nvJitLink itself loads
+     * libcuda when one is installed (nvJitLinkCreate, measured 2026-12-14):
+     * with no libcuda it links (a container without the NVIDIA runtime),
+     * but with a driver and no visible device it fails with an internal
+     * error, so on a GPU server compile with the devices visible, never
+     * under CUDA_VISIBLE_DEVICES= (nothing is launched either way).
+     * device_count() is then 1, a device no run can reach; every other GPU
+     * entry point throws GpuUnavailable. Always 0 on a CPU-only build.
      */
     int compile_only_arch() noexcept;
 
