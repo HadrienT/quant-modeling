@@ -35,6 +35,7 @@
 #include "quantModeling/models/equity/rough_bergomi_sim_model.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/models/equity/sabr_pde.hpp"
+#include "quantModeling/models/equity/sabr_pde_2d.hpp"
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
 #include "support/sabr_oracle.hpp"
 
@@ -347,13 +348,14 @@ namespace quantModeling
 
     TEST(SABRFormulas, HaganAndPdeCarryTheirAsymptoticErrorOnBenchop)
     {
-        // Known issue #500: Hagan 2002 and the arbitrage-free PDE
-        // (Hagan et al. 2014) approximate SABR to O(nu^4 T^2) in vol, so
-        // BENCHOP's long maturities are out of their reach: set I (T = 2)
-        // +1.9 % to +2.4 % (Hagan) and +1.6 % to +2.1 % (PDE, converged in
-        // its grid), set II (T = 10) +17 % to +36 % and +8 % to +20 %. The
-        // gaps are pinned: when an accurate SABR pricer lands, test it on
-        // these values and close the issue.
+        // Issue #500: Hagan 2002 and the arbitrage-free PDE (Hagan et al.
+        // 2014) approximate SABR to O(nu^4 T^2) in vol, so BENCHOP's long
+        // maturities are out of their reach: set I (T = 2) +1.9 % to +2.4 %
+        // (Hagan) and +1.6 % to +2.1 % (PDE, converged in its grid), set II
+        // (T = 10) +17 % to +36 % and +8 % to +20 %. The gaps stay pinned, so
+        // that a change of either formula shows here; the accurate pricer
+        // is the 2D PDE, tested on the same values by the SABRPde2D tests
+        // below (errors 1.8e-5 and 2.9e-6 at its default grid).
         const double hagan_gap[2][3] = {{4.29831584e-3, 4.12311222e-3, 3.91779829e-3},
                                         {9.10912502e-3, 1.16325275e-2, 1.42767723e-2}};
         const double pde_gap[2][3] = {{3.57106700e-3, 3.54175271e-3, 3.44831068e-3},
@@ -378,6 +380,197 @@ namespace quantModeling
             }
             ++k;
         }
+    }
+
+    // ── the 2D PDE in (F, ln alpha) (issue #500) ───────────────────────────
+
+    namespace
+    {
+        SABRPDE2DSettings grid_2d(std::size_t nx, std::size_t ny, std::size_t nt)
+        {
+            SABRPDE2DSettings st;
+            st.x_intervals = nx;
+            st.y_intervals = ny;
+            st.time_steps = nt;
+            return st;
+        }
+
+        std::vector<double> benchop_strikes(const BenchopSet &s)
+        {
+            return {benchop_strike(s, 0), benchop_strike(s, 1), benchop_strike(s, 2)};
+        }
+    } // namespace
+
+    TEST(SABRPde2D, IsSecondOrderOnBenchopSlvSetI)
+    {
+        // Set I is exact (inverse Laplace, ~1e-14, and Antonov-Spector to
+        // rounding above), so the whole error is the grid's. Doubling the
+        // three grids divides it by 4 (measured 4.03, 4.00, 4.00 from
+        // 150 x 60 x 40 to the default 300 x 120 x 80, and again to
+        // 600 x 240 x 160: no floor from the domain). At the default it is
+        // -1.6e-5 to -1.8e-5, 0.73 bp of implied vol at most: the target is
+        // 1 bp, the accuracy that makes the pricer a reference for Hagan's
+        // 1.9 % to 2.4 %.
+        const auto strikes = benchop_strikes(kSetI);
+        const auto coarse = sabr_pde_2d_prices(kSetI.F0, kSetI.T, params_of(kSetI), strikes, grid_2d(150, 60, 40));
+        const auto fine = sabr_pde_2d_prices(kSetI.F0, kSetI.T, params_of(kSetI), strikes);
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto k = static_cast<std::size_t>(i);
+            const double e_coarse = coarse.call_prices[k] - kSetI.value[i];
+            const double e_fine = fine.call_prices[k] - kSetI.value[i];
+            EXPECT_GT(e_coarse / e_fine, 3.5) << "i=" << i;
+            EXPECT_LT(e_coarse / e_fine, 4.5) << "i=" << i;
+            const double vol = black76_implied_vol(fine.call_prices[k], kSetI.F0, strikes[k], kSetI.T, 1.0);
+            const double exact = black76_implied_vol(kSetI.value[i], kSetI.F0, strikes[k], kSetI.T, 1.0);
+            record_margin("pde2d_A1_vol_" + std::to_string(i), vol, exact, 1e-4);
+            EXPECT_NEAR(vol, exact, 1e-4) << "i=" << i;
+        }
+    }
+
+    TEST(SABRPde2D, MatchesBenchopSlvSetIIWithinItsReferenceAccuracy)
+    {
+        // Set II (rho = -0.6, nu = 0.8, T = 10: Hagan +17 % to +36 %) has no
+        // exact price; BENCHOP's comes from a modified Craig-Sneyd ADI on
+        // 890 x 445 x 445 (appendix A.1), the same method as this one, to
+        // about 1e-6. The default grid is within 2.9e-6 of it (0.05 bp of
+        // vol), 600 x 240 x 160 within 1.1e-6 at the money: the reference's
+        // own accuracy. Tolerances: 5e-6 and 2e-6.
+        const auto strikes = benchop_strikes(kSetII);
+        const auto pde = sabr_pde_2d_prices(kSetII.F0, kSetII.T, params_of(kSetII), strikes);
+        for (int i = 0; i < 3; ++i)
+        {
+            const double v = pde.call_prices[static_cast<std::size_t>(i)];
+            record_margin("pde2d_A2_" + std::to_string(i), v, kSetII.value[i], 5e-6);
+            EXPECT_NEAR(v, kSetII.value[i], 5e-6) << "i=" << i;
+        }
+        const auto fine =
+            sabr_pde_2d_prices(kSetII.F0, kSetII.T, params_of(kSetII), {strikes[1]}, grid_2d(600, 240, 160));
+        record_margin("pde2d_A2_fine_1", fine.call_prices[0], kSetII.value[1], 2e-6);
+        EXPECT_NEAR(fine.call_prices[0], kSetII.value[1], 2e-6);
+    }
+
+    TEST(SABRPde2D, WithoutVolOfVolIsCevAtSecondOrder)
+    {
+        // nu = 0 leaves the CEV diffusion on the x-lines alone: against
+        // Cox-Schroder's sum, the error falls by 4 when the grids double
+        // (the y grid is then a stack of copies).
+        const double F0 = 0.5, T = 2.0, alpha = 0.5, beta = 0.5;
+        const SABRParams p{alpha, beta, 0.0, 0.0};
+        const std::vector<double> strikes{0.4, 0.5, 0.6};
+        const auto coarse = sabr_pde_2d_prices(F0, T, p, strikes, grid_2d(150, 20, 40));
+        const auto fine = sabr_pde_2d_prices(F0, T, p, strikes, grid_2d(300, 20, 80));
+        for (std::size_t i = 0; i < strikes.size(); ++i)
+        {
+            const double exact = cev_call(F0, strikes[i], T, alpha, beta);
+            const double e_coarse = coarse.call_prices[i] - exact, e_fine = fine.call_prices[i] - exact;
+            std::cout << "[measure] pde2d_cev K=" << strikes[i] << " error=" << e_fine << " ratio=" << e_coarse / e_fine
+                      << "\n";
+            EXPECT_GT(e_coarse / e_fine, 3.5) << "K=" << strikes[i];
+            EXPECT_LT(e_coarse / e_fine, 4.5) << "K=" << strikes[i];
+        }
+    }
+
+    TEST(SABRPde2D, MatchesTheExactZeroCorrelationPriceAtLongMaturities)
+    {
+        // Antonov-Spector 2012's parameters (section 7: F0 = 1, v0 = 0.25,
+        // gamma = 0.3), at rho = 0 where their formula is exact (eq. 2.15,
+        // tests/support/sabr_oracle.hpp): every skew and maturity of their
+        // tables. Measured at the default grid: -0.39 to -0.80 bp of vol.
+        for (const double beta : {0.3, 0.6, 0.9})
+            for (const double T : {10.0, 20.0})
+            {
+                const SABRParams p{0.25, beta, 0.0, 0.3};
+                const std::vector<double> strikes{0.1, 1.0, 2.0};
+                const auto pde = sabr_pde_2d_prices(1.0, T, p, strikes);
+                for (std::size_t i = 0; i < strikes.size(); ++i)
+                {
+                    const double exact = sabr_zero_correlation_call(1.0, strikes[i], T, 0.25, beta, 0.3);
+                    const double vol = black76_implied_vol(pde.call_prices[i], 1.0, strikes[i], T, 1.0);
+                    const double target = black76_implied_vol(exact, 1.0, strikes[i], T, 1.0);
+                    const std::string id = "pde2d_zc_b" + std::to_string(beta).substr(0, 3) + "_T" +
+                                           std::to_string(static_cast<int>(T)) + "_K" + std::to_string(i);
+                    record_margin(id, vol, target, 1e-4);
+                    EXPECT_NEAR(vol, target, 1e-4) << "beta=" << beta << " T=" << T << " K=" << strikes[i];
+                }
+            }
+    }
+
+    namespace
+    {
+        /// Antonov & Spector 2012 (kbase
+        /// `antonov-spector-2012-advanced-analytics-sabr-model`), section 7,
+        /// Tables 1-18: F0 = 1, v0 = 0.25, gamma = 0.3, the Monte Carlo
+        /// implied vol (%) at K = 0.4, 1.0, 1.6. The text layer puts some
+        /// captions below their tables (checked: text); each table is
+        /// identified by its Hagan column, which sabr_implied_vol reproduces
+        /// at the money to the printed 0.01 % (asserted below).
+        struct AntonovSpectorTable
+        {
+            int table;
+            double beta, rho, T;
+            double hagan_atm;
+            double mc[3];
+        };
+        const AntonovSpectorTable kAntonovSpector[] = {
+            {1, 0.3, -0.8, 10, 24.27, {38.14, 23.04, 15.33}},
+            {2, 0.6, -0.8, 10, 22.93, {34.63, 22.29, 16.07}},
+            {3, 0.9, -0.8, 10, 21.71, {30.98, 21.6, 16.84}},
+            {4, 0.3, -0.5, 10, 25.79, {37.48, 24.08, 18.8}},
+            {5, 0.6, -0.5, 10, 24.87, {34.24, 23.61, 19.73}},
+            {6, 0.9, -0.5, 10, 24.07, {30.81, 23.13, 20.68}},
+            {7, 0.3, -0.2, 10, 26.80, {36.62, 25.02, 21.49}},
+            {8, 0.6, -0.2, 10, 26.30, {33.6, 24.84, 22.73}},
+            {9, 0.9, -0.2, 10, 25.93, {30.39, 24.63, 24.01}},
+            {10, 0.3, -0.8, 20, 23.54, {32.13, 20.37, 13.92}},
+            {11, 0.6, -0.8, 20, 20.86, {29.58, 19.58, 14.33}},
+            {12, 0.9, -0.8, 20, 18.41, {26.59, 18.8, 14.77}},
+            {13, 0.3, -0.5, 20, 26.58, {31.92, 21.52, 17.15}},
+            {14, 0.6, -0.5, 20, 24.74, {29.72, 21.15, 17.88}},
+            {15, 0.9, -0.5, 20, 23.14, {27.04, 20.67, 18.58}},
+            {16, 0.3, -0.2, 20, 28.60, {31.68, 22.68, 19.78}},
+            {17, 0.6, -0.2, 20, 27.61, {29.76, 22.74, 20.96}},
+            {18, 0.9, -0.2, 20, 26.85, {27.39, 22.66, 22.12}},
+        };
+
+        void expect_antonov_spector_tables(double T)
+        {
+            const std::vector<double> strikes{0.4, 1.0, 1.6};
+            for (const auto &t : kAntonovSpector)
+            {
+                if (t.T != T)
+                    continue;
+                const SABRParams p{0.25, t.beta, t.rho, 0.3};
+                EXPECT_NEAR(100.0 * sabr_implied_vol(1.0, 1.0, T, p), t.hagan_atm, 0.005) << "table " << t.table;
+                const auto pde = sabr_pde_2d_prices(1.0, T, p, strikes);
+                for (std::size_t i = 0; i < strikes.size(); ++i)
+                {
+                    const double vol = 100.0 * black76_implied_vol(pde.call_prices[i], 1.0, strikes[i], T, 1.0);
+                    record_margin("pde2d_AS_table" + std::to_string(t.table) + "_K" + std::to_string(i), vol,
+                                  t.mc[i], 0.10);
+                    EXPECT_NEAR(vol, t.mc[i], 0.10) << "table " << t.table << " K=" << strikes[i];
+                }
+            }
+        }
+    } // namespace
+
+    // Antonov-Spector's Monte Carlo states no error. Their own best
+    // approximation (ZC Map) misses it by up to 450 bp, Hagan by up to
+    // 3,500 bp. The PDE is within 3 bp in 14 tables and within 9 bp in all
+    // (largest: table 1, beta = 0.3, rho = -0.8, 10Y, +8 bp at K = 0.4;
+    // table 18, beta = 0.9, rho = -0.2, 20Y, -7 bp at K = 1.6), on the
+    // default grid and on 400 x 200 x 200 alike (moved by under 1 bp),
+    // while it is within 0.8 bp of the exact price at rho = 0 on the same
+    // parameters (test above). The residual is the Monte Carlo's: 10 bp.
+
+    TEST(SABRPde2D, MatchesAntonovSpectorMonteCarloTables10Y)
+    {
+        expect_antonov_spector_tables(10.0);
+    }
+
+    TEST(SABRPde2D, MatchesAntonovSpectorMonteCarloTables20Y)
+    {
+        expect_antonov_spector_tables(20.0);
     }
 
     // ── the Monte Carlo ────────────────────────────────────────────────────
