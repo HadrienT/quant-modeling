@@ -1733,7 +1733,7 @@ class DistributionResponse(BaseModel):
     device: str = Field(
         "cpu",
         description="Where the paths were simulated: 'cpu', or 'gpu (<card>)' "
-        "for SABR when the server has a GPU (the same scheme and draws, issue #600).",
+        "for SABR when the server has a GPU (the same scheme and draws as the CPU).",
     )
 
 

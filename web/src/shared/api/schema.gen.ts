@@ -2474,7 +2474,7 @@ export interface components {
             barrier?: components["schemas"]["BarrierOut"] | null;
             /**
              * Device
-             * @description Where the paths were simulated: 'cpu', or 'gpu (<card>)' for SABR when the server has a GPU (the same scheme and draws, issue #600).
+             * @description Where the paths were simulated: 'cpu', or 'gpu (<card>)' for SABR when the server has a GPU (the same scheme and draws as the CPU).
              * @default cpu
              */
             device: string;

@@ -398,9 +398,10 @@ script model, so the script kernels still do not run it.
   conditional on the vol path by the absorbed squared-Bessel quantile of
   `models/equity/cev_transition.hpp`), `QM_HOST_DEVICE` and templated on T;
   the CPU model and `src/gpu/sabr.cu` both call it. The quadrature of
-  `int alpha^2 dt` (the trapezoid today) has one home,
-  `sabr_detail::sabr_integrated_variance`: a change of it (issue #601) reaches
-  both devices.
+  `int alpha^2 dt` has one home, `sabr_detail::sabr_integrated_variance`:
+  since issue #601 the step is a Strang split (half the correlation shift,
+  the Bessel step on the mid-point clock, the other half), with the vol's
+  mid-step drawn from its bridge, on both devices at once.
 - *The quantile without storage.* The CPU's evaluations of the law kept their
   windows in thread-local `std::vector`s (up to ~900 terms near the
   boundary). The value path is now `absorbed_besq_quantile_value`: the
@@ -414,8 +415,9 @@ script model, so the script kernels still do not run it.
   (`utils/incomplete_gamma.hpp`), unchanged. 912 bytes of stack a thread, 128
   registers.
 - *The same draws.* The route draws PCG32 stream 0 with Box-Muller, path
-  after path; GPU thread p skips to its `2 n_steps p`-th uniform (`Pcg32` and
-  `box_muller` are host and device). Fed the same draws, every GPU path is
+  after path, three gaussians a step since #601; GPU thread p skips to its
+  `3 n_steps p`-th gaussian, the second half of a pair when that index is
+  odd (`Pcg32` and `box_muller` are host and device). Fed the same draws, every GPU path is
   the CPU path within 5e-14 of the forward's scale and 5e-15 relative on the
   vol (`tests/gpu/testGpuSabr.cpp`); the route's every number is the CPU's
   within 1e-12 of the forward's scale. The paths go back to the host
@@ -426,8 +428,9 @@ script model, so the script kernels still do not run it.
   when the card fails (out of memory), with `device_note` saying why; the
   response's `device` says which ran.
 - *Literature on the GPU.* BENCHOP-SLV set I within 3 standard errors of
-  1.3e-4 (1M paths, F_T as control variate), set II within its known
-  correlation-shift bias (+1.8e-4 to +2.2e-4, #601) plus 3 standard errors,
+  1.3e-4 (1M paths, F_T as control variate), set II within 3 standard
+  errors of 6e-5 with no bias allowance since #601 (4M paths; +1.6e-6 at
+  the money, std error 1.6e-5, on 64M),
   Antonov-Spector's exact price at rho = 0 within 0.3 standard errors of
   1e-4 (set I) and 2e-5 (set II's parameters at T = 3), 2M paths.
 
