@@ -9,7 +9,7 @@ larger one (qm_gpu_risk_bench 65536, one V100, 2026-11-23).
 
 A large pool must not keep that memory from the card's other users (the
 development tests, the embedding servers) while nobody prices. So the
-pricing routes mark their computations (`busy()`), and a background thread
+heavy routes mark their computations (`busy()`, compute_slots.py), and a background thread
 trims the pools to QM_GPU_POOL_IDLE_KEEP_MB (256) once no computation has
 run for QM_GPU_POOL_IDLE_S (30) seconds, once per quiet period. During a
 burst of requests the memory stays where it is reused.

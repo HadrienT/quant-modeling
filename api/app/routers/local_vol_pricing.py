@@ -23,7 +23,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from .. import market_snapshot, vol_surface
+from .. import compute_slots, market_snapshot, vol_surface
 from ..logging_utils import get_logger
 from ..schemas import (
     CleanedIVSurfaceResponse,
@@ -138,7 +138,7 @@ def raw_iv_surface(
 
 
 @router.get("/delta-surface", response_model=DeltaSurfaceResponse)
-def delta_surface(
+async def delta_surface(
     ticker: str = Query(..., description="Stock ticker"),
     rate: Optional[float] = Query(
         None,
@@ -150,6 +150,10 @@ def delta_surface(
     buckets (vol_surface.delta_bucket_row) -- reuses the same calibration
     /local-vol/iv-surface and /local-vol/surface already run, just a
     different, more desk-familiar reduction of it."""
+    return await compute_slots.run(_delta_surface, ticker, rate, what="calibration")
+
+
+def _delta_surface(ticker: str, rate: Optional[float]) -> DeltaSurfaceResponse:
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
@@ -175,7 +179,7 @@ def delta_surface(
 
 
 @router.get("/iv-surface", response_model=CleanedIVSurfaceResponse)
-def cleaned_iv_surface(
+async def cleaned_iv_surface(
     ticker: str = Query(..., description="Stock ticker"),
     rate: Optional[float] = Query(
         None,
@@ -192,6 +196,12 @@ def cleaned_iv_surface(
     surfaced once the front-end calibration-report screen exists per
     blueprint/wp/15-future-quant-surfaces.md §1).
     """
+    return await compute_slots.run(
+        _cleaned_iv_surface, ticker, rate, what="calibration"
+    )
+
+
+def _cleaned_iv_surface(ticker: str, rate: Optional[float]) -> CleanedIVSurfaceResponse:
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
@@ -225,7 +235,7 @@ def cleaned_iv_surface(
 
 
 @router.get("/surface", response_model=LocalVolSurfaceResponse)
-def local_vol_surface(
+async def local_vol_surface(
     ticker: str = Query(..., description="Stock ticker"),
     rate: Optional[float] = Query(
         None,
@@ -236,6 +246,10 @@ def local_vol_surface(
     """The Dupire local-volatility surface, computed analytically from the
     calibrated SVI slices (market/dupire_from_svi.hpp) -- no finite
     differences anywhere in the chain from raw quotes to this grid."""
+    return await compute_slots.run(_local_vol_surface, ticker, rate, what="calibration")
+
+
+def _local_vol_surface(ticker: str, rate: Optional[float]) -> LocalVolSurfaceResponse:
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 

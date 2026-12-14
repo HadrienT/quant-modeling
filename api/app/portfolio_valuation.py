@@ -52,7 +52,7 @@ import pandas as pd
 import quantmodeling as qm
 
 from .fixings import OnOrBefore
-from . import db, fx, portfolio_rates, portfolio_scripts, rates, valuation
+from . import cancellation, db, fx, portfolio_rates, portfolio_scripts, rates, valuation
 from .portfolio_ledger import Holding, QTY_EPS, sorted_trades
 from . import portfolio_models
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
@@ -460,7 +460,8 @@ def prefetch_marks(pf: Portfolio, days: List[date], md: MarketData) -> None:
         md.curve(spec.currency)
     if len(jobs) > 1:
         with ThreadPoolExecutor(min(WORKERS, len(jobs))) as ex:
-            list(ex.map(lambda j: mark(j[0], j[1], md), jobs))
+            # bound: a mark not started yet stops once the route gave up (#358)
+            list(ex.map(cancellation.bind(lambda j: mark(j[0], j[1], md)), jobs))
 
 
 # ── Snapshot ─────────────────────────────────────────────────────────────────
@@ -746,6 +747,7 @@ def history(
     cumulative = snapshot(pf, prev).total_pnl if prev >= first else 0.0
     instrument_ids = {t.instrument_id for t in pf.transactions}
     for d in days:
+        cancellation.check()
         value = _portfolio_value(pf, d, md, by_id)
         if value is None:
             points.append(HistoryPoint(d, None, None, None))
