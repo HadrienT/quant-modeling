@@ -1027,10 +1027,31 @@ the API and the tests as oracles. Three lots:
   DV01 2,075.07 ± 0.44 vs 2,074.96, vega 1,542.76 ± 0.12 vs 1,542.75 per bp
   of sigma. The Bermudan gets them too, by Longstaff-Schwartz. Rates scripts
   request `greeks_method = "aad"`. The response drops the hybrid's unread
-  stock; rho and vega are the parallel and sigma risks. Not differentiated:
-  the mean reversion, nor the recalibration of (a, sigma) when the curve or
-  the vols move (xVA does both). DV01 holds (a, sigma) fixed, as the closed
-  form's bump does.
+  stock; rho and vega are the parallel and sigma risks, (a, sigma) held, as
+  the closed form's bump does.
+  **Done (issue #320): the risks with the calibration followed.** The model
+  also differentiates the mean reversion: a enters the step's moments non-
+  linearly, so init tabulates each moment's derivative in a (forward-mode
+  duals through the same Gauss-Legendre quadrature and Cholesky factor) and
+  the path reads m + da m', da a parameter at 0. A curve factor may move a
+  and sigma too (`CurveFactors::mean_reversion`, `sigma`), their moves
+  recorded in init, before the paths. Price and the held risks keep their
+  bits (tests compare them with `==`). On the SOFR curve with (a, sigma)
+  calibrated, the API adds, after the held risks: `swap_rate_recal[t]` and
+  `curve_parallel_recal` (dz/dq plus the calibration's d(a, sigma)/dz dz/dq),
+  `swaption_vol[xXt]` (d(a, sigma)/dvol, no curve column) and
+  `mean_reversion`. The map is xVA's (lot X8), moved to
+  `hull_white_calibration_sensitivity` and bound for Python, with the
+  gradient's Hessian step at 1x the Jacobian's (xVA keeps 10x, which biases
+  it by ~1e-3: #637). Each is a direction of the tape with its own error.
+  2026-12-15, 100,000 paths, European 1Yx5Y payer at 4.6 % on the test
+  market, against rebuild-recalibrate-reprice of the closed form: vega
+  1Yx5Y 753.30 ± 0.05 vs 753.32 per bp of normal vol, 10Yx10Y -318.68 ±
+  0.02 vs -318.66; DV01 5Y quote 1,019.74 ± 0.19 vs 1,019.67 (held:
+  1,034.60), parallel 2,078.93 ± 0.39 vs 2,078.79 (held 2,096.82). Cost:
+  the adjoint run takes ~1.5-1.7x the held-only one (European 0.10 s vs
+  0.07 s, Bermudan 0.28 s vs 0.17 s). Not done: a fixed or at a bound is
+  frozen (its moves are 0), as in xVA.
 - **b3. The portfolio books scripts** (decided by the maintainer on
   2026-11-18: positions converted, closed form where there is one, rates
   scripts included).

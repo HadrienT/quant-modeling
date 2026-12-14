@@ -261,7 +261,8 @@ def test_the_adjoint_dv01_and_vega_are_the_closed_forms(market, product):
         )
     labels = [r.label for r in mc.risks]
     assert "spot" not in labels and "vol" not in labels  # the unread stock
-    assert labels[0] == "rate_vol" and labels[-1] == "curve_parallel"
+    # then the risks with the calibration followed (#320), after these
+    assert labels[0] == "rate_vol" and labels[len(QUOTES) + 1] == "curve_parallel"
 
 
 def test_the_quote_risks_add_up_to_the_parallel_one(market):
@@ -274,3 +275,153 @@ def test_the_quote_risks_add_up_to_the_parallel_one(market):
     assert sum(buckets) == pytest.approx(by["curve_parallel"], rel=1e-9)
     assert by["swap_rate[30]"] == 0.0  # beyond the swap: nothing moves it
     assert by["rate_vol"] > 0  # a Bermudan gains with the rate's vol
+
+
+# ── risks with the calibration followed (issue #320) ─────────────────────────
+
+#: Vols the model gives at (A, SIGMA), moved by a few bp so that the fit
+#: leaves residuals (the implicit-function map keeps their second-order terms).
+GRID = ((1.0, 5.0), (1.0, 10.0), (2.0, 5.0), (5.0, 5.0), (5.0, 10.0), (10.0, 10.0))
+NOISE_BP = (3.0, -2.0, 1.0, -3.0, 2.0, 0.0)
+STRIKE = 0.046
+
+
+def _grid_vols():
+    times, dfs = rd.sofr_curve(QUOTES)
+    out = []
+    for (x, t), e in zip(GRID, NOISE_BP):
+        v = qm.price_swaption(
+            times, dfs, times, dfs, x, t, None, True, 1, 1, hull_white=(A, SIGMA)
+        )["hull_white_normal_vol"]
+        out.append((x, t, v + e * 1e-4))
+    return out
+
+
+def _recalibrated(vols, quotes=QUOTES):
+    """Rebuild the curve from the quotes, refit (a, sigma) to the vols."""
+    times, dfs = rd.sofr_curve(quotes)
+    c = qm.calibrate_hull_white(times, dfs, times, dfs, list(vols), 1, 1, None)
+    return times, dfs, c["mean_reversion"], c["sigma"]
+
+
+def _european(times, dfs, a, sigma, periods):
+    return qm.hull_white_swap_on_dates(
+        times, dfs, a, sigma, periods, STRIKE, True, 10_000_000, [periods[0][0]]
+    )["european"]
+
+
+@pytest.fixture
+def calibrated(monkeypatch):
+    vols = _grid_vols()
+    times, dfs, a, sigma = _recalibrated(vols)
+    m = rd.SofrHullWhite(
+        as_of=SNAP,
+        window_start=date(2026, 11, 7),
+        swap_quotes=tuple(QUOTES),
+        times=tuple(times),
+        dfs=tuple(dfs),
+        vols=tuple((x, t, v, 9) for x, t, v in vols),
+        trades_used=54,
+        mean_reversion=a,
+        sigma=sigma,
+        rmse_bp=1.0,
+        worst_bp=3.0,
+        converged=True,
+        seconds=0.0,
+    )
+    monkeypatch.setattr(rd, "sofr_hull_white", lambda today=None: m)
+    return m
+
+
+def _mc(product, terms=None, n_paths=100_000):
+    return ps.price_scripted_product(
+        _req(product, terms=terms or {}, n_paths=n_paths, seed=11, greeks_method="aad")
+    )
+
+
+def test_the_calibration_followed_leaves_the_held_risks_and_the_price(calibrated):
+    terms = {"strike": STRIKE}
+    mc = _mc("european-swaption", terms, 20_000)
+    by = {r.label: r for r in mc.risks}
+    # the risks a, sigma held come first, in their order, then the new ones
+    held = [r.label for r in mc.risks][: len(QUOTES) + 2]
+    assert held[0] == "rate_vol" and held[-1] == "curve_parallel"
+    assert [r.label for r in mc.risks][-1] == "mean_reversion"
+    assert {f"swap_rate_recal[{t:g}]" for t, _ in QUOTES} <= set(by)
+    assert {f"swaption_vol[{x:g}x{t:g}]" for x, t in GRID} <= set(by)
+    assert mc.greeks.rho == by["curve_parallel"].value  # rho stays a, sigma held
+    assert mc.greeks.vega == by["rate_vol"].value
+    # a typed sigma is not the calibration's: no direction follows it
+    typed = ps.price_scripted_product(
+        _req(
+            "european-swaption",
+            terms=terms,
+            n_paths=20_000,
+            seed=11,
+            greeks_method="aad",
+            hull_white={"sigma": calibrated.sigma},
+        )
+    )
+    assert typed.npv == mc.npv
+    assert [r.label for r in typed.risks] == held
+    assert [r.value for r in typed.risks] == [by[k].value for k in held]
+
+
+def test_the_swaption_vegas_are_recalibrate_reprice(calibrated):
+    periods = _periods("european-swaption", {"strike": STRIKE})
+    mc = _mc("european-swaption", {"strike": STRIKE})
+    by = {r.label: r for r in mc.risks}
+    vols = [(x, t, v) for x, t, v, _ in calibrated.vols]
+    h = 2e-4  # 2bp of normal vol
+    total = 0.0
+    for j, (x, t, _) in enumerate(vols):
+        up = [(a, b, v + (h if i == j else 0.0)) for i, (a, b, v) in enumerate(vols)]
+        down = [(a, b, v - (h if i == j else 0.0)) for i, (a, b, v) in enumerate(vols)]
+        exact = (
+            _european(*_recalibrated(up), periods)
+            - _european(*_recalibrated(down), periods)
+        ) / (2 * h)
+        r = by[f"swaption_vol[{x:g}x{t:g}]"]
+        assert abs(r.value - exact) < 4 * r.std_error + 2e-4 * abs(exact), (x, t)
+        total += exact
+    # moving every vol together lifts the swaption
+    assert total > 0
+
+
+def test_the_recalibrated_dv01s_are_rebuild_recalibrate_reprice(calibrated):
+    periods = _periods("european-swaption", {"strike": STRIKE})
+    mc = _mc("european-swaption", {"strike": STRIKE})
+    by = {r.label: r for r in mc.risks}
+    vols = [(x, t, v) for x, t, v, _ in calibrated.vols]
+    h = 1e-5
+
+    def moved(which, d):
+        return tuple(
+            (t, r + (d if which is None or i == which else 0.0))
+            for i, (t, r) in enumerate(QUOTES)
+        )
+
+    for i, label in [
+        (1, "swap_rate_recal[2]"),
+        (3, "swap_rate_recal[5]"),
+        (None, "curve_parallel_recal"),
+    ]:
+        exact = (
+            _european(*_recalibrated(vols, moved(i, h)), periods)
+            - _european(*_recalibrated(vols, moved(i, -h)), periods)
+        ) / (2 * h)
+        r = by[label]
+        assert abs(r.value - exact) < 4 * r.std_error + 2e-4 * abs(exact), label
+    # the calibration's move is not noise: it shifts the parallel DV01
+    held, recal = by["curve_parallel"], by["curve_parallel_recal"]
+    assert abs(recal.value - held.value) > 4 * max(recal.std_error, held.std_error)
+
+
+def test_a_swap_has_no_vega_and_its_dv01_ignores_the_calibration(calibrated):
+    mc = _mc("interest-rate-swap", None, 20_000)
+    by = {r.label: r for r in mc.risks}
+    for x, t in GRID:
+        r = by[f"swaption_vol[{x:g}x{t:g}]"]
+        assert abs(r.value) < 4 * r.std_error + 1e-9, (x, t)
+    held, recal = by["curve_parallel"], by["curve_parallel_recal"]
+    assert abs(recal.value - held.value) < 4 * max(recal.std_error, held.std_error)
