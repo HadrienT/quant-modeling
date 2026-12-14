@@ -52,6 +52,15 @@ namespace quantModeling::pde
         std::optional<PdeExercise> exercise;
         /// A knock-out, if any (not with early exercise).
         std::optional<PdeKnockOut> knock_out;
+        /// Ex-dates of cash dividends (blueprint/wp/33-pde.md §4.6, the
+        /// cash-dividend lot): the model's forward curve jumps at each, two
+        /// pillars less than kJumpSegment apart, the first at the ex-date,
+        /// and the spot drops by the jump's amount D = F(t-) - F(t+)
+        /// whatever its level, V(t-, S) = V(t+, max(S - D, 0)), interpolated
+        /// linearly in S on the grid (Vellekoop & Nieuwenhuis 2006; Haug,
+        /// Haug & Lewis 2003). A jump not listed here stays a proportional
+        /// dividend. Not with a knock-out.
+        std::vector<Time> cash_dividend_times;
     };
 
     /// A segment of the forward curve shorter than this (years) is a jump
@@ -129,9 +138,20 @@ namespace quantModeling::pde
      * each), and a jump of F (a segment of the curve shorter than
      * kJumpSegment) moves the values by interpolation:
      * U(t-, x) = U(t+, x + ln F(t+)/F(t-)).
+     *
+     * @param sensitivities  if set, one adjoint sweep of the discrete scheme
+     *        after the solve (issue #568) fills it with the sensitivities of
+     *        `value` to the volatility (parallel, and per node of a
+     *        GridLocalVol) and to the curve (PdeSensitivities1D), the grid
+     *        and the time steps frozen. It costs about one more solve, and
+     *        stores the march's values (one vector per implicit solve).
+     * @param frozen_grid  if set, the solve takes this grid instead of
+     *        building one (its anchor the spot, at x = 0): what a bump on a
+     *        frozen grid, the adjoint's oracle, reprices on.
      */
     PdeSolution1D solve_pde_1d(const PdeProblem1D &problem, const IPdeModel1D &model,
-                               const PdeSettings1D &settings);
+                               const PdeSettings1D &settings, PdeSensitivities1D *sensitivities = nullptr,
+                               const Grid1D *frozen_grid = nullptr);
 
 } // namespace quantModeling::pde
 

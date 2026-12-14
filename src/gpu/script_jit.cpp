@@ -244,9 +244,9 @@ namespace quantModeling::gpu::jit
             return h[kernel >= 0 && kernel < 3 ? kernel : 0];
         }
 
-        std::filesystem::path disk_path(const std::string &source, int kernel, int arch)
+        std::filesystem::path disk_path(const std::string &source, int kernel, int arch,
+                                        const std::string &dir = disk_cache_dir())
         {
-            const std::string dir = disk_cache_dir();
             if (dir.empty())
                 return {};
             std::uint64_t h = fnv1a(&arch, sizeof arch, kernel_hash(kernel));
@@ -257,10 +257,10 @@ namespace quantModeling::gpu::jit
         }
 
         /// The cubin stored for exactly this source, architecture and
-        /// kernel; null when there is none (or the file is not ours).
-        std::shared_ptr<Compiled> read_disk(const std::string &source, int kernel, int arch)
+        /// kernel in `dir`; null when there is none (or the file is not ours).
+        std::shared_ptr<Compiled> read_file(const std::string &source, int kernel, int arch, const std::string &dir)
         {
-            const std::filesystem::path path = disk_path(source, kernel, arch);
+            const std::filesystem::path path = disk_path(source, kernel, arch, dir);
             if (path.empty())
                 return nullptr;
             const auto t0 = std::chrono::steady_clock::now();
@@ -337,6 +337,23 @@ namespace quantModeling::gpu::jit
                 std::filesystem::remove(tmp, ec);
         }
 
+        /// The cubin stored for this source in the kernel cache, else among
+        /// the kernels the image was built with (QM_KERNEL_BAKED_DIR, issue
+        /// #560), which is then copied into the cache: the cache keeps what
+        /// the process used, the baked directory stays read-only.
+        std::shared_ptr<Compiled> read_disk(const std::string &source, int kernel, int arch)
+        {
+            if (auto c = read_file(source, kernel, arch, disk_cache_dir()))
+                return c;
+            const std::string baked = disk_baked_dir();
+            if (baked.empty() || baked == disk_cache_dir())
+                return nullptr;
+            auto c = read_file(source, kernel, arch, baked);
+            if (c)
+                write_disk(source, kernel, arch, *c);
+            return c;
+        }
+
         struct Cache
         {
             std::mutex mu;
@@ -374,11 +391,20 @@ namespace quantModeling::gpu::jit
         return "";
     }
 
+    std::string disk_baked_dir()
+    {
+        if (disk_cache_dir().empty())
+            return "";
+        const char *dir = std::getenv("QM_KERNEL_BAKED_DIR");
+        return dir && *dir ? dir : "";
+    }
+
     Rebuilt rebuild_stale(int device, const bool *stop)
     {
         Rebuilt out;
         const std::string dir = disk_cache_dir();
-        const int arch = driver().ok ? arch_of(device) : 0;
+        const int arch = compile_only_arch() != 0 ? compile_only_arch() : driver().ok ? arch_of(device)
+                                                                                      : 0;
         std::error_code ec;
         if (dir.empty() || arch == 0 || !std::filesystem::is_directory(dir, ec))
             return out;
@@ -443,12 +469,16 @@ namespace quantModeling::gpu::jit
     {
         if (cached)
             *cached = false;
-        if (!driver().ok)
+        // A compile-only process (issue #560) names its architecture and
+        // never asks the driver: NVRTC and nvJitLink need neither a GPU nor
+        // the driver, only the target.
+        const int only = compile_only_arch();
+        if (only == 0 && !driver().ok)
         {
             why = "the CUDA driver does not expose the module functions";
             return nullptr;
         }
-        const int arch = arch_of(device);
+        const int arch = only != 0 ? only : arch_of(device);
         if (arch == 0)
         {
             why = "the device's architecture is unknown";
@@ -480,6 +510,8 @@ namespace quantModeling::gpu::jit
 
     void *kernel(const std::shared_ptr<const Compiled> &c, int device, const char *name, std::string &why)
     {
+        if (compile_only_arch() != 0)
+            throw GpuUnavailable("this process only compiles GPU kernels (QM_KERNEL_COMPILE_ONLY)");
         const Driver &d = driver();
         Cache &cc = cache();
         const std::lock_guard<std::mutex> lock(cc.mu);

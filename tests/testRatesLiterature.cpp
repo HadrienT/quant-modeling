@@ -394,8 +394,9 @@ namespace quantModeling
         // 0.09, rho12 = -0.9, rho13 = rho23 = 0, a = 0.08, b = 0.10, V0 =
         // 0.04, R0 = 0.10), Table A7 (Fourier-Gauss-Laguerre, error ~1e-16).
         // With rho13 = rho23 = 0 the model is affine and its forward is a
-        // Heston martingale times an independent log-normal. The library has
-        // no Heston-Hull-White model (#519): the values check the oracle only.
+        // Heston martingale times an independent log-normal. The oracle is
+        // checked here; the "heston_hull_white" script model is held to the
+        // same values in testHestonHullWhite.cpp (#519).
         const double P = orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, 10.0);
         const double published[3] = {35.437896876285350, 54.728065308229503, 75.397596834993621};
         const double spots[3] = {75, 100, 125};

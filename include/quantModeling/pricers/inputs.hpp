@@ -209,8 +209,25 @@ namespace quantModeling
         int space_steps = 400;
         int time_steps = 200;
         PdeScheme scheme = PdeScheme::Auto;
-        /// Vega (local vol +-1 point) and rho (+-1 bp) by bumps.
+        /// Vega (a parallel shift of the local vol) and rho (the rate, the
+        /// forward moving with it), by the adjoint of the scheme (#568).
         bool compute_greeks = true;
+        /// With compute_greeks, the adjoint's whole report in
+        /// PricingResult::risks: "rate", "div" (the dividend rho), and "vol"
+        /// for a flat vol or "lvol[i,j]" per node of the surface (K_grid[i],
+        /// T_grid[j]), whose sum is the vega.
+        bool risk_report = false;
+
+        /// Cash dividends (#566; blueprint/wp/33-pde.md §4.6): ex-dates
+        /// (years) and amounts. The spot drops by the amount at its ex-date
+        /// whatever its level (Haug, Haug & Lewis 2003), so an American
+        /// call may be exercised just before. The curve is then built from
+        /// the flat (rate, dividend) with a jump of the forward at each
+        /// ex-date; not with forward_times nor a local-vol surface (a
+        /// surface in ln(K/F) is consistent with cash dividends only through
+        /// Buehler's pure process, a later lot).
+        std::vector<Time> cash_dividend_times;
+        std::vector<Real> cash_dividend_amounts;
     };
 
     /**

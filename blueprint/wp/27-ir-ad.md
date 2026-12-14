@@ -454,6 +454,16 @@ The four items of §6.1, in the order built:
    shapes (call / put, the four barrier kinds, the averages, the lookback
    styles, the multi-asset products) on 4 096 paths, which compile what the
    cache has never seen.
+   *Since issue #560* the seeds are no longer priced: the forward curve's
+   pillar count is data, so the library's kernels depend on nothing a
+   market changes, and `python -m api.app.kernel_warmup --compile` builds
+   them on the CPU in a compile-only process (`QM_KERNEL_COMPILE_ONLY=70`,
+   nothing launched) while the production image builds; the image reads
+   them from `QM_KERNEL_BAKED_DIR`. Before the swap, `--compile --page`
+   sends the page's own requests through the pricing service on the real
+   market, compile-only as well, for what synthetic inputs cannot reach
+   (signed parts, smoothed price runs). The start-up warm-up only rebuilds
+   the stale kernels, on the CPU (`deploy/RUNBOOK.md`).
 
 Acceptance:
 

@@ -24,6 +24,17 @@
  *   maximum of two assets, through `bivariate_normal_cdf`, Genz 2004's
  *   algorithm (Statistics and Computing 14, after Drezner-Wesolowsky 1990):
  *   double precision.
+ * - `min_max_option` on `LognormalAssets`: Johnson 1987 ("Options on the
+ *   maximum or the minimum of several assets", J. Financial Quant. Anal.
+ *   22(3)), calls and puts on the min or the max of n <= 3 assets. Each
+ *   asset's leg is its forward times the probability, under the measure of
+ *   that asset as numeraire, that it ends above the strike and above
+ *   (below) every other: an n-variate normal CDF, the trivariate one by
+ *   `trivariate_normal_cdf`. At n = 2 it is Stulz.
+ * - `trivariate_normal_cdf`: Genz 2004 (section 3), Plackett's 1954
+ *   reduction: the two smaller correlations scaled from 0 to 1, the
+ *   bivariate CDF times a normal at 0 plus the integral of Plackett's
+ *   derivative, by adaptive Gauss-Kronrod (|Kronrod - Gauss| <= 1e-14 per unit of t).
  *
  * Cost (measured, one core): a four-asset basket in a few milliseconds,
  * Choi's seven-asset G-7 basket in 0.2 to 1 s (10 s at worst) at the default
@@ -71,6 +82,15 @@ namespace quantModeling::analytic
     Real min_max_option(Real F1, Real F2, Real sigma1, Real sigma2, Real rho, Real K, Time T, Real df, bool call,
                         bool on_max);
 
+    /// Johnson 1987: discounted E[(m - K)^+] (call) or E[(K - m)^+] (put), m
+    /// the min or the max of the n <= 3 assets at their maturity. Positive
+    /// vols, a positive definite correlation. K <= 0: the call is E[m] - K.
+    Real min_max_option(const LognormalAssets &assets, Real K, bool call, bool on_max);
+
     /// P(X < a, Y < b) for standard normals of correlation rho in [-1, 1].
     Real bivariate_normal_cdf(Real a, Real b, Real rho);
+
+    /// P(X1 < h1, X2 < h2, X3 < h3) for standard normals of a positive
+    /// definite correlation (r12, r13, r23); infinite bounds allowed.
+    Real trivariate_normal_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23);
 } // namespace quantModeling::analytic

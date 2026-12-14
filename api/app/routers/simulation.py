@@ -24,7 +24,13 @@ from typing import Any, List, Optional
 import quantmodeling as qm
 from fastapi import APIRouter, HTTPException
 
-from .. import market_snapshot, simulation_market, stochastic_vol, vol_surface
+from .. import (
+    gpu_pool,
+    market_snapshot,
+    simulation_market,
+    stochastic_vol,
+    vol_surface,
+)
 from ..logging_utils import get_logger
 from ..schemas import (
     BarrierOut,
@@ -381,23 +387,26 @@ def distribution(req: DistributionRequest) -> DistributionResponse:
         raise HTTPException(status_code=422, detail="smile_times must lie in (0, ttm].")
     forward_start = _grid_index(req.forward_start or req.ttm / 2, req.ttm, n, hi=n - 1)
     try:
-        r = qm.simulate_path_distribution(
-            req.model.value,
-            spot,
-            req.rate,
-            dividend,
-            ttm=req.ttm,
-            n_steps=n,
-            n_paths=req.n_paths,
-            n_display=req.n_display,
-            seed=req.seed,
-            smile_dates=smile_dates,
-            smile_moneyness=req.moneyness,
-            forward_start=forward_start,
-            barrier=req.barrier,
-            barrier_strike=req.barrier_strike,
-            **kw,
-        )
+        # SABR's paths run on the GPU when the server has one (issue #600):
+        # marked busy, so that the idle trim of the GPU pools waits for it.
+        with gpu_pool.busy():
+            r = qm.simulate_path_distribution(
+                req.model.value,
+                spot,
+                req.rate,
+                dividend,
+                ttm=req.ttm,
+                n_steps=n,
+                n_paths=req.n_paths,
+                n_display=req.n_display,
+                seed=req.seed,
+                smile_dates=smile_dates,
+                smile_moneyness=req.moneyness,
+                forward_start=forward_start,
+                barrier=req.barrier,
+                barrier_strike=req.barrier_strike,
+                **kw,
+            )
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -483,6 +492,7 @@ def distribution(req: DistributionRequest) -> DistributionResponse:
         smiles=smiles,
         forward_smile=forward_smile,
         barrier=barrier,
+        device=r.get("device", "cpu"),
         market=(
             DistributionMarket(
                 ticker=m.ticker,

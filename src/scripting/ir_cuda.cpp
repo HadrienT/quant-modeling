@@ -88,11 +88,12 @@ struct QmFrame
     const double *tm;       // the date's terms
     const double *gK;       // the local-vol grid's strikes and times
     const double *gT;
-    int nK, nT, grid0, reserved;
+    int nK, nT, grid0;
+    int pil_stride;         // pillar j's adjoint at lpil[j * pil_stride]
     void *cell;             // the adjoint's backward sweep: the grid cell of the step
     void *hint;             // the path's last grid indices, for the lookups (not read here)
     const double *gS;       // the strike nodes' slope coefficients (not read here)
-    double *lpil;           // the forward curve's pillars' adjoints, this path's
+    double *lpil;           // the forward curve's pillars' adjoints, this path's (their count is data)
 };
 
 extern "C" __device__ double qm_grid_vol(const QmFrame *f, double spot, double t);
@@ -305,10 +306,14 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                             throw InvalidInput("script IR: the forward curve's pillars are the adjoint's scalar "
                                                "parameters");
                         // Their own array (#361): an index known only at run
-                        // time puts the whole array in local memory, and
-                        // f->lth, the model's parameters, stays in registers.
-                        o << "if (" << c << " >= 0.0) f->lpil[static_cast<int>(" << c << ")] += " << x(in.c)
-                          << " * " << a << ";";
+                        // time puts the whole array in memory, and f->lth, the
+                        // model's parameters, stays in registers. Strided by
+                        // the launch's rows in global memory (#560), so that
+                        // their count is data: one kernel whatever the curve.
+                        // (A local array of a fixed bound, 128, instead cost
+                        // the adjoints 3 to 28 %, one V100, 2026-12-13.)
+                        o << "if (" << c << " >= 0.0) f->lpil[static_cast<int>(" << c << ") * f->pil_stride] += "
+                          << x(in.c) << " * " << a << ";";
                         break;
                     }
 
@@ -371,9 +376,12 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                 if (out.cls == Op::State)
                     o << slot(e, out.index, out.tag) << (out.add ? " += " : " = ") << x(out.value) << ";\n";
                 else if (out.cls == Op::Theta && out.index < e.local_thetas) // a scalar parameter's adjoint
-                    o << (out.index < e.pillar0 ? "f->lth[" : "f->lpil[")
-                      << (out.index < e.pillar0 ? out.index : out.index - e.pillar0) << "] += " << x(out.value)
-                      << ";\n";
+                {
+                    if (out.index < e.pillar0)
+                        o << "f->lth[" << out.index << "] += " << x(out.value) << ";\n";
+                    else
+                        o << "f->lpil[" << out.index - e.pillar0 << " * f->pil_stride] += " << x(out.value) << ";\n";
+                }
                 else if (out.cls == Op::Theta)
                     o << "qm_theta_add(f, " << out.index << ", " << x(out.value) << ");\n";
                 else
@@ -465,10 +473,11 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         constant(src, "qm_factors", l.factors);
         constant(src, "qm_step_cols", l.step_cols);
         constant(src, "qm_event_cols", l.event_cols);
-        constant(src, "qm_n_risks", l.n_risks);
-        // The forward curve's pillars: the last n_pillars risks, whose
-        // adjoints the path keeps apart (f->lpil, #361).
-        constant(src, "qm_n_pillars", l.n_pillars);
+        // The adjoint's: the model's scalar parameters alone. The forward
+        // curve's pillars follow them, their adjoints kept apart (f->lpil,
+        // #361), and their count is the request's data (PathUnit::n_pillars),
+        // not a constant of the source: a kernel serves every curve (#560).
+        constant(src, "qm_n_risks", kernel == PathKernel::Adjoint ? l.n_risks - l.n_pillars : l.n_risks);
         // The bridge survivals' running products: state a step both reads
         // and overwrites, which the adjoint checkpoints with the model's.
         constant(src, "qm_surv0", l.surv0());
@@ -534,15 +543,15 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                 out.grid_writes_step = grid_writes(adj.step, l.n_risks);
                 for (const ir::Block &b : adj.events)
                     out.grid_writes_event = std::max(out.grid_writes_event, grid_writes(b, l.n_risks));
+                // The pillars' adjoints are the unit's rows (qm_drive), not
+                // an array of the curve's count: the source does not depend
+                // on the day's curve (#560).
                 src << "extern \"C\" __device__ double qm_drive(const void *unit, void *draws, double *st, double "
-                       "*ast, double *lth, double *lpil);\n"
+                       "*ast, double *lth);\n"
                     << "extern \"C\" __device__ double qm_path(const void *unit, void *draws)\n{\n"
                     << "    double st[" << ns << "];\n    double ast[" << ns << "];\n    double lth["
-                    << std::max(1, e.pillar0) << "];\n";
-                if (l.n_pillars > 0)
-                    src << "    double lpil[" << l.n_pillars << "];\n    return qm_drive(unit, draws, st, ast, lth, lpil);\n}\n";
-                else
-                    src << "    return qm_drive(unit, draws, st, ast, lth, nullptr);\n}\n";
+                    << std::max(1, e.pillar0) << "];\n"
+                    << "    return qm_drive(unit, draws, st, ast, lth);\n}\n";
                 break;
             }
         }

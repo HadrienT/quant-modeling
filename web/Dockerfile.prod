@@ -52,6 +52,39 @@ RUN python -m pip install --upgrade pip --root-user-action=ignore \
        fi \
     && python -m build --wheel
 
+### ── Stage 1c: The Pricing page's GPU kernels, compiled on the CPU ──
+# Issue #560: every library product under each model the page offers, as the
+# page runs it, compiled for the V100s (sm_70) by NVRTC and nvJitLink -- both
+# linked into the wheel -- in a compile-only process (QM_KERNEL_COMPILE_ONLY):
+# no GPU, no driver, nothing launched. The runtime stage bakes them into
+# /app/kernels (QM_KERNEL_BAKED_DIR), so neither the deployment nor the API
+# warms anything on the GPUs. The BuildKit cache mount keeps the previous
+# build's kernels: a kernel whose source and embedded kernel did not change is
+# read back, not compiled again (its file name is the hash of both); the mount
+# is then replaced by exactly this build's set. A CPU-only wheel (QM_CUDA=OFF)
+# compiles nothing.
+FROM python:3.12-slim AS kernel-builder
+
+WORKDIR /app
+ARG QM_CUDA=ON
+ARG QM_KERNEL_COMPILE_JOBS=4
+COPY api/requirements.txt ./api/requirements.txt
+RUN python -m pip install --upgrade pip --root-user-action=ignore \
+    && python -m pip install --root-user-action=ignore -r api/requirements.txt
+COPY --from=cpp-builder /app/dist/*.whl /tmp/
+RUN python -m pip install --root-user-action=ignore --force-reinstall --no-deps /tmp/*.whl \
+    && rm -rf /tmp/*.whl
+COPY api ./api
+RUN --mount=type=cache,target=/var/cache/qm-kernels \
+    mkdir -p /app/kernels \
+    && if [ "$QM_CUDA" = "ON" ]; then \
+         QM_KERNEL_BAKED_DIR=/var/cache/qm-kernels \
+         QM_KERNEL_COMPILE_JOBS="$QM_KERNEL_COMPILE_JOBS" \
+         python -m api.app.kernel_warmup --compile --arch 70 --out /app/kernels \
+         && find /var/cache/qm-kernels -mindepth 1 -delete \
+         && find /app/kernels -name '*.qmk' -exec cp {} /var/cache/qm-kernels/ \; ; \
+       fi
+
 ### ── Stage 2: Build the frontend with Vite ─────────────────────
 FROM node:20.19-alpine AS frontend-builder
 
@@ -103,6 +136,10 @@ RUN python -m pip install --root-user-action=ignore --force-reinstall --no-deps 
     && python -c "import quantbacktest; print('quantbacktest', quantbacktest.build_info())"
 
 COPY --chown=quant:quant api ./api
+# The Pricing page's GPU kernels (stage 1c, issue #560): read when the kernel
+# cache on the data volume lacks one, and copied there.
+COPY --from=kernel-builder /app/kernels /app/kernels
+ENV QM_KERNEL_BAKED_DIR=/app/kernels
 COPY --chown=quant:quant --from=frontend-builder /app/dist /usr/share/nginx/html
 COPY web/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY web/nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf

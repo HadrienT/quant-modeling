@@ -271,15 +271,18 @@ namespace quantModeling
         }
 
         // Drift-dominated (r - q = 40 sigma^2): system A cycles and the engine
-        // falls back on system B (Section 6.2). Checked against the PDE engine
-        // at 4000 x 4000, whose error there is about 1e-6 (0.4544461 at 1000,
-        // 0.4544298 at 4000). The oracle gives 0.5641 here: it is not used.
+        // falls back on system B (Section 6.2). Checked against the oracle, which
+        // solves this case since #610 (0.4544287739; it returned 0.5641 before),
+        // and against the PDE engine at 4000 x 4000, whose error there is about
+        // 1e-6 (0.4544461 at 1000, 0.4544298 at 4000).
         TEST(AloEngine, DriftDominatedFallsBackOnSystemB)
         {
             const AloResult a = alo_american(false, 100, 100, 1.0, 0.10, 0.0, 0.05);
             EXPECT_EQ(a.system, AloSystem::B);
+            const double alo = oracle_put(100, 100, 1.0, 0.10, 0.0, 0.05);
             const double pde = through_registry(EngineKind::PDEFiniteDifference, 100, 100, 1.0, 0.10, 0.0, 0.05, false).npv;
-            std::printf("[ALO] drift-dominated put: %.10f, PDE 4000 x 4000 %.10f\n", a.price, pde);
+            std::printf("[ALO] drift-dominated put: %.10f, oracle %.10f, PDE 4000 x 4000 %.10f\n", a.price, alo, pde);
+            EXPECT_NEAR(a.price, alo, 2e-9); // measured 6e-10
             EXPECT_NEAR(a.price, pde, 3e-6); // measured 1.0e-6
         }
 

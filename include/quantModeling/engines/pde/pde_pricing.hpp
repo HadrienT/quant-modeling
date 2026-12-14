@@ -26,14 +26,21 @@ namespace quantModeling::pde
     /// barrier was never touched.
     std::vector<PdeLeg> knock_in_legs(const PdeProblem1D &vanilla, const PdeKnockOut &barrier);
 
-    /// Which risks the pricing adds by bumping (delta, gamma, theta always
-    /// come off the grid).
+    /// Which risks the pricing adds besides delta, gamma and theta (which
+    /// always come off the grid), and how.
     struct PdeBumps
     {
-        /// Central bump of the local vol by +-1 point, in parallel.
+        /// dV/dsigma for a parallel shift of the local vol.
         bool vega = false;
-        /// Central bump of the rate by +-1 bp, the forward moving with it.
+        /// dV/dr, the forward moving with the rate.
         bool rho = false;
+        /// false (the default): both from one adjoint sweep of the discrete
+        /// scheme per leg (issue #568), exact derivatives of the price on its
+        /// grid. true: central bumps of vol_bump and rate_bump repriced on
+        /// the same (frozen) grids -- the adjoint's test oracle.
+        bool by_bumping = false;
+        Real vol_bump = 0.01;
+        Real rate_bump = 1e-4;
     };
 
     /**
@@ -42,13 +49,17 @@ namespace quantModeling::pde
      *        the discretisation bias from two more solves at a half and a
      *        quarter of the cells and steps, (half - fine) / (2^p - 1) with
      *        the order p measured from the three in [1, 2], and vega and rho
-     *        by central bumps when asked.
+     *        when asked, by adjoint (or by bumps, PdeBumps::by_bumping).
      *
      * @param label  what the diagnostics name the product.
+     * @param sensitivities  if set (and vega or rho asked by adjoint), the
+     *        adjoint's whole report, times the notional: the dividend rho and
+     *        the vega per node of a GridLocalVol besides vega and rho.
      */
     PricingResult price_local_vol_pde(const std::vector<PdeLeg> &legs, const ForwardCurve &curve,
                                       const IVolatility &vol, const PdeSettings1D &settings, Real notional,
-                                      const std::string &label, const PdeBumps &bumps = {});
+                                      const std::string &label, const PdeBumps &bumps = {},
+                                      PdeSensitivities1D *sensitivities = nullptr);
 
     /// A parallel shift of a volatility, kept flat (FlatVol) or on its grid
     /// (GridLocalVol) when it is one of these, so that the PDE still builds a

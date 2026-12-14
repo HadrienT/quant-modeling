@@ -705,6 +705,11 @@ namespace quantModeling::gpu
             CompiledKernels out;
             const auto refuse = [&](const std::string &why)
             {
+                // A compile-only process (issue #560) runs nothing, not even
+                // the interpreter.
+                if (compile_only_arch() != 0)
+                    throw KernelsCompiledOnly("compile only: no kernel to compile, the interpreter would run (" + why +
+                                              ")");
                 // A coarse path conditioned on the fine one reads the fine
                 // level's draws two a step (WP 26 §26.2): only the compiled
                 // driver knows how.
@@ -762,6 +767,33 @@ namespace quantModeling::gpu
                                             why, &cached);
             if (!built)
                 return refuse(why);
+            if (compile_only_arch() != 0)
+            {
+                // Issue #560: the kernel is in the cache, nothing is launched.
+                // A multilevel run under local vol (GpuQmcLevel) prices its
+                // coarse levels on the kernel conditioned on the fine path,
+                // which only a level past the first reaches: built here too,
+                // as the run that stops at this one would have needed it.
+                const bool coarse = req.model->kind == DeviceModel::Kind::LocalVol && req.program &&
+                                    req.program->has_monitor && req.sobol != nullptr &&
+                                    req.model->half_share.empty() &&
+                                    (kernel == PathKernel::Price || kernel == PathKernel::Adjoint);
+                std::string note = cached ? "already compiled" : built->from_disk ? "in the kernel cache" : "compiled";
+                if (coarse)
+                {
+                    const scripting::CudaSource half = scripting::cuda_path_source(
+                        *req.ir, static_cast<int>(req.model->kind), req.model->n_assets, kernel,
+                        req.model->variance_scheme == mc::VarianceScheme::QE, true, req.model->milstein_before_dates,
+                        req.model->curve.has_value(), req.model->curve_pillars);
+                    std::string half_why;
+                    if (!half.source.empty() &&
+                        !jit::compile(half.source + scripting::cuda_spec_source(spec), fatbin, devices.front(),
+                                      half_why))
+                        throw KernelsCompiledOnly("compile only: the coarse level's kernel failed: " + half_why);
+                    note += ", with the coarse level's";
+                }
+                throw KernelsCompiledOnly("compile only: " + note);
+            }
             for (int device : devices)
             {
                 void *fn = jit::kernel(built, device, name, why);
@@ -853,7 +885,8 @@ namespace quantModeling::gpu
 
     ScriptKernelsRebuilt rebuild_script_kernels(int device)
     {
-        detail::require_device(device);
+        if (compile_only_arch() == 0) // a compile-only process has its architecture (#560)
+            detail::require_device(device);
         const jit::Rebuilt r = jit::rebuild_stale(device);
         return {r.current, r.rebuilt, r.failed};
     }
@@ -1059,7 +1092,8 @@ namespace quantModeling::gpu
             // paths a thread.
             const std::size_t per_unit = static_cast<std::size_t>(trail_len) * sizeof(double) +
                                          static_cast<std::size_t>(cap) * (sizeof(std::int32_t) + sizeof(double)) +
-                                         sizeof(std::int32_t);
+                                         sizeof(std::int32_t) +
+                                         static_cast<std::size_t>(layout.n_pillars) * sizeof(double);
             constexpr std::size_t kUnitWarps = LB::kUnitsPerBlock / LB::kWarpSize; // 64 a logical block
             const std::size_t per_block = static_cast<std::size_t>(LB::kUnitsPerBlock) * per_unit +
                                           (kUnitWarps + LB::kWarpsPerBlock) * np * sizeof(double);
@@ -1086,6 +1120,13 @@ namespace quantModeling::gpu
             path.trail_count = d_count;
             path.trail_cap = static_cast<std::int32_t>(cap);
             path.rows = rows;
+            // The forward curve's pillars' adjoints, one row each: the kernel
+            // reads their count, so it does not depend on the curve (#560).
+            if (rows > INT32_MAX)
+                throw InvalidInput("GPU: the per-path adjoint's launch is too large");
+            path.n_pillars = layout.n_pillars;
+            if (layout.n_pillars > 0)
+                path.pillar_adjoints = mem.alloc<double>(urows * static_cast<std::size_t>(layout.n_pillars));
             GridOrder order;
             if (layout.th_grid >= 0 && !req.model->grid.empty() &&
                 static_cast<long>(path.grid0) + static_cast<long>(path.grid_nK) * path.grid_nT == n_params)

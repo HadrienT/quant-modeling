@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 
 namespace quantModeling
@@ -42,6 +43,42 @@ namespace quantModeling
                     if (ti > t)
                         s += w * std::exp(-r * (T - ti) - q * ti);
                 return s;
+            }
+
+            /// dQ(t)/dr and dQ(t)/dq, for the adjoint (issue #568).
+            void derivatives(Time t, Real &dr, Real &dq) const
+            {
+                dr = dq = 0.0;
+                if (fixings.empty())
+                {
+                    // Q = e^{-rT} / T int_t^T e^{a s} ds, a = r - q; with s = T - v,
+                    // int (s - T) e^{a s} ds = -e^{aT} E1 and int s e^{a s} ds =
+                    // e^{aT} (T E0 - E1), E0 = int_0^L e^{-a v} dv = L exprel(-a L),
+                    // E1 = int_0^L v e^{-a v} dv = L^2 phi(-a L).
+                    const Real a = r - q;
+                    const Real len = T - t;
+                    if (len <= 0.0)
+                        return;
+                    const Real x = -a * len;
+                    const Real exprel = std::abs(x) < 1e-8 ? 1.0 + 0.5 * x : std::expm1(x) / x;
+                    // phi(x) = int_0^1 u e^{x u} du = (e^x (x - 1) + 1) / x^2.
+                    const Real phi = std::abs(x) < 1e-2
+                                         ? 0.5 + x * (1.0 / 3.0 + x * (1.0 / 8.0 + x * (1.0 / 30.0 + x * (1.0 / 144.0 + x / 840.0))))
+                                         : (std::exp(x) * (x - 1.0) + 1.0) / (x * x);
+                    const Real E0 = len * exprel, E1 = len * len * phi;
+                    const Real scale = std::exp(-r * T + a * T) / T;
+                    dr = -scale * E1;
+                    dq = -scale * (T * E0 - E1);
+                    return;
+                }
+                const Real w = 1.0 / static_cast<Real>(fixings.size());
+                for (Time ti : fixings)
+                    if (ti > t)
+                    {
+                        const Real e = w * std::exp(-r * (T - ti) - q * ti);
+                        dr -= (T - ti) * e;
+                        dq -= ti * e;
+                    }
             }
         };
 
@@ -166,7 +203,88 @@ namespace quantModeling
                 return L_;
             }
 
+            /// The adjoint's inputs: dz/dZ0 on the nodes, and dQ/dr, dQ/dq
+            /// of the constant Q.
+            void set_adjoint(const std::vector<Real> *dz, Real dQr, Real dQq)
+            {
+                dz_ = dz;
+                dQr_ = dQr;
+                dQq_ = dQq;
+            }
+
+            /// L's entries are kappa d^2 s / h0 (lower) and kappa d^2 s / h1
+            /// (upper), kappa = sigma^2 / 2, d = Q - z_i, s = 2 / (h0 + h1),
+            /// the diagonal minus their sum: L_bar goes to kappa, to Q (so r
+            /// and q) and to the nodes (so Z0, which they move with).
+            void adjoint(Time tau, const Tridiagonal &L_bar) override
+            {
+                // The map from L_bar is linear, its coefficients fixed while Q
+                // is: the uses of one Q add up and are converted once (once
+                // per interval for a discrete average).
+                const std::size_t n = z_.size();
+                if (acc_.size() != n)
+                    acc_ = Tridiagonal(n);
+                if (pending_ && !constant_ && tau != acc_tau_)
+                    flush();
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    acc_.lower[i] += L_bar.lower[i];
+                    acc_.diag[i] += L_bar.diag[i];
+                    acc_.upper[i] += L_bar.upper[i];
+                }
+                acc_tau_ = tau;
+                pending_ = true;
+            }
+
+            void flush()
+            {
+                if (!pending_)
+                    return;
+                pending_ = false;
+                convert(acc_tau_, acc_);
+                std::fill(acc_.lower.begin(), acc_.lower.end(), 0.0);
+                std::fill(acc_.diag.begin(), acc_.diag.end(), 0.0);
+                std::fill(acc_.upper.begin(), acc_.upper.end(), 0.0);
+            }
+
           private:
+            void convert(Time tau, const Tridiagonal &L_bar)
+            {
+                const Real Qt = constant_ ? Qc_ : Q_(T_ - tau);
+                Real dQr = dQr_, dQq = dQq_;
+                if (!constant_)
+                    Q_.derivatives(T_ - tau, dQr, dQq);
+                const Real kappa = half_var_;
+                const std::vector<Real> &dz = *dz_;
+                Real Q_bar = 0.0;
+                for (std::size_t i = 1; i + 1 < z_.size(); ++i)
+                {
+                    const Real h0 = z_[i] - z_[i - 1], h1 = z_[i + 1] - z_[i];
+                    const Real sc = 2.0 / (h0 + h1);
+                    const Real d = Qt - z_[i];
+                    const Real l = L_bar.lower[i] - L_bar.diag[i], u = L_bar.upper[i] - L_bar.diag[i];
+                    kappa_bar += d * d * sc * (l / h0 + u / h1);
+                    Q_bar += 2.0 * d * kappa * sc * (l / h0 + u / h1);
+                    // The nodes' motion with Z0.
+                    const Real dd = -dz[i], dh0 = dz[i] - dz[i - 1], dh1 = dz[i + 1] - dz[i];
+                    const Real ds = -0.5 * sc * sc * (dh0 + dh1);
+                    const Real dlo = kappa * (2.0 * d * dd * sc / h0 + d * d * ds / h0 - d * d * sc * dh0 / (h0 * h0));
+                    const Real dup = kappa * (2.0 * d * dd * sc / h1 + d * d * ds / h1 - d * d * sc * dh1 / (h1 * h1));
+                    z0_bar += l * dlo + u * dup;
+                }
+                r_bar += Q_bar * dQr;
+                q_bar += Q_bar * dQq;
+            }
+
+          public:
+            /// Accumulated by adjoint() and flush(): dV/dkappa, dV/dr and
+            /// dV/dq through Q, dV/dZ0 through the nodes.
+            Real kappa_bar = 0.0, r_bar = 0.0, q_bar = 0.0, z0_bar = 0.0;
+
+          private:
+            Tridiagonal acc_;
+            Time acc_tau_ = 0.0;
+            bool pending_ = false;
             const std::vector<Real> &z_;
             Real half_var_, T_;
             const Weights &Q_;
@@ -175,11 +293,15 @@ namespace quantModeling
             Tridiagonal L_;
             bool built_ = false;
             Real last_Q_ = 0.0;
+            const std::vector<Real> *dz_ = nullptr;
+            Real dQr_ = 0.0, dQq_ = 0.0;
         };
 
         struct NodeValue
         {
             Real u = 0.0, uz = 0.0, uzz = 0.0;
+            /// du/dsigma, du/dr, du/dq on the frozen layout, by adjoint.
+            Real u_sigma = 0.0, u_r = 0.0, u_q = 0.0;
         };
 
         struct Problem
@@ -278,8 +400,55 @@ namespace quantModeling
             return L;
         }
 
-        /// u, u_z, u_zz at (0, Z0) on the grid refined `refine` times.
-        NodeValue solve(const Problem &p, const Layout &L, std::size_t refine)
+        /// dz_i/dZ0 of make_nodes's nodes: Z0 is a center of the map (and an
+        /// anchor when spot_anchor), each node solves J(z) = (1 - f) J(a) +
+        /// f J(b) on its piece [a, b], differentiated implicitly.
+        std::vector<Real> node_tangents(const Problem &p, const Layout &L, std::size_t refine,
+                                        const std::vector<Real> &z)
+        {
+            const std::vector<Real> anchors = anchors_of(p, L);
+            Map map{centers_of(p), L.alpha};
+            const Real Z0 = p.Z0;
+            // dJ/dZ0 at x: the center Z0's term, alpha asinh((x - Z0) / alpha).
+            const auto Jc = [&](Real x)
+            {
+                const Real v = (x - Z0) / L.alpha;
+                return -1.0 / std::sqrt(1.0 + v * v);
+            };
+            std::vector<Real> cuts{L.lo};
+            std::vector<Real> moves{0.0};
+            for (Real c : anchors)
+            {
+                cuts.push_back(c);
+                moves.push_back(L.spot_anchor && c == Z0 ? 1.0 : 0.0);
+            }
+            cuts.push_back(L.hi);
+            moves.push_back(0.0);
+            std::vector<Real> dz(z.size(), 0.0);
+            std::size_t idx = 0;
+            for (std::size_t k = 0; k + 1 < cuts.size(); ++k)
+            {
+                const std::size_t n = refine * L.cells[k];
+                const Real a = cuts[k], b = cuts[k + 1];
+                const Real Ja = map.dJ(a) * moves[k] + Jc(a), Jb = map.dJ(b) * moves[k + 1] + Jc(b);
+                for (std::size_t j = 1; j < n; ++j)
+                {
+                    ++idx;
+                    const Real f = static_cast<Real>(j) / static_cast<Real>(n);
+                    dz[idx] = ((1.0 - f) * Ja + f * Jb - Jc(z[idx])) / map.dJ(z[idx]);
+                }
+                ++idx;
+                dz[idx] = moves[k + 1];
+            }
+            return dz;
+        }
+
+        /// u, u_z, u_zz at (0, Z0) on the grid refined `refine` times, and
+        /// with `adjoint` their price's derivatives in sigma, r and q on the
+        /// frozen layout from one backward sweep (issue #568): through the
+        /// operator (sigma, and r and q through Q), and through Z0, which
+        /// moves the nodes, the payoff on them and the point read.
+        NodeValue solve(const Problem &p, const Layout &L, std::size_t refine, bool adjoint = false)
         {
             const auto &t = p.terms;
             std::size_t k0 = 0;
@@ -292,17 +461,25 @@ namespace quantModeling
             pde::MarchSettings march;
             march.scheme = PdeScheme::CrankNicolsonRannacher;
             const bool continuous = t.fixings.empty();
+            const std::size_t intervals = p.knots.size() - 1;
+            std::vector<std::unique_ptr<VecerOperator>> ops(adjoint ? intervals : 0);
+            std::vector<pde::MarchTape> tapes(adjoint ? intervals : 0);
             // Backwards in calendar time: tau = T - t from 0 at maturity.
             for (std::size_t k = p.knots.size() - 1; k > 0; --k)
             {
                 const Time t0 = p.knots[k - 1], t1 = p.knots[k];
                 // Between two knots Q is constant when the average is discrete.
-                VecerOperator op(z, t.vol, t.maturity, p.Q, !continuous, continuous ? 0.0 : p.Q(0.5 * (t0 + t1)));
-                pde::march(u, t.maturity - t1, t.maturity - t0, refine * L.steps[k - 1], march, op,
-                           /*smooth_start=*/k == p.knots.size() - 1);
+                auto op = std::make_unique<VecerOperator>(z, t.vol, t.maturity, p.Q, !continuous,
+                                                          continuous ? 0.0 : p.Q(0.5 * (t0 + t1)));
+                pde::march(u, t.maturity - t1, t.maturity - t0, refine * L.steps[k - 1], march, *op,
+                           /*smooth_start=*/k == p.knots.size() - 1, nullptr, adjoint ? &tapes[k - 1] : nullptr);
+                if (adjoint)
+                    ops[k - 1] = std::move(op);
             }
 
             NodeValue v;
+            std::vector<Real> u_bar(adjoint ? z.size() : 0, 0.0);
+            Real z0_bar = 0.0;
             if (L.spot_anchor)
             {
                 const Real h0 = z[k0] - z[k0 - 1], h1 = z[k0 + 1] - z[k0];
@@ -310,44 +487,113 @@ namespace quantModeling
                 v.uz = (h0 * h0 * u[k0 + 1] - h1 * h1 * u[k0 - 1] + (h1 * h1 - h0 * h0) * u[k0]) /
                        (h0 * h1 * (h0 + h1));
                 v.uzz = 2.0 * ((u[k0 + 1] - u[k0]) / h1 - (u[k0] - u[k0 - 1]) / h0) / (h0 + h1);
-                return v;
+                if (!adjoint)
+                    return v;
+                u_bar[k0] = 1.0;
             }
-            // Z0 within half a cell of the kink's node: cubic Lagrange on the
-            // four nodes around it (u is smooth at t = 0).
-            const std::size_t j = static_cast<std::size_t>(std::upper_bound(z.begin(), z.end(), p.Z0) - z.begin());
-            const std::size_t i0 = std::min(std::max<std::size_t>(j, 2) - 2, z.size() - 4);
-            const Real x = p.Z0;
-            for (std::size_t a = i0; a < i0 + 4; ++a)
+            std::vector<Real> dz;
+            if (adjoint)
+                dz = node_tangents(p, L, refine, z);
+            if (!L.spot_anchor)
             {
-                // l_a(x) = prod_{b != a} (x - z_b) / (z_a - z_b), and its two derivatives.
-                Real den = 1.0, l = 1.0, d1 = 0.0, d2 = 0.0;
-                for (std::size_t b = i0; b < i0 + 4; ++b)
-                    if (b != a)
-                        den *= z[a] - z[b];
-                for (std::size_t b = i0; b < i0 + 4; ++b)
+                // Z0 within half a cell of the kink's node: cubic Lagrange on the
+                // four nodes around it (u is smooth at t = 0).
+                const std::size_t j = static_cast<std::size_t>(std::upper_bound(z.begin(), z.end(), p.Z0) - z.begin());
+                const std::size_t i0 = std::min(std::max<std::size_t>(j, 2) - 2, z.size() - 4);
+                const Real x = p.Z0;
+                for (std::size_t a = i0; a < i0 + 4; ++a)
                 {
-                    if (b == a)
+                    // l_a(x) = prod_{b != a} (x - z_b) / (z_a - z_b), and its two derivatives.
+                    Real den = 1.0, l = 1.0, d1 = 0.0, d2 = 0.0;
+                    for (std::size_t b = i0; b < i0 + 4; ++b)
+                        if (b != a)
+                            den *= z[a] - z[b];
+                    for (std::size_t b = i0; b < i0 + 4; ++b)
+                    {
+                        if (b == a)
+                            continue;
+                        // product rule over the three factors (x - z_b)
+                        d2 = d2 * (x - z[b]) + 2.0 * d1;
+                        d1 = d1 * (x - z[b]) + l;
+                        l *= x - z[b];
+                    }
+                    v.u += u[a] * l / den;
+                    v.uz += u[a] * d1 / den;
+                    v.uzz += u[a] * d2 / den;
+                    if (!adjoint)
                         continue;
-                    // product rule over the three factors (x - z_b)
-                    d2 = d2 * (x - z[b]) + 2.0 * d1;
-                    d1 = d1 * (x - z[b]) + l;
-                    l *= x - z[b];
+                    u_bar[a] = l / den;
+                    // The point read and the nodes move with Z0: d l_a = (dN D - N dD) / D^2.
+                    Real dN = 0.0, dD = 0.0;
+                    for (std::size_t b = i0; b < i0 + 4; ++b)
+                    {
+                        if (b == a)
+                            continue;
+                        Real pn = 1.0, pd = 1.0;
+                        for (std::size_t c = i0; c < i0 + 4; ++c)
+                            if (c != a && c != b)
+                            {
+                                pn *= x - z[c];
+                                pd *= z[a] - z[c];
+                            }
+                        dN += (1.0 - dz[b]) * pn;
+                        dD += (dz[a] - dz[b]) * pd;
+                    }
+                    z0_bar += u[a] * (dN * den - l * dD) / (den * den);
                 }
-                v.u += u[a] * l / den;
-                v.uz += u[a] * d1 / den;
-                v.uzz += u[a] * d2 / den;
+                if (!adjoint)
+                    return v;
             }
+
+            // The backward sweep, interval by interval from today.
+            Real kappa_bar = 0.0, r_bar = 0.0, q_bar = 0.0;
+            for (std::size_t k = 1; k < p.knots.size(); ++k)
+            {
+                const Time t0 = p.knots[k - 1], t1 = p.knots[k];
+                VecerOperator &op = *ops[k - 1];
+                Real dQr = 0.0, dQq = 0.0;
+                if (!continuous)
+                    p.Q.derivatives(0.5 * (t0 + t1), dQr, dQq);
+                op.set_adjoint(&dz, dQr, dQq);
+                pde::march_adjoint(u_bar, t.maturity - t1, t.maturity - t0, refine * L.steps[k - 1], march, op,
+                                   k == p.knots.size() - 1, nullptr, tapes[k - 1]);
+                op.flush();
+                tapes[k - 1].states.clear();
+                kappa_bar += op.kappa_bar;
+                r_bar += op.r_bar;
+                q_bar += op.q_bar;
+                z0_bar += op.z0_bar;
+            }
+            // The payoff max(+-z, 0) on the moving nodes.
+            for (std::size_t i = 0; i < z.size(); ++i)
+                z0_bar += u_bar[i] * dz[i] * (t.is_call ? (z[i] < 0.0 ? 0.0 : 1.0) : (-z[i] < 0.0 ? 0.0 : -1.0));
+
+            // Z0 = Q0 - e^{-rT} (K / S - known).
+            Real dQ0r = 0.0, dQ0q = 0.0;
+            p.Q.derivatives(0.0, dQ0r, dQ0q);
+            const Real dZ0r = dQ0r + t.maturity * std::exp(-t.rate * t.maturity) * (t.strike / t.spot - p.known);
+            v.u_sigma = kappa_bar * t.vol;
+            v.u_r = r_bar + z0_bar * dZ0r;
+            v.u_q = q_bar + z0_bar * dQ0q;
             return v;
         }
 
-        NodeValue extrapolated(const Problem &p, const Layout &L, const VecerAsianSettings &s)
+        NodeValue extrapolated(const Problem &p, const Layout &L, const VecerAsianSettings &s, bool adjoint = false)
         {
-            const NodeValue fine = solve(p, L, 2);
+            const NodeValue fine = solve(p, L, 2, adjoint);
             if (!s.richardson)
                 return fine;
-            const NodeValue coarse = solve(p, L, 1);
-            return {(4.0 * fine.u - coarse.u) / 3.0, (4.0 * fine.uz - coarse.uz) / 3.0,
-                    (4.0 * fine.uzz - coarse.uzz) / 3.0};
+            const NodeValue coarse = solve(p, L, 1, adjoint);
+            const auto r = [](Real f, Real c)
+            { return (4.0 * f - c) / 3.0; };
+            NodeValue v;
+            v.u = r(fine.u, coarse.u);
+            v.uz = r(fine.uz, coarse.uz);
+            v.uzz = r(fine.uzz, coarse.uzz);
+            v.u_sigma = r(fine.u_sigma, coarse.u_sigma);
+            v.u_r = r(fine.u_r, coarse.u_r);
+            v.u_q = r(fine.u_q, coarse.u_q);
+            return v;
         }
 
         void validate(const VecerAsianTerms &t)
@@ -425,7 +671,8 @@ namespace quantModeling
             return out;
         }
         const Layout L = make_layout(p, settings);
-        const NodeValue v = extrapolated(p, L, settings);
+        const bool adjoint = compute_greeks && !settings.greeks_by_bumping;
+        const NodeValue v = extrapolated(p, L, settings, adjoint);
 
         const auto &t = p.terms;
         const Real S = t.spot;
@@ -444,7 +691,42 @@ namespace quantModeling
         out.greeks.delta = v.u + v.uz * c / S;
         out.greeks.gamma = v.uzz * c * c / (S * S * S);
 
-        // The rest by central differences on the same layout.
+        if (adjoint)
+        {
+            // Vega, rho and the dividend's rho from the adjoint sweeps of the
+            // two grids, extrapolated as the price is (issue #568).
+            out.greeks.vega = S * v.u_sigma;
+            out.greeks.rho = S * v.u_r;
+            // Theta from the PDE itself. With N_t = S_t e^{q t} and
+            // Z_t = Q(t) + e^{-r (T - t)} (A_past - K) / N_t, V(t, S) =
+            // N_t u(t, Z_t) and u_t = -sigma^2 / 2 (Q - z)^2 u_zz: at t = 0,
+            //   V_t = S (q u + u_t + u_z dZ/dt),
+            //   dZ/dt = Q'(0) + (r - q) e^{-rT} (known - K / S).
+            // The fixings move with the maturity: a discrete average keeps
+            // its count, so theta = -dV/dT = V_t (a fixing today stays the
+            // spot); a continuous one over [0, T + h] also reweighs by
+            // T / (T + h) and lowers the strike that weight beats by K / T:
+            //   theta = V / T + (K / T) e^{-rT} u_z + V_t, Q'(0) = -e^{-rT} / T.
+            const Real r = t.rate, q = t.dividend, T = t.maturity, df = std::exp(-r * T);
+            const Real ut = -0.5 * t.vol * t.vol * (p.Q0 - p.Z0) * (p.Q0 - p.Z0) * v.uzz;
+            const bool continuous = t.fixings.empty();
+            const Real dQ0 = continuous ? -df / T : 0.0;
+            const Real dZ = dQ0 + (r - q) * df * (p.known - t.strike / S);
+            const Real Vt = S * (q * v.u + ut + v.uz * dZ);
+            out.greeks.theta = continuous ? S * v.u / T + (t.strike / T) * df * v.uz + Vt : Vt;
+            if (settings.risk_report)
+            {
+                RiskReport risks;
+                risks.labels = {"vol", "rate", "div"};
+                risks.values = {S * v.u_sigma, S * v.u_r, S * v.u_q};
+                risks.std_errors = {0.0, 0.0, 0.0};
+                out.risks = risks;
+            }
+            return out;
+        }
+
+        // The rest by central differences on the same layout: the adjoint's
+        // oracle (VecerAsianSettings::greeks_by_bumping).
         const auto bumped = [&](auto edit)
         {
             VecerAsianTerms b = t;
@@ -477,6 +759,20 @@ namespace quantModeling
             };
         };
         out.greeks.theta = -(bumped(shift(hT)) - bumped(shift(-hT))) / (2.0 * hT);
+        if (settings.risk_report)
+        {
+            const Real hq = 1e-5;
+            const Real div = (bumped([&](VecerAsianTerms &b)
+                                     { b.dividend += hq; }) -
+                              bumped([&](VecerAsianTerms &b)
+                                     { b.dividend -= hq; })) /
+                             (2.0 * hq);
+            RiskReport risks;
+            risks.labels = {"vol", "rate", "div"};
+            risks.values = {*out.greeks.vega, *out.greeks.rho, div};
+            risks.std_errors = {0.0, 0.0, 0.0};
+            out.risks = risks;
+        }
         return out;
     }
 
@@ -501,6 +797,9 @@ namespace quantModeling
         for (auto *g : {&r.greeks.delta, &r.greeks.gamma, &r.greeks.vega, &r.greeks.rho, &r.greeks.theta})
             if (*g)
                 **g *= opt.notional;
+        if (r.risks)
+            for (Real &v : r.risks->values)
+                v *= opt.notional;
         res_ = r;
     }
 } // namespace quantModeling

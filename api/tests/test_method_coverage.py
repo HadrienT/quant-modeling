@@ -100,6 +100,8 @@ def _covered(table, case, typed):
         )
         is None
         and product_templates.get(slug).market != "rates"
+        # the multi-asset closed forms: test_multi_asset_closed_form.py
+        and product_templates.get(slug).underlyings == 1
     ]
 
 

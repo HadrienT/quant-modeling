@@ -228,8 +228,11 @@ namespace quantModeling
         const Real rho = (bumped(0, 0, 1e-5) - bumped(0, 0, -1e-5)) / 2e-5;
         EXPECT_NEAR(*r.greeks.delta, delta, 2e-4);
         EXPECT_NEAR(*r.greeks.gamma, gamma, 2e-4);
-        EXPECT_NEAR(*r.greeks.vega, vega, 2e-2); // a +-1 point bump: its own O(dv^2)
-        EXPECT_NEAR(*r.greeks.rho, rho, 2e-3);
+        // Vega and rho by adjoint (#568): exact on the grid, so the gap is
+        // the grid's own, 9.0e-5 and 4.0e-5 measured (vega -16.58, rho 2.60;
+        // 2e-2 while the vega was a +-1 point bump).
+        EXPECT_NEAR(*r.greeks.vega, vega, 2e-4);
+        EXPECT_NEAR(*r.greeks.rho, rho, 1e-4);
     }
 
     TEST(PDEBarrier, EngineThroughTheVisitorMatches)

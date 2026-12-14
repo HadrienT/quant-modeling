@@ -1,4 +1,5 @@
 #include "quantModeling/utils/special_functions.hpp"
+#include "quantModeling/utils/incomplete_gamma.hpp"
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/utils/stats.hpp"
@@ -13,87 +14,27 @@ namespace quantModeling
 {
     namespace
     {
-        constexpr int kMaxIterations = 100000;
-
-        /// log(1 + t) - t, by its series where the two cancel.
-        Real log1pmx(Real t)
-        {
-            if (std::abs(t) > 0.5)
-                return std::log1p(t) - t;
-            Real term = t, sum = 0.0; // the n = 1 term of log(1 + t); n >= 2 below
-            for (int n = 2; n < 200; ++n)
-            {
-                term *= -t;
-                const Real add = term / n;
-                sum += add;
-                if (std::abs(add) <= 1e-17 * std::abs(sum))
-                    break;
-            }
-            return sum;
-        }
-
-        /// ln Gamma(a) - [(a - 1/2) ln a - a + ln(2 pi) / 2], Stirling's series,
-        /// to double precision for a >= 10.
-        Real stirling_remainder(Real a)
-        {
-            const Real ia = 1.0 / a, ia2 = ia * ia;
-            return ia * (1.0 / 12.0 +
-                         ia2 * (-1.0 / 360.0 +
-                                ia2 * (1.0 / 1260.0 +
-                                       ia2 * (-1.0 / 1680.0 +
-                                              ia2 * (1.0 / 1188.0 + ia2 * (-691.0 / 360360.0 + ia2 / 156.0))))));
-        }
-
-        /// e^{a ln x - x - ln Gamma(a)}, the common prefactor. Written directly,
-        /// its exponent cancels terms of size a ln a and loses eps a ln a of
-        /// relative precision (1e-13 at a = 120); for a >= 10 it is
-        /// a (log(1 + t) - t) + ln(a / 2 pi) / 2 - Stirling's remainder, with
-        /// t = (x - a) / a, where nothing large cancels.
-        Real gamma_prefactor(Real a, Real x)
-        {
-            if (a < 10.0)
-                return std::exp(a * std::log(x) - x - std::lgamma(a));
-            constexpr Real two_pi = 6.283185307179586476925286766559;
-            return std::exp(a * log1pmx((x - a) / a) + 0.5 * std::log(a / two_pi) - stirling_remainder(a));
-        }
+        // The incomplete gammas' arithmetic is shared with the device
+        // (utils/incomplete_gamma.hpp, issue #600); here it gains its errors.
+        using gamma_detail::gamma_prefactor;
 
         /// P(a, x) by its series, accurate for x < a + 1.
         Real gamma_p_series(Real a, Real x)
         {
-            Real term = 1.0 / a, sum = term;
-            for (int n = 1; n < kMaxIterations; ++n)
-            {
-                term *= x / (a + n);
-                sum += term;
-                if (std::abs(term) < 1e-17 * std::abs(sum))
-                    return sum * gamma_prefactor(a, x);
-            }
-            throw PricingError("regularized_gamma_p: series did not converge");
+            const Real p = gamma_detail::gamma_p_series(a, x);
+            if (std::isnan(p))
+                throw PricingError("regularized_gamma_p: series did not converge");
+            return p;
         }
 
         /// Q(a, x) by Legendre's continued fraction (modified Lentz),
         /// accurate for x >= a + 1.
         Real gamma_q_fraction(Real a, Real x)
         {
-            constexpr Real tiny = 1e-300;
-            Real b = x + 1.0 - a, c = 1.0 / tiny, d = 1.0 / b, h = d;
-            for (int n = 1; n < kMaxIterations; ++n)
-            {
-                const Real an = -n * (n - a);
-                b += 2.0;
-                d = an * d + b;
-                if (std::abs(d) < tiny)
-                    d = tiny;
-                c = b + an / c;
-                if (std::abs(c) < tiny)
-                    c = tiny;
-                d = 1.0 / d;
-                const Real delta = d * c;
-                h *= delta;
-                if (std::abs(delta - 1.0) < 1e-16)
-                    return h * gamma_prefactor(a, x);
-            }
-            throw PricingError("regularized_gamma_q: continued fraction did not converge");
+            const Real q = gamma_detail::gamma_q_fraction(a, x);
+            if (std::isnan(q))
+                throw PricingError("regularized_gamma_q: continued fraction did not converge");
+            return q;
         }
 
         void check_gamma_arguments(Real a, Real x)

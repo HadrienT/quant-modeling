@@ -101,6 +101,27 @@ namespace quantModeling
         Real flat_dividend_ = 0.0;
     };
 
+    /// The gap between a cash dividend's two pillars (years, about a third
+    /// of a second): short enough that the carry over it is below 1e-9 of
+    /// the forward, far shorter than the PDE's jump threshold.
+    inline constexpr Time kCashDividendGap = 1e-8;
+
+    /**
+     * @brief The forward curve of a flat rate and dividend yield with cash
+     *        dividends (#566): F(t) = e^{(r - q) t} (S0 - sum_{t_i <= t}
+     *        D_i e^{-(r - q) t_i}), each ex-date a jump of the forward, two
+     *        pillars kCashDividendGap apart (the first, at t_i, cum
+     *        dividend), and a last pillar a year past `horizon` and the last
+     *        ex-date so that the carry extrapolates flat. Discounting is the
+     *        flat rate. Exact between the pillars: ln F is linear there.
+     *
+     * @param times    ex-dates in years, > 0 and strictly increasing, at least
+     *                 two gaps apart.
+     * @param amounts  the cash amounts, >= 0; the forward must stay > 0.
+     */
+    ForwardCurve cash_dividend_forward_curve(Real spot, Real rate, Real dividend, const std::vector<Time> &times,
+                                             const std::vector<Real> &amounts, Time horizon);
+
 } // namespace quantModeling
 
 #endif

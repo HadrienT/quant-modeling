@@ -1,7 +1,8 @@
 #include "quantModeling/engines/pde/pde_solver_1d.hpp"
 
-#include "quantModeling/engines/pde/core/operator_1d.hpp"
+#include "quantModeling/engines/pde/core/adjoint.hpp"
 #include "quantModeling/engines/pde/core/events.hpp"
+#include "quantModeling/engines/pde/core/operator_1d.hpp"
 #include "quantModeling/engines/pde/core/payoff.hpp"
 
 #include <algorithm>
@@ -29,21 +30,29 @@ namespace quantModeling::pde
         /// when the model is time-homogeneous and the frame's drift does not
         /// change. In the spot's frame the model sees x - ln(F(t)/S0) and the
         /// operator gains the drift d = d ln F/dt of the current segment.
+        /// The last two operators are kept: a march asks for each time twice
+        /// in a row (the end of a step is the start of the next), and so does
+        /// its adjoint, which turns the adjoints of the uses of one time into
+        /// sensitivities once.
         class ModelOperator final : public IOperatorProvider
         {
           public:
             ModelOperator(const IPdeModel1D &model, const Grid1D &grid, Time maturity, const Frame &frame,
                           bool dirichlet_lo, bool dirichlet_hi)
-                : model_(model), grid_(grid), maturity_(maturity), frame_(frame), dirichlet_lo_(dirichlet_lo), dirichlet_hi_(dirichlet_hi), L_(grid.size()), xf_(grid.size())
+                : model_(model), grid_(grid), maturity_(maturity), frame_(frame), dirichlet_lo_(dirichlet_lo), dirichlet_hi_(dirichlet_hi), xf_(grid.size())
             {
-                coef_.resize(grid.size());
+                for (Slot &slot : slots_)
+                {
+                    slot.L = Tridiagonal(grid.size());
+                    slot.coef.resize(grid.size());
+                }
             }
 
             /// The frame's drift on the segment being marched.
             void set_drift(Real d)
             {
                 if (d != drift_)
-                    built_ = false;
+                    slots_[0].valid = slots_[1].valid = false;
                 drift_ = d;
             }
             Real drift() const { return drift_; }
@@ -52,38 +61,127 @@ namespace quantModeling::pde
             {
                 // In the spot's frame the model's x moves with F(t), so only
                 // an x-independent (flat) model may be cached.
-                if (built_ && model_.time_homogeneous())
-                    return L_;
+                if (model_.time_homogeneous() && slots_[0].valid)
+                    return slots_[0].L;
+                for (Slot &slot : slots_)
+                    if (slot.valid && slot.tau == tau)
+                        return slot.L;
+                Slot &slot = slots_[victim_];
+                victim_ = 1 - victim_;
                 const Time t = std::max(maturity_ - tau, Time(0.0));
                 const Real shift = frame_.log_forward_over_level(t);
                 for (std::size_t i = 0; i < xf_.size(); ++i)
                     xf_[i] = grid_.x[i] - shift;
-                model_.coefficients(t, xf_, coef_.a, coef_.b, coef_.c);
+                model_.coefficients(t, xf_, slot.coef.a, slot.coef.b, slot.coef.c);
                 if (drift_ != 0.0)
-                    for (Real &b : coef_.b)
+                    for (Real &b : slot.coef.b)
                         b += drift_;
-                build_operator(grid_, coef_, L_);
+                build_operator(grid_, slot.coef, slot.L);
                 // A knock-out's barrier keeps its rebate: the row is frozen.
-                const std::size_t n = L_.size();
+                const std::size_t n = slot.L.size();
                 if (dirichlet_lo_)
-                    L_.lower[0] = L_.diag[0] = L_.upper[0] = 0.0;
+                    slot.L.lower[0] = slot.L.diag[0] = slot.L.upper[0] = 0.0;
                 if (dirichlet_hi_)
-                    L_.lower[n - 1] = L_.diag[n - 1] = L_.upper[n - 1] = 0.0;
-                built_ = true;
-                return L_;
+                    slot.L.lower[n - 1] = slot.L.diag[n - 1] = slot.L.upper[n - 1] = 0.0;
+                slot.tau = tau;
+                slot.valid = true;
+                if (model_.time_homogeneous() && &slot != &slots_[0])
+                {
+                    slots_[0] = slot;
+                    return slots_[0].L;
+                }
+                return slot.L;
+            }
+
+            /// Where the adjoint's sensitivities go (issue #568).
+            void set_sensitivities(PdeSensitivities1D *sens) { sens_ = sens; }
+
+            void adjoint(Time tau, const Tridiagonal &L_bar) override
+            {
+                const std::size_t n = L_bar.size();
+                if (acc_.size() != n)
+                    acc_ = Tridiagonal(n);
+                // A cached operator is one matrix for the whole segment, and
+                // one time's uses come in a row: their adjoints add up, and
+                // are turned into sensitivities once.
+                if (pending_ && tau != acc_tau_ && !model_.time_homogeneous())
+                    flush();
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    acc_.lower[i] += L_bar.lower[i];
+                    acc_.diag[i] += L_bar.diag[i];
+                    acc_.upper[i] += L_bar.upper[i];
+                }
+                acc_tau_ = tau;
+                pending_ = true;
+            }
+
+            /// Turns the adjoint accumulated so far into sensitivities.
+            void flush()
+            {
+                if (!pending_)
+                    return;
+                pending_ = false;
+                const std::size_t n = acc_.size();
+                // A knock-out's frozen rows depend on nothing.
+                if (dirichlet_lo_)
+                    acc_.lower[0] = acc_.diag[0] = acc_.upper[0] = 0.0;
+                if (dirichlet_hi_)
+                    acc_.lower[n - 1] = acc_.diag[n - 1] = acc_.upper[n - 1] = 0.0;
+                // The coefficients L(tau) was built from (the build's own).
+                at(acc_tau_);
+                const Slot *slot = &slots_[0];
+                if (!model_.time_homogeneous())
+                    slot = (slots_[0].valid && slots_[0].tau == acc_tau_) ? &slots_[0] : &slots_[1];
+                const Time t = std::max(maturity_ - acc_tau_, Time(0.0));
+                const Real shift = frame_.log_forward_over_level(t);
+                for (std::size_t i = 0; i < xf_.size(); ++i)
+                    xf_[i] = grid_.x[i] - shift;
+                build_operator_adjoint(grid_, slot->coef, acc_, coef_bar_);
+                for (Real b : coef_bar_.b)
+                    drift_bar_ += b;
+                const Real shift_bar = model_.coefficients_adjoint(t, xf_, coef_bar_, *sens_);
+                // S = F(t) e^x in the forward's frame; in the spot's the
+                // model's x moves with F(t) and S does not.
+                if (!frame_.spot)
+                    sens_->add_log_forward(t, shift_bar);
+                std::fill(acc_.lower.begin(), acc_.lower.end(), 0.0);
+                std::fill(acc_.diag.begin(), acc_.diag.end(), 0.0);
+                std::fill(acc_.upper.begin(), acc_.upper.end(), 0.0);
+            }
+
+            /// dV/d(the frame's drift) since the last call.
+            Real take_drift_bar()
+            {
+                const Real d = drift_bar_;
+                drift_bar_ = 0.0;
+                return d;
             }
 
           private:
+            struct Slot
+            {
+                Tridiagonal L;
+                Coefficients1D coef;
+                Time tau = 0.0;
+                bool valid = false;
+            };
             const IPdeModel1D &model_;
             const Grid1D &grid_;
             Time maturity_;
             Frame frame_;
             bool dirichlet_lo_, dirichlet_hi_;
-            Coefficients1D coef_;
-            Tridiagonal L_;
+            Slot slots_[2];
+            int victim_ = 0;
             std::vector<Real> xf_;
             Real drift_ = 0.0;
-            bool built_ = false;
+            // The adjoint's state.
+            PdeSensitivities1D *sens_ = nullptr;
+            Tridiagonal acc_;
+            Coefficients1D coef_bar_;
+            Time acc_tau_ = 0.0;
+            bool pending_ = false;
+            Real drift_bar_ = 0.0;
         };
 
         std::vector<Real> terminal_values(const Grid1D &grid, const PdeProblem1D &problem, Real GT,
@@ -159,6 +257,65 @@ namespace quantModeling::pde
                     lcp_.policy_iteration(A, scale, rhs, g, x);
             }
 
+            void set_sensitivities(PdeSensitivities1D *sens) { sens_ = sens; }
+
+            void solve_adjoint(const Tridiagonal &A, Real scale, const std::vector<Real> &rhs,
+                               const std::vector<Real> &x, Time tau, const std::vector<Real> &x_bar,
+                               std::vector<Real> &rhs_bar, Tridiagonal &A_bar) override
+            {
+                const std::vector<Real> g = floor(tau);
+                if (method_ == LcpMethod::BrennanSchwartz)
+                    brennan_schwartz_adjoint(A, scale, rhs, g, side_, x, x_bar, rhs_bar, A_bar, g_bar_);
+                else
+                    policy_iteration_adjoint(A, scale, rhs, g, x, x_bar, rhs_bar, A_bar, g_bar_);
+                floor_adjoint(tau, g_bar_);
+            }
+
+            /// The adjoint of the projection u = max(u, g(tau)): `before`
+            /// the values it was applied to.
+            void project_adjoint(const std::vector<Real> &before, std::vector<Real> &u_bar, Time tau)
+            {
+                const std::vector<Real> &g = floor(tau);
+                g_bar_.assign(u_bar.size(), 0.0);
+                for (std::size_t i = 0; i < u_bar.size(); ++i)
+                    if (before[i] < g[i])
+                    {
+                        g_bar_[i] = u_bar[i];
+                        u_bar[i] = 0.0;
+                    }
+                floor_adjoint(tau, g_bar_);
+            }
+
+          private:
+            /// g = DF(t) / DF(T) value(F(t) e^x): ln DF(t), ln DF(T) and, in
+            /// the forward's frame, ln F(t) through the exercise value's
+            /// slope (a central difference of 1e-6 in ln S: exact on a
+            /// payoff linear in S, which an exercised node's is).
+            void floor_adjoint(Time tau, const std::vector<Real> &g_bar)
+            {
+                const std::vector<Real> &g = floor(tau);
+                const Time t = std::max(T_ - tau, Time(0.0));
+                Real dg = 0.0;
+                for (std::size_t i = 0; i < g.size(); ++i)
+                    dg += g_bar[i] * g[i];
+                sens_->add_log_discount(t, dg);
+                sens_->add_log_discount(T_, -dg);
+                if (frame_.spot)
+                    return;
+                const Real F = frame_.level(t);
+                const Real scale = frame_.curve.discount(t) / frame_.curve.discount(T_);
+                const Real eps = 1e-6, up = std::exp(eps), dn = std::exp(-eps);
+                Real df = 0.0;
+                for (std::size_t i = 0; i < g.size(); ++i)
+                {
+                    if (g_bar[i] == 0.0)
+                        continue;
+                    const Real S = F * ey_[i];
+                    df += g_bar[i] * scale * (ex_.value(S * up) - ex_.value(S * dn)) / (2.0 * eps);
+                }
+                sens_->add_log_forward(t, df);
+            }
+
           private:
             const PdeExercise &ex_;
             Frame frame_;
@@ -168,11 +325,14 @@ namespace quantModeling::pde
             std::vector<Real> ey_, g_;
             Time tau_cached_ = -1.0;
             LcpSolver lcp_;
+            PdeSensitivities1D *sens_ = nullptr;
+            std::vector<Real> g_bar_;
         };
     } // namespace
 
     PdeSolution1D solve_pde_1d(const PdeProblem1D &problem, const IPdeModel1D &model,
-                               const PdeSettings1D &settings)
+                               const PdeSettings1D &settings, PdeSensitivities1D *sensitivities,
+                               const Grid1D *frozen_grid)
     {
         const Time T = problem.maturity;
         if (!(T > 0.0))
@@ -190,6 +350,36 @@ namespace quantModeling::pde
             throw std::invalid_argument("solve_pde_1d: the upper barrier must lie above the lower one");
 
         const ForwardCurve &curve = model.forward_curve();
+        // Each cash dividend's jump on the curve: the pillars (t-, t+) just
+        // before and after its ex-date.
+        struct CashJump
+        {
+            Time before, after;
+        };
+        std::vector<CashJump> cash_jumps;
+        if (!problem.cash_dividend_times.empty())
+        {
+            if (ko != nullptr)
+                throw std::invalid_argument("solve_pde_1d: cash dividends with a knock-out are not supported");
+            const auto &pillars = curve.pillar_times();
+            for (Time td : problem.cash_dividend_times)
+            {
+                if (!(td > 0.0) || !(td < T))
+                    continue; // paid already, or after maturity
+                std::size_t i = 0;
+                for (std::size_t j = 1; j < pillars.size(); ++j)
+                    if (std::abs(pillars[j] - td) < std::abs(pillars[i] - td))
+                        i = j;
+                if (pillars.size() < 2 || i + 1 >= pillars.size() || !(std::abs(pillars[i] - td) <= 1e-9) ||
+                    !(pillars[i + 1] - pillars[i] < kJumpSegment))
+                    throw std::invalid_argument(
+                        "solve_pde_1d: a cash dividend needs its jump on the forward curve, two pillars less "
+                        "than kJumpSegment apart, the first at the ex-date");
+                if (!(pillars[i + 1] < T))
+                    throw std::invalid_argument("solve_pde_1d: a cash dividend's jump must end before maturity");
+                cash_jumps.push_back({pillars[i], pillars[i + 1]});
+            }
+        }
         const Real S0 = curve.spot();
         const Real FT = curve.forward(T);
         const Real DF = curve.discount(T);
@@ -238,7 +428,14 @@ namespace quantModeling::pde
 
         PdeSolution1D sol;
         sol.spot_frame = frame.spot;
-        if (!frame.spot)
+        if (frozen_grid != nullptr)
+        {
+            if (frozen_grid->size() < 3 || frozen_grid->anchor == 0 || frozen_grid->anchor + 1 >= frozen_grid->size() ||
+                frozen_grid->x[frozen_grid->anchor] != 0.0)
+                throw std::invalid_argument("solve_pde_1d: a frozen grid needs its spot on an interior node at x = 0");
+            sol.grid = *frozen_grid;
+        }
+        else if (!frame.spot)
         {
             const Real center = x_kinks.empty() ? 0.0 : x_kinks.front();
             sol.grid = make_sinh_grid(lo, hi, center, settings.concentration * sd, settings.space_intervals, 0.0);
@@ -287,6 +484,9 @@ namespace quantModeling::pde
             bool event;
             bool exercise = false;
             bool monitor = false;
+            /// The cut at a cash dividend's ex-date (index in cash_jumps):
+            /// the segment that ends here is the jump, applied at once.
+            int dividend = -1;
         };
         std::vector<Cut> cuts;
         if (exercise)
@@ -301,6 +501,11 @@ namespace quantModeling::pde
             for (Time p : curve.pillar_times())
                 if (p > 0.0 && p < T)
                     cuts.push_back({T - p, false});
+        for (std::size_t k = 0; k < cash_jumps.size(); ++k)
+        {
+            cuts.push_back({T - cash_jumps[k].after, false});
+            cuts.push_back({T - cash_jumps[k].before, true, false, false, static_cast<int>(k)});
+        }
         cuts.push_back({T, false});
         std::sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b)
                   { return a.tau < b.tau; });
@@ -320,6 +525,7 @@ namespace quantModeling::pde
                 merged.back().event = merged.back().event || c.event;
                 merged.back().exercise = merged.back().exercise || c.exercise;
                 merged.back().monitor = merged.back().monitor || c.monitor;
+                merged.back().dividend = std::max(merged.back().dividend, c.dividend);
             }
             else
                 merged.push_back(c);
@@ -336,15 +542,70 @@ namespace quantModeling::pde
         bool restart = true; // after the payoff and after every event
         const bool dated = ko_at_maturity || std::any_of(merged.begin(), merged.end(), [](const Cut &c)
                                                          { return c.event; });
+        // What the adjoint sweep replays, segment by segment (issue #568).
+        struct Segment
+        {
+            Time tau0 = 0.0, tau1 = 0.0;
+            Real dlnF = 0.0;
+            bool jump = false;
+            std::size_t steps = 0;
+            bool restart = false;
+            Real drift = 0.0;
+            MarchTape tape;
+            std::vector<Real> before; // the values before the jump or the projection
+            bool monitor = false, exercise = false;
+            int dividend = -1;                // a cash dividend's jump (index in cash_jumps)
+            std::vector<Real> cash_before;    // the values the jump was applied to
+            std::vector<Real> cash_projected; // and the American floor after it
+        };
+        std::vector<Segment> segments;
+        if (sensitivities != nullptr)
+            segments.reserve(merged.size());
         for (const Cut &c : merged)
         {
             const Time next = c.tau;
             const Time t_hi = T - tau, t_lo = T - next;
             const Real dlnF = frame.spot ? curve.carry(t_lo, t_hi) : 0.0;
-            if (frame.spot && next - tau < kJumpSegment)
+            Segment *rec = nullptr;
+            if (sensitivities != nullptr)
+            {
+                segments.emplace_back();
+                rec = &segments.back();
+                rec->tau0 = tau;
+                rec->tau1 = next;
+                rec->dlnF = dlnF;
+                rec->monitor = c.monitor;
+                rec->exercise = c.exercise;
+            }
+            if (c.dividend >= 0)
+            {
+                // A cash dividend (the forward's jump, in the forward's
+                // frame): the spot drops by F(t-) - F(t+), whatever its
+                // level. The few seconds of the jump are not marched.
+                const CashJump &jump = cash_jumps[static_cast<std::size_t>(c.dividend)];
+                if (rec != nullptr)
+                {
+                    rec->dividend = c.dividend;
+                    rec->cash_before = sol.u;
+                }
+                cash_dividend_values(sol.grid, sol.u, curve.forward(jump.before), curve.forward(jump.after));
+                // An American may be exercised just before the drop.
+                if (exercise && problem.exercise->continuous)
+                {
+                    if (rec != nullptr)
+                        rec->cash_projected = sol.u;
+                    exercise->project(sol.u, next);
+                }
+            }
+            else if (frame.spot && next - tau < kJumpSegment)
             {
                 // A jump of the forward (a proportional dividend): the spot
                 // moves by F(t+)/F(t-), the values with it.
+                if (rec != nullptr)
+                {
+                    rec->jump = true;
+                    rec->before = sol.u;
+                }
                 shift_values(sol.grid, sol.u, dlnF, ko);
             }
             else
@@ -360,13 +621,24 @@ namespace quantModeling::pde
                                                                            static_cast<Real>(settings.space_intervals)))});
                 // Crank-Nicolson restarts after every event (§4.4): the floor
                 // or the knock-out leaves a kink, as the payoff does.
-                march(sol.u, tau, next, steps, march_settings, L, restart, every_step);
+                if (rec != nullptr)
+                {
+                    rec->steps = steps;
+                    rec->restart = restart;
+                    rec->drift = L.drift();
+                }
+                march(sol.u, tau, next, steps, march_settings, L, restart, every_step,
+                      rec != nullptr ? &rec->tape : nullptr);
             }
             restart = c.event;
             if (c.monitor)
                 knock_out(sol.grid, sol.u, *ko, S0);
             if (c.exercise)
+            {
+                if (rec != nullptr)
+                    rec->before = sol.u;
                 exercise->project(sol.u, next);
+            }
             tau = next;
         }
 
@@ -388,6 +660,86 @@ namespace quantModeling::pde
         const Real r0 = curve.rate(0.0, eps) / eps;
         const Real mu0 = curve.carry(0.0, eps) / eps;
         sol.theta = DF * (r0 * U - LU - (mu0 - L.drift()) * d.uy);
+        if (sensitivities == nullptr)
+            return sol;
+
+        // The adjoint sweep (issue #568): dV/du from V = DF(T) U[j] back to
+        // the payoff, every step reversed, the grid frozen.
+        PdeSensitivities1D &sens = *sensitivities;
+        L.set_sensitivities(&sens);
+        if (exercise)
+            exercise->set_sensitivities(&sens);
+        sens.add_log_discount(T, sol.value);
+        std::vector<Real> u_bar(sol.u.size(), 0.0);
+        u_bar[j] = DF;
+        for (std::size_t k = segments.size(); k-- > 0;)
+        {
+            Segment &seg = segments[k];
+            const Time t_hi = T - seg.tau0, t_lo = T - seg.tau1;
+            if (seg.exercise)
+                exercise->project_adjoint(seg.before, u_bar, seg.tau1);
+            if (seg.monitor)
+                knock_out_adjoint(sol.grid, u_bar, *ko, S0);
+            if (seg.dividend >= 0)
+            {
+                // The cash dividend's jump, then the floor taken before it
+                // (applied after it), reversed.
+                const CashJump &jump = cash_jumps[static_cast<std::size_t>(seg.dividend)];
+                if (!seg.cash_projected.empty())
+                    exercise->project_adjoint(seg.cash_projected, u_bar, seg.tau1);
+                Real before_bar = 0.0, after_bar = 0.0;
+                cash_dividend_values_adjoint(sol.grid, seg.cash_before, curve.forward(jump.before),
+                                             curve.forward(jump.after), u_bar, before_bar, after_bar);
+                sens.add_log_forward(jump.before, before_bar);
+                sens.add_log_forward(jump.after, after_bar);
+                continue;
+            }
+            if (seg.jump)
+            {
+                Real c_bar = 0.0;
+                shift_values_adjoint(sol.grid, seg.before, seg.dlnF, ko, u_bar, c_bar);
+                sens.add_log_forward(t_hi, c_bar);
+                sens.add_log_forward(t_lo, -c_bar);
+                continue;
+            }
+            L.set_drift(seg.drift);
+            march_adjoint(u_bar, seg.tau0, seg.tau1, seg.steps, march_settings, L, seg.restart, every_step,
+                          seg.tape);
+            L.flush();
+            const Real drift_bar = L.take_drift_bar();
+            if (frame.spot)
+            {
+                // drift = (ln F(t_hi) - ln F(t_lo)) / (tau1 - tau0).
+                const Real per = drift_bar / (seg.tau1 - seg.tau0);
+                sens.add_log_forward(t_hi, per);
+                sens.add_log_forward(t_lo, -per);
+            }
+            seg.tape.states.clear();
+        }
+        if (ko_at_maturity)
+            knock_out_adjoint(sol.grid, u_bar, *ko, S0);
+        if (cont_lo)
+            u_bar.front() = 0.0;
+        if (cont_hi)
+            u_bar.back() = 0.0;
+        if (!frame.spot)
+        {
+            // The payoff reads S = F(T) e^x: its sensitivity to ln F(T) by a
+            // central difference of the cell averages, the kinks moving with
+            // it (no solve; exact on a payoff linear in S).
+            const Real h = 1e-6;
+            std::vector<Real> kinks_up(x_kinks), kinks_dn(x_kinks);
+            for (Real &k : kinks_up)
+                k -= h;
+            for (Real &k : kinks_dn)
+                k += h;
+            const std::vector<Real> up = terminal_values(sol.grid, problem, GT * std::exp(h), kinks_up);
+            const std::vector<Real> dn = terminal_values(sol.grid, problem, GT * std::exp(-h), kinks_dn);
+            Real dT = 0.0;
+            for (std::size_t i = 0; i < u_bar.size(); ++i)
+                dT += u_bar[i] * (up[i] - dn[i]) / (2.0 * h);
+            sens.add_log_forward(T, dT);
+        }
         return sol;
     }
 

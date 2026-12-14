@@ -74,6 +74,7 @@ TYPED_CASES = [
     (slug, terms, None)
     for slug in method_coverage.ANALYTIC
     if product_templates.get(slug).market != "rates"
+    and product_templates.get(slug).underlyings == 1
     for terms in (
         [{}]
         if slug in ("equity-forward", "variance-swap")
@@ -223,9 +224,14 @@ def _spied(monkeypatch):
 def test_the_pde_bumps_the_vol_as_its_vega_does(
     market, store, monkeypatch  # noqa: F811
 ):
-    # The vega (C++, pde::shifted_vol: the flat vol, or the local-vol grid
-    # in parallel, by +-1 point) differences the same two solves as the
-    # vanna and volga: the Python shift is the C++ one.
+    # The vega (C++, by adjoint since issue 568: the derivative along
+    # pde::shifted_vol's shift, the flat vol or the local-vol grid in
+    # parallel) is what the two solves of the vanna and volga difference:
+    # the Python shift is the C++ one. The +-1 point central difference
+    # misses the exact derivative by its own O(h^2), measured on European
+    # puts (T = 0.75, vol 0.15 to 0.4, K/S 0.8 to 1.2) at most 1.7e-3
+    # relative in the wings and 7e-5 at the money; a wrong shift (relative
+    # instead of parallel, another sign) misses by a factor.
     if market == "typed":
         req = _typed("european-put", engine="pde", greeks_method="aad")
     else:
@@ -246,7 +252,7 @@ def test_the_pde_bumps_the_vol_as_its_vega_does(
     _, up, down = calls
     h = pde_library.VOL_BUMP
     g = pde.greeks
-    assert (up["npv"] - down["npv"]) / (2 * h) == pytest.approx(g.vega, rel=1e-12)
+    assert (up["npv"] - down["npv"]) / (2 * h) == pytest.approx(g.vega, rel=2e-3)
     assert g.volga == pytest.approx(
         (up["npv"] - 2 * pde.npv + down["npv"]) / (h * h), rel=1e-12
     )
