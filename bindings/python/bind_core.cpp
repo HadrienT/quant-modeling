@@ -12,6 +12,7 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/gpu/device.hpp"
+#include "quantModeling/gpu/kernel_log.hpp"
 #include "quantModeling/gpu/script.hpp"
 #include "quantModeling/gpu/vanilla_bs.hpp"
 #include "quantModeling/market/curve_bootstrap.hpp"
@@ -53,13 +54,50 @@ void register_core(py::module_ &m)
         "traced to the exact lib_build that produced it.");
 
     // ── GPU backend (blueprint/wp/19-gpu.md §8) ──
-    py::register_exception<quantModeling::gpu::GpuUnavailable>(m, "GpuUnavailable", PyExc_RuntimeError);
+    const auto gpu_unavailable =
+        py::register_exception<quantModeling::gpu::GpuUnavailable>(m, "GpuUnavailable", PyExc_RuntimeError);
+    // Issue #626: a GPU script run of a compile request, its kernel compiled
+    // and nothing launched (a GpuUnavailable: the CPU took that run).
+    py::register_exception<quantModeling::gpu::KernelCompiledForRequest>(m, "KernelCompiledForRequest",
+                                                                         gpu_unavailable.ptr());
     // Issue #560: a GPU script run of a compile-only process, its kernels
     // compiled into the kernel cache and nothing launched.
     py::register_exception<quantModeling::gpu::KernelsCompiledOnly>(m, "KernelsCompiledOnly", PyExc_RuntimeError);
     m.def("gpu_compile_only_arch", &quantModeling::gpu::compile_only_arch,
           "The architecture this process compiles GPU script kernels for without running them "
           "(QM_KERNEL_COMPILE_ONLY, e.g. 70); 0 when it runs them.");
+    // Issue #626: the kernels a pricing compiled, read or found, by thread.
+    m.def("begin_kernel_log", &quantModeling::gpu::begin_kernel_log, py::arg("compile_only") = false,
+          "Opens a kernel log on the calling thread: the GPU script kernels the next calls compile, read "
+          "from the disk cache or find loaded are recorded until end_kernel_log(). compile_only=True: the "
+          "GPU script runs compile their kernels and launch nothing (KernelCompiledForRequest, which "
+          "device 'auto' takes for a reason to run that part on the CPU).");
+    m.def(
+        "end_kernel_log",
+        []()
+        {
+            using quantModeling::gpu::KernelKind;
+            using quantModeling::gpu::KernelOutcome;
+            py::list out;
+            for (const auto &e : quantModeling::gpu::end_kernel_log())
+            {
+                py::dict d;
+                d["kind"] = e.kind == KernelKind::Tangent   ? "tangent"
+                            : e.kind == KernelKind::Adjoint ? "adjoint"
+                            : e.kind == KernelKind::Vibrato ? "vibrato"
+                                                            : "price";
+                d["outcome"] = e.outcome == KernelOutcome::Compiled        ? "compiled"
+                               : e.outcome == KernelOutcome::ReadFromCache ? "read_from_cache"
+                               : e.outcome == KernelOutcome::InMemory      ? "in_memory"
+                                                                           : "interpreted";
+                d["ms"] = e.ms;
+                d["why"] = e.why;
+                out.append(d);
+            }
+            return out;
+        },
+        "Closes the calling thread's kernel log: a list of {kind, outcome, ms, why}, in the order the runs "
+        "asked for them.");
 
     py::enum_<quantModeling::ComputeDevice>(m, "ComputeDevice")
         .value("Cpu", quantModeling::ComputeDevice::Cpu)

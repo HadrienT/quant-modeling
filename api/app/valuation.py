@@ -37,7 +37,7 @@ from . import pricing_service as ps
 from . import rates_derivatives as rd
 from . import rates_derivatives_schemas as rs
 from . import schemas as s
-from .compute_timing import collect, phase
+from .compute_timing import collect, kernel_log, phase
 from .audit.payloads import (
     CodeVersion,
     EngineSpec,
@@ -191,6 +191,8 @@ class Priced:
     duration_s: float = 0.0
     #: Seconds per phase (compute_timing.py): market, calibration, engine.
     phases: dict[str, float] = field(default_factory=dict)
+    #: The GPU script kernels the pricing asked for (compute_timing.kernel_log).
+    kernels: list[dict] = field(default_factory=list)
 
 
 def price(product_id: str, req: BaseModel) -> Priced:
@@ -202,7 +204,7 @@ def price(product_id: str, req: BaseModel) -> Priced:
     token = _market_inputs.set(inputs)
     start = time.perf_counter()
     try:
-        with collect() as phases:
+        with collect() as phases, kernel_log() as kernels:
             if product.own_spans:
                 response = product.price(req)
             else:
@@ -222,7 +224,9 @@ def price(product_id: str, req: BaseModel) -> Priced:
                     response = product.price(req)
     finally:
         _market_inputs.reset(token)
-    return Priced(response, inputs, time.perf_counter() - start, dict(phases))
+    return Priced(
+        response, inputs, time.perf_counter() - start, dict(phases), list(kernels)
+    )
 
 
 def _model_spec(product: Product, req: BaseModel, resp: PricingResponse) -> ModelSpec:

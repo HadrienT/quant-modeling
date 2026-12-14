@@ -1231,6 +1231,12 @@
             "title": "Calibration Ms",
             "type": "number"
           },
+          "compile_ms": {
+            "default": 0.0,
+            "description": "Compiling the script's GPU kernels (NVRTC and nvJitLink), taken out of engine_ms: a one-off cost, the next runs of the same script and model read the kernels from the cache. 0 when none was compiled.",
+            "title": "Compile Ms",
+            "type": "number"
+          },
           "engine_ms": {
             "description": "The numerical method alone: the Monte-Carlo run(s) with their adjoint greeks, the tree, the PDE or the closed form.",
             "title": "Engine Ms",
@@ -5812,6 +5818,77 @@
         "title": "Instrument",
         "type": "object"
       },
+      "KernelEntry": {
+        "description": "One GPU kernel a script's pricing runs.",
+        "properties": {
+          "kind": {
+            "description": "price: the paths' payoffs; tangent: forward-mode risks; adjoint: the per-path adjoint (the risks); vibrato: the second order of a payoff that jumps.",
+            "enum": [
+              "price",
+              "tangent",
+              "adjoint",
+              "vibrato"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ms": {
+            "description": "Compile (or read) time, in milliseconds.",
+            "title": "Ms",
+            "type": "number"
+          },
+          "outcome": {
+            "description": "compiled now, read from the disk cache, or already loaded.",
+            "enum": [
+              "compiled",
+              "read_from_cache",
+              "in_memory"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "outcome",
+          "ms"
+        ],
+        "title": "KernelEntry",
+        "type": "object"
+      },
+      "KernelReport": {
+        "description": "What a pricing did with its script's GPU kernels (issue 626).",
+        "properties": {
+          "compile_ms": {
+            "description": "The time the compiled ones took, in milliseconds.",
+            "title": "Compile Ms",
+            "type": "number"
+          },
+          "compiled": {
+            "description": "Kernels compiled by this pricing.",
+            "title": "Compiled",
+            "type": "integer"
+          },
+          "in_memory": {
+            "description": "Kernels found already loaded by the server.",
+            "title": "In Memory",
+            "type": "integer"
+          },
+          "read_from_cache": {
+            "description": "Kernels read from the server's disk cache.",
+            "title": "Read From Cache",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "compiled",
+          "read_from_cache",
+          "in_memory",
+          "compile_ms"
+        ],
+        "title": "KernelReport",
+        "type": "object"
+      },
       "LeverageFit": {
         "description": "The SLV leverage L(K, T) on the Dupire grid (market/slv_calibration.hpp).",
         "properties": {
@@ -8195,6 +8272,17 @@
           "greeks": {
             "$ref": "#/components/schemas/Greeks"
           },
+          "kernels": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KernelReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for."
+          },
           "mc_std_error": {
             "title": "Mc Std Error",
             "type": "number"
@@ -10204,6 +10292,47 @@
           "path_dependent"
         ],
         "title": "ScriptAnalysis",
+        "type": "object"
+      },
+      "ScriptCompileResponse": {
+        "description": "POST /price/scripted/compile: the GPU kernels Price would run for the\nrequest, compiled without pricing.",
+        "properties": {
+          "compile_ms": {
+            "default": 0.0,
+            "description": "The time the kernels compiled now took, in milliseconds.",
+            "title": "Compile Ms",
+            "type": "number"
+          },
+          "gpu": {
+            "description": "Whether this server has a GPU to compile kernels for.",
+            "title": "Gpu",
+            "type": "boolean"
+          },
+          "kernels": {
+            "description": "Each kernel, in the order the pricing asks for them.",
+            "items": {
+              "$ref": "#/components/schemas/KernelEntry"
+            },
+            "title": "Kernels",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there is nothing to compile, when there is not (the CPU prices these settings, or the script runs interpreted).",
+            "title": "Note"
+          }
+        },
+        "required": [
+          "gpu"
+        ],
+        "title": "ScriptCompileResponse",
         "type": "object"
       },
       "ScriptEvent": {
@@ -13162,6 +13291,17 @@
           "greeks": {
             "$ref": "#/components/schemas/Greeks"
           },
+          "kernels": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KernelReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for."
+          },
           "mc_std_error": {
             "title": "Mc Std Error",
             "type": "number"
@@ -13603,6 +13743,17 @@
           },
           "greeks": {
             "$ref": "#/components/schemas/Greeks"
+          },
+          "kernels": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KernelReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for."
           },
           "mc_std_error": {
             "title": "Mc Std Error",
@@ -19360,6 +19511,45 @@
           }
         },
         "summary": "Convergence Scripted Product"
+      }
+    },
+    "/price/scripted/compile": {
+      "post": {
+        "description": "The GPU kernels Price would run for the request (its model, sampler and\ngreeks), compiled without pricing (kernel_compile.py, issue 626). A\nmalformed script or missing market data is a 422, as for Price.",
+        "operationId": "compile_script",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptCompileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compile Script Endpoint"
       }
     },
     "/price/scripted/convergence": {

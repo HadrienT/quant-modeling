@@ -141,7 +141,11 @@ export function ResultsPanel({
 							/>
 						</div>
 					</div>
-					<ComputeBreakdown timings={r.timings} engine={engine} />
+					<ComputeBreakdown
+						timings={r.timings}
+						engine={engine}
+						kernels={r.kernels}
+					/>
 					{isMc && <McAccuracy r={r} />}
 					{r.diagnostics && (
 						<details className="text-2xs text-ink-muted">

@@ -1073,10 +1073,69 @@ class ComputeTimings(BaseModel):
         description="The numerical method alone: the Monte-Carlo run(s) with "
         "their adjoint greeks, the tree, the PDE or the closed form.",
     )
+    compile_ms: float = Field(
+        0.0,
+        description="Compiling the script's GPU kernels (NVRTC and nvJitLink), "
+        "taken out of engine_ms: a one-off cost, the next runs of the same "
+        "script and model read the kernels from the cache. 0 when none was "
+        "compiled.",
+    )
     other_ms: float = Field(
         ...,
         description="What no phase covers: script parsing, model choice, "
         "Python glue.",
+    )
+
+
+class KernelReport(BaseModel):
+    """What a pricing did with its script's GPU kernels (issue 626)."""
+
+    compiled: int = Field(..., description="Kernels compiled by this pricing.")
+    read_from_cache: int = Field(
+        ..., description="Kernels read from the server's disk cache."
+    )
+    in_memory: int = Field(
+        ..., description="Kernels found already loaded by the server."
+    )
+    compile_ms: float = Field(
+        ..., description="The time the compiled ones took, in milliseconds."
+    )
+
+
+class KernelEntry(BaseModel):
+    """One GPU kernel a script's pricing runs."""
+
+    kind: Literal["price", "tangent", "adjoint", "vibrato"] = Field(
+        ...,
+        description="price: the paths' payoffs; tangent: forward-mode risks; "
+        "adjoint: the per-path adjoint (the risks); vibrato: the second order "
+        "of a payoff that jumps.",
+    )
+    outcome: Literal["compiled", "read_from_cache", "in_memory"] = Field(
+        ...,
+        description="compiled now, read from the disk cache, or already loaded.",
+    )
+    ms: float = Field(..., description="Compile (or read) time, in milliseconds.")
+
+
+class ScriptCompileResponse(BaseModel):
+    """POST /price/scripted/compile: the GPU kernels Price would run for the
+    request, compiled without pricing."""
+
+    gpu: bool = Field(
+        ..., description="Whether this server has a GPU to compile kernels for."
+    )
+    kernels: List[KernelEntry] = Field(
+        default_factory=list,
+        description="Each kernel, in the order the pricing asks for them.",
+    )
+    compile_ms: float = Field(
+        0.0, description="The time the kernels compiled now took, in milliseconds."
+    )
+    note: Optional[str] = Field(
+        None,
+        description="Why there is nothing to compile, when there is not (the "
+        "CPU prices these settings, or the script runs interpreted).",
     )
 
 
@@ -1176,6 +1235,11 @@ class PricingResponse(BaseModel):
         None,
         description="Where the server time went (compute_timing.py). Null "
         "outside the pricing routes.",
+    )
+    kernels: Optional[KernelReport] = Field(
+        None,
+        description="Script pricings on the GPU: the kernels compiled, read "
+        "from the cache or found loaded. Null when no GPU kernel was asked for.",
     )
     bumped_greeks: List[str] = Field(
         default_factory=list,

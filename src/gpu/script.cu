@@ -8,6 +8,7 @@
 #include "quantModeling/engines/mc/script_path_host.hpp"
 #include "quantModeling/engines/mc/sobol_bridge.hpp"
 #include "quantModeling/gpu/script.hpp"
+#include "quantModeling/gpu/kernel_log.hpp"
 #include "quantModeling/scripting/cuda_codegen.hpp"
 #include "quantModeling/utils/dual.hpp"
 
@@ -700,6 +701,33 @@ namespace quantModeling::gpu
 
         /// The kernel `name` of `req`'s generated path, compiled (or found in
         /// the caches) for `kernel`; without it, why the interpreter runs.
+        KernelKind kind_of(PathKernel kernel)
+        {
+            switch (kernel)
+            {
+            case PathKernel::Tangent:
+                return KernelKind::Tangent;
+            case PathKernel::Adjoint:
+                return KernelKind::Adjoint;
+            case PathKernel::Vibrato:
+                return KernelKind::Vibrato;
+            default:
+                return KernelKind::Price;
+            }
+        }
+
+        /// What compile() did, for the calling thread's kernel log (#626).
+        void record_built(PathKernel kernel, const jit::Compiled &built, bool cached)
+        {
+            KernelLogEntry e;
+            e.kind = kind_of(kernel);
+            e.outcome = cached            ? KernelOutcome::InMemory
+                        : built.from_disk ? KernelOutcome::ReadFromCache
+                                          : KernelOutcome::Compiled;
+            e.ms = cached ? 0.0 : built.compile_ms;
+            record_kernel(e);
+        }
+
         CompiledKernels compiled_kernels(const ScriptGpuRequest &req, PathKernel kernel, const char *name)
         {
             CompiledKernels out;
@@ -710,6 +738,12 @@ namespace quantModeling::gpu
                 if (compile_only_arch() != 0)
                     throw KernelsCompiledOnly("compile only: no kernel to compile, the interpreter would run (" + why +
                                               ")");
+                record_kernel({kind_of(kernel), KernelOutcome::Interpreted, 0.0, why});
+                // A compile request (#626) launches nothing either: the CPU
+                // takes the run (KernelCompiledForRequest is a GpuUnavailable).
+                if (kernel_compile_only())
+                    throw KernelCompiledForRequest("compile only: no GPU kernel, the interpreter would run (" + why +
+                                                   ")");
                 // A coarse path conditioned on the fine one reads the fine
                 // level's draws two a step (WP 26 §26.2): only the compiled
                 // driver knows how.
@@ -767,7 +801,10 @@ namespace quantModeling::gpu
                                             why, &cached);
             if (!built)
                 return refuse(why);
-            if (compile_only_arch() != 0)
+            record_built(kernel, *built, cached);
+            // A compile-only process (#560), or a compile request (#626).
+            const bool request_only = compile_only_arch() == 0 && kernel_compile_only();
+            if (compile_only_arch() != 0 || request_only)
             {
                 // Issue #560: the kernel is in the cache, nothing is launched.
                 // A multilevel run under local vol (GpuQmcLevel) prices its
@@ -786,12 +823,24 @@ namespace quantModeling::gpu
                         req.model->variance_scheme == mc::VarianceScheme::QE, true, req.model->milstein_before_dates,
                         req.model->curve.has_value(), req.model->curve_pillars);
                     std::string half_why;
-                    if (!half.source.empty() &&
-                        !jit::compile(half.source + scripting::cuda_spec_source(spec), fatbin, devices.front(),
-                                      half_why))
-                        throw KernelsCompiledOnly("compile only: the coarse level's kernel failed: " + half_why);
+                    bool half_cached = false;
+                    if (!half.source.empty())
+                    {
+                        const auto half_built = jit::compile(half.source + scripting::cuda_spec_source(spec), fatbin,
+                                                             devices.front(), half_why, &half_cached);
+                        if (!half_built)
+                        {
+                            const std::string failed = "compile only: the coarse level's kernel failed: " + half_why;
+                            if (request_only)
+                                throw KernelCompiledForRequest(failed);
+                            throw KernelsCompiledOnly(failed);
+                        }
+                        record_built(kernel, *half_built, half_cached);
+                    }
                     note += ", with the coarse level's";
                 }
+                if (request_only)
+                    throw KernelCompiledForRequest("compile only: " + note);
                 throw KernelsCompiledOnly("compile only: " + note);
             }
             for (int device : devices)

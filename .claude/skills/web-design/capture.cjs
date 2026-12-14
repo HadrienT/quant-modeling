@@ -41,8 +41,16 @@ const VIEWPORTS = [
 						const r = el.getBoundingClientRect();
 						// what a closed <details> holds is not on screen
 						if (el.closest("details:not([open]) > :not(summary)")) continue;
-						if (r.width && r.right > vw + 1 && getComputedStyle(el).position !== "fixed")
-							out.push(`${el.tagName.toLowerCase()} right=${Math.round(r.right)}`);
+						if (!(r.width && r.right > vw + 1) || getComputedStyle(el).position === "fixed")
+							continue;
+						// clipped by a box that ends inside the page (the editor's
+						// scroller, a truncated line): it does not widen the page
+						let clipped = false;
+						for (let a = el.parentElement; a && !clipped; a = a.parentElement)
+							clipped =
+								/(auto|scroll|hidden|clip)/.test(getComputedStyle(a).overflowX) &&
+								a.getBoundingClientRect().right <= vw + 1;
+						if (!clipped) out.push(`${el.tagName.toLowerCase()} right=${Math.round(r.right)}`);
 					}
 					return out.slice(0, 5);
 				});

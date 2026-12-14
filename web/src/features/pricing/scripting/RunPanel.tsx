@@ -8,7 +8,7 @@ import { UnderlyingsFields } from "./UnderlyingsFields";
 
 /**
  * The Run tab of the scripting page: the model and market (01), the engine
- * panel (02). Validate and Price sit in the toolbar above the editor on a
+ * panel (02). Validate, Compile and Price sit in the toolbar above the editor on a
  * large screen, and are pinned to the bottom of the screen on a phone.
  */
 export function RunPanel({ s }: { s: ScriptingForm }) {
@@ -67,6 +67,14 @@ export function RunPanel({ s }: { s: ScriptingForm }) {
 					onClick={s.validateScript}
 				>
 					{s.validate.isPending ? "Validating…" : "Validate"}
+				</Button>
+				<Button
+					type="button"
+					variant="secondary"
+					disabled={s.compile.isPending}
+					onClick={s.compileScript}
+				>
+					{s.compile.isPending ? "Compiling…" : "Compile"}
 				</Button>
 				<Button type="submit" className="flex-1 lg:flex-none">
 					{s.price.isFetching ? "Pricing…" : "Price"}

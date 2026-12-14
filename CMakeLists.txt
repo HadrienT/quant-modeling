@@ -45,6 +45,7 @@ set_target_properties(quantModeling PROPERTIES
 target_sources(quantModeling
     PRIVATE
         src/aad/tape.cpp
+        src/gpu/kernel_log.cpp
         src/aad/number.cpp
         src/utils/stats.cpp
         src/utils/special_functions.cpp
