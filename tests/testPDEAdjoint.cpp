@@ -106,16 +106,16 @@ namespace quantModeling
             const Real rho = richardson(
                 [&](Real h)
                 {
-                    return (price_on(s, s.curve.shifted(h, 0.0), *s.vol, sol.grid) -
-                            price_on(s, s.curve.shifted(-h, 0.0), *s.vol, sol.grid)) /
+                    return (price_on(s, s.curve.shifted_fixed_cash(h, 0.0), *s.vol, sol.grid) -
+                            price_on(s, s.curve.shifted_fixed_cash(-h, 0.0), *s.vol, sol.grid)) /
                            (2 * h);
                 },
                 2e-5 * s.rate_step);
             const Real div = richardson(
                 [&](Real h)
                 {
-                    return (price_on(s, s.curve.shifted(0.0, h), *s.vol, sol.grid) -
-                            price_on(s, s.curve.shifted(0.0, -h), *s.vol, sol.grid)) /
+                    return (price_on(s, s.curve.shifted_fixed_cash(0.0, h), *s.vol, sol.grid) -
+                            price_on(s, s.curve.shifted_fixed_cash(0.0, -h), *s.vol, sol.grid)) /
                            (2 * h);
                 },
                 2e-5 * s.rate_step);
@@ -261,9 +261,11 @@ namespace quantModeling
     {
         // A cash dividend of 3 at t = 0.5 (#566): the values interpolated at
         // the spot less the amount, transposed in the adjoint, and for the
-        // American call the floor taken just before the drop. The curve's
-        // shifts move both pillars of the jump by e^{dmu t} (ForwardCurve::
-        // shifted), so the bumps and the adjoint scale the amount with them.
+        // American call the floor taken just before the drop. Rho and
+        // dividend rho hold the cash amount fixed (#618): the bumps rebuild
+        // the curve at the shifted rate (ForwardCurve::shifted_fixed_cash),
+        // the adjoint books each forward's use with d ln F(t)/d mu =
+        // ForwardCurve::carry_sensitivity(t).
         for (bool american : {false, true})
         {
             Case s;

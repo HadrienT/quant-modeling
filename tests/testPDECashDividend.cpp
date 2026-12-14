@@ -113,6 +113,37 @@ namespace quantModeling
         EXPECT_NEAR(c.discount(0.7), std::exp(-kR * 0.7), 1e-15);
     }
 
+    // The fixed-amount shift (#618): shifted_fixed_cash rebuilds the curve
+    // at the shifted rate and yield with the same amounts, and
+    // carry_sensitivity is its d ln F(t)/d mu, on and between the pillars,
+    // inside a jump's gap and past the last pillar.
+    TEST(CashDividendCurve, CarrySensitivityIsTheFixedAmountShift)
+    {
+        const std::vector<Time> td = {0.25, 0.75};
+        const std::vector<Real> D = {2.0, 2.5};
+        const ForwardCurve c = cash_dividend_forward_curve(kS, kR, 0.01, td, D, 1.0);
+        const Real h = 1e-5;
+        const ForwardCurve up = c.shifted_fixed_cash(h, 0.0), dn = c.shifted_fixed_cash(-h, 0.0);
+        const ForwardCurve qup = c.shifted_fixed_cash(0.0, h), qdn = c.shifted_fixed_cash(0.0, -h);
+        EXPECT_TRUE(c.has_cash_dividends());
+        EXPECT_NEAR(up.forward(0.25) - up.forward(0.25 + kCashDividendGap), 2.0, 1e-6); // the amount held
+        for (Time t : {0.1, 0.25, 0.25 + 0.5 * kCashDividendGap, 0.5, 0.75, 0.9, 1.0, 2.5, 4.0})
+        {
+            const Real fd = (up.log_forward(t) - dn.log_forward(t)) / (2.0 * h);
+            const Real fq = (qup.log_forward(t) - qdn.log_forward(t)) / (2.0 * h);
+            EXPECT_NEAR(c.carry_sensitivity(t), fd, 1e-8 * std::max(1.0, t)) << t;
+            EXPECT_NEAR(c.carry_sensitivity(t), -fq, 1e-8 * std::max(1.0, t)) << t;
+            EXPECT_NEAR(up.discount(t), std::exp(-(kR + h) * t), 1e-15) << t;
+        }
+        // Past the first ex-date it exceeds t: the amount's present value
+        // falls as the carry rises.
+        EXPECT_GT(c.carry_sensitivity(0.5), 0.5 + 1e-3);
+        // Without cash dividends it is the parallel shift's t.
+        const ForwardCurve flat = ForwardCurve::flat(kS, kR, 0.01);
+        EXPECT_FALSE(flat.has_cash_dividends());
+        EXPECT_EQ(flat.carry_sensitivity(0.7), 0.7);
+    }
+
     // Europeans with one and two cash dividends against the exact integral.
     TEST(PDECashDividend, EuropeanMatchesTheExactIntegral)
     {
@@ -123,8 +154,16 @@ namespace quantModeling
                 const auto g = [&](Real S)
                 { return bs(call, std::max(S - D, 0.0), K, kT - td, kR, 0.0, kVol); };
                 const Real exact = expect(g, td, kR, 0.0, {D});
-                const Real pde = price_pde_local_vol(input(call, K, "european", {td}, {D})).npv;
-                EXPECT_NEAR(pde, exact, 3e-5) << (call ? "call " : "put ") << K;
+                const PricingResult pde = price_pde_local_vol(input(call, K, "european", {td}, {D}));
+                // The reported bias is the error (#613): the price less it
+                // within 2e-7 of the integral at 800 x 400 (measured 6.5e-8
+                // at most), the raw error within a quarter of it (3.8e-5 at
+                // the money: second order, no longer cancelled by the jump's
+                // linear interpolation, which kept it under 3e-5 before).
+                const Real bias = *pde.discretisation_bias;
+                EXPECT_NEAR(pde.npv - bias, exact, 2e-7) << (call ? "call " : "put ") << K;
+                EXPECT_LT(std::abs(pde.npv - exact), 1.25 * std::abs(bias)) << (call ? "call " : "put ") << K;
+                EXPECT_LT(std::abs(pde.npv - exact), 5e-5) << (call ? "call " : "put ") << K;
             }
     }
 
@@ -162,10 +201,90 @@ namespace quantModeling
             { return std::max(S - K, cont(S)); };
             const Real exact = expect(g, td, kR, 0.0, {D, lo});
             const Real european = expect(cont, td, kR, 0.0, {D});
-            const Real pde = price_pde_local_vol(input(true, K, "american", {td}, {D})).npv;
-            EXPECT_GT(exact - european, 0.02) << K; // the early exercise is worth something here
-            EXPECT_NEAR(pde, exact, 3e-5) << K;
+            const PricingResult pde = price_pde_local_vol(input(true, K, "american", {td}, {D}));
+            const Real bias = *pde.discretisation_bias;
+            EXPECT_GT(exact - european, 0.02) << K;          // the early exercise is worth something here
+            EXPECT_NEAR(pde.npv - bias, exact, 1.5e-6) << K; // measured 6.8e-7 at most
+            EXPECT_LT(std::abs(pde.npv - exact), 1.25 * std::abs(bias)) << K;
+            EXPECT_LT(std::abs(pde.npv - exact), 5e-5) << K;
         }
+    }
+
+    // #613: the error at 200 to 800 cells against 3200 (time steps half the
+    // cells, as the book valuation's 800 x 400), on American calls and puts
+    // with one to four cash dividends: second order in log-log (the
+    // American put's own 1.75 included: measured 2.02 to 2.05 on the calls,
+    // 1.68 to 1.79 on the puts), and the reported discretisation_bias
+    // within a factor 1.4 of the error at 400 and 800 cells (measured 0.86
+    // to 1.20). With the jump's linear interpolation and the floor's kink
+    // left on the nodes the bias was 2.3 to 4.5 times the error at 400 cells
+    // with three and four dividends, and the error changed sign between
+    // grids on some puts.
+    TEST(PDECashDividend, SecondOrderAndTheBiasIsTheError)
+    {
+        const std::vector<std::vector<Time>> schedules = {{0.5}, {0.25, 0.5, 0.75}, {0.2, 0.4, 0.6, 0.8}};
+        for (bool call : {true, false})
+            for (Real K : {90.0, 110.0})
+                for (const auto &td : schedules)
+                {
+                    const std::vector<Real> D(td.size(), 2.0);
+                    const auto run = [&](int cells)
+                    { return price_pde_local_vol(input(call, K, "american", td, D, 0.0, cells, cells / 2)); };
+                    const Real ref = run(3200).npv;
+                    const std::string name = std::string(call ? "call " : "put ") + std::to_string(int(K)) + ", " +
+                                             std::to_string(td.size()) + " dividends";
+                    // Least squares slope of ln |error| against ln h.
+                    Real sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+                    int m = 0;
+                    for (int cells : {200, 400, 800})
+                    {
+                        const PricingResult r = run(cells);
+                        const Real err = r.npv - ref;
+                        const Real lx = -std::log(Real(cells)), ly = std::log(std::abs(err));
+                        sx += lx, sy += ly, sxx += lx * lx, sxy += lx * ly, ++m;
+                        if (cells >= 400)
+                        {
+                            const Real ratio = *r.discretisation_bias / err;
+                            EXPECT_GT(ratio, 1.0 / 1.4) << name << " at " << cells;
+                            EXPECT_LT(ratio, 1.4) << name << " at " << cells;
+                        }
+                    }
+                    const Real order = (m * sxy - sx * sy) / (m * sxx - sx * sx);
+                    EXPECT_GT(order, call ? 1.95 : 1.6) << name;
+                    EXPECT_LT(order, 2.15) << name;
+                }
+    }
+
+    // Rho and dividend rho hold the cash amounts fixed (#618): the PDE's
+    // adjoint against the exact integral's central differences in r and q,
+    // D unchanged: within 6.2e-6 relative at 800 x 400. Scaling the amount
+    // with the curve instead (the forwards' parallel shift, the definition
+    // before #618) is 1.3 % to 1.8 % off on both.
+    TEST(PDECashDividend, RhoHoldsTheCashAmountFixed)
+    {
+        const Real td = 0.5, D = 3.0;
+        for (bool call : {true, false})
+            for (Real K : {90.0, 100.0, 110.0})
+            {
+                const auto exact = [&](Real r, Real q)
+                {
+                    const auto g = [&](Real S)
+                    { return bs(call, std::max(S - D, 0.0), K, kT - td, r, q, kVol); };
+                    return expect(g, td, r, q, {D});
+                };
+                const Real h = 1e-4;
+                const Real rho = (exact(kR + h, 0.0) - exact(kR - h, 0.0)) / (2.0 * h);
+                const Real div = (exact(kR, h) - exact(kR, -h)) / (2.0 * h);
+                PdeLocalVolInput in = input(call, K, "european", {td}, {D});
+                in.compute_greeks = true;
+                in.risk_report = true;
+                const PricingResult pde = price_pde_local_vol(in);
+                ASSERT_TRUE(pde.risks.has_value());
+                const std::string name = std::string(call ? "call " : "put ") + std::to_string(int(K));
+                EXPECT_NEAR(*pde.greeks.rho, rho, 2e-5 * std::abs(rho)) << name;
+                EXPECT_NEAR(pde.risks->values[0], rho, 2e-5 * std::abs(rho)) << name;
+                EXPECT_NEAR(pde.risks->values[1], div, 2e-5 * std::abs(div)) << name;
+            }
     }
 
     TEST(PDECashDividend, AmericanBoundsAndMonotoneInTheAmount)
@@ -187,13 +306,16 @@ namespace quantModeling
         }
     }
 
-    // A zero dividend is no dividend: the same as the flat curve.
+    // A zero dividend is no dividend: the same as the flat curve, up to the
+    // cubic interpolation of the identity's image (a third of a second of
+    // carry) and the extra cut in the time grid: 1.8e-8 measured (the bound
+    // was 2e-5 with the linear interpolation before #613).
     TEST(PDECashDividend, ZeroAmountIsTheFlatCurve)
     {
         PdeLocalVolInput flat = input(false, 100.0, "american", {}, {});
         const Real a = price_pde_local_vol(flat).npv;
         const Real b = price_pde_local_vol(input(false, 100.0, "american", {0.5}, {0.0})).npv;
-        EXPECT_NEAR(a, b, 2e-5);
+        EXPECT_NEAR(a, b, 1e-7);
     }
 
     TEST(PDECashDividend, RejectsWhatItCannotPrice)

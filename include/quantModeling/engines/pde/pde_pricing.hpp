@@ -32,7 +32,9 @@ namespace quantModeling::pde
     {
         /// dV/dsigma for a parallel shift of the local vol.
         bool vega = false;
-        /// dV/dr, the forward moving with the rate.
+        /// dV/dr, the forward moving with the rate; a curve's cash
+        /// dividends keep their amounts (ForwardCurve::shifted_fixed_cash,
+        /// #618).
         bool rho = false;
         /// false (the default): both from one adjoint sweep of the discrete
         /// scheme per leg (issue #568), exact derivatives of the price on its

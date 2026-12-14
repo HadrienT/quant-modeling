@@ -72,6 +72,33 @@ namespace quantModeling
         /// there by e^{−dr t_n} only). What a bumped rho is computed on.
         ForwardCurve shifted(Real rate_shift, Real dividend_shift) const;
 
+        /**
+         * @brief The same shifts with the cash dividends' amounts held fixed
+         *        (#618), the desk's convention for rho: a curve built by
+         *        cash_dividend_forward_curve is rebuilt at the shifted rate
+         *        and dividend yield, the same ex-dates and amounts, so that
+         *        F(t) = e^{(mu + dmu) t} (S0 - sum_{t_i <= t} D_i e^{-(mu + dmu) t_i})
+         *        with mu = r - q and dmu = dr - dq. Any other curve has no
+         *        cash amounts to hold: shifted().
+         */
+        ForwardCurve shifted_fixed_cash(Real rate_shift, Real dividend_shift) const;
+
+        /**
+         * @brief d ln F(t) / d mu at dmu = 0 under shifted_fixed_cash, for a
+         *        shift dmu of the carry rate mu = r - q (dr or -dq): t for a
+         *        curve without cash dividends, and on a cash-dividend curve
+         *        t + sum_{t_i <= t} t_i D_i e^{-mu t_i} / (S0 - sum_{t_i <= t}
+         *        D_i e^{-mu t_i}) on the pillars, interpolated between them
+         *        and extrapolated as log_forward() is, so that it is the
+         *        exact derivative of the curve's own forward(t). What a PDE
+         *        adjoint's rho books on each use of a forward.
+         */
+        Real carry_sensitivity(Time t) const;
+
+        /// Whether the curve holds cash dividends (cash_dividend_forward_curve
+        /// with at least one ex-date).
+        bool has_cash_dividends() const { return !cash_times_.empty(); }
+
         bool is_flat() const { return flat_; }
         /// The scalars of a flat curve (zero otherwise).
         Real flat_rate() const { return flat_rate_; }
@@ -99,6 +126,19 @@ namespace quantModeling
         bool flat_ = false;
         Real flat_rate_ = 0.0;
         Real flat_dividend_ = 0.0;
+        // What cash_dividend_forward_curve built the curve from (#618): the
+        // flat rate and dividend yield, the ex-dates and amounts, the
+        // horizon, and d ln F / d mu on each pillar. Empty otherwise.
+        Real cash_rate_ = 0.0;
+        Real cash_dividend_ = 0.0;
+        std::vector<Time> cash_times_;
+        std::vector<Real> cash_amounts_;
+        Time cash_horizon_ = 0.0;
+        std::vector<Real> carry_sens_;
+
+        friend ForwardCurve cash_dividend_forward_curve(Real spot, Real rate, Real dividend,
+                                                        const std::vector<Time> &times,
+                                                        const std::vector<Real> &amounts, Time horizon);
     };
 
     /// The gap between a cash dividend's two pillars (years, about a third
