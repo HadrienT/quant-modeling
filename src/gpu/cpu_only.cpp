@@ -24,6 +24,11 @@ namespace quantModeling::gpu
         return 0;
     }
 
+    int compile_only_arch() noexcept
+    {
+        return 0;
+    }
+
     void simulate_out_of_memory(bool) noexcept {}
 
     bool out_of_memory_simulated() noexcept

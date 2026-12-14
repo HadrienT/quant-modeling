@@ -54,6 +54,12 @@ void register_core(py::module_ &m)
 
     // ── GPU backend (blueprint/wp/19-gpu.md §8) ──
     py::register_exception<quantModeling::gpu::GpuUnavailable>(m, "GpuUnavailable", PyExc_RuntimeError);
+    // Issue #560: a GPU script run of a compile-only process, its kernels
+    // compiled into the kernel cache and nothing launched.
+    py::register_exception<quantModeling::gpu::KernelsCompiledOnly>(m, "KernelsCompiledOnly", PyExc_RuntimeError);
+    m.def("gpu_compile_only_arch", &quantModeling::gpu::compile_only_arch,
+          "The architecture this process compiles GPU script kernels for without running them "
+          "(QM_KERNEL_COMPILE_ONLY, e.g. 70); 0 when it runs them.");
 
     py::enum_<quantModeling::ComputeDevice>(m, "ComputeDevice")
         .value("Cpu", quantModeling::ComputeDevice::Cpu)

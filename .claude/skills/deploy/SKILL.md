@@ -20,8 +20,11 @@ from the production directory. Never edit or commit from
 
 ## The image
 
-`web/Dockerfile.prod` is the foundation, multi-stage: C++ wheel → Vite build →
-nginx + uvicorn.
+`web/Dockerfile.prod` is the foundation, multi-stage: C++ wheel → the Pricing
+page's GPU kernels compiled on the CPU (stage `kernel-builder`, no GPU needed,
+issue #560) → Vite build → nginx + uvicorn. The kernels are baked into
+`/app/kernels` (`QM_KERNEL_BAKED_DIR`): nothing is warmed on the GPUs at deploy
+or at start (`deploy/RUNBOOK.md`, "GPU script kernels").
 
 **Vite trap**: `VITE_*` variables are **inlined at build time**, not read at
 runtime. Changing `VITE_API_BASE` requires rebuilding the image, or going

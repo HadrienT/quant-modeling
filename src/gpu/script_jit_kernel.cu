@@ -33,8 +33,7 @@ extern "C" __device__ int qm_pay_slot();
 extern "C" __device__ int qm_factors();
 extern "C" __device__ int qm_step_cols();
 extern "C" __device__ int qm_event_cols();
-extern "C" __device__ int qm_n_risks();
-extern "C" __device__ int qm_n_pillars();
+extern "C" __device__ int qm_n_risks(); // the tangent's directions; the adjoint's scalar parameters (no pillars)
 extern "C" __device__ int qm_surv0();
 extern "C" __device__ int qm_n_surv();
 
@@ -588,11 +587,11 @@ extern "C" __device__ double qm_path(const void *unit, void *draws);
  * The draws are not stored: Philox and the Sobol point regenerate them.
  * The grid's adjoints go to the path's sparse trail as the steps reach its
  * cells; the scalar parameters' stay in `lth` for the path and close the
- * trail, parameters 0 to n_risks - 1 (the forward curve's pillars, the last
- * ones, in `lpil`).
+ * trail, parameters 0 to n_risks - 1, then the forward curve's pillars, kept
+ * in the unit's strided rows (their count is the request's data: one kernel
+ * serves every curve, issue #560).
  */
-extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth,
-                                      double *lpil)
+extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth)
 {
     const PathUnit &u = *static_cast<const PathUnit *>(unit_);
     const mc::PathDraws &draws = *static_cast<const mc::PathDraws *>(draws_);
@@ -640,14 +639,23 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     for (int i = 0; i < n_state; ++i)
         ast[i] = 0.0;
     ast[qm_pay_slot()] = 1.0;
-    // The forward curve's pillars, the last risks, in their own array: their
+    // The forward curve's pillars, the last risks, in their own rows: their
     // index is the step's data, and an index known only at run time would
-    // put the model's parameters' adjoints in local memory too (#361).
-    const int n_pillars = qm_n_pillars(), pillar0 = n_risks - n_pillars;
+    // put the model's parameters' adjoints in local memory too (#361). Rows
+    // of the unit's, strided like the checkpoints, sized by the request: the
+    // number of pillars changes with each day's chain, the kernel does not
+    // (#560). Against a local array of the curve's exact count (the kernel
+    // then compiled per count): 0 to +3 % on the page's adjoints, the same
+    // bits; a local array of a fixed bound (128) cost 3 to 28 % (one V100,
+    // 65,536 paths, 2026-12-13): the phoenix autocall under local vol +4.4 %
+    // (273.5 -> 285.6 ms), the rest within 2 %. Warp-interleaved rows, as
+    // local memory lays them out, measured the same.
+    const int n_pillars = u.n_pillars, pillar0 = n_risks;
+    double *lpil = n_pillars > 0 ? u.pillar_adjoints + row : nullptr;
     for (int p = 0; p < pillar0; ++p)
         lth[p] = 0.0;
     for (int j = 0; j < n_pillars; ++j)
-        lpil[j] = 0.0;
+        lpil[j * rows] = 0.0;
     // the cell of a backward step, and the path's trail
     BackwardCell cell{};
     cell.trail.index = u.trail_index + row;
@@ -657,6 +665,7 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     f.ast = ast;
     f.lth = lth;
     f.lpil = lpil;
+    f.pil_stride = static_cast<int>(rows);
     f.cell = &cell;
     for (int s = u.n_steps - 1; s >= 0; --s)
     {
@@ -687,7 +696,7 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     for (int p = 0; p < pillar0; ++p)
         cell.trail.add(p, lth[p]);
     for (int j = 0; j < n_pillars; ++j)
-        cell.trail.add(pillar0 + j, lpil[j]);
+        cell.trail.add(pillar0 + j, lpil[j * rows]);
     u.trail_count[row] = cell.trail.n;
     return payoff;
 }

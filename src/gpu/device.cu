@@ -2,6 +2,8 @@
 #include "logical_blocks.cuh"
 
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
 
 #include <cuda_runtime.h>
 
@@ -28,12 +30,29 @@ namespace quantModeling::gpu
         return true;
     }
 
+    int compile_only_arch() noexcept
+    {
+        static const int arch = []
+        {
+            const char *v = std::getenv("QM_KERNEL_COMPILE_ONLY");
+            if (!v || !*v || std::strcmp(v, "0") == 0)
+                return 0;
+            if (std::strncmp(v, "sm_", 3) == 0)
+                v += 3;
+            const int a = std::atoi(v);
+            return a >= 30 && a < 1000 ? a : 0;
+        }();
+        return arch;
+    }
+
     int device_count() noexcept
     {
         // Probed once: cudaGetDeviceCount initializes the driver, and the
         // answer does not change during the process's life.
         static const int count = []
         {
+            if (compile_only_arch() != 0)
+                return 1; // a device no run reaches: the kernels are compiled, never launched
             int n = 0;
             if (cudaGetDeviceCount(&n) != cudaSuccess)
             {
@@ -53,6 +72,11 @@ namespace quantModeling::gpu
         static const std::vector<std::string> names = []
         {
             std::vector<std::string> out(static_cast<std::size_t>(device_count()));
+            if (compile_only_arch() != 0)
+            {
+                out.assign(out.size(), "compile only (sm_" + std::to_string(compile_only_arch()) + ")");
+                return out;
+            }
             for (int d = 0; d < device_count(); ++d)
             {
                 cudaDeviceProp prop{};
@@ -70,7 +94,7 @@ namespace quantModeling::gpu
 
     std::size_t free_memory(int device)
     {
-        if (device < 0 || device >= device_count())
+        if (device < 0 || device >= device_count() || compile_only_arch() != 0)
             return 0;
         int previous = 0;
         cudaGetDevice(&previous);
@@ -89,6 +113,8 @@ namespace quantModeling::gpu
     {
         std::size_t released = 0;
         int previous = 0;
+        if (compile_only_arch() != 0)
+            return 0; // nothing allocated, and no driver to ask
         if (cudaGetDevice(&previous) != cudaSuccess)
         {
             cudaGetLastError();
@@ -131,7 +157,7 @@ namespace quantModeling::gpu
 
     std::size_t pool_reserved_bytes(int device)
     {
-        if (device < 0 || device >= device_count() || device >= 64 ||
+        if (device < 0 || device >= device_count() || device >= 64 || compile_only_arch() != 0 ||
             !detail::pools_in_use()[device].load(std::memory_order_relaxed))
             return 0;
         cudaMemPool_t pool = nullptr;

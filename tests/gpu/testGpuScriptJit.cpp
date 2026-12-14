@@ -255,6 +255,50 @@ namespace quantModeling
         std::filesystem::remove_all(dir);
     }
 
+    // Issue #560: the kernels the production image was built with
+    // (QM_KERNEL_BAKED_DIR, read-only) serve a process whose own cache lacks
+    // them: read there instead of compiled, copied into the cache, the same
+    // bits as the run that compiled them.
+    TEST_F(GpuScriptJitTest, KernelsAreReadFromTheImagesDirectory)
+    {
+        const std::filesystem::path root =
+            std::filesystem::temp_directory_path() / ("qm-kernel-baked-" + std::to_string(::getpid()));
+        const std::filesystem::path baked = root / "baked", cache = root / "cache";
+        std::filesystem::remove_all(root);
+        const std::string script = "2027-06-01\n    pays max(spot() - 102.3456, 0)\n";
+        const ScriptedProduct<Real> product(script, kCtx);
+        const auto price = [&]()
+        {
+            auto m = model(Dyn::BlackScholes, 1);
+            return simulate_script(product, *m, settings(SamplerKind::PseudoRandom));
+        };
+        setenv("QM_KERNEL_CACHE_DIR", baked.c_str(), 1);
+        gpu::forget_compiled_scripts();
+        const SimulationMCResult first = price(); // the image's build
+        EXPECT_NE(first.diagnostics.find("compiled in"), std::string::npos) << first.diagnostics;
+
+        setenv("QM_KERNEL_CACHE_DIR", cache.c_str(), 1);
+        setenv("QM_KERNEL_BAKED_DIR", baked.c_str(), 1);
+        gpu::forget_compiled_scripts(); // a process started from the image
+        const SimulationMCResult served = price();
+        EXPECT_NE(served.diagnostics.find("read from the kernel cache"), std::string::npos) << served.diagnostics;
+        EXPECT_TRUE(same_bits(served.npv(), first.npv()));
+        std::size_t copied = 0;
+        for (const auto &entry : std::filesystem::directory_iterator(cache))
+            copied += entry.path().extension() == ".qmk";
+        EXPECT_EQ(copied, 1u) << "copied into the cache";
+
+        // the cache off: the image's directory is not read either
+        setenv("QM_KERNEL_CACHE", "0", 1);
+        gpu::forget_compiled_scripts();
+        EXPECT_NE(price().diagnostics.find("compiled in"), std::string::npos);
+        unsetenv("QM_KERNEL_CACHE");
+        unsetenv("QM_KERNEL_BAKED_DIR");
+        unsetenv("QM_KERNEL_CACHE_DIR");
+        gpu::forget_compiled_scripts();
+        std::filesystem::remove_all(root);
+    }
+
     // Spot control variates run on the compiled kernel too (WP 27, lot L2;
     // #239's "compiled control variates"): the regression samples, hence
     // the controlled estimate and its error, are the interpreter's bits.

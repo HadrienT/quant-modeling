@@ -1,41 +1,38 @@
-"""GPU script kernels made ready before anyone asks (WP 27, lot L1b).
+"""GPU script kernels made ready before anyone asks (WP 27 lot L1b, issue #560).
 
 A catalogue product priced on the GPU runs a kernel compiled for its *shape*
-(the product's statements, the model, the sampler); its terms and dates are
-data. The compiled kernels are kept on disk (QM_KERNEL_CACHE_DIR) and read
-back by the next process, so a restart compiles nothing. What is left is the
-first use of a shape, and a deployment that changes the kernel every script
-links against, which makes every stored kernel stale. A background thread
-handles both at API start:
+(the product's statements, the model, the sampler); its terms, its dates and
+the market's numbers are data -- the forward curve's number of pillars too
+since issue #560, so a kernel depends on product x model x the library's
+build and on nothing a day's market changes. The compiled kernels are kept
+on disk (QM_KERNEL_CACHE_DIR) and read back by the next process.
 
-1. the kernels the cache holds from an older build are compiled again from
-   the source stored with them (catalogue shapes and users' scripts alike);
-2. every product of the script library (product_library/*.qms), under
-   each model the pricing page offers it with, with the request the page
-   sends (pricing_service decides the device, so a run the CPU takes needs
-   no kernel), once on a few paths, which compiles the shapes the cache has
-   never seen (an empty cache: the first start). Its numbers are terms, read
-   as data (price_script's `library`): one kernel serves every term sheet,
-   and only scripts a user writes are compiled live. (The hand-written
-   catalogue's own shapes were warmed here too until WP 36 lot 5 retired its
-   routes: the site prices term sheets only.)
+So the known set is compiled once, on the CPU, where the library is built:
 
-0. before all of them (issue #403), the Pricing page's own requests: every
-   product at its default inputs under each model the page offers
-   (page_requests.json, built by the page's pricingBody and checked by a
-   front-end test), priced through pricing_service on the market of the
-   page's default ticker, then of every ticker with an option chain. A
-   kernel depends on the market's layout (the forward curve and its number
-   of pillars, WP 32), which changes with each day's chain: only the page's
-   real requests on the real market compile what a visitor's first pricing
-   reads, and they are priced again whenever a ticker's snapshot changes.
+- `python -m api.app.kernel_warmup --compile` runs every product of the
+  script library (product_library/*.qms, the products of the Pricing page,
+  page_requests.json) under each model the page offers it with and each run
+  the page makes of it (pricing_service decides the device, the sampler and
+  the variants), on synthetic market inputs with a forward curve (the
+  market's under QM_OPTION_DATA=chain_iv, production's), in a compile-only
+  process (QM_KERNEL_COMPILE_ONLY=70): NVRTC and nvJitLink build each kernel
+  for sm_70 and store it, and nothing is launched -- no GPU, no driver, no
+  GPU memory. The production image runs it in a build stage and bakes the
+  kernels into /app/kernels (web/Dockerfile.prod).
+- A process reads a kernel its cache (QM_KERNEL_CACHE_DIR, the data volume)
+  lacks among the image's (QM_KERNEL_BAKED_DIR, read-only) before compiling
+  it, and copies it into the cache (src/gpu/script_jit.cpp).
+- At API start (QM_KERNEL_WARMUP=1, warm_once) the kernels the cache holds
+  from an older build (the scripts users wrote) are compiled again from the
+  source stored with them, on the CPU. Nothing is priced, and no GPU memory
+  is taken.
 
-Nothing here is required: a kernel that is not ready is compiled by the
-request that needs it (a few seconds a kernel). Enabled by QM_KERNEL_WARMUP=1
-(the compose files set it); a CPU-only server does nothing. scripts/deploy.sh
-runs the page's part in the new image before it replaces the running one
-(`python -m api.app.kernel_warmup --page`), so that a deployment changing the
-kernels is warm before it takes traffic.
+A kernel that is not ready (a script a user wrote, a model or a rollback the
+known set does not cover) is compiled by the request that needs it, a few
+seconds a kernel. The Pricing page's own requests (page_requests.json, built
+by the page's pricingBody and checked by a front-end test) are what the
+known set must cover: api/tests/test_kernel_warmup_page.py checks that every
+product and model they name is compiled.
 """
 
 from __future__ import annotations
@@ -46,28 +43,29 @@ import math
 import os
 import threading
 import time
-from datetime import date, timedelta
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
-from . import gpu_pool
 from .logging_utils import LOGGER_NAME
 
 _log = logging.getLogger(LOGGER_NAME)
 _stop = threading.Event()
 _thread: Optional[threading.Thread] = None
 
-#: Paths of a seed pricing: enough to launch the kernel, no more.
+#: Paths of a seed: a compile-only run launches nothing, a priced one (the
+#: tests, on the CPU) as few as gives a number.
 SEED_PATHS = 4096
 
 #: The Pricing page's requests (web/src/features/pricing/pageRequests.test.ts
 #: writes it from the page's own request builder).
 PAGE_REQUESTS = Path(__file__).with_name("page_requests.json")
-#: How often the store is checked for a ticker's new snapshot.
-REFRESH_SECONDS = 30 * 60
-#: A ticker with an option chain this recent is warmed (as the calibration
-#: warm-up's TRACKED_WITHIN_DAYS).
-TRACKED_WITHIN_DAYS = 7
+
+#: The architecture the known set is compiled for: the V100s'.
+DEFAULT_ARCH = 70
+
+#: Where the production image keeps the kernels compiled at its build
+#: (read-only; read by the library when QM_KERNEL_CACHE_DIR lacks a kernel).
+BAKED_DIR_ENV = "QM_KERNEL_BAKED_DIR"
 
 
 def page_requests() -> Tuple[str, List[dict]]:
@@ -75,114 +73,6 @@ def page_requests() -> Tuple[str, List[dict]]:
     body), in the page's order."""
     data = json.loads(PAGE_REQUESTS.read_text())
     return data["default_product"], data["requests"]
-
-
-def _single_ticker(body: dict) -> bool:
-    return "ticker" in body and "underlyings" not in body
-
-
-def page_plan(tickers: List[str]) -> List[Tuple[int, str, dict]]:
-    """(rank, label, request body) of the page's requests to warm: rank 0
-    the page as it opens (its default ticker, the default model, the
-    default product first), 1 the other models on that ticker, 2 the
-    default model on every other ticker with an option chain (a product on
-    one underlying; several read the page's default tickers, rank 0 or 1).
-    `tickers`: the tickers to warm, the page's default first."""
-    default_product, requests = page_requests()
-    plan: List[Tuple[int, str, dict]] = []
-    for r in requests:
-        rank = 0 if r["default"] else 1
-        plan.append((rank, f"page {r['product']} {r['model']}", r["body"]))
-    default_ticker = next(
-        (r["body"]["ticker"] for r in requests if _single_ticker(r["body"])), None
-    )
-    for ticker in tickers:
-        if ticker == default_ticker:
-            continue
-        for r in requests:
-            if r["default"] and _single_ticker(r["body"]):
-                plan.append(
-                    (
-                        2,
-                        f"page {r['product']} {r['model']} on {ticker}",
-                        {**r["body"], "ticker": ticker},
-                    )
-                )
-    # stable: the page's order within a rank, its default product first
-    plan.sort(key=lambda p: (p[0], f"page {default_product} " not in p[1] + " "))
-    return plan
-
-
-def _price_page(body: dict):
-    """One page request, through the page's own code path."""
-    from . import pricing_service
-    from .schemas import ScriptedProductRequest
-
-    return pricing_service.price_scripted_product(
-        ScriptedProductRequest.model_validate(body)
-    )
-
-
-def _page_tickers(today: date) -> List[str]:
-    """The page's default ticker first, then every ticker with a recent
-    option chain (the Pricing page offers no other, issue #401)."""
-    from . import db, market_snapshot
-
-    _, requests = page_requests()
-    default = next(r["body"]["ticker"] for r in requests if _single_ticker(r["body"]))
-    since = today - timedelta(days=TRACKED_WITHIN_DAYS)
-    try:
-        if market_snapshot.option_data() == "chain_iv":
-            tracked = db.options_chain_iv_tickers(since)
-        else:
-            tracked = db.options_chain_tickers(since)
-    except Exception:  # noqa: BLE001 -- the store down: the default ticker only
-        tracked = []
-    return [default] + [t for t in tracked if t != default]
-
-
-def warm_page(ranks=(0, 1, 2), tickers: Optional[List[str]] = None) -> dict:
-    """Price the page's requests of `ranks` (page_plan). Returns {"planned",
-    "ready", "compiled", "failed": [labels], "seconds"}: `ready` the shapes
-    priced, so compiled or already in the cache."""
-    import quantmodeling as qm
-
-    started = time.perf_counter()
-    done = {"planned": 0, "ready": 0, "compiled": 0, "failed": [], "seconds": 0.0}
-    if not qm.gpu_devices():
-        return done
-    plan = [
-        p for p in page_plan(tickers or _page_tickers(date.today())) if p[0] in ranks
-    ]
-    done["planned"] = len(plan)
-    for _, label, body in plan:
-        if _stop.is_set():
-            break
-        try:
-            with gpu_pool.busy():
-                response = _price_page(body)
-        except Exception as exc:  # noqa: BLE001 -- warms nothing, no more
-            done["failed"].append(f"{label}: {exc}")
-            continue
-        done["ready"] += 1
-        if "compiled in" in (response.diagnostics or ""):
-            done["compiled"] += 1
-    done["seconds"] = time.perf_counter() - started
-    return done
-
-
-def _log_page(done: dict, what: str) -> None:
-    _log.info(
-        "kernel warm-up, %s: %s of %s page shapes ready (%s compiled), %s failed, %.1f s",
-        what,
-        done["ready"],
-        done["planned"],
-        done["compiled"],
-        len(done["failed"]),
-        done["seconds"],
-    )
-    for failure in done["failed"][:20]:
-        _log.warning("kernel warm-up page request failed: %s", failure)
 
 
 #: The models the pricing page offers a library product with that the GPU
@@ -210,12 +100,26 @@ def _page_variants(t) -> List[Tuple[str, bool, bool]]:
     return [("none", False, False), ("aad", False, True)]
 
 
-def _library_seeds(q, today=None) -> List[Tuple[str, Callable[[], object]]]:
+def _synthetic_curve(spot: float, rate: float, div: float) -> dict:
+    """A forward curve as market_snapshot.LocalVolMarket.curve_kwargs()
+    gives it under QM_OPTION_DATA=chain_iv (WP 32): its number of pillars is
+    data, so any count compiles the market's kernels (issue #560)."""
+    times = [7 / 365, 14 / 365, 30 / 365, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0]
+    return {
+        "forward_times": times,
+        "forwards": [spot * math.exp((rate - div) * t) for t in times],
+        "forward_dfs": [math.exp(-rate * t) for t in times],
+    }
+
+
+def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callable]]:
     """Every library product, at its default terms, under each model and
     each request of LIBRARY_VARIANTS that pricing_service sends to the GPU:
     the same arguments as pricing_service.price_script, on synthetic market
     inputs (a kernel depends on the script, the model's kind, the number of
-    assets and the sampler; the market's numbers are data)."""
+    assets and the sampler; the market's numbers are data). `curve`: a
+    product on one underlying steps on a forward curve, as on the market
+    under QM_OPTION_DATA=chain_iv (pricing_service.CURVE_MODELS)."""
     from datetime import date as _date
 
     from . import pricing_service as ps
@@ -234,7 +138,7 @@ def _library_seeds(q, today=None) -> List[Tuple[str, Callable[[], object]]]:
     heston = dict(v0=0.04, kappa=2.0, theta=0.04, xi=0.5, rho=-0.7)
     # (rank, label, pricing): rank 0 the page's default runs under the models
     # `auto` picks, 1 the same under the others, 2 every other variant.
-    ranked: List[Tuple[int, str, Callable[[], object]]] = []
+    ranked: List[Tuple[int, str, Callable]] = []
     for slug, t in sorted(product_templates.templates().items()):
         if t.market == "rates":
             continue  # Hull-White on the curve: the CPU prices it, no kernel
@@ -311,6 +215,8 @@ def _library_seeds(q, today=None) -> List[Tuple[str, Callable[[], object]]]:
                     # the page's price runs step the variance by QE, its
                     # adjoint runs by Euler (pricing_service, #317)
                     kw["variance_scheme"] = "qe" if greeks == "none" else "euler"
+                if curve and n == 1 and model in ps.CURVE_MODELS:
+                    kw.update(_synthetic_curve(spot, rate, div))
                 variant = (
                     greeks
                     + (" second order" if second else "")
@@ -331,115 +237,113 @@ def _library_seeds(q, today=None) -> List[Tuple[str, Callable[[], object]]]:
     return [(label, price) for _, label, price in ranked]
 
 
-def warm_once() -> dict:
-    """The page's requests first, then rebuild the stale kernels and price
-    the library's seeds. Returns what was done: {"page": {...}, "rebuilt":
-    {...}, "seeds": n, "compiled": n, "failed": [labels], "seconds": s}."""
+# ── compile only, without a GPU (issue #560) ────────────────────────────────
+
+
+def _compile_share(args) -> dict:
+    """Worker `k` of `jobs`: compile its share of the seeds (every jobs-th)
+    in this compile-only process."""
+    k, jobs, today_iso, curve = args
+    from datetime import date as _date
+
     import quantmodeling as qm
 
-    started = time.perf_counter()
-    done = {
-        "page": {},
-        "rebuilt": {},
-        "seeds": 0,
-        "compiled": 0,
-        "failed": [],
-        "seconds": 0.0,
-    }
-    if not qm.gpu_devices():
-        return done
-    done["page"] = warm_page()
-    _log_page(done["page"], "at start")
-    if _stop.is_set():
-        return done
-    done["rebuilt"] = dict(qm.rebuild_script_kernels())
-    for label, price in _library_seeds(qm):
-        if _stop.is_set():
-            break
-        try:
-            # Marked like a pricing route's computation, so that the pools
-            # are trimmed once the warm-up is over: unmarked, its seeds left
-            # 8.2 GB in GPU 0's pool until the first pricing, which the idle
-            # watcher waits for (8,560 MiB held against 306 after a trim,
-            # one V100, 2026-11-24; issue #357).
-            with gpu_pool.busy():
-                result = price()
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 -- a seed that fails warms nothing, no more
-            done["failed"].append(f"{label}: {exc}")
+    done = {"seeds": 0, "compiled": 0, "nothing": [], "failed": []}
+    seeds = _library_seeds(qm, _date.fromisoformat(today_iso), curve=curve)
+    for i, (label, price) in enumerate(seeds):
+        if i % jobs != k:
             continue
         done["seeds"] += 1
-        if "compiled in" in str(result.get("diagnostics", "")):
-            done["compiled"] += 1
+        try:
+            price()
+        except qm.KernelsCompiledOnly as exc:
+            if "no kernel to compile" in str(exc):
+                done["nothing"].append(f"{label}: {exc}")
+            else:
+                done["compiled"] += 1
+            continue
+        except Exception as exc:  # noqa: BLE001 -- reported, the others go on
+            done["failed"].append(f"{label}: {exc}")
+            continue
+        # priced without the GPU: a run the CPU takes (no kernel to build)
+        done["nothing"].append(f"{label}: priced on the CPU")
+    return done
+
+
+def compile_known_set(
+    arch: int = DEFAULT_ARCH, jobs: int = 1, curve: bool = True, today=None
+) -> dict:
+    """Compile every kernel of the known set (_library_seeds) for `arch` into
+    QM_KERNEL_CACHE_DIR, in `jobs` compile-only processes (NVRTC and
+    nvJitLink on the CPU: no GPU, no driver). Returns {"seeds", "compiled",
+    "nothing": [labels], "failed": [labels], "seconds", "kernels"}: `kernels`
+    the files the cache directory holds at the end."""
+    import multiprocessing as mp
+    from datetime import date as _date
+
+    started = time.perf_counter()
+    os.environ["QM_KERNEL_COMPILE_ONLY"] = str(arch)
+    today = (today or _date.today()).isoformat()
+    shares = [(k, jobs, today, curve) for k in range(jobs)]
+    if jobs == 1:
+        import quantmodeling as qm
+
+        if qm.gpu_compile_only_arch() != arch:
+            raise RuntimeError(
+                "quantmodeling was imported before QM_KERNEL_COMPILE_ONLY was set: "
+                "compile the known set in a process of its own"
+            )
+        parts = [_compile_share(shares[0])]
+    else:
+        # spawned: each worker imports the module with the variable set
+        with mp.get_context("spawn").Pool(jobs) as pool:
+            parts = pool.map(_compile_share, shares)
+    done = {"seeds": 0, "compiled": 0, "nothing": [], "failed": []}
+    for p in parts:
+        done["seeds"] += p["seeds"]
+        done["compiled"] += p["compiled"]
+        done["nothing"] += p["nothing"]
+        done["failed"] += p["failed"]
+    directory = os.environ.get("QM_KERNEL_CACHE_DIR", "")
+    done["kernels"] = len(list(Path(directory).glob("*.qmk"))) if directory else 0
     done["seconds"] = time.perf_counter() - started
     return done
 
 
-def _snapshots(tickers: List[str], today: date) -> Dict[str, Optional[date]]:
-    """Each ticker's latest snapshot: a new one changes its market's layout
-    (the forward curve's pillars), and so the kernels its requests read."""
-    from . import market_snapshot
-
-    out: Dict[str, Optional[date]] = {}
-    for t in tickers:
-        try:
-            out[t] = market_snapshot.snapshot_date(t, today)
-        except Exception:  # noqa: BLE001 -- no snapshot: nothing to warm
-            out[t] = None
-    return out
+# ── at API start ────────────────────────────────────────────────────────────
 
 
-def _refresh_loop() -> None:
-    """Price the page's requests again for every ticker whose snapshot
-    changed (data-ingest adds one a day, after the close)."""
-    seen = _snapshots(_page_tickers(date.today()), date.today())
-    while not _stop.wait(REFRESH_SECONDS):
-        try:
-            today = date.today()
-            tickers = _page_tickers(today)
-            now = _snapshots(tickers, today)
-            changed = [t for t in tickers if now.get(t) and now.get(t) != seen.get(t)]
-            if not changed:
-                continue
-            seen = now
-            ranks = (0, 1, 2) if changed[0] == tickers[0] else (2,)
-            done = warm_page(
-                ranks, [tickers[0]] + [t for t in changed if t != tickers[0]]
-            )
-            _log_page(done, f"new snapshot of {', '.join(changed)}")
-        except Exception:  # noqa: BLE001
-            _log.exception("kernel warm-up refresh failed")
+def warm_once() -> dict:
+    """The kernels the cache holds from an older build (the scripts users
+    wrote, the image's previous kernels) compiled again on the CPU, each
+    read from the image's own (QM_KERNEL_BAKED_DIR) when it has it. Nothing
+    is priced and no GPU memory is taken. Returns {"rebuilt": {...},
+    "seconds": s}."""
+    import quantmodeling as qm
+
+    started = time.perf_counter()
+    done = {"rebuilt": {}, "seconds": 0.0}
+    if not qm.gpu_devices():
+        return done
+    done["rebuilt"] = dict(qm.rebuild_script_kernels())
+    done["seconds"] = time.perf_counter() - started
+    return done
 
 
 def _run() -> None:
     try:
         done = warm_once()
         _log.info(
-            "kernel warm-up: %s stale kernels rebuilt (%s current), %s seeds priced of which %s "
-            "compiled, %s failed, %.1f s",
+            "kernel warm-up: %s stale kernels rebuilt (%s current, %s failed), "
+            "the image's kernels in %s, %.1f s",
             done["rebuilt"].get("rebuilt", 0),
             done["rebuilt"].get("current", 0),
-            done["seeds"],
-            done["compiled"],
-            len(done["failed"]),
+            done["rebuilt"].get("failed", 0),
+            os.environ.get(BAKED_DIR_ENV) or "(none)",
             done["seconds"],
         )
-        for failure in done["failed"]:
-            _log.warning("kernel warm-up seed failed: %s", failure)
     except Exception:  # noqa: BLE001
         _log.exception("kernel warm-up failed")
-    if done_gpu():
-        _refresh_loop()
-
-
-def done_gpu() -> bool:
-    try:
-        import quantmodeling as qm
-
-        return bool(qm.gpu_devices())
-    except Exception:  # noqa: BLE001
-        return False
 
 
 def enabled() -> bool:
@@ -462,28 +366,47 @@ def stop() -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """`python -m api.app.kernel_warmup --page`: the page as it opens and
-    its models on the default ticker (ranks 0 and 1), for scripts/deploy.sh
-    to run in the new image before it takes traffic. Always exits 0: a
-    request that fails warms nothing, and the API compiles it on demand."""
+    """`python -m api.app.kernel_warmup --compile`: compile the known set
+    into QM_KERNEL_CACHE_DIR (or --out) without a GPU, for the production
+    image's build. Prints the seeds that fail to compile (the API then
+    compiles them live); --strict exits 1 on any. Without --compile, the
+    start-up warm-up (copy the image's kernels, rebuild the stale ones)."""
     import argparse
     import sys
 
     parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("--page", action="store_true", help="the page's ranks 0 and 1")
+    parser.add_argument(
+        "--compile", action="store_true", help="compile the known set, no GPU"
+    )
+    parser.add_argument("--arch", type=int, default=DEFAULT_ARCH)
+    parser.add_argument(
+        "--jobs", type=int, default=int(os.environ.get("QM_KERNEL_COMPILE_JOBS", 4))
+    )
+    parser.add_argument("--out", help="the kernel cache directory to fill")
+    parser.add_argument("--strict", action="store_true", help="exit 1 if a seed fails")
+    parser.add_argument(
+        "--no-curve",
+        action="store_true",
+        help="QM_OPTION_DATA=legacy's kernels: no forward curve",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
-    if args.page:
-        done = warm_page((0, 1), _page_tickers(date.today())[:1])
-        _log_page(done, "before the swap")
-        print(
-            f"page shapes: {done['ready']} of {done['planned']} ready "
-            f"({done['compiled']} compiled), {len(done['failed'])} failed, "
-            f"{done['seconds']:.0f} s"
-        )
-    else:
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+        os.environ["QM_KERNEL_CACHE_DIR"] = args.out
+    if not args.compile:
         _run()
-    return 0
+        return 0
+    done = compile_known_set(args.arch, max(1, args.jobs), curve=not args.no_curve)
+    for line in done["failed"]:
+        print(f"failed: {line}")
+    print(
+        f"known set for sm_{args.arch}: {done['seeds']} runs, {done['compiled']} reached "
+        f"their kernel, {len(done['nothing'])} need none, {len(done['failed'])} failed; "
+        f"{done['kernels']} kernels in {os.environ.get('QM_KERNEL_CACHE_DIR', '')}, "
+        f"{done['seconds']:.0f} s"
+    )
+    return 1 if args.strict and done["failed"] else 0
 
 
 if __name__ == "__main__":
