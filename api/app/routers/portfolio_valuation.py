@@ -94,6 +94,12 @@ class PositionMark(BaseModel):
     greeks: Dict[str, Optional[float]]
     note: Optional[str]
     model: Optional[ModelView] = None
+    day_pnl_since: Optional[date] = Field(
+        None,
+        description="The day P&L is measured from the position's mark on this "
+        "earlier date, the previous business day having none; absent when it is "
+        "measured from the previous business day.",
+    )
 
 
 class SnapshotRequest(BaseModel):
@@ -126,6 +132,12 @@ class HistoryPointView(BaseModel):
     market_value: Optional[float]
     daily_pnl: Optional[float]
     cumulative_pnl: Optional[float]
+    pnl_since: Optional[date] = Field(
+        None,
+        description="The daily P&L is measured from the portfolio's value on "
+        "this earlier date, the business days in between having no mark; absent "
+        "when it is measured from the previous business day.",
+    )
 
 
 class HistoryResponse(BaseModel):
