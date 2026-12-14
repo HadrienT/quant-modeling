@@ -267,8 +267,14 @@ namespace quantModeling
         EXPECT_EQ(r.risk_labels.back(), "mean_reversion"); // implied by the column
         const double combined = 0.7 * risk(r, "mean_reversion") - 0.3 * risk(r, "rate_vol");
         EXPECT_NEAR(risk(r, "vol_quote"), combined, 1e-12 * std::abs(combined));
-        // the price: the same doubles as without the columns
-        EXPECT_EQ(r.price, run(swaption_script(0.04), {}, 20000).price);
+        // the price and the risks held: the same doubles as without the columns
+        CurveFactors parallel_only;
+        parallel_only.labels = {"parallel"};
+        parallel_only.basis.assign(n, 1.0);
+        const auto plain = run(swaption_script(0.04), parallel_only, 20000);
+        EXPECT_EQ(r.price, plain.price);
+        EXPECT_EQ(risk(r, "rate_vol"), risk(plain, "rate_vol"));
+        EXPECT_EQ(risk(r, "parallel"), risk(plain, "parallel"));
     }
 
     TEST(HybridCurveAdjoints, FactorMovesOfTheWrongSizeAreRefused)

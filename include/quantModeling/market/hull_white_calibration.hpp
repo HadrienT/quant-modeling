@@ -84,12 +84,17 @@ namespace quantModeling
         std::vector<std::array<Real, 2>> to_zero_rates;
     };
 
+    /// `hessian_step`: the central difference of the gradient F in θ takes
+    /// this many times the steps of J (1e-4 in a, 1 % of σ). 10, xVA's
+    /// (lot X8), leaves ~1e-3 of relative error in dθ/dm on a two-parameter
+    /// fit; 1 brings it to ~1e-5 against a recalibration (issue #320).
     /// @throws InvalidInput without a quote, or when the vols do not
     ///         determine a and σ separately (∂F/∂θ singular).
     HullWhiteCalibrationSensitivity hull_white_calibration_sensitivity(const HullWhiteCurveModel &model,
                                                                        const std::vector<SwaptionVolQuote> &quotes,
                                                                        int fixed_frequency, int float_frequency,
-                                                                       bool mean_reversion_fixed);
+                                                                       bool mean_reversion_fixed,
+                                                                       Real hessian_step = 10.0);
 
 } // namespace quantModeling
 

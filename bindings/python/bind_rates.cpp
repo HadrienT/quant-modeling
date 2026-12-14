@@ -444,7 +444,7 @@ static py::dict hull_white_vol_errors_impl(std::vector<qm_::Time> dt, std::vecto
 static py::dict hull_white_calibration_sensitivity_impl(
     std::vector<qm_::Time> times, std::vector<qm_::Real> dfs, qm_::Real mean_reversion, qm_::Real sigma,
     const std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>> &quotes, int fixed_frequency,
-    int float_frequency, bool mean_reversion_fixed)
+    int float_frequency, bool mean_reversion_fixed, qm_::Real hessian_step)
 {
     const qm_::DiscountCurve curve = rate_curve(std::move(times), std::move(dfs));
     const qm_::HullWhiteCurveModel model(mean_reversion, sigma, curve);
@@ -452,7 +452,7 @@ static py::dict hull_white_calibration_sensitivity_impl(
     for (const auto &[e, t, v] : quotes)
         q.push_back({e, t, v});
     const auto s = qm_::hull_white_calibration_sensitivity(model, q, fixed_frequency, float_frequency,
-                                                           mean_reversion_fixed);
+                                                           mean_reversion_fixed, hessian_step);
     const auto rows = [](const std::vector<std::array<qm_::Real, 2>> &x)
     {
         std::vector<std::pair<qm_::Real, qm_::Real>> out;
@@ -515,10 +515,13 @@ void register_rates(py::module_ &m)
     m.def("hull_white_calibration_sensitivity", &hull_white_calibration_sensitivity_impl, py::arg("times"),
           py::arg("discount_factors"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("quotes"),
           py::arg("fixed_frequency") = 1, py::arg("float_frequency") = 1, py::arg("mean_reversion_fixed") = false,
+          py::arg("hessian_step") = 1.0,
           "How Hull-White (a, sigma), calibrated by calibrate_hull_white to the ATM normal vols "
           "quotes [(expiry, tenor, vol)] on one curve (it discounts and projects), move at the "
           "optimum: 'to_vols' [(da, dsigma) / d vol] per quote, 'to_zero_rates' [(da, dsigma) / d "
-          "zero rate] per curve pillar, 'mean_reversion_free' (False: a fixed or at a bound, da = 0).");
+          "zero rate] per curve pillar, 'mean_reversion_free' (False: a fixed or at a bound, da = 0). "
+          "hessian_step: the gradient's difference in (a, sigma) in steps of its Jacobian's (1: ~1e-5 "
+          "relative against a recalibration; xVA's map keeps 10).");
     m.def("hull_white_swap_on_dates", &hull_white_swap_on_dates_impl, py::arg("times"),
           py::arg("discount_factors"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("periods"),
           py::arg("strike"), py::arg("payer") = true, py::arg("notional") = 1.0,

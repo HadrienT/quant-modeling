@@ -150,7 +150,7 @@ namespace quantModeling
         }
 
         HullWhiteEquitySimModel(const HullWhiteEquitySimModel &o)
-            : s0_(o.s0_), q_(o.q_), sigma_s_(o.sigma_s_), sigma_r_(o.sigma_r_), a_shift_(o.a_shift_), rates_(o.rates_), rho_(o.rho_), factors_(o.factors_), a_risk_(o.a_risk_), theta_(o.theta_), labels_(o.labels_), timeline_(o.timeline_), defline_(o.defline_), steps_(o.steps_), sim_dim_(o.sim_dim_)
+            : s0_(o.s0_), q_(o.q_), sigma_s_(o.sigma_s_), sigma_r_(o.sigma_r_), a_shift_(o.a_shift_), sigma_moved_(o.sigma_moved_), a_moved_(o.a_moved_), rates_(o.rates_), rho_(o.rho_), factors_(o.factors_), a_risk_(o.a_risk_), theta_(o.theta_), labels_(o.labels_), timeline_(o.timeline_), defline_(o.defline_), steps_(o.steps_), sim_dim_(o.sim_dim_)
         {
             set_param_pointers();
         }
@@ -217,6 +217,18 @@ namespace quantModeling
                 steps_.push_back(std::move(st));
                 s = t;
             }
+            // σ_r and δa as the factors move them (at 0: σ0 and 0), recorded
+            // here, before the paths: each path's adjoint then reaches σ_r
+            // as it would without the factors, summed in the same order.
+            sigma_moved_ = sigma_r_;
+            a_moved_ = a_shift_;
+            for (std::size_t k = 0; k < theta_.size(); ++k)
+            {
+                if (factors_.sigma[k] != 0.0)
+                    sigma_moved_ = sigma_moved_ + theta_[k] * factors_.sigma[k];
+                if (factors_.mean_reversion[k] != 0.0)
+                    a_moved_ = a_moved_ + theta_[k] * factors_.mean_reversion[k];
+            }
         }
 
         const TimeLine &sim_timeline() const override { return timeline_; }
@@ -251,17 +263,8 @@ namespace quantModeling
         void simulate(std::span<const double> gaussians, Scenario<T> &path) const
         {
             using std::exp;
-            // σ_r and a as the factors move them (the factors at 0: σ0 and a0)
-            T sr = sigma_r_;
-            for (std::size_t k = 0; k < theta_.size(); ++k)
-                if (factors_.sigma[k] != 0.0)
-                    sr = sr + theta_[k] * factors_.sigma[k];
-            const T sr2 = sr * sr;
-            [[maybe_unused]] T da = a_shift_;
-            if constexpr (WithA)
-                for (std::size_t k = 0; k < theta_.size(); ++k)
-                    if (factors_.mean_reversion[k] != 0.0)
-                        da = da + theta_[k] * factors_.mean_reversion[k];
+            const T sr = sigma_moved_, sr2 = sr * sr;
+            [[maybe_unused]] const T &da = a_moved_;
             // A moment at a + δa: m + δa m' (without a's risk, m itself)
             const auto at_a = [&](double m, double dm)
             {
@@ -471,6 +474,8 @@ namespace quantModeling
         T s0_{}, q_{}, sigma_s_{}, sigma_r_{};
         /// δa: the mean reversion's move, at 0 (a parameter when a_risk_).
         T a_shift_{0.0};
+        /// σ_r and δa with the factors' moves (init).
+        T sigma_moved_{}, a_moved_{};
         HullWhiteCurveModel rates_;
         Real rho_ = 0.0;
         CurveFactors factors_;
