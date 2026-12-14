@@ -35,8 +35,9 @@ namespace quantModeling
 
     HestonSurfaceObjective::HestonSurfaceObjective(std::vector<HestonCalibrationQuote> quotes,
                                                    Real spot, Real rate, Real dividend,
-                                                   const HestonCOSSettings &cos)
-        : quotes_(std::move(quotes)), n_quotes_(quotes_.size()), cos_(cos)
+                                                   const HestonCOSSettings &cos,
+                                                   std::optional<HullWhiteRatesForEquity> rates)
+        : quotes_(std::move(quotes)), n_quotes_(quotes_.size()), cos_(cos), rates_(rates)
     {
         if (quotes_.empty())
             throw InvalidInput("calibrate_heston: no quotes to fit");
@@ -79,7 +80,8 @@ namespace quantModeling
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
-                heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_);
+                rates_ ? h1hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
+                       : heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_);
             for (std::size_t j = 0; j < s.index.size(); ++j)
             {
                 const std::size_t i = s.index[j];
@@ -113,12 +115,18 @@ namespace quantModeling
     // function well conditioned: kappa and xi bounded away from 0.
     std::vector<Real> HestonSurfaceObjective::lower_bounds() const
     {
-        return {1e-4, 0.05, 1e-4, 0.05, -0.99};
+        Real rho_lo = -0.99;
+        if (rates_)
+            rho_lo = std::max(rho_lo, spot_variance_correlation_interval(rates_->rho_spot, rates_->rho_variance).lo + 1e-3);
+        return {1e-4, 0.05, 1e-4, 0.05, rho_lo};
     }
 
     std::vector<Real> HestonSurfaceObjective::upper_bounds() const
     {
-        return {2.0, 15.0, 2.0, 4.0, 0.99};
+        Real rho_hi = 0.99;
+        if (rates_)
+            rho_hi = std::min(rho_hi, spot_variance_correlation_interval(rates_->rho_spot, rates_->rho_variance).hi - 1e-3);
+        return {2.0, 15.0, 2.0, 4.0, rho_hi};
     }
 
     HestonParams HestonSurfaceObjective::unpack(const std::vector<Real> &params) noexcept
@@ -149,11 +157,12 @@ namespace quantModeling
                 atm = i;
         const Real var0 = quotes_[atm].implied_vol * quotes_[atm].implied_vol;
 
+        const Real rho_lo = lower_bounds()[4], rho_hi = upper_bounds()[4];
         std::vector<std::vector<Real>> candidates;
         for (const Real kappa0 : {1.0, 4.0})
             for (const Real xi0 : {0.3, 1.0})
                 for (const Real rho0 : {-0.7, -0.3})
-                    candidates.push_back({var0, kappa0, var0, xi0, rho0});
+                    candidates.push_back({var0, kappa0, var0, xi0, std::clamp(rho0, rho_lo, rho_hi)});
         return candidates;
     }
 
@@ -172,85 +181,114 @@ namespace quantModeling
         return err;
     }
 
+    namespace
+    {
+        HestonCalibration calibrate(const HestonSurfaceObjective &objective,
+                                    const calibration::LevenbergMarquardtSettings &settings);
+    } // namespace
+
     HestonCalibration calibrate_heston(
         std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,
         const calibration::LevenbergMarquardtSettings &settings,
         const HestonCOSSettings &cos)
     {
-        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend, cos);
-        const auto candidates = objective.initial_guess_candidates();
-
-        HestonCalibration result;
-        result.n_quotes = objective.num_residuals();
-        result.n_starts = candidates.size();
-
-        const auto t0 = std::chrono::steady_clock::now();
-        // The starts are independent and the objective is read-only: they run
-        // in parallel, at most one per CPU actually available (in the API's
-        // container, 2 -- not the host's 56).
-        const std::size_t threads = std::max<std::size_t>(1, available_cpus());
-        auto run_all = [&](const std::vector<std::vector<Real>> &starts,
-                           const calibration::LevenbergMarquardtSettings &s)
-        {
-            std::vector<calibration::CalibrationReport> out(starts.size());
-            for (std::size_t first = 0; first < starts.size(); first += threads)
-            {
-                std::vector<std::future<calibration::CalibrationReport>> runs;
-                for (std::size_t i = first; i < std::min(starts.size(), first + threads); ++i)
-                    runs.push_back(std::async(std::launch::async, [&objective, &s, start = starts[i]]
-                                              { return calibration::levenberg_marquardt(objective, start, s); }));
-                for (std::size_t i = 0; i < runs.size(); ++i)
-                    out[first + i] = runs[i].get();
-            }
-            return out;
-        };
-
-        // Scouting: a few iterations from every start (the kappa/xi valley is
-        // flat, so a single start is not reliable)...
-        calibration::LevenbergMarquardtSettings scout = settings;
-        scout.max_iterations = std::min<std::size_t>(settings.max_iterations, kScoutIterations);
-        std::vector<calibration::CalibrationReport> scouted = run_all(candidates, scout);
-        std::stable_sort(scouted.begin(), scouted.end(), [](const auto &a, const auto &b)
-                         { return a.rmse < b.rmse; });
-        // ... then the most promising go on to convergence.
-        std::vector<std::vector<Real>> finalists;
-        for (std::size_t i = 0; i < std::min<std::size_t>(kFinalists, scouted.size()); ++i)
-            finalists.push_back(scouted[i].params);
-        std::vector<calibration::CalibrationReport> finals = run_all(finalists, settings);
-
-        Real best = std::numeric_limits<Real>::infinity();
-        for (auto &report : finals)
-            if (report.rmse < best)
-            {
-                best = report.rmse;
-                result.report = std::move(report);
-            }
-        result.report.wall_time_seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        result.params = HestonSurfaceObjective::unpack(result.report.params);
-        result.feller = feller_condition_satisfied(result.params);
-
-        result.n_maturities = objective.num_maturities();
-
-        // A quote whose model price has no Black-76 implied vol is counted in
-        // n_unpriced, never folded into the RMSE as a silent zero.
-        Real sq = 0.0;
-        std::size_t n = 0;
-        result.iv_errors = objective.implied_vol_errors(result.params);
-        for (const Real e : result.iv_errors)
-        {
-            if (!std::isfinite(e))
-            {
-                ++result.n_unpriced;
-                continue;
-            }
-            result.iv_worst = std::max(result.iv_worst, std::fabs(e));
-            sq += e * e;
-            ++n;
-        }
-        result.iv_rmse = n > 0 ? std::sqrt(sq / static_cast<Real>(n))
-                               : std::numeric_limits<Real>::quiet_NaN();
-        return result;
+        return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos), settings);
     }
+
+    HestonCalibration calibrate_heston_hull_white(
+        std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,
+        const HullWhiteRatesForEquity &rates,
+        const calibration::LevenbergMarquardtSettings &settings,
+        const HestonCOSSettings &cos)
+    {
+        const CorrelationInterval band = spot_variance_correlation_interval(rates.rho_spot, rates.rho_variance);
+        if (!(rates.rho_spot > -1.0 && rates.rho_spot < 1.0 && rates.rho_variance > -1.0 && rates.rho_variance < 1.0))
+            throw InvalidInput("calibrate_heston_hull_white: rho_{S,r} and rho_{v,r} must lie in (-1, 1)");
+        if (!(band.hi - band.lo > 2e-3))
+            throw InvalidInput("calibrate_heston_hull_white: no rho_{S,v} keeps the correlation matrix positive "
+                               "semi-definite");
+        return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, rates), settings);
+    }
+
+    namespace
+    {
+        HestonCalibration calibrate(const HestonSurfaceObjective &objective,
+                                    const calibration::LevenbergMarquardtSettings &settings)
+        {
+            const auto candidates = objective.initial_guess_candidates();
+
+            HestonCalibration result;
+            result.n_quotes = objective.num_residuals();
+            result.n_starts = candidates.size();
+
+            const auto t0 = std::chrono::steady_clock::now();
+            // The starts are independent and the objective is read-only: they run
+            // in parallel, at most one per CPU actually available (in the API's
+            // container, 2 -- not the host's 56).
+            const std::size_t threads = std::max<std::size_t>(1, available_cpus());
+            auto run_all = [&](const std::vector<std::vector<Real>> &starts,
+                               const calibration::LevenbergMarquardtSettings &s)
+            {
+                std::vector<calibration::CalibrationReport> out(starts.size());
+                for (std::size_t first = 0; first < starts.size(); first += threads)
+                {
+                    std::vector<std::future<calibration::CalibrationReport>> runs;
+                    for (std::size_t i = first; i < std::min(starts.size(), first + threads); ++i)
+                        runs.push_back(std::async(std::launch::async, [&objective, &s, start = starts[i]]
+                                                  { return calibration::levenberg_marquardt(objective, start, s); }));
+                    for (std::size_t i = 0; i < runs.size(); ++i)
+                        out[first + i] = runs[i].get();
+                }
+                return out;
+            };
+
+            // Scouting: a few iterations from every start (the kappa/xi valley is
+            // flat, so a single start is not reliable)...
+            calibration::LevenbergMarquardtSettings scout = settings;
+            scout.max_iterations = std::min<std::size_t>(settings.max_iterations, kScoutIterations);
+            std::vector<calibration::CalibrationReport> scouted = run_all(candidates, scout);
+            std::stable_sort(scouted.begin(), scouted.end(), [](const auto &a, const auto &b)
+                             { return a.rmse < b.rmse; });
+            // ... then the most promising go on to convergence.
+            std::vector<std::vector<Real>> finalists;
+            for (std::size_t i = 0; i < std::min<std::size_t>(kFinalists, scouted.size()); ++i)
+                finalists.push_back(scouted[i].params);
+            std::vector<calibration::CalibrationReport> finals = run_all(finalists, settings);
+
+            Real best = std::numeric_limits<Real>::infinity();
+            for (auto &report : finals)
+                if (report.rmse < best)
+                {
+                    best = report.rmse;
+                    result.report = std::move(report);
+                }
+            result.report.wall_time_seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            result.params = HestonSurfaceObjective::unpack(result.report.params);
+            result.feller = feller_condition_satisfied(result.params);
+
+            result.n_maturities = objective.num_maturities();
+
+            // A quote whose model price has no Black-76 implied vol is counted in
+            // n_unpriced, never folded into the RMSE as a silent zero.
+            Real sq = 0.0;
+            std::size_t n = 0;
+            result.iv_errors = objective.implied_vol_errors(result.params);
+            for (const Real e : result.iv_errors)
+            {
+                if (!std::isfinite(e))
+                {
+                    ++result.n_unpriced;
+                    continue;
+                }
+                result.iv_worst = std::max(result.iv_worst, std::fabs(e));
+                sq += e * e;
+                ++n;
+            }
+            result.iv_rmse = n > 0 ? std::sqrt(sq / static_cast<Real>(n))
+                                   : std::numeric_limits<Real>::quiet_NaN();
+            return result;
+        }
+    } // namespace
 
 } // namespace quantModeling

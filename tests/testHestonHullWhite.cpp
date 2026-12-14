@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/core/date.hpp"
+#include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
@@ -214,6 +215,43 @@ namespace quantModeling
         std::cout << "[hhw] log-log slope " << slope << "\n";
         EXPECT_GT(slope, 0.75);
         EXPECT_LT(slope, 1.25);
+    }
+
+    TEST(HestonHullWhite, H1HwApproximatesTheVarianceRatesCoupling)
+    {
+        // rho_{v,r} has no closed form; Grzelak-Oosterlee's H1-HW
+        // (heston_hull_white_h1.hpp) replaces sqrt(v) by its mean in the
+        // cross terms. Its price and the move from rho_{v,r} = -0.5 to +0.5
+        // against this model's: same sign, the size within H1-HW's own
+        // approximation. Measured 2026-12-14 on a flat 4 % curve (dt = 1/96,
+        // 2^20 paths): the move -0.992 here, -0.939 +- 0.026 by an
+        // independent full-truncation Euler at dt = 1/100 (8e6 paths),
+        // -0.864 by H1-HW, which also prices 0.1 % and 0.4 % above. Here
+        // (dt = 1/48): -0.992 against -0.890 (90 %), prices 40.988 / 41.014
+        // and 39.996 / 40.124 (MC / H1-HW). H1-HW thus underestimates the
+        // coupling by about 10 %: a calibration aid, not a pricer.
+        const Date T = kToday + 3650;
+        const DiscountCurve curve(curve_times(), curve_dfs(), CurveExtrapolation::FlatForward);
+        const double P = curve.discount(years(T)), F = 100.0 * std::exp(-0.01 * years(T)) / P;
+        double mc[2], mc_se[2], h1[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            const double rho_vr = i == 0 ? -0.5 : 0.5;
+            auto spec = hybrid(0.3, rho_vr, 0.5, 0.03);
+            spec.max_dt = 1.0 / 48;
+            const auto r = run(call(T, 100.0), spec, 1 << 20);
+            mc[i] = r.npv();
+            mc_se[i] = r.std_error();
+            h1[i] = h1hw_cos_prices(F, {100.0}, years(T), P, spec.heston, {0.05, 0.03, 0.3, rho_vr}, true)[0];
+            std::cout << "[hhw] rho_vr = " << rho_vr << ": MC " << r.npv() << " +- " << r.std_error() << ", H1-HW "
+                      << h1[i] << "\n";
+            EXPECT_NEAR(h1[i], mc[i], 6e-3 * mc[i]) << "rho_vr=" << rho_vr;
+        }
+        const double move_mc = mc[1] - mc[0], move_h1 = h1[1] - h1[0];
+        EXPECT_LT(move_mc, -10.0 * std::hypot(mc_se[0], mc_se[1]));
+        EXPECT_LT(move_h1, 0.0);
+        EXPECT_GT(move_h1 / move_mc, 0.75);
+        EXPECT_LT(move_h1 / move_mc, 1.0);
     }
 
     TEST(HestonHullWhite, VanishingVolOfVolIsBlackScholesUnderHullWhite)

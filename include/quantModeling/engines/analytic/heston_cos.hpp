@@ -4,7 +4,9 @@
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/heston.hpp"
 
+#include <complex>
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 namespace quantModeling
@@ -93,6 +95,20 @@ namespace quantModeling
         Real forward, const std::vector<Real> &strikes, Real ttm,
         Real discount_factor, const HestonParams &params, bool is_call,
         const HestonCOSSettings &settings = {});
+
+    /// The characteristic function of a log forward return ln(F_T / F_0)
+    /// at one maturity, u -> E[exp(iu ln(F_T / F_0))].
+    using LogReturnCharacteristicFunction = std::function<std::complex<Real>(Real)>;
+
+    /**
+     * heston_cos_prices for any model whose log forward return has a known
+     * characteristic function (the H1-HW approximation of
+     * heston_hull_white_h1.hpp, Heston itself): the same range, number of
+     * terms, put pricing and floor, read from `phi` instead of Heston's.
+     */
+    std::vector<Real> cos_prices(const LogReturnCharacteristicFunction &phi, Real forward,
+                                 const std::vector<Real> &strikes, Real discount_factor, bool is_call,
+                                 const HestonCOSSettings &settings = {});
 
 } // namespace quantModeling
 
