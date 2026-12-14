@@ -673,3 +673,19 @@ def test_a_new_adapter_without_an_object_selects_the_registry_tests(
         build, "quantModeling_tests.dir", ["src/pricers/adapters/new.cpp"]
     )
     assert picked == (["tests/testQuanto.cpp"], False)
+
+
+def test_prettier_names_the_unformatted_files():
+    lines = [
+        "Checking formatting...",
+        "[warn] src/features/pricing/scripting/CompileSummary.tsx",
+        "[warn] src/shared/ui/compute-breakdown.test.tsx",
+        "[warn] Code style issues found in 2 files. Run Prettier with --write to fix.",
+    ]
+    out = ta.parse_prettier(lines, 1)
+    assert out.counts.startswith("2 file(s) not formatted")
+    assert any("CompileSummary.tsx" in l for f in out.failures for l in f.output)
+    assert (
+        ta.parse_prettier(["All matched files use Prettier code style!"], 0).counts
+        == "ok"
+    )
