@@ -1656,6 +1656,14 @@ class SmileOut(BaseModel):
         ..., description="Black-76; null outside the no-arbitrage bounds."
     )
     iv_stderr: List[Optional[float]]
+    absorbed: float = Field(
+        0.0,
+        description=(
+            "Forward smile: share of the paths absorbed at 0 by the start date"
+            " (SABR, beta < 1). The forward smile is conditional on the forward"
+            " alive at t1. 0 for the spot smiles."
+        ),
+    )
     market_iv: Optional[List[Optional[float]]] = Field(
         None,
         description="The stored SVI surface at the same moneyness; null where not quoted.",

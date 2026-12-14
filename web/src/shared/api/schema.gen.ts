@@ -6582,6 +6582,12 @@ export interface components {
         };
         /** SmileOut */
         SmileOut: {
+            /**
+             * Absorbed
+             * @description Forward smile: share of the paths absorbed at 0 by the start date (SABR, beta < 1). The forward smile is conditional on the forward alive at t1. 0 for the spot smiles.
+             * @default 0
+             */
+            absorbed: number;
             /** Forward */
             forward: number;
             /** Iv Stderr */

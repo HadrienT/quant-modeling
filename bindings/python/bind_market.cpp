@@ -524,6 +524,7 @@ static py::dict smile_to_py(const quantModeling::SmileEstimate &s)
     d["price_stderr"] = s.price_stderr;
     d["implied_vols"] = s.implied_vols;
     d["iv_stderr"] = s.iv_stderr;
+    d["absorbed"] = s.absorbed;
     return d;
 }
 
