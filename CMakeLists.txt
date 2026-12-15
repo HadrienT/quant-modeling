@@ -369,6 +369,8 @@ if(QM_BUILD_CLI)
   # the discretised model's Monte Carlo (BS, local vol, Heston, SLV).
   add_executable(qm_knock_in_european_part benchmarks/knock_in_european_part.cpp)
   target_link_libraries(qm_knock_in_european_part PRIVATE quantModeling)
+  add_executable(qm_knock_in_equal_time benchmarks/knock_in_equal_time.cpp)
+  target_link_libraries(qm_knock_in_equal_time PRIVATE quantModeling)
   # Issue #363: the multilevel corrections' variance decay, hard payoffs
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
