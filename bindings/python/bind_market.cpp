@@ -612,6 +612,67 @@ namespace
         out["pillars"] = pillars;
         return out;
     }
+
+    /// heston_closed_form_on_curve (#380): a Heston European on the
+    /// market's forward curve, with every risk the scripted Heston Monte
+    /// Carlo reports, labelled as it labels them.
+    py::dict heston_closed_form_on_curve_impl(const std::string &kind, double spot, double rate, double dividend,
+                                              const py::dict &heston, double strike, double maturity, double units,
+                                              const std::vector<double> &forward_times,
+                                              const std::vector<double> &forwards,
+                                              const std::vector<double> &forward_dfs)
+    {
+        using namespace quantModeling;
+        const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
+        const ForwardCurve c = curve ? *curve : ForwardCurve::flat(spot, rate, dividend);
+        HestonCurveClosedForm v;
+        if (kind == "stock")
+        {
+            // units x S(T): units DF F, linear in F
+            v.value = equity_forward(c, 0.0, maturity);
+            v.value.price *= units;
+            for (auto &e : v.value.sensitivity.log_forward)
+                e.second *= units;
+            for (auto &e : v.value.sensitivity.log_discount)
+                e.second *= units;
+            v.d2_log_forward = v.value.price;
+        }
+        else if (kind == "call" || kind == "put")
+        {
+            const auto at = [&](const char *k)
+            { return heston[k].cast<double>(); };
+            const HestonParams p{at("v0"), at("kappa"), at("theta"), at("xi"), at("rho")};
+            v = heston_vanilla(c, p, strike, maturity, kind == "call", units);
+        }
+        else
+            throw std::invalid_argument("heston_closed_form_on_curve: kind is call, put or stock");
+        const Real g1 = v.value.sensitivity.log_forward.front().second;
+        const auto [rho, dq] = curve_parallel_risks(v.value.sensitivity);
+        py::list pillars;
+        for (const PillarRisk &pr : curve_pillar_risks(c, v.value.sensitivity))
+        {
+            py::dict d;
+            d["label"] = pr.label;
+            d["value"] = pr.value;
+            pillars.append(d);
+        }
+        py::dict params;
+        const char *names[5] = {"v0", "kappa", "theta", "xi", "rho"};
+        for (int i = 0; i < 5; ++i)
+            params[names[i]] = v.d_params[i];
+        py::dict out;
+        out["price"] = v.value.price;
+        out["forward"] = c.forward(maturity);
+        out["discount"] = c.discount(maturity);
+        // F(T) moves with the spot, ln F(T) by d ln S
+        out["delta"] = g1 / spot;
+        out["gamma"] = (v.d2_log_forward - g1) / (spot * spot);
+        out["rho"] = rho;
+        out["dividend_risk"] = dq;
+        out["pillars"] = pillars;
+        out["heston"] = params;
+        return out;
+    }
 } // namespace
 
 void register_market(py::module_ &m)
@@ -649,6 +710,17 @@ void register_market(py::module_ &m)
           "forward_dfs as price_script takes them (no forward_dfs: discounted at `rate`). Returns price, "
           "forward and discount at maturity, rho and dividend_risk (parallel shifts) and pillars: "
           "[{label, value}] per pillar, zero[t] and div_yield[t] as the Monte Carlo's, summing to them.");
+
+    m.def("heston_closed_form_on_curve", &heston_closed_form_on_curve_impl, py::arg("kind"), py::arg("spot"),
+          py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("strike"), py::arg("maturity"),
+          py::arg("units") = 1.0, py::arg("forward_times") = std::vector<double>{},
+          py::arg("forwards") = std::vector<double>{}, py::arg("forward_dfs") = std::vector<double>{},
+          "A Heston European paid at `maturity` (#380): kind 'call' or 'put' (units x max(+-(S(T) - strike), 0), "
+          "the COS price on F(T) and DF(T)) or 'stock' (units x S(T)), on the market's forward curve (none: "
+          "flat at rate and dividend). Returns price, forward, discount, delta and gamma in the spot, rho and "
+          "dividend_risk (parallel), pillars [{label, value}] labelled as the Monte Carlo's zero[t] and "
+          "div_yield[t], and heston {v0, kappa, theta, xi, rho}: the price's derivatives, by central "
+          "differences of the closed form.");
 
     m.def("dupire_superbucket", &dupire_superbucket_impl, py::arg("slices"), py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("k_min"), py::arg("k_max"),

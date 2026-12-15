@@ -284,4 +284,80 @@ namespace quantModeling
         EXPECT_THROW(arithmetic_asian_levy(c, kVol, 100.0, true, {0.5}, 0.2), InvalidInput);
     }
 
+    // #380: a Heston European on the curve, the closed-form part of a
+    // knock-in under Heston, and the derivatives the Price page sums with the
+    // knock-out's Monte-Carlo risks.
+    TEST(CurveClosedForms, HestonVanillaIsFangOosterleesValueOnAFlatCurve)
+    {
+        // Fang & Oosterlee (2008) section 5.2: S = K = 100, T = 1, r = q = 0,
+        // kappa 1.5768, theta 0.0398, xi 0.5751, rho -0.5711, v0 0.0175;
+        // their reference 5.785155434.
+        const ForwardCurve c = ForwardCurve::flat(100.0, 0.0, 0.0);
+        const HestonParams p{0.0175, 1.5768, 0.0398, 0.5751, -0.5711};
+        EXPECT_NEAR(heston_vanilla(c, p, 100.0, 1.0, true).value.price, 5.785155434, 1e-9);
+    }
+
+    TEST(CurveClosedForms, HestonVanillaParityPillarsAndDerivatives)
+    {
+        const ForwardCurve c = market_curve();
+        const HestonParams p{0.04, 1.2, 0.05, 0.6, -0.7};
+        const double K = 95.0, T = 0.75;
+        const HestonCurveClosedForm call = heston_vanilla(c, p, K, T, true, 3.0);
+        const HestonCurveClosedForm put = heston_vanilla(c, p, K, T, false, 3.0);
+        // parity on the curve: C - P = DF (F - K), units included
+        EXPECT_NEAR(call.value.price - put.value.price, 3.0 * c.discount(T) * (c.forward(T) - K), 1e-9);
+        // the parity's derivative in ln F is DF F, its second derivative too
+        const double dfF = 3.0 * c.discount(T) * c.forward(T);
+        EXPECT_NEAR(call.value.sensitivity.log_forward[0].second - put.value.sensitivity.log_forward[0].second, dfF,
+                    1e-7 * dfF);
+        EXPECT_NEAR(call.d2_log_forward - put.d2_log_forward, dfF, 1e-5 * dfF);
+        for (int i = 0; i < 5; ++i)
+            EXPECT_NEAR(call.d_params[i], put.d_params[i], 1e-7 * (1.0 + std::abs(put.d_params[i])));
+
+        // each pillar's risk against a bump of that pillar, the price recomputed
+        const auto pillars = curve_pillar_risks(c, put.value.sensitivity);
+        const std::size_t nd = c.discount_curve().pillar_times().size();
+        const double h = 1e-5;
+        for (std::size_t k = 0; k < pillars.size(); ++k)
+        {
+            const bool rate = k < nd;
+            const std::size_t j = rate ? k : k - nd;
+            const double up = heston_vanilla(bumped(c, j, rate, h), p, K, T, false, 3.0).value.price;
+            const double dn = heston_vanilla(bumped(c, j, rate, -h), p, K, T, false, 3.0).value.price;
+            EXPECT_NEAR(pillars[k].value, (up - dn) / (2.0 * h), 1e-5 * (1.0 + std::abs(pillars[k].value)))
+                << pillars[k].label;
+        }
+
+        // the parameters' derivatives against a central difference ten times
+        // finer: the two steps agree to their truncation error, h^2 f''' / 6
+        Real HestonParams::*const fields[5] = {&HestonParams::v0, &HestonParams::kappa, &HestonParams::theta,
+                                               &HestonParams::xi, &HestonParams::rho};
+        for (int i = 0; i < 5; ++i)
+        {
+            const double p0 = p.*fields[i], hh = i == 4 ? 1e-5 : 1e-5 * p0;
+            HestonParams a = p, b = p;
+            a.*fields[i] = p0 + hh;
+            b.*fields[i] = p0 - hh;
+            const double fine = (heston_vanilla(c, a, K, T, false, 3.0).value.price -
+                                 heston_vanilla(c, b, K, T, false, 3.0).value.price) /
+                                (2.0 * hh);
+            EXPECT_NEAR(put.d_params[i], fine, 1e-5 * (1.0 + std::abs(fine))) << i;
+        }
+    }
+
+    TEST(CurveClosedForms, HestonVanillaTendsToBlackScholesWithoutVolOfVol)
+    {
+        // v0 = theta and xi -> 0: a deterministic variance theta, Black-Scholes
+        // at sqrt(theta); the gap is of order xi (the variance's spread).
+        const ForwardCurve c = market_curve();
+        const double theta = 0.04;
+        for (const double xi : {1e-3, 1e-4})
+        {
+            const HestonParams p{theta, 2.0, theta, xi, -0.5};
+            const double h = heston_vanilla(c, p, 105.0, 1.0, true).value.price;
+            const double bs = black_scholes_vanilla(c, std::sqrt(theta), 105.0, 1.0, true).price;
+            EXPECT_NEAR(h, bs, 50.0 * xi * bs) << xi;
+        }
+    }
+
 } // namespace quantModeling

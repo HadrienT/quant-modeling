@@ -3137,6 +3137,20 @@ Run: `build-cuda/qm_knock_in_european_part case=benchmarks/data/slv_spy_2026-12-
 - **Where it wins.** The down-and-in put under Heston and SLV (×1.8 to 2.2: error at equal time ÷1.34 to 1.48), and the bonus certificate under Heston and SLV (×1.2 to 1.4). Local vol is even on both.
 - **Decision: not adopted.** The condition fails on all four products: under Black-Scholes each one loses (×0.63 to 0.80), and the one-touch and the reverse convertible lose or break even under every model. The knock-ins stay on their hard script. A per-model route (the put and the bonus certificate under Heston and SLV, `auto`'s model on SPY) would win, with the bias above (a few bp). It would need the closed form's greeks and risks under each model, summed label by label with the knock-out part's. It is left to the maintainer, on #380.
 
+
+**Step 1 under Heston, through the API: price and greeks (#380, 2026-12-15).** The maintainer then approved the per-model route under Heston for the down-and-in put and the bonus certificate, provided the greeks gain too. It is implemented: `# parts-models: heston` and a `# closed-form:` part in each script (`product_templates.closed_form_of`), the European part priced by `heston_closed_form_on_curve` (`heston_vanilla` in `curve_closed_forms`: COS on F(T) and DF(T), its risks by central differences, the pillars through the curve's weights) and summed label by label with the knock-out part's Monte-Carlo risks (`pricing_service._closed_form_part`; a risk or greek it cannot give is an error). `benchmarks/knock_in_heston_route.py` times both routes end to end through `price_scripted_product` on SPY 2026-12-04 (the frozen fixture, Heston fit Feller ratio 0.18), the page's request (50,000 paths, Philox, AAD, 1 year), 8 seeds, gain = `(se_old² t_old) / (se_new² t_new)` with t the route's wall time:
+
+| Product (CPU / GPU) | price gain | delta gain | route time old → new |
+|---|---|---|---|
+| down-and-in put | **1.62 / 1.59** | 0.83 / 0.82 | 1.86 → 2.28 s / 45 → 56 ms |
+| bonus certificate | **1.26 / 1.23** | 0.96 / 0.94 | 2.04 → 2.17 s / 43 → 47 ms |
+
+- **The delta does not gain.** SPY's fit breaks Feller, so the knock-out part's greeks cannot be taken on its conditioned step (infinite variance, #372): `_knock_out_library` takes them from a second run with the knock-outs as smoothed thresholds, the same estimator the hard script's greeks use. Its delta error is the hard script's (0.0071 against 0.0072 for the put; 0.0214 against 0.0217 for the bonus), and the route costs the conditioned price run on top. The closed form's exact delta removes the European part's noise only, a small share. There is no vega under Heston, and the variance-parameter risks are withheld below Feller on this branch (#648 computes them by common-random-number bumps).
+- **Decision: not shipped.** The condition (greeks too) fails on both products, so the PR implementing the route is left as a draft for the maintainer; production is unchanged. Above Feller the knock-out's greeks would come from the conditioned step itself, so the route may win there (not measured); SPY's fits are below.
+- **Checked.** The closed form against Fang and Oosterlee's T = 1 value (5.785155434, to 1e-9), parity, its pillar risks against bumps, its parameter derivatives against a ten-times-finer difference, the Black-Scholes limit (`tests/testCurveClosedForms.cpp`); against the Monte Carlo of its own script, price and every risk after Richardson's extrapolation of the Euler risks over 252 and 504 steps, and the new route against the hard script on every risk row (`api/tests/test_knock_in_closed_form.py`).
+
+Run: `.venv/bin/python benchmarks/knock_in_heston_route.py device=cpu|gpu seeds=8`.
+
 Run: `build-cuda/qm_knock_in_equal_time case=benchmarks/data/slv_spy_2026-12-04.txt [device=gpu] [repeats=8] [paths=50000]` (about 3 min on the CPU, mostly the SLV calibration; the GPU run compiles each script once). Output: `benchmarks/results/2026-12-15-knock-in-equal-time.txt`.
 
 Tests: `tests/testKnockOut.cpp`:
