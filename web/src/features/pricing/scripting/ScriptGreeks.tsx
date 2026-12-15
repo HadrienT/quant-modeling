@@ -51,6 +51,7 @@ export function ScriptGreeks({
 	footer,
 	dynamics,
 	method = "adjoint, same paths as the price",
+	intervalNote,
 }: {
 	risks: Risk[];
 	/** the underlyings' tickers, spot(0) first, to name their greeks */
@@ -65,6 +66,8 @@ export function ScriptGreeks({
 	dynamics?: SmileDynamics | null;
 	/** how they were computed, in the heading (a closed form's bumps) */
 	method?: string;
+	/** what a std error means when it comes from replicates (issue 494) */
+	intervalNote?: string | null;
 }) {
 	const grid = risks.filter((r) => GRID.test(r.label));
 	// An equity forward curve's pillars (a dividend yield among them) go to
@@ -153,6 +156,9 @@ export function ScriptGreeks({
 				)}
 			</table>
 			{secondOrder && <SecondOrderNote {...secondOrder} />}
+			{intervalNote && (
+				<p className="text-2xs text-ink-muted">{intervalNote}</p>
+			)}
 			<CurveRisks pillars={pillars} />
 			{zero.length > 0 && (
 				<p className="text-2xs text-ink-muted">

@@ -46,6 +46,7 @@
 #include "quantModeling/pricers/script_route.hpp"
 #include "support/heston_lewis_oracle.hpp"
 #include "support/library_product.hpp"
+#include "support/rqmc_tolerance.hpp"
 
 #include <cmath>
 #include <iomanip>
@@ -326,12 +327,14 @@ namespace quantModeling
         // seeds at 200,000 paths (2026-12-15, WP 34 §7) it is unbiased (the
         // errors' spread 0.96 to 1.03 times the RMS SE) and the z-score
         // follows a t(15): 3.5 SEs fail a correct engine with probability
-        // 0.32 %, not a Gaussian's 0.05 % (#494).
+        // 0.32 %, not a Gaussian's 0.05 % (#494). rqmc_z(3.5) = 4.45 SEs
+        // restores the 0.05 %.
+        const double z = test_support::rqmc_z(3.5);
         for (const auto &c : script_cases())
         {
             const auto r = scripted(c.o, c.K, c.call, mc::VarianceScheme::QE, 64);
-            record_margin("script_qe_" + c.id, r.npv, c.value, 3.5 * r.mc_std_error, r.mc_std_error);
-            EXPECT_NEAR(r.npv, c.value, 3.5 * r.mc_std_error) << c.id;
+            record_margin("script_qe_" + c.id, r.npv, c.value, z * r.mc_std_error, r.mc_std_error);
+            EXPECT_NEAR(r.npv, c.value, z * r.mc_std_error) << c.id;
         }
     }
 
@@ -342,7 +345,8 @@ namespace quantModeling
         for (const auto &c : script_cases())
         {
             const auto r = scripted(c.o, c.K, c.call, mc::VarianceScheme::Euler, 64);
-            record_margin("script_euler_" + c.id, r.npv, c.value, 3.5 * r.mc_std_error, r.mc_std_error);
+            record_margin("script_euler_" + c.id, r.npv, c.value, test_support::rqmc_z(3.5) * r.mc_std_error,
+                          r.mc_std_error);
         }
     }
 } // namespace quantModeling
