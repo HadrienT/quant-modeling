@@ -6,6 +6,7 @@
 #include "quantModeling/market/discount_curve.hpp"
 #include "quantModeling/market/valuation_context.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
+#include "support/rqmc_tolerance.hpp"
 
 #include <cmath>
 #include <string>
@@ -157,18 +158,21 @@ namespace quantModeling
         // non-flat carry with a negative forward segment; so is the forward
         // read at an earlier date and paid there with its bond. Control
         // variates off (they regress on this very mean). Sobol, 16 RQMC
-        // batches: 4 standard errors is a two-sided p of ~1e-3 on a t(15).
+        // batches: the standard error has 15 degrees of freedom, so the
+        // threshold is rqmc_z(4.0), the t(15) quantile with the two-sided
+        // tail of 4 Gaussian standard errors (6.3e-5; issue #494).
         const Date t1 = kToday + 200, T = kToday + 1100;
+        const double z = test_support::rqmc_z(4.0);
         for (const ScriptModelSpec &spec : {hull_white(-0.5), hull_white(0.6), heston_hull_white(-0.5, 0.4),
                                             heston_hull_white(0.6, -0.3)})
         {
             const double mean = deflated_forward(spec, years(T));
             const auto spot = run(T.to_iso() + "\n    pays spot()\n", spec, 1 << 17);
-            EXPECT_NEAR(spot.npv(), mean, 4.0 * spot.std_error()) << spec.model << " " << spec.hw_rho;
+            EXPECT_NEAR(spot.npv(), mean, z * spot.std_error()) << spec.model << " " << spec.hw_rho;
             EXPECT_LT(spot.std_error(), 2e-3 * mean);
             const auto fwd =
                 run(t1.to_iso() + "\n    pays fwd(" + T.to_iso() + ") * df(" + T.to_iso() + ")\n", spec, 1 << 17);
-            EXPECT_NEAR(fwd.npv(), mean, 4.0 * fwd.std_error()) << spec.model << " " << spec.hw_rho;
+            EXPECT_NEAR(fwd.npv(), mean, z * fwd.std_error()) << spec.model << " " << spec.hw_rho;
         }
     }
 
