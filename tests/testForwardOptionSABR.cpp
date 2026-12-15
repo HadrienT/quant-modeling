@@ -116,7 +116,9 @@ namespace quantModeling
             EXPECT_LT(slope, 0.0) << j;
             EXPECT_GT(slope, -1.0) << j;
             if (j + 1 < calls.size())
+            {
                 EXPECT_GE(calls[j - 1] - 2.0 * calls[j] + calls[j + 1], -1e-9) << j;
+            }
         }
     }
 
