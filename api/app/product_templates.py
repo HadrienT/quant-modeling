@@ -11,8 +11,10 @@ header the site reads:
                                        another currency, paid in this one)
     # market: rates                    (optional: no stock -- priced on the
                                        government curve, by Hull-White)
-    # eps: 1                           (optional: the smoothing half-width of
-                                       its adjoint greeks, measured -- WP 26,
+    # eps: 0.01                        (optional: the smoothing half-width of
+                                       its adjoint greeks as a fraction of the
+                                       initial level -- 0.01 smooths over
+                                       +- 1 % of s0 (#376) -- measured: WP 26,
                                        qm_gpu_fuzzy_eps_bench)
     # greeks: separate                 (with eps: "joint", one smoothed run
                                        for the price and the greeks; or
@@ -108,8 +110,11 @@ class Template:
     #: Hull-White calibrated to the swaptions traded with them: swaps and
     #: swaptions, rates_derivatives.sofr_hull_white).
     curve: str = "government"
-    #: The smoothing half-width of its adjoint greeks (None: none), in the
-    #: units of the expressions its conditions compare, and how the price is
+    #: The smoothing half-width of its adjoint greeks (None: none), as a
+    #: fraction of the product's initial level s0 -- every library script
+    #: compares a spot to `level * s0` -- so that it smooths the same share
+    #: of the move on a $20 stock as on a $700 one (#376): the ramp's width
+    #: is eps * s0 (width()). And how the price is
     #: taken: "joint" from the smoothed run (its bias measured below half an
     #: error), "separate" from a second, unsmoothed run (WP 26 §5, #226
     #: follow-up), or "last-step" (smoothed_last_step).
@@ -531,6 +536,7 @@ __all__ = [
     "span_years",
     "start_on",
     "stretch",
+    "width",
 ]
 
 
@@ -553,9 +559,20 @@ KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white")
 GREEKS_MODES = ("joint", "separate", "last-step", "knock-out", "knock-out-separate")
 
 
+def width(eps: float, s0: float) -> float:
+    """The ramp's half-width, in the units of the spot, of a library
+    product whose `# eps:` is `eps` (a fraction of its initial level) and
+    whose initial level is `s0`. At s0 = 100 it is the absolute width the
+    headers held before #376, to the bit."""
+    if not (s0 > 0 and math.isfinite(s0)):
+        raise ValueError(f"the initial level must be a positive number, not {s0}")
+    return eps * s0
+
+
 def smoothed_last_step(script: str, eps: float) -> str:
     """The script with each lastStepDigital(K[, i]) written as the threshold
-    it stands for, smoothed over [K - eps, K + eps] like fuzzy's call spread:
+    it stands for, smoothed over [K - eps, K + eps] like fuzzy's call spread
+    (eps the half-width in units of the spot: width() for a library product):
     smooth(spot([i]) - (K), eps); and each lastStepCall / lastStepPut as its
     payoff on that smoothed threshold, (S - K) smooth(S - K, eps) and
     (K - S) smooth(K - S, eps), whose gamma the same width bounds. Its price
@@ -594,6 +611,7 @@ def _smooth_last_step(code: str, eps: float, name: str, form: str) -> str:
         bounds = [first - 1, *commas, i - 1]
         parts = [code[a + 1 : b].strip() for a, b in zip(bounds, bounds[1:])]
         spot = f"spot({parts[1]})" if len(parts) > 1 else "spot()"
-        out.append(code[pos:start] + form.format(S=spot, K=parts[0], e=f"{eps:g}"))
+        # the width in full: eps * s0 is any number since #376
+        out.append(code[pos:start] + form.format(S=spot, K=parts[0], e=_fmt(eps)))
         pos = i
     return "".join(out) + code[pos:]

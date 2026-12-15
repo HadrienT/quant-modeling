@@ -153,7 +153,7 @@ def test_the_pages_default_runs_come_first():
     )
     head = labels[:first_other]
     assert head and all(" aad" in l or " none" in l for l in head)
-    assert "library up-and-out-call slv aad smoothed at 3" in head
+    assert "library up-and-out-call slv aad smoothed at 0.03" in head
 
 
 def test_one_seed_per_model_prices():
