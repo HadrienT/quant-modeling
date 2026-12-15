@@ -58,16 +58,30 @@ class HullWhiteInputs(BaseModel):
         0.0,
         ge=-1.0,
         le=1.0,
-        description="Equity-rates correlation rho_{S,r}. 0 by default: no "
-        "traded instrument implies it.",
+        description="Equity-rates correlation rho_{S,r}. 0 by default under "
+        "model='hull_white'. Under model='heston_hull_white' the default is the "
+        "historical estimate (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years; Bouzoubaa and "
+        "Osseiran 2010, §20.1.1: no traded instrument implies it, historical "
+        "estimates are the best starting point); a value typed here overrides "
+        "it.",
     )
     rho_historical: bool = Field(
         False,
-        description="model='heston_hull_white' on a ticker: rho_{S,r} is the "
-        "historical estimate instead of `rho` -- weekly log returns of the "
-        "ticker against weekly changes of the 5-year Treasury yield over three "
-        "years (the xVA page's estimate), with its 95 % interval in the "
-        "response.",
+        description="model='heston_hull_white' on a ticker: insist on the "
+        "historical rho_{S,r} (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years, with its 95 % "
+        "interval in the response), even if `rho` is set, and fail when the "
+        "history is missing. Without it, the historical estimate is still the "
+        "default, falling back to 0 with a warning when there is no history.",
+    )
+    rho_spot_rate_risk: bool = Field(
+        False,
+        description="model='heston_hull_white': also price at rho_{S,r} -/+ 0.2 "
+        "and, when it is the historical estimate, at its 95 % interval's bounds, "
+        "each on common random numbers with Heston re-fitted. Off by default: "
+        "it adds 40 pricings and 4 calibrations, about 60 to 70 s on a "
+        "five-year SPY product, beyond the pricing route's 20 s budget.",
     )
     rho_variance: float = Field(
         0.0,
@@ -75,8 +89,11 @@ class HullWhiteInputs(BaseModel):
         lt=1.0,
         description="model='heston_hull_white': the correlation rho_{v,r} of "
         "the Heston variance with the short rate. 0 by default: no stored "
-        "series gives the variance's history to estimate it from, and at 0 "
-        "the H1-HW approximation the Heston fit uses is exact.",
+        "series gives the variance's history to estimate it from (de Graaf, "
+        "Kandhai and Reisinger 2016, §5.5, assume it zero for the same reason), "
+        "and at 0 the H1-HW approximation the Heston fit uses is exact. Any "
+        "other value gets a warning: H1-HW then approximates the coupling "
+        "(Grzelak and Oosterlee 2011, §3.2).",
     )
     currency: Literal["USD", "EUR", "GBP", "CHF", "JPY"] = "USD"
     curve: Literal["government", "sofr", "flat"] = Field(
@@ -922,6 +939,55 @@ class ParameterSource(BaseModel):
     source: str
 
 
+class RhoSpotRateScenario(BaseModel):
+    """The price at one bumped rho_{S,r} (heston_hull_white.py)."""
+
+    label: str = Field(..., description="'-0.2', '+0.2', '95 % low', '95 % high'.")
+    rho: float = Field(..., description="The rho_{S,r} priced at, after clamping.")
+    clamped: bool = Field(
+        False, description="The bump was cut to keep |rho_{S,r}| <= 0.99."
+    )
+    npv: Optional[float] = Field(
+        None, description="The price there: the base price plus `change`."
+    )
+    change: Optional[float] = Field(
+        None, description="npv minus the base price, on common random numbers."
+    )
+    change_std_error: Optional[float] = Field(
+        None,
+        description="The Monte-Carlo standard error of `change`, from paired "
+        "replicates (same seed and paths at both correlations).",
+    )
+    error: Optional[str] = Field(
+        None,
+        description="Why this scenario could not be priced (the Heston fit "
+        "failed at that correlation): reported, not dropped.",
+    )
+
+
+class RhoSpotRateRisk(BaseModel):
+    """model='heston_hull_white': the price's sensitivity to the equity-rates
+    correlation, which no traded instrument implies (Bouzoubaa and Osseiran
+    2010, §20.1.1: "risk-related margins will need to be taken")."""
+
+    base_rho: float
+    method: str = Field(
+        ...,
+        description="How the scenarios are priced: common random numbers, "
+        "the Heston re-fitted by H1-HW at each correlation.",
+    )
+    replicates: int = Field(
+        ..., description="Paired runs the standard errors are estimated from."
+    )
+    independent_std_error: float = Field(
+        ...,
+        description="The standard error a difference of two independent runs "
+        "of the base path count would have: what common random numbers save.",
+    )
+    scenarios: List[RhoSpotRateScenario]
+    seconds: float = Field(..., description="Wall time of the scenarios.")
+
+
 class HestonHullWhiteFit(BaseModel):
     """model='heston_hull_white': Heston fitted to the stored surface under
     the Hull-White rates and the two rates correlations, each quote priced
@@ -944,6 +1010,11 @@ class HestonHullWhiteFit(BaseModel):
         ...,
         description="Every parameter of the model, Heston's and the rates', "
         "with its source.",
+    )
+    rho_spot_rate_risk: Optional[RhoSpotRateRisk] = Field(
+        None,
+        description="The price at other equity-rates correlations "
+        "(hull_white.rho_spot_rate_risk, off by default).",
     )
 
 

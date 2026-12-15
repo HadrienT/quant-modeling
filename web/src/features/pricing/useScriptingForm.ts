@@ -15,10 +15,7 @@ import {
 	underlyingsRequest,
 	useUnderlyings,
 } from "./scripting/underlyings";
-import {
-	DEFAULT_HULL_WHITE,
-	hullWhiteRequest,
-} from "./scripting/hullWhite";
+import { DEFAULT_HULL_WHITE, hullWhiteRequest } from "./scripting/hullWhite";
 import {
 	DEFAULT_VARIANCE_REDUCTION,
 	varianceReductionRequest,

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Schemas } from "@/shared/api";
 import { formatNumber, rateBp } from "@/shared/format";
+import { RhoSpotRateRisk } from "./RhoSpotRateRisk";
 
 type Fit = Schemas["HestonHullWhiteFit"];
 
@@ -87,6 +88,11 @@ export function HestonHullWhiteRows({
 			<Row label="Feller (2κθ > ξ²)">
 				{fit.feller ? "holds" : "does not hold (variance can reach 0)"}
 			</Row>
+			{fit.rho_spot_rate_risk && (
+				<Row label="Price at other ρ spot / rate">
+					<RhoSpotRateRisk risk={fit.rho_spot_rate_risk} />
+				</Row>
+			)}
 		</>
 	);
 }
