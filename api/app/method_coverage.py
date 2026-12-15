@@ -61,6 +61,11 @@ ANALYTIC: Dict[str, Coverage] = {
     "digital-call": Coverage((NOW, ALREADY)),
     "digital-put": Coverage((NOW, ALREADY)),
     "equity-forward": Coverage((NOW, ALREADY)),
+    # issue 629: Andersen-Lake-Offengenden, continuous exercise (the
+    # script's exercise dates, weekly by default, are the PDE's and the
+    # Monte Carlo's)
+    "american-call": Coverage((NOW, ALREADY)),
+    "american-put": Coverage((NOW, ALREADY)),
     "variance-swap": Coverage(
         (NOW,),
         typed_only={

@@ -63,6 +63,11 @@ def test_the_closed_form_is_the_scripts_flat_vol_price(chain, product):
     assert exact.script == mc.script
     if product.startswith("digital"):
         return
+    if product.startswith("american"):
+        # continuous exercise (issue 629) above the script's weekly one, which
+        # Longstaff-Schwartz bounds from below
+        assert mc.npv - 4 * mc.mc_std_error < exact.npv < mc.npv + 0.02 * exact.npv
+        return
     assert abs(exact.npv - mc.npv) <= max(4 * mc.mc_std_error, 1e-10 * abs(exact.npv))
 
 
@@ -196,3 +201,105 @@ def test_call_put_parity_and_the_digitals_add_up(chain):
     T = _expiry(dc)
     assert dc.npv + dp.npv == pytest.approx(100 * math.exp(-RATE * T), rel=1e-3)
     assert math.isfinite(dc.greeks.theta) and math.isfinite(call.greeks.theta)
+
+
+# --- the American call and put (issue 629) ----------------------------------
+
+TYPED_BS = dict(spot=100.0, vol=0.2, rate=0.04, valuation_date=SNAP)
+
+
+def _typed(product, k, **kw) -> ScriptedProductRequest:
+    base = dict(product=product, engine="analytic", dividend=0.015, **TYPED_BS)
+    return ScriptedProductRequest(**{**base, "terms": {"strike": k}, **kw})
+
+
+@pytest.mark.parametrize("side", ["call", "put"])
+@pytest.mark.parametrize("k", [0.8, 1.0, 1.2])
+def test_the_american_is_alo_at_the_european_s_vol_and_above_it(chain, side, k):
+    # On the market, the vol the European's closed form takes at the same
+    # strike and expiry; the early exercise right is worth something or nothing.
+    american = ps.price_scripted_product(
+        _req(f"american-{side}", engine="analytic", terms={"strike": k})
+    )
+    european = ps.price_scripted_product(
+        _req(f"european-{side}", engine="analytic", terms={"strike": k})
+    )
+    vol = european.diagnostics.split("at vol ")[1].split(" ")[0]
+    assert f"at vol {vol} " in american.diagnostics
+    assert _expiry(american) == _expiry(european)
+    assert american.npv >= european.npv - 1e-10
+    if side == "put":  # r > 0: the put's early exercise is worth something
+        assert american.npv > european.npv * (1 + 1e-4)
+    assert "Andersen-Lake-Offengenden" in american.diagnostics
+    assert "continuous exercise" in american.diagnostics
+    codes = [w.code for w in american.warnings]
+    assert codes.count("american_continuous_exercise") == 1
+    (w,) = [w for w in american.warnings if w.code == "american_continuous_exercise"]
+    n = len(
+        ps.qm.validate_script(
+            american.script,
+            SNAP.isoformat(),
+            "ACT/365F",
+            historical_fixings={SNAP.isoformat(): [chain.spot]},
+        )["events"]
+    )
+    assert n == 52  # weekly over a year, the expiry included
+    assert f"{n} exercise dates only (a Bermudan)" in w.message
+    assert "smile's implied vol" in w.message
+    assert f"not the script's {n} exercise dates" in american.diagnostics
+    assert american.mc_std_error == 0.0
+
+
+def test_a_call_without_dividend_is_the_european_call():
+    # Merton (1973): never exercised early
+    for k in (0.9, 1.0, 1.1):
+        american = ps.price_scripted_product(_typed("american-call", k, dividend=0.0))
+        european = ps.price_scripted_product(_typed("european-call", k, dividend=0.0))
+        assert american.npv == pytest.approx(european.npv, rel=1e-10)
+        assert american.greeks.delta == pytest.approx(european.greeks.delta, rel=1e-8)
+        assert american.greeks.gamma == pytest.approx(european.greeks.gamma, rel=1e-6)
+        (w,) = american.warnings
+        assert w.code == "american_continuous_exercise" and "(typed)" in w.message
+
+
+@pytest.mark.parametrize("k", [0.9, 1.0, 1.15])
+def test_the_american_call_is_the_put_with_spot_and_strike_rate_and_dividend_swapped(
+    k,
+):
+    # McDonald-Schroder (1998): C(S, K, r, q) = P(K, S, q, r)
+    S, r, q = 100.0, 0.03, 0.05
+    call = ps.price_scripted_product(
+        _typed("american-call", k, rate=r, dividend=q, spot=S)
+    )
+    put = ps.price_scripted_product(
+        _typed("american-put", 1.0 / k, rate=q, dividend=r, spot=k * S)
+    )
+    assert call.npv == pytest.approx(put.npv, rel=1e-9)
+    # a dividend above the rate: the call's early exercise is worth something
+    european = ps.price_scripted_product(
+        _typed("european-call", k, rate=r, dividend=q, spot=S)
+    )
+    assert call.npv > european.npv * (1 + 1e-4)
+
+
+def test_the_american_sits_above_the_weekly_bermudan_of_the_pde():
+    # The PDE prices the script's weekly exercise dates: continuous exercise
+    # is worth more, by about 0.1 % of the price at the money (issue 629,
+    # measured 0.66 bp of the spot on this put)
+    for product in ("american-put", "american-call"):
+        alo = ps.price_scripted_product(_typed(product, 1.0, dividend=0.04))
+        pde = ps.price_scripted_product(
+            _typed(product, 1.0, dividend=0.04, engine="pde", model="black_scholes")
+        )
+        assert pde.npv < alo.npv < pde.npv * 1.002
+
+
+def test_the_american_s_greeks_are_the_engine_s_and_its_vol_differences():
+    base = ps.price_scripted_product(_typed("american-put", 1.0))
+    h = ps.ALO_VOL_STEP
+    up = ps.price_scripted_product(_typed("american-put", 1.0, vol=0.2 + h)).greeks
+    down = ps.price_scripted_product(_typed("american-put", 1.0, vol=0.2 - h)).greeks
+    g = base.greeks
+    assert g.delta < 0 and g.gamma > 0 and g.vega > 0 and g.rho < 0
+    assert g.vanna == pytest.approx((up.delta - down.delta) / (2 * h), rel=1e-12)
+    assert g.volga == pytest.approx((up.vega - down.vega) / (2 * h), rel=1e-12)

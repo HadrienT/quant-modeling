@@ -168,7 +168,7 @@ def test_analytic_now_is_the_monte_carlo(product):
     exact = ps.price_scripted_product(_typed(product, engine="analytic"))
     mc = ps.price_scripted_product(_typed(product, model="black_scholes"))
     assert exact.script == mc.script
-    _agree(exact, mc)
+    _agrees_with_mc(product, exact, mc)
 
 
 @pytest.mark.parametrize("product", _covered(mc_cov.ANALYTIC, LATER, True))
@@ -232,22 +232,25 @@ def test_analytic_already_is_the_monte_carlo(history, flat_smile, product, strik
     assert f"close {S0:.4f}" in exact.diagnostics
     # a digital's last step is exact in the Monte Carlo (no error), the
     # closed form a strike spread's limit
-    _agree(exact, mc, rel=1e-7)
+    _agrees_with_mc(product, exact, mc, rel=1e-7)
 
 
 @pytest.mark.parametrize("product", _covered(mc_cov.PDE, NOW, True))
 def test_pde_now_is_the_monte_carlo(product):
     pde = ps.price_scripted_product(_typed(product, engine="pde"))
     mc = ps.price_scripted_product(_typed(product, model="black_scholes"))
-    _pde_agrees(product, pde, mc)
+    _agrees_with_mc(product, pde, mc, rel=2e-3)
 
 
-def _pde_agrees(product, pde, mc):
+def _agrees_with_mc(product, method, mc, rel=0.0):
     if product.startswith("american"):
-        # Longstaff-Schwartz is a lower bound: the American only from above
-        assert mc.npv - 4 * mc.mc_std_error < pde.npv < mc.npv + 0.02 * pde.npv
+        # Longstaff-Schwartz is a lower bound of the script's weekly
+        # (Bermudan) exercise, which the PDE prices and the Analytic method's
+        # continuous exercise (issue 629) bounds from above: the American
+        # only from above, within 2 % of its price
+        assert mc.npv - 4 * mc.mc_std_error < method.npv < mc.npv + 0.02 * method.npv
     else:
-        _agree(pde, mc, rel=2e-3)
+        _agree(method, mc, rel=rel)
 
 
 @pytest.mark.parametrize("product", _covered(mc_cov.PDE, ALREADY, False))
@@ -256,7 +259,7 @@ def test_pde_already_is_the_monte_carlo(history, product):
     mc = ps.price_scripted_product(_started(product))
     assert pde.script == mc.script
     assert pde.npv > 0
-    _pde_agrees(product, pde, mc)
+    _agrees_with_mc(product, pde, mc, rel=2e-3)
 
 
 @pytest.mark.parametrize("history", [_dip], indirect=True)
