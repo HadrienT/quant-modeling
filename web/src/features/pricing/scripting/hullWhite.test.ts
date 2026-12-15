@@ -7,6 +7,7 @@ describe("hullWhiteRequest", () => {
 		expect(hull_white).toMatchObject({ rho: 0, sigma: 0.01 });
 		expect(hull_white).not.toHaveProperty("rho_variance");
 		expect(hull_white).not.toHaveProperty("rho_historical");
+		expect(hull_white).not.toHaveProperty("rho_spot_rate_risk");
 	});
 
 	it("leaves default correlations out: the history for rho, 0 for rho_variance", () => {

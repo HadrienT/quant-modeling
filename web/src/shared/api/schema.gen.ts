@@ -3399,6 +3399,8 @@ export interface components {
              * @description The interval rho_{S,v} was fitted in: the (S, v, r) correlation matrix is positive semi-definite inside it.
              */
             rho_bounds: number[];
+            /** @description The price at other equity-rates correlations (hull_white.rho_spot_rate_risk, off by default). */
+            rho_spot_rate_risk?: components["schemas"]["RhoSpotRateRisk"] | null;
         };
         /**
          * HestonOverrides
@@ -3645,6 +3647,12 @@ export interface components {
              * @default false
              */
             rho_historical: boolean;
+            /**
+             * Rho Spot Rate Risk
+             * @description model='heston_hull_white': also price at rho_{S,r} -/+ 0.2 and, when it is the historical estimate, at its 95 % interval's bounds, each on common random numbers with Heston re-fitted. Off by default: it adds 40 pricings and 4 calibrations, about 60 to 70 s on a five-year SPY product, beyond the pricing route's 20 s budget.
+             * @default false
+             */
+            rho_spot_rate_risk: boolean;
             /**
              * Rho Variance
              * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: no stored series gives the variance's history to estimate it from (de Graaf, Kandhai and Reisinger 2016, §5.5, assume it zero for the same reason), and at 0 the H1-HW approximation the Heston fit uses is exact. Any other value gets a warning: H1-HW then approximates the coupling (Grzelak and Oosterlee 2011, §3.2).
@@ -5415,6 +5423,80 @@ export interface components {
             t_statistic: number | null;
             /** Years */
             years: number;
+        };
+        /**
+         * RhoSpotRateRisk
+         * @description model='heston_hull_white': the price's sensitivity to the equity-rates
+         *     correlation, which no traded instrument implies (Bouzoubaa and Osseiran
+         *     2010, §20.1.1: "risk-related margins will need to be taken").
+         */
+        RhoSpotRateRisk: {
+            /** Base Rho */
+            base_rho: number;
+            /**
+             * Independent Std Error
+             * @description The standard error a difference of two independent runs of the base path count would have: what common random numbers save.
+             */
+            independent_std_error: number;
+            /**
+             * Method
+             * @description How the scenarios are priced: common random numbers, the Heston re-fitted by H1-HW at each correlation.
+             */
+            method: string;
+            /**
+             * Replicates
+             * @description Paired runs the standard errors are estimated from.
+             */
+            replicates: number;
+            /** Scenarios */
+            scenarios: components["schemas"]["RhoSpotRateScenario"][];
+            /**
+             * Seconds
+             * @description Wall time of the scenarios.
+             */
+            seconds: number;
+        };
+        /**
+         * RhoSpotRateScenario
+         * @description The price at one bumped rho_{S,r} (heston_hull_white.py).
+         */
+        RhoSpotRateScenario: {
+            /**
+             * Change
+             * @description npv minus the base price, on common random numbers.
+             */
+            change?: number | null;
+            /**
+             * Change Std Error
+             * @description The Monte-Carlo standard error of `change`, from paired replicates (same seed and paths at both correlations).
+             */
+            change_std_error?: number | null;
+            /**
+             * Clamped
+             * @description The bump was cut to keep |rho_{S,r}| <= 0.99.
+             * @default false
+             */
+            clamped: boolean;
+            /**
+             * Error
+             * @description Why this scenario could not be priced (the Heston fit failed at that correlation): reported, not dropped.
+             */
+            error?: string | null;
+            /**
+             * Label
+             * @description '-0.2', '+0.2', '95 % low', '95 % high'.
+             */
+            label: string;
+            /**
+             * Npv
+             * @description The price there: the base price plus `change`.
+             */
+            npv?: number | null;
+            /**
+             * Rho
+             * @description The rho_{S,r} priced at, after clamping.
+             */
+            rho: number;
         };
         /**
          * RiskEntry

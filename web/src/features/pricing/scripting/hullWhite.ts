@@ -10,6 +10,9 @@ export const DEFAULT_HULL_WHITE: HullWhiteInputs = {
 	// history unless "Typed value" is picked (decided 2026-12-15).
 	rho_historical: true,
 	rho_variance: 0,
+	// Heston-Hull-White's prices at other equity-rates correlations: off,
+	// about a minute of computing, beyond the pricing route's 20 s budget.
+	rho_spot_rate_risk: false,
 	currency: "USD",
 	curve: "government",
 };
@@ -27,7 +30,12 @@ export function hullWhiteRequest(
 	hw: HullWhiteInputs,
 ): { hull_white?: Partial<HullWhiteInputs> } {
 	if (model === "hull_white") {
-		const { rho_historical: _h, rho_variance: _v, ...rest } = hw;
+		const {
+			rho_historical: _h,
+			rho_variance: _v,
+			rho_spot_rate_risk: _r,
+			...rest
+		} = hw;
 		return { hull_white: rest };
 	}
 	if (model !== "heston_hull_white") return {};

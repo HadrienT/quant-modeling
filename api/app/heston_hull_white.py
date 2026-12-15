@@ -57,7 +57,8 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import date
-from typing import Dict, Optional, Tuple
+import math
+from typing import Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
@@ -167,6 +168,70 @@ def rho_variance_warning(rho_vr: float, xi: float) -> Optional[Dict[str, str]]:
     }
 
 
+#: The rho_{S,r} bump of the sensitivity, each way.
+RHO_BUMP = 0.2
+#: |rho_{S,r}| is kept at most this (the fit's own bound).
+RHO_MAX = 0.99
+#: Paired replicates the sensitivity's standard errors come from.
+RHO_REPLICATES = 8
+
+
+def rho_scenarios(
+    base: float, interval: Optional[Tuple[float, float]]
+) -> List[Tuple[str, float, bool]]:
+    """(label, rho, clamped) for rho_{S,r} -/+ RHO_BUMP and, when rho_{S,r}
+    is the historical estimate, its 95 % interval's bounds: the margin
+    Bouzoubaa and Osseiran (2010, §20.1.1) ask a seller to take on a
+    correlation no instrument implies."""
+    out = []
+    for label, sign in (("-0.2", -1.0), ("+0.2", 1.0)):
+        raw = base + sign * RHO_BUMP
+        rho = max(-RHO_MAX, min(RHO_MAX, raw))
+        out.append((label, rho, rho != raw))
+    if interval is not None:
+        for label, raw in (("95 % low", interval[0]), ("95 % high", interval[1])):
+            rho = max(-RHO_MAX, min(RHO_MAX, raw))
+            out.append((label, rho, rho != raw))
+    return out
+
+
+def paired_changes(
+    price: Callable[[Dict[str, float], float, int, int], float],
+    refit: Callable[[float], Dict[str, float]],
+    base_heston: Dict[str, float],
+    base_rho: float,
+    scenarios: List[Tuple[str, float, bool]],
+    n_paths: int,
+    seed: int,
+    replicates: int = RHO_REPLICATES,
+) -> List[Dict]:
+    """Each scenario's price change on common random numbers: `replicates`
+    pairs of runs of n_paths / replicates paths, the base and the bumped
+    correlation on the same seed (so the same draws), Heston re-fitted at the
+    bumped correlation by `refit` (H1-HW: the fit depends on rho_{S,r}). The
+    change is the pairs' mean difference, its standard error their spread
+    over sqrt(replicates). A scenario whose fit fails carries the reason."""
+    n = max(n_paths // replicates, 1)
+    seeds = [seed * 1009 + i + 1 for i in range(replicates)]
+    base = [price(base_heston, base_rho, n, s) for s in seeds]
+    out = []
+    for label, rho, clamped in scenarios:
+        row: Dict = {"label": label, "rho": rho, "clamped": clamped}
+        try:
+            heston = refit(rho)
+        except CalibrationUnavailable as exc:
+            row["error"] = f"the Heston fit failed at rho_S,r = {rho:.2f}: {exc}"
+            out.append(row)
+            continue
+        diffs = [price(heston, rho, n, s) - b for s, b in zip(seeds, base)]
+        mean = sum(diffs) / replicates
+        var = sum((d - mean) ** 2 for d in diffs) / (replicates - 1)
+        row["change"] = mean
+        row["change_std_error"] = math.sqrt(var / replicates)
+        out.append(row)
+    return out
+
+
 def _refuse_poor_fit(market: LocalVolMarket, fit: dict) -> None:
     if float(fit["iv_rmse"]) <= MAX_IV_RMSE:
         return
@@ -241,6 +306,10 @@ def calibrate(
 
 
 __all__ = [
+    "RHO_BUMP",
+    "RHO_REPLICATES",
+    "paired_changes",
+    "rho_scenarios",
     "CORRELATION_YEARS",
     "CalibrationUnavailable",
     "HestonHullWhiteFit",
