@@ -349,6 +349,10 @@ if(QM_BUILD_CLI)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
+  # Issue #494: the scripted Monte Carlo's RQMC standard error over many
+  # seeds, against Lewis's exact Heston prices (benchmarks/rqmc_se_study.py).
+  add_executable(qm_rqmc_se_study benchmarks/rqmc_se_study.cpp)
+  target_link_libraries(qm_rqmc_se_study PRIVATE quantModeling)
   # Issue #432: the calibrated SLV's repricing of its own surface, split
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
