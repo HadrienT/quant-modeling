@@ -298,9 +298,13 @@ namespace quantModeling
                 const Real eu = price_pde_local_vol(input(call, 100.0, "european", {0.5}, {D}, 0.0, 400, 200)).npv;
                 EXPECT_GE(am, eu - 1e-9) << D;
                 if (call)
+                {
                     EXPECT_LT(am, prev) << D; // a larger dividend lowers a call
+                }
                 else
+                {
                     EXPECT_GT(am, prev) << D;
+                }
                 prev = am;
             }
         }

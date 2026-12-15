@@ -200,7 +200,9 @@ namespace quantModeling
                       << " +- " << noise << "\n";
             EXPECT_GT(err, 0.0) << "dt=" << dt; // the bias is from above
             if (dt >= 1.0)
+            {
                 EXPECT_GT(err, 10.0 * noise) << "dt=" << dt;
+            }
             log_dt.push_back(std::log(dt));
             log_err.push_back(std::log(std::abs(err)));
         }
