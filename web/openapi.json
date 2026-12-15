@@ -5826,7 +5826,7 @@
         "type": "object"
       },
       "LeverageFit": {
-        "description": "The SLV leverage L(K, T) on the Dupire grid (market/slv_calibration.hpp).",
+        "description": "The SLV leverage L(K, T) (market/slv_calibration.hpp).",
         "properties": {
           "clamped_mass": {
             "anyOf": [
@@ -5837,7 +5837,7 @@
                 "type": "null"
               }
             ],
-            "description": "Share of the calibration's particles, over every column, in those points: how much of the distribution is not matched.",
+            "description": "Probability mass on those points, averaged over the calibration's steps: how much of the distribution is not matched.",
             "title": "Clamped Mass"
           },
           "clamped_share": {
@@ -5849,12 +5849,18 @@
             "title": "Max",
             "type": "number"
           },
+          "method": {
+            "description": "How the leverage was calibrated: 'fokker_planck_pde' (the forward Fokker-Planck PDE, WP 33 P4).",
+            "title": "Method",
+            "type": "string"
+          },
           "min": {
             "title": "Min",
             "type": "number"
           },
-          "n_particles": {
-            "title": "N Particles",
+          "steps_per_year": {
+            "description": "The calibration's time steps a year.",
+            "title": "Steps Per Year",
             "type": "integer"
           }
         },
@@ -5862,7 +5868,8 @@
           "min",
           "max",
           "clamped_share",
-          "n_particles"
+          "method",
+          "steps_per_year"
         ],
         "title": "LeverageFit",
         "type": "object"

@@ -204,9 +204,9 @@ def _scripted(slug: str, **levels) -> ScriptSpec:
 
 
 @pytest.fixture(autouse=True)
-def _fewer_particles(monkeypatch):
+def _coarser_calibration(monkeypatch):
     # The SLV leverage of the synthetic smile: a test, not a price.
-    monkeypatch.setattr(stochastic_vol, "SLV_PARTICLES", 10_000)
+    monkeypatch.setattr(stochastic_vol, "SLV_PDE_STEPS_PER_YEAR", 50)
 
 
 def _no_heston(monkeypatch):
@@ -262,7 +262,7 @@ def test_path_dependent_marks_are_stochastic_local_vol(market, smile, monkeypatc
         for name in ("initial vol √v0", "mean reversion κ", "spot-vol correlation ρ"):
             assert params[name].status == "calibrated"
         assert 0.0 < params["Heston fit error, implied vol RMSE"].value < 0.05
-        assert "particles" in params["leverage L(K, T)"].source
+        assert "Fokker-Planck" in params["leverage L(K, T)"].source
     assert fits == ["AAA"]
 
 
@@ -270,7 +270,8 @@ def test_slv_on_a_flat_surface_reprices_the_vanilla(market, monkeypatch):
     """The leverage makes SLV reproduce the surface's marginals: with
     σ_loc ≡ 20 %, a barrier too far to be touched is the Black-Scholes call
     at 20 %, whatever Heston's own smile."""
-    monkeypatch.setattr(stochastic_vol, "SLV_PARTICLES", 50_000)
+    # the production calibration
+    monkeypatch.setattr(stochastic_vol, "SLV_PDE_STEPS_PER_YEAR", 200)
     # the smile's carry the script's: the fake market stores no EUR curve,
     # so the script runs at a rate of 0
     flat = dataclasses.replace(_smile(flat_lv=0.2), rate=0.0)

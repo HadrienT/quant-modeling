@@ -90,7 +90,7 @@ function modelLines(m: Measured, p: ScriptedProduct): Line[] {
 		local_vol: multi
 			? "Each underlying on the Dupire surface [@dupire] of its own stored option chain, built from SVI slices [@svi; @gatheral]; the Brownian drivers correlated by the historical correlation of the stored closes, through a Cholesky factor [@glassermanPaths]."
 			: `The Dupire surface [@dupire] derived from SVI slices [@svi] fitted to the stored option chain of ${m.market} [@gatheral]: every vanilla of that chain reprices.`,
-		slv: "Heston [@heston] fitted to the SVI surface [@svi] by Levenberg-Marquardt on COS prices [@cos], times a leverage function calibrated by the particle method [@guyonHL] so that the model reprices the Dupire marginals [@dupire].",
+		slv: "Heston [@heston] fitted to the SVI surface [@svi] by Levenberg-Marquardt on COS prices [@cos], times a leverage function [@guyonHL] calibrated on the forward Fokker-Planck equation [@renMadanQian] so that the model reprices the Dupire marginals [@dupire].",
 		heston:
 			"Heston [@heston] fitted to the SVI surface [@svi] by Levenberg-Marquardt on COS prices [@cos].",
 		black_scholes:
