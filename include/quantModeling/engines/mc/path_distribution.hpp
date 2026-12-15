@@ -55,6 +55,13 @@ namespace quantModeling
         std::size_t date = 0; ///< index into the time grid (the start date for a forward smile)
         Real ttm = 0.0;       ///< the options' maturity (T - t1 for a forward smile)
         Real forward = 0.0;   ///< F(0, t), or the forward ratio e^{(r - q)(T - t1)}
+        /// Forward smile only: the share of paths absorbed at 0 by the start
+        /// date t1 (SABR with beta < 1). S_T / S_t1 is undefined there, so
+        /// the forward smile is the one of the paths alive at t1: every price
+        /// is E[payoff | S_t1 > 0], whose ratio still has the forward
+        /// e^{(r - q)(T - t1)} (S is a martingale from t1 on), so put-call
+        /// parity and Black-76 hold on it. 0 for the spot smiles.
+        Real absorbed = 0.0;
         std::vector<Real> moneyness;
         std::vector<Real> strikes;
         std::vector<Real> prices;       ///< out of the money (put below the forward), discounted to today

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { DistributionResponse } from "@/shared/api/types";
+import { ratePct } from "@/shared/format";
 import { SmileFitChart } from "@/shared/viz";
 import { smileSeries } from "./distribution";
 
@@ -32,6 +33,14 @@ function tabs(data: DistributionResponse) {
  * smile -- options on S_T / S_t1 -- is what the model says about tomorrow's
  * smile; today's market cannot quote it.
  */
+/** SABR with beta < 1 absorbs paths at 0: the ratio is undefined there, so
+ * the forward smile is the one of the paths alive at the start date. */
+function absorbedNote(absorbed: number | undefined): string {
+	return absorbed
+		? `; ${ratePct(absorbed, 1)} of the paths absorbed at 0 by the start date, the smile is that of the others`
+		: "";
+}
+
 export function SmilePanel({ data }: { data: DistributionResponse }) {
 	const all = tabs(data);
 	const [key, setKey] = useState(all[all.length > 1 ? all.length - 2 : 0]?.key);
@@ -67,7 +76,7 @@ export function SmilePanel({ data }: { data: DistributionResponse }) {
 				title={cur.forward ? "Forward smile" : "Implied volatility smile"}
 				subtitle={
 					cur.forward
-						? `Options on S(${(cur.smile.start + cur.smile.time).toFixed(2)}) / S(${cur.smile.start.toFixed(2)}), strikes as a multiple of the forward ratio`
+						? `Options on S(${(cur.smile.start + cur.smile.time).toFixed(2)}) / S(${cur.smile.start.toFixed(2)}), strikes as a multiple of the forward ratio${absorbedNote(cur.smile.absorbed)}`
 						: (noMarket ??
 							`Maturity ${cur.smile.time.toFixed(2)}y, strikes as K / F(0, t); bands are 95% Monte Carlo intervals`)
 				}

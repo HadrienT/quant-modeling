@@ -71,4 +71,58 @@ describe("ModelDecision", () => {
 		expect(screen.getByText("BY HAND")).toBeInTheDocument();
 		expect(screen.queryByText("Chosen by hand.")).not.toBeInTheDocument();
 	});
+
+	it("shows each Heston-Hull-White parameter with its source and the fit", () => {
+		const heston =
+			"fitted to the SPY surface of 2026-09-24 under these rates (H1-HW)";
+		render(
+			<ModelDecision
+				choice={{
+					requested: "heston_hull_white",
+					model: "heston_hull_white",
+					code: "user",
+					reason: "Chosen by hand. Heston fitted under Hull-White rates.",
+					calibration: {
+						ticker: "SPY",
+						snapshot: "2026-09-24",
+						seconds: 1.2,
+						rates_curve: "USD government curve of 2026-09-24",
+						heston_hull_white: {
+							iv_rmse: 0.0121,
+							iv_worst: 0.0402,
+							n_quotes: 150,
+							n_maturities: 12,
+							feller: false,
+							rho_bounds: [-0.999, 0.999],
+							parameters: [
+								{ name: "v0", value: 0.04, source: heston },
+								{ name: "sigma_r", value: 0.01, source: "default" },
+								{
+									name: "rho_variance_rate",
+									value: 0,
+									source: "default 0 (no stored history of the variance)",
+								},
+							],
+						},
+					},
+				}}
+			/>,
+		);
+		expect(
+			screen.getByText("Heston + Hull-White rates (calibrated)"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(/Heston fitted under Hull-White rates/),
+		).toBeInTheDocument();
+		expect(screen.getByText(heston)).toBeInTheDocument();
+		expect(screen.getByText(/20\.00% vol/)).toBeInTheDocument(); // sqrt(v0)
+		expect(screen.getByText("σ rate vol")).toBeInTheDocument();
+		expect(
+			screen.getByText(/no stored history of the variance/),
+		).toBeInTheDocument();
+		expect(screen.getByText(/RMSE 1\.21%, worst 4\.02%/)).toBeInTheDocument();
+		expect(
+			screen.getByText("USD government curve of 2026-09-24"),
+		).toBeInTheDocument();
+	});
 });

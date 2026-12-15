@@ -36,6 +36,59 @@ namespace quantModeling::pde
         std::function<void(Time t, const std::vector<Real> &S, std::vector<Real> &out)> leverage;
         /// Times where the leverage jumps: the time grid lands on each.
         std::vector<Time> breaks;
+        /// The adjoint of `leverage` (#614), for the sensitivities to its own
+        /// parameters: given L_bar = dV/dL on the spots S at time t, adds
+        /// dV/d(parameter) to `params`, which it sizes. Empty: no leverage
+        /// sensitivities (the curve's through the leverage are still taken,
+        /// by a central difference of the hook in ln S).
+        std::function<void(Time t, const std::vector<Real> &S, const std::vector<Real> &L_bar,
+                           std::vector<Real> &params)>
+            leverage_adjoint;
+    };
+
+    /**
+     * @brief The SLV leverage of a grid of nodes, K-major (L[i nT + j] at
+     *        K[i], T[j]), read as the Monte Carlo reads it
+     *        (mc::leverage_staircase: linear in K, piecewise constant in t),
+     *        set on `model` with its adjoint (dV/dL per node, K-major too)
+     *        and its breaks.
+     */
+    void set_staircase_leverage(PdeModel2D &model, std::vector<Real> K, std::vector<Real> T, std::vector<Real> L);
+
+    /**
+     * @brief What one adjoint sweep of the 2D PDE returns (#614): the
+     *        sensitivities of the discrete price, on its frozen grids and
+     *        time steps, to the Heston parameters, the curve and the
+     *        leverage's parameters.
+     *
+     * The curve's are held as time-weighted sums, as PdeSensitivities1D
+     * holds them: a parallel shift of the rate or of the dividend yield
+     * (ForwardCurve::shifted) reads them.
+     */
+    struct PdeSensitivities2D
+    {
+        Real v0 = 0.0, kappa = 0.0, theta = 0.0, xi = 0.0, rho = 0.0;
+        /// sum over the uses of the curve of t dV/d ln F(t), and of DF(t).
+        Real log_forward_time = 0.0, log_discount_time = 0.0;
+        /// dV/d(parameter) of the leverage, as model.leverage_adjoint lays
+        /// them out (empty without one).
+        std::vector<Real> leverage;
+
+        void add_log_forward(Time t, Real v) { log_forward_time += t * v; }
+        void add_log_discount(Time t, Real v) { log_discount_time += t * v; }
+        /// dV/dr, the forward moving with the rate (ForwardCurve::shifted(dr, 0)).
+        Real rate_rho() const { return log_forward_time - log_discount_time; }
+        /// dV/dq (ForwardCurve::shifted(0, dq)).
+        Real dividend_rho() const { return -log_forward_time; }
+
+        /// this += weight * other.
+        void add(const PdeSensitivities2D &other, Real weight);
+    };
+
+    /// The grids of a 2D solve, to reprice on (the adjoint's oracle).
+    struct PdeGrid2D
+    {
+        Grid1D x, v;
     };
 
     /// The splitting schemes of in 't Hout & Foulon (2010) and in 't Hout &
@@ -59,7 +112,11 @@ namespace quantModeling::pde
         /// (Rannacher's idea for ADI, in 't Hout & Foulon 2010 §4).
         std::size_t damping_steps = 2;
         /// x's half-width in standard deviations of ln S at maturity, at the
-        /// larger of v0 and theta; the sinh alpha in the same units.
+        /// larger of v0 and theta; the sinh alpha in the same units. A
+        /// leverage above 1 on the body of the distribution (F(t) e^{+-1
+        /// sd} at t = 0, T/2, T) widens the half-width by its largest value
+        /// there, with cells added so that the spacing stays the same at
+        /// every x (#497).
         Real domain_stddevs = 6.0;
         Real x_concentration = 1.0;
         /// v's upper end: max(v_max_factor * max(v0, theta), v_max_floor).
@@ -104,7 +161,20 @@ namespace quantModeling::pde
      * U_v = 0; in x, linear in S (or the knock-out's rebate). The v drift
      * is upwinded where central differences would lose monotonicity.
      */
-    PdeSolution2D solve_pde_2d(const PdeProblem1D &problem, const PdeModel2D &model, const PdeSettings2D &settings);
+    /**
+     * @param sensitivities  if set, one adjoint sweep of the discrete scheme
+     *        after the solve (#614): every ADI stage reversed, its line
+     *        solves transposed, the early-exercise split and projections on
+     *        their frozen active sets, filling PdeSensitivities2D. It stores
+     *        the values before each step (and the exercise multiplier).
+     * @param frozen_grid  if set, the solve takes these grids instead of
+     *        building them (x's anchor the spot at x = 0, v's anchor next to
+     *        v0); the value is read at v0 by the quadratic through the v
+     *        anchor and its two neighbours, which is the node's value when
+     *        v0 is on it. What a bump on a frozen grid reprices on.
+     */
+    PdeSolution2D solve_pde_2d(const PdeProblem1D &problem, const PdeModel2D &model, const PdeSettings2D &settings,
+                               PdeSensitivities2D *sensitivities = nullptr, const PdeGrid2D *frozen_grid = nullptr);
 
     struct SlvPdeSettings
     {

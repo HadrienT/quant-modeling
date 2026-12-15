@@ -4683,6 +4683,70 @@
         "title": "HestonFit",
         "type": "object"
       },
+      "HestonHullWhiteFit": {
+        "description": "model='heston_hull_white': Heston fitted to the stored surface under\nthe Hull-White rates and the two rates correlations, each quote priced\nby Grzelak-Oosterlee's H1-HW approximation (C++\nmarket/heston_calibration.hpp, calibrate_heston_hull_white).\niv_rmse / iv_worst: exact implied-vol errors of that approximation over\nthe fitted points, in vol (0.01 = one vol point).",
+        "properties": {
+          "feller": {
+            "description": "2 kappa theta > xi^2.",
+            "title": "Feller",
+            "type": "boolean"
+          },
+          "iv_rmse": {
+            "title": "Iv Rmse",
+            "type": "number"
+          },
+          "iv_worst": {
+            "title": "Iv Worst",
+            "type": "number"
+          },
+          "n_maturities": {
+            "title": "N Maturities",
+            "type": "integer"
+          },
+          "n_quotes": {
+            "title": "N Quotes",
+            "type": "integer"
+          },
+          "parameters": {
+            "description": "Every parameter of the model, Heston's and the rates', with its source.",
+            "items": {
+              "$ref": "#/components/schemas/ParameterSource"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "rho_bounds": {
+            "description": "The interval rho_{S,v} was fitted in: the (S, v, r) correlation matrix is positive semi-definite inside it.",
+            "items": {
+              "type": "number"
+            },
+            "title": "Rho Bounds",
+            "type": "array"
+          },
+          "rho_spot_rate_risk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RhoSpotRateRisk"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The price at other equity-rates correlations (hull_white.rho_spot_rate_risk, off by default)."
+          }
+        },
+        "required": [
+          "iv_rmse",
+          "iv_worst",
+          "n_quotes",
+          "n_maturities",
+          "feller",
+          "rho_bounds",
+          "parameters"
+        ],
+        "title": "HestonHullWhiteFit",
+        "type": "object"
+      },
       "HestonOverrides": {
         "description": "Hand-edited Heston parameters (issue 402): each one given replaces\nthe calibrated value, the others stay calibrated. Feller is reported,\nnot enforced.",
         "properties": {
@@ -5313,10 +5377,30 @@
           },
           "rho": {
             "default": 0.0,
-            "description": "Equity-rates correlation.",
+            "description": "Equity-rates correlation rho_{S,r}. 0 by default under model='hull_white'. Under model='heston_hull_white' the default is the historical estimate (weekly log returns of the ticker against weekly changes of the 5-year Treasury yield over two years; Bouzoubaa and Osseiran 2010, \u00a720.1.1: no traded instrument implies it, historical estimates are the best starting point); a value typed here overrides it.",
             "maximum": 1.0,
             "minimum": -1.0,
             "title": "Rho",
+            "type": "number"
+          },
+          "rho_historical": {
+            "default": false,
+            "description": "model='heston_hull_white' on a ticker: insist on the historical rho_{S,r} (weekly log returns of the ticker against weekly changes of the 5-year Treasury yield over two years, with its 95 % interval in the response), even if `rho` is set, and fail when the history is missing. Without it, the historical estimate is still the default, falling back to 0 with a warning when there is no history.",
+            "title": "Rho Historical",
+            "type": "boolean"
+          },
+          "rho_spot_rate_risk": {
+            "default": false,
+            "description": "model='heston_hull_white': also price at rho_{S,r} -/+ 0.2 and, when it is the historical estimate, at its 95 % interval's bounds, each on common random numbers with Heston re-fitted. Off by default: it adds 40 pricings and 4 calibrations, about 60 to 70 s on a five-year SPY product, beyond the pricing route's 20 s budget.",
+            "title": "Rho Spot Rate Risk",
+            "type": "boolean"
+          },
+          "rho_variance": {
+            "default": 0.0,
+            "description": "model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: no stored series gives the variance's history to estimate it from (de Graaf, Kandhai and Reisinger 2016, \u00a75.5, assume it zero for the same reason), and at 0 the H1-HW approximation the Heston fit uses is exact. Any other value gets a warning: H1-HW then approximates the coupling (Grzelak and Oosterlee 2011, \u00a73.2).",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": -1.0,
+            "title": "Rho Variance",
             "type": "number"
           },
           "sigma": {
@@ -6513,6 +6597,16 @@
               }
             ]
           },
+          "heston_hull_white": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HestonHullWhiteFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "leverage": {
             "anyOf": [
               {
@@ -6621,7 +6715,8 @@
               "heston",
               "slv",
               "rough_bergomi",
-              "hull_white"
+              "hull_white",
+              "heston_hull_white"
             ],
             "title": "Model",
             "type": "string"
@@ -6649,7 +6744,8 @@
               "heston",
               "slv",
               "rough_bergomi",
-              "hull_white"
+              "hull_white",
+              "heston_hull_white"
             ],
             "title": "Requested",
             "type": "string"
@@ -7144,6 +7240,30 @@
           "mean_out_of_sample_sharpe"
         ],
         "title": "Overfitting",
+        "type": "object"
+      },
+      "ParameterSource": {
+        "description": "One parameter of a calibrated model and where its value comes from.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "source"
+        ],
+        "title": "ParameterSource",
         "type": "object"
       },
       "Participation": {
@@ -9454,6 +9574,127 @@
         "title": "Report",
         "type": "object"
       },
+      "RhoSpotRateRisk": {
+        "description": "model='heston_hull_white': the price's sensitivity to the equity-rates\ncorrelation, which no traded instrument implies (Bouzoubaa and Osseiran\n2010, \u00a720.1.1: \"risk-related margins will need to be taken\").",
+        "properties": {
+          "base_rho": {
+            "title": "Base Rho",
+            "type": "number"
+          },
+          "independent_std_error": {
+            "description": "The standard error a difference of two independent runs of the base path count would have: what common random numbers save.",
+            "title": "Independent Std Error",
+            "type": "number"
+          },
+          "method": {
+            "description": "How the scenarios are priced: common random numbers, the Heston re-fitted by H1-HW at each correlation.",
+            "title": "Method",
+            "type": "string"
+          },
+          "replicates": {
+            "description": "Paired runs the standard errors are estimated from.",
+            "title": "Replicates",
+            "type": "integer"
+          },
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/RhoSpotRateScenario"
+            },
+            "title": "Scenarios",
+            "type": "array"
+          },
+          "seconds": {
+            "description": "Wall time of the scenarios.",
+            "title": "Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "base_rho",
+          "method",
+          "replicates",
+          "independent_std_error",
+          "scenarios",
+          "seconds"
+        ],
+        "title": "RhoSpotRateRisk",
+        "type": "object"
+      },
+      "RhoSpotRateScenario": {
+        "description": "The price at one bumped rho_{S,r} (heston_hull_white.py).",
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "npv minus the base price, on common random numbers.",
+            "title": "Change"
+          },
+          "change_std_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Monte-Carlo standard error of `change`, from paired replicates (same seed and paths at both correlations).",
+            "title": "Change Std Error"
+          },
+          "clamped": {
+            "default": false,
+            "description": "The bump was cut to keep |rho_{S,r}| <= 0.99.",
+            "title": "Clamped",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this scenario could not be priced (the Heston fit failed at that correlation): reported, not dropped.",
+            "title": "Error"
+          },
+          "label": {
+            "description": "'-0.2', '+0.2', '95 % low', '95 % high'.",
+            "title": "Label",
+            "type": "string"
+          },
+          "npv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The price there: the base price plus `change`.",
+            "title": "Npv"
+          },
+          "rho": {
+            "description": "The rho_{S,r} priced at, after clamping.",
+            "title": "Rho",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "rho"
+        ],
+        "title": "RhoSpotRateScenario",
+        "type": "object"
+      },
       "RiskEntry": {
         "description": "One model parameter's AAD sensitivity (blueprint/wp/17-aad.md \u00a713.1).\nPresent only when priced with greeks_method=\"aad\" -- unlike Greeks'\nfive fixed slots, a future model with a local-vol grid or a multi-asset\ncorrelation matrix reports here regardless of how many parameters it\nhas.",
         "properties": {
@@ -10596,7 +10837,7 @@
                 "type": "null"
               }
             ],
-            "description": "Parameters of model='hull_white' (defaults when omitted)."
+            "description": "Parameters of model='hull_white' and model='heston_hull_white' (defaults when omitted)."
           },
           "importance_sampling": {
             "default": false,
@@ -10644,7 +10885,7 @@
           },
           "model": {
             "default": "auto",
-            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products).",
+            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).",
             "enum": [
               "auto",
               "black_scholes",
@@ -10652,7 +10893,8 @@
               "heston",
               "slv",
               "rough_bergomi",
-              "hull_white"
+              "hull_white",
+              "heston_hull_white"
             ],
             "title": "Model",
             "type": "string"
@@ -11242,7 +11484,7 @@
                 "type": "null"
               }
             ],
-            "description": "Parameters of model='hull_white' (defaults when omitted)."
+            "description": "Parameters of model='hull_white' and model='heston_hull_white' (defaults when omitted)."
           },
           "importance_sampling": {
             "default": false,
@@ -11298,7 +11540,7 @@
           },
           "model": {
             "default": "auto",
-            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products).",
+            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).",
             "enum": [
               "auto",
               "black_scholes",
@@ -11306,7 +11548,8 @@
               "heston",
               "slv",
               "rough_bergomi",
-              "hull_white"
+              "hull_white",
+              "heston_hull_white"
             ],
             "title": "Model",
             "type": "string"
@@ -12134,6 +12377,12 @@
       },
       "SmileOut": {
         "properties": {
+          "absorbed": {
+            "default": 0.0,
+            "description": "Forward smile: share of the paths absorbed at 0 by the start date (SABR, beta < 1). The forward smile is conditional on the forward alive at t1. 0 for the spot smiles.",
+            "title": "Absorbed",
+            "type": "number"
+          },
           "forward": {
             "title": "Forward",
             "type": "number"
@@ -13634,6 +13883,7 @@
               "bachelier",
               "black",
               "sabr",
+              "sabr_pde",
               "hull_white"
             ],
             "title": "Key",

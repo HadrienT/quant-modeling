@@ -698,3 +698,19 @@ def test_without_the_cache_tool_nothing_is_pruned(tmp_path):
     out = io.StringIO()
     ta.prune_kernel_cache(tmp_path, ta.Console(None, False, out))
     assert out.getvalue() == ""
+
+
+def test_prettier_names_the_unformatted_files():
+    lines = [
+        "Checking formatting...",
+        "[warn] src/features/pricing/scripting/CompileSummary.tsx",
+        "[warn] src/shared/ui/compute-breakdown.test.tsx",
+        "[warn] Code style issues found in 2 files. Run Prettier with --write to fix.",
+    ]
+    out = ta.parse_prettier(lines, 1)
+    assert out.counts.startswith("2 file(s) not formatted")
+    assert any("CompileSummary.tsx" in l for f in out.failures for l in f.output)
+    assert (
+        ta.parse_prettier(["All matched files use Prettier code style!"], 0).counts
+        == "ok"
+    )

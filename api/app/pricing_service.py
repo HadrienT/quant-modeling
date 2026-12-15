@@ -82,7 +82,7 @@ def _steps_per_year(req, model: str, script: str = "", valuation_date=None) -> i
         from .stochastic_vol import SLV_STEPS_PER_YEAR
 
         return SLV_STEPS_PER_YEAR
-    if model != "heston":
+    if model not in ("heston", "heston_hull_white"):  # both step v by QE
         return DEFAULT_STEPS_PER_YEAR
     steps = HESTON_STEPS_PER_YEAR
     dates = [date.fromisoformat(d) for d in _SCRIPT_DATE.findall(script or "")]
@@ -2224,8 +2224,24 @@ def price_script(
             choice["calibration"] = None
         else:
             choice["calibration"]["rates_curve"] = label
+    if model == "heston_hull_white":
+        with phase("calibration"):
+            (hw_params, curve_times, curve_dfs, hhw_fit, hhw_extra) = (
+                _heston_hull_white_inputs(req, market, choice)
+            )
+        market_warnings = market_warnings + hhw_extra["warnings"]
+        heston = dict(hhw_fit.heston)
     leverage = list(sv.leverage_flat) if (sv is not None and model == "slv") else []
     rough = {"H": rv.H, "eta": rv.eta, "rho": rv.rho} if rv is not None else {}
+    if (
+        model == "heston_hull_white"
+        and req.model_overrides is not None
+        and not req.model_overrides.is_empty()
+    ):
+        raise ValueError(
+            "model='heston_hull_white' takes no model scenario: edit "
+            "hull_white.rho and hull_white.rho_variance instead"
+        )
     if req.model_overrides is not None and not req.model_overrides.is_empty():
         # A model scenario (issue #402): the calibrated parameters replaced
         # by hand, and what that costs against the market's quotes.
@@ -2248,7 +2264,7 @@ def price_script(
         sigma = [x * scale for x in sigma]
         leverage = [x * scale for x in leverage]
         vol = vol * scale if vol else vol
-        if model == "heston" and heston:
+        if model in ("heston", "heston_hull_white") and heston:
             heston = _scaled_heston(heston, scale)
 
     script, fixings = _fix_past(req, req.script, valuation_date, [spot], start_today)
@@ -2262,6 +2278,11 @@ def price_script(
 
         def run(greeks_method: str, second_order: bool, scheme: str, **over):
             cancellation.check()  # the QE price run, then the Euler risks run
+            # A scenario's own model and draws (the rho_{S,r} sensitivity)
+            run_heston = over.pop("heston", heston)
+            run_hw = over.pop("hull_white", hw_params)
+            run_paths = over.pop("n_paths", req.n_paths)
+            run_seed = over.pop("seed", req.seed)
             return qm.price_script(
                 script,
                 spot,
@@ -2272,8 +2293,8 @@ def price_script(
                 req.day_count,
                 req.fuzzy,
                 req.default_eps,
-                req.n_paths,
-                req.seed,
+                run_paths,
+                run_seed,
                 req.sampler,
                 greeks_method,
                 model,
@@ -2289,7 +2310,7 @@ def price_script(
                 ),
                 sigma,
                 _steps_per_year(req, model, script, valuation_date),
-                heston=heston,
+                heston=run_heston,
                 leverage_flat=leverage,
                 device=_device(req, model),
                 rng=req.rng.value,
@@ -2299,7 +2320,7 @@ def price_script(
                 rough_bergomi=rough,
                 xi_times=list(rv.xi_times) if rv is not None else [],
                 xi_values=list(rv.xi_values) if rv is not None else [],
-                hull_white=hw_params,
+                hull_white=run_hw,
                 curve_times=curve_times,
                 curve_dfs=curve_dfs,
                 curve_factor_basis=factor_basis,
@@ -2329,6 +2350,12 @@ def price_script(
             result = _qe_price_euler_risks(run, req.greeks_method, second, greeks_only)
         else:
             result = run(req.greeks_method, second, "euler")
+        if model == "heston_hull_white" and hhw_extra["risk"]:
+            choice["calibration"]["heston_hull_white"]["rho_spot_rate_risk"] = (
+                _rho_spot_rate_risk(
+                    run, market, hw_params, hhw_fit, hhw_extra, result, req
+                )
+            )
     result["warnings"] = (
         _hard_threshold_greeks(req, valuation_date, model, script, fixings)
         + market_warnings
@@ -2599,6 +2626,177 @@ def _hull_white_inputs(req) -> tuple:
     params = {"mean_reversion": hw.mean_reversion, "sigma": hw.sigma, "rho": hw.rho}
     label = f"{hw.currency} government curve of {curve.as_of.isoformat()}"
     return params, list(curve.times), list(curve.dfs), label, None
+
+
+def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
+    """model='heston_hull_white' (issue 616): the Hull-White rates as
+    model='hull_white' reads them (_hull_white_inputs: the curve, a and
+    sigma, swaption-calibrated on the SOFR curve), rho_{S,r} typed or
+    historical (the default) or typed, rho_{v,r} typed (0 by default), then
+    Heston fitted to the ticker's surface
+    under them (heston_hull_white.py). Fills `choice` with the fit, its
+    error and each parameter's source."""
+    from . import heston_hull_white
+
+    if req.greeks_method == "aad":
+        raise ValueError(
+            "model='heston_hull_white' prices only: its QE variance step has no "
+            "adjoint, so greeks_method must be 'none' (bump the inputs for risks)"
+        )
+    if market is None:
+        raise ValueError("model='heston_hull_white' requires a ticker")
+    hw = req.hull_white or HullWhiteInputs()
+    with phase("market"):
+        hw_params, curve_times, curve_dfs, label, rates_fit = _hull_white_inputs(req)
+    a, sigma = hw_params["mean_reversion"], hw_params["sigma"]
+    warnings: List[Dict] = []
+    interval: Optional[Tuple[float, float]] = None
+    # rho_{S,r}: the historical estimate by default (decided 2026-12-15,
+    # heston_hull_white.py), a typed `rho` overriding it.
+    typed_rho = "rho" in hw.model_fields_set and not hw.rho_historical
+    if typed_rho:
+        rho_sr, rho_sr_source = hw.rho, "typed"
+    else:
+        try:
+            rho = heston_hull_white.historical_spot_rate_correlation(
+                market.ticker, market.valuation_date
+            )
+            rho_sr, rho_sr_source = rho.value, rho.source
+            if rho.low is not None and rho.high is not None:
+                interval = (rho.low, rho.high)
+        except ValueError as exc:
+            if hw.rho_historical:
+                raise
+            # The default, not asked for: priced at 0, and said so.
+            rho_sr = 0.0
+            rho_sr_source = f"default 0: no historical estimate ({exc})"
+            warnings.append(
+                {
+                    "code": "rho_spot_rate_default",
+                    "severity": "warning",
+                    "message": (
+                        f"No history to estimate the correlation of {market.ticker} "
+                        "with the 5-year Treasury yield, so rho_S,r is 0. Type "
+                        "hull_white.rho to set it."
+                    ),
+                }
+            )
+    rho_vr = hw.rho_variance
+    rho_vr_source = (
+        "typed"
+        if "rho_variance" in hw.model_fields_set
+        else "default 0 (no stored history of the variance; H1-HW exact at 0; "
+        "de Graaf, Kandhai and Reisinger 2016, §5.5)"
+    )
+    try:
+        fit = heston_hull_white.calibrate(market, a, sigma, rho_sr, rho_vr)
+    except heston_hull_white.CalibrationUnavailable as exc:
+        raise ValueError(
+            f"model='heston_hull_white' cannot be calibrated: {exc}"
+        ) from exc
+    hw_params = {**hw_params, "rho": rho_sr, "rho_variance": rho_vr}
+    approx = heston_hull_white.rho_variance_warning(rho_vr, fit.heston["xi"])
+    if approx is not None:
+        warnings.append(approx)
+    if rates_fit is not None and rates_fit.calibrated:
+        rates_source = (
+            f"calibrated to the traded swaptions ({rates_fit.rmse_bp:.1f}bp rms)"
+        )
+    else:
+        rates_source = (
+            "typed" if {"mean_reversion", "sigma"} & hw.model_fields_set else "default"
+        )
+    surface = (
+        f"fitted to the {market.ticker} surface of "
+        f"{market.valuation_date.isoformat()} under these rates (H1-HW)"
+    )
+    params = [
+        *({"name": k, "value": v, "source": surface} for k, v in fit.heston.items()),
+        {"name": "mean_reversion", "value": a, "source": rates_source},
+        {"name": "sigma_r", "value": sigma, "source": rates_source},
+        {"name": "rho_spot_rate", "value": rho_sr, "source": rho_sr_source},
+        {"name": "rho_variance_rate", "value": rho_vr, "source": rho_vr_source},
+    ]
+    choice["calibration"]["rates_curve"] = label
+    choice["calibration"]["seconds"] = fit.seconds
+    choice["calibration"]["heston_hull_white"] = {
+        "iv_rmse": fit.iv_rmse,
+        "iv_worst": fit.iv_worst,
+        "n_quotes": fit.n_quotes,
+        "n_maturities": fit.n_maturities,
+        "feller": fit.feller,
+        "rho_bounds": list(fit.rho_bounds),
+        "parameters": params,
+    }
+    if rates_fit is not None:
+        choice["rates_calibration"] = rates_fit
+    if choice.get("code") == "user":
+        choice["reason"] = (
+            f"Chosen by hand. Heston fitted under Hull-White rates (a = {a:.4g}, "
+            f"sigma = {sigma * 1e4:.1f}bp) on the {label}, rho_S,r = {rho_sr:.2f}, "
+            f"rho_v,r = {rho_vr:.2f}: implied-vol RMSE {fit.iv_rmse * 100:.2f} "
+            f"vol points ({fit.iv_worst * 100:.2f} at worst). CPU only."
+        )
+    extra = {"warnings": warnings, "interval": interval, "risk": hw.rho_spot_rate_risk}
+    return hw_params, curve_times, curve_dfs, fit, extra
+
+
+def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict:
+    """The price at rho_{S,r} -/+ 0.2 and at the historical estimate's 95 %
+    interval bounds (heston_hull_white.rho_scenarios): common random numbers,
+    Heston re-fitted by H1-HW at each correlation. CPU, like the model."""
+    from . import heston_hull_white
+
+    start = time.perf_counter()
+    a, sigma, rho_vr = (
+        hw_params["mean_reversion"],
+        hw_params["sigma"],
+        fit.rho_variance_rate,
+    )
+    base_rho = fit.rho_spot_rate
+
+    def price(heston: Dict[str, float], rho: float, n_paths: int, seed: int) -> float:
+        return float(
+            run(
+                "none",
+                False,
+                "euler",
+                heston=heston,
+                hull_white={**hw_params, "rho": rho},
+                n_paths=n_paths,
+                seed=seed,
+            )["npv"]
+        )
+
+    def refit(rho: float) -> Dict[str, float]:
+        return dict(heston_hull_white.calibrate(market, a, sigma, rho, rho_vr).heston)
+
+    rows = heston_hull_white.paired_changes(
+        price,
+        refit,
+        dict(fit.heston),
+        base_rho,
+        heston_hull_white.rho_scenarios(base_rho, extra["interval"]),
+        req.n_paths,
+        req.seed,
+    )
+    npv = float(result["npv"])
+    for row in rows:
+        if "change" in row:
+            row["npv"] = npv + row["change"]
+    se = float(result.get("mc_std_error") or 0.0)
+    return {
+        "base_rho": base_rho,
+        "method": (
+            f"common random numbers ({heston_hull_white.RHO_REPLICATES} paired "
+            "runs of the same paths at both correlations), Heston re-fitted by "
+            "H1-HW at each correlation"
+        ),
+        "replicates": heston_hull_white.RHO_REPLICATES,
+        "independent_std_error": math.sqrt(2.0) * se,
+        "scenarios": rows,
+        "seconds": time.perf_counter() - start,
+    }
 
 
 def _sofr_market():

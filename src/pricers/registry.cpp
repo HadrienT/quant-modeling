@@ -10,6 +10,7 @@
 #include "quantModeling/pricers/adapters/equity_vanilla_american.hpp"
 #include "quantModeling/pricers/adapters/rates_short_rate.hpp"
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
+#include "quantModeling/pricers/adapters/forward_sabr.hpp"
 #include "quantModeling/pricers/adapters/fx.hpp"
 #include "quantModeling/pricers/adapters/commodity.hpp"
 #include "quantModeling/pricers/adapters/commodity_schwartz_smith.hpp"
@@ -318,6 +319,20 @@ namespace quantModeling
                 {InstrumentKind::VolatilitySwap, ModelKind::MertonJumpDiffusion, EngineKind::Analytic},
                 [](const PricingRequest &request)
                 { return price_volatility_swap_merton_analytic(std::get<RealisedVarianceMertonInput>(request.input)); });
+
+            // ── Option on a forward under shifted SABR (issue #632) ─────────
+            // Analytic: Hagan et al. 2002's expansion into Black-76. PDE: the
+            // model's own 2D PDE, no expansion (issue #500), for long expiries
+            // and large vol-of-vol, where the expansion drifts.
+
+            r.register_pricer(
+                {InstrumentKind::ForwardOption, ModelKind::SABR, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                { return price_forward_option_sabr_analytic(std::get<ForwardOptionSABRInput>(request.input)); });
+            r.register_pricer(
+                {InstrumentKind::ForwardOption, ModelKind::SABR, EngineKind::PDEFiniteDifference},
+                [](const PricingRequest &request)
+                { return price_forward_option_sabr_pde(std::get<ForwardOptionSABRInput>(request.input)); });
 
             // ── FX: Forward — Analytic ───────────────────────────────────────
 

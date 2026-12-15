@@ -3,15 +3,19 @@
 
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/models/equity/heston.hpp"
 #include "quantModeling/models/equity/last_step.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/hybrid/hull_white_equity_sim_model.hpp" // detail::gauss_legendre
 #include "quantModeling/models/rates/hull_white_curve.hpp"
 #include "quantModeling/models/simulation_model.hpp"
+#include "quantModeling/utils/inverse_normal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -19,6 +23,155 @@
 
 namespace quantModeling
 {
+
+    namespace detail
+    {
+        /**
+         * The two corrections of the Heston-Hull-White step's cross terms,
+         * functions of the variance V at a step's start, for one step length
+         * dt (issue 616). M(V) = E[int_0^dt sqrt(v_u) du | V] / dt is exact
+         * (heston_expected_sqrt_variance, integrated by Gauss-Legendre in w,
+         * u = dt w^2, so that the sqrt(u) of a start at 0 is smooth); QE's
+         * draw V'(z_v) gives the rest in closed form:
+         *
+         *  - copula = xi M dt / ((1 + kappa dt / 2) sqrt(dt) E[V' z_v]): the
+         *    spot reads int sqrt(v) dW_v as (1 + kappa dt / 2) V' / xi plus
+         *    what z_v does not move (Andersen's K_2, rho's part), so its
+         *    covariance with dW_v, which must be int sqrt(v) du, is (1 +
+         *    kappa dt / 2) E[V' z_v] sqrt(dt) / xi through QE's monotone map
+         *    z_v -> V' -- 2ab on the quadratic branch, (1/beta)
+         *    int_{Phi^-1(p)}^inf phi(z)^2 / Phi(-z) dz (Stein's lemma) on the
+         *    exponential one. Near V = 0 the map overstates it by up to 40 %
+         *    (on BENCHOP-SLV problem 3's variance); with xi -> 0 the factor
+         *    is 1 + O((kappa dt)^2). V' then has covariance xi M dt / (1 +
+         *    kappa dt / 2) with dW_v, xi int e^{-kappa (dt - u)} sqrt(v) du to
+         *    O(dt^2), as it should.
+         *  - trapezoid = M / E[(sqrt(V) + sqrt(V')) / 2]: the trapezoid of
+         *    int sqrt(v) / dt is biased low near 0 (sqrt is concave there),
+         *    E sqrt(V') = sqrt(a) (b (2 Phi(b) - 1) + 2 phi(b)) on the
+         *    quadratic branch and (1 - p) sqrt(pi / beta) / 2 on the
+         *    exponential one.
+         *
+         * Both are tabulated on log(1 + s), s = sqrt(V) / (xi sqrt(dt)), 256
+         * cells up to s = 100, linearly interpolated. Past s = 100 (V far
+         * above xi^2 dt, where v moves by its drift and its noise is a 1/s^2
+         * correction) both come in closed form from the mean path m(u) =
+         * theta + (V - theta) e^{-kappa u} instead:
+         *   int_0^dt sqrt(m(u)) du = sqrt(theta) dt + (2/kappa) (sqrt(V) - sqrt(m(dt))
+         *                            + sqrt(theta) ln((sqrt(m(dt)) + sqrt(theta)) / (sqrt(V) + sqrt(theta)))),
+         * E sqrt(V') ~ sqrt(m(dt)), and E[V' z_v] ~ sqrt(s2 dt) (QE's
+         * quadratic branch at b >> 1), s2 QE's variance of V'. At V = theta
+         * the trapezoid factor is then exactly 1: with xi -> 0 the step stays
+         * the exact Black-Scholes-Hull-White one.
+         */
+        struct HhwCouplingTable
+        {
+            static constexpr std::size_t kPoints = 256;
+            static constexpr double kSMax = 100.0;
+            double inv_scale = 0.0; ///< 1 / (xi sqrt(dt))
+            double kappa = 0.0, theta = 0.0, dt = 0.0, ekt = 0.0;
+            std::array<double, kPoints + 1> copula{}, trapezoid{};
+
+            /// The two factors past the table, from the mean path (see above).
+            void drift_factors(double v, double &copula_out, double &trapezoid_out) const
+            {
+                const double sv = std::sqrt(v), st = std::sqrt(theta);
+                const double m1 = theta + (v - theta) * ekt, w1 = std::sqrt(m1);
+                const double integral = st * dt + (2.0 / kappa) * (sv - w1 + st * std::log((w1 + st) / (sv + st)));
+                trapezoid_out = integral / (0.5 * dt * (sv + w1));
+                const double one_m = 1.0 - ekt;
+                // E[V' z_v] sqrt(dt) / xi = sqrt(s2 dt) / xi, s2 / xi^2 below.
+                const double s2_xi2 = v * ekt * one_m / kappa + theta * one_m * one_m / (2.0 * kappa);
+                copula_out = integral / ((1.0 + 0.5 * kappa * dt) * std::sqrt(s2_xi2 * dt));
+            }
+
+            void lookup(double v, double &copula_out, double &trapezoid_out) const
+            {
+                v = std::max(v, 0.0);
+                const double s = std::sqrt(v) * inv_scale;
+                if (!(s <= kSMax))
+                    return drift_factors(v, copula_out, trapezoid_out);
+                const double pos = std::log1p(s) / std::log1p(kSMax) * static_cast<double>(kPoints);
+                const std::size_t i = std::min(static_cast<std::size_t>(pos), kPoints - 1);
+                const double f = pos - static_cast<double>(i);
+                copula_out = copula[i] + f * (copula[i + 1] - copula[i]);
+                trapezoid_out = trapezoid[i] + f * (trapezoid[i + 1] - trapezoid[i]);
+            }
+
+            static HhwCouplingTable build(const mc::HestonParamsT<double> &h, double dt)
+            {
+                static constexpr std::array<double, 10> gx{
+                    0.0765265211334973, 0.2277858511416451, 0.3737060887154195, 0.5108670019508271,
+                    0.6360536807265150, 0.7463319064601508, 0.8391169718222188, 0.9122344282513259,
+                    0.9639719272779138, 0.9931285991850949};
+                static constexpr std::array<double, 10> gw{
+                    0.1527533871307258, 0.1491729864726037, 0.1420961093183820, 0.1316886384491766,
+                    0.1181945319615184, 0.1019301198172404, 0.0832767415767048, 0.0626720483341091,
+                    0.0406014298003869, 0.0176140071391521};
+                const auto gl = [&](auto f, double lo, double hi)
+                {
+                    const double m = 0.5 * (lo + hi), r = 0.5 * (hi - lo);
+                    double acc = 0.0;
+                    for (std::size_t i = 0; i < gx.size(); ++i)
+                        acc += gw[i] * (f(m - r * gx[i]) + f(m + r * gx[i]));
+                    return r * acc;
+                };
+                const double k = h.kappa, th = h.theta, xi = h.xi;
+                const double scale = xi * std::sqrt(dt);
+                HhwCouplingTable tab;
+                tab.inv_scale = 1.0 / scale;
+                const double ekt = std::exp(-k * dt), one_m = 1.0 - ekt;
+                tab.kappa = k;
+                tab.theta = th;
+                tab.dt = dt;
+                tab.ekt = ekt;
+                constexpr double inv_sqrt2pi = 0.39894228040143267794;
+                for (std::size_t j = 0; j <= kPoints; ++j)
+                {
+                    const double sv = // sqrt(V), log(1 + s) on a uniform grid
+                        scale * std::expm1(std::log1p(kSMax) * static_cast<double>(j) / static_cast<double>(kPoints));
+                    const double V = sv * sv;
+                    // M dt = int_0^dt E sqrt(v_u) du, u = dt w^2.
+                    const double M = gl([&](double w)
+                                        { return 2.0 * w * heston_expected_sqrt_variance(V, k, th, xi, dt * w * w); },
+                                        0.0, 1.0);
+                    // QE's moments (path_steps.hpp's qe_variance_step).
+                    const double m = th + (V - th) * ekt;
+                    const double s2 = V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k);
+                    const double psi = s2 / (m * m);
+                    double cov_z = 0.0, mean_sqrt = 0.0;
+                    if (psi <= mc::qe_psi_c())
+                    {
+                        const double inv = 1.0 / psi;
+                        const double b2 = 2.0 * inv - 1.0 + std::sqrt(2.0 * inv) * std::sqrt(2.0 * inv - 1.0);
+                        const double a = m / (1.0 + b2), b = std::sqrt(b2);
+                        cov_z = 2.0 * a * b;
+                        mean_sqrt = std::sqrt(a) * (b * std::erf(b / std::sqrt(2.0)) +
+                                                    2.0 * inv_sqrt2pi * std::exp(-0.5 * b2));
+                    }
+                    else
+                    {
+                        const double p = (psi - 1.0) / (psi + 1.0);
+                        const double beta = (1.0 - p) / m;
+                        const double zp = inverse_normal_cdf(p);
+                        // int_{zp}^inf phi(z)^2 / Phi(-z) dz, on panels of width 1.
+                        const auto g = [&](double z)
+                        { return std::exp(-z * z - std::log(0.5 * std::erfc(z / std::sqrt(2.0)))) *
+                                 inv_sqrt2pi * inv_sqrt2pi; };
+                        double hp = 0.0;
+                        for (int q = 0; q < 12; ++q)
+                            hp += gl(g, zp + q, zp + q + 1.0);
+                        cov_z = hp / beta;
+                        mean_sqrt = (1.0 - p) * 0.5 * std::sqrt(3.14159265358979323846 / beta);
+                    }
+                    tab.copula[j] = cov_z > 0.0 ? xi * M * std::sqrt(dt) / ((1.0 + 0.5 * k * dt) * cov_z) : 1.0;
+                    const double trap = 0.5 * (sv + mean_sqrt);
+                    tab.trapezoid[j] = trap > 0.0 ? M / trap : 1.0;
+                }
+                return tab;
+            }
+        };
+    } // namespace detail
 
     /// The three correlations of Heston-Hull-White: equity-variance (Heston's
     /// rho), equity-short rate and variance-short rate.
@@ -48,9 +201,10 @@ namespace quantModeling
      *  - The rates, exactly. (ΔW_r, x(t), ∫_s^t x) is Gaussian given x(s);
      *    its 3 × 3 covariance (moments by Gauss-Legendre at init, as
      *    HullWhiteEquitySimModel's) is factored with ΔW_r first, and
-     *    ΔW_r / √dt = ρ_{v,r} z_v + √(1 − ρ_{v,r}²) z_r⊥ is a standard normal:
-     *    whatever the correlations, the short rate and its integral have the
-     *    exact Hull-White law, on any grid, and today's curve is repriced.
+     *    ΔW_r / √dt = c z_v + √(1 − c²) z_r⊥ is a standard normal whatever
+     *    c, as long as c depends on the past only: the short rate and its
+     *    integral have the exact Hull-White law, on any grid, and today's
+     *    curve is repriced. c = ρ_{v,r} × the copula correction below.
      *  - The variance by Andersen's QE (path_steps.hpp's qe_variance_step,
      *    J. Comput. Finance 11(3), 2008), driven by z_v. Its draw is
      *    moment-matched, not exact: QE's own error.
@@ -75,31 +229,38 @@ namespace quantModeling
      * through (V' − V) / ξ, leaves an O((κ dt)²) error a step even then. With
      * σ_r → 0 it is Heston by QE.
      *
-     * The spot's part independent of v, given (V, V'):
-     *   β ∫√v dW_r⊥ + γ ∫√v dW_⊥ ≈ √dt (β m₁ z_r⊥ + √(β² (m₂ − m₁²) + γ² m₂) z_⊥),
-     * m₂ = (V + V')/2 and m₁ = (√V + √V')/2 the trapezoids of ∫v / dt and
-     * ∫√v / dt: its variance is Andersen's (1 − ρ_{S,v}²) m₂ dt, and its
-     * covariance with ΔW_r⊥ the trapezoid of β ∫√v du.
-     *
-     * Discretisation error, all of it in the equity-variance step:
-     *  - QE's moment matching of V' and its trapezoid for ∫v (Andersen
-     *    §3.2.4, the "heston" script model's QE error): first order in dt
-     *    when Feller's condition holds (testHestonHullWhite.cpp measures the
-     *    log-log slope against the exact price);
-     *  - the equity-rates cross term's trapezoid for ∫√v du, above;
-     *  - the variance-rates coupling through the Gaussian copula of z_v: the
-     *    covariance of V' with ΔW_r is that of the monotone map z_v → V' with
-     *    a correlated normal, ρ_{v,r} ξ √V dt to first order on QE's quadratic
-     *    branch only. Near v = 0 (the exponential branch, and m₁ far from
-     *    ∫√v / dt) both cross terms are off by O(1) on the steps that start
-     *    below ~ξ² dt, so with Feller's condition badly violated their error
-     *    vanishes slower than dt: BENCHOP-SLV problem 3's parameters (2κθ/ξ²
-     *    = 0.04) with ρ_{S,r} = −0.5, ρ_{v,r} = 0.5 moved the at-the-money
-     *    call by 0.13, then 0.09, per quartering of dt from 0.625 to 0.039
-     *    (2^20 paths, 2026-12-13), against 0.01 for its ρ_{S,r} = ρ_{v,r} = 0
-     *    version.
-     * With ρ_{S,r} = ρ_{v,r} = 0 only QE's own error remains (BENCHOP-SLV
-     * problem 3, reproduced within the noise).
+     * The two cross terms (issue 616). Near v = 0 -- the steps that start
+     * below ~ξ² dt, most of them when Feller's condition is badly violated
+     * -- both were off by O(1) of their size, ξ √dt × dt, so their error
+     * summed to O(√dt): on BENCHOP-SLV problem 3's parameters (2κθ/ξ² =
+     * 0.04) with ρ_{S,r} = −0.5, ρ_{v,r} = 0.5 the at-the-money call moved
+     * by 0.072, 0.070, 0.048, 0.030 per halving of dt from 0.625 (a log-log
+     * slope of 0.3). Each is now made exact in its mean given V, which is
+     * what a first-order weak scheme needs (the rest is O(dt²) a step);
+     * detail::HhwCouplingTable tabulates both corrections per step length.
+     *  - The variance-rates coupling: the covariance of V' with ΔW_r must be
+     *    ρ_{v,r} ξ E[∫√v du | V]. QE's monotone map z_v → V' coupled through
+     *    z_v gives ρ_{v,r} √dt E[V' z_v] instead (2ab√dt to first order on
+     *    the quadratic branch, 40 % too much at V = 0); c rescales ρ_{v,r} by
+     *    their ratio.
+     *  - The equity-rates cross term: the spot's independent part, given
+     *    (V, V'),
+     *      β ∫√v dW_r⊥ + γ ∫√v dW_⊥ ≈ √dt (L z_r⊥ + √((1 − ρ_{S,v}²) m₂ − L²) z_⊥),
+     *    m₂ = (V + V')/2 Andersen's trapezoid of ∫v / dt; its covariance with
+     *    ΔW_r, L √(1 − c²) dt, must be β √(1 − ρ_{v,r}²) ∫√v du, so
+     *    L = β √(1 − ρ_{v,r}²) m₁ / √(1 − c²) with m₁ the trapezoid
+     *    (√V + √V')/2 scaled to the exact mean of ∫√v / dt given V (the
+     *    trapezoid alone is biased low by up to 30 % near 0, √ being concave
+     *    there). L² is capped at (1 − ρ_{S,v}²) m₂, which keeps the total
+     *    variance, hence the martingale correction.
+     * The ratio also carries the (1 + κ dt / 2) through which the spot reads
+     * ∫√v dW_v from (V' − V) / ξ. With the corrections the error of the
+     * at-the-money put against dt = 1/32 is 0.209, 0.125, 0.060, 0.027 at
+     * dt = 2.5, 1.25, 0.625, 0.3125 (2^22 paths): a log-log slope of 0.99,
+     * first order (testHestonHullWhite.cpp); at dt = 0.625 the error fell
+     * from ~0.28 to 0.06. With ρ_{S,r} = ρ_{v,r} = 0
+     * there is no cross term, no table, and only QE's own error remains
+     * (BENCHOP-SLV problem 3, reproduced within the noise).
      *
      * Prices only (T = Real): QE has no adjoint form (its branch switch and
      * the atom at 0 make the pathwise derivatives discontinuous), so this
@@ -140,7 +301,6 @@ namespace quantModeling
                                    "semi-definite");
             rho_vr_ = rvr;
             beta_ = beta;
-            gamma2_ = std::max(0.0, gamma2);
         }
 
         const HullWhiteCurveModel &rates() const { return rates_; }
@@ -162,6 +322,8 @@ namespace quantModeling
             { return -std::expm1(-2.0 * a * v) / (2.0 * a); };
             steps_.clear();
             steps_.reserve(sim_timeline_.size());
+            tables_.clear();
+            table_of_dt_.clear();
             Time s = 0.0;
             for (const Time t : sim_timeline_)
             {
@@ -199,6 +361,15 @@ namespace quantModeling
                 st.i_w = sr * l20;
                 st.i_x = sr * l21;
                 st.i_i = sr * l22;
+                // The cross terms' corrections (detail::HhwCouplingTable), one
+                // table per distinct step length, when a cross term exists.
+                if (rho_vr_ != 0.0 || beta_ != 0.0)
+                {
+                    const auto [it, fresh] = table_of_dt_.try_emplace(st.dt, tables_.size());
+                    if (fresh)
+                        tables_.push_back(detail::HhwCouplingTable::build(heston_, st.dt));
+                    st.table = it->second;
+                }
                 steps_.push_back(st);
                 s = t;
             }
@@ -231,7 +402,15 @@ namespace quantModeling
                 const Step &st = steps_[k];
                 const double *z = gaussians.data() + kDraws * k;
                 const double z_v = z[0], z_rp = z[1], z_o = z[2], z_x = z[3], z_i = z[4];
-                const double z_w = rho_vr_ * z_v + s_vr_ * z_rp; // ΔW_r / √dt
+                // ΔW_r / √dt = c z_v + s z_r⊥, c = ρ_{v,r} × the copula's
+                // correction at V (a function of the past: ΔW_r stays an exact
+                // standard normal, independent of the past).
+                double copula = 1.0, trapezoid = 1.0;
+                if (st.table != kNoTable)
+                    tables_[st.table].lookup(v, copula, trapezoid);
+                const double c = std::clamp(rho_vr_ * copula, -1.0, 1.0);
+                const double s_r = std::sqrt(std::max(0.0, 1.0 - c * c));
+                const double z_w = c * z_v + s_r * z_rp;
                 const double I_step = x * st.G_step + st.mean_I + st.i_w * z_w + st.i_x * z_x + st.i_i * z_i;
                 x = x * st.decay + st.mean_x + st.x_w * z_w + st.x_x * z_x;
                 I += I_step;
@@ -239,12 +418,17 @@ namespace quantModeling
                 double mean = 0.0, sd = 0.0; // sd² = (1 − ρ_{S,v}²) dt m2, rebuilt below
                 mc::qe_variance_step(heston_, 1.0, 0.0, q_, v, st.dt, z_v, mean, sd);
                 // The spot's part independent of v, β ∫√v dW_r⊥ + γ ∫√v dW_⊥, given
-                // (V, V'): trapezoids m2 ≈ ∫v / dt and m1 ≈ ∫√v / dt, the first
-                // one Andersen's; Gaussian of variance (β² + γ²) m2 dt = sd².
+                // (V, V'): Gaussian of variance (β² + γ²) m2 dt = sd², m2 = Andersen's
+                // trapezoid of ∫v / dt, and of covariance β s_vr ∫√v du with ΔW_r,
+                // m1 ≈ ∫√v / dt the trapezoid scaled to its exact mean given V.
                 const double m2 = 0.5 * (v_start + v);
-                const double m1 = 0.5 * (std::sqrt(v_start) + std::sqrt(v));
-                const double own = std::sqrt(std::max(0.0, beta_ * beta_ * (m2 - m1 * m1) + gamma2_ * m2));
-                log_s += (log_p_prev - st.log_p) + I_step + mean + st.sqdt * (beta_ * m1 * z_rp + own * z_o);
+                const double m1 = trapezoid * 0.5 * (std::sqrt(v_start) + std::sqrt(v));
+                const double total = (1.0 - heston_.rho * heston_.rho) * m2;
+                double load = s_r > 0.0 ? beta_ * s_vr_ * m1 / s_r : 0.0; // on z_r⊥
+                if (load * load > total)
+                    load = std::copysign(std::sqrt(total), load);
+                const double own = std::sqrt(std::max(0.0, total - load * load));
+                log_s += (log_p_prev - st.log_p) + I_step + mean + st.sqdt * (load * z_rp + own * z_o);
                 log_p_prev = st.log_p;
 
                 const std::ptrdiff_t e = event_index_of_step_[k];
@@ -273,12 +457,14 @@ namespace quantModeling
 
       private:
         static constexpr std::size_t kDraws = 5;
+        static constexpr std::size_t kNoTable = static_cast<std::size_t>(-1);
 
         struct Step
         {
             double dt = 0.0, sqdt = 0.0, log_p = 0.0, y = 0.0;
             double decay = 1.0, G_step = 0.0, mean_x = 0.0, mean_I = 0.0;
             double x_w = 0.0, x_x = 0.0, i_w = 0.0, i_x = 0.0, i_i = 0.0;
+            std::size_t table = kNoTable; ///< into tables_, or none (no cross term)
         };
         struct Maturity
         {
@@ -322,13 +508,15 @@ namespace quantModeling
         HullWhiteCurveModel rates_;
         Time max_dt_;
         double rho_vr_ = 0.0, s_vr_ = 1.0; ///< ΔW_r = ρ_{v,r} z_v + s_vr z_r⊥
-        double beta_ = 0.0, gamma2_ = 0.0; ///< W_S = ρ_{S,v} W_v + β W_r⊥ + γ W_⊥
+        double beta_ = 0.0;                ///< W_S = ρ_{S,v} W_v + β W_r⊥ + γ W_⊥
 
         TimeLine timeline_, sim_timeline_;
         std::vector<SampleDef> defline_;
         std::vector<std::ptrdiff_t> event_index_of_step_;
         bool today_event_ = false;
         std::vector<Step> steps_;
+        std::vector<detail::HhwCouplingTable> tables_;
+        std::map<double, std::size_t> table_of_dt_;
         std::vector<EventMats> events_;
         std::vector<Real *> no_params_;
         std::vector<std::string> no_labels_;
