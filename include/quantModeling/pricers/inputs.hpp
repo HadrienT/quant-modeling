@@ -210,10 +210,12 @@ namespace quantModeling
         int time_steps = 200;
         PdeScheme scheme = PdeScheme::Auto;
         /// Vega (a parallel shift of the local vol) and rho (the rate, the
-        /// forward moving with it), by the adjoint of the scheme (#568).
+        /// forward moving with it, cash dividends' amounts held fixed:
+        /// #618), by the adjoint of the scheme (#568).
         bool compute_greeks = true;
         /// With compute_greeks, the adjoint's whole report in
-        /// PricingResult::risks: "rate", "div" (the dividend rho), and "vol"
+        /// PricingResult::risks: "rate", "div" (the dividend rho, cash
+        /// amounts held fixed as for rho), and "vol"
         /// for a flat vol or "lvol[i,j]" per node of the surface (K_grid[i],
         /// T_grid[j]), whose sum is the vega. Under the 2D PDE
         /// (PdeStochVolInput, #614): "v0", "kappa", "theta", "xi", "rho",

@@ -78,6 +78,37 @@ namespace quantModeling
         return ForwardCurve(spot_, std::move(discount), times_, std::move(forwards));
     }
 
+    ForwardCurve ForwardCurve::shifted_fixed_cash(Real rate_shift, Real dividend_shift) const
+    {
+        if (cash_times_.empty())
+            return shifted(rate_shift, dividend_shift);
+        return cash_dividend_forward_curve(spot_, cash_rate_ + rate_shift, cash_dividend_ + dividend_shift,
+                                           cash_times_, cash_amounts_, cash_horizon_);
+    }
+
+    Real ForwardCurve::carry_sensitivity(Time t) const
+    {
+        if (carry_sens_.empty())
+            return t;
+        // log_forward()'s interpolation, applied to d ln F / d mu on the
+        // pillars: the derivative of what forward(t) returns.
+        if (t <= 0.0)
+            return 0.0;
+        const std::size_t n = times_.size();
+        if (t <= times_.front())
+            return carry_sens_.front() * t / times_.front();
+        if (t >= times_.back())
+        {
+            const Real slope = n == 1 ? carry_sens_[0] / times_[0]
+                                      : (carry_sens_[n - 1] - carry_sens_[n - 2]) / (times_[n - 1] - times_[n - 2]);
+            return carry_sens_.back() + slope * (t - times_.back());
+        }
+        const auto it = std::upper_bound(times_.begin(), times_.end(), t);
+        const std::size_t idx = static_cast<std::size_t>(std::distance(times_.begin(), it));
+        const Real w = (t - times_[idx - 1]) / (times_[idx] - times_[idx - 1]);
+        return (1.0 - w) * carry_sens_[idx - 1] + w * carry_sens_[idx];
+    }
+
     Real ForwardCurve::log_forward(Time t) const
     {
         if (flat_)
@@ -170,7 +201,10 @@ namespace quantModeling
         std::vector<Real> forwards;
         pillars.reserve(2 * times.size() + 1);
         forwards.reserve(2 * times.size() + 1);
-        Real pv = 0.0; // sum of D_i e^{-mu t_i} paid so far
+        std::vector<Real> carry_sens; // d ln F / d mu on each pillar, the amounts held
+        carry_sens.reserve(2 * times.size() + 1);
+        Real pv = 0.0;  // sum of D_i e^{-mu t_i} paid so far
+        Real tpv = 0.0; // sum of t_i D_i e^{-mu t_i}: -d pv / d mu
         Time prev = 0.0;
         for (std::size_t i = 0; i < times.size(); ++i)
         {
@@ -181,10 +215,13 @@ namespace quantModeling
                 throw InvalidInput("cash_dividend_forward_curve: dividend amounts must be finite and >= 0");
             pillars.push_back(t);
             forwards.push_back(std::exp(mu * t) * (spot - pv));
+            carry_sens.push_back(t + tpv / (spot - pv));
             pv += amounts[i] * std::exp(-mu * t);
+            tpv += t * amounts[i] * std::exp(-mu * t);
             const Time ta = t + kCashDividendGap;
             pillars.push_back(ta);
             forwards.push_back(std::exp(mu * ta) * (spot - pv));
+            carry_sens.push_back(ta + tpv / (spot - pv));
             if (!(forwards.back() > 0.0))
                 throw InvalidInput("cash_dividend_forward_curve: the dividends exceed the forward");
             prev = ta;
@@ -192,7 +229,15 @@ namespace quantModeling
         const Time last = std::max(prev, std::max(horizon, Time(0.0))) + 1.0;
         pillars.push_back(last);
         forwards.push_back(std::exp(mu * last) * (spot - pv));
-        return ForwardCurve(spot, DiscountCurve(rate), std::move(pillars), std::move(forwards));
+        carry_sens.push_back(last + tpv / (spot - pv));
+        ForwardCurve curve(spot, DiscountCurve(rate), std::move(pillars), std::move(forwards));
+        curve.cash_rate_ = rate;
+        curve.cash_dividend_ = dividend;
+        curve.cash_times_ = times;
+        curve.cash_amounts_ = amounts;
+        curve.cash_horizon_ = horizon;
+        curve.carry_sens_ = std::move(carry_sens);
+        return curve;
     }
 
 } // namespace quantModeling

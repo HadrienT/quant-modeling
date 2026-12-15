@@ -55,8 +55,13 @@ namespace quantModeling::pde
     /// A cash dividend on a grid x = ln(S/F(t)): the values just before the
     /// ex-date, U(t-, x), from those just after, U(t+, x'), where the spot
     /// drops by D = F(t-) - F(t+) whatever its level:
-    /// F(t+) e^{x'} = max(F(t-) e^x - D, 0). Linear in y = e^x, the end
-    /// cells' lines extended beyond the grid (exact for the linear-in-S
+    /// F(t+) e^{x'} = max(F(t-) e^x - D, 0). Cubic in y = e^x (Lagrange
+    /// on the four nodes around the image) inside the grid, so that the
+    /// interpolation error, fourth order in the cell, stays below the
+    /// scheme's second order on every grid (#613; linear, it decayed as
+    /// h^2 only once the cells were well below D, which threw the
+    /// discretisation bias off by a factor 3 to 8); linear on the end cells,
+    /// their lines extended beyond the grid (exact for the linear-in-S
     /// tails), as shift_values.
     void cash_dividend_values(const Grid1D &grid, std::vector<Real> &u, Real forward_before, Real forward_after);
 
