@@ -31,7 +31,7 @@ def store(monkeypatch):
 
 @pytest.mark.parametrize("model", ["local_vol", "heston", "slv"])
 def test_every_surface_model_simulates_from_a_ticker(store, model):
-    out = simulation.simulate_model(
+    out = simulation._simulate_model(
         ModelPathRequest(model=model, ticker="TEST", ttm=1.0, n_steps=12, n_paths=200)
     )
     assert out.model == SimulationModel(model)
@@ -43,7 +43,7 @@ def test_every_surface_model_simulates_from_a_ticker(store, model):
 
 
 def test_heston_runs_on_typed_parameters_without_a_ticker():
-    out = simulation.simulate_model(
+    out = simulation._simulate_model(
         ModelPathRequest(
             model="heston",
             spot=50.0,
@@ -63,7 +63,7 @@ def test_local_vol_and_slv_refuse_to_run_without_a_ticker():
 
 
 def test_calibration_reports_the_heston_fit_and_the_leverage(store):
-    out = simulation.calibrate(
+    out = simulation._calibrate_model(
         SimulationCalibrateRequest(ticker="TEST", model="slv", ttm=1.0, rate=0.03)
     )
     assert out.heston.iv_rmse < 0.02 and -1 < out.heston.rho < 0
@@ -80,7 +80,7 @@ def test_a_missing_chain_is_a_422_naming_what_is_missing(monkeypatch):
 
     monkeypatch.setattr(market_snapshot, "local_vol_market", missing)
     with pytest.raises(HTTPException) as e:
-        simulation.calibrate(
+        simulation._calibrate_model(
             SimulationCalibrateRequest(ticker="ZZZ", model="heston", ttm=1.0)
         )
     assert e.value.status_code == 422 and "ZZZ" in e.value.detail

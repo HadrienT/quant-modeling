@@ -395,3 +395,98 @@ def test_a_trade_older_than_the_lookback_is_converted_at_its_trade_date_fx():
     assert math.isfinite(snap.total_pnl)
     points, _ = pv.history(pf, date(2026, 1, 1), END)
     assert points[-1].cumulative_pnl == pytest.approx(snap.total_pnl, abs=1e-8)
+
+
+# ── A day without a mark (#173) ──────────────────────────────────────────────
+
+
+def _without_marks(monkeypatch, instrument_id: str, missing: set):
+    """AAA cannot be marked on the `missing` days, as when its close or a
+    derivative's input is absent."""
+    real = pv.mark
+
+    def mark(instrument, d, md, today=None):
+        if instrument.id == instrument_id and d in missing:
+            return pv.Mark(None, "EUR", note="no close stored")
+        return real(instrument, d, md, today)
+
+    monkeypatch.setattr(pv, "mark", mark)
+
+
+# A Friday and a Monday without a mark; the Monday carries a sale.
+GAP = {date(2026, 7, 3), date(2026, 7, 6)}
+
+
+def test_a_day_without_a_mark_does_not_break_the_daily_pnl_chain(monkeypatch):
+    pf = _equity_pf()
+    full, _ = pv.history(pf, START, END)
+    _without_marks(monkeypatch, "EQ:AAA", GAP)
+    gapped, warnings = pv.history(pf, START, END)
+    by_day = {p.date: p for p in gapped}
+    full_by_day = {p.date: p for p in full}
+    for d in GAP:
+        assert by_day[d].daily_pnl is None and by_day[d].market_value is None
+    after = by_day[date(2026, 7, 7)]
+    # measured from Thursday's value, with Monday's sale in its cash flows:
+    # the P&L of the three days the full history has, to rounding
+    assert after.pnl_since == date(2026, 7, 2)
+    assert after.daily_pnl == pytest.approx(
+        sum(full_by_day[d].daily_pnl for d in sorted(GAP) + [date(2026, 7, 7)]),
+        abs=1e-8,
+    )
+    # every other day is untouched, and the chain still ends on the total P&L
+    for d, p in by_day.items():
+        if d not in GAP and d != date(2026, 7, 7):
+            assert p.pnl_since is None
+            assert p.daily_pnl == pytest.approx(full_by_day[d].daily_pnl, abs=1e-8)
+    assert gapped[-1].cumulative_pnl == pytest.approx(full[-1].cumulative_pnl, abs=1e-8)
+    assert gapped[-1].cumulative_pnl == pytest.approx(
+        pv.snapshot(pf, END).total_pnl, abs=1e-8
+    )
+    assert any("2026-07-03" in w and "2026-07-06" in w for w in warnings)
+
+
+def test_a_window_opening_on_an_unmarked_day_restarts_from_the_total_pnl(
+    monkeypatch,
+):
+    pf = _equity_pf()
+    _without_marks(monkeypatch, "EQ:AAA", {date(2026, 8, 19)})
+    points, _ = pv.history(pf, date(2026, 8, 20), END)
+    assert points[0].daily_pnl is None
+    assert points[0].cumulative_pnl == pytest.approx(
+        pv.snapshot(pf, date(2026, 8, 20)).total_pnl, abs=1e-8
+    )
+    assert points[-1].cumulative_pnl == pytest.approx(
+        pv.snapshot(pf, END).total_pnl, abs=1e-8
+    )
+
+
+def test_the_snapshot_day_pnl_runs_from_the_last_mark(monkeypatch):
+    pf = _equity_pf()
+    full, _ = pv.history(pf, START, END)
+    full_by_day = {p.date: p for p in full}
+    _without_marks(monkeypatch, "EQ:AAA", GAP)
+    snap = pv.snapshot(pf, date(2026, 7, 7))
+    aaa = next(p for p in snap.positions if p.instrument_id == "EQ:AAA")
+    assert aaa.day_pnl_since == date(2026, 7, 2)
+    assert aaa.day_pnl_base == pytest.approx(
+        sum(full_by_day[d].daily_pnl for d in sorted(GAP) + [date(2026, 7, 7)]),
+        abs=1e-8,
+    )
+    assert snap.day_pnl == pytest.approx(aaa.day_pnl_base, abs=1e-12)
+    assert any("measured from its last mark, on 2026-07-02" in w for w in snap.warnings)
+    # marked the day before: nothing to bridge
+    plain = pv.snapshot(pf, date(2026, 7, 2))
+    assert all(p.day_pnl_since is None for p in plain.positions)
+
+
+def test_the_snapshot_day_pnl_does_not_reach_back_past_a_week(monkeypatch):
+    pf = _equity_pf()
+    long_gap = {d for d in pv.business_days(date(2026, 6, 22), date(2026, 7, 6))}
+    _without_marks(monkeypatch, "EQ:AAA", long_gap)
+    aaa = next(
+        p
+        for p in pv.snapshot(pf, date(2026, 7, 7)).positions
+        if p.instrument_id == "EQ:AAA"
+    )
+    assert aaa.day_pnl_base is None and aaa.day_pnl_since is None

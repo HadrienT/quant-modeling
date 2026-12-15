@@ -52,7 +52,7 @@ import pandas as pd
 import quantmodeling as qm
 
 from .fixings import OnOrBefore
-from . import db, fx, portfolio_rates, portfolio_scripts, rates, valuation
+from . import cancellation, db, fx, portfolio_rates, portfolio_scripts, rates, valuation
 from .portfolio_ledger import Holding, QTY_EPS, sorted_trades
 from . import portfolio_models
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
@@ -460,7 +460,8 @@ def prefetch_marks(pf: Portfolio, days: List[date], md: MarketData) -> None:
         md.curve(spec.currency)
     if len(jobs) > 1:
         with ThreadPoolExecutor(min(WORKERS, len(jobs))) as ex:
-            list(ex.map(lambda j: mark(j[0], j[1], md), jobs))
+            # bound: a mark not started yet stops once the route gave up (#358)
+            list(ex.map(cancellation.bind(lambda j: mark(j[0], j[1], md)), jobs))
 
 
 # ── Snapshot ─────────────────────────────────────────────────────────────────
@@ -487,6 +488,9 @@ class PositionView:
     greeks: Dict[str, Optional[float]]
     note: Optional[str]
     model: Optional[ModelInfo] = None
+    #: The day P&L is measured from this earlier mark when the previous
+    #: business day could not be marked (None: from the previous business day).
+    day_pnl_since: Optional[date] = None
 
 
 @dataclass
@@ -551,7 +555,6 @@ def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Sna
     by_id = {i.id: i for i in pf.instruments}
     holding, base_holding = _replay_base(pf, as_of, md)
     prev = previous_business_day(as_of)
-    prev_holdings = {k: v.quantity for k, v in _holdings_at(pf, prev).items()}
     warnings: List[str] = []
     views: List[PositionView] = []
     for iid, h in holding.items():
@@ -570,11 +573,14 @@ def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Sna
             if mv is None or fx_rate is None
             else mv * fx_rate - hb.average_cost * h.quantity
         )
-        day = _day_pnl(
-            pf, inst, as_of, prev, h.quantity, prev_holdings.get(iid, 0.0), md
-        )
+        day, since = _day_pnl(pf, inst, as_of, prev, h.quantity, md)
         if m.note and abs(h.quantity) > QTY_EPS:
             warnings.append(f"{inst.label or iid}: {m.note}")
+        if since is not None:
+            warnings.append(
+                f"{inst.label or iid}: no mark on {prev.isoformat()}, its day P&L "
+                f"is measured from its last mark, on {since.isoformat()}."
+            )
         views.append(
             PositionView(
                 iid,
@@ -596,6 +602,7 @@ def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Sna
                 m.greeks,
                 m.note,
                 m.model,
+                since,
             )
         )
     if pf.positions:
@@ -648,16 +655,40 @@ def _flows_base(
     )
 
 
-def _day_pnl(pf, inst, d, prev, qty_d, qty_prev, md) -> Optional[float]:
+#: How many business days before the previous one a day P&L looks back for
+#: the position's last mark when the previous business day has none.
+BRIDGE_DAYS = 5
+
+
+def _quantity_at(pf: Portfolio, inst_id: str, d: date) -> float:
+    h = _holdings_at(pf, d).get(inst_id)
+    return h.quantity if h else 0.0
+
+
+def _day_pnl(pf, inst, d, prev, qty_d, md) -> Tuple[Optional[float], Optional[date]]:
+    """The position's P&L of day d, from its value at the previous business
+    day's close plus the trades of the days in between. A previous day
+    without a mark does not break the chain: the P&L is then measured from
+    the last mark within BRIDGE_DAYS business days before it, and that date
+    is returned (None when the previous business day was marked)."""
     v1 = _value_base(inst, qty_d, d, md, pf.base_currency)
-    v0 = _value_base(inst, qty_prev, prev, md, pf.base_currency)
-    if v1 is None or v0 is None:
-        return None
+    if v1 is None:
+        return None, None
+    anchor = prev
+    for _ in range(BRIDGE_DAYS + 1):
+        v0 = _value_base(
+            inst, _quantity_at(pf, inst.id, anchor), anchor, md, pf.base_currency
+        )
+        if v0 is not None:
+            break
+        anchor = previous_business_day(anchor)
+    else:
+        return None, None
     flows = sum(
         _flows_base(pf, inst.id, day, md, _ccy(inst, md))
-        for day in _days_between(prev, d)
+        for day in _days_between(anchor, d)
     )
-    return v1 - v0 + flows
+    return v1 - v0 + flows, (None if anchor == prev else anchor)
 
 
 def _days_between(prev: date, d: date):
@@ -678,6 +709,10 @@ class HistoryPoint:
     market_value: Optional[float]
     daily_pnl: Optional[float]
     cumulative_pnl: Optional[float]
+    #: The daily P&L is measured from this earlier day's value when the
+    #: business days in between could not be marked (None: from the
+    #: previous business day).
+    pnl_since: Optional[date] = None
 
 
 def business_days(start: date, end: date) -> List[date]:
@@ -704,29 +739,47 @@ def history(
     warnings: List[str] = []
     prev = previous_business_day(days[0])
     prefetch_marks(pf, [prev] + days, md)
-    prev_value = _portfolio_value(pf, prev, md, by_id)
+    # The last marked day and its value: a day without a mark does not break
+    # the chain, the next marked day's P&L is measured from the last mark
+    # (its trades and those of the unmarked days included).
+    anchor, anchor_value = prev, _portfolio_value(pf, prev, md, by_id)
     points: List[HistoryPoint] = []
     cumulative = snapshot(pf, prev).total_pnl if prev >= first else 0.0
+    instrument_ids = {t.instrument_id for t in pf.transactions}
     for d in days:
+        cancellation.check()
         value = _portfolio_value(pf, d, md, by_id)
-        flows = sum(
-            _flows_base(pf, t_id, day, md, _ccy(by_id[t_id], md))
-            for t_id in {t.instrument_id for t in pf.transactions}
-            for day in _days_between(prev, d)
-        )
-        if value is None or prev_value is None:
-            pnl = None
+        if value is None:
+            points.append(HistoryPoint(d, None, None, None))
+            continue
+        if anchor_value is None:
+            # Nothing marked since the window opened: no day P&L to chain
+            # from, the cumulative P&L restarts from this day's total.
+            cumulative = snapshot(pf, d).total_pnl
+            points.append(HistoryPoint(d, value, None, cumulative))
         else:
-            pnl = value - prev_value + flows
+            flows = sum(
+                _flows_base(pf, t_id, day, md, _ccy(by_id[t_id], md))
+                for t_id in instrument_ids
+                for day in _days_between(anchor, d)
+            )
+            pnl = value - anchor_value + flows
             cumulative += pnl
-        points.append(
-            HistoryPoint(d, value, pnl, cumulative if pnl is not None else None)
+            since = None if anchor == previous_business_day(d) else anchor
+            points.append(HistoryPoint(d, value, pnl, cumulative, since))
+        anchor, anchor_value = d, value
+    unmarked = [p.date for p in points if p.market_value is None]
+    if unmarked:
+        span = (
+            unmarked[0].isoformat()
+            if len(unmarked) == 1
+            else f"{len(unmarked)} days, from {unmarked[0].isoformat()} to "
+            f"{unmarked[-1].isoformat()}"
         )
-        prev, prev_value = d, value
-    if any(p.daily_pnl is None for p in points):
         warnings.append(
-            "Some days have no P&L: a position could not be marked on them "
-            "(no close stored, or a derivative past its expiry without a settlement trade)."
+            f"No P&L on {span}: a position could not be marked "
+            "(no close stored, or a derivative past its expiry without a settlement trade). "
+            "The next marked day's P&L is measured from the last mark."
         )
     return points, warnings
 
@@ -854,6 +907,10 @@ METHODOLOGY = [
             "business day + the day's cash flows (what trades paid or received). A past "
             "day's derivative marks are computed once and kept, like a desk's official "
             "end-of-day marks, not recomputed each time.",
+            "A day on which a position cannot be marked has no P&L, and it does not "
+            "break the chain: the next marked day's P&L is measured from the last "
+            "mark, with the cash flows of the days in between, so the daily P&L still "
+            "sums to the total P&L. The page names the days without a mark.",
         ],
     ),
 ]

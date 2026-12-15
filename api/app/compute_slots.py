@@ -1,0 +1,135 @@
+"""Computing slots shared by every heavy route (issues #347, #358).
+
+The pricing routes, and since #358 the xVA, simulation, local-vol surface
+and portfolio valuation routes, compute in one pool of QM_PRICING_SLOTS
+slots. Without a bound every request ran at once on the container's 2 CPUs
+and 2 GB, each slower and all their memory added up -- and a bound on the
+pricings alone still let an xVA or a portfolio history run beside three of
+them.
+
+`run()` gives a request its slot, its timeout and its cancellation flag:
+
+- no slot within QM_PRICING_SLOT_WAIT_S (10 s): 429, the server is busy;
+- past its timeout, counted from when it has its slot: 408, and the flag is
+  set, so the computation stops at its next check (cancellation.py) instead
+  of running on with nobody waiting; it keeps its slot until it has stopped;
+- the computation is marked GPU-busy (gpu_pool.busy), so the idle trim of
+  the GPU memory pools waits for it.
+
+The long computations that already go through the task queue (tasks.py:
+backtest, VaR) keep their queue: they answer at once with a task id.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+import time
+from typing import Callable, Optional, TypeVar
+
+from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
+
+from . import cancellation, gpu_pool
+from .logging_utils import get_logger
+
+#: A pricing's computing time, from when it has a slot, before a 408.
+PRICING_TIMEOUT_S = 20.0
+#: The other heavy routes' (an xVA, a portfolio's history, a calibration):
+#: the front end's long timeout (LONG_TIMEOUT_MS, web/src/shared/api/client.ts),
+#: past which no page waits for the answer any more. A computation that
+#: finished before #358 still does; one that ran longer was already
+#: abandoned by its page, and now stops instead of holding its slot.
+LONG_TIMEOUT_S = 120.0
+#: Computations at once (issue #347). Three: two CPU-heavy ones side by
+#: side, and a third, usually on the GPU, which needs little CPU.
+SLOTS = int(os.environ.get("QM_PRICING_SLOTS") or 3)
+#: How long a computation waits for a slot before a 429 (the server is busy).
+SLOT_WAIT_S = float(os.environ.get("QM_PRICING_SLOT_WAIT_S") or 10)
+#: Held by the worker thread for as long as it computes -- past a 408 too, so
+#: an abandoned computation still counts until it has stopped.
+slots = threading.BoundedSemaphore(SLOTS)
+
+_T = TypeVar("_T")
+logger = get_logger()
+
+
+class Busy(Exception):
+    """Every slot stayed taken for SLOT_WAIT_S."""
+
+
+async def run(
+    func: Callable[..., _T],
+    *args,
+    slot: bool = True,
+    timeout_s: Optional[float] = None,
+    what: str = "computation",
+) -> _T:
+    """`func(*args)` in a worker thread, once it has one of the slots
+    (`slot=False`: a parse, no slot), within `timeout_s` of computing
+    (LONG_TIMEOUT_S when None). No
+    slot within SLOT_WAIT_S: 429. Past the timeout: 408, and the
+    computation's cancellation flag is set, so it stops at its next check;
+    it keeps its slot until it has stopped. `what` names the computation in
+    the error messages ("pricing", "xVA"...)."""
+    if timeout_s is None:
+        timeout_s = LONG_TIMEOUT_S
+    flag = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def _start_the_clock() -> None:
+        try:
+            timeout.reschedule(loop.time() + timeout_s)
+        except RuntimeError:  # the job already finished and the block exited
+            pass
+
+    # released on the semaphore it was taken from, even if the pool is
+    # replaced meanwhile (the tests do)
+    pool = slots
+
+    def job() -> _T:
+        if slot and not pool.acquire(timeout=SLOT_WAIT_S):
+            raise Busy()
+        try:
+            if flag.is_set():  # abandoned while it waited
+                raise cancellation.Cancelled("abandoned before it started")
+            # the computing time starts now, not when the request came
+            loop.call_soon_threadsafe(_start_the_clock)
+            with gpu_pool.busy():
+                return cancellation.run_with(
+                    flag, func, *args, deadline=time.perf_counter() + timeout_s
+                )
+        finally:
+            if slot:
+                pool.release()
+
+    try:
+        # first the wait for a slot (the job gives up on its own at
+        # SLOT_WAIT_S), then the job moves the deadline
+        async with asyncio.timeout(SLOT_WAIT_S + 5.0) as timeout:
+            return await run_in_threadpool(job)
+    except Busy as exc:
+        logger.warning("%s refused: every slot busy", what, extra={"slots": SLOTS})
+        server = "pricing server" if what == "pricing" else "server"
+        raise HTTPException(
+            status_code=429,
+            detail=f"The {server} is busy: every computing slot ({SLOTS}) is taken. "
+            "Retry in a few seconds.",
+        ) from exc
+    except TimeoutError as exc:
+        flag.set()
+        if what == "pricing":
+            detail = (
+                f"Pricing timed out after {timeout_s:g} seconds. "
+                "Reduce paths or grid steps and retry."
+            )
+        else:
+            detail = (
+                f"The {what} timed out after {timeout_s:g} seconds. "
+                "Make the request smaller and retry."
+            )
+        raise HTTPException(status_code=408, detail=detail) from exc
+    except BaseException:
+        flag.set()  # the request went away: nobody reads the result
+        raise

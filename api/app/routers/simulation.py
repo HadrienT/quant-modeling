@@ -25,7 +25,8 @@ import quantmodeling as qm
 from fastapi import APIRouter, HTTPException
 
 from .. import (
-    gpu_pool,
+    cancellation,
+    compute_slots,
     market_snapshot,
     simulation_market,
     stochastic_vol,
@@ -58,7 +59,11 @@ router = APIRouter(prefix="/api/simulation", tags=["simulation"])
 
 
 @router.post("/paths/black-scholes", response_model=SimulationPathsResponse)
-def simulate_black_scholes(req: BSPathRequest) -> SimulationPathsResponse:
+async def simulate_black_scholes(req: BSPathRequest) -> SimulationPathsResponse:
+    return await compute_slots.run(_simulate_black_scholes, req, what="simulation")
+
+
+def _simulate_black_scholes(req: BSPathRequest) -> SimulationPathsResponse:
     result = qm.simulate_black_scholes_paths(
         spot=req.spot,
         rate=req.rate,
@@ -77,7 +82,11 @@ def simulate_black_scholes(req: BSPathRequest) -> SimulationPathsResponse:
 
 
 @router.post("/paths/sabr", response_model=SimulationPathsResponse)
-def simulate_sabr(req: SABRPathRequest) -> SimulationPathsResponse:
+async def simulate_sabr(req: SABRPathRequest) -> SimulationPathsResponse:
+    return await compute_slots.run(_simulate_sabr, req, what="simulation")
+
+
+def _simulate_sabr(req: SABRPathRequest) -> SimulationPathsResponse:
     result = qm.simulate_sabr_paths(
         forward=req.forward,
         alpha=req.alpha,
@@ -153,9 +162,13 @@ def _calibrate_surface_model(
 
 
 @router.post("/paths/model", response_model=SimulationPathsResponse)
-def simulate_model(req: ModelPathRequest) -> SimulationPathsResponse:
+async def simulate_model(req: ModelPathRequest) -> SimulationPathsResponse:
     """Local vol, Heston or SLV paths (engines/mc/path_simulation.hpp's
     simulate_model_paths, the same models the script pricer uses)."""
+    return await compute_slots.run(_simulate_model, req, what="simulation")
+
+
+def _simulate_model(req: ModelPathRequest) -> SimulationPathsResponse:
     kw: dict = dict(
         ttm=req.ttm, n_steps=req.n_steps, n_paths=req.n_paths, seed=req.seed
     )
@@ -179,6 +192,7 @@ def simulate_model(req: ModelPathRequest) -> SimulationPathsResponse:
                     T_grid=list(sv.leverage_T_grid),  # the leverage's own (issue #227)
                     leverage_flat=list(sv.leverage_flat),
                 )
+    cancellation.check()  # after the market reads and calibrations
     try:
         result = qm.simulate_model_paths(req.model, spot, req.rate, dividend, **kw)
     except (RuntimeError, ValueError) as exc:
@@ -191,13 +205,17 @@ def simulate_model(req: ModelPathRequest) -> SimulationPathsResponse:
 
 
 @router.post("/calibrate", response_model=SimulationCalibrateResponse)
-def calibrate(req: SimulationCalibrateRequest) -> SimulationCalibrateResponse:
+async def calibrate(req: SimulationCalibrateRequest) -> SimulationCalibrateResponse:
     """Black-Scholes and SABR: the ticker's stored surface (the database
     only, as every model here), pick the calibrated slice closest
     to the requested maturity, and either read its ATM vol off
     (Black-Scholes) or fit SABR to it (see
     vol_surface.sabr_quotes_from_svi_slice). Local vol, Heston and SLV are
     calibrated on the stored chain only (_calibrate_surface_model)."""
+    return await compute_slots.run(_calibrate_model, req, what="simulation")
+
+
+def _calibrate_model(req: SimulationCalibrateRequest) -> SimulationCalibrateResponse:
     if req.model in (
         SimulationModel.local_vol,
         SimulationModel.heston,
@@ -372,11 +390,15 @@ def _smile_out(
 
 
 @router.post("/distribution", response_model=DistributionResponse)
-def distribution(req: DistributionRequest) -> DistributionResponse:
+async def distribution(req: DistributionRequest) -> DistributionResponse:
     """The law of the model's paths and the prices they imply, each with its
     Monte Carlo error (engines/mc/path_distribution.hpp), and, with a ticker,
     the stored SVI surface at the same dates and moneyness
     (simulation_market.py)."""
+    return await compute_slots.run(_distribution, req, what="simulation")
+
+
+def _distribution(req: DistributionRequest) -> DistributionResponse:
     kw, spot, dividend, m = _distribution_inputs(req)
     n = req.n_steps
     times = req.smile_times or [req.ttm / 4, req.ttm / 2, req.ttm]
@@ -388,25 +410,26 @@ def distribution(req: DistributionRequest) -> DistributionResponse:
     forward_start = _grid_index(req.forward_start or req.ttm / 2, req.ttm, n, hi=n - 1)
     try:
         # SABR's paths run on the GPU when the server has one (issue #600):
-        # marked busy, so that the idle trim of the GPU pools waits for it.
-        with gpu_pool.busy():
-            r = qm.simulate_path_distribution(
-                req.model.value,
-                spot,
-                req.rate,
-                dividend,
-                ttm=req.ttm,
-                n_steps=n,
-                n_paths=req.n_paths,
-                n_display=req.n_display,
-                seed=req.seed,
-                smile_dates=smile_dates,
-                smile_moneyness=req.moneyness,
-                forward_start=forward_start,
-                barrier=req.barrier,
-                barrier_strike=req.barrier_strike,
-                **kw,
-            )
+        # the route marks it busy (compute_slots), so that the idle trim of
+        # the GPU pools waits for it.
+        cancellation.check()  # after the market reads and calibrations
+        r = qm.simulate_path_distribution(
+            req.model.value,
+            spot,
+            req.rate,
+            dividend,
+            ttm=req.ttm,
+            n_steps=n,
+            n_paths=req.n_paths,
+            n_display=req.n_display,
+            seed=req.seed,
+            smile_dates=smile_dates,
+            smile_moneyness=req.moneyness,
+            forward_start=forward_start,
+            barrier=req.barrier,
+            barrier_strike=req.barrier_strike,
+            **kw,
+        )
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

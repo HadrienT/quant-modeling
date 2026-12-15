@@ -5094,6 +5094,19 @@
               }
             ],
             "title": "Market Value"
+          },
+          "pnl_since": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The daily P&L is measured from the portfolio's value on this earlier date, the business days in between having no mark; absent when it is measured from the previous business day.",
+            "title": "Pnl Since"
           }
         },
         "required": [
@@ -7631,6 +7644,19 @@
               }
             ],
             "title": "Day Pnl Base"
+          },
+          "day_pnl_since": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day P&L is measured from the position's mark on this earlier date, the previous business day having none; absent when it is measured from the previous business day.",
+            "title": "Day Pnl Since"
           },
           "fees_base": {
             "title": "Fees Base",

@@ -67,7 +67,7 @@ def test_a_skewed_svi_density_integrates_to_one():
 
 
 def test_black_scholes_typed_is_flat_and_has_no_market():
-    out = simulation.distribution(
+    out = simulation._distribution(
         DistributionRequest(
             model="black_scholes",
             spot=100.0,
@@ -95,7 +95,7 @@ def test_black_scholes_typed_is_flat_and_has_no_market():
     "model", ["black_scholes", "sabr", "local_vol", "heston", "slv"]
 )
 def test_every_model_from_a_ticker_is_drawn_against_the_surface(store, model):
-    out = simulation.distribution(
+    out = simulation._distribution(
         DistributionRequest(
             model=model, ticker="TEST", rate=0.03, ttm=1.0, n_steps=12, n_paths=2_000
         )
