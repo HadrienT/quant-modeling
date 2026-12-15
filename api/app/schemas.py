@@ -843,7 +843,7 @@ class HestonFit(BaseModel):
 
 
 class LeverageFit(BaseModel):
-    """The SLV leverage L(K, T) on the Dupire grid (market/slv_calibration.hpp)."""
+    """The SLV leverage L(K, T) (market/slv_calibration.hpp)."""
 
     min: float
     max: float
@@ -854,10 +854,15 @@ class LeverageFit(BaseModel):
     )
     clamped_mass: Optional[float] = Field(
         None,
-        description="Share of the calibration's particles, over every column, "
-        "in those points: how much of the distribution is not matched.",
+        description="Probability mass on those points, averaged over the "
+        "calibration's steps: how much of the distribution is not matched.",
     )
-    n_particles: int
+    method: str = Field(
+        ...,
+        description="How the leverage was calibrated: 'fokker_planck_pde' "
+        "(the forward Fokker-Planck PDE, WP 33 P4).",
+    )
+    steps_per_year: int = Field(..., description="The calibration's time steps a year.")
 
 
 class RoughBergomiFit(BaseModel):

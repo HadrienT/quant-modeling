@@ -313,10 +313,10 @@ def _slv_params(sv: "stochastic_vol.StochasticVol", smile) -> List[ModelParam]:
             text=f"{sv.leverage_min:.2f} to {sv.leverage_max:.2f}",
             status="calibrated",
             source=(
-                f"particle method, {sv.n_particles:,} particles; "
-                f"{sv.leverage_clamped_share:.1%} of the grid and "
-                f"{sv.leverage_clamped_mass:.2%} of the particles at its floor or "
-                "cap, where the surface is not matched"
+                f"forward Fokker-Planck PDE, {sv.leverage_steps_per_year} steps "
+                f"a year; {sv.leverage_clamped_share:.1%} of the grid and "
+                f"{sv.leverage_clamped_mass:.2%} of the probability mass at its "
+                "floor or cap, where the surface is not matched"
             ),
         ),
     ]
@@ -372,10 +372,9 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
                 0.0,
                 d.isoformat(),
                 model="slv",
-                K_grid=list(smile.K_grid),
-                T_grid=list(
-                    sv.leverage_T_grid
-                ),  # the leverage's own time grid (issue #227)
+                # the leverage's own grids (issues #227, #454)
+                K_grid=list(sv.leverage_K_grid),
+                T_grid=list(sv.leverage_T_grid),
                 # The step the leverage was calibrated on (#432).
                 steps_per_year=stochastic_vol.SLV_STEPS_PER_YEAR,
                 heston=sv.heston,

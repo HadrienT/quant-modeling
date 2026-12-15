@@ -13,9 +13,12 @@ option chain and the Dupire grid derived from them.
    arbitrage-free once, and the fit sees the same surface local vol does.
    Maturities under MIN_TTM are left out: five parameters cannot follow the
    steepest short-dated skew, and the leverage below reprices it anyway.
-2. The SLV leverage L(K, T) is calibrated by the particle method so that the
-   Heston dynamics times L reproduce the Dupire grid's marginals (C++
-   market/slv_calibration.hpp).
+2. The SLV leverage L(K, T) is calibrated by the forward Fokker-Planck PDE
+   so that the Heston dynamics times L reproduce the Dupire grid's marginals
+   (C++ market/slv_calibration.hpp, calibrate_slv_leverage_pde; WP 33 P4).
+   It replaced the particle method on 2026-12-15 (#454): deterministic, no
+   seed, and the smaller bias (benchmarks/results/2026-12-15-454-slv-
+   particle-sweep.md).
 
 One calibration per (ticker, snapshot, rate): the snapshot fixes every input.
 It costs a few seconds, so it is cached in process and stored (storage.py),
@@ -50,28 +53,30 @@ MIN_TTM = 0.05
 #: k = z * sigma_atm * sqrt(T), the range listed equity chains quote densely
 #: (further on the put side, where equity skew lives).
 Z_POINTS = (-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5)
-#: Particles of the leverage calibration, and its seed (fixed: the same
-#: snapshot always gives the same leverage, so a replay reproduces a price).
-SLV_PARTICLES = 50_000
-SLV_SEED = 1
-#: The step the leverage is calibrated on, and the one every SLV price runs
-#: on (pricing_service, portfolio_models): the leverage is the fixed point of
-#: the particles' scheme, so a price on another step leaves the surface.
-#: Calibrated at 0.02 and priced at 1/252, SPY's vanillas of 2026-12-04 sat
-#: 45 implied-vol bp low on average (134 at worst) against the plain Dupire
-#: grid; on the same step, 12 (73 at worst). What is left is the scheme's
-#: weak error, first order in the step: at 1/504 with Muguruza's estimator,
-#: 4 (34 at worst), and within 8 bp rms of the surface (26 at worst) where
-#: 1/252 left 16 (49). Twice the cost of a price at 1/252 (issue #432,
-#: benchmarks/slv_repricing.cpp). With the regularisation lightened (Tikhonov
-#: tau 1 -> 0.5, #432 lot 4): 6.6 bp rms, the Dupire grid's own error.
+#: Time steps a year of the leverage's forward Fokker-Planck PDE (#454), on
+#: its square-root time change. Measured on 2026-12-15 against the particles
+#: (benchmarks/results/2026-12-15-454-slv-particle-sweep.md, SLV minus the
+#: exact Heston price, % of it, and SPY's vanillas of 2026-12-04 in
+#: implied-vol bp rms): at 200 a year the up-and-out sits at +0.10 % where
+#: 50,000 particles leave -0.28 % +- 0.23 between seeds (-0.48 % at a
+#: million), the vanillas beyond six months at 1.6-1.7 bp (particles 4.7 and
+#: 7.6 on one seed), with no seed at all. The PDE's default, 80 a year, left
+#: the up-and-out at +0.68 %. 3.6 s on one CPU thread for SPY's four years,
+#: once per surface (cached and stored below).
+SLV_PDE_STEPS_PER_YEAR = 200
+#: The step every SLV price runs on (pricing_service, portfolio_models). The
+#: PDE's leverage is a staircase in time that any step reads; the
+#: measurements above priced at 1/504, the step the particle calibration
+#: needed (its leverage was the fixed point of its own scheme, #432), and
+#: the step is kept: a coarser one is a separate measurement.
 SLV_STEPS_PER_YEAR = 504
 _CACHE_SIZE = 16
 #: Bumped whenever the calibration changes (targets, fit, leverage), so a
 #: stored result of the previous method is never served.
 # 2: E[v|S] of the floored variance (#113); 3: the pricing step (#432);
-# 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4)
-METHOD = 5
+# 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4);
+# 6: the forward Fokker-Planck PDE in place of the particles (#454)
+METHOD = 6
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
@@ -103,21 +108,26 @@ class StochasticVol:
     n_quotes: int
     n_maturities: int
     feller: bool
-    #: The leverage, K-major on the Dupire grid's strikes and on its own time
-    #: grid, leverage_T_grid: a column every calibration substep (issue #227),
-    #: finer than the surface's maturities. Pass that grid with it.
+    #: The leverage, K-major on its own grids: leverage_K_grid the PDE's
+    #: spot nodes (not the Dupire grid's strikes), leverage_T_grid a column
+    #: every PDE step (issue #227), finer than the surface's maturities.
+    #: Pass both grids with it.
     leverage_flat: Tuple[float, ...]
+    leverage_K_grid: Tuple[float, ...]
     leverage_T_grid: Tuple[float, ...]
     leverage_min: float
     leverage_max: float
     #: Share of leverage points held at the calibration's floor or cap: where
-    #: E[v | S] could not be estimated (too few particles in the bucket), the
-    #: marginals there are not the Dupire surface's.
+    #: E[v | S] could not be computed (no density there), the marginals are
+    #: not the Dupire surface's.
     leverage_clamped_share: float
-    #: The share of the particles in those points, over every column: how
-    #: much of the distribution the surface is not matched on.
+    #: The PDE's probability mass on those nodes at each step, averaged over
+    #: the steps: how much of the distribution the surface is not matched on.
     leverage_clamped_mass: float
-    n_particles: int
+    #: How the leverage was calibrated: "fokker_planck_pde", and its time
+    #: steps a year.
+    leverage_method: str
+    leverage_steps_per_year: int
     seconds: float
 
 
@@ -204,7 +214,7 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         int(fit["n_maturities"]),
     )
     heston = {k: float(fit[k]) for k in HESTON_KEYS}
-    lev = qm.calibrate_slv_leverage(
+    lev = qm.calibrate_slv_leverage_pde(
         market.spot,
         market.rate,
         market.dividend,
@@ -212,15 +222,8 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         market.K_grid,
         market.T_grid,
         market.sigma_loc_flat,
-        n_particles=SLV_PARTICLES,
-        seed=SLV_SEED,
-        max_dt=1.0 / SLV_STEPS_PER_YEAR,
-        # The GPU when the server has one: 0.7 s against 12.7 on the
-        # production's two CPUs (SPY, #432 lot 3); else the CPUs there are
-        # (at most 16), the same leverage on any count.
-        device="auto",
-        threads=0,
-        # The particles step on the curve SLVSimModel prices on (WP 32 F5).
+        steps_per_year=SLV_PDE_STEPS_PER_YEAR,
+        # The density moves on the curve SLVSimModel prices on (WP 32 F5).
         **market.curve_kwargs(),
     )
     L = lev["leverage_flat"]
@@ -236,12 +239,14 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         n_maturities=int(fit["n_maturities"]),
         feller=bool(fit["feller"]),
         leverage_flat=tuple(L),
+        leverage_K_grid=tuple(lev["K_grid"]),
         leverage_T_grid=tuple(lev["T_grid"]),
         leverage_min=min(L),
         leverage_max=max(L),
         leverage_clamped_share=clamped / len(L),
         leverage_clamped_mass=float(lev["clamped_mass"]),
-        n_particles=int(lev["n_particles"]),
+        leverage_method="fokker_planck_pde",
+        leverage_steps_per_year=SLV_PDE_STEPS_PER_YEAR,
         seconds=time.perf_counter() - start,
     )
 
@@ -263,9 +268,9 @@ def store_key(market: LocalVolMarket) -> str:
             # nearest-strike average before it was noisy strike to strike.
             # 4: each column regularised in ln K, Tikhonov with alpha by
             # the discrepancy principle (#431).
-            "leverage": 4,
-            "particles": SLV_PARTICLES,
-            "seed": SLV_SEED,
+            # 5: the forward Fokker-Planck PDE (#454).
+            "leverage": 5,
+            "pde_steps_per_year": SLV_PDE_STEPS_PER_YEAR,
             "ticker": market.ticker,
             "snapshot": market.valuation_date.isoformat(),
             "spot": market.spot,
@@ -285,7 +290,7 @@ def store_key(market: LocalVolMarket) -> str:
     )
 
 
-_TUPLE_FIELDS = ("leverage_flat", "leverage_T_grid")
+_TUPLE_FIELDS = ("leverage_flat", "leverage_K_grid", "leverage_T_grid")
 
 
 def _load(key: str) -> Optional[StochasticVol]:
@@ -359,6 +364,8 @@ __all__ = [
     "HESTON_KEYS",
     "MAX_IV_RMSE",
     "MIN_TTM",
+    "SLV_PDE_STEPS_PER_YEAR",
+    "SLV_STEPS_PER_YEAR",
     "StochasticVol",
     "Z_POINTS",
     "calibrate",
