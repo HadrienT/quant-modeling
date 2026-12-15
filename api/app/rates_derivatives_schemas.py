@@ -14,6 +14,9 @@ from .schemas import MethodologySection, PricingResponse
 
 QuoteSetId = Literal["usd-sofr", "eur-illustrative"]
 SwaptionModel = Literal["bachelier", "black", "sabr", "hull_white"]
+#: A row of the model-by-model table: the models, plus SABR by its 2D PDE, a
+#: check of Hagan's expansion on the same parameters (issue #632).
+SwaptionPriceKey = Literal["bachelier", "black", "sabr", "sabr_pde", "hull_white"]
 
 # ── Quotes ───────────────────────────────────────────────────────────────────
 
@@ -211,7 +214,7 @@ class HullWhiteCalibrationResult(BaseModel):
 
 
 class SwaptionModelPrice(BaseModel):
-    key: SwaptionModel
+    key: SwaptionPriceKey
     model: str
     price: float
     implied_normal_vol: Optional[float]

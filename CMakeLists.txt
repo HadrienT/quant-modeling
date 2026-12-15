@@ -202,6 +202,7 @@ target_sources(quantModeling
         src/pricers/adapters/bonds.cpp
         src/pricers/adapters/rates_short_rate.cpp
         src/pricers/adapters/equity_vol_swap.cpp
+        src/pricers/adapters/forward_sabr.cpp
         src/pricers/adapters/fx.cpp
         src/pricers/adapters/commodity.cpp
         src/pricers/adapters/commodity_schwartz_smith.cpp
@@ -457,6 +458,7 @@ if(QM_BUILD_TESTS)
     tests/testJumpLiterature.cpp
     tests/testLocalVolLiterature.cpp
     tests/testSABRLiterature.cpp
+    tests/testForwardOptionSABR.cpp
     tests/testMultiAssetLiterature.cpp
     tests/testVolDerivativesLiterature.cpp
     tests/testSeasonedVarianceSwap.cpp

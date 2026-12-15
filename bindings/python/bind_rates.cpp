@@ -334,7 +334,7 @@ static py::dict price_swaption_impl(std::vector<qm_::Time> dt, std::vector<qm_::
                                     std::optional<qm_::Real> lognormal_vol, qm_::Real shift,
                                     std::optional<std::tuple<qm_::Real, qm_::Real, qm_::Real, qm_::Real>> sabr,
                                     std::optional<std::pair<qm_::Real, qm_::Real>> hull_white,
-                                    const std::vector<qm_::Time> &bermudan_exercises)
+                                    const std::vector<qm_::Time> &bermudan_exercises, bool sabr_pde)
 {
     const qm_::DiscountCurve disc = rate_curve(std::move(dt), std::move(dd));
     const qm_::DiscountCurve proj = rate_curve(std::move(pt), std::move(pd));
@@ -357,6 +357,26 @@ static py::dict price_swaption_impl(std::vector<qm_::Time> dt, std::vector<qm_::
         const qm_::SABRParams p{alpha, beta, rho, nu};
         out["sabr"] = qm_::sabr_swaption(payer, f.forward, K, expiry, p, A, shift);
         out["sabr_lognormal_vol"] = qm_::sabr_implied_vol(f.forward + shift, K + shift, expiry, p);
+        if (sabr_pde)
+        {
+            // The same SABR without Hagan's expansion: the model's 2D PDE
+            // through the registry (issue #632), a payer being a call on the
+            // swap rate under the annuity measure.
+            qm_::ForwardOptionSABRInput in{};
+            in.forward = f.forward;
+            in.strike = K;
+            in.expiry = expiry;
+            in.sabr = p;
+            in.is_call = payer;
+            in.numeraire = A;
+            in.shift = shift;
+            const auto res = qm_::default_registry().price(
+                {qm_::InstrumentKind::ForwardOption, qm_::ModelKind::SABR, qm_::EngineKind::PDEFiniteDifference, in});
+            const qm_::Real call = res.npv / A + (payer ? 0.0 : f.forward - K);
+            out["sabr_pde"] = res.npv;
+            out["sabr_pde_lognormal_vol"] = qm_::black76_implied_vol(call, f.forward + shift, K + shift, expiry, 1.0);
+            out["sabr_pde_grid"] = py::make_tuple(in.pde.x_intervals, in.pde.y_intervals, in.pde.time_steps);
+        }
     }
     if (hull_white)
     {
@@ -564,9 +584,12 @@ void register_rates(py::module_ &m)
           py::arg("float_frequency") = 4, py::arg("notional") = 1.0, py::arg("normal_vol") = py::none(),
           py::arg("lognormal_vol") = py::none(), py::arg("shift") = 0.0, py::arg("sabr") = py::none(),
           py::arg("hull_white") = py::none(), py::arg("bermudan_exercises") = std::vector<qm_::Time>{},
+          py::arg("sabr_pde") = false,
           "A European swaption on the multi-curve forward (strike None = ATM): Bachelier, (shifted) "
           "Black, shifted SABR (alpha, beta, rho, nu) and Hull-White (a, sigma) prices, whichever are "
-          "given; with Hull-White and bermudan_exercises, also the Bermudan on the same swap.");
+          "given; with Hull-White and bermudan_exercises, also the Bermudan on the same swap. With SABR "
+          "and sabr_pde, also SABR by its 2D PDE (no Hagan expansion): sabr_pde, sabr_pde_lognormal_vol "
+          "and sabr_pde_grid (x, y, time steps).");
     m.def("hull_white_vol_errors", &hull_white_vol_errors_impl, py::arg("discount_times"),
           py::arg("discount_factors"), py::arg("projection_times"), py::arg("projection_factors"),
           py::arg("quotes"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("fixed_frequency") = 1,

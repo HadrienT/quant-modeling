@@ -451,6 +451,40 @@ def _swaption_risk(
     return risk, greeks
 
 
+#: Hagan's expansion against the PDE, in bp of lognormal vol, past which the
+#: expansion is flagged as off. The PDE's own accuracy at its default grid is
+#: under a bp (0.73 bp on BENCHOP-SLV set I, 0.8 bp against the exact rho = 0
+#: price at 10 and 20 years, issue #500); a gap is put on Hagan only when it is
+#: several times that. Five bp is our choice, not a published threshold.
+_SABR_EXPANSION_BP = 5.0
+
+
+def _sabr_expansion_warning(sw: SwaptionInput, out: dict) -> List[ModelWarning]:
+    """Hagan's expansion is right to O(nu^2 T) in implied vol; the PDE solves
+    the same SABR without it. Their gap is the expansion's error at this
+    swaption: from under a bp at short expiries to 17-36 % of the price at
+    T = 10, nu = 0.8 (BENCHOP-SLV set II) and up to 3,500 bp of vol against
+    Antonov & Spector 2012's Monte Carlo (issue #500). A gap within
+    `_SABR_EXPANSION_BP` is not flagged: the two rows show it."""
+    gap_bp = (out["sabr_lognormal_vol"] - out["sabr_pde_lognormal_vol"]) * 1e4
+    if not math.isfinite(gap_bp) or abs(gap_bp) <= _SABR_EXPANSION_BP:
+        return []
+    nu2t = sw.sabr.nu**2 * sw.expiry
+    return [
+        ModelWarning(
+            code="sabr_expansion",
+            severity="warning",
+            message=(
+                f"Hagan's SABR formula is an expansion in ν²T (here {nu2t:.2f}); "
+                "solving the same SABR by its 2D PDE gives an implied lognormal "
+                f"vol {abs(gap_bp):.0f} bp {'lower' if gap_bp > 0 else 'higher'}. "
+                "At this expiry and vol-of-vol the expansion is off: "
+                "the PDE row is the SABR price."
+            ),
+        )
+    ]
+
+
 def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
     q, sw = req.curves, req.swaption
     ois, proj = _bootstrap(q)
@@ -477,6 +511,9 @@ def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
         ),
         hull_white=(hw.mean_reversion, hw.sigma),
         bermudan_exercises=exercises,
+        # SABR also by its 2D PDE (issue #632): one solve, 75 to 100 ms; the
+        # risks below stay on the priced model and do not repeat it.
+        sabr_pde=sw.sabr is not None,
     )
     forward, annuity, strike = out["forward"], out["annuity"], out["strike"]
     prices: List[SwaptionModelPrice] = []
@@ -517,6 +554,15 @@ def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
             "SABR (shifted, Hagan 2002)",
             f"implied lognormal vol {out['sabr_lognormal_vol']:.1%}",
         )
+        if "sabr_pde" in out:
+            nx, ny, nt = out["sabr_pde_grid"]
+            add(
+                "sabr_pde",
+                "SABR (shifted, 2D PDE)",
+                f"implied lognormal vol {out['sabr_pde_lognormal_vol']:.1%}, "
+                f"the same α, β, ρ, ν without Hagan's expansion; "
+                f"grid {nx} × {ny} × {nt} steps",
+            )
     add(
         "hull_white",
         "Hull-White (calibrated)",
@@ -549,6 +595,8 @@ def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
                 ),
             )
         )
+    if "sabr_pde" in out:
+        warnings.extend(_sabr_expansion_warning(sw, out))
     if model == "hull_white":
         warnings.append(
             ModelWarning(

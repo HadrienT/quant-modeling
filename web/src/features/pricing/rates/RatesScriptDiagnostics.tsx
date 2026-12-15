@@ -19,8 +19,9 @@ type Contract =
 /**
  * What each SOFR script of the library is, on the workbench's regular grid
  * (api/app/product_library: annual periods, the first date a week after the
- * valuation date): the swap is five years long, each swaption is one year
- * into a five-year swap, the Bermudan exercisable every year.
+ * valuation date): by default the swap is five years long, each swaption is
+ * one year into a five-year swap, the Bermudan exercisable every year; the
+ * form's length and expiry replace them.
  */
 const CONTRACTS: Record<string, Contract> = {
 	"interest-rate-swap": { kind: "swap", tenor: 5 },
@@ -58,6 +59,9 @@ export function RatesScriptDiagnostics({
 	if (set.error)
 		return <ErrorState error={set.error} onRetry={() => set.refetch()} />;
 	if (!set.data) return <MetricRowSkeleton />;
+	// The form's length and expiry: the same trade as the script's, not the
+	// library's default one.
+	const tenor = Number(values.maturity ?? c.tenor);
 	const side = Number(values.side ?? 1);
 	const notional = Number(values.notional) * Math.abs(side);
 	const payer = side > 0;
@@ -66,15 +70,15 @@ export function RatesScriptDiagnostics({
 			? {
 					...set.data.swap,
 					start: 0,
-					tenor: c.tenor,
+					tenor,
 					fixed_rate: Number(values.fixed_rate) / 100,
 					notional,
 					payer,
 				}
 			: {
 					...set.data.swaption,
-					expiry: c.expiry,
-					tenor: c.tenor,
+					expiry: Number(values.expiry ?? c.expiry),
+					tenor,
 					strike: Number(values.strike) / 100,
 					notional,
 					payer,

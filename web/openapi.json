@@ -13710,6 +13710,7 @@
               "bachelier",
               "black",
               "sabr",
+              "sabr_pde",
               "hull_white"
             ],
             "title": "Key",

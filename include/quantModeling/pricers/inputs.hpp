@@ -6,6 +6,8 @@
 #include "quantModeling/instruments/equity/barrier.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/models/equity/heston.hpp"
+#include "quantModeling/models/equity/sabr.hpp"
+#include "quantModeling/models/equity/sabr_pde_2d.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include <string>
 #include <vector>
@@ -563,6 +565,33 @@ namespace quantModeling
         Real notional = 1.0;
         int n_paths = 200000; ///< Monte Carlo only
         int seed = 1;         ///< Monte Carlo only
+    };
+
+    /**
+     * @brief A European option on a forward (a swap rate under its annuity
+     *        measure, a futures price) under shifted SABR (issue #632).
+     *
+     * The forward F + shift follows SABR (Hagan et al. 2002): the option pays
+     * (F_T - K)^+ or (K - F_T)^+ times `numeraire` today, the numeraire being
+     * a discount factor, or for a swaption the annuity. Engines:
+     * EngineKind::Analytic is Hagan 2002's implied-vol expansion into Black-76;
+     * EngineKind::PDEFiniteDifference solves the model's own 2D PDE
+     * (sabr_pde_2d_prices), with no expansion, on the grid `pde`.
+     */
+    struct ForwardOptionSABRInput
+    {
+        Real forward;
+        Real strike;
+        Time expiry;
+        SABRParams sabr;
+        bool is_call = true;
+        /// The numeraire's value today: a discount factor, or an annuity.
+        Real numeraire = 1.0;
+        Real notional = 1.0;
+        /// Shifted SABR: the model runs on F + shift, the strike on K + shift.
+        Real shift = 0.0;
+        /// The 2D PDE's grid (EngineKind::PDEFiniteDifference only).
+        SABRPDE2DSettings pde{};
     };
 
 } // namespace quantModeling
