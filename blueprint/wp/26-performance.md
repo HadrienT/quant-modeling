@@ -779,6 +779,26 @@ P0, since a displayed figure must be defensible.
     The `last-step`, `knock-out` and `knock-out-separate` modes are
     structural (their price is the unsmoothed run's): only the width is
     chosen.
+  - **Sources** (searched in the corpus on 2026-12-15, maintainer's rule
+    that tolerances rest on the literature where it covers them).
+    - *The relative width* has a source: Savine (*Modern Computational
+      Finance*, 2018, §6.3, the barrier option) sets the smoothing to "x %
+      of the spot both ways", after his Fuzzy Logic talk (Global
+      Derivatives 2016); Burgos and Giles (2011, §5.2) scale it with the
+      level too, beta = sigma sqrt(h*) S_T.
+    - *The bias threshold* has none. The papers describe the trade-off
+      (bias of order eps, variance growing as eps shrinks: Fries 2018 §5.2,
+      Scoleri, Bianchetti and Kucherenko 2026 App. A, Lakshtanov 2026 §1,
+      Glasserman 2003 §7.2.3) and say eps must be tuned per product and per
+      greek, but none states an acceptable bias. The 5 % vega line and the
+      1.5x / +2 points delta band are therefore our own choice, kept as
+      measured.
+    - Two leads the literature opens, not taken here: a width scaled with
+      the volatility as well as the level (Burgos-Giles' sigma sqrt(h*)),
+      and unbiased greeks without smoothing by a boundary correction
+      (Lakshtanov 2026, arXiv 2609.06137: pathwise term plus a jump term at
+      each discontinuity, greeks within 0.1-4 % of references under GBM,
+      Heston, Hull-White).
   - **Chosen** (before -> after, relative):
     - unchanged: accumulator, barrier reverse convertible, corridor
       variance swap, ladder call 0.3 % joint; athena autocall, one-touch,
