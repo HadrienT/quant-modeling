@@ -24,6 +24,31 @@ describe("ScriptGreeks on a rates product", () => {
 	});
 });
 
+describe("ScriptGreeks with the calibration followed", () => {
+	it("names the recalibrated DV01s, the swaption vegas and a", () => {
+		render(
+			<ScriptGreeks
+				risks={[
+					{ label: "swap_rate_recal[5]", value: 2.4e7, std_error: 4e3 },
+					{ label: "curve_parallel_recal", value: 2.1e7, std_error: 4e3 },
+					{ label: "swaption_vol[1x5]", value: 3.2e8, std_error: 2e5 },
+					{ label: "mean_reversion", value: -4.1e6, std_error: 1e4 },
+				]}
+			/>,
+		);
+		expect(
+			screen.getByText("SOFR 5Y par swap rate, a and σ recalibrated"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText("Curve, every quote together, a and σ recalibrated"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText("Swaption vol 1Y into 5Y, a and σ recalibrated"),
+		).toBeInTheDocument();
+		expect(screen.getByText("Hull-White a")).toBeInTheDocument();
+	});
+});
+
 describe("ScriptGreeks on the market's forward curve", () => {
 	it("splits Rho and the dividend risk by expiry, apart from the greeks", () => {
 		render(

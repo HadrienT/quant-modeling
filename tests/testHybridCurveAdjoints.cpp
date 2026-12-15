@@ -20,6 +20,11 @@
  * Monte-Carlo noise); a zero-coupon's risk to a parallel move is -T times
  * its price on every path; the risks to the pillars add up to the parallel
  * one.
+ *
+ * Issue #320: the risk to the mean reversion (the step's moments tabulated
+ * with their derivative in a) is the closed form's bump in a, and turning it
+ * on leaves the price's bits; a factor that moves a and sigma is, path by
+ * path, the same combination of their risks.
  */
 
 namespace quantModeling
@@ -80,7 +85,7 @@ namespace quantModeling
                    " * (" + annuity + "), 0)\n";
         }
 
-        double closed_form(double strike, double shift, double sigma)
+        double closed_form(double strike, double shift, double sigma, double a = kA)
         {
             const auto d = fixed_dates();
             InterestRateSwap swap;
@@ -93,16 +98,17 @@ namespace quantModeling
                 swap.floating_leg.push_back({s, e, e, e - s});
             }
             return hull_white_european_swaption(Swaption(swap, years(d[0])),
-                                                HullWhiteCurveModel(kA, sigma, curve(shift)));
+                                                HullWhiteCurveModel(a, sigma, curve(shift)));
         }
 
-        AADSimulResults run(const std::string &script, CurveFactors factors = {}, long long paths = 200000)
+        AADSimulResults run(const std::string &script, CurveFactors factors = {}, long long paths = 200000,
+                            double rho = 0.0, double equity_vol = 0.2)
         {
             aad::Tape tape;
             const TapeSwitch guard(tape);
             ScriptedProduct<Number> product(script, ValuationContext{kToday});
-            HullWhiteEquitySimModel<Number> model(Number(100.0), Number(0.0), Number(0.2),
-                                                  HullWhiteCurveModel(kA, kSigma, curve()), 0.0,
+            HullWhiteEquitySimModel<Number> model(Number(100.0), Number(0.0), Number(equity_vol),
+                                                  HullWhiteCurveModel(kA, kSigma, curve()), rho,
                                                   std::move(factors));
             return simulate_aad(product, model, paths, 7);
         }
@@ -180,7 +186,100 @@ namespace quantModeling
 
     TEST(HybridCurveAdjoints, AFactorBasisOfTheWrongShapeIsRefused)
     {
-        CurveFactors f{{1.0, 2.0}, {"a"}};
+        CurveFactors f{{1.0, 2.0}, {"a"}, {}, {}};
+        EXPECT_THROW(HullWhiteEquitySimModel<Real>(100.0, 0.0, 0.2, HullWhiteCurveModel(kA, kSigma, curve()), 0.0, f),
+                     InvalidInput);
+    }
+
+    namespace
+    {
+        CurveFactors with_mean_reversion()
+        {
+            CurveFactors f;
+            f.mean_reversion_risk = true;
+            return f;
+        }
+
+        /// A coupon on the stock at T, paid at T + 1y: reads the equity row,
+        /// the rates rows and a discount factor of the simulated curve.
+        std::string hybrid_script()
+        {
+            const Date T = kToday + 730, pay = kToday + 1095;
+            return T.to_iso() + "\n    pays max(spot() / 100 - 1, 0) * df(" + pay.to_iso() + ")\n";
+        }
+    } // namespace
+
+    TEST(HybridCurveAdjoints, TheMeanReversionRiskLeavesThePriceAndTheOtherRisksAlone)
+    {
+        // The moments at a + δa read m + δa m', δa = 0: the same doubles.
+        for (const std::string &script : {swaption_script(0.04), hybrid_script()})
+        {
+            const auto off = run(script, {}, 4000, 0.3), on = run(script, with_mean_reversion(), 4000, 0.3);
+            EXPECT_EQ(on.price, off.price);
+            EXPECT_EQ(on.price_std_error, off.price_std_error);
+            ASSERT_EQ(on.risk_labels.size(), off.risk_labels.size() + 1);
+            EXPECT_EQ(on.risk_labels.back(), "mean_reversion");
+            for (std::size_t i = 0; i < off.risks.size(); ++i)
+            {
+                EXPECT_EQ(on.risk_labels[i], off.risk_labels[i]);
+                EXPECT_EQ(on.risks[i], off.risks[i]) << off.risk_labels[i];
+            }
+        }
+    }
+
+    TEST(HybridCurveAdjoints, TheMeanReversionRiskIsTheClosedFormsBump)
+    {
+        const double K = 0.04, h = 1e-4;
+        const auto r = run(swaption_script(K), with_mean_reversion());
+        const double exact =
+            (closed_form(K, 0.0, kSigma, kA + h) - closed_form(K, 0.0, kSigma, kA - h)) / (2 * h);
+        double se = 0.0;
+        const double a = risk(r, "mean_reversion", &se);
+        EXPECT_NEAR(a, exact, 4.0 * se) << "closed form " << exact;
+        EXPECT_LT(exact, 0.0); // a faster pull to the mean: less variance, a cheaper option
+        EXPECT_LT(se, 0.05 * std::abs(exact));
+    }
+
+    TEST(HybridCurveAdjoints, AZeroCouponHasNoMeanReversionRiskOnAverage)
+    {
+        // P(0, T) e^{-I} has the drift that keeps it a martingale whatever
+        // a: its expectation does not move, but each path does.
+        const Date T = kToday + 1500;
+        const auto r = run(T.to_iso() + "\n    pays 1\n", with_mean_reversion());
+        double se = 0.0;
+        const double a = risk(r, "mean_reversion", &se);
+        EXPECT_GT(se, 0.0);
+        EXPECT_NEAR(a, 0.0, 4.0 * se);
+    }
+
+    TEST(HybridCurveAdjoints, AFactorMovingAAndSigmaIsTheirRisksCombined)
+    {
+        // A swaption vol's factor: no curve column, (da, dsigma) per unit.
+        const std::size_t n = pillars().size();
+        CurveFactors f;
+        f.labels = {"parallel", "vol_quote"};
+        f.basis.assign(n * 2, 0.0);
+        for (std::size_t j = 0; j < n; ++j)
+            f.basis[j * 2] = 1.0;
+        f.mean_reversion = {0.0, 0.7};
+        f.sigma = {0.0, -0.3};
+        const auto r = run(swaption_script(0.04), f, 20000);
+        EXPECT_EQ(r.risk_labels.back(), "mean_reversion"); // implied by the column
+        const double combined = 0.7 * risk(r, "mean_reversion") - 0.3 * risk(r, "rate_vol");
+        EXPECT_NEAR(risk(r, "vol_quote"), combined, 1e-12 * std::abs(combined));
+        // the price and the risks held: the same doubles as without the columns
+        CurveFactors parallel_only;
+        parallel_only.labels = {"parallel"};
+        parallel_only.basis.assign(n, 1.0);
+        const auto plain = run(swaption_script(0.04), parallel_only, 20000);
+        EXPECT_EQ(r.price, plain.price);
+        EXPECT_EQ(risk(r, "rate_vol"), risk(plain, "rate_vol"));
+        EXPECT_EQ(risk(r, "parallel"), risk(plain, "parallel"));
+    }
+
+    TEST(HybridCurveAdjoints, FactorMovesOfTheWrongSizeAreRefused)
+    {
+        CurveFactors f{{1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0}, {"a"}, {0.1, 0.2}, {}};
         EXPECT_THROW(HullWhiteEquitySimModel<Real>(100.0, 0.0, 0.2, HullWhiteCurveModel(kA, kSigma, curve()), 0.0, f),
                      InvalidInput);
     }

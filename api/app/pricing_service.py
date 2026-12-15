@@ -3,6 +3,7 @@ import math
 import re
 import time
 from datetime import date, timedelta
+from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 import quantmodeling as qm
@@ -2009,13 +2010,16 @@ def price_script(
     heston = sv.heston if sv is not None else {}
     hw_params, curve_times, curve_dfs = {}, [], []
     factor_basis, factor_labels = [], []
+    factor_a, factor_sigma = [], []
     if model == "hull_white":
         with phase("market"):
             hw_params, curve_times, curve_dfs, label, rates_fit = _hull_white_inputs(
                 req
             )
         if req.greeks_method == "aad":
-            factor_basis, factor_labels = _curve_factors(req, curve_times, curve_dfs)
+            factor_basis, factor_labels, factor_a, factor_sigma = _curve_factors(
+                req, curve_times, curve_dfs, rates_fit, hw_params
+            )
         if rates_fit is not None and rates_fit.calibrated:
             choice["code"] = "swaption_calibrated"
             choice["reason"] = (
@@ -2121,6 +2125,8 @@ def price_script(
                 curve_dfs=curve_dfs,
                 curve_factor_basis=factor_basis,
                 curve_factor_labels=factor_labels,
+                curve_factor_mean_reversion=factor_a,
+                curve_factor_sigma=factor_sigma,
                 milstein=req.milstein,
                 second_order=second_order,
                 terms_as_parameters=library,
@@ -2256,14 +2262,21 @@ def _qe_price_euler_risks(
     return merged
 
 
-def _curve_factors(req, times, dfs) -> tuple:
+def _curve_factors(req, times, dfs, rates_fit=None, hw_params=None) -> tuple:
     """The directions the tape differentiates a Hull-White curve in (the
     model's CurveFactors: pillar zero-rate moves per unit of each factor,
-    row-major). On the SOFR curve, one factor per par swap rate it was
-    bootstrapped from -- the bootstrap's Jacobian dz/dq, so each risk is to a
-    quote (a bucketed DV01) -- and `curve_parallel`, every quote together.
-    On a government curve, one per pillar's zero rate and `curve_parallel`,
-    every zero rate together. Each comes with its own Monte-Carlo error."""
+    row-major, and each factor's move of a and sigma). On the SOFR curve, one
+    factor per par swap rate it was bootstrapped from -- the bootstrap's
+    Jacobian dz/dq, so each risk is to a quote (a bucketed DV01) -- and
+    `curve_parallel`, every quote together, (a, sigma) held. On a government
+    curve, one per pillar's zero rate and `curve_parallel`, every zero rate
+    together. Each comes with its own Monte-Carlo error.
+
+    With (a, sigma) calibrated to the swaptions (issue #320), also the risks
+    a desk hedges with, the calibration followed (_calibration_factors):
+    `swap_rate_recal[t]` and `curve_parallel_recal`, the DV01s with (a,
+    sigma) refitted to the same vols on the moved curve, `swaption_vol[xXt]`
+    per quoted vol, and `mean_reversion`, the risk to a itself."""
     hw = req.hull_white or HullWhiteInputs()
     if hw.curve == "sofr":
         from . import rates_derivatives
@@ -2271,13 +2284,79 @@ def _curve_factors(req, times, dfs) -> tuple:
         jac, tenors = rates_derivatives.sofr_curve_jacobian(_sofr_market().swap_quotes)
         labels = [f"swap_rate[{t:g}]" for t in tenors]
         rows = [row + [sum(row)] for row in jac]
+        labels = labels + ["curve_parallel"]
+        if rates_fit is not None and rates_fit.calibrated:
+            return _calibration_factors(
+                jac, tenors, rows, labels, times, dfs, hw_params
+            )
     else:
         labels = [f"zero[{t:g}]" for t in times]
         rows = [
             [1.0 if k == j else 0.0 for k in range(len(times))] + [1.0]
             for j in range(len(times))
         ]
-    return [x for row in rows for x in row], labels + ["curve_parallel"]
+        labels = labels + ["curve_parallel"]
+    return [x for row in rows for x in row], labels, [], []
+
+
+@lru_cache(maxsize=8)
+def _calibration_sensitivity(times, dfs, a, sigma, vols) -> dict:
+    """(da, dsigma) per swaption vol and per pillar zero rate, at the
+    calibration's optimum (qm.hull_white_calibration_sensitivity): a few
+    milliseconds, the same for every product priced on one market."""
+    return qm.hull_white_calibration_sensitivity(
+        list(times), list(dfs), a, sigma, list(vols), 1, 1, False, hessian_step=1.0
+    )
+
+
+def _calibration_factors(jac, tenors, rows, labels, times, dfs, hw_params) -> tuple:
+    """The SOFR factors (a, sigma) held, then those that follow the
+    calibration (WP 23 §14.13's implicit-function map, lot X8):
+
+    - swap_rate_recal[t]: the curve column of swap_rate[t] (dz/dq), with a
+      and sigma moving by d(a, sigma)/dz . dz/dq -- the curve rebuilt and the
+      model refitted to the same vols on it;
+    - curve_parallel_recal: their sum;
+    - swaption_vol[xXt]: no curve column, a and sigma moving by
+      d(a, sigma)/dvol -- the model refitted to the vol moved.
+
+    Each a direction of the tape, so each keeps its own Monte-Carlo error."""
+    m = _sofr_market()
+    sens = _calibration_sensitivity(
+        tuple(times),
+        tuple(dfs),
+        hw_params["mean_reversion"],
+        hw_params["sigma"],
+        tuple((x, t, v) for x, t, v, _ in m.vols),
+    )
+    to_zero, to_vols = sens["to_zero_rates"], sens["to_vols"]
+    n_pillars, n_quotes = len(jac), len(tenors)
+    # d(a, sigma)/dq_i = sum_k d(a, sigma)/dz_k dz_k/dq_i
+    recal = [
+        [sum(to_zero[k][p] * jac[k][i] for k in range(n_pillars)) for p in (0, 1)]
+        for i in range(n_quotes)
+    ]
+    held = len(labels)
+    extra = n_quotes + 1 + len(to_vols)
+    rows = [
+        row + jac[k] + [sum(jac[k])] + [0.0] * len(to_vols)
+        for k, row in enumerate(rows)
+    ]
+    labels = (
+        labels
+        + [f"swap_rate_recal[{t:g}]" for t in tenors]
+        + ["curve_parallel_recal"]
+        + [f"swaption_vol[{x:g}x{t:g}]" for x, t, _, _ in m.vols]
+    )
+    moves = (
+        recal
+        + [[sum(r[0] for r in recal), sum(r[1] for r in recal)]]
+        + [list(d) for d in to_vols]
+    )
+    assert len(moves) == extra
+    factor_a = [0.0] * held + [d[0] for d in moves]
+    factor_sigma = [0.0] * held + [d[1] for d in moves]
+    return [x for row in rows for x in row], labels, factor_a, factor_sigma
 
 
 def _hull_white_inputs(req) -> tuple:

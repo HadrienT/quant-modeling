@@ -346,9 +346,17 @@ if(QM_BUILD_CLI)
   # adjoint differentiation, against one valuation.
   add_executable(qm_xva_aad_bench benchmarks/xva_aad_cost.cpp)
   target_link_libraries(qm_xva_aad_bench PRIVATE quantModeling)
+  # Item G9 of blueprint/wp/23-xva.md §20 (#154): the flows of the margin
+  # period by a loop over the period against prefix sums.
+  add_executable(qm_mpor_flows_bench benchmarks/mpor_flows.cpp)
+  target_link_libraries(qm_mpor_flows_bench PRIVATE quantModeling)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
+  # Issue #494: the scripted Monte Carlo's RQMC standard error over many
+  # seeds, against Lewis's exact Heston prices (benchmarks/rqmc_se_study.py).
+  add_executable(qm_rqmc_se_study benchmarks/rqmc_se_study.cpp)
+  target_link_libraries(qm_rqmc_se_study PRIVATE quantModeling)
   # Issue #432: the calibrated SLV's repricing of its own surface, split
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
@@ -357,10 +365,19 @@ if(QM_BUILD_CLI)
   # Heston does (leverage 1 in theory).
   add_executable(qm_slv_heston_exotics benchmarks/slv_heston_exotics.cpp)
   target_link_libraries(qm_slv_heston_exotics PRIVATE quantModeling)
+  # Issue #380 item 2: the knock-ins' European part in closed form against
+  # the discretised model's Monte Carlo (BS, local vol, Heston, SLV).
+  add_executable(qm_knock_in_european_part benchmarks/knock_in_european_part.cpp)
+  target_link_libraries(qm_knock_in_european_part PRIVATE quantModeling)
   # Issue #363: the multilevel corrections' variance decay, hard payoffs
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
   target_link_libraries(qm_mlmc_conditional_bench PRIVATE quantModeling)
+  # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
+  # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
+  add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
+  target_link_libraries(qm_lsm_dual_bench PRIVATE quantModeling)
+  target_include_directories(qm_lsm_dual_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # WP 26 lot P0: hand-written reference paths, the ceiling of the script
   # engine's CPU rows in benchmarks/perf_matrix.py.
   add_executable(qm_reference_bench benchmarks/reference/reference_cpu.cpp)
@@ -441,6 +458,7 @@ if(QM_BUILD_TESTS)
     tests/testLiteratureCorpus.cpp
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp
+    tests/testLsmDual.cpp
     tests/testAmericanAlo.cpp
     tests/testBarrierLookbackLiterature.cpp
     tests/testAsianLiterature.cpp

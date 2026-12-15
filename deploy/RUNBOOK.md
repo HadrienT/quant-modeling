@@ -629,7 +629,14 @@ the `llama-bridge` socket.
 ## Pricing slots: concurrency, 429 and 408
 
 The API is one uvicorn process in a container of 2 CPUs and 2 GB, so the
-pricing routes take a slot before they compute (issue #347):
+pricing routes take a slot before they compute (issue #347). Since #358 the
+other heavy routes take one from the same pool (`api/app/compute_slots.py`):
+xVA, path simulation and its calibrations, the local-vol surfaces, and the
+portfolio's valuation, history, stress test and booking quotes. They get
+120 s of computing (the front end's long timeout) instead of 20 s, and stop
+at their own checks (between days of a history, between revaluations of a
+stress test, before the xVA engine runs). Backtests and VaR keep their task
+queue (`api/app/tasks.py`).
 
 - `QM_PRICING_SLOTS` (default 3) pricings compute at once. Another waits for
   a slot up to `QM_PRICING_SLOT_WAIT_S` (default 10 s), then gets a **429**

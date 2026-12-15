@@ -233,6 +233,11 @@ namespace quantModeling
             return dual_detail::chain(x, e, e);
         }
         template <int N>
+        QM_HOST_DEVICE Dual<N> expm1(const Dual<N> &x)
+        {
+            return dual_detail::chain(x, std::expm1(x.v), std::exp(x.v));
+        }
+        template <int N>
         QM_HOST_DEVICE Dual<N> log(const Dual<N> &x)
         {
             return dual_detail::chain(x, std::log(x.v), 1.0 / x.v);

@@ -1027,10 +1027,31 @@ the API and the tests as oracles. Three lots:
   DV01 2,075.07 ± 0.44 vs 2,074.96, vega 1,542.76 ± 0.12 vs 1,542.75 per bp
   of sigma. The Bermudan gets them too, by Longstaff-Schwartz. Rates scripts
   request `greeks_method = "aad"`. The response drops the hybrid's unread
-  stock; rho and vega are the parallel and sigma risks. Not differentiated:
-  the mean reversion, nor the recalibration of (a, sigma) when the curve or
-  the vols move (xVA does both). DV01 holds (a, sigma) fixed, as the closed
-  form's bump does.
+  stock; rho and vega are the parallel and sigma risks, (a, sigma) held, as
+  the closed form's bump does.
+  **Done (issue #320): the risks with the calibration followed.** The model
+  also differentiates the mean reversion: a enters the step's moments non-
+  linearly, so init tabulates each moment's derivative in a (forward-mode
+  duals through the same Gauss-Legendre quadrature and Cholesky factor) and
+  the path reads m + da m', da a parameter at 0. A curve factor may move a
+  and sigma too (`CurveFactors::mean_reversion`, `sigma`), their moves
+  recorded in init, before the paths. Price and the held risks keep their
+  bits (tests compare them with `==`). On the SOFR curve with (a, sigma)
+  calibrated, the API adds, after the held risks: `swap_rate_recal[t]` and
+  `curve_parallel_recal` (dz/dq plus the calibration's d(a, sigma)/dz dz/dq),
+  `swaption_vol[xXt]` (d(a, sigma)/dvol, no curve column) and
+  `mean_reversion`. The map is xVA's (lot X8), moved to
+  `hull_white_calibration_sensitivity` and bound for Python, with the
+  gradient's Hessian step at 1x the Jacobian's (xVA keeps 10x, which biases
+  it by ~1e-3: #637). Each is a direction of the tape with its own error.
+  2026-12-15, 100,000 paths, European 1Yx5Y payer at 4.6 % on the test
+  market, against rebuild-recalibrate-reprice of the closed form: vega
+  1Yx5Y 753.30 ± 0.05 vs 753.32 per bp of normal vol, 10Yx10Y -318.68 ±
+  0.02 vs -318.66; DV01 5Y quote 1,019.74 ± 0.19 vs 1,019.67 (held:
+  1,034.60), parallel 2,078.93 ± 0.39 vs 2,078.79 (held 2,096.82). Cost:
+  the adjoint run takes ~1.5-1.7x the held-only one (European 0.10 s vs
+  0.07 s, Bermudan 0.28 s vs 0.17 s). Not done: a fixed or at a bound is
+  frozen (its moves are 0), as in xVA.
 - **b3. The portfolio books scripts** (decided by the maintainer on
   2026-11-18: positions converted, closed form where there is one, rates
   scripts included).
@@ -3032,7 +3053,7 @@ Checked:
 
 - QMC gains from the smoother integrand too: level 0's variance falls from 0.37 to 0.14.
 - With a select, the knock-out kernel cost 2.2× the hard one per step: it computed N⁻¹ and three N on *every* step, while only one step in 2^l reaches a date on level l.
-- **The branch (#380).** The conditioned draw is now computed inside a region of the IR, `If` on the step row's flag, with `Phi`s after it. The flag is the same for every thread of a step, so the threads do not diverge. The values are the same, and so are the bits. The same run takes 0.6 s against 0.9 s, and **the time at unit variance is 1.38e-7 s: ÷5.1 against the hard script** (÷3.4 with the select).
+- **The branch (#380).** The conditioned draw is now computed inside a region of the IR, `If` on the step row's flag, with `Phi`s after it. The flag is the same for every thread of a step, so the threads do not diverge. The values are the same, and so are the bits. The same run takes 0.6 s against 0.9 s, and **the time at unit variance is 1.38e-7 s: ÷5.1 against the hard script** (÷3.4 with the select). Measured again on 2026-12-15 on `main` (one V100, idle beforehand; minimum of three runs), with the select put back for the A/B: 1.50e-7 s at unit variance with the select, **8.34e-8 s with the branch (×1.80)**, against 4.0e-7 s for the hard script (÷4.8); the printed values identical.
 
 **L2a: the library's knock-out products** (2026-11-25). `up-and-out-call`, `double-barrier-call` and `double-no-touch` are written with `knockOutAbove` / `knockOutBelow` and `# greeks: knock-out`:
 - **Where the model conditions** (Black-Scholes, local vol), one run gives the price and its greeks, with no smoothing.
@@ -3060,7 +3081,48 @@ Measured on the synthetic surface (six months, daily closes, 8,000 paths; local 
 The prices agree with the hard script within error.
 - **The knock-ins lose.** A knock-in is one large part less another. Under local vol the multilevel target is relative to each part's price (the one-touch's knock-out part is worth about 83, the product 13), and under SLV the two runs' variances add up. So they stay on their hard script: no displayed number moves for them (the maintainer's decision, 2026-11-25).
 - **The shark-fin wins.** Its unconditioned part is a constant, the rebate, with no variance. At fixed paths (SLV) its error is 1.8 times smaller. Under local vol part of its gain is a tighter target: the knock-out part's price sets it.
-- **A closed form for the knock-ins' European part** (the Black-Scholes formula, the surface for local vol and SLV, Heston's formula) would make a knock-in's error its knock-out's. It is not done: it needs the gap between the closed form and the discretised model measured first.
+- **A closed form for the knock-ins' European part** (the Black-Scholes formula, the surface for local vol and SLV, Heston's formula) would make a knock-in's error its knock-out's. Measured below (#380), not adopted: the production route of the knock-ins is unchanged.
+
+**The knock-ins' European part: the gap to the closed form (#380, measured 2026-12-15).** `benchmarks/knock_in_european_part.cpp` (`qm_knock_in_european_part`) prices, on one set of paths, each knock-in's hard Monte Carlo, its knock-out part and its European part f, and compares the Monte Carlo of f with f's closed form: the Black-Scholes formula, Heston's by COS, the SVI surface for local vol and SLV. The gap is a bias the closed form would bring into the knock-in (closed form less the knock-out's run), which no path count removes. The four products are the library's, daily closes, s0 the spot:
+
+| Product | Barrier | f, its European part |
+|---|---|---|
+| one-touch | 0.8 s0 | 100, a constant |
+| down-and-in put | 0.7 s0 | the put at s0 |
+| barrier reverse convertible | 0.6 s0 | 1000 / s0 puts at s0 (what the note loses if knocked in) |
+| bonus certificate | 0.7 s0 | 1000 / s0 puts at 1.2 s0 (what it loses if touched) |
+
+Run: 262,144 Sobol RQMC paths (32 replicates), QE for Heston and SLV. Production's steps: local vol and Heston at 1/252 (the closes), SLV calibrated and priced at 1/504 (`stochastic_vol.SLV_STEPS_PER_YEAR`), its leverage from production's particles (50,000, seed 1) or from the forward PDE (WP 33 P4). The gap is MC(f) − closed form, in implied-vol bp and in % of the knock-in's price; N* is the path count at which the hard knock-in's standard error falls to the gap, so beyond it the closed form's bias dominates.
+
+SPY of 2026-12-04 (`benchmarks/data/slv_spy_2026-12-04.txt`), T = 1.035, Heston with Feller ratio 0.18:
+
+| Model | Product | Knock-in ± se | Gap, bp ± se | Gap / knock-in | Gap / its se | N* |
+|---|---|---|---|---|---|---|
+| Black-Scholes | down-and-in put | 7.695 ± 0.027 | −0.1 ± 0.1 | −0.03 % | −0.1 | 4.6e7 |
+| local vol | down-and-in put | 31.18 ± 0.037 | **+4.7 ± 0.6** | +0.42 % | +3.6 | 2.0e4 |
+| local vol | barrier reverse convertible | 31.98 ± 0.066 | +4.7 ± 0.6 | +0.57 % | +2.7 | 3.5e4 |
+| local vol | bonus certificate | 69.84 ± 0.095 | +4.7 ± 1.0 | +0.17 % | +1.3 | 1.6e5 |
+| Heston | down-and-in put | 31.49 ± 0.079 | −3.1 ± 2.1 | −0.27 % | −1.1 | 2.2e5 |
+| Heston | bonus certificate | 70.62 ± 0.17 | −2.9 ± 3.9 | −0.10 % | −0.4 | 1.5e6 |
+| SLV, particles | down-and-in put | 32.71 ± 0.078 | −3.7 ± 2.0 | −0.32 % | −1.3 | 1.5e5 |
+| SLV, particles | barrier reverse convertible | 33.69 ± 0.12 | −3.7 ± 2.0 | −0.43 % | −1.2 | 1.8e5 |
+| SLV, particles | bonus certificate | 73.45 ± 0.18 | −4.2 ± 3.9 | −0.15 % | −0.6 | 7.4e5 |
+| SLV, forward PDE | down-and-in put | 32.75 ± 0.072 | −1.6 ± 2.0 | −0.13 % | −0.6 | 7.0e5 |
+| SLV, forward PDE | barrier reverse convertible | 33.79 ± 0.12 | −1.6 ± 2.0 | −0.18 % | −0.5 | 9.8e5 |
+| SLV, forward PDE | bonus certificate | 73.54 ± 0.17 | −5.6 ± 3.8 | −0.20 % | −0.9 | 3.6e5 |
+
+- **The one-touch has no gap**: its f is a constant, the Monte Carlo of a discounted constant is exact. Its closed-form route is free of bias under every model.
+- **Black-Scholes**: no gap (the log step is exact in law).
+- **Local vol**: +4.7 bp at both strikes, the Dupire grid against its own surface and the Euler step (`slv_repricing`'s "LV − surface" at the same maturity: +4 to +5.5 bp). It is a floor no SLV calibration goes below.
+- **Heston**: QE's bias against COS is within the noise at 262k paths (≤ 1.1 se).
+- **SLV with the particles, the site's calibration**: over calibration seeds 1 to 4 the put at s0 is −3.7, +1.0, −5.1 and −4.5 bp from the surface (± 2.0), the put at 1.2 s0 −4.2, +0.7, −6.0 and +0.8 bp (± 3.9): at most 0.45 % of the knock-in's price, within 2 standard errors at 262k paths. The bias would dominate beyond some 80,000 paths on the worst seed, 1.5 million on the median one. What is left is the seed-to-seed noise of #454 (about ± 3 bp here) on a small negative mean, near local vol's own floor of the opposite sign.
+- **SLV with the forward PDE**: −1.6 ± 2.0 bp at s0, −5.6 ± 3.8 bp at 1.2 s0, the noise as well, with no seed.
+- On the flat case (25 %, Heston with Feller ratio 0.17): particles −0.2 bp at s0 and −9.9 ± 3.6 bp at 1.2 s0, the PDE −1.8 and −2.1 bp; Black-Scholes, local vol and Heston ≤ 0.7 bp.
+- **The steps matter.** A first run of this bench calibrated the particles at 0.02 and priced at 1/252, not production's 1/504 for both: it put the particle SLV 17 to 26 bp low at s0 on SPY and 55 to 62 bp on the flat case. That was the mismatch between the leverage's step and the pricing's, not the calibration (the #454 sweep found the same, `benchmarks/results/2026-12-15-454-slv-particle-sweep.md` on its branch). The bench now defaults to production's steps.
+
+**What it decides (left to the maintainer).** With production's steps, the closed form of the European part is within a few bp of every model's own Monte Carlo: none for Black-Scholes and the one-touch, Heston's QE within the noise, local vol +4.7 bp (its Dupire grid's floor, 0.2 to 0.6 % of the knock-in), SLV a few bp either way with the particles (their seed noise, #454) or with the PDE. So the closed form would make a knock-in's error its knock-out part's, at the price of a bias of that size, which dominates the hard knock-in's error only beyond some 10^5 paths (local vol: 2 to 4 × 10^4). Whether that trade is worth a production change (signed parts with a closed-form part, as the shark-fin's rebate) is the maintainer's call. Nothing changed in production: the knock-ins stay on their hard script.
+
+Run: `build-cuda/qm_knock_in_european_part case=benchmarks/data/slv_spy_2026-12-04.txt [calibrator=pde] [cseed=n]`, `case=flat` for the flat surface (under 40 s on 8 threads, most of it the particle calibration at 1/504 on the CPU). The output of the four runs is in `benchmarks/results/2026-12-15-knock-in-european-part.txt`.
 
 Tests: `tests/testKnockOut.cpp`:
 - one date against the closed form;
@@ -3307,3 +3369,53 @@ Tests:
 - `Mlmc.AnUnluckyOrLuckyCorrectionNeitherEscalatesNorStopsTheRun`: corrections one of their standard errors off at any number of points, either way, still stop at the right level.
 - `Mlmc.TheRunStopsAtTheFinestLevelTheDeviceRuns`, `Mlmc.TheRunStopsAtItsDeadline` (MLQMC and CPU MLMC), `Mlmc.AlphaIsAtMostTheSchemesWeakOrder`, `Mlmc.ATimeLimitReachesTheScriptsMultilevelRoute`.
 - `api/tests/test_mlmc_time_limit.py`: the library's one-touch on a skewed surface stops at its time limit and says so; the route hands the engine the time it has left.
+
+## 29. The CPU PCG32 script route's slowdown since 2026-11-20 (#451, 2026-12-15)
+
+perf_matrix of 2026-12-05 had the CPU PCG32 script route 1.32 times slower
+on the vanilla call and 1.19 times on the local-vol lookback than on
+2026-11-20. Re-measured on 2026-12-15 with the Python module of each commit
+built the same way (Release, CPU), timed at the matrix's path counts on one
+pinned core, interleaved, the minimum of several runs (the server was loaded:
+the same build gives 0.156 s or 0.286 s from one run to the next, so a median
+of three, as perf_matrix keeps, can move by that much):
+
+| Route | 8526fd5 (2026-11-20) | f7c4b6c (2026-12-05) | abe3d2e9 (main, 2026-12-15) |
+|---|---|---|---|
+| Vanilla call, 2,302,248 paths | 0.153-0.157 s | 0.153-0.163 s | 0.154-0.158 s |
+| Local-vol lookback, 708,562 paths | 3.68-3.90 s | 4.13-4.38 s | 4.70-4.87 s |
+
+The prices are the same bits on all three. The vanilla has no regression:
+the 1.32 of the issue was the machine. The local-vol lookback has one, and it
+grew: +12 % at f7c4b6c, +25 % on main.
+
+A first-parent bisection (lookback timed against the older build, interleaved,
+bad above +6 %) puts the two steps at the merges of #364 (MLMC coarse-path
+conditioning, ratio 1.21) and #476 (WP 33's PDE lots, +11 % over f7c4b6c).
+Neither changes what a plain local-vol path computes: #476 touches no file of
+the path, and on main the code #364 added to `LocalVolSimModel::generate_path`
+(the conditioning branches) can be compiled out without any change in time.
+They move GCC's inlining of the per-step lookup: on main
+`local_vol_bilinear`, `GridView::strike_hermite` and `bracket` are calls of
+their own (a py-spy native profile of the lookback: `strike_hermite` 27 % of
+the samples, `generate_path` 16 %, `bracket` 10.5 %, `local_vol_bilinear`
+10 %). Out of line, `strike_hermite` computes, every step, the weights'
+derivatives in the spot that the lookup never reads, and the four divisions
+of the node slopes; no search starts from the path's last cell. Forcing the
+lookup inline (`always_inline` on `local_vol_bilinear` and `strike_hermite`)
+was slower still (4.14-4.19 s): the fix is to drop the wasted work, not to
+fight the inliner. Three changes, each the same bits (every number the
+local-vol script route returns, price, standard error, AAD greeks, bias
+estimate, Milstein and knock-out variants, PCG32 and Sobol, compared as
+hexadecimal floats):
+
+| Change | Lookback, 708,562 paths |
+|---|---|
+| main | 4.81-4.86 s |
+| the CPU model reads the node slopes from a table (`GridView::slope`, as the GPU does since #419) | 4.44-4.59 s |
+| `local_vol_bilinear` asks `strike_hermite` for no derivative weights (`dw` null) | 4.27-4.28 s |
+| the step's searches start from the path's last cell (`GridHint`, as the GPU since §25) | 4.00-4.15 s |
+| 8526fd5, for reference | 3.88-3.95 s |
+
+What is left (about 3 %) is within what the inliner moves from one merge to
+the next. Nothing was traded for it: no approximation, the same bits.

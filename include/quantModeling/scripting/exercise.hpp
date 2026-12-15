@@ -25,9 +25,9 @@ namespace quantModeling::scripting
         std::vector<double> beta;            ///< one per monomial
         /// Where the rule may exercise (empty: everywhere): the box of the
         /// regressors of the paths it was fitted on, bounded only on the
-        /// sides where paths it was not fitted on lie (issue #228). Outside,
-        /// the polynomial is an extrapolation and the holder does not
-        /// exercise.
+        /// sides where paths it was not fitted on lie (issues #228, #639).
+        /// Outside, the polynomial is an extrapolation and neither the
+        /// holder exercises nor the issuer calls.
         std::vector<double> lo, hi;
 
         /// β · φ(z): the estimated gain of exercising now over continuing,

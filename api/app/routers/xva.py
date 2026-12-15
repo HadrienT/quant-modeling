@@ -12,9 +12,8 @@ The computation and the methodology live in `xva.py`. Every run emits an
 """
 
 from fastapi import APIRouter, HTTPException
-from starlette.concurrency import run_in_threadpool
 
-from .. import db, portfolio_xva, xva, xva_record
+from .. import compute_slots, db, portfolio_xva, xva, xva_record
 from ..audit import emit
 from ..xva_schemas import (
     WrongWayScenario,
@@ -47,11 +46,13 @@ def xva_portfolios() -> XvaPortfoliosResponse:
 
 async def _computed(fn, *args):
     """Runs `fn(*args)` off the event loop (a few seconds of C++ on several
-    threads) and turns its failures into HTTP errors: 503 when the market data
-    or a model input is unavailable, 422 for an input the computation refuses
+    threads) in one of the computing slots shared with the pricings
+    (compute_slots.py: 429 when they are all taken, 408 past the timeout),
+    and turns its failures into HTTP errors: 503 when the market data or a
+    model input is unavailable, 422 for an input the computation refuses
     (InvalidInput from the C++ arrives as a RuntimeError)."""
     try:
-        return await run_in_threadpool(fn, *args)
+        return await compute_slots.run(fn, *args, what="xVA")
     except db.StoreUnavailable as exc:
         raise store_unavailable() from exc
     except xva.XvaUnavailable as exc:

@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import db, tasks
+from .. import compute_slots, db, tasks
 from .. import portfolio_counterparties, portfolio_demos, portfolio_rates
 from .. import portfolio_scripts
 from .. import portfolio_risk as risk
@@ -94,6 +94,12 @@ class PositionMark(BaseModel):
     greeks: Dict[str, Optional[float]]
     note: Optional[str]
     model: Optional[ModelView] = None
+    day_pnl_since: Optional[date] = Field(
+        None,
+        description="The day P&L is measured from the position's mark on this "
+        "earlier date, the previous business day having none; absent when it is "
+        "measured from the previous business day.",
+    )
 
 
 class SnapshotRequest(BaseModel):
@@ -126,6 +132,12 @@ class HistoryPointView(BaseModel):
     market_value: Optional[float]
     daily_pnl: Optional[float]
     cumulative_pnl: Optional[float]
+    pnl_since: Optional[date] = Field(
+        None,
+        description="The daily P&L is measured from the portfolio's value on "
+        "this earlier date, the business days in between having no mark; absent "
+        "when it is measured from the previous business day.",
+    )
 
 
 class HistoryResponse(BaseModel):
@@ -163,7 +175,7 @@ def _checked(pf: Portfolio) -> Portfolio:
 async def portfolio_snapshot(req: SnapshotRequest) -> SnapshotResponse:
     pf = _checked(req.portfolio)
     as_of = req.as_of or date.today()
-    s = await run_in_threadpool(pv.snapshot, pf, as_of)
+    s = await compute_slots.run(pv.snapshot, pf, as_of, what="valuation")
     return SnapshotResponse(
         as_of=s.as_of,
         base_currency=s.base_currency,
@@ -199,7 +211,9 @@ async def portfolio_history(req: HistoryRequest) -> HistoryResponse:
     pf = _checked(req.portfolio)
     end = req.end or date.today()
     start = end - timedelta(days=WINDOWS[req.window])
-    points, warnings = await run_in_threadpool(pv.history, pf, start, end)
+    points, warnings = await compute_slots.run(
+        pv.history, pf, start, end, what="valuation"
+    )
     return HistoryResponse(
         base_currency=pf.base_currency,
         points=[HistoryPointView(**vars(p)) for p in points],
@@ -311,7 +325,7 @@ async def rate_fx_quote(req: RateFxQuoteRequest) -> RateFxQuote:
         )
 
     try:
-        return await run_in_threadpool(run)
+        return await compute_slots.run(run, what="valuation")
     except portfolio_rates.NoMark as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
@@ -370,7 +384,7 @@ async def script_quote(req: ScriptQuoteRequest) -> ScriptQuote:
         )
 
     try:
-        return await run_in_threadpool(run)
+        return await compute_slots.run(run, what="valuation")
     except portfolio_rates.NoMark as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
@@ -420,7 +434,9 @@ class StressResponse(BaseModel):
 async def portfolio_stress(req: StressRequest) -> StressResponse:
     pf = _checked(req.portfolio)
     as_of = req.as_of or date.today()
-    results, warnings = await run_in_threadpool(risk.stress, pf, as_of)
+    results, warnings = await compute_slots.run(
+        risk.stress, pf, as_of, what="stress test"
+    )
     return StressResponse(
         as_of=as_of,
         base_currency=pf.base_currency,

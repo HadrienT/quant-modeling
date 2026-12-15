@@ -151,13 +151,16 @@ namespace quantModeling
         for (auto it = by_event.rbegin(); it != by_event.rend(); ++it)
         {
             const auto &members = it->second;
-            // The holder's "in the money" (Longstaff & Schwartz), for any
-            // script: exercising now changes the path's value. Where it does
-            // not, the gain is never - Y <= 0 (continuing under the best rule
-            // is worth at least never exercising): those paths do not
+            // "In the money" (Longstaff & Schwartz), for any script:
+            // exercising now changes the path's value. Where it does not,
+            // the gain is never - Y, <= 0 for the holder (continuing under
+            // the best rule is worth at least never exercising) and >= 0 for
+            // the issuer (at most never calling): those paths do not
             // exercise, and fitting them only bends the polynomial where the
-            // decision is made (issue #228). Too few such paths for the
-            // basis: all of them, as before. The issuer fits every path.
+            // decision is made (issue #228 for the holder; for the issuer,
+            // issue #639: fitted on every path, its rule left 0.08 to 0.33
+            // on Longstaff & Schwartz's Bermudan puts). Too few such paths
+            // for the basis: all of them.
             const auto changes = [&](std::size_t m)
             {
                 const auto &[p, k] = members[m];
@@ -165,10 +168,9 @@ namespace quantModeling
                 return std::abs(ex - nv) > 1e-12 * std::max({1.0, std::abs(ex), std::abs(nv)});
             };
             std::size_t in_money = 0;
-            if (!policy.issuer)
-                for (std::size_t m = 0; m < members.size(); ++m)
-                    in_money += changes(m) ? 1 : 0;
-            const bool restrict = !policy.issuer && in_money >= 2 * n_basis && in_money < members.size();
+            for (std::size_t m = 0; m < members.size(); ++m)
+                in_money += changes(m) ? 1 : 0;
+            const bool restrict = in_money >= 2 * n_basis && in_money < members.size();
             // The regressors of member m, read where the pilot left them;
             // the fitted rows packed once, row-major (no row copied twice).
             const std::size_t n = report.regressors;
@@ -228,7 +230,7 @@ namespace quantModeling
             for (std::size_t m = 0; m < members.size(); ++m)
             {
                 if (restrict && !changes(m))
-                    continue; // gain <= 0: not exercised there
+                    continue; // calling or exercising changes nothing there
                 const double g = reg.gain(regressors(m), n);
                 if (policy.issuer ? g < 0.0 : g > 0.0)
                 {

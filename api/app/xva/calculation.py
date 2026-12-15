@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Union
 
 import quantmodeling as qm
 
-from .. import xva_fx
+from .. import cancellation, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     from ..xva_equity import AssetMarket
@@ -172,6 +172,7 @@ def compute(
     )
     capital_method, capital_reason = _capital_method(req, specs)
     capital = _capital_inputs(req, counterparty, default_rate, capital_method)
+    cancellation.check()  # after the market reads and calibrations (#358)
     result = qm.xva_netting_set(
         rates.times,
         rates.dfs,
@@ -678,6 +679,7 @@ def compute_sensitivities(
 def _run_sensitivities(
     req, rates, trades, counterparty, own, horizon, lgd, csa, second
 ) -> dict:
+    cancellation.check()  # after the market reads and calibrations (#358)
     return qm.xva_sensitivities(
         rates.quotes,
         rates.vols,

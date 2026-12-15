@@ -41,7 +41,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 from scipy.stats import binom
 
-from . import portfolio_rates
+from . import cancellation, portfolio_rates
 from . import portfolio_valuation as pv
 from .portfolio_ledger import QTY_EPS
 from .portfolio_marks import Mark
@@ -255,6 +255,7 @@ def stress(
             label = inst.label or inst.id
             if base[inst.id] is None:
                 continue
+            cancellation.check()  # between the revaluations (#358)
             m = _shocked_mark(inst, as_of, md, sc)
             surface = bool(sc.vol) and (
                 (

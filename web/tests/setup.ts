@@ -1,10 +1,17 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
 import { toHaveNoViolations } from "jest-axe";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
 import { __resetMarketContext } from "@/shared/session/marketContext";
 import { server } from "@/shared/test/msw-server";
 
 expect.extend(toHaveNoViolations);
+
+// findBy* and waitFor give up after 1 s by default. Under machine load (parallel
+// C++ builds, load average ~45) the mocked queries of the integration tests
+// resolve later than that and a page is still on its loading state (#627).
+// A failing assertion still fails, only later.
+configure({ asyncUtilTimeout: 5000 });
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {

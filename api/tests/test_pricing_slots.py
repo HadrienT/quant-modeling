@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi import HTTPException
 
-from app import cancellation
+from app import cancellation, compute_slots
 from app import precision as pr
 from app.routers import pricing
 from app.schemas import PricingResponse, ScriptRequest
@@ -21,10 +21,10 @@ from app.schemas import PricingResponse, ScriptRequest
 @pytest.fixture
 def slots(monkeypatch):
     def set_up(n=1, wait=0.2, timeout=0.3):
-        monkeypatch.setattr(pricing, "_slots", threading.BoundedSemaphore(n))
-        monkeypatch.setattr(pricing, "_SLOT_WAIT_SECONDS", wait)
-        monkeypatch.setattr(pricing, "_PRICING_TIMEOUT_SECONDS", timeout)
-        return pricing._slots
+        monkeypatch.setattr(compute_slots, "slots", threading.BoundedSemaphore(n))
+        monkeypatch.setattr(compute_slots, "SLOT_WAIT_S", wait)
+        monkeypatch.setattr(compute_slots, "PRICING_TIMEOUT_S", timeout)
+        return compute_slots.slots
 
     return set_up
 
