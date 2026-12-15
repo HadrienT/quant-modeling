@@ -70,6 +70,19 @@ export function formatSigned(
 	return body;
 }
 
+/** A value with exactly `digits` decimals, no grouping: 4.25, 0.2603. */
+export function formatFixed(
+	value: number | null | undefined,
+	digits: number,
+): string {
+	if (value == null || Number.isNaN(value)) return "—";
+	return new Intl.NumberFormat("en-US", {
+		minimumFractionDigits: digits,
+		maximumFractionDigits: digits,
+		useGrouping: false,
+	}).format(value);
+}
+
 /** A duration in milliseconds: 0.42 ms, 12.3 ms, 1.84 s. */
 export function formatDuration(ms: number | null | undefined): string {
 	if (ms == null || Number.isNaN(ms)) return "—";

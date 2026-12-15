@@ -1,5 +1,6 @@
 import type { PricingResult } from "@/shared/api";
 import { Uncertainty } from "@/shared/ui/density";
+import { tenorLabels } from "./tenor";
 
 type Risk = NonNullable<PricingResult["risks"]>[number];
 
@@ -20,11 +21,6 @@ function rows(pillars: Risk[]): Row[] {
 		by.set(t, row);
 	}
 	return [...by.values()].sort((a, b) => a.t - b.t);
-}
-
-function tenor(t: number): string {
-	const days = Math.round(t * 365);
-	return days < 60 ? `${days} d` : `${t.toFixed(2)} y`;
 }
 
 function Cell({ risk }: { risk?: Risk }) {
@@ -63,6 +59,7 @@ export function CurveRisks({
 		(r) => (r.zero && r.zero.value !== 0) || (r.div && r.div.value !== 0),
 	);
 	if (all.length === 0) return null;
+	const labels = tenorLabels(read.map((r) => r.t));
 	return (
 		<details className="text-sm">
 			<summary className="cursor-pointer font-mono text-2xs tracking-wide text-ink-muted uppercase select-none">
@@ -82,9 +79,11 @@ export function CurveRisks({
 						</tr>
 					</thead>
 					<tbody>
-						{read.map((r) => (
+						{read.map((r, i) => (
 							<tr key={r.t} className="border-t border-hairline">
-								<td className={`${sticky} py-1 pr-2 text-ink`}>{tenor(r.t)}</td>
+								<td className={`${sticky} py-1 pr-2 font-mono text-ink`}>
+									{labels[i]}
+								</td>
 								<td className="px-2 py-1 text-right">
 									<Cell risk={r.zero} />
 								</td>
