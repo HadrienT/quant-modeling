@@ -608,7 +608,7 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Diagnostics: the market models and the lattice",
 				detail:
-					"The rates engines price the same trade on the same quotes: Bachelier at the nearest ATM vol, shifted Black and SABR (Hagan et al. 2002's expansion), each with the normal vol it implies, and the Bermudan by backward induction on a grid of the Hull-White state (exact Gaussian transitions). The lattice is the oracle of the Longstaff-Schwartz price.",
+					"The rates engines price the same trade on the same quotes: Bachelier at the nearest ATM vol, shifted Black and SABR (Hagan et al. 2002's expansion), each with the normal vol it implies, and the Bermudan by backward induction on a grid of the Hull-White state (exact Gaussian transitions). The lattice is the oracle of the Longstaff-Schwartz price. With SABR parameters, the same SABR is also solved by its two-dimensional PDE in $(F, \\ln\\alpha)$ (modified Craig-Sneyd ADI, BENCHOP-SLV's reference method), which expands nothing: within 0.73 bp of vol of BENCHOP-SLV's exact set I and 0.8 bp of the exact $\\rho=0$ price at 10 and 20 years. Hagan's expansion is right to $O(\\nu^2T)$ only: it misses BENCHOP-SLV's set II ($T=10$, $\\nu=0.8$) by 17 to 36 % of the price and Antonov & Spector's long-dated Monte Carlo by up to 3,500 bp of vol, where the PDE stays within 9 bp. The gap between the two rows is Hagan's error on this swaption; past 5 bp of vol, several times the PDE's own accuracy (a threshold of ours), it is flagged. The PDE runs on a 300 × 120 × 80 grid, about 0.1 s for the swaption's one strike.",
 			},
 		],
 		notes: [
@@ -632,6 +632,21 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 				kind: "book",
 				label: "Andersen & Piterbarg (2010)",
 				cite: "Interest Rate Modeling, Atlantic Financial Press — vol. 1 ch. 5–6 (instruments, curve construction), vol. 2 ch. 10 (one-factor short-rate models), vol. 3 ch. 19 (Bermudan swaptions).",
+			},
+			{
+				kind: "paper",
+				label: "Hagan, Kumar, Lesniewski & Woodward (2002)",
+				cite: "Managing Smile Risk. Wilmott Magazine, 84–108. (SABR and its implied-vol expansion.)",
+			},
+			{
+				kind: "paper",
+				label: "von Sydow et al. (2019)",
+				cite: "BENCHOP-SLV: the BENCHmarking project in Option Pricing – Stochastic and Local Volatility problems (CWI repository, ir.cwi.nl/pub/28249). (SABR problem 1, its reference values and ADI method.)",
+			},
+			{
+				kind: "paper",
+				label: "Antonov & Spector (2012)",
+				cite: "Advanced analytics for the SABR model. SSRN 2026350. (Exact zero-correlation prices and long-dated Monte Carlo smiles.)",
 			},
 		],
 		modelDependency: {

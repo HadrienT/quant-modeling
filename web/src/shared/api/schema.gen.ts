@@ -7190,7 +7190,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "bachelier" | "black" | "sabr" | "hull_white";
+            key: "bachelier" | "black" | "sabr" | "sabr_pde" | "hull_white";
             /** Model */
             model: string;
             /** Price */
