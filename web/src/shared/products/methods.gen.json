@@ -341,8 +341,8 @@
   {
    "slug": "bonus-certificate",
    "market": "SPY",
-   "eps": 0.01,
-   "greeks_smoothing": "separate",
+   "eps": 0.003,
+   "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -638,7 +638,7 @@
   {
    "slug": "double-barrier-call",
    "market": "SPY",
-   "eps": 0.03,
+   "eps": 0.01,
    "greeks_smoothing": "knock-out",
    "early_exercise": false,
    "model": "slv",
@@ -692,8 +692,8 @@
   {
    "slug": "down-and-in-put",
    "market": "SPY",
-   "eps": 0.01,
-   "greeks_smoothing": "separate",
+   "eps": 0.003,
+   "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -1213,8 +1213,8 @@
   {
    "slug": "range-accrual",
    "market": "SPY",
-   "eps": 0.003,
-   "greeks_smoothing": "joint",
+   "eps": 0.02,
+   "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -1294,7 +1294,7 @@
   {
    "slug": "shark-fin",
    "market": "SPY",
-   "eps": 0.01,
+   "eps": 0.003,
    "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
@@ -1348,7 +1348,7 @@
   {
    "slug": "up-and-out-call",
    "market": "SPY",
-   "eps": 0.03,
+   "eps": 0.01,
    "greeks_smoothing": "knock-out",
    "early_exercise": false,
    "model": "slv",

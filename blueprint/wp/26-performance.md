@@ -698,7 +698,122 @@ P0, since a displayed figure must be defensible.
     on the delta: the vega keeps a smoothing bias of a few percent
     (up-and-out, 11 %). The widths were measured before the products
     started today (the follow-up below), on the forward-start scripts; the
-    bench is to be rerun on the started ones (#324).
+    bench was rerun on the started ones (the next follow-up, #324).
+
+  **Follow-up (2026-12-15, #376 and #324): the width relative to the
+  initial level, measured on the products started today, the vega too.**
+  - **The unit.** `# eps:` was absolute, in units of the spot, measured on
+    a spot of about 100: `eps: 3` smoothed +- 0.4 % of SPY (718) and +- 15 %
+    of a $20 stock. It is now a fraction of the product's initial level s0
+    (`eps: 0.03` = +- 3 % of s0): every library script compares a spot to
+    `level * s0`, so the headers became the former widths over 100 (0.3 ->
+    0.003, 1 -> 0.01, 3 -> 0.03, the reverse convertible's 0.001 ->
+    0.00001), and at s0 = 100 the widths are the former ones to the bit
+    (prices, deltas and vegas at spot 100 bit-identical to before).
+  - **Where s0 comes from.** The API multiplies: width = eps * s0, s0 the
+    first date's fixing of a product started in the past, else the spot it
+    is priced on, today's fixing of a product started today
+    (`pricing_service._initial_level`, `product_templates.width`). The
+    digitals' fallback greeks (`smoothed_last_step`, WP 27 §14.18) take the
+    same width, written in full in the script.
+  - **The kernel.** Of the issue's two options (the API computes the width;
+    the script carries it), the first keeps the script language and the
+    library files unchanged. But the width was an immediate of the IR's
+    ramp (`Up`, `Tent`) and so a literal of the generated CUDA source: a
+    width that moves with the spot every day would have compiled a new
+    kernel per product, ticker and day, defeating the one kernel per
+    product shape of WP 27 L1b and the warm-up. The ramp now reads its
+    half-width from an operand: a `Param` when the terms are data (the
+    library), a `Const` otherwise. Same operations, same bits (the IR,
+    bytecode and tree tests unchanged; the codegen test
+    `SmoothingWidthIsDataWithTheTerms` checks that the price and adjoint
+    sources do not depend on the width).
+  - **Bench.** `qm_gpu_fuzzy_eps_bench 16` now starts each script on the
+    valuation date as `product_templates.start_on` does (a historical
+    fixing there, so the delta is taken at fixed levels, as the site's),
+    with the terms as data, smooths what the site smooths for each greeks
+    mode (the comparisons; the knock-outs as their thresholds for
+    `knock-out`; the coupon comparisons with the knock-outs conditioned for
+    `knock-out-separate`; lastStepDigital as `smooth(spot() - K, eps s0)`
+    for `last-step`), and measures the adjoint vega against a +- 1 vol
+    point bump of the whole grid, its error from the run's replicates.
+    Local vol (the earlier surface, its strikes in % of s0), 52 steps a
+    year, Sobol, 2^16 points, 16 seeds; the references 2^18 points.
+  - **Scale invariance.** At s0 = 20, 100 and 700, eps 1 %: every printed
+    figure of the 18 products identical (price bias, delta and vega bias,
+    noise, rmse; the reference deltas in proportion). The same relative
+    width smooths the same share of the move whatever the level.
+  - **Table** (2026-12-15, V100s shared with another agent's SLV benches:
+    the numbers, not their time; a repeat of the 1 % column gave the same
+    bits). Each cell: the price bias in errors of one hard run / the
+    adjoint delta's rmse (bias and noise, % of the reference) / the
+    adjoint vega's bias (% of the bumped vega).
+
+| script (mode measured) | 0.1 % | 0.3 % | 1 % | 2 % | 3 % | 5 % |
+|---|---|---|---|---|---|---|
+| accumulator (joint) | -0.03 / 6.5% / 0.0% | -0.46 / 3.3% / 0.1% | -5.96 / 2.1% / 1.6% | -22.57 / 2.4% / 6.2% | -45.97 / 4.4% / 12.6% | -96.28 / 5.0% / 27.4% |
+| athena-autocall (separate) | +2.10 / 15.9% / 3.2% | +6.36 / 8.0% / -1.3% | +21.49 / 4.5% / -3.2% | +43.87 / 3.2% / -6.3% | +67.14 / 2.7% / -9.7% | +116.41 / 2.8% / -16.8% |
+| barrier-reverse-convertible (joint) | -0.05 / 9.0% / 1.7% | -0.43 / 5.0% / 0.2% | -4.72 / 3.2% / -1.2% | -15.70 / 5.7% / -3.4% | -29.98 / 9.8% / -5.8% | -63.30 / 18.5% / -10.2% |
+| bonus-certificate (separate) | -0.05 / 5.0% / 3.3% | -0.41 / 2.9% / 2.5% | -4.18 / 1.8% / -0.2% | -14.20 / 3.3% / -1.5% | -27.03 / 5.3% / -2.0% | -57.08 / 10.2% / -3.2% |
+| corridor-variance-swap (joint) | -0.04 / 1.5% / 0.1% | -0.20 / 0.9% / 0.1% | -1.83 / 0.5% / -0.0% | -7.12 / 0.4% / -0.1% | -15.98 / 0.4% / -0.2% | -44.37 / 0.5% / -0.6% |
+| digital-call (last-step) | -0.26 / 6.4% / 0.2% | -0.32 / 3.4% / -0.0% | -0.37 / 1.3% / 0.0% | -0.46 / 0.6% / 0.5% | -0.85 / 0.4% / 1.1% | -2.11 / 0.8% / 3.3% |
+| digital-put (last-step) | +0.26 / 6.4% / -0.2% | +0.32 / 3.4% / 0.0% | +0.37 / 1.3% / -0.0% | +0.46 / 0.6% / -0.5% | +0.85 / 0.4% / -1.1% | +2.11 / 0.8% / -3.3% |
+| double-barrier-call (knock-out) | -0.08 / 20.9% / -2.2% | -1.12 / 10.9% / -1.1% | -11.94 / 7.5% / 0.6% | -38.42 / 9.0% / 3.5% | -70.75 / 13.2% / 6.2% | -143.42 / 27.7% / 11.8% |
+| double-no-touch (knock-out) | -0.63 / 396.7% / -0.0% | -2.66 / 220.7% / 0.3% | -23.45 / 152.9% / 2.1% | -77.14 / 114.4% / 6.0% | -145.71 / 88.8% / 10.9% | -302.38 / 80.6% / 25.4% |
+| down-and-in-put (separate) | +0.03 / 5.7% / -1.9% | +0.34 / 3.3% / -1.4% | +3.67 / 1.9% / 0.0% | +12.46 / 3.2% / 0.3% | +23.57 / 4.9% / 0.2% | +48.78 / 9.1% / -0.0% |
+| ladder-call (joint) | -0.38 / 2.7% / -0.0% | +0.00 / 1.5% / 0.1% | +12.20 / 1.0% / -0.5% | +48.00 / 2.5% / -1.6% | +95.40 / 4.4% / -2.7% | +212.37 / 9.3% / -6.0% |
+| one-touch (separate) | +0.04 / 5.5% / -0.5% | +0.67 / 3.4% / -0.5% | +7.68 / 2.3% / -0.4% | +26.13 / 4.0% / -1.4% | +50.06 / 7.3% / -2.0% | +107.19 / 14.1% / -4.6% |
+| phoenix-autocall (knock-out-separate) | +0.01 / 2.6% / -0.5% | +0.02 / 1.8% / -0.3% | +0.03 / 1.4% / -0.3% | +0.10 / 1.4% / -0.3% | +0.20 / 1.3% / -0.2% | +0.41 / 1.3% / -0.2% |
+| range-accrual (joint) | -0.02 / 7.4% / -0.0% | -0.30 / 5.4% / -0.0% | -3.50 / 4.0% / 0.2% | -14.16 / 3.3% / 0.7% | -32.00 / 3.6% / 1.5% | -89.27 / 6.5% / 4.2% |
+| reverse-convertible (joint) | +0.03 / 0.1% / -0.0% | +0.25 / 0.1% / -0.0% | +2.75 / 0.1% / -0.0% | +10.97 / 0.1% / -0.1% | +24.66 / 0.1% / -0.3% | +68.15 / 0.1% / -0.8% |
+| shark-fin (separate) | -0.05 / 12.3% / -2.3% | -0.52 / 7.2% / -0.5% | -5.26 / 4.4% / 5.1% | -16.84 / 5.2% / 13.2% | -30.41 / 7.6% / 22.8% | -57.92 / 11.7% / 42.8% |
+| twin-win (separate) | -0.03 / 5.4% / 9.3% | -0.35 / 3.1% / 6.8% | -3.70 / 1.8% / -0.0% | -12.57 / 3.0% / -1.5% | -23.77 / 4.7% / -0.8% | -49.21 / 8.6% / 0.2% |
+| up-and-out-call (knock-out) | -0.04 / 26.1% / -2.7% | -1.06 / 14.1% / -0.9% | -11.50 / 10.3% / 1.1% | -36.64 / 16.0% / 4.9% | -66.86 / 26.2% / 8.7% | -133.60 / 52.4% / 15.5% |
+
+  - **Rule** (unchanged, the vega added): eps minimises the delta's rmse
+    among the widths whose vega bias is below 5 %; one run (`joint`) when
+    the price moves by less than half an error at that width, or at a
+    smaller one whose delta rmse stays within 1.5x (or +2 points) and whose
+    vega bias stays below 5 %; otherwise `separate`. A width is kept when
+    the optimum beats it by less than 0.2 point (the rmse's own noise).
+    The `last-step`, `knock-out` and `knock-out-separate` modes are
+    structural (their price is the unsmoothed run's): only the width is
+    chosen.
+  - **Chosen** (before -> after, relative):
+    - unchanged: accumulator, barrier reverse convertible, corridor
+      variance swap, ladder call 0.3 % joint; athena autocall, one-touch,
+      twin-win 1 % separate (twin-win's 0.3 % would be joint, but its vega
+      bias is 6.8 % there); digital call and put 3 % last-step; double
+      no-touch 1 % knock-out (its delta is near zero, -5.1 +- 0.2 per 100
+      of spot, so its relative delta error says nothing: chosen on the
+      vega, 2.1 % biased at 1 %, 10.9 % at 3 %); phoenix 1 %
+      knock-out-separate (3 % gives 1.3 % against 1.4 %: within the
+      noise); reverse convertible 0.001 % joint (its payoff is continuous:
+      0.1 % at every width).
+    - up-and-out call: 3 % -> 1 % (knock-out). Delta rmse 26.2 % -> 10.3 %,
+      vega bias 8.7 % -> 1.1 % (the 11 % the follow-up above left).
+    - double barrier call: 3 % -> 1 % (knock-out). Delta rmse 13.2 % ->
+      7.5 %, vega bias 6.2 % -> 0.6 %.
+    - bonus certificate: 1 % separate -> 0.3 % joint (delta rmse 2.9 %
+      against 1.8 % at 1 %, within +2 points; price -0.41 error; vega
+      2.5 %): one run instead of two.
+    - down-and-in put: 1 % separate -> 0.3 % joint (3.3 % against 1.9 %;
+      price +0.34 error; vega -1.4 %): one run.
+    - range accrual: 0.3 % joint -> 2 % separate (delta rmse 5.4 % ->
+      3.3 %: 0.3 % is just outside 1.5x / +2 points of the optimum).
+    - shark-fin: 1 % -> 0.3 % separate (1 %'s vega bias, 5.1 +- 0.9 %, is
+      over the 5 % line by its error; delta rmse 4.4 % -> 7.2 %, vega rmse
+      6.3 % either way). The Price page prices it as signed parts, whose
+      knock-out is conditioned: the width serves only the models that
+      cannot condition and Heston / SLV below Feller.
+  - **Not measured yet** (#376's robustness list): the maturity (3 months,
+    3 years), the barrier's distance and the terms' range, Heston and SLV
+    with Feller broken for the digitals and the knock-outs (where these
+    widths actually run), rough Bergomi on the CPU, and the live site's
+    before / after on SPY and a low-priced ticker. The scripting page's
+    `default_eps` stays absolute (a user's script compares what it wants;
+    a relative option would need its s0, which only the library's scripts
+    name). The rest is #642.
 
 **Decided and done (2026-11-11, measurements in #214).** R stays 16: at
 equal total paths, R = 32 costs 1.4-2.3x in variance on smooth payoffs, and

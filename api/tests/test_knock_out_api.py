@@ -152,7 +152,7 @@ def test_a_library_knock_out_under_local_vol_conditions_with_its_own_greeks(
 
 def test_a_library_knock_out_under_heston_takes_smoothed_greeks(store):  # noqa: F811
     r = _library("up-and-out-call", "heston")
-    assert "thresholds smoothed at +- 3 % of the initial level" in r.diagnostics
+    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     # the price is the conditioned run's, the hard script's within error
     hard = _hard(r, "heston")
