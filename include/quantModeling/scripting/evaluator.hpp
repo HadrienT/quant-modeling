@@ -115,6 +115,8 @@ namespace quantModeling::scripting
             T payoff;
         };
         State state() const { return {variables_, payoff_}; }
+        /// Whether the right was exercised on the path run so far.
+        bool exercised() const { return exercised_; }
         /// Resume from `s`, at an event boundary, with the right unexercised.
         void restore(const State &s)
         {
