@@ -3032,7 +3032,7 @@ Checked:
 
 - QMC gains from the smoother integrand too: level 0's variance falls from 0.37 to 0.14.
 - With a select, the knock-out kernel cost 2.2× the hard one per step: it computed N⁻¹ and three N on *every* step, while only one step in 2^l reaches a date on level l.
-- **The branch (#380).** The conditioned draw is now computed inside a region of the IR, `If` on the step row's flag, with `Phi`s after it. The flag is the same for every thread of a step, so the threads do not diverge. The values are the same, and so are the bits. The same run takes 0.6 s against 0.9 s, and **the time at unit variance is 1.38e-7 s: ÷5.1 against the hard script** (÷3.4 with the select).
+- **The branch (#380).** The conditioned draw is now computed inside a region of the IR, `If` on the step row's flag, with `Phi`s after it. The flag is the same for every thread of a step, so the threads do not diverge. The values are the same, and so are the bits. The same run takes 0.6 s against 0.9 s, and **the time at unit variance is 1.38e-7 s: ÷5.1 against the hard script** (÷3.4 with the select). Measured again on 2026-12-15 on `main` (one V100, idle beforehand; minimum of three runs), with the select put back for the A/B: 1.50e-7 s at unit variance with the select, **8.34e-8 s with the branch (×1.80)**, against 4.0e-7 s for the hard script (÷4.8); the printed values identical.
 
 **L2a: the library's knock-out products** (2026-11-25). `up-and-out-call`, `double-barrier-call` and `double-no-touch` are written with `knockOutAbove` / `knockOutBelow` and `# greeks: knock-out`:
 - **Where the model conditions** (Black-Scholes, local vol), one run gives the price and its greeks, with no smoothing.
@@ -3060,7 +3060,47 @@ Measured on the synthetic surface (six months, daily closes, 8,000 paths; local 
 The prices agree with the hard script within error.
 - **The knock-ins lose.** A knock-in is one large part less another. Under local vol the multilevel target is relative to each part's price (the one-touch's knock-out part is worth about 83, the product 13), and under SLV the two runs' variances add up. So they stay on their hard script: no displayed number moves for them (the maintainer's decision, 2026-11-25).
 - **The shark-fin wins.** Its unconditioned part is a constant, the rebate, with no variance. At fixed paths (SLV) its error is 1.8 times smaller. Under local vol part of its gain is a tighter target: the knock-out part's price sets it.
-- **A closed form for the knock-ins' European part** (the Black-Scholes formula, the surface for local vol and SLV, Heston's formula) would make a knock-in's error its knock-out's. It is not done: it needs the gap between the closed form and the discretised model measured first.
+- **A closed form for the knock-ins' European part** (the Black-Scholes formula, the surface for local vol and SLV, Heston's formula) would make a knock-in's error its knock-out's. Measured below (#380), not adopted: the production route of the knock-ins is unchanged.
+
+**The knock-ins' European part: the gap to the closed form (#380, measured 2026-12-15).** `benchmarks/knock_in_european_part.cpp` (`qm_knock_in_european_part`) prices, on one set of paths, each knock-in's hard Monte Carlo, its knock-out part and its European part f, and compares the Monte Carlo of f with f's closed form: the Black-Scholes formula, Heston's by COS, the SVI surface for local vol and SLV. The gap is a bias the closed form would bring into the knock-in (closed form less the knock-out's run), which no path count removes. The four products are the library's, daily closes, s0 the spot:
+
+| Product | Barrier | f, its European part |
+|---|---|---|
+| one-touch | 0.8 s0 | 100, a constant |
+| down-and-in put | 0.7 s0 | the put at s0 |
+| barrier reverse convertible | 0.6 s0 | 1000 / s0 puts at s0 (what the note loses if knocked in) |
+| bonus certificate | 0.7 s0 | 1000 / s0 puts at 1.2 s0 (what it loses if touched) |
+
+Run: 262,144 Sobol RQMC paths (32 replicates), step 1/252, QE for Heston and SLV, SLV calibrated with production's particles (50,000, seed 1) or with the forward PDE (WP 33 P4). The gap is MC(f) − closed form, in implied-vol bp and in % of the knock-in's price; N* is the path count at which the hard knock-in's standard error falls to the gap, so beyond it the closed form's bias dominates.
+
+SPY of 2026-12-04 (`benchmarks/data/slv_spy_2026-12-04.txt`), T = 1.035, Heston with Feller ratio 0.18:
+
+| Model | Product | Knock-in ± se | Gap, bp ± se | Gap / knock-in | Gap / its se | N* |
+|---|---|---|---|---|---|---|
+| Black-Scholes | down-and-in put | 7.695 ± 0.027 | −0.1 ± 0.1 | −0.03 % | −0.1 | 4.6e7 |
+| local vol | down-and-in put | 31.18 ± 0.037 | **+4.7 ± 0.6** | +0.42 % | +3.6 | 2.0e4 |
+| local vol | barrier reverse convertible | 31.98 ± 0.066 | +4.7 ± 0.6 | +0.57 % | +2.7 | 3.5e4 |
+| local vol | bonus certificate | 69.84 ± 0.095 | +4.7 ± 1.0 | +0.17 % | +1.3 | 1.6e5 |
+| Heston | down-and-in put | 31.49 ± 0.079 | −3.1 ± 2.1 | −0.27 % | −1.1 | 2.2e5 |
+| Heston | bonus certificate | 70.62 ± 0.17 | −2.9 ± 3.9 | −0.10 % | −0.4 | 1.5e6 |
+| **SLV, particles** | down-and-in put | 32.15 ± 0.072 | **−21.3 ± 2.2** | **−1.85 %** | **−8.2** | **3.9e3** |
+| SLV, particles | barrier reverse convertible | 32.91 ± 0.11 | −21.3 ± 2.2 | −2.48 % | −7.2 | 5.0e3 |
+| SLV, particles | bonus certificate | 72.25 ± 0.17 | +14.5 ± 4.0 | +0.52 % | +2.3 | 5.1e4 |
+| SLV, forward PDE | down-and-in put | 32.81 ± 0.070 | −1.2 ± 2.1 | −0.11 % | −0.5 | 1.1e6 |
+| SLV, forward PDE | barrier reverse convertible | 33.78 ± 0.11 | −1.2 ± 2.1 | −0.14 % | −0.4 | 1.5e6 |
+| SLV, forward PDE | bonus certificate | 73.70 ± 0.16 | −4.0 ± 4.2 | −0.14 % | −0.6 | 6.5e5 |
+
+- **The one-touch has no gap**: its f is a constant, the Monte Carlo of a discounted constant is exact. Its closed-form route is free of bias under every model.
+- **Black-Scholes**: no gap (the log step is exact in law).
+- **Local vol**: +4.7 bp at both strikes, the Dupire grid against its own surface and the Euler step (`slv_repricing`'s "LV − surface" at the same maturity: +4 to +5.5 bp). It is a floor no SLV calibration goes below.
+- **Heston**: QE's bias against COS is within the noise at 262k paths (≤ 1.1 se).
+- **SLV with the particles, the site's calibration**: the surface is 17 to 26 bp from the model at the put at s0 over calibration seeds 1 to 4 (always low), and +11 to +17 bp at 1.2 s0. That is 1.5 to 2.5 % of the knock-in's price, 7 to 10 times its hard Monte Carlo's error at 262k paths; beyond **about 4,000 paths** the bias would dominate. It is the calibration's error (`slv_repricing`: SLV − LV −14 to −24 bp at z = 0 to −0.5 on this slice; #454), and the closed form would also mix two measures: the European part from the surface, the knock-out part from the miscalibrated model. **Not usable with the particles.**
+- **SLV with the forward PDE**: the gap falls to the noise (≤ 0.6 se, N* 0.65 to 1.5 million paths), close to local vol's own floor. With this calibration the closed form would make a knock-in's error its knock-out part's (here 0.042 against 0.072 for the down-and-in put, hard; the conditioned knock-out is smaller still).
+- On the flat case (25 %, Heston with Feller ratio 0.17) the particles miss by −55 to −62 bp, the PDE by +4.7 to +6.1 bp; Black-Scholes, local vol and Heston by ≤ 0.7 bp.
+
+**What it decides (left to the maintainer).** The closed-form European part pays off only where the model reprices its surface: Black-Scholes, Heston, local vol within its grid's +4.7 bp floor, and SLV only once the site calibrates with the forward PDE (#456: it exists, but the site kept the particles on 2026-12-08). The one-touch's route is unbiased today under every model. Nothing changed in production: the knock-ins stay on their hard script.
+
+Run: `build-cuda/qm_knock_in_european_part case=benchmarks/data/slv_spy_2026-12-04.txt [calibrator=pde] [cseed=n]`, `case=flat` for the flat surface (each a few seconds on 8 threads). The output of the four runs is in `benchmarks/results/2026-12-15-knock-in-european-part.txt`.
 
 Tests: `tests/testKnockOut.cpp`:
 - one date against the closed form;

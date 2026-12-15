@@ -357,6 +357,10 @@ if(QM_BUILD_CLI)
   # Heston does (leverage 1 in theory).
   add_executable(qm_slv_heston_exotics benchmarks/slv_heston_exotics.cpp)
   target_link_libraries(qm_slv_heston_exotics PRIVATE quantModeling)
+  # Issue #380 item 2: the knock-ins' European part in closed form against
+  # the discretised model's Monte Carlo (BS, local vol, Heston, SLV).
+  add_executable(qm_knock_in_european_part benchmarks/knock_in_european_part.cpp)
+  target_link_libraries(qm_knock_in_european_part PRIVATE quantModeling)
   # Issue #363: the multilevel corrections' variance decay, hard payoffs
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
