@@ -4,6 +4,7 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/models/lazy_labels.hpp"
 #include "quantModeling/models/equity/correlation_factor.hpp"
 #include "quantModeling/models/equity/local_vol_step_aad.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
@@ -170,7 +171,11 @@ namespace quantModeling
         }
 
         const std::vector<T *> &parameters() const override { return params_; }
-        const std::vector<std::string> &parameter_labels() const override { return labels_; }
+        const std::vector<std::string> &parameter_labels() const override
+        {
+            return labels_.get([this]
+                               { return make_labels(); });
+        }
 
       private:
         mc::GridView<T> grid(std::size_t a) const
@@ -196,31 +201,37 @@ namespace quantModeling
         void set_param_pointers()
         {
             params_.clear();
-            labels_.clear();
             params_.push_back(&r_);
-            labels_.push_back("rate");
+            for (T &s : s0_)
+                params_.push_back(&s);
+            for (T &q : q_)
+                params_.push_back(&q);
+            for (Surface &s : surfaces_)
+                for (T &v : s.sigma_loc)
+                    params_.push_back(&v);
+            labels_.invalidate();
+        }
+
+        /// parameters()' labels, in the same order (built on request,
+        /// issue 659).
+        std::vector<std::string> make_labels() const
+        {
+            std::vector<std::string> labels{"rate"};
+            labels.reserve(params_.size());
             for (std::size_t i = 0; i < s0_.size(); ++i)
-            {
-                params_.push_back(&s0_[i]);
-                labels_.push_back("spot[" + std::to_string(i) + "]");
-            }
+                labels.push_back("spot[" + std::to_string(i) + "]");
             for (std::size_t i = 0; i < q_.size(); ++i)
-            {
-                params_.push_back(&q_[i]);
-                labels_.push_back("div[" + std::to_string(i) + "]");
-            }
+                labels.push_back("div[" + std::to_string(i) + "]");
             for (std::size_t i = 0; i < surfaces_.size(); ++i)
             {
-                Surface &s = surfaces_[i];
+                const Surface &s = surfaces_[i];
                 const std::size_t nT = s.T_grid.size();
                 for (std::size_t a = 0; a < s.K_grid.size(); ++a)
                     for (std::size_t b = 0; b < nT; ++b)
-                    {
-                        params_.push_back(&s.sigma_loc[a * nT + b]);
-                        labels_.push_back("lvol[" + std::to_string(i) + ":" + std::to_string(a) + "," +
-                                          std::to_string(b) + "]");
-                    }
+                        labels.push_back("lvol[" + std::to_string(i) + ":" + std::to_string(a) + "," +
+                                         std::to_string(b) + "]");
             }
+            return labels;
         }
 
         std::vector<T> s0_;
@@ -236,7 +247,7 @@ namespace quantModeling
         std::vector<SampleDef> defline_;
         std::vector<std::ptrdiff_t> event_index_of_step_;
         std::vector<T *> params_;
-        std::vector<std::string> labels_;
+        LazyLabels labels_;
     };
 
 } // namespace quantModeling
