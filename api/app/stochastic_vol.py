@@ -13,6 +13,11 @@ option chain and the Dupire grid derived from them.
    arbitrage-free once, and the fit sees the same surface local vol does.
    Maturities under MIN_TTM are left out: five parameters cannot follow the
    steepest short-dated skew, and the leverage below reprices it anyway.
+   Under chain_iv, so are the slices past the last expiry with a market
+   forward (forward_horizon, issue #671): SPY's surface is ^SPX's quotes
+   carried onto SPY's forwards, and ^SPX lists expiries (3 and 4 years) past
+   SPY's last listed one (2.1 years), where SPY's forward is only its last
+   carry held flat. The response says so (horizon_warning).
 2. The SLV leverage L(K, T) is calibrated by the forward Fokker-Planck PDE
    so that the Heston dynamics times L reproduce the Dupire grid's marginals
    (C++ market/slv_calibration.hpp, calibrate_slv_leverage_pde; WP 33 P4).
@@ -35,7 +40,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 
 import quantmodeling as qm
@@ -49,6 +54,9 @@ from .telemetry import tracer
 
 #: Shortest maturity the Heston fit sees (about 18 days).
 MIN_TTM = 0.05
+#: A slice this close past the last expiry with a market forward is on it
+#: (hybrid_carry's slack: half a day, an AM against a PM settlement).
+HORIZON_SLACK = 0.5 / 365.0
 #: Moneynesses per maturity, in standard deviations of the ATM vol:
 #: k = z * sigma_atm * sqrt(T), the range listed equity chains quote densely
 #: (further on the put side, where equity skew lives).
@@ -89,8 +97,9 @@ _CACHE_SIZE = 16
 #: stored result of the previous method is never served.
 # 2: E[v|S] of the floored variance (#113); 3: the pricing step (#432);
 # 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4);
-# 6: the forward Fokker-Planck PDE in place of the particles (#454)
-METHOD = 6
+# 6: the forward Fokker-Planck PDE in place of the particles (#454);
+# 7: no target past the last expiry with a market forward (#671)
+METHOD = 7
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
@@ -150,20 +159,78 @@ def _svi_w(sl: dict, k: float) -> float:
     return sl["a"] + sl["b"] * (sl["rho"] * x + math.sqrt(x * x + sl["sigma"] ** 2))
 
 
+def forward_horizon(market: LocalVolMarket) -> Optional[float]:
+    """The last expiry with a market forward, in years: the market curve's
+    last pillar under chain_iv (the ticker's last accepted expiry in
+    options.chain_iv_expiries), None under legacy, which has no forward
+    curve to run out of."""
+    curve = getattr(market, "curve", None)
+    if curve is None or not curve.times:
+        return None
+    return float(curve.times[-1])
+
+
+def _past_horizon(T: float, horizon: Optional[float]) -> bool:
+    return horizon is not None and T > horizon + HORIZON_SLACK
+
+
+def slices_past_horizon(market: LocalVolMarket) -> List[float]:
+    """The maturities of the surface slices the Heston fit leaves out
+    because they lie past forward_horizon (#671)."""
+    horizon = forward_horizon(market)
+    return [
+        float(sl["ttm"])
+        for sl in surface_slices(market.svi_slices)
+        if float(sl["ttm"]) >= MIN_TTM and _past_horizon(float(sl["ttm"]), horizon)
+    ]
+
+
+def fit_horizon(market: LocalVolMarket) -> Optional[float]:
+    """The Heston fit's horizon for the response: forward_horizon when the
+    fit left slices out past it, None when it saw the whole surface."""
+    return forward_horizon(market) if slices_past_horizon(market) else None
+
+
+def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, str]]:
+    """The response's warning when the Heston fit left slices out
+    (slices_past_horizon), None when it fitted every one: the fit's horizon
+    is then the last expiry with a market forward, and a product past it
+    reads the Heston dynamics extrapolated."""
+    dropped = slices_past_horizon(market)
+    horizon = forward_horizon(market)
+    if not dropped or horizon is None:
+        return None
+    expiry = market.valuation_date + timedelta(days=round(horizon * 365.0))
+    listed = ", ".join(f"{t:.2f}y" for t in dropped)
+    return {
+        "code": "heston_fit_beyond_last_expiry",
+        "severity": "warning",
+        "message": (
+            f"model='{model}': Heston is fitted up to {horizon:.2f}y, the last "
+            f"{market.ticker} option expiry with a market forward "
+            f"({expiry.isoformat()}). The surface's slices past it ({listed}) are "
+            "left out of the fit: their forward would be the last carry held "
+            "flat, not one read from the market."
+        ),
+    }
+
+
 def heston_targets(
     market: LocalVolMarket,
 ) -> Tuple[List[float], List[float], List[float]]:
     """(strikes, ttms, implied vols) read off the SVI slices, k = ln(K/F_T)
     at the snapshot's spot, rate and dividend (the calibration's own
-    convention, see LocalVolMarket.svi_slices)."""
+    convention, see LocalVolMarket.svi_slices). No slice past the last
+    expiry with a market forward (forward_horizon, #671)."""
     strikes: List[float] = []
     ttms: List[float] = []
     vols: List[float] = []
+    horizon = forward_horizon(market)
     # The Dupire grid's slices only (#119): SLV's leverage is fitted on top
     # of this Heston, so both must see the same surface.
     for sl in surface_slices(market.svi_slices):
         T = float(sl["ttm"])
-        if T < MIN_TTM:
+        if T < MIN_TTM or _past_horizon(T, horizon):
             continue
         w_atm = _svi_w(sl, 0.0)
         if not w_atm > 0.0:
@@ -185,6 +252,21 @@ def heston_targets(
                 ttms.append(T)
                 vols.append(math.sqrt(w / T))
     return strikes, ttms, vols
+
+
+def too_few_maturities(market: LocalVolMarket) -> str:
+    """Why a surface with fewer than two target maturities cannot be fitted."""
+    horizon = forward_horizon(market)
+    within = (
+        f" and within the last expiry with a market forward ({horizon:.2f}y)"
+        if slices_past_horizon(market)
+        else ""
+    )
+    return (
+        f"the {market.ticker} surface of {market.valuation_date.isoformat()} "
+        f"has fewer than two maturities beyond {MIN_TTM:g} years{within}: not "
+        "enough term structure to fit Heston"
+    )
 
 
 def _refuse_poor_fit(
@@ -226,11 +308,7 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
     start = time.perf_counter()
     strikes, ttms, vols = heston_targets(market)
     if len({t for t in ttms}) < 2:
-        raise CalibrationUnavailable(
-            f"the {market.ticker} surface of {market.valuation_date.isoformat()} "
-            f"has fewer than two maturities beyond {MIN_TTM:g} years: not enough "
-            "term structure to fit Heston"
-        )
+        raise CalibrationUnavailable(too_few_maturities(market))
     fit = qm.calibrate_heston(
         strikes, ttms, vols, market.spot, market.rate, market.dividend
     )
@@ -404,7 +482,11 @@ __all__ = [
     "StochasticVol",
     "Z_POINTS",
     "calibrate",
+    "fit_horizon",
+    "forward_horizon",
     "heston_targets",
+    "horizon_warning",
+    "slices_past_horizon",
     "remembered_rates",
     "store_key",
 ]

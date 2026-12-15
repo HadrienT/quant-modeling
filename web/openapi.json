@@ -4631,6 +4631,18 @@
             "title": "Feller",
             "type": "boolean"
           },
+          "horizon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the fit left surface slices out (issue #671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.",
+            "title": "Horizon"
+          },
           "iv_rmse": {
             "title": "Iv Rmse",
             "type": "number"
@@ -4690,6 +4702,18 @@
             "description": "2 kappa theta > xi^2.",
             "title": "Feller",
             "type": "boolean"
+          },
+          "horizon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the fit left surface slices out (issue #671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.",
+            "title": "Horizon"
           },
           "iv_rmse": {
             "title": "Iv Rmse",

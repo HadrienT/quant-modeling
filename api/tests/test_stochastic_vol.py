@@ -215,3 +215,111 @@ def test_the_finer_pde_grid_nests_the_coarser_one():
     kept = sv.keep_every_nth_spot(fine, 2)
     assert kept["K_grid"] == pytest.approx(coarse["K_grid"], rel=1e-12)
     assert fine["T_grid"] == coarse["T_grid"]
+
+
+# -- No target past the last expiry with a market forward (issue #671) --------
+
+
+def _curve_market(last_expiry):
+    """SPY's case: the surface (^SPX's quotes carried onto SPY) runs to four
+    years, SPY's own forwards stop at `last_expiry`."""
+    from app import chain_iv
+
+    curve = None
+    if last_expiry is not None:
+        times = (0.5, 1.0, last_expiry)
+        curve = chain_iv.MarketCurve(
+            times, tuple(100.0 * math.exp(0.02 * t) for t in times), ()
+        )
+    return SimpleNamespace(
+        ticker="SPY",
+        valuation_date=date(2026, 12, 14),
+        spot=100.0,
+        rate=0.03,
+        dividend=0.01,
+        svi_slices=[_slice(t, -0.5, 0.5) for t in (0.5, 1.0, 2.0047, 3.021, 4.018)],
+        curve=curve,
+    )
+
+
+def test_slices_past_the_last_market_forward_are_not_targets():
+    market = _curve_market(2.1014)
+    _, ttms, _ = sv.heston_targets(market)
+    assert set(ttms) == {0.5, 1.0, 2.0047}
+    assert sv.forward_horizon(market) == 2.1014
+    assert sv.slices_past_horizon(market) == [3.021, 4.018]
+    assert sv.fit_horizon(market) == 2.1014
+
+
+def test_the_horizon_is_said_in_a_warning():
+    warning = sv.horizon_warning(_curve_market(2.1014), "slv")
+    assert warning["code"] == "heston_fit_beyond_last_expiry"
+    assert warning["severity"] == "warning"
+    message = warning["message"]
+    assert "model='slv'" in message
+    assert "2.10y" in message and "2029-01-19" in message
+    assert "3.02y, 4.02y" in message
+
+
+def test_a_slice_on_the_last_expiry_is_kept():
+    """An AM-settled ^SPX slice half a day from SPY's PM expiry is on it."""
+    market = _curve_market(3.021 - 0.25 / 365.0)
+    _, ttms, _ = sv.heston_targets(market)
+    assert 3.021 in ttms and 4.018 not in ttms
+    assert sv.slices_past_horizon(market) == [4.018]
+
+
+def test_nothing_is_dropped_or_said_within_the_forwards():
+    market = _curve_market(5.0)
+    _, ttms, _ = sv.heston_targets(market)
+    assert set(ttms) == {0.5, 1.0, 2.0047, 3.021, 4.018}
+    assert sv.slices_past_horizon(market) == []
+    assert sv.fit_horizon(market) is None
+    assert sv.horizon_warning(market, "heston") is None
+
+
+def test_legacy_has_no_forward_horizon():
+    """Under legacy the market has no forward curve: every slice is fitted."""
+    market = _curve_market(None)
+    assert sv.forward_horizon(market) is None
+    _, ttms, _ = sv.heston_targets(market)
+    assert 4.018 in ttms
+    assert sv.horizon_warning(market, "heston") is None
+
+
+def test_too_few_maturities_within_the_horizon_says_why(monkeypatch):
+    """Dropping the long slices can leave one maturity: the refusal names
+    the horizon, so the reason is not read as a thin surface."""
+    market = _market()
+    from app import chain_iv
+
+    market.curve = chain_iv.MarketCurve((0.2,), (100.0,), ())
+    market.svi_slices = [
+        dict(ttm=t, a=0.03 * t, b=0.1 * t, rho=-0.6, m=0.0, sigma=0.1)
+        for t in (0.1, 1.0, 2.0)
+    ]
+    monkeypatch.setattr(sv.qm, "calibrate_heston", lambda *a, **k: _fit(0.01))
+    with pytest.raises(sv.CalibrationUnavailable) as refused:
+        sv._calibrate(market)
+    assert "within the last expiry with a market forward (0.20y)" in str(refused.value)
+
+
+def test_the_response_carries_the_fits_horizon():
+    """The calibration block of a Heston or SLV price says the horizon when
+    slices were left out, and nothing when the fit saw the whole surface."""
+    from app import pricing_service
+    from app.schemas import HestonFit
+
+    fit = SimpleNamespace(
+        seconds=1.0,
+        heston=dict(v0=0.04, kappa=2.0, theta=0.04, xi=0.5, rho=-0.7),
+        iv_rmse=0.005,
+        iv_worst=0.01,
+        n_quotes=24,
+        n_maturities=3,
+        feller=True,
+    )
+    short = pricing_service._calibration_of(_curve_market(2.1014), fit, "heston")
+    assert HestonFit(**short["heston"]).horizon == 2.1014
+    whole = pricing_service._calibration_of(_curve_market(5.0), fit, "heston")
+    assert HestonFit(**whole["heston"]).horizon is None

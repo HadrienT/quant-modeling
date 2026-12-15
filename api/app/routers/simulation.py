@@ -149,6 +149,8 @@ def _calibrate_surface_model(
             n_quotes=sv.n_quotes,
             n_maturities=sv.n_maturities,
             feller=sv.feller,
+            # #671: set when slices past the last market forward were left out
+            horizon=stochastic_vol.fit_horizon(m),
         )
         if req.model == SimulationModel.slv:
             out["leverage"] = LeverageFit(

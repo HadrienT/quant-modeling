@@ -67,10 +67,10 @@ from .market_snapshot import LocalVolMarket
 from .stochastic_vol import (
     HESTON_KEYS,
     MAX_IV_RMSE,
-    MIN_TTM,
     CalibrationUnavailable,
     heston_targets,
     store_key,
+    too_few_maturities,
 )
 from .telemetry import tracer
 
@@ -249,11 +249,7 @@ def _calibrate(
     start = time.perf_counter()
     strikes, ttms, vols = heston_targets(market)
     if len(set(ttms)) < 2:
-        raise CalibrationUnavailable(
-            f"the {market.ticker} surface of {market.valuation_date.isoformat()} "
-            f"has fewer than two maturities beyond {MIN_TTM:g} years: not enough "
-            "term structure to fit Heston"
-        )
+        raise CalibrationUnavailable(too_few_maturities(market))
     rates = dict(mean_reversion=a, sigma=sigma, rho=rho_sr, rho_variance=rho_vr)
     try:
         fit = qm.calibrate_heston(
