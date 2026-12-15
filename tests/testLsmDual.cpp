@@ -13,6 +13,7 @@
 #include "quantModeling/engines/mc/lsm.hpp"
 #include "quantModeling/engines/mc/lsm_dual.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
+#include "quantModeling/utils/philox.hpp"
 #include "quantModeling/pricers/script_route.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "support/american_put_alo.hpp"
@@ -253,6 +254,128 @@ namespace quantModeling
         EXPECT_EQ(one.sub_paths, four.sub_paths);
     }
 
+    // Issue #638: the sub-simulations' control variates, the Hermite
+    // martingales of the fresh Brownian draws at the rule's stopping step,
+    // have mean exactly 0 by optional stopping -- for a stopping step decided
+    // on the draws up to it, on uneven steps, with draws the controls do not
+    // use (stride above the factors). A rule that peeks ahead (the step
+    // where W is highest) breaks it: the check has teeth.
+    TEST(LsmDual, InnerControlsHaveMeanZeroAtAStoppingTime)
+    {
+        BrownianLayout layout;
+        layout.times = {0.05, 0.1, 0.12, 0.3, 0.31, 0.5, 0.7, 0.75, 0.9, 1.0};
+        layout.factors = 2;
+        layout.stride = 3;
+        const std::size_t first = 3, nb = layout.times.size(), q = 6;
+        lsm_dual_detail::InnerControls controls;
+        controls.set(layout, first);
+        ASSERT_EQ(controls.size(), q);
+        PhiloxGaussianSource source(7);
+        std::vector<double> g(nb * layout.stride);
+        const int n = 400000;
+        std::vector<double> sum(q, 0.0), sum2(q, 0.0), peek(q, 0.0);
+        for (int path = 0; path < n; ++path)
+        {
+            source.set_path(static_cast<std::uint64_t>(path));
+            for (double &v : g)
+                v = source.next();
+            // Adapted: stop after the first step where W_0 > 0.4 or W_1 < -0.3.
+            std::size_t stop = nb, best_step = nb;
+            double w0 = 0.0, w1 = 0.0, best = -1e300;
+            for (std::size_t b = first; b < nb; ++b)
+            {
+                const double dt = layout.times[b] - layout.times[b - 1];
+                w0 += std::sqrt(dt) * g[b * layout.stride];
+                w1 += std::sqrt(dt) * g[b * layout.stride + 1];
+                if (stop == nb && (w0 > 0.4 || w1 < -0.3))
+                    stop = b + 1;
+                if (w0 > best)
+                {
+                    best = w0;
+                    best_step = b + 1;
+                }
+            }
+            std::vector<double> x(q, 0.0), y(q, 0.0);
+            controls.walk_along(g);
+            controls.add(1.0, stop, x.data());
+            controls.add(1.0, best_step, y.data());
+            for (std::size_t a = 0; a < q; ++a)
+            {
+                sum[a] += x[a];
+                sum2[a] += x[a] * x[a];
+                peek[a] += y[a];
+            }
+        }
+        for (std::size_t a = 0; a < q; ++a)
+        {
+            const double mean = sum[a] / n, se = std::sqrt((sum2[a] / n - mean * mean) / n);
+            EXPECT_LT(std::abs(mean), 4.0 * se) << "control " << a << ": " << mean << " +- " << se;
+        }
+        // Peeking: W_0 at its highest has a mean far from 0 (about 0.6).
+        EXPECT_GT(peek[0] / n, 0.3);
+    }
+
+    // The controls on the dual: the bound stays above the exact Bermudan in,
+    // at and out of the money, and where the gap is the inner noise (in the
+    // money, and the long, volatile row where the plain mean is loosest) it
+    // shrinks several times over, on the same outer paths and the same
+    // sub-paths (benchmarks/lsm_dual.cpp over the 20 rows: worst gap 0.096
+    // -> 0.019, the same time). Out of the money both gaps are a few
+    // thousandths, within their errors at 300 outer paths.
+    TEST(LsmDual, InnerControlStaysAboveTheBermudanWithASmallerGap)
+    {
+        Pool workers(3);
+        struct Case
+        {
+            double S, vol, T;
+            bool noisy;
+        };
+        for (const Case c : {Case{36.0, 0.2, 1.0, true}, Case{40.0, 0.4, 2.0, true}, Case{44.0, 0.2, 1.0, false}})
+        {
+            const int dates = static_cast<int>(50 * c.T);
+            Fitted f(bs(c.S, c.vol), c.T, dates, &workers.pool);
+            LsmDualSettings ds;
+            ds.outer_paths = 300;
+            ds.inner_paths = 500;
+            const LsmDualBound plain = lsm_dual_bound(f.product, *f.model, ds, 1, &workers.pool);
+            ds.inner_control = true;
+            const LsmDualBound controlled = lsm_dual_bound(f.product, *f.model, ds, 1, &workers.pool);
+            const double berm = test_support::bermudan_put_value(c.S, K, r, c.vol, c.T, dates);
+            const double lower = f.priced.npv(), se = f.priced.std_error();
+            std::cout << "[dual] S " << c.S << " vol " << c.vol << " T " << c.T << ": Bermudan - LSM " << berm - lower
+                      << " +- " << se << ", gap plain " << plain.gap << " +- " << plain.gap_std_error << " ("
+                      << plain.seconds << " s), controlled " << controlled.gap << " +- "
+                      << controlled.gap_std_error << " (" << controlled.seconds << " s)\n";
+            EXPECT_GE(controlled.gap, 0.0);
+            EXPECT_GT(lower + controlled.gap + 3.0 * std::hypot(se, controlled.gap_std_error), berm);
+            EXPECT_GT(controlled.dual + 3.0 * controlled.dual_std_error, berm);
+            EXPECT_EQ(controlled.primal, plain.primal); // the same outer paths
+            EXPECT_EQ(controlled.sub_paths, plain.sub_paths);
+            if (c.noisy)
+            {
+                // Measured: 0.042 -> 0.0069 and 0.061 -> 0.012.
+                EXPECT_LT(controlled.gap, 0.25 * plain.gap);
+                EXPECT_GT(plain.gap - controlled.gap,
+                          3.0 * std::hypot(plain.gap_std_error, controlled.gap_std_error));
+            }
+        }
+    }
+
+    TEST(LsmDual, InnerControlSameBitsOnAnyNumberOfThreads)
+    {
+        Pool workers(3);
+        Fitted f(bs(38.0, 0.4), 1.0, 50, nullptr, {}, true, 20000);
+        LsmDualSettings ds;
+        ds.outer_paths = 64;
+        ds.inner_paths = 40;
+        ds.inner_control = true;
+        const LsmDualBound one = lsm_dual_bound(f.product, *f.model, ds, 1, nullptr);
+        const LsmDualBound four = lsm_dual_bound(f.product, *f.model, ds, 1, &workers.pool);
+        EXPECT_EQ(one.dual, four.dual);
+        EXPECT_EQ(one.gap, four.gap);
+        EXPECT_EQ(one.sub_paths, four.sub_paths);
+    }
+
     // A model stepping on a grid of its own (Heston, several draws a step):
     // the sub-simulations keep the path's past through its draw layout.
     TEST(LsmDual, RunsOnAModelWithItsOwnSteps)
@@ -270,6 +393,19 @@ namespace quantModeling
         const LsmDualBound d = f.dual(100, 100, &workers.pool);
         EXPECT_GE(d.gap, 0.0);
         EXPECT_NEAR(d.primal, f.priced.npv(), 3.0 * std::hypot(d.primal_std_error, f.priced.std_error()));
+        // The controls on two factors and several draws a step: the
+        // stochastic variance's draws are controls too. At 100 sub-paths (6
+        // coefficients fitted on 25 pairs a half) they bring nothing here
+        // (measured 0.1507 -> 0.1506), and must not cost the bound either.
+        LsmDualSettings ds;
+        ds.outer_paths = 100;
+        ds.inner_paths = 100;
+        ds.inner_control = true;
+        const LsmDualBound c = lsm_dual_bound(f.product, *f.model, ds, 1, &workers.pool);
+        std::cout << "[dual] Heston: gap plain " << d.gap << " +- " << d.gap_std_error << ", controlled " << c.gap
+                  << " +- " << c.gap_std_error << "\n";
+        EXPECT_GE(c.gap, 0.0);
+        EXPECT_LT(c.gap, d.gap + 3.0 * std::hypot(c.gap_std_error, d.gap_std_error));
     }
 
     // A model that does not lay its draws out in time cannot branch a path.
