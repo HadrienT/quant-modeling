@@ -186,7 +186,7 @@ namespace quantModeling
 
     TEST(HybridCurveAdjoints, AFactorBasisOfTheWrongShapeIsRefused)
     {
-        CurveFactors f{{1.0, 2.0}, {"a"}};
+        CurveFactors f{{1.0, 2.0}, {"a"}, {}, {}};
         EXPECT_THROW(HullWhiteEquitySimModel<Real>(100.0, 0.0, 0.2, HullWhiteCurveModel(kA, kSigma, curve()), 0.0, f),
                      InvalidInput);
     }
