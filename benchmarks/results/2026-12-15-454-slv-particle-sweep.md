@@ -25,10 +25,26 @@ differ by the calibration only.
   vanillas 1.7 bp rms between 0.5 and 1.1 years and 1.6 bp beyond (particles at 1M: 3.0 and
   8.7). At 80 steps (its default) the up-and-out is +0.68 % and the flat case's one-year wing
   −17 bp: 200 steps is the setting to use if the site switches.
-- **Under half a year every calibrator shows the same 12-14 bp rms on SPY's vanillas** (and
-  12-15 on the flat case for the particles, 7-8 for the PDE): that error is common to the
-  calibrators (the pricing scheme or the leverage's time staircase), not the particles' noise,
-  and more particles do not touch it.
+- **Under half a year the rms is alike (12-14 bp on SPY) but the errors are not.** The
+  particles leave SPY's at-the-money options (z = 0) 15 to 24 bp low up to 0.2 years and
+  still 7-9 bp low at 0.46, the same at 50k and 1M: a bias, where the PDE at 200 steps is
+  within ±2 bp after 0.1 years. Every calibrator, PDE included, shares a dip at z = +0.5
+  (−28 to −35 bp at three to four weeks, −4 to −8 at 0.46 years) and the PDE has +25 to
+  +35 bp on the z = −2 wing before 0.1 years (table below, mean over seeds, SLV minus LV, bp;
+  the shared dip is #645).
+
+| T | particles 50k, z=0 | particles 1M, z=0 | PDE 200, z=0 | particles 1M, z=+0.5 | PDE 200, z=+0.5 | particles 1M, z=−2 | PDE 200, z=−2 |
+|---|---|---|---|---|---|---|---|
+| 0.052 | −15.3 | −16.0 | +9.5 | −27.7 | −28.2 | +13.1 | +26.6 |
+| 0.066 | −16.8 | −17.8 | +8.9 | −35.4 | −34.5 | +14.1 | +34.7 |
+| 0.085 | −22.3 | −22.8 | +5.4 | −34.1 | −29.2 | +7.8 | +28.9 |
+| 0.114 | −23.0 | −23.7 | +1.8 | −24.8 | −19.9 | +1.1 | +8.3 |
+| 0.153 | −18.6 | −18.9 | +1.9 | −22.2 | −18.1 | +0.7 | +7.4 |
+| 0.210 | −17.8 | −16.7 | −0.2 | −16.3 | −12.9 | −1.2 | +4.9 |
+| 0.287 | −11.9 | −10.4 | +1.5 | −9.0 | −6.7 | −2.4 | +2.9 |
+| 0.364 | −10.6 | −8.2 | +1.1 | −7.1 | −5.8 | −4.1 | +0.8 |
+| 0.459 | −8.7 | −6.5 | +0.6 | −5.0 | −3.8 | −2.3 | +1.5 |
+
 - **#380's "systematic bias" is a step mismatch, not the particle count.** Its bench
   calibrated the particles at max_dt 0.02 (the library's default) and priced at 1/252. With
   those settings (second table below) the particles reproduce #380's figures: SPY at one year
