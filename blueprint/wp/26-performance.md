@@ -3307,3 +3307,53 @@ Tests:
 - `Mlmc.AnUnluckyOrLuckyCorrectionNeitherEscalatesNorStopsTheRun`: corrections one of their standard errors off at any number of points, either way, still stop at the right level.
 - `Mlmc.TheRunStopsAtTheFinestLevelTheDeviceRuns`, `Mlmc.TheRunStopsAtItsDeadline` (MLQMC and CPU MLMC), `Mlmc.AlphaIsAtMostTheSchemesWeakOrder`, `Mlmc.ATimeLimitReachesTheScriptsMultilevelRoute`.
 - `api/tests/test_mlmc_time_limit.py`: the library's one-touch on a skewed surface stops at its time limit and says so; the route hands the engine the time it has left.
+
+## 29. The CPU PCG32 script route's slowdown since 2026-11-20 (#451, 2026-12-15)
+
+perf_matrix of 2026-12-05 had the CPU PCG32 script route 1.32 times slower
+on the vanilla call and 1.19 times on the local-vol lookback than on
+2026-11-20. Re-measured on 2026-12-15 with the Python module of each commit
+built the same way (Release, CPU), timed at the matrix's path counts on one
+pinned core, interleaved, the minimum of several runs (the server was loaded:
+the same build gives 0.156 s or 0.286 s from one run to the next, so a median
+of three, as perf_matrix keeps, can move by that much):
+
+| Route | 8526fd5 (2026-11-20) | f7c4b6c (2026-12-05) | abe3d2e9 (main, 2026-12-15) |
+|---|---|---|---|
+| Vanilla call, 2,302,248 paths | 0.153-0.157 s | 0.153-0.163 s | 0.154-0.158 s |
+| Local-vol lookback, 708,562 paths | 3.68-3.90 s | 4.13-4.38 s | 4.70-4.87 s |
+
+The prices are the same bits on all three. The vanilla has no regression:
+the 1.32 of the issue was the machine. The local-vol lookback has one, and it
+grew: +12 % at f7c4b6c, +25 % on main.
+
+A first-parent bisection (lookback timed against the older build, interleaved,
+bad above +6 %) puts the two steps at the merges of #364 (MLMC coarse-path
+conditioning, ratio 1.21) and #476 (WP 33's PDE lots, +11 % over f7c4b6c).
+Neither changes what a plain local-vol path computes: #476 touches no file of
+the path, and on main the code #364 added to `LocalVolSimModel::generate_path`
+(the conditioning branches) can be compiled out without any change in time.
+They move GCC's inlining of the per-step lookup: on main
+`local_vol_bilinear`, `GridView::strike_hermite` and `bracket` are calls of
+their own (a py-spy native profile of the lookback: `strike_hermite` 27 % of
+the samples, `generate_path` 16 %, `bracket` 10.5 %, `local_vol_bilinear`
+10 %). Out of line, `strike_hermite` computes, every step, the weights'
+derivatives in the spot that the lookup never reads, and the four divisions
+of the node slopes; no search starts from the path's last cell. Forcing the
+lookup inline (`always_inline` on `local_vol_bilinear` and `strike_hermite`)
+was slower still (4.14-4.19 s): the fix is to drop the wasted work, not to
+fight the inliner. Three changes, each the same bits (every number the
+local-vol script route returns, price, standard error, AAD greeks, bias
+estimate, Milstein and knock-out variants, PCG32 and Sobol, compared as
+hexadecimal floats):
+
+| Change | Lookback, 708,562 paths |
+|---|---|
+| main | 4.81-4.86 s |
+| the CPU model reads the node slopes from a table (`GridView::slope`, as the GPU does since #419) | 4.44-4.59 s |
+| `local_vol_bilinear` asks `strike_hermite` for no derivative weights (`dw` null) | 4.27-4.28 s |
+| the step's searches start from the path's last cell (`GridHint`, as the GPU since §25) | 4.00-4.15 s |
+| 8526fd5, for reference | 3.88-3.95 s |
+
+What is left (about 3 %) is within what the inliner moves from one merge to
+the next. Nothing was traded for it: no approximation, the same bits.

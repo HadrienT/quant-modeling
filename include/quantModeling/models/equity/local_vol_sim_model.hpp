@@ -70,6 +70,9 @@ namespace quantModeling
                 throw InvalidInput(
                     "LocalVolSimModel: sigma_loc size must equal "
                     "K_grid.size() * T_grid.size()");
+            slopes_ = mc::GridView<T>{K_grid_.data(), static_cast<int>(K_grid_.size()), T_grid_.data(),
+                                      static_cast<int>(T_grid_.size()), nullptr}
+                          .node_slopes();
             set_param_pointers();
         }
 
@@ -77,7 +80,7 @@ namespace quantModeling
         /// caches pointers into *this* object's own members, so a naive
         /// copy would leave them pointing at the original.
         LocalVolSimModel(const LocalVolSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), K_grid_(other.K_grid_), T_grid_(other.T_grid_), sigma_loc_(other.sigma_loc_), max_dt_(other.max_dt_), refinement_(other.refinement_), milstein_(other.milstein_), milstein_before_dates_(other.milstein_before_dates_), carry_(other.carry_), has_last_step_(other.has_last_step_), has_knock_out_(other.has_knock_out_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_), sim_dim_(other.sim_dim_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), K_grid_(other.K_grid_), T_grid_(other.T_grid_), sigma_loc_(other.sigma_loc_), slopes_(other.slopes_), max_dt_(other.max_dt_), refinement_(other.refinement_), milstein_(other.milstein_), milstein_before_dates_(other.milstein_before_dates_), carry_(other.carry_), has_last_step_(other.has_last_step_), has_knock_out_(other.has_knock_out_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_), sim_dim_(other.sim_dim_)
         {
             set_param_pointers();
         }
@@ -219,6 +222,9 @@ namespace quantModeling
                 start_event(0);
 
             Time t_prev = 0.0;
+            // The path's last grid cell: each step's searches start there,
+            // and find the same cell (lower_index_from; #451).
+            mc::GridHint hint;
             for (std::size_t k = 0; k < sim_timeline_.size(); ++k)
             {
                 const Time t = sim_timeline_[k];
@@ -247,7 +253,7 @@ namespace quantModeling
                 if (ko.active())
                 {
                     using std::log;
-                    const T sig = mc::local_vol_bilinear(grid(), S, t);
+                    const T sig = mc::local_vol_bilinear(grid(), S, t, &hint);
                     const T step_drift = (rk - q_ - 0.5 * sig * sig) * dt; // local_vol_step's
                     const T vol_sqrt_dt = sig * sqrt(dt);
                     var = vol_sqrt_dt * vol_sqrt_dt;
@@ -259,12 +265,12 @@ namespace quantModeling
                     if (conditioned)
                         S = S_start * exp(mean + sd * z);
                     else // the plain step on the conditioned draw: the IR's step, bit for bit
-                        mc::local_vol_step(grid(), rk, q_, S, t, dt, z);
+                        mc::local_vol_step(grid(), rk, q_, S, t, dt, z, &hint);
                 }
                 else
                     var = milstein_ || (milstein_before_dates_ && reached < 0)
                               ? mc::local_vol_milstein_step(grid(), rk, q_, S, t, dt, gaussians[k])
-                              : mc::local_vol_step(grid(), rk, q_, S, t, dt, gaussians[k]);
+                              : mc::local_vol_step(grid(), rk, q_, S, t, dt, gaussians[k], &hint);
                 t_prev = t;
                 const T drift = (rk - q_) * dt - 0.5 * var; // local_vol_step's, (r - q - sigma^2 / 2) dt
 
@@ -392,7 +398,7 @@ namespace quantModeling
         mc::GridView<T> grid() const
         {
             return {K_grid_.data(), static_cast<int>(K_grid_.size()), T_grid_.data(),
-                    static_cast<int>(T_grid_.size()), sigma_loc_.data()};
+                    static_cast<int>(T_grid_.size()), sigma_loc_.data(), slopes_.data()};
         }
 
         void set_param_pointers()
@@ -421,6 +427,14 @@ namespace quantModeling
         T s0_{}, r_{}, q_{};
         std::vector<Real> K_grid_, T_grid_;
         std::vector<T> sigma_loc_;
+        /// The strike nodes' Hermite slopes (GridView::node_slopes(), the
+        /// same bits as computing them at each lookup), so that a step's
+        /// lookup does no division for them (#451). With the lookup's
+        /// value-only weights and the path's grid hint, perf_matrix's
+        /// local-vol lookback (CPU PCG32, 708,562 paths, one core of the
+        /// server, 2026-12-15): 4.81-4.86 s -> 4.00-4.15 s, the same bits
+        /// (blueprint/wp/26-performance.md §29).
+        std::vector<double> slopes_;
         Time max_dt_;
         int refinement_ = 1; // multilevel Monte Carlo: each max_dt step split in r
         bool milstein_ = false;
