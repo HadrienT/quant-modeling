@@ -1,5 +1,5 @@
 import type { PricingResult } from "@/shared/api";
-import { formatNumber } from "@/shared/format";
+import { formatNumber, replicatesNote } from "@/shared/format";
 import { ErrorBudget } from "./ErrorBudget";
 import { TIME_LIMIT } from "./scripting/ModelWarnings";
 
@@ -42,6 +42,7 @@ export function McAccuracy({ r }: { r: PricingResult }) {
 				bias={r.discretisation_bias}
 				biasError={r.discretisation_bias_std_error}
 				value={r.npv}
+				intervalNote={replicatesNote(r.diagnostics)}
 			/>
 			{p && (
 				<span

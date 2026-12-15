@@ -43,6 +43,7 @@ export function GreeksTable({
 	bumped,
 	sameDraws,
 	dynamics,
+	intervalNote,
 }: {
 	greeks: Record<string, number | null | undefined>;
 	rates: boolean;
@@ -50,6 +51,8 @@ export function GreeksTable({
 	sameDraws: boolean;
 	/** the smile dynamics delta and gamma assume (issue 559) */
 	dynamics?: SmileDynamics | null;
+	/** what a std error means when it comes from replicates (issue 494) */
+	intervalNote?: string | null;
 }) {
 	if (!GREEKS.some((n) => greeks[n] != null)) return null;
 	const units = rates ? RATES_GREEK_UNITS : GREEK_UNITS;
@@ -98,12 +101,18 @@ export function GreeksTable({
 					);
 				})}
 			</tbody>
-			{bumped.length > 0 && (
+			{(bumped.length > 0 || intervalNote) && (
 				<caption className="caption-bottom px-3 py-2 text-left text-2xs text-ink-muted">
-					{bumped.join(", ")}: not given by this engine, computed by bumping the
-					input and revaluing
-					{sameDraws ? " on the same random draws" : ""} (finite differences, no
-					standard error). Per unit of spot, volatility, rate; theta per year.
+					{bumped.length > 0 && (
+						<>
+							{bumped.join(", ")}: not given by this engine, computed by bumping
+							the input and revaluing
+							{sameDraws ? " on the same random draws" : ""} (finite
+							differences, no standard error). Per unit of spot, volatility,
+							rate; theta per year.{" "}
+						</>
+					)}
+					{intervalNote}
 				</caption>
 			)}
 		</table>

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { ProductDescriptor } from "@/shared/products";
 import { type ComputeDevice, deviceLabel, usePricing } from "@/shared/api";
+import { replicatesNote } from "@/shared/format";
 import {
 	ComputeBreakdown,
 	ComputeTime,
@@ -160,6 +161,7 @@ export function ResultsPanel({
 					names={underlyingNames(r, values)}
 					dynamics={dynamics}
 					method={isMc ? undefined : "central bumps of the closed form"}
+					intervalNote={isMc ? replicatesNote(r.diagnostics) : null}
 					secondOrder={
 						r.second_order_method
 							? { greeks: r.greeks, method: r.second_order_method }
@@ -186,6 +188,7 @@ export function ResultsPanel({
 					bumped={r.bumped_greeks ?? []}
 					sameDraws={isMc}
 					dynamics={dynamics}
+					intervalNote={isMc ? replicatesNote(r.diagnostics) : null}
 				/>
 			)}
 			{dynamics && hasDelta && <DeltaDynamicsNote dynamics={dynamics} />}

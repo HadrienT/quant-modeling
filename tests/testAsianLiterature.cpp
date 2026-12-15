@@ -28,6 +28,7 @@
 #include "quantModeling/pricers/script_route.hpp"
 #include "support/library_product.hpp"
 #include "support/asian_vecer_oracle.hpp"
+#include "support/rqmc_tolerance.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -311,8 +312,10 @@ namespace quantModeling
             const double truth = o.discrete(true, c.K, fixings);
             double se = 0.0;
             const double v = price_template(rc, library_test::black_scholes(100.0, 0.05, 0.02, c.sigma), se);
-            record_margin(std::string("asian_mc_") + c.id, v, truth, 3.5 * se, se);
-            EXPECT_NEAR(v, truth, 3.5 * se) << c.id;
+            // se from 16 Sobol replicates: the t(15) threshold (#494)
+            const double z = test_support::rqmc_z(3.5);
+            record_margin(std::string("asian_mc_") + c.id, v, truth, z * se, se);
+            EXPECT_NEAR(v, truth, z * se) << c.id;
             // The script prices the discrete contract, not the continuous
             // one the Analytic engine prices (#493).
             EXPECT_GT(std::abs(v - o.continuous(true, c.K)), 10.0 * se) << c.id;
@@ -333,8 +336,10 @@ namespace quantModeling
         const double v = price_template(rc, spec, se);
         const std::vector<double> fixings = template_fixings(rc);
         const double truth = AsianVecerOracle{100.0, 0.05, 0.02, 0.25, fixings.back()}.discrete(true, 100.0, fixings);
-        record_margin("asian_lv_mc_flat", v, truth, 3.5 * se, se);
-        EXPECT_NEAR(v, truth, 3.5 * se);
+        // se from 16 Sobol replicates: the t(15) threshold (#494)
+        const double z = test_support::rqmc_z(3.5);
+        record_margin("asian_lv_mc_flat", v, truth, z * se, se);
+        EXPECT_NEAR(v, truth, z * se);
     }
 
     TEST(AsianAnalytic, GeometricIsTheContinuousClosedForm)
