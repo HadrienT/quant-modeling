@@ -770,6 +770,19 @@ P0, since a displayed figure must be defensible.
 | twin-win (separate) | -0.03 / 5.4% / 9.3% | -0.35 / 3.1% / 6.8% | -3.70 / 1.8% / -0.0% | -12.57 / 3.0% / -1.5% | -23.77 / 4.7% / -0.8% | -49.21 / 8.6% / 0.2% |
 | up-and-out-call (knock-out) | -0.04 / 26.1% / -2.7% | -1.06 / 14.1% / -0.9% | -11.50 / 10.3% / 1.1% | -36.64 / 16.0% / 4.9% | -66.86 / 26.2% / 8.7% | -133.60 / 52.4% / 15.5% |
 
+  - **Correction (2026-12-16, batch 13).** The "errors of one hard run"
+    above are the sd of one 2^16-point run, about ten times the error the
+    page shows under local vol, where multilevel Monte Carlo prices to a
+    relative target (mlmc_rel_eps x price): for a cheap product the
+    half-an-error rule is then far too loose. The down-and-in put, put to
+    `joint` at 0.3 % by this table, priced +0.0074 (+0.37 %, 3.4 page
+    errors per run, z = 10.5 over 12 seeds) above the exact 1.99382 of the
+    qmharness case `prod_down-and-in-put_local_vol_flat`; unsmoothed,
+    +0.00004. It is back to `separate` (eps 0.3 % kept for its greeks).
+    The other `joint` products, against an unsmoothed run in page errors:
+    accumulator -1.4, bonus certificate -0.5, barrier reverse convertible
+    -0.4. Re-deriving the split in the page's error is the follow-up issue
+    filed with this note.
   - **Rule** (unchanged, the vega added): eps minimises the delta's rmse
     among the widths whose vega bias is below 5 %; one run (`joint`) when
     the price moves by less than half an error at that width, or at a
