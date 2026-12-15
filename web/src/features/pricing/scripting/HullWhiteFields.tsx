@@ -67,13 +67,13 @@ export function HullWhiteFields({
 						value={historical ? "historical" : "typed"}
 						onChange={(v) => set({ rho_historical: v === "historical" })}
 						options={[
-							{ value: "typed", label: "Typed value" },
 							{
 								value: "historical",
 								label: "Weekly history",
 								title:
-									"The ticker's weekly returns against the 5-year yield's weekly changes, the estimate the xVA page reads",
+									"The ticker's weekly returns against the 5-year yield's weekly changes over two years",
 							},
+							{ value: "typed", label: "Typed value" },
 						]}
 					/>
 				</div>
@@ -102,8 +102,12 @@ export function HullWhiteFields({
 			)}
 			{variance && (
 				<p className="col-span-full text-2xs text-ink-muted">
-					Both correlations default to 0: no traded instrument implies them.
-					Heston is then fitted to the ticker&apos;s surface under these rates.
+					No traded instrument implies the equity-rate correlation: it defaults
+					to its two-year weekly history (Bouzoubaa &amp; Osseiran 2010,
+					§20.1.1). The variance-rate correlation defaults to 0, as no history
+					of the variance exists; any other value makes the Heston fit
+					approximate (Grzelak &amp; Oosterlee 2011, H1-HW). Heston is then
+					fitted to the ticker&apos;s surface under these rates.
 				</p>
 			)}
 		</fieldset>

@@ -27,8 +27,35 @@ def store(monkeypatch):
         "USD", SNAP, times, [math.exp(-ZERO * t) for t in times]
     )
     monkeypatch.setattr(rates, "currency_discount_curve", lambda c: snap)
+    # No price or yield history unless a test gives one.
+    monkeypatch.setattr(xva_equity, "_correlation", _no_history)
     yield
     heston_hull_white._cache.clear()
+
+
+def _no_history(ticker, as_of, years=None):
+    raise xva_equity.EquityUnavailable(
+        f"No history of DGS5 or of {ticker} in the store"
+    )
+
+
+def _history(value, low, high, seen=None):
+    from app import xva_fx
+
+    def correlation(ticker, as_of, years=None):
+        if seen is not None:
+            seen.append(years)
+        return (
+            xva_fx.Estimate(value, low, high, 100),
+            date(2024, 9, 13),
+            date(2026, 9, 4),
+        )
+
+    return correlation
+
+
+def _codes(r):
+    return {w.code: w for w in r.warnings}
 
 
 def _req(script=CALL, **kw) -> ScriptRequest:
@@ -69,6 +96,7 @@ def test_prices_with_the_fit_and_every_parameter_source(store):
         names["rho_spot_rate"].value == 0.2 and names["rho_spot_rate"].source == "typed"
     )
     assert names["rho_variance_rate"].value == -0.1
+    assert _codes(r)["rho_variance_approximation"].code == "rho_variance_approximation"
     assert "H1-HW" in names["v0"].source
     lo, hi = fit.rho_bounds
     assert lo <= names["rho"].value <= hi
@@ -78,12 +106,48 @@ def test_prices_with_the_fit_and_every_parameter_source(store):
     assert 5.0 < r.npv < 25.0
 
 
-def test_the_defaults_say_why_they_are_zero(store):
+def test_without_history_the_default_is_zero_and_says_so(store):
     r = pricing_service.price_script(_req())
     names = {p.name: p for p in r.model_choice.calibration.heston_hull_white.parameters}
     assert names["rho_spot_rate"].value == 0.0
-    assert "no market source" in names["rho_spot_rate"].source
+    assert "no historical estimate" in names["rho_spot_rate"].source
+    assert _codes(r)["rho_spot_rate_default"].severity == "warning"
     assert "H1-HW exact" in names["rho_variance_rate"].source
+    # rho_{v,r} at its default 0: H1-HW is exact, no approximation warning
+    assert "rho_variance_approximation" not in _codes(r)
+
+
+def test_the_historical_correlation_is_the_default(store, monkeypatch):
+    seen = []
+    monkeypatch.setattr(xva_equity, "_correlation", _history(-0.27, -0.4, -0.13, seen))
+    r = pricing_service.price_script(_req())
+    names = {p.name: p for p in r.model_choice.calibration.heston_hull_white.parameters}
+    assert names["rho_spot_rate"].value == pytest.approx(-0.27)
+    assert "historical" in names["rho_spot_rate"].source
+    assert seen == [heston_hull_white.CORRELATION_YEARS] == [2]
+    assert "rho_spot_rate_default" not in _codes(r)
+
+
+def test_a_typed_correlation_overrides_the_history(store, monkeypatch):
+    monkeypatch.setattr(xva_equity, "_correlation", _history(-0.27, -0.4, -0.13))
+    r = pricing_service.price_script(_req(hull_white={"rho": 0.1}))
+    names = {p.name: p for p in r.model_choice.calibration.heston_hull_white.parameters}
+    assert names["rho_spot_rate"].value == pytest.approx(0.1)
+    assert names["rho_spot_rate"].source == "typed"
+
+
+def test_asking_for_the_history_without_one_is_an_error(store):
+    with pytest.raises(ValueError, match="no historical correlation"):
+        pricing_service.price_script(_req(hull_white={"rho_historical": True}))
+
+
+def test_a_nonzero_variance_rate_correlation_is_flagged():
+    assert heston_hull_white.rho_variance_warning(0.0, 1.0) is None
+    mild = heston_hull_white.rho_variance_warning(0.3, 0.4)
+    strong = heston_hull_white.rho_variance_warning(0.3, 0.9)
+    assert mild["severity"] == "info" and "90 %" in mild["message"]
+    assert strong["severity"] == "warning" and "75 %" in strong["message"]
+    assert "H1-HW" in strong["message"]
 
 
 def test_zero_rate_vol_is_the_deterministic_rate_heston_fit(store):
@@ -110,7 +174,7 @@ def test_the_historical_correlation_is_the_xva_estimate(store, monkeypatch):
     monkeypatch.setattr(
         xva_equity,
         "_correlation",
-        lambda ticker, as_of: (est, date(2023, 9, 15), date(2026, 9, 4)),
+        lambda ticker, as_of, years=None: (est, date(2023, 9, 15), date(2026, 9, 4)),
     )
     r = pricing_service.price_script(_req(hull_white={"rho_historical": True}))
     names = {p.name: p for p in r.model_choice.calibration.heston_hull_white.parameters}

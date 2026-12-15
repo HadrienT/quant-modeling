@@ -58,16 +58,22 @@ class HullWhiteInputs(BaseModel):
         0.0,
         ge=-1.0,
         le=1.0,
-        description="Equity-rates correlation rho_{S,r}. 0 by default: no "
-        "traded instrument implies it.",
+        description="Equity-rates correlation rho_{S,r}. 0 by default under "
+        "model='hull_white'. Under model='heston_hull_white' the default is the "
+        "historical estimate (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years; Bouzoubaa and "
+        "Osseiran 2010, §20.1.1: no traded instrument implies it, historical "
+        "estimates are the best starting point); a value typed here overrides "
+        "it.",
     )
     rho_historical: bool = Field(
         False,
-        description="model='heston_hull_white' on a ticker: rho_{S,r} is the "
-        "historical estimate instead of `rho` -- weekly log returns of the "
-        "ticker against weekly changes of the 5-year Treasury yield over three "
-        "years (the xVA page's estimate), with its 95 % interval in the "
-        "response.",
+        description="model='heston_hull_white' on a ticker: insist on the "
+        "historical rho_{S,r} (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years, with its 95 % "
+        "interval in the response), even if `rho` is set, and fail when the "
+        "history is missing. Without it, the historical estimate is still the "
+        "default, falling back to 0 with a warning when there is no history.",
     )
     rho_variance: float = Field(
         0.0,
@@ -75,8 +81,11 @@ class HullWhiteInputs(BaseModel):
         lt=1.0,
         description="model='heston_hull_white': the correlation rho_{v,r} of "
         "the Heston variance with the short rate. 0 by default: no stored "
-        "series gives the variance's history to estimate it from, and at 0 "
-        "the H1-HW approximation the Heston fit uses is exact.",
+        "series gives the variance's history to estimate it from (de Graaf, "
+        "Kandhai and Reisinger 2016, §5.5, assume it zero for the same reason), "
+        "and at 0 the H1-HW approximation the Heston fit uses is exact. Any "
+        "other value gets a warning: H1-HW then approximates the coupling "
+        "(Grzelak and Oosterlee 2011, §3.2).",
     )
     currency: Literal["USD", "EUR", "GBP", "CHF", "JPY"] = "USD"
     curve: Literal["government", "sofr", "flat"] = Field(

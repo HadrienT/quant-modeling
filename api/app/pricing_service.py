@@ -2037,9 +2037,10 @@ def price_script(
             choice["calibration"]["rates_curve"] = label
     if model == "heston_hull_white":
         with phase("calibration"):
-            hw_params, curve_times, curve_dfs, hhw_fit = _heston_hull_white_inputs(
-                req, market, choice
+            (hw_params, curve_times, curve_dfs, hhw_fit, hhw_warnings) = (
+                _heston_hull_white_inputs(req, market, choice)
             )
+        market_warnings = market_warnings + hhw_warnings
         heston = dict(hhw_fit.heston)
     leverage = list(sv.leverage_flat) if (sv is not None and model == "slv") else []
     rough = {"H": rv.H, "eta": rv.eta, "rho": rv.rho} if rv is not None else {}
@@ -2329,7 +2330,8 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     """model='heston_hull_white' (issue 616): the Hull-White rates as
     model='hull_white' reads them (_hull_white_inputs: the curve, a and
     sigma, swaption-calibrated on the SOFR curve), rho_{S,r} typed or
-    historical, rho_{v,r} typed, then Heston fitted to the ticker's surface
+    historical (the default) or typed, rho_{v,r} typed (0 by default), then
+    Heston fitted to the ticker's surface
     under them (heston_hull_white.py). Fills `choice` with the fit, its
     error and each parameter's source."""
     from . import heston_hull_white
@@ -2345,21 +2347,41 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     with phase("market"):
         hw_params, curve_times, curve_dfs, label, rates_fit = _hull_white_inputs(req)
     a, sigma = hw_params["mean_reversion"], hw_params["sigma"]
-    if hw.rho_historical:
-        rho = heston_hull_white.historical_spot_rate_correlation(
-            market.ticker, market.valuation_date
-        )
-        rho_sr, rho_sr_source = rho.value, rho.source
+    warnings: List[Dict] = []
+    # rho_{S,r}: the historical estimate by default (decided 2026-12-15,
+    # heston_hull_white.py), a typed `rho` overriding it.
+    typed_rho = "rho" in hw.model_fields_set and not hw.rho_historical
+    if typed_rho:
+        rho_sr, rho_sr_source = hw.rho, "typed"
     else:
-        rho_sr = hw.rho
-        rho_sr_source = (
-            "typed" if "rho" in hw.model_fields_set else "default 0 (no market source)"
-        )
+        try:
+            rho = heston_hull_white.historical_spot_rate_correlation(
+                market.ticker, market.valuation_date
+            )
+            rho_sr, rho_sr_source = rho.value, rho.source
+        except ValueError as exc:
+            if hw.rho_historical:
+                raise
+            # The default, not asked for: priced at 0, and said so.
+            rho_sr = 0.0
+            rho_sr_source = f"default 0: no historical estimate ({exc})"
+            warnings.append(
+                {
+                    "code": "rho_spot_rate_default",
+                    "severity": "warning",
+                    "message": (
+                        f"No history to estimate the correlation of {market.ticker} "
+                        "with the 5-year Treasury yield, so rho_S,r is 0. Type "
+                        "hull_white.rho to set it."
+                    ),
+                }
+            )
     rho_vr = hw.rho_variance
     rho_vr_source = (
         "typed"
         if "rho_variance" in hw.model_fields_set
-        else "default 0 (no stored history of the variance; H1-HW exact at 0)"
+        else "default 0 (no stored history of the variance; H1-HW exact at 0; "
+        "de Graaf, Kandhai and Reisinger 2016, §5.5)"
     )
     try:
         fit = heston_hull_white.calibrate(market, a, sigma, rho_sr, rho_vr)
@@ -2368,6 +2390,9 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
             f"model='heston_hull_white' cannot be calibrated: {exc}"
         ) from exc
     hw_params = {**hw_params, "rho": rho_sr, "rho_variance": rho_vr}
+    approx = heston_hull_white.rho_variance_warning(rho_vr, fit.heston["xi"])
+    if approx is not None:
+        warnings.append(approx)
     if rates_fit is not None and rates_fit.calibrated:
         rates_source = (
             f"calibrated to the traded swaptions ({rates_fit.rmse_bp:.1f}bp rms)"
@@ -2407,7 +2432,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
             f"rho_v,r = {rho_vr:.2f}: implied-vol RMSE {fit.iv_rmse * 100:.2f} "
             f"vol points ({fit.iv_worst * 100:.2f} at worst). CPU only."
         )
-    return hw_params, curve_times, curve_dfs, fit
+    return hw_params, curve_times, curve_dfs, fit, warnings
 
 
 def _sofr_market():

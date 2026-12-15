@@ -6,17 +6,21 @@ export const DEFAULT_HULL_WHITE: HullWhiteInputs = {
 	mean_reversion: 0.03,
 	sigma: 0.01,
 	rho: 0,
-	rho_historical: false,
+	// Heston-Hull-White's form: the equity-rate correlation from its weekly
+	// history unless "Typed value" is picked (decided 2026-12-15).
+	rho_historical: true,
 	rho_variance: 0,
 	currency: "USD",
 	curve: "government",
 };
 
 /**
- * The request's hull_white block. Under Heston-Hull-White a correlation left
- * at its default 0 is not sent, so the response names it as the default
- * and says why rather than "typed"; the historical estimate replaces the
- * typed equity-rate one.
+ * The request's hull_white block. Under Heston-Hull-White, `rho_historical`
+ * is the form's choice: when set, neither rho nor the switch is sent, so the
+ * API takes its default, the two-year weekly history (0 with a warning when
+ * the ticker has none); a typed rho is always sent, 0 included. A
+ * variance-rate correlation left at 0 is not sent, so the response names it
+ * as the default and says why.
  */
 export function hullWhiteRequest(
 	model: string,
@@ -31,7 +35,7 @@ export function hullWhiteRequest(
 	return {
 		hull_white: {
 			...rest,
-			...(rho_historical ? { rho_historical } : rho ? { rho } : {}),
+			...(rho_historical ? {} : { rho }),
 			...(rho_variance ? { rho_variance } : {}),
 		},
 	};

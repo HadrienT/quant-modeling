@@ -58,8 +58,8 @@ class AssetMarket:
     correlation_end: date
 
 
-def _correlation(ticker: str, as_of: date):
-    since = as_of - timedelta(days=365 * xva_fx.CORRELATION_YEARS)
+def _correlation(ticker: str, as_of: date, years: float = xva_fx.CORRELATION_YEARS):
+    since = as_of - timedelta(days=round(365 * years))
     rate = db.fred_series(xva_fx.USD_RATE_SERIES, since)
     closes = db.price_history(ticker, since)
     if rate.empty or not closes:
