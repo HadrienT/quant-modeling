@@ -968,6 +968,15 @@ Schwartz (2001) en deux passes :
 Les valeurs portent tout ce que le script paie sur le chemin ; les flux
 antérieurs à la date sont communs aux branches et s'annulent dans le gain.
 
+*Later change (issues #228, #639).* At each date the regression runs only on
+the pilot paths where exercising (or calling) changes the path's value, the
+script-generic form of Longstaff & Schwartz's "in the money", and the rule
+decides only inside the box of those paths' regressors. #228 did it for the
+holder; #639 for the issuer, whose rule, fitted on every path, sat 0.08 to
+0.33 (32 to 101 s.e.) above minus the exact Bermudan put on five rows of LS
+Table 1. Both sides are now within 1.8 s.e. of the exact value, and the
+issuer's side of a negated script is the holder's price negated.
+
 **Mesures** (`tests/testLsm.cpp`) : put bermudéen de Longstaff-Schwartz
 (S = 36, K = 40, 26 dates) à 0,8 cent sous l'arbre binomial avec le payoff en
 régresseur — 5 cents avec `spot()` seul, d'où le conseil (celui de l'article)

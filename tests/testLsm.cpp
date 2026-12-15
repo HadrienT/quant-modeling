@@ -9,6 +9,8 @@
 #include "quantModeling/scripting/parser.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "quantModeling/utils/stats.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
+#include "support/bermudan_put.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -405,6 +407,62 @@ namespace quantModeling
                                       ctx());
         EXPECT_TRUE(product.has_exercise());
         EXPECT_TRUE(product.program().code.empty());
+    }
+
+    // Issue #639: the issuer's side of Longstaff & Schwartz's Bermudan put
+    // (call(), every flow negated) is worth exactly minus the put
+    // (tests/support/bermudan_put.hpp). Fitted on every path, the issuer's
+    // rule landed 0.082 (32 s.e.) above it at S = 36, sigma = 0.2, while the
+    // holder's, fitted where exercising changes the value (issue #228), was
+    // 0.002 below the put. The issuer's regression now runs on the paths
+    // where calling changes the value too, and both sides are within noise
+    // of the exact value on rows of LS Table 1, in, at and out of the money.
+    namespace
+    {
+        SimulationMCResult bermudan_side(double S, double vol, double T, bool holder, ThreadPool &pool)
+        {
+            const ValuationContext c{test_support::bermudan_valuation(), &test_support::BermudanDays::instance()};
+            ScriptedProduct<Real> product(
+                test_support::bermudan_put_script(40.0, T, static_cast<int>(std::lround(50 * T)), holder), c);
+            auto model = make_script_model<Real>(black_scholes(S, 0.06, vol));
+            fit_exercise_policy(product, *model, 100000, 1, {}, &pool);
+            PricingSettings s;
+            s.mc_paths = 100000;
+            s.mc_seed = 1;
+            s.mc_device = ComputeDevice::Cpu;
+            return simulate<Real>(product, *model, s, &pool);
+        }
+    } // namespace
+
+    TEST(Lsm, TheIssuersCallIsAsCloseToTheBermudanAsTheHoldersExercise)
+    {
+        ThreadPool pool;
+        pool.start(7);
+        struct Row
+        {
+            double S, vol, T;
+        };
+        for (const Row row : {Row{36.0, 0.2, 1.0}, Row{40.0, 0.2, 1.0}, Row{44.0, 0.2, 1.0}, Row{36.0, 0.4, 1.0},
+                              Row{40.0, 0.4, 2.0}})
+        {
+            const double exact = test_support::bermudan_put_value(row.S, 40.0, 0.06, row.vol, row.T,
+                                                                  static_cast<int>(std::lround(50 * row.T)));
+            const SimulationMCResult holder = bermudan_side(row.S, row.vol, row.T, true, pool);
+            const SimulationMCResult issuer = bermudan_side(row.S, row.vol, row.T, false, pool);
+            const double se = holder.std_error();
+            // The holder's rule is a lower bound, the issuer's an upper one
+            // (calling suboptimally leaves the holder more); measured within
+            // 1.8 s.e. of the exact value on every row (before #639 the
+            // issuer was 32 to 101 s.e. above: 0.082, 0.104, 0.078, 0.126,
+            // 0.326).
+            EXPECT_NEAR(holder.npv(), exact, 3.0 * se) << "S " << row.S << " vol " << row.vol << " T " << row.T;
+            EXPECT_NEAR(issuer.npv(), -exact, 3.0 * issuer.std_error())
+                << "S " << row.S << " vol " << row.vol << " T " << row.T;
+            // Negating every flow negates every gain: the issuer's rule is
+            // the holder's, the price its negative (to the bit, measured).
+            EXPECT_NEAR(issuer.npv(), -holder.npv(), 1e-12 * exact)
+                << "S " << row.S << " vol " << row.vol << " T " << row.T;
+        }
     }
 
 } // namespace quantModeling
