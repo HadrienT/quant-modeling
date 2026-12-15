@@ -3,7 +3,8 @@
 // every leverage node from one backward sweep, each checked against central
 // bumps repriced on the same frozen grids -- the derivative of the same
 // discrete price, so they agree to the bump's own truncation and rounding
-// (~1e-8 relative), not to the discretisation.
+// (~1e-8 relative, or the bump's rounding bound when that is larger; see
+// rounding_bound), not to the discretisation.
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/pde/pde_solver_2d.hpp"
@@ -16,6 +17,7 @@
 #include <ctime>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -120,7 +122,27 @@ namespace quantModeling
             return std::abs(adjoint - bump) / std::max(std::abs(bump), 1e-3 * std::abs(value));
         }
 
-        /// The adjoint against the bumps; returns the worst relative gap.
+        /// What the price's rounding alone can put in bumped(): Sauer 2013
+        /// §5.1.2 bounds a central difference's rounding by eps |V| / s for
+        /// a price good to eps |V| (Glasserman 2003 §7.1 has the same
+        /// trade-off with h^2 truncation), and the Richardson combination
+        /// (4 c(h/2) - c(h)) / 3 carries 4/3 x 2 + 1/3 = 3 of that at step
+        /// h, its truncation being O(h^4) and negligible. The ADI price is
+        /// not one rounding: measured on the American and Bermudan puts
+        /// (rho rows, steps 1e-7 to 1e-5, 2026-12-15) the gap grows as 1/h
+        /// -- rounding, no floor an adjoint error would leave -- with the
+        /// price's rounding at 0.1 to 0.5 eps |V| on the server and 0.54 on
+        /// the CI runner (the American rho's 2.0e-10 at h = 1e-5 there). 4
+        /// eps |V| keeps a factor of 7 over that.
+        Real rounding_bound(Real value, Real h)
+        {
+            return 3.0 * 4.0 * std::numeric_limits<Real>::epsilon() * std::abs(value) / h;
+        }
+
+        /// The adjoint against the bumps: within `tol` relative (gap()), or
+        /// within the bumps' own rounding (rounding_bound()) for a greek
+        /// small against the price over the step. Returns the worst
+        /// relative gap.
         Real check(const Case &c, Real tol)
         {
             PdeSensitivities2D sens;
@@ -157,9 +179,14 @@ namespace quantModeling
             {
                 const Real b = bumped(c, g, r.shift, r.h * f);
                 const Real e = gap(r.adjoint, b, sol.value);
+                const Real rounding = rounding_bound(sol.value, r.h * f);
                 worst = std::max(worst, e);
-                std::printf("    %-6s adjoint %+.10e bumps %+.10e gap %.1e\n", r.name, r.adjoint, b, e);
-                EXPECT_LT(e, tol) << c.name << " " << r.name << ": adjoint " << r.adjoint << " bumps " << b;
+                std::printf("    %-6s adjoint %+.10e bumps %+.10e gap %.1e (absolute %.1e, rounding bound %.1e)\n",
+                            r.name, r.adjoint, b, e, std::abs(r.adjoint - b), rounding);
+                EXPECT_TRUE(e < tol || std::abs(r.adjoint - b) < rounding)
+                    << c.name << " " << r.name << ": adjoint " << r.adjoint << " bumps " << b << ", relative gap " << e
+                    << " over " << tol << " and absolute gap " << std::abs(r.adjoint - b) << " over the rounding bound "
+                    << rounding;
             }
             return worst;
         }
