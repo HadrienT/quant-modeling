@@ -11,6 +11,7 @@
 #include "quantModeling/scripting/model_advice.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "support/heston_lewis_oracle.hpp"
+#include "support/rqmc_tolerance.hpp"
 
 #include <cmath>
 #include <string>
@@ -104,7 +105,9 @@ namespace quantModeling
             {
                 EXPECT_EQ(res->labels[i], kNames[i]);
                 EXPECT_GT(res->std_errors[i], 0.0);
-                EXPECT_NEAR(res->values[i], exact[i], 4.0 * res->std_errors[i])
+                // the s.e. comes from 16 paired Sobol replicates: 4 s.e. at
+                // the t(15) quantile with a Gaussian 4's tail, 5.48 (#494)
+                EXPECT_NEAR(res->values[i], exact[i], test_support::rqmc_z(4.0) * res->std_errors[i])
                     << kNames[i] << " at a relative bump of " << rel;
                 if (!previous_errors.empty())
                 {
@@ -160,7 +163,8 @@ namespace quantModeling
         for (int i = 0; i < 5; ++i)
         {
             const double exact = lewis_derivative(kBelowFeller, kFields[i]);
-            EXPECT_NEAR(res->values[i], exact, 4.0 * res->std_errors[i]) << kNames[i];
+            // 16 paired Sobol replicates: the t(15) threshold (#494)
+            EXPECT_NEAR(res->values[i], exact, test_support::rqmc_z(4.0) * res->std_errors[i]) << kNames[i];
         }
     }
 
