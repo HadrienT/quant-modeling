@@ -555,6 +555,7 @@ if(QM_BUILD_TESTS)
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHybridCurveAdjoints.cpp
+    tests/testHybridCarryCurve.cpp
     tests/testCurveAwareBSSimModel.cpp
     tests/testRawVolSurface.cpp
     tests/testSVI.cpp

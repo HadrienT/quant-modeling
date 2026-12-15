@@ -37,6 +37,22 @@ namespace quantModeling
                            y * y2 * y2 / 1260.0 - y * y2 * y2 * y2 / 1680.0;
             return k * std::log1p((hl - k) / k) + (k - hl) - S;
         }
+        /// e^z - 1 for a complex z, accurate when z is small: the real part
+        /// expm1(x) cos y - 2 sin^2(y / 2) has no cancellation.
+        std::complex<Real> complex_expm1(std::complex<Real> z)
+        {
+            const Real x = z.real(), y = z.imag();
+            const Real s = std::sin(0.5 * y);
+            return {std::expm1(x) * std::cos(y) - 2.0 * s * s, std::exp(x) * std::sin(y)};
+        }
+
+        /// log(1 + w) on the principal branch, accurate when w is small:
+        /// log|1 + w| = log1p(2 Re w + |w|^2) / 2, arg(1 + w) = atan2(Im w, 1 + Re w).
+        std::complex<Real> complex_log1p(std::complex<Real> w)
+        {
+            const Real a = w.real(), b = w.imag();
+            return {0.5 * std::log1p(a * (2.0 + a) + b * b), std::atan2(b, 1.0 + a)};
+        }
     } // namespace
 
     Real heston_expected_sqrt_variance(Real v, Real kappa, Real theta, Real xi, Real t)
@@ -110,9 +126,16 @@ namespace quantModeling
         const C G = beta_minus_D / beta_plus_D;
 
         const C exp_mDt = std::exp(-D * ttm);
-        const C term_v0 = (p.v0 / (p.xi * p.xi)) * beta_minus_D * (Real(1.0) - exp_mDt) / (Real(1.0) - G * exp_mDt);
+        // 1 - e^{-D T} and log((1 - G e^{-D T}) / (1 - G)) = log1p(G (1 -
+        // e^{-D T}) / (1 - G)) without cancellation (issue 635): G is
+        // O(xi^2), so the log of a ratio within O(xi^2) of 1 kept only
+        // ~16 + 2 log10(xi) digits, which the kappa theta / xi^2 in front then
+        // multiplied back up: at xi = 1e-6 the price was off by 1e-5, not by
+        // the O(xi) a vanishing vol of vol leaves.
+        const C one_m_exp = -complex_expm1(-D * ttm);
+        const C term_v0 = (p.v0 / (p.xi * p.xi)) * beta_minus_D * one_m_exp / (Real(1.0) - G * exp_mDt);
         const C term_theta = (p.kappa * p.theta / (p.xi * p.xi)) *
-                             (ttm * beta_minus_D - Real(2.0) * std::log((Real(1.0) - G * exp_mDt) / (Real(1.0) - G)));
+                             (ttm * beta_minus_D - Real(2.0) * complex_log1p(G * one_m_exp / (Real(1.0) - G)));
 
         return std::exp(term_v0 + term_theta);
     }

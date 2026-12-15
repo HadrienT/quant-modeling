@@ -94,6 +94,14 @@ namespace quantModeling::scripting
         double hw_rho_variance = 0.0;
         std::vector<double> curve_times;
         std::vector<double> curve_dfs;
+        /// hull_white, heston_hull_white: the equity's carry term structure
+        /// (issue 635), C(t) = exp(-integral of q_c) at pillars (carry_times,
+        /// carry_dfs), log-linear between them (a piecewise-flat forward
+        /// carry), the first pillar's carry rate before it and the last
+        /// one's beyond (CurveExtrapolation::FlatZeroRate). On top of
+        /// `dividend`, which stays its parallel shift. Empty: none.
+        std::vector<double> carry_times;
+        std::vector<double> carry_dfs;
         /// heston_hull_white reads the same curve, hw_mean_reversion,
         /// hw_sigma, the heston parameters and max_dt.
         /// hull_white: the directions its curve is differentiated in
@@ -266,6 +274,15 @@ namespace quantModeling::scripting
                                                                       ForwardVarianceCurve{s.xi_times, s.xi_values},
                                                                       T(s.rb_eta), T(s.rb_rho), s.rb_H, spy));
         }
+        // The hybrids' carry term structure (issue 635), when given.
+        const auto carry_curve = [&]() -> std::optional<DiscountCurve>
+        {
+            if (s.carry_times.size() != s.carry_dfs.size())
+                throw InvalidInput("price_script: " + s.model + " needs as many carry times as carry factors");
+            if (s.carry_times.empty())
+                return std::nullopt;
+            return DiscountCurve(s.carry_times, s.carry_dfs, CurveExtrapolation::FlatZeroRate);
+        };
         if (s.model == "hull_white")
         {
             if (!(s.vol >= 0.0))
@@ -279,7 +296,8 @@ namespace quantModeling::scripting
                 T(s.spot), T(s.dividend), T(s.vol), HullWhiteCurveModel(s.hw_mean_reversion, s.hw_sigma, curve),
                 s.hw_rho,
                 CurveFactors{s.curve_factor_basis, s.curve_factor_labels, s.curve_factor_mean_reversion,
-                             s.curve_factor_sigma, !s.curve_factor_mean_reversion.empty()});
+                             s.curve_factor_sigma, !s.curve_factor_mean_reversion.empty()},
+                carry_curve());
         }
         if (s.model == "heston_hull_white")
         {
@@ -296,7 +314,7 @@ namespace quantModeling::scripting
                 return std::make_unique<HestonHullWhiteSimModel>(
                     s.spot, s.dividend, mc::HestonParamsT<double>{h.v0, h.kappa, h.theta, h.xi, h.rho},
                     HullWhiteCurveModel(s.hw_mean_reversion, s.hw_sigma, curve),
-                    HestonHullWhiteCorrelations{h.rho, s.hw_rho, s.hw_rho_variance}, s.max_dt);
+                    HestonHullWhiteCorrelations{h.rho, s.hw_rho, s.hw_rho_variance}, s.max_dt, carry_curve());
             }
         }
         if (s.model == "short_rate")

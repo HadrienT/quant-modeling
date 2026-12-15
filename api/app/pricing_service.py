@@ -2231,6 +2231,25 @@ def price_script(
             )
         market_warnings = market_warnings + hhw_extra["warnings"]
         heston = dict(hhw_fit.heston)
+    # The hybrids' equity carry (issue 635): the rates stay on the Hull-White
+    # curve, the equity's forward is put on the option market's at every
+    # expiry by an implied carry curve (hybrid_carry.py); under legacy the
+    # stored dividend yield, said in a warning.
+    carry_kwargs: Dict[str, List[float]] = {}
+    if model in ("hull_white", "heston_hull_white") and market is not None:
+        from . import hybrid_carry
+
+        carry = hybrid_carry.of_market(
+            market,
+            model,
+            curve_times,
+            curve_dfs,
+            rate,
+            market.carry.horizon if market.carry is not None else None,
+        )
+        dividend = carry.dividend
+        carry_kwargs = carry.kwargs()
+        market_warnings = market_warnings + carry.warnings
     leverage = list(sv.leverage_flat) if (sv is not None and model == "slv") else []
     rough = {"H": rv.H, "eta": rv.eta, "rho": rv.rho} if rv is not None else {}
     if (
@@ -2335,6 +2354,7 @@ def price_script(
                 is not None,
                 variance_scheme=scheme,
                 knock_outs_as_thresholds=req.knock_outs_as_thresholds,
+                **carry_kwargs,
                 # The market's forward curve (WP 32 F5): every date of the
                 # script reads its own forward and discount.
                 **(

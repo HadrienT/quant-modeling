@@ -35,8 +35,13 @@ namespace quantModeling::mc
      * floor wins a tie) and w_k' = 0 outside the strikes (the surface is
      * flat there). The derivatives agree with the generic tape's to the
      * rounding of their accumulation (tests/testLocalVolStepAad.cpp checks
-     * both on the same inputs); the generic step stays the oracle, and the
-     * one the single-asset LocalVolSimModel records (the GPU's oracle).
+     * both on the same inputs); the generic step stays the oracle (the
+     * GPU's). LocalVolSimModel records this node too since issue 634 where
+     * nothing reads the step's variance (no bridge survival, last step,
+     * knock-out, Milstein or conditioned coarse path), and the generic step
+     * with set_generic_tape_step(true): its single-asset adjoint run (100 x
+     * 50 grid, 252 steps a year, 8 192 paths, one thread) 1.72 -> 0.38 s,
+     * 7 884 -> 518 tape nodes a path, the same price bits.
      *
      * Measured 2026-12-14 (benchmarks/multi_asset_local_vol_bench.cpp,
      * default preset, two cores pinned on a loaded server, median of three,
@@ -47,10 +52,15 @@ namespace quantModeling::mc
      *
      * Returns sig^2 dt as a double (local_vol_step returns it as a T; the
      * multi-asset model reads neither).
+     *
+     * Forced inline: with two callers (the multi-asset model and, since
+     * issue 634, LocalVolSimModel) GCC kept it out of line, and the
+     * himalaya's path generation went from 485 to 633 ms (one thread, 2 000
+     * paths); inlined into each caller's step loop it is back to its time.
      */
-    inline double local_vol_step_fused(const GridView<aad::Number> &g, const aad::Number &r,
-                                       const aad::Number &q, aad::Number &S, double t, double dt, double z,
-                                       GridHint *hint = nullptr)
+    [[gnu::always_inline]] inline double local_vol_step_fused(const GridView<aad::Number> &g, const aad::Number &r,
+                                                              const aad::Number &q, aad::Number &S, double t, double dt, double z,
+                                                              GridHint *hint = nullptr)
     {
         const double s = S.value();
         // The weights on doubles: strike_hermite's own expressions.

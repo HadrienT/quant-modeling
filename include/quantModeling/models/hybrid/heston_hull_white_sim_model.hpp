@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -262,6 +263,14 @@ namespace quantModeling
      * there is no cross term, no table, and only QE's own error remains
      * (BENCHOP-SLV problem 3, reproduced within the noise).
      *
+     * A carry term structure (issue 635), as HullWhiteEquitySimModel's:
+     * `carry`, when given, is C(t) = exp(−∫_0^t q_c), a deterministic
+     * dividend-and-repo curve on top of the scalar q. ln S loses
+     * −(ln C(t) − ln C(s)) on each step, so S / B = S0 e^{−qt} C(t) × the
+     * same martingale, and a forward read at t is S e^{−q (m − t)} C(m) /
+     * C(t) / P(t, m | x). Without a curve the model is the flat-q one, bit
+     * for bit.
+     *
      * Prices only (T = Real): QE has no adjoint form (its branch switch and
      * the atom at 0 make the pathwise derivatives discontinuous), so this
      * model has no parameters to differentiate. CPU only: describe_device
@@ -271,8 +280,9 @@ namespace quantModeling
     {
       public:
         HestonHullWhiteSimModel(Real s0, Real q, const mc::HestonParamsT<double> &heston, HullWhiteCurveModel rates,
-                                HestonHullWhiteCorrelations corr, Time max_dt = 1.0 / 52.0)
-            : s0_(s0), q_(q), heston_(heston), rates_(std::move(rates)), max_dt_(max_dt)
+                                HestonHullWhiteCorrelations corr, Time max_dt = 1.0 / 52.0,
+                                std::optional<DiscountCurve> carry = std::nullopt)
+            : s0_(s0), q_(q), heston_(heston), rates_(std::move(rates)), max_dt_(max_dt), carry_(std::move(carry))
         {
             if (!(s0_ > 0.0))
                 throw InvalidInput("heston_hull_white: the spot must be > 0");
@@ -331,6 +341,7 @@ namespace quantModeling
                 st.dt = t - s;
                 st.sqdt = std::sqrt(st.dt);
                 st.log_p = std::log(rates_.discount().discount(t));
+                st.log_c = log_carry(t);
                 st.y = sr * sr * y_unit(t);
                 const auto G = [&](double v)
                 { return rates_.G(v, t); };
@@ -381,7 +392,7 @@ namespace quantModeling
                 for (const Time m : defline_[e].discount_mats)
                     events_[e].discounts.push_back({log_discount(m), rates_.G(t, m)});
                 for (const Time m : defline_[e].forward_mats)
-                    events_[e].forwards.push_back({log_discount(m), rates_.G(t, m)});
+                    events_[e].forwards.push_back({log_discount(m), rates_.G(t, m), log_carry(m) - log_carry(t)});
             }
         }
 
@@ -396,7 +407,7 @@ namespace quantModeling
         {
             if (today_event_)
                 write_event(0, 0.0, s0_, heston_.v0, 0.0, 0.0, 0.0, 0.0, path);
-            double x = 0.0, I = 0.0, log_s = 0.0, v = heston_.v0, log_p_prev = 0.0;
+            double x = 0.0, I = 0.0, log_s = 0.0, v = heston_.v0, log_p_prev = 0.0, log_c_prev = 0.0;
             for (std::size_t k = 0; k < steps_.size(); ++k)
             {
                 const Step &st = steps_[k];
@@ -430,6 +441,9 @@ namespace quantModeling
                 const double own = std::sqrt(std::max(0.0, total - load * load));
                 log_s += (log_p_prev - st.log_p) + I_step + mean + st.sqdt * (load * z_rp + own * z_o);
                 log_p_prev = st.log_p;
+                if (carry_) // −∫_s^t q_c: deterministic, exact on the grid
+                    log_s += st.log_c - log_c_prev;
+                log_c_prev = st.log_c;
 
                 const std::ptrdiff_t e = event_index_of_step_[k];
                 if (e >= 0)
@@ -443,12 +457,12 @@ namespace quantModeling
             return std::make_unique<HestonHullWhiteSimModel>(*this);
         }
 
-        /// S / B = S0 e^{−qt} × a martingale on the grid (see the class comment).
+        /// S / B = S0 e^{−qt} C(t) × a martingale on the grid (see the class comment).
         bool deflated_spot_mean(std::size_t asset, Time t, Real &mean) const override
         {
             if (asset != 0)
                 return false;
-            mean = s0_ * std::exp(-q_ * t);
+            mean = s0_ * std::exp(-q_ * t + log_carry(t));
             return true;
         }
 
@@ -462,6 +476,7 @@ namespace quantModeling
         struct Step
         {
             double dt = 0.0, sqdt = 0.0, log_p = 0.0, y = 0.0;
+            double log_c = 0.0; ///< ln C(t), 0 without a carry curve
             double decay = 1.0, G_step = 0.0, mean_x = 0.0, mean_I = 0.0;
             double x_w = 0.0, x_x = 0.0, i_w = 0.0, i_x = 0.0, i_i = 0.0;
             std::size_t table = kNoTable; ///< into tables_, or none (no cross term)
@@ -470,6 +485,7 @@ namespace quantModeling
         {
             double log_p = 0.0; ///< log P(0, maturity)
             double G = 0.0;     ///< G(t, maturity)
+            double log_c = 0.0; ///< ln C(maturity) − ln C(t): the carry to a forward's maturity
         };
         struct EventMats
         {
@@ -477,6 +493,8 @@ namespace quantModeling
         };
 
         double log_discount(Time t) const { return t > 0.0 ? std::log(rates_.discount().discount(t)) : 0.0; }
+        /// ln C(t) = −∫_0^t q_c, 0 without a carry curve.
+        double log_carry(Time t) const { return carry_ && t > 0.0 ? std::log(carry_->discount(t)) : 0.0; }
 
         void write_event(std::size_t e, Time t, double S, double v, double x, double I, double log_p, double y,
                          Scenario<Real> &path) const
@@ -500,13 +518,16 @@ namespace quantModeling
                 smp.discounts[k] = zcb(mats.discounts[k]);
             smp.forwards.resize(mats.forwards.size());
             for (std::size_t k = 0; k < mats.forwards.size(); ++k)
-                smp.forwards[k] = S * std::exp(-q_ * (def.forward_mats[k] - t)) / zcb(mats.forwards[k]);
+                smp.forwards[k] = carry_ ? S * std::exp(mats.forwards[k].log_c - q_ * (def.forward_mats[k] - t)) /
+                                               zcb(mats.forwards[k])
+                                         : S * std::exp(-q_ * (def.forward_mats[k] - t)) / zcb(mats.forwards[k]);
         }
 
         Real s0_, q_;
         mc::HestonParamsT<double> heston_;
         HullWhiteCurveModel rates_;
         Time max_dt_;
+        std::optional<DiscountCurve> carry_;
         double rho_vr_ = 0.0, s_vr_ = 1.0; ///< ΔW_r = ρ_{v,r} z_v + s_vr z_r⊥
         double beta_ = 0.0;                ///< W_S = ρ_{S,v} W_v + β W_r⊥ + γ W_⊥
 
