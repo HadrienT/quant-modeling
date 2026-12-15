@@ -32,7 +32,9 @@ namespace quantModeling
         CommodityOption,
         CommodityFuture,
         CommodityFutureOption,
-        VolatilitySwap
+        VolatilitySwap,
+        /// A European option on a forward (swap rate, futures price).
+        ForwardOption
     };
 
     enum class ModelKind
@@ -49,7 +51,9 @@ namespace quantModeling
         SchwartzSmith,
         Heston,
         Bates,
-        MertonJumpDiffusion
+        MertonJumpDiffusion,
+        /// Shifted SABR on a forward (Hagan et al. 2002).
+        SABR
     };
 
     enum class EngineKind
@@ -85,7 +89,8 @@ namespace quantModeling
         SchwartzSmithFutureOptionInput,
         VolatilitySwapBSInput,
         RealisedVarianceHestonInput,
-        RealisedVarianceMertonInput>;
+        RealisedVarianceMertonInput,
+        ForwardOptionSABRInput>;
 
     struct PricingRequest
     {
