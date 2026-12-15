@@ -52,6 +52,31 @@ describe("How it is implemented", () => {
 		expect(refs.map((r) => r.key)).toEqual(["sobol", "joeKuo", "lsm"]);
 	});
 
+	it("describes the digitals' last-step greeks, smoothed only under the fallback models (#641)", () => {
+		for (const slug of ["digital-call", "digital-put"]) {
+			expect(measuredOf(slug)?.greeks_smoothing, slug).toBe("last-step");
+			const p = SCRIPTED_PRODUCTS.find((x) => x.slug === slug)!;
+			const impl = implementationOf(p);
+			if (!impl || "notice" in impl) throw new Error(`${slug}: no panel`);
+			const greeks = impl.sections
+				.flatMap((s) => s.lines)
+				.find((l) => l.label === "Greeks")!.text;
+			expect(greeks, slug).toMatch(/\[@gilesSzpruch\]/);
+			expect(greeks, slug).toMatch(
+				/Black-Scholes and local volatility the greeks are that probability's own pathwise derivatives/,
+			);
+			// the smoothed second run, only under api/app's LAST_STEP_FALLBACK_MODELS
+			expect(greeks, slug).toMatch(
+				/Under Heston, stochastic-local volatility and rough Bergomi .* second run on the threshold smoothed over a half-width of 3 % of the initial level/,
+			);
+			expect(greeks, slug).not.toMatch(/comparisons are smoothed|Vibrato/);
+			expect(
+				impl.refs.map((r) => r.key),
+				slug,
+			).toContain("gilesSzpruch");
+		}
+	});
+
 	it("is written in English", () => {
 		for (const p of SCRIPTED_PRODUCTS) {
 			const impl = implementationOf(p);

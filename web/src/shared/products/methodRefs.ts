@@ -60,6 +60,11 @@ export const METHOD_REFS = {
 		label: "Giles (2008b)",
 		cite: "Improved multilevel Monte Carlo convergence using the Milstein scheme. In Monte Carlo and Quasi-Monte Carlo Methods 2006, Springer, 343–358.",
 	},
+	gilesSzpruch: {
+		kind: "paper",
+		label: "Giles & Szpruch (2012)",
+		cite: "Multilevel Monte Carlo methods for applications in finance. Preprint, arXiv:1212.1377, 2012; section 3.5, digital options.",
+	},
 	burgosGiles: {
 		kind: "paper",
 		label: "Burgos & Giles (2012)",

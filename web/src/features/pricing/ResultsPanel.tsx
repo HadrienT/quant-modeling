@@ -198,7 +198,7 @@ export function ResultsPanel({
 			{dynamics && hasDelta && <DeltaDynamicsNote dynamics={dynamics} />}
 			{/* a closed form on the curve: its exact rho by expiry (WP 32 F6) */}
 			{(r.risks ?? []).every((x) => PILLAR.test(x.label)) && (
-				<CurveRisks pillars={r.risks ?? []} exact />
+				<CurveRisks pillars={r.risks ?? []} exact on="canvas" />
 			)}
 
 			{r.bond_analytics &&

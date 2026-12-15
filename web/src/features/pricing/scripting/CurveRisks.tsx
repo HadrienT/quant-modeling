@@ -49,11 +49,15 @@ function Cell({ risk }: { risk?: Risk }) {
 export function CurveRisks({
 	pillars,
 	exact = false,
+	on = "surface",
 }: {
 	pillars: Risk[];
 	/** a closed form's risks, exact: they sum to its Rho alone above */
 	exact?: boolean;
+	/** the background it sits on, which the sticky expiry column repeats */
+	on?: "surface" | "canvas";
 }) {
+	const sticky = `sticky left-0 ${on === "canvas" ? "bg-canvas" : "bg-surface"}`;
 	const all = rows(pillars);
 	const read = all.filter(
 		(r) => (r.zero && r.zero.value !== 0) || (r.div && r.div.value !== 0),
@@ -64,28 +68,34 @@ export function CurveRisks({
 			<summary className="cursor-pointer font-mono text-2xs tracking-wide text-ink-muted uppercase select-none">
 				Rho and dividend by expiry · {read.length} of {all.length} expiries
 			</summary>
-			<table className="mt-2 w-full">
-				<thead>
-					<tr className="text-left font-mono text-2xs tracking-wide text-ink-muted uppercase">
-						<th className="py-1 pr-2 font-normal">Expiry</th>
-						<th className="px-2 py-1 text-right font-normal">Zero rate</th>
-						<th className="px-2 py-1 text-right font-normal">Dividend yield</th>
-					</tr>
-				</thead>
-				<tbody>
-					{read.map((r) => (
-						<tr key={r.t} className="border-t border-hairline">
-							<td className="py-1 pr-2 text-ink">{tenor(r.t)}</td>
-							<td className="px-2 py-1 text-right">
-								<Cell risk={r.zero} />
-							</td>
-							<td className="px-2 py-1 text-right">
-								<Cell risk={r.div} />
-							</td>
+			{/* Scrolls inside its box on a phone, the expiry column kept in view
+			    (web-design skill §4, §5; issue 660). */}
+			<div className="mt-2 overflow-x-auto">
+				<table className="w-full whitespace-nowrap">
+					<thead>
+						<tr className="text-left font-mono text-2xs tracking-wide text-ink-muted uppercase">
+							<th className={`${sticky} py-1 pr-2 font-normal`}>Expiry</th>
+							<th className="px-2 py-1 text-right font-normal">Zero rate</th>
+							<th className="px-2 py-1 text-right font-normal">
+								Dividend yield
+							</th>
 						</tr>
-					))}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{read.map((r) => (
+							<tr key={r.t} className="border-t border-hairline">
+								<td className={`${sticky} py-1 pr-2 text-ink`}>{tenor(r.t)}</td>
+								<td className="px-2 py-1 text-right">
+									<Cell risk={r.zero} />
+								</td>
+								<td className="px-2 py-1 text-right">
+									<Cell risk={r.div} />
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
 			<p className="mt-1 text-2xs text-ink-muted">
 				Per 1.00 of the expiry&apos;s zero rate or dividend yield (÷10,000 for
 				one bp). A zero rate moves that expiry&apos;s discount and forward
