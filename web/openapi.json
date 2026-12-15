@@ -6285,7 +6285,7 @@
         "type": "object"
       },
       "MarketVegaResponse": {
-        "description": "dV / d(each quoted implied vol) of a library product under the local\nvol of the stored chain: the Dupire superbucket (lot 17h).",
+        "description": "dV / d(each quoted implied vol) of a library product: under the local\nvol of the stored chain, the Dupire superbucket (lot 17h); under Heston,\nits parameter risks through Heston's calibration (issue 653).",
         "properties": {
           "device": {
             "default": "cpu",
@@ -6311,6 +6311,24 @@
           "method": {
             "title": "Method",
             "type": "string"
+          },
+          "model": {
+            "default": "local_vol",
+            "description": "The model differentiated: 'local_vol', the Dupire superbucket through each smile's fit; 'heston', the model-parameter risks chained through Heston's calibration (issue 653), one vega per implied vol Heston was fitted to.",
+            "enum": [
+              "local_vol",
+              "heston"
+            ],
+            "title": "Model",
+            "type": "string"
+          },
+          "notes": {
+            "description": "What the figures are not: a parameter frozen on a calibration bound, another model's vega shown in place of the one priced (SLV: what its own would need).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
           },
           "npv": {
             "title": "Npv",

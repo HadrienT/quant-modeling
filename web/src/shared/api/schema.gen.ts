@@ -4100,8 +4100,9 @@ export interface components {
         };
         /**
          * MarketVegaResponse
-         * @description dV / d(each quoted implied vol) of a library product under the local
-         *     vol of the stored chain: the Dupire superbucket (lot 17h).
+         * @description dV / d(each quoted implied vol) of a library product: under the local
+         *     vol of the stored chain, the Dupire superbucket (lot 17h); under Heston,
+         *     its parameter risks through Heston's calibration (issue 653).
          */
         MarketVegaResponse: {
             /**
@@ -4117,6 +4118,18 @@ export interface components {
             mc_std_error: number;
             /** Method */
             method: string;
+            /**
+             * Model
+             * @description The model differentiated: 'local_vol', the Dupire superbucket through each smile's fit; 'heston', the model-parameter risks chained through Heston's calibration (issue 653), one vega per implied vol Heston was fitted to.
+             * @default local_vol
+             * @enum {string}
+             */
+            model: "local_vol" | "heston";
+            /**
+             * Notes
+             * @description What the figures are not: a parameter frozen on a calibration bound, another model's vega shown in place of the one priced (SLV: what its own would need).
+             */
+            notes?: string[];
             /** Npv */
             npv: number;
             /** Product */

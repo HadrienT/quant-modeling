@@ -26,6 +26,21 @@ const NAMES: Record<string, [name: string, unit: string]> = {
 	],
 };
 
+/** A stochastic-vol or jump model's own parameters: shown apart from the
+ * market greeks, as model-parameter risks (issue 653). */
+export const MODEL_PARAMETER = new Set([
+	"v0",
+	"kappa",
+	"theta",
+	"xi",
+	"rho",
+	"eta",
+	"xi0",
+	"jump_intensity",
+	"jump_mean",
+	"jump_vol",
+]);
+
 /** A curve factor: a par swap rate the curve was built from, or a pillar's
  * zero rate, by its tenor in years. */
 const CURVE = /^(swap_rate|swap_rate_recal|zero)\[([\d.]+)\]$/;

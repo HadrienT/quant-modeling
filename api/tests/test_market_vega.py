@@ -217,3 +217,26 @@ def test_on_the_gpu_the_superbucket_is_the_tapes(chain):
     assert gpu.total_vega == pytest.approx(cpu.total_vega, rel=1e-8)
     for g, c in zip(gpu.quotes, cpu.quotes):
         assert g.vega == pytest.approx(c.vega, rel=1e-7, abs=1e-9)
+
+
+def test_under_heston_the_vega_goes_through_hestons_calibration(chain, monkeypatch):
+    # #653: model='heston' is the parameter risks chained through the Heston
+    # fit (heston_quote_vega.py, tested there), not the local vol's.
+    from app import heston_quote_vega
+
+    seen = []
+    monkeypatch.setattr(
+        heston_quote_vega,
+        "heston_market_vega",
+        lambda req, m, placed: seen.append((req.model, m)) or "heston's",
+    )
+    assert market_vega.market_vega(_req(model="heston")) == "heston's"
+    assert seen == [("heston", chain)]
+
+
+def test_under_slv_the_local_vol_vega_says_what_slvs_would_need(chain):
+    out = market_vega.market_vega(_req(model="slv", n_paths=8_000))
+    assert out.model == "local_vol"
+    assert out.notes == [market_vega.SLV_NOTE]
+    assert "leverage" in out.notes[0] and "Fokker-Planck" in out.notes[0]
+    assert market_vega.market_vega(_req(model="local_vol", n_paths=8_000)).notes == []

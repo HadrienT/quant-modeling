@@ -3,15 +3,21 @@ import { formatNumber } from "@/shared/format";
 import { Button, Methodology, SectionLabel } from "@/shared/ui";
 import { SurfaceView } from "@/shared/viz";
 import { type MarketVega, useMarketVega, vegaSurface } from "./marketVega";
-import { MARKET_VEGA_DOC, MARKET_VEGA_LEAD } from "./marketVegaDoc";
+import {
+	HESTON_READING,
+	LOCAL_VOL_READING,
+	MARKET_VEGA_DOC,
+	MARKET_VEGA_LEAD,
+} from "./marketVegaDoc";
 
 const pm = (v: number, se: number) =>
 	`${formatNumber(v, "greek")} ± ${formatNumber(se, "greek")}`;
 
 /**
- * Vega by listed option (lot 17h): the product's sensitivity to each quoted
- * implied vol of the stored chain, through the local-vol AAD, the Dupire
- * formula and each SVI fit. On request: a few seconds of computation on
+ * Vega by quoted option: the product's sensitivity to each quoted implied
+ * vol, under local vol through the AAD, the Dupire formula and each smile's
+ * fit (lot 17h), under Heston through its parameter risks and its
+ * calibration (issue 653). On request: a few seconds of computation on
  * the CPU, a fraction of a second on the GPU (the per-path adjoint of
  * blueprint WP 19 §6), which the Compute picker chooses.
  */
@@ -28,12 +34,12 @@ export function MarketVegaPanel({ body }: { body: unknown }) {
 			>
 				{q.isPending
 					? "Differentiating through the calibration…"
-					: "Vega by listed option (AAD)"}
+					: "Vega by quoted option"}
 			</Button>
 			<p className="max-w-prose text-2xs text-ink-muted">{MARKET_VEGA_LEAD}</p>
 			<Methodology
 				id="market-vega-doc"
-				title="What is the vega by listed option?"
+				title="What is the vega by quoted option?"
 				sections={MARKET_VEGA_DOC}
 			/>
 			{q.error && <p className="text-sm text-critical">{q.error.message}</p>}
@@ -51,8 +57,8 @@ function Result({ v }: { v: MarketVega }) {
 		<div className="flex flex-col gap-3 rounded-md border border-hairline bg-surface p-4">
 			<div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
 				<SectionLabel>
-					{v.ticker} chain of {v.snapshot} · on{" "}
-					{v.device === "gpu" ? "GPU" : "CPU"}
+					{v.ticker} {v.model === "heston" ? "Heston fit" : "chain"} of{" "}
+					{v.snapshot} · on {v.device === "gpu" ? "GPU" : "CPU"}
 				</SectionLabel>
 				<span className="text-sm text-ink">
 					Parallel vega{" "}
@@ -111,12 +117,13 @@ function Result({ v }: { v: MarketVega }) {
 				</table>
 			</div>
 			<p className="text-2xs text-ink-muted">
-				{v.method} Each number is the price change for +1 vol point on that one
-				quote. Moving a quote refits its whole SVI slice, so neighbouring quotes
-				can carry opposite signs; the maturity totals and the parallel vega are
-				the robust figures. Short maturities may show offsetting values the
-				discretised Dupire grid does not cancel exactly (issue #82).
+				{v.method} {v.model === "heston" ? HESTON_READING : LOCAL_VOL_READING}
 			</p>
+			{(v.notes ?? []).map((n) => (
+				<p key={n} className="text-2xs text-ink-muted">
+					{n}
+				</p>
+			))}
 		</div>
 	);
 }
