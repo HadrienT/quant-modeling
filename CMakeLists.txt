@@ -640,6 +640,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuPdeAdi.cpp
       tests/gpu/testGpuOutOfMemory.cpp
       tests/gpu/testGpuSabr.cpp
+      tests/gpu/testGpuVarianceRisksCrn.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE

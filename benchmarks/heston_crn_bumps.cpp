@@ -10,7 +10,11 @@
 // that bump (on COS, no noise). Then the error at a fixed bump as the
 // step shrinks (the Euler scheme's own bias on the derivative).
 //
-//   qm_heston_crn_bumps [paths=65536] [steps_per_year=365] [case=moderate|spy]
+//   qm_heston_crn_bumps [paths=65536] [steps_per_year=365] [case=moderate|spy] [device=cpu|gpu]
+//
+// device=gpu runs every pricing, the bumped ones included, on the GPU's
+// price kernel (#640): the same Sobol replicates, so the same values within
+// the CPU/GPU tolerance.
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/engines/analytic/heston_cos.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
@@ -55,6 +59,7 @@ int main(int argc, char **argv)
     const int paths = argc > 1 ? std::atoi(argv[1]) : 65536;
     const int steps = argc > 2 ? std::atoi(argv[2]) : 365;
     const std::string which = argc > 3 ? argv[3] : "moderate";
+    const std::string device = argc > 4 ? argv[4] : "cpu";
 
     // moderate: 2 kappa theta / xi^2 = 0.42 (#311's comment: the flat SLV
     // of qm_gpu_risk_bench); spy: SPY's fit, ratio 0.13 (#317).
@@ -79,7 +84,7 @@ int main(int argc, char **argv)
     s.mc_paths = paths;
     s.mc_seed = 1;
     s.mc_sampler = SamplerKind::Sobol;
-    s.mc_device = ComputeDevice::Cpu;
+    s.mc_device = device == "gpu" ? ComputeDevice::Gpu : ComputeDevice::Cpu;
 
     ThreadPool pool;
     const unsigned workers = std::min(7u, std::max(1u, std::thread::hardware_concurrency()) - 1);
@@ -130,7 +135,7 @@ int main(int argc, char **argv)
                         res->values[i] - exact[i], res->std_errors[i],
                         (res->values[i] - exact[i]) / res->std_errors[i], cos_bias);
         }
-        std::printf("  (%d pricings, %.2f s)\n", res->pricings, secs);
+        std::printf("  (%d pricings on the %s, %.3f s)\n", res->pricings, res->device.c_str(), secs);
     }
     return 0;
 }
