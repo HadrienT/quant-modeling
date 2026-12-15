@@ -6,7 +6,7 @@ Under model 'auto', those requests (api/app/page_requests.json) resolve to
 local vol on several underlyings, whose adjoint risks run on the CPU tape
 only: the one page default whose engine time grows with the core count the
 container is given (docker-compose.prod.yml, cpus: 2.0). For each of them,
-build/qm_multi_asset_lv_bench prices the library script with the page's
+qm_multi_asset_lv_bench prices the library script with the page's
 paths, AAD greeks and Sobol RQMC on three synthetic Dupire grids of the
 page's size (100 x 50), 252 steps a year, pinned to two cores, and the
 median of three runs must stay under the engine's share of the route's
@@ -18,8 +18,12 @@ assert in ctest would be flaky): run it before a PR that touches the CPU
 tape, the local-vol step or the multi-asset model, on an otherwise quiet
 pair of cores:
 
-    cmake --build build --target qm_multi_asset_lv_bench
-    scripts/page_budget.py [--cpus 40,41] [--build build] [product ...]
+    cmake --build build-cuda --target qm_multi_asset_lv_bench
+    scripts/page_budget.py [--cpus 40,41] [--build build-cuda] [product ...]
+
+The bench is looked up in build-cuda/, the server's one build tree, when it
+exists, else in build/ (as scripts/test_affected.py does, #670); --build
+names another tree.
 
 Exit status 1 when a product is over budget.
 """
@@ -41,6 +45,13 @@ ROUTE_TIMEOUT_S = 20.0
 ENGINE_SHARE = 0.75
 #: The production container's cores (docker-compose.prod.yml).
 PRODUCTION_CORES = 2
+BENCH = "qm_multi_asset_lv_bench"
+
+
+def default_build_dir(root: Path = ROOT) -> str:
+    """build-cuda/ when it exists (the server's one build tree), else build/:
+    scripts/test_affected.py's default."""
+    return "build-cuda" if (root / "build-cuda").exists() else "build"
 
 
 def page_defaults() -> list[tuple[str, int]]:
@@ -57,7 +68,11 @@ def page_defaults() -> list[tuple[str, int]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("products", nargs="*")
-    parser.add_argument("--build", default="build")
+    parser.add_argument(
+        "--build",
+        default=default_build_dir(),
+        help="build tree holding the bench (default: build-cuda/ if it exists, else build/)",
+    )
     parser.add_argument(
         "--cpus",
         default=",".join(
@@ -67,10 +82,12 @@ def main() -> int:
     parser.add_argument("--reps", type=int, default=3)
     args = parser.parse_args()
 
-    bench = ROOT / args.build / "qm_multi_asset_lv_bench"
+    bench = ROOT / args.build / BENCH
     if not bench.exists():
         print(
-            f"{bench} is missing: cmake --build {args.build} --target qm_multi_asset_lv_bench"
+            f"{bench} is missing: build the {BENCH} target first,\n"
+            f"    cmake --build {args.build} --target {BENCH}",
+            file=sys.stderr,
         )
         return 2
     budget_ms = 1000.0 * ROUTE_TIMEOUT_S * ENGINE_SHARE
