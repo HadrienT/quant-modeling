@@ -1548,9 +1548,10 @@ def _price_library_script(
         )
     if template.greeks == "last-step":
         if (
-            req.model in product_templates.LAST_STEP_FALLBACK_MODELS
-            and req.greeks_method == "aad"
+            req.greeks_method == "aad"
             and not asked
+            and _resolved_model(req, script, fields, start_today)
+            in product_templates.LAST_STEP_FALLBACK_MODELS
         ):
             return _last_step_fallback(req, template, script, fields, start_today)
         eps = None  # lastStepDigital's own greeks
@@ -2006,6 +2007,9 @@ def _last_step_fallback(
     )
     width = _smoothing_width(req, template, script, fields, start_today)
     smoothed = product_templates.smoothed_last_step(script, width)
+    if priced.model_choice:
+        # the greeks under the model 'auto' priced with, as _knock_out_library
+        fields = {**fields, "model": priced.model_choice.model}
     risks = price_script(
         ScriptRequest(script=smoothed, **fields),
         library=True,
@@ -2226,7 +2230,7 @@ def price_script(
             choice["calibration"]["rates_curve"] = label
     if model == "heston_hull_white":
         with phase("calibration"):
-            (hw_params, curve_times, curve_dfs, hhw_fit, hhw_extra) = (
+            hw_params, curve_times, curve_dfs, hhw_fit, hhw_extra = (
                 _heston_hull_white_inputs(req, market, choice)
             )
         market_warnings = market_warnings + hhw_extra["warnings"]
