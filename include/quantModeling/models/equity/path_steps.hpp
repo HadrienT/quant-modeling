@@ -185,7 +185,8 @@ namespace quantModeling::mc
          * (clamped at the ends, where the outer weight is 0). The weights
          * are functions of the spot itself (T) inside the grid and constants
          * outside, where the surface is flat in S; dw[k] = d w[k] / d S
-         * (0 outside). A two-node grid, or values linear in the strike, give
+         * (0 outside), not computed when `dw` is null (a lookup of the value
+         * alone, #451). A two-node grid, or values linear in the strike, give
          * the linear interpolation.
          */
         QM_HOST_DEVICE void strike_hermite(const T &S_t, int idx[4], T w[4], T dw[4], int *hint = nullptr) const
@@ -203,7 +204,8 @@ namespace quantModeling::mc
             if (h <= 1e-12)
             {
                 w[0] = w[2] = w[3] = T(0.0), w[1] = T(1.0);
-                dw[0] = dw[1] = dw[2] = dw[3] = T(0.0);
+                if (dw != nullptr)
+                    dw[0] = dw[1] = dw[2] = dw[3] = T(0.0);
                 return;
             }
             double a0, b0, c0, a1, b1, c1;
@@ -218,6 +220,8 @@ namespace quantModeling::mc
             w[1] = h00 + h * h10 * b0 + h * h11 * a1;
             w[2] = h01 + h * h10 * c0 + h * h11 * b1;
             w[3] = h * h11 * c1;
+            if (dw == nullptr)
+                return;
             if (!inside)
             {
                 dw[0] = dw[1] = dw[2] = dw[3] = T(0.0);
@@ -295,8 +299,8 @@ namespace quantModeling::mc
     {
         using std::max;
         int idx[4], j0, j1;
-        T w[4], dw[4];
-        g.strike_hermite(S_t, idx, w, dw, hint ? &hint->k : nullptr);
+        T w[4];
+        g.strike_hermite(S_t, idx, w, nullptr, hint ? &hint->k : nullptr);
         t = std::clamp(t, g.T_grid[0], g.T_grid[g.nT - 1]);
         bracket(g.T_grid, g.nT, t, j0, j1, hint ? &hint->t : nullptr);
         const double T0 = g.T_grid[j0];
@@ -342,14 +346,15 @@ namespace quantModeling::mc
     /// Euler step of the log-spot under local vol: S *= exp((r - q - σ²/2)dt + σ√dt z).
     /// Returns the step's variance of the log-spot, σ² dt, for the barrier
     /// monitoring of bridge_survival() (unused, it costs nothing).
-    /// `z` may be a T: a knock-out's conditioned draw (#369).
+    /// `z` may be a T: a knock-out's conditioned draw (#369). `hint`: the
+    /// path's last cell, where the grid searches start (the same cell).
     template <class T, class Z = double>
     QM_HOST_DEVICE T local_vol_step(const GridView<T> &sigma_loc, const T &r, const T &q, T &S, double t,
-                                    double dt, const Z &z)
+                                    double dt, const Z &z, GridHint *hint = nullptr)
     {
         using std::exp;
         using std::sqrt;
-        const T sig = local_vol_bilinear(sigma_loc, S, t);
+        const T sig = local_vol_bilinear(sigma_loc, S, t, hint);
         const T drift = (r - q - 0.5 * sig * sig) * dt;
         const T vol_sqrt_dt = sig * sqrt(dt);
         S *= exp(drift + vol_sqrt_dt * z);

@@ -322,11 +322,11 @@ namespace quantModeling
     {
         // The Pricing page's route: the scripted Monte Carlo, variance by QE,
         // 64 steps a year (api/app/pricing_service.py).
-        // The standard error comes from 16 randomised-QMC batches: over 12
-        // seeds at 200,000 paths (2026-12-09) the errors' spread was 1.2
-        // times the reported mean SE, and the mean error -3e-4 for an SE of
-        // 3.8e-3, so no bias, but a z-score with tails heavier than a
-        // Gaussian's (#494).
+        // The standard error comes from 16 randomised-QMC batches: over 300
+        // seeds at 200,000 paths (2026-12-15, WP 34 §7) it is unbiased (the
+        // errors' spread 0.96 to 1.03 times the RMS SE) and the z-score
+        // follows a t(15): 3.5 SEs fail a correct engine with probability
+        // 0.32 %, not a Gaussian's 0.05 % (#494).
         for (const auto &c : script_cases())
         {
             const auto r = scripted(c.o, c.K, c.call, mc::VarianceScheme::QE, 64);
