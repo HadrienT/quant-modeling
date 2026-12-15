@@ -35,7 +35,7 @@ def _market(ticker="TEST", rate=0.03, level=0.2) -> market_snapshot.LocalVolMark
 
 @pytest.fixture
 def fits(monkeypatch):
-    """Counts the real calibrations (fewer particles: a test, not a price)."""
+    """Counts the real calibrations (fewer PDE steps: a test, not a price)."""
     calls = []
     real = stochastic_vol._calibrate
 
@@ -44,7 +44,7 @@ def fits(monkeypatch):
         return real(market)
 
     monkeypatch.setattr(stochastic_vol, "_calibrate", calibrate)
-    monkeypatch.setattr(stochastic_vol, "SLV_PARTICLES", 5_000)
+    monkeypatch.setattr(stochastic_vol, "SLV_PDE_STEPS_PER_YEAR", 50)
     return calls
 
 

@@ -3879,12 +3879,12 @@ export interface components {
         };
         /**
          * LeverageFit
-         * @description The SLV leverage L(K, T) on the Dupire grid (market/slv_calibration.hpp).
+         * @description The SLV leverage L(K, T) (market/slv_calibration.hpp).
          */
         LeverageFit: {
             /**
              * Clamped Mass
-             * @description Share of the calibration's particles, over every column, in those points: how much of the distribution is not matched.
+             * @description Probability mass on those points, averaged over the calibration's steps: how much of the distribution is not matched.
              */
             clamped_mass?: number | null;
             /**
@@ -3894,10 +3894,18 @@ export interface components {
             clamped_share: number;
             /** Max */
             max: number;
+            /**
+             * Method
+             * @description How the leverage was calibrated: 'fokker_planck_pde' (the forward Fokker-Planck PDE, WP 33 P4).
+             */
+            method: string;
             /** Min */
             min: number;
-            /** N Particles */
-            n_particles: number;
+            /**
+             * Steps Per Year
+             * @description The calibration's time steps a year.
+             */
+            steps_per_year: number;
         };
         /**
          * LocalVolSurfaceResponse

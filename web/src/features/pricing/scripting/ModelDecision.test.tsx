@@ -24,7 +24,13 @@ const slv: ModelChoice = {
 			n_maturities: 20,
 			feller: false,
 		},
-		leverage: { min: 0.06, max: 5, clamped_share: 0.0016, n_particles: 50000 },
+		leverage: {
+			min: 0.06,
+			max: 5,
+			clamped_share: 0.0016,
+			method: "fokker_planck_pde",
+			steps_per_year: 200,
+		},
 	},
 };
 

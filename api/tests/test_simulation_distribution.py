@@ -18,7 +18,7 @@ from test_script_model_choice import _market  # noqa: E402 (tests dir on sys.pat
 def store(monkeypatch):
     stochastic_vol._cache.clear()
     monkeypatch.setattr(market_snapshot, "local_vol_market", lambda *a: _market())
-    monkeypatch.setattr(stochastic_vol, "SLV_PARTICLES", 20_000)
+    monkeypatch.setattr(stochastic_vol, "SLV_PDE_STEPS_PER_YEAR", 50)
     yield
     stochastic_vol._cache.clear()
 

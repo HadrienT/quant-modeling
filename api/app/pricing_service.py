@@ -239,7 +239,8 @@ def _calibration_of(market, sv, model: str) -> Dict:
             "max": sv.leverage_max,
             "clamped_share": sv.leverage_clamped_share,
             "clamped_mass": sv.leverage_clamped_mass,
-            "n_particles": sv.n_particles,
+            "method": sv.leverage_method,
+            "steps_per_year": sv.leverage_steps_per_year,
         }
     return out
 
@@ -2114,7 +2115,11 @@ def price_script(
                 req.sampler,
                 greeks_method,
                 model,
-                k_grid if model in ("local_vol", "slv") else [],
+                (
+                    list(sv.leverage_K_grid)
+                    if model == "slv" and sv is not None
+                    else k_grid if model == "local_vol" else []
+                ),
                 (
                     list(sv.leverage_T_grid)
                     if model == "slv" and sv is not None
