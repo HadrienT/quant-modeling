@@ -174,6 +174,7 @@ target_sources(quantModeling
         src/engines/mc/path_distribution.cpp
         src/engines/mc/sabr_path_distribution.cpp
         src/engines/mc/script_engine.cpp
+        src/engines/mc/variance_risks_crn.cpp
         src/models/rates/flat_rate.cpp
         src/models/rates/vasicek.cpp
         src/models/rates/gaussian_bond_option.cpp
@@ -346,6 +347,10 @@ if(QM_BUILD_CLI)
   # adjoint differentiation, against one valuation.
   add_executable(qm_xva_aad_bench benchmarks/xva_aad_cost.cpp)
   target_link_libraries(qm_xva_aad_bench PRIVATE quantModeling)
+  # Issue #311: the bias / noise trade-off of the Heston variance-parameter
+  # risks by central differences with common random numbers, below Feller.
+  add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
+  target_link_libraries(qm_heston_crn_bumps PRIVATE quantModeling)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
@@ -408,6 +413,7 @@ if(QM_BUILD_TESTS)
     tests/testVasicekSimModel.cpp
     tests/testSLVSimModel.cpp
     tests/testSLVHestonExotics.cpp
+    tests/testVarianceRisksCrn.cpp
     tests/testRoughBergomiSimModel.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
