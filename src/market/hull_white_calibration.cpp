@@ -150,7 +150,7 @@ namespace quantModeling
     HullWhiteCalibrationSensitivity hull_white_calibration_sensitivity(const HullWhiteCurveModel &model,
                                                                        const std::vector<SwaptionVolQuote> &quotes,
                                                                        int fixed_frequency, int float_frequency,
-                                                                       bool mean_reversion_fixed, Real hessian_step)
+                                                                       bool mean_reversion_fixed)
     {
         if (quotes.empty())
             throw InvalidInput("Hull-White calibration risks: need the swaption volatilities the model was "
@@ -242,13 +242,13 @@ namespace quantModeling
             std::size_t q = 0;
             if (a_free)
             {
-                const Real h = hessian_step * step_a;
+                const Real h = step_a;
                 const std::array<Real, 2> d = slope(gradient(a + h, sigma, curve), gradient(a - h, sigma, curve), h);
                 for (std::size_t p = 0; p < n_theta; ++p)
                     H[p][q] = d[p];
                 ++q;
             }
-            const Real h = hessian_step * step_sigma;
+            const Real h = step_sigma;
             const std::array<Real, 2> d = slope(gradient(a, sigma + h, curve), gradient(a, sigma - h, curve), h);
             for (std::size_t p = 0; p < n_theta; ++p)
                 H[p][q] = d[p];

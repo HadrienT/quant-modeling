@@ -2300,7 +2300,7 @@ def _calibration_sensitivity(times, dfs, a, sigma, vols) -> dict:
     calibration's optimum (qm.hull_white_calibration_sensitivity): a few
     milliseconds, the same for every product priced on one market."""
     return qm.hull_white_calibration_sensitivity(
-        list(times), list(dfs), a, sigma, list(vols), 1, 1, False, hessian_step=1.0
+        list(times), list(dfs), a, sigma, list(vols), 1, 1, False
     )
 
 

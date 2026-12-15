@@ -211,9 +211,19 @@ namespace quantModeling
             for (std::size_t p = 0; p < 2; ++p)
             {
                 const Real moved = (high[p] - low[p]) / (2.0 * h);
-                // The Gauss-Newton Hessian drops the second derivatives of
-                // residuals of a few basis points: a percent.
-                EXPECT_NEAR(predicted[p], moved, 0.03 * std::abs(moved) + (p == 0 ? 2e-3 : 2e-4)) << what << p;
+                // The map differentiates the gradient F in (a, σ) by central
+                // differences of 1 % of σ (and 1e-4 in a): its bias is
+                // O(h²) (Glasserman 2003, §7.1; Sauer 2013, §5.1.2, as
+                // cited by Behrens, Junike and Schoutens 2023), so of order
+                // (1e-2)² = 1e-4 relative. The recalibration it is compared
+                // with, a central difference of 1e-5 in the quote, is ~1e-6
+                // relative. No paper prints the accuracy of the implicit
+                // function theorem against a recalibration (Capriotti, Jiang
+                // and Macrina 2015, §5.2, only say they agree): the constant 1
+                // in front of h² is ours. Measured: 1.5e-5 at worst; the
+                // Hessian at ten times those steps (xVA's until #637) was off
+                // by 1.1e-3.
+                EXPECT_NEAR(predicted[p], moved, 1e-4 * std::abs(moved)) << what << p;
             }
         };
         for (std::size_t j = 0; j < base.quotes.vols.size(); ++j)
