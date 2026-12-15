@@ -77,7 +77,9 @@ namespace quantModeling
                     {
                         // O(xi^2): below 1e-10 from 1e-6, 2e-14 at the end.
                         if (xi < 1.1e-6)
+                        {
                             EXPECT_LT(std::abs(gap), 1e-10) << "xi=" << xi << " K=" << strike;
+                        }
                         continue;
                     }
                     const double slope = gap / xi;
@@ -85,17 +87,23 @@ namespace quantModeling
                     // the O(xi) second-order term (1.2 % from 1e-4 to 3e-5)
                     // plus the rounding of the gap (3e-14 on a price of 10) over xi.
                     if (have_prev)
+                    {
                         EXPECT_NEAR(slope, prev, 200.0 * xi * std::sqrt(10.0) * std::abs(prev) + 1e-13 / xi)
                             << "rho=" << rho << " xi=" << xi;
+                    }
                     prev = slope, have_prev = true;
                     if (xi < 1e-11)
+                    {
                         EXPECT_LT(std::abs(gap), 1e-10) << "rho=" << rho << " K=" << strike;
+                    }
                     first_order[s] = slope;
                 }
                 ++s;
             }
             if (rho != 0.0) // the first-order term is O(rho): not zero
+            {
                 EXPECT_GT(std::abs(first_order[1]), 1e-3) << rho;
+            }
         }
     }
 
