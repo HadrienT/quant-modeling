@@ -156,7 +156,8 @@ def _calibrate_surface_model(
                 max=sv.leverage_max,
                 clamped_share=sv.leverage_clamped_share,
                 clamped_mass=sv.leverage_clamped_mass,
-                n_particles=sv.n_particles,
+                method=sv.leverage_method,
+                steps_per_year=sv.leverage_steps_per_year,
             )
     return SimulationCalibrateResponse(**out)
 
@@ -188,8 +189,8 @@ def _simulate_model(req: ModelPathRequest) -> SimulationPathsResponse:
                 # parameters: SLV always runs with those.
                 kw.update(
                     heston=sv.heston,
-                    K_grid=m.K_grid,
-                    T_grid=list(sv.leverage_T_grid),  # the leverage's own (issue #227)
+                    K_grid=list(sv.leverage_K_grid),  # the leverage's own grids
+                    T_grid=list(sv.leverage_T_grid),  # (issues #227, #454)
                     leverage_flat=list(sv.leverage_flat),
                 )
     cancellation.check()  # after the market reads and calibrations
@@ -365,7 +366,7 @@ def _distribution_inputs(req: DistributionRequest):
                 # The leverage was calibrated with the calibrated Heston
                 # parameters: SLV always runs with those.
                 kw.update(
-                    K_grid=m.K_grid,
+                    K_grid=list(sv.leverage_K_grid),
                     T_grid=list(sv.leverage_T_grid),
                     leverage_flat=list(sv.leverage_flat),
                 )

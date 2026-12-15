@@ -112,7 +112,12 @@ export const METHOD_REFS = {
 	guyonHL: {
 		kind: "paper",
 		label: "Guyon & Henry-Labordère (2012)",
-		cite: "Being particular about calibration. Risk, January 2012 (the particle method for stochastic-local volatility).",
+		cite: "Being particular about calibration. Risk, January 2012 (the leverage of stochastic-local volatility from the conditional expectation E[v | S]).",
+	},
+	renMadanQian: {
+		kind: "paper",
+		label: "Ren, Madan & Qian (2007)",
+		cite: "Calibrating and pricing with embedded local volatility models. Risk, September 2007, 138–143 (the leverage calibrated by the forward Fokker-Planck equation).",
 	},
 	hullWhite: {
 		kind: "paper",
