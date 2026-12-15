@@ -1493,7 +1493,14 @@ def _price_scripted_mc(req, template, placed) -> PricingResponse:
     # An equity product starts today, fixed on today's spot, or where its
     # term sheet puts it; a rates product a few days ahead (its first coupon
     # reads the curve, which a past date cannot).
-    if template.parts and template.market != "rates":
+    use_parts = bool(template.parts) and template.market != "rates"
+    if use_parts and template.parts_models:
+        # parts under their models only (#380), the hard script elsewhere
+        use_parts = (
+            _resolved_model(req, script, {**fields, "model": req.model}, True)
+            in template.parts_models
+        )
+    if use_parts:
         schedule = term_sheet_schedule(req)
         parts = product_templates.render_parts(
             req.product,
@@ -1769,10 +1776,15 @@ def _price_parts(req, template, script: str, parts, fields: dict) -> PricingResp
     script resolves to, on its own seed, and the price, the greeks and the
     risks summed with their signs, the errors in quadrature (the runs are
     independent)."""
+    from . import product_templates
+
     choice = _resolved_choice(req, script, fields, True)
     model = choice["model"]
     runs = []
     for k, (sign, part) in enumerate(parts):
+        if product_templates.closed_form_of(part) is not None:
+            runs.append((sign, part, None))  # priced below, on the runs' labels
+            continue
         f = {**fields, "model": model, "seed": fields.get("seed", 1) + k}
         r = (
             _knock_out_library(
@@ -1784,7 +1796,125 @@ def _price_parts(req, template, script: str, parts, fields: dict) -> PricingResp
             )
         )
         runs.append((sign, part, r))
+    simulated = [r for _, _, r in runs if r is not None]
+    if not simulated:
+        raise ValueError("a product of signed parts needs one part by Monte Carlo")
+    runs = [
+        (
+            sign,
+            part,
+            (
+                r
+                if r is not None
+                else _closed_form_part(part, {**fields, "model": model}, simulated[0])
+            ),
+        )
+        for sign, part, r in runs
+    ]
     return _signed_sum(runs, choice if req.model == "auto" else None)
+
+
+#: Risks a closed-form part under Heston does not depend on: the jumps of
+#: the Bates model Heston is run as, at zero intensity and size.
+_ZERO_RISKS = ("jump_intensity", "jump_mean", "jump_vol")
+
+
+def _closed_form_part(
+    part: str, fields: dict, like: PricingResponse
+) -> PricingResponse:
+    """A part declared `# closed-form:` (product_templates.closed_form_of,
+    #380): its price under Heston by the closed form, on the market and the
+    Heston parameters the Monte-Carlo parts are priced on (the same
+    snapshot, carry, curve, scenario and vol scale), with every risk and
+    greek `like` (a Monte-Carlo part of the same product) reports, under the
+    same labels, so that _signed_sum adds them label by label. A risk or a
+    greek it cannot give is an error, never a silent zero: the sum would
+    drop the European part's share of it."""
+    from . import market_snapshot, product_templates, stochastic_vol
+
+    started = time.perf_counter()
+    probe = ScriptRequest(script=part, **fields)
+    if probe.model != "heston":
+        raise ValueError(
+            f"a closed-form part is priced under Heston only, not {probe.model}"
+        )
+    if not probe.ticker:
+        raise ValueError("a closed-form part reads its market from a ticker")
+    market = market_snapshot.local_vol_market(
+        probe.ticker, probe.rate, probe.valuation_date, _market_horizon(probe, True)
+    )
+    sv = stochastic_vol.calibrate(market)
+    heston = _heston_inputs(probe, market, sv)
+    rate = market.rate if market.carry is not None else _required_rate(probe)
+    val = market.valuation_date
+    script, fixings = _fix_past(probe, part, val, [market.spot], True)
+    events = qm.validate_script(
+        script, val.isoformat(), probe.day_count, historical_fixings=fixings
+    )["events"]
+    T = events[-1]["t"]
+    first = min(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", script))
+    names = {
+        m.group(1): float(m.group(2))
+        for m in re.finditer(r"^\s+(\w+)\s*=\s*([-+0-9.eE]+)\s*$", script, re.M)
+    }
+    names["s0"] = (fixings.get(first) or [market.spot])[0]
+    kind, strike, units = product_templates.closed_form_of(script)
+    c = qm.heston_closed_form_on_curve(
+        kind,
+        market.spot,
+        rate,
+        market.dividend,
+        heston,
+        product_templates.evaluate(strike, names),
+        T,
+        product_templates.evaluate(units, names),
+        **(market.curve_kwargs() if market.curve is not None else {}),
+    )
+    values = {
+        "spot": c["delta"],
+        "rate": c["rho"],
+        "div": c["dividend_risk"],
+        **{e["label"]: e["value"] for e in c["pillars"]},
+        **c["heston"],
+        **{name: 0.0 for name in _ZERO_RISKS},
+    }
+    risks = None
+    if like.risks:
+        missing = [e.label for e in like.risks if e.label not in values]
+        if missing:
+            raise ValueError(
+                f"the closed-form part has no risk {', '.join(missing)}: the sum "
+                "would leave out its share"
+            )
+        risks = [
+            RiskEntry(label=e.label, value=values[e.label], std_error=0.0)
+            for e in like.risks
+        ]
+    known = {"delta": c["delta"], "gamma": c["gamma"], "rho": c["rho"]}
+    g = {}
+    for n in ("delta", "gamma", "vega", "theta", "rho", "vanna", "volga"):
+        if getattr(like.greeks, n) is None:
+            g[n], g[n + "_std_error"] = None, None
+        elif n in known:
+            g[n], g[n + "_std_error"] = known[n], 0.0
+        else:
+            raise ValueError(
+                f"the closed-form part has no {n}: the sum would leave out its share"
+            )
+    return like.model_copy(
+        update={
+            "npv": c["price"],
+            "mc_std_error": 0.0,
+            "greeks": Greeks(**g),
+            "risks": risks,
+            "warnings": [],
+            "discretisation_bias": 0.0,
+            "compute_ms": 1e3 * (time.perf_counter() - started),
+            "diagnostics": f"Heston closed form ({kind}, COS on F(T) = "
+            f"{c['forward']:.4f} and DF(T) = {c['discount']:.6f}, T = {T:.4f} y; "
+            "risks by central differences of it)",
+        }
+    )
 
 
 def _signed_sum(runs, choice) -> PricingResponse:
@@ -2119,12 +2249,7 @@ def price_script(
         leverage = [x * scale for x in leverage]
         vol = vol * scale if vol else vol
         if model == "heston" and heston:
-            heston = {
-                **heston,
-                "v0": heston["v0"] * scale**2,
-                "theta": heston["theta"] * scale**2,
-                "xi": heston["xi"] * scale,
-            }
+            heston = _scaled_heston(heston, scale)
 
     script, fixings = _fix_past(req, req.script, valuation_date, [spot], start_today)
     with (
@@ -2216,6 +2341,34 @@ def price_script(
             **({"script": script} if start_today else {}),
         }
     )
+
+
+def _scaled_heston(heston: Dict, scale: float) -> Dict:
+    """Heston's parameters with every vol scaled by `scale` (precision.py's
+    vega bump): v0 and theta by its square, xi by it."""
+    return {
+        **heston,
+        "v0": heston["v0"] * scale**2,
+        "theta": heston["theta"] * scale**2,
+        "xi": heston["xi"] * scale,
+    }
+
+
+def _heston_inputs(req, market, sv) -> Dict:
+    """The Heston parameters price_script prices a request under: the
+    calibration's, edited by the request's model scenario (#402), scaled by
+    a precision target's vega bump -- for a closed form that must read the
+    same model as the Monte Carlo beside it (#380)."""
+    heston = dict(sv.heston)
+    if req.model_overrides is not None and not req.model_overrides.is_empty():
+        from . import model_scenario
+
+        hw_curve = (req.hull_white or HullWhiteInputs()).curve
+        heston = model_scenario.apply_single(
+            req.model_overrides, "heston", market, sv, None, 0.0, {}, hw_curve
+        ).heston
+    scale = precision.VOL_SCALE.get()
+    return _scaled_heston(heston, scale) if scale != 1.0 else heston
 
 
 #: The models that step on the market's forward curve (WP 32): the

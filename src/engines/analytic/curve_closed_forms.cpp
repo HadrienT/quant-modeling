@@ -1,6 +1,7 @@
 #include "quantModeling/engines/analytic/curve_closed_forms.hpp"
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/analytic/heston_cos.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
 
 #include <algorithm>
@@ -202,6 +203,38 @@ namespace quantModeling
             out.sensitivity.log_forward.emplace_back(fixings[i], DF * (b.dF * dM1 + b.dv * dv));
         }
         out.sensitivity.log_discount = {{pay, out.price}};
+        return out;
+    }
+
+    HestonCurveClosedForm heston_vanilla(const ForwardCurve &curve, const HestonParams &params, Real strike, Time T,
+                                         bool is_call, Real units)
+    {
+        require(T > 0.0 && strike > 0.0, "heston_vanilla: T > 0, strike > 0");
+        const Real F = curve.forward(T), DF = curve.discount(T);
+        const auto price = [&](Real f, const HestonParams &p)
+        { return units * heston_cos_price(f, strike, T, DF, p, is_call); };
+        HestonCurveClosedForm out;
+        const Real v = price(F, params);
+        out.value.price = v;
+        // ln F by central differences (steps: the doc comment)
+        const Real h1 = 1e-4, h2 = 1e-3;
+        const Real up1 = price(F * std::exp(h1), params), dn1 = price(F * std::exp(-h1), params);
+        const Real up2 = price(F * std::exp(h2), params), dn2 = price(F * std::exp(-h2), params);
+        out.value.sensitivity.log_forward = {{T, (up1 - dn1) / (2.0 * h1)}};
+        out.value.sensitivity.log_discount = {{T, v}};
+        out.d2_log_forward = (up2 - 2.0 * v + dn2) / (h2 * h2);
+        Real HestonParams::*const fields[5] = {&HestonParams::v0, &HestonParams::kappa, &HestonParams::theta,
+                                               &HestonParams::xi, &HestonParams::rho};
+        for (int i = 0; i < 5; ++i)
+        {
+            const Real p0 = params.*fields[i];
+            const Real h = i == 4 ? 1e-4 : 1e-4 * std::abs(p0);
+            require(h > 0.0, "heston_vanilla: v0, kappa, theta and xi must be nonzero");
+            HestonParams up = params, dn = params;
+            up.*fields[i] = p0 + h;
+            dn.*fields[i] = p0 - h;
+            out.d_params[i] = (price(F, up) - price(F, dn)) / (2.0 * h);
+        }
         return out;
     }
 

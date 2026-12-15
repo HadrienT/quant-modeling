@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/models/equity/heston.hpp"
 
 #include <string>
 #include <utility>
@@ -81,6 +82,39 @@ namespace quantModeling
     /// lognormal (Levy 1992): an approximation, not the price.
     CurveClosedForm arithmetic_asian_levy(const ForwardCurve &curve, Real vol, Real strike, bool is_call,
                                           const std::vector<Time> &fixings, Time pay);
+
+    /// What a Heston European on a curve returns beside its CurveClosedForm:
+    /// the second derivative in ln F(T) (gamma) and the derivatives in the
+    /// five Heston parameters, v0, kappa, theta, xi, rho in that order.
+    struct HestonCurveClosedForm
+    {
+        CurveClosedForm value;
+        /// ∂²V/∂(ln F(T))², the discount held.
+        Real d2_log_forward = 0.0;
+        Real d_params[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
+    };
+
+    /**
+     * A Heston European on a curve, paid at T: `kind` "call" or "put",
+     * units x max(±(S(T) − K), 0), priced by heston_cos_price on F(T) and
+     * DF(T) (#380: a knock-in's European part, the closed form taken from
+     * the knock-out's Monte Carlo). Under Heston on a deterministic curve
+     * S(T) = F(T) e^{X_T} with X the zero-drift Heston log-return, so the
+     * price reads the curve only through F(T) and DF(T), as Black's does,
+     * and ∂V/∂ln DF(T) = V exactly.
+     *
+     * The other derivatives are central differences of the COS price:
+     * relative steps of 1e-4 in F(T) and in v0, kappa, theta, xi (1e-4
+     * absolute in rho), 1e-3 in F(T) for the second derivative. A central
+     * difference errs by h² f'''/6 plus the price's own error over h, which
+     * balance at h ~ eps^(1/3) for the first derivative and eps^(1/4) for
+     * the second (Sauer, Numerical Analysis, 2nd ed., §5.1.2; Glasserman,
+     * Monte Carlo Methods in Financial Engineering, 2003, §7.1): with the
+     * COS price good to about 1e-12 (HestonCOSSettings, L = 14), 1e-4 and
+     * 1e-3.
+     */
+    HestonCurveClosedForm heston_vanilla(const ForwardCurve &curve, const HestonParams &params, Real strike, Time T,
+                                         bool is_call, Real units = 1.0);
 
 } // namespace quantModeling
 

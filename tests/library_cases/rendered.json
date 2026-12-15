@@ -72,12 +72,12 @@
   "down_and_in_put_k100_b1_1y": {
     "product": "down-and-in-put",
     "valuation_date": "2026-06-01",
-    "script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2026-06-01\n    strike = 1\n    barrier = 0.01\n    s0 = spot()\n    ki = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2027-06-01\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n"
+    "script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2026-06-01\n    strike = 1\n    barrier = 0.01\n    s0 = spot()\n    ki = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2027-06-01\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n\n# Under Heston the Price page prices it as signed parts (#380): a knock-in is\n# the European less its knock-out, E[1{hit} f] = E[f] - E[1{alive} f]. The\n# put is Heston's closed form (no error, no time); the knock-out's step is\n# conditioned on survival (#369). Measured on SPY, the price's\n# error at equal time is smaller than the hard script's, the delta's is not\n# (WP 26, section 26.4). Under the other models the script above prices it.\n\n"
   },
   "down_and_in_put_k100_b70_1y": {
     "product": "down-and-in-put",
     "valuation_date": "2026-06-01",
-    "script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2026-06-01\n    strike = 1\n    barrier = 0.7\n    s0 = spot()\n    ki = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2027-06-01\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n"
+    "script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2026-06-01\n    strike = 1\n    barrier = 0.7\n    s0 = spot()\n    ki = 0\n\nschedule(2026-06-02, 2027-05-27, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2027-06-01\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n\n# Under Heston the Price page prices it as signed parts (#380): a knock-in is\n# the European less its knock-out, E[1{hit} f] = E[f] - E[1{alive} f]. The\n# put is Heston's closed form (no error, no time); the knock-out's step is\n# conditioned on survival (#369). Measured on SPY, the price's\n# error at equal time is smaller than the hard script's, the delta's is not\n# (WP 26, section 26.4). Under the other models the script above prices it.\n\n"
   },
   "european_call_k100_1y": {
     "product": "european-call",

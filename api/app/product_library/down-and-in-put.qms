@@ -8,6 +8,7 @@
 # param: barrier = 0.7 | percent | Knock-in barrier, % of the initial level
 # eps: 0.003
 # greeks: joint
+# parts-models: heston
 #
 # Daily closes. The building block of every barrier reverse convertible.
 
@@ -23,3 +24,33 @@ schedule(2027-01-05, 2027-12-30, 1D, US, F)
 2028-01-04
     if spot() <= barrier * s0 then ki = 1 endIf
     if ki = 1 then pays max(strike * s0 - spot(), 0) endIf
+
+# Under Heston the Price page prices it as signed parts (#380): a knock-in is
+# the European less its knock-out, E[1{hit} f] = E[f] - E[1{alive} f]. The
+# put is Heston's closed form (no error, no time); the knock-out's step is
+# conditioned on survival (#369). Measured on SPY, the price's
+# error at equal time is smaller than the hard script's, the delta's is not
+# (WP 26, section 26.4). Under the other models the script above prices it.
+
+# part: + the put, paid whether or not the barrier is touched: Heston's closed form
+# closed-form: put strike * s0
+2027-01-04
+    strike = 1.0
+    barrier = 0.7
+    s0 = spot()
+
+2028-01-04
+    pays max(strike * s0 - spot(), 0)
+
+# part: - the put where the barrier is never touched: a knock-out at every close
+2027-01-04
+    strike = 1.0
+    barrier = 0.7
+    s0 = spot()
+
+schedule(2027-01-05, 2027-12-30, 1D, US, F)
+    knockOutBelow(barrier * s0)
+
+2028-01-04
+    knockOutBelow(barrier * s0)
+    pays max(strike * s0 - spot(), 0)
