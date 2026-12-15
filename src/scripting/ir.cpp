@@ -845,11 +845,24 @@ namespace quantModeling::scripting::ir
                 if (!interpolated && (n.discrete || n.eps <= 0.0))
                     return push_degree(b_.value(op, x, b_.constant(0.0)));
                 const double eps = interpolated ? n.discrete_eps : n.eps;
+                // The half-width is the ramp's second operand: a product's
+                // term when the terms are data (terms_as_parameters), so that
+                // one compiled kernel serves every width -- a library
+                // product's is a fraction of its initial level, so it moves
+                // with the spot (#376) -- a constant otherwise.
+                std::int32_t width = -1;
+                if (terms_)
+                {
+                    term_values_.push_back(eps);
+                    width = b_.raw(Op::Param, static_cast<std::int32_t>(term_values_.size()) - 1);
+                }
+                else
+                    width = b_.constant(eps);
                 // The ramp, linear or C1 (u^2 (3 - 2 u), the interpreter's
                 // operations in its order).
                 const auto ramp = [&](Op which)
                 {
-                    const std::int32_t u = b_.value(which, x, -1, eps);
+                    const std::int32_t u = b_.value(which, x, width);
                     if (!smooth_)
                         return u;
                     return b_.mul(b_.mul(u, u), b_.sub(b_.constant(3.0), b_.mul(b_.constant(2.0), u)));
@@ -1131,8 +1144,6 @@ namespace quantModeling::scripting::ir
                         o << ", %" << in.b;
                     if (operands & 4u)
                         o << ", %" << in.c;
-                    if (in.op == Op::Up || in.op == Op::Tent)
-                        o << ", eps " << number(in.x);
             }
             o << '\n';
             if (in.op == Op::If || in.op == Op::Else || in.op == Op::FuzzyIf || in.op == Op::FuzzyElse)

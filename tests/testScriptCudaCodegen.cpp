@@ -171,6 +171,39 @@ namespace quantModeling
         EXPECT_EQ(up_and_out(100.0, 130.0, 12, false), up_and_out(100.0, 130.0, 30, false));
     }
 
+    // #376: a library product's smoothing width is a fraction of its initial
+    // level, so its value in units of the spot moves with the spot every day.
+    // With the terms as data it is data too: the price and the adjoint
+    // kernels of a fuzzy product are the same source whatever the width --
+    // one compiled kernel per product shape, as the warm-up prepares it.
+    TEST(ScriptCudaCodegen, SmoothingWidthIsDataWithTheTerms)
+    {
+        const std::string script = "2026-07-01\n    alive = 1\n"
+                                   "2026-10-01\n    if spot() >= 130 then alive = 0 endIf\n"
+                                   "2027-01-04\n    if spot() >= 130 then alive = 0 endIf\n"
+                                   "    pays alive * max(spot() - 100, 0)\n";
+        const auto source = [&](double eps, bool terms, scripting::PathKernel kernel)
+        {
+            ScriptSettings ss;
+            ss.fuzzy = true;
+            ss.default_eps = eps;
+            ss.terms_as_parameters = terms;
+            const ScriptedProduct<Real> product(script, kCtx, ss);
+            const scripting::CudaSource src =
+                scripting::cuda_path_source(product.ir(), 0, static_cast<int>(product.n_underlyings()), kernel);
+            EXPECT_TRUE(src.why.empty()) << src.why;
+            return src.source;
+        };
+        for (const auto kernel : {scripting::PathKernel::Price, scripting::PathKernel::Adjoint})
+        {
+            const std::string a = source(3.0, true, kernel);
+            EXPECT_NE(a.find("qm_up("), std::string::npos) << a;
+            EXPECT_EQ(a, source(21.54389999999999, true, kernel)) << "another width, the same kernel";
+            // a user's script keeps its numbers, the width with them, as constants
+            EXPECT_NE(source(3.0, false, kernel), source(21.54389999999999, false, kernel));
+        }
+    }
+
     TEST(ScriptCudaCodegen, SpecIsWrittenAsConstants)
     {
         scripting::CudaKernelSpec spec;
