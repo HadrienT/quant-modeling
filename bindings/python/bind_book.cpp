@@ -126,9 +126,27 @@ namespace
         }
     }
 
+    /// In strict mode (#658), a field the wheel would otherwise default is
+    /// required: its absence raises with its name instead of a plausible but
+    /// wrong valuation.
+    void require(bool strict, const py::object &value, const std::string &what)
+    {
+        if (strict && value.is_none())
+            bad(what + " is missing (strict mode: no default is substituted)");
+    }
+
+    bool has_rates(const py::dict &m)
+    {
+        return !get(m, "rate").is_none() || !get(m, "rate_curve").is_none();
+    }
+
     bk::Request parse(const py::dict &req, double &t0)
     {
         bk::Request r;
+        const py::object strict_flag = get(req, "strict");
+        if (!strict_flag.is_none() && !py::isinstance<py::bool_>(strict_flag))
+            bad("strict must be true or false");
+        const bool strict = !strict_flag.is_none() && strict_flag.cast<bool>();
         t0 = bk::utc_seconds(str(get(req, "as_of"), "as_of"));
         const py::dict market = as_dict(get(req, "market"), "market");
         const py::dict per = as_dict(get(market, "underlyings"), "market.underlyings");
@@ -142,7 +160,10 @@ namespace
             const std::string who = "underlying " + u.key;
             u.spot = num(price, who + " price");
             const py::dict m = as_dict(get(per, u.key.c_str()), who);
+            if (strict && !has_rates(market) && !has_rates(m))
+                bad(who + " rate or rate_curve is missing (strict mode: give it per underlying or in market)");
             read_rates(m, t0, u, who);
+            require(strict, get(m, "dividend_yield"), who + " dividend_yield");
             if (!get(m, "dividend_yield").is_none())
                 u.dividend_yield = num(m["dividend_yield"], who + " dividend_yield");
             const py::object divs = get(m, "dividends");
@@ -189,6 +210,7 @@ namespace
                 pos.expiry = bk::year_fraction(t0, bk::utc_seconds(str(p["expiry_time"], who + " expiry_time")));
             else
             {
+                require(strict, get(p, "settlement_time"), who + " settlement_time");
                 const std::string clock =
                     get(p, "settlement_time").is_none() ? "PM" : str(p["settlement_time"], who + " settlement_time");
                 pos.expiry = bk::year_fraction(t0, bk::new_york_seconds(str(get(p, "expiry"), who + " expiry"), clock));
@@ -199,6 +221,7 @@ namespace
                 if (st != "cash" && st != "physical")
                     bad(who + ": settlement_type is 'cash' or 'physical'");
             }
+            require(strict, get(p, "multiplier"), who + " multiplier");
             pos.multiplier = get(p, "multiplier").is_none() ? 1.0 : num(p["multiplier"], who + " multiplier");
             pos.quantity = num(get(p, "quantity"), who + " quantity");
             if (pos.kind == bk::PositionKind::Option)
@@ -208,6 +231,7 @@ namespace
                     bad(who + ": right is 'C' or 'P'");
                 pos.is_call = right == "C";
                 pos.strike = num(get(p, "strike"), who + " strike");
+                require(strict, get(p, "exercise_style"), who + " exercise_style");
                 const std::string style =
                     get(p, "exercise_style").is_none() ? "european" : str(p["exercise_style"], who + " exercise_style");
                 if (style != "european" && style != "american")
@@ -221,7 +245,13 @@ namespace
             r.positions.push_back(std::move(pos));
         }
 
+        require(strict, get(req, "grid"), "grid");
         const py::dict grid = as_dict(get(req, "grid"), "grid");
+        if (strict)
+        {
+            require(strict, get(grid, "spot_shocks"), "grid spot_shocks");
+            require(strict, get(grid, "vol_shocks"), "grid vol_shocks");
+        }
         r.grid_spot_shocks = grid.contains("spot_shocks")
                                  ? nums(grid["spot_shocks"], "grid spot shock")
                                  : std::vector<Real>{-0.2, -0.1, -0.05, -0.02, -0.01, 0.0, 0.01, 0.02, 0.05, 0.1, 0.2};
@@ -335,6 +365,25 @@ namespace
             for (std::size_t k = 0; k < req.scenarios.size(); ++k)
                 sc[py::str(req.scenarios[k].name)] = a.scenario_pnl[k];
             o["scenarios"] = sc;
+            // The market inputs actually used (#658), for the caller to check
+            // against what it sent.
+            for (const bk::Underlying &u : req.underlyings)
+                if (u.key == a.key)
+                {
+                    py::dict used;
+                    if (u.rate_times.empty())
+                        used["rate"] = u.rate;
+                    else
+                    {
+                        py::dict curve;
+                        curve["times"] = u.rate_times;
+                        curve["zero_rates"] = u.zero_rates;
+                        used["rate_curve"] = curve;
+                    }
+                    used["dividend_yield"] = u.dividend_yield;
+                    used["dividend_count"] = u.dividends.size();
+                    o["market_used"] = used;
+                }
             underlyings[py::str(a.key)] = o;
         }
 
