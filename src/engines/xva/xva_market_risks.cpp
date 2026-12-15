@@ -16,8 +16,6 @@ namespace quantModeling
     {
         constexpr Real kTimeEps = 1e-9;
         constexpr int kCdsFrequency = 4;
-        /// Bounds of the Hull-White calibration (market/hull_white_calibration.cpp).
-        constexpr Real kMinA = 1e-4, kMaxA = 1.0;
 
         std::string years(Time t)
         {
@@ -54,19 +52,6 @@ namespace quantModeling
             for (std::size_t k = 0; k < times.size(); ++k)
                 dfs.push_back(std::exp(-zero[k] * times[k]));
             return DiscountCurve(times, dfs, extrapolation);
-        }
-
-        /// Solves the 1 × 1 or 2 × 2 system A x = b.
-        std::array<Real, 2> solve(const std::array<std::array<Real, 2>, 2> &A, const std::array<Real, 2> &b,
-                                  std::size_t n)
-        {
-            if (n == 1)
-                return {b[0] / A[0][0], 0.0};
-            const Real det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
-            if (!(std::abs(det) > 0.0))
-                throw InvalidInput("xVA market risks: the swaption volatilities do not determine a and "
-                                   "sigma separately; fix the mean reversion");
-            return {(b[0] * A[1][1] - b[1] * A[0][1]) / det, (A[0][0] * b[1] - A[1][0] * b[0]) / det};
         }
 
         /// The par spread of a CDS of each tenor on a hazard curve, and the
@@ -203,104 +188,12 @@ namespace quantModeling
         }
 
         // ── The calibration: implicit function theorem at the optimum ───────
-        const Real a = model.mean_reversion(), sigma = model.sigma();
-        const bool a_free = !quotes.fixed_mean_reversion && a > kMinA * (1.0 + 1e-6) && a < kMaxA * (1.0 - 1e-6);
-        const std::size_t n_theta = a_free ? 2 : 1;
         const std::size_t n = quotes.swaption_vols.size();
-        const auto model_vols = [&](Real a_, Real sigma_, const DiscountCurve &c)
-        {
-            const HullWhiteCurveModel m(a_, sigma_, c);
-            std::vector<Real> v;
-            for (const SwaptionVolQuote &q : quotes.swaption_vols)
-                v.push_back(hull_white_atm_normal_vol(m, q.expiry, q.tenor, quotes.fixed_frequency,
-                                                      quotes.float_frequency));
-            return v;
-        };
-        const auto difference = [](const std::vector<Real> &high, const std::vector<Real> &low, Real h)
-        {
-            std::vector<Real> d(high.size());
-            for (std::size_t j = 0; j < high.size(); ++j)
-                d[j] = (high[j] - low[j]) / (2.0 * h);
-            return d;
-        };
-        // The calibration is at its optimum where the gradient of the cost
-        // vanishes: F(θ; z, m) = J(θ, z)ᵀ W (v(θ, z) - m) = 0, v the model's
-        // vols and J = ∂v/∂θ. Hence dθ/dx = -(∂F/∂θ)⁻¹ ∂F/∂x. The residuals
-        // of a two-parameter fit are a few basis points, not zero: ∂F/∂θ and
-        // ∂F/∂z keep the second derivatives of v, which a Gauss-Newton
-        // Hessian would drop (it is off by a quarter on some pillars here).
-        const Real step_a = 1e-4, step_sigma = 1e-2 * sigma;
-        const auto jacobian = [&](Real a_, Real sigma_, const DiscountCurve &c)
-        {
-            // J[theta][quote]: σ always, a when it was fitted and is inside
-            // its bounds.
-            std::vector<std::vector<Real>> J;
-            if (a_free)
-                J.push_back(difference(model_vols(a_ + step_a, sigma_, c), model_vols(a_ - step_a, sigma_, c),
-                                       step_a));
-            J.push_back(difference(model_vols(a_, sigma_ + step_sigma, c), model_vols(a_, sigma_ - step_sigma, c),
-                                   step_sigma));
-            return J;
-        };
-        const auto gradient = [&](Real a_, Real sigma_, const DiscountCurve &c)
-        {
-            const std::vector<std::vector<Real>> J = jacobian(a_, sigma_, c);
-            const std::vector<Real> v = model_vols(a_, sigma_, c);
-            std::array<Real, 2> F{};
-            for (std::size_t p = 0; p < n_theta; ++p)
-                for (std::size_t j = 0; j < n; ++j)
-                    F[p] += J[p][j] * quotes.swaption_vols[j].weight * (v[j] - quotes.swaption_vols[j].normal_vol);
-            return F;
-        };
-        const auto slope = [n_theta](const std::array<Real, 2> &high, const std::array<Real, 2> &low, Real h)
-        {
-            std::array<Real, 2> d{};
-            for (std::size_t p = 0; p < n_theta; ++p)
-                d[p] = (high[p] - low[p]) / (2.0 * h);
-            return d;
-        };
-        // H[p][q] = ∂F_p/∂θ_q.
-        std::array<std::array<Real, 2>, 2> H{};
-        {
-            std::size_t q = 0;
-            if (a_free)
-            {
-                const Real h = 10.0 * step_a;
-                const std::array<Real, 2> d = slope(gradient(a + h, sigma, curve), gradient(a - h, sigma, curve), h);
-                for (std::size_t p = 0; p < n_theta; ++p)
-                    H[p][q] = d[p];
-                ++q;
-            }
-            const Real h = 10.0 * step_sigma;
-            const std::array<Real, 2> d = slope(gradient(a, sigma + h, curve), gradient(a, sigma - h, curve), h);
-            for (std::size_t p = 0; p < n_theta; ++p)
-                H[p][q] = d[p];
-        }
-        const std::vector<std::vector<Real>> J = jacobian(a, sigma, curve);
-        // d theta / d vol_j = H⁻¹ J_j w_j (∂F/∂m_j = -J_j w_j), as (a, σ).
-        std::vector<std::array<Real, 2>> dtheta_dvol(n);
-        for (std::size_t j = 0; j < n; ++j)
-        {
-            std::array<Real, 2> b{};
-            for (std::size_t p = 0; p < n_theta; ++p)
-                b[p] = J[p][j] * quotes.swaption_vols[j].weight;
-            const std::array<Real, 2> x = solve(H, b, n_theta);
-            dtheta_dvol[j] = a_free ? x : std::array<Real, 2>{0.0, x[0]};
-        }
-        // d theta / d zero_k = -H⁻¹ ∂F/∂z_k.
-        std::vector<std::array<Real, 2>> dtheta_dzero(K);
-        for (std::size_t k = 0; k < K; ++k)
-        {
-            constexpr Real h = 1e-5;
-            std::vector<Real> up = zero, down = zero;
-            up[k] += h;
-            down[k] -= h;
-            const std::array<Real, 2> dF =
-                slope(gradient(a, sigma, from_zero_rates(pillars, up, curve.extrapolation())),
-                      gradient(a, sigma, from_zero_rates(pillars, down, curve.extrapolation())), h);
-            const std::array<Real, 2> x = solve(H, {-dF[0], -dF[1]}, n_theta);
-            dtheta_dzero[k] = a_free ? x : std::array<Real, 2>{0.0, x[0]};
-        }
+        const HullWhiteCalibrationSensitivity calibration =
+            hull_white_calibration_sensitivity(model, quotes.swaption_vols, quotes.fixed_frequency,
+                                               quotes.float_frequency, quotes.fixed_mean_reversion.has_value());
+        const std::vector<std::array<Real, 2>> &dtheta_dvol = calibration.to_vols;
+        const std::vector<std::array<Real, 2>> &dtheta_dzero = calibration.to_zero_rates;
 
         // ── The linear map, quote by quote: a row of weights on the factors ─
         struct Row
