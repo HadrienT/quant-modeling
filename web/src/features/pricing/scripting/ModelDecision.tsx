@@ -50,10 +50,13 @@ function LeverageRows({ l }: { l: NonNullable<Calibration["leverage"]> }) {
 			<Row label="Held at its floor or cap">
 				{formatNumber(l.clamped_share, "rate")} of the grid
 				{l.clamped_mass != null &&
-					`, ${formatNumber(l.clamped_mass, "rate")} of the particles`}{" "}
+					`, ${formatNumber(l.clamped_mass, "rate")} of the probability mass`}{" "}
 				(surface not matched there)
 			</Row>
-			<Row label="Particles">{formatNumber(l.n_particles, "integer")}</Row>
+			<Row label="Calibration">
+				Fokker-Planck PDE, {formatNumber(l.steps_per_year, "integer")} steps a
+				year
+			</Row>
 		</>
 	);
 }

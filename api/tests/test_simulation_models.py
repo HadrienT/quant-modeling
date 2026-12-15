@@ -24,7 +24,7 @@ from test_script_model_choice import _market  # noqa: E402 (tests dir on sys.pat
 def store(monkeypatch):
     stochastic_vol._cache.clear()
     monkeypatch.setattr(market_snapshot, "local_vol_market", lambda *a: _market())
-    monkeypatch.setattr(stochastic_vol, "SLV_PARTICLES", 20_000)
+    monkeypatch.setattr(stochastic_vol, "SLV_PDE_STEPS_PER_YEAR", 50)
     yield
     stochastic_vol._cache.clear()
 
@@ -67,7 +67,8 @@ def test_calibration_reports_the_heston_fit_and_the_leverage(store):
         SimulationCalibrateRequest(ticker="TEST", model="slv", ttm=1.0, rate=0.03)
     )
     assert out.heston.iv_rmse < 0.02 and -1 < out.heston.rho < 0
-    assert out.leverage.n_particles == 20_000
+    assert out.leverage.method == "fokker_planck_pde"
+    assert out.leverage.steps_per_year == 50
     assert out.snapshot == _market().valuation_date
     assert "SVI slices" in out.surface and out.slice_ttm is None
 

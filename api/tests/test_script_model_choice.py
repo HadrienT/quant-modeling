@@ -62,7 +62,7 @@ def store(monkeypatch):
 
     monkeypatch.setattr(market_snapshot, "local_vol_market", local_vol_market)
     monkeypatch.setattr(stochastic_vol, "_calibrate", calibrate)
-    monkeypatch.setattr(stochastic_vol, "SLV_PARTICLES", 20_000)
+    monkeypatch.setattr(stochastic_vol, "SLV_PDE_STEPS_PER_YEAR", 50)
     yield calls
     stochastic_vol._cache.clear()
 

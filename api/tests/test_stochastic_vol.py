@@ -116,7 +116,7 @@ def test_a_fit_that_does_not_reprice_the_surface_is_refused(monkeypatch):
         raise AssertionError("no leverage is built on a refused Heston")
 
     monkeypatch.setattr(sv.qm, "calibrate_heston", lambda *a, **k: _fit(0.173))
-    monkeypatch.setattr(sv.qm, "calibrate_slv_leverage", no_leverage)
+    monkeypatch.setattr(sv.qm, "calibrate_slv_leverage_pde", no_leverage)
     sv._cache.clear()
     with pytest.raises(sv.CalibrationUnavailable) as refused:
         sv.calibrate(_market())
@@ -129,14 +129,14 @@ def test_a_fit_that_does_not_reprice_the_surface_is_refused(monkeypatch):
 
 def test_the_limit_itself_is_accepted(monkeypatch):
     monkeypatch.setattr(sv.qm, "calibrate_heston", lambda *a, **k: _fit(sv.MAX_IV_RMSE))
-    monkeypatch.setattr(sv, "SLV_PARTICLES", 2_000)
+    monkeypatch.setattr(sv, "SLV_PDE_STEPS_PER_YEAR", 50)
     sv._cache.clear()
     assert sv.calibrate(_market()).iv_rmse == sv.MAX_IV_RMSE
 
 
 def test_a_poor_fit_stored_before_the_rule_is_refused_too(monkeypatch):
     monkeypatch.setattr(sv.qm, "calibrate_heston", lambda *a, **k: _fit(sv.MAX_IV_RMSE))
-    monkeypatch.setattr(sv, "SLV_PARTICLES", 2_000)
+    monkeypatch.setattr(sv, "SLV_PDE_STEPS_PER_YEAR", 50)
     sv._cache.clear()
     accepted = sv.calibrate(_market())
     key = sv.store_key(_market())
@@ -151,9 +151,10 @@ def test_a_poor_fit_stored_before_the_rule_is_refused_too(monkeypatch):
         sv.calibrate(_market())
 
 
-def test_the_leverage_is_calibrated_on_the_step_slv_is_priced_on(monkeypatch):
-    """The leverage is the fixed point of the particles' scheme (#432): the
-    calibration's step is the one every SLV price runs on."""
+def test_the_leverage_is_calibrated_by_the_fokker_planck_pde(monkeypatch):
+    """The leverage comes from the forward Fokker-Planck PDE at
+    SLV_PDE_STEPS_PER_YEAR (#454), on its own spot and time grids, which are
+    kept with it; every SLV price still runs at SLV_STEPS_PER_YEAR."""
     from app import pricing_service
 
     seen = {}
@@ -161,20 +162,56 @@ def test_the_leverage_is_calibrated_on_the_step_slv_is_priced_on(monkeypatch):
     def leverage(*args, **kwargs):
         seen.update(kwargs)
         return dict(
-            K_grid=[1.0, 2.0],
-            T_grid=[0.5, 1.0],
-            leverage_flat=[1.0] * 4,
-            n_particles=1,
-            clamped_mass=0.0,
+            K_grid=[90.0, 100.0, 110.0],
+            T_grid=[0.0, 1.0],
+            leverage_flat=[1.0, 1.0, 2.0, 2.0, 5.0, 5.0],
+            clamped_mass=0.01,
             leverage_floor=1e-3,
             leverage_cap=5.0,
+            method="pde",
         )
 
     monkeypatch.setattr(sv.qm, "calibrate_heston", lambda *a, **k: _fit(0.01))
-    monkeypatch.setattr(sv.qm, "calibrate_slv_leverage", leverage)
-    sv._calibrate(_market())
-    assert seen["max_dt"] == 1.0 / sv.SLV_STEPS_PER_YEAR
-    # the GPU when the server has one, else the CPU (#432 lot 3)
-    assert seen["device"] == "auto"
+    monkeypatch.setattr(sv.qm, "calibrate_slv_leverage_pde", leverage)
+    fit = sv._calibrate(_market())
+    assert seen["steps_per_year"] == sv.SLV_PDE_STEPS_PER_YEAR == 200
+    # 400 spot cells, the leverage kept on every second node (#652)
+    assert seen["x_intervals"] == sv.SLV_PDE_X_INTERVALS == 400
+    assert fit.leverage_K_grid == (90.0, 110.0)
+    assert fit.leverage_flat == (1.0, 1.0, 5.0, 5.0)
+    assert fit.leverage_T_grid == (0.0, 1.0)
+    assert fit.leverage_method == "fokker_planck_pde"
+    assert fit.leverage_clamped_share == 0.5  # the two points on the cap
     req = SimpleNamespace(steps_per_year=None)
     assert pricing_service._steps_per_year(req, "slv") == sv.SLV_STEPS_PER_YEAR
+
+
+def test_the_kept_spot_nodes_are_the_coarser_grids():
+    """The 400-cell PDE grid nests the 200-cell one (#652): keeping every
+    second node of the finer solve gives the coarser grid's nodes, with the
+    finer solve's leverage on them, and the last node is always kept."""
+    lev = dict(
+        K_grid=[1.0, 2.0, 3.0, 4.0],
+        T_grid=[0.0, 0.5],
+        leverage_flat=[10.0, 11.0, 20.0, 21.0, 30.0, 31.0, 40.0, 41.0],
+    )
+    kept = sv.keep_every_nth_spot(lev, 2)
+    assert kept["K_grid"] == [1.0, 3.0, 4.0]
+    assert kept["leverage_flat"] == [10.0, 11.0, 30.0, 31.0, 40.0, 41.0]
+    assert sv.keep_every_nth_spot(lev, 1) is lev
+
+
+@pytest.mark.skipif(
+    not hasattr(sv.qm, "calibrate_slv_leverage_pde"), reason="needs the PDE calibration"
+)
+def test_the_finer_pde_grid_nests_the_coarser_one():
+    """What keep_every_nth_spot relies on, on the real solver: the 400-cell
+    grid's even nodes are the 200-cell grid's, and the time grids agree."""
+    m = _market()
+    h = dict(v0=0.04, kappa=2.0, theta=0.04, xi=0.5, rho=-0.7)
+    args = (m.spot, m.rate, m.dividend, h, m.K_grid, m.T_grid, m.sigma_loc_flat)
+    coarse = sv.qm.calibrate_slv_leverage_pde(*args, steps_per_year=50, x_intervals=200)
+    fine = sv.qm.calibrate_slv_leverage_pde(*args, steps_per_year=50, x_intervals=400)
+    kept = sv.keep_every_nth_spot(fine, 2)
+    assert kept["K_grid"] == pytest.approx(coarse["K_grid"], rel=1e-12)
+    assert fine["T_grid"] == coarse["T_grid"]
