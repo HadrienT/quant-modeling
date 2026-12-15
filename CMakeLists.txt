@@ -361,6 +361,11 @@ if(QM_BUILD_CLI)
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
   target_link_libraries(qm_mlmc_conditional_bench PRIVATE quantModeling)
+  # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
+  # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
+  add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
+  target_link_libraries(qm_lsm_dual_bench PRIVATE quantModeling)
+  target_include_directories(qm_lsm_dual_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # WP 26 lot P0: hand-written reference paths, the ceiling of the script
   # engine's CPU rows in benchmarks/perf_matrix.py.
   add_executable(qm_reference_bench benchmarks/reference/reference_cpu.cpp)
@@ -441,6 +446,7 @@ if(QM_BUILD_TESTS)
     tests/testLiteratureCorpus.cpp
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp
+    tests/testLsmDual.cpp
     tests/testAmericanAlo.cpp
     tests/testBarrierLookbackLiterature.cpp
     tests/testAsianLiterature.cpp

@@ -1,6 +1,7 @@
 #include "quantModeling/pricers/script_route.hpp"
 
 #include "quantModeling/engines/mc/lsm.hpp"
+#include "quantModeling/engines/mc/lsm_dual.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
@@ -179,6 +180,7 @@ namespace quantModeling
         // the route's model; every run below prices under it.
         std::optional<scripting::ExercisePolicy> policy;
         std::string lsm_note;
+        std::optional<LsmDualBound> dual;
         {
             ScriptedProduct<Real> probe(route.script(route.model, 0), route_context(route, counter),
                                         script_settings(route, route.model, 0), route.historical_fixings);
@@ -190,6 +192,16 @@ namespace quantModeling
                                                        {}, workers)
                                        .note();
                 policy = probe.exercise_policy();
+                // The dual bound of that rule (#488), on request only.
+                if (settings.lsm_dual_paths > 0)
+                {
+                    LsmDualSettings ds;
+                    ds.outer_paths = settings.lsm_dual_paths;
+                    ds.inner_paths = settings.lsm_dual_inner_paths;
+                    dual = lsm_dual_bound(probe, *model,
+                                          ds, static_cast<std::uint64_t>(settings.mc_seed > 0 ? settings.mc_seed : 1),
+                                          workers);
+                }
             }
         }
         const scripting::ExercisePolicy *rule = policy ? &*policy : nullptr;
@@ -209,6 +221,15 @@ namespace quantModeling
         res.device = priced.device;
         res.gpus = priced.gpus;
         res.diagnostics = "WP 26 script route (" + route.name + "): " + priced.diagnostics + lsm_note;
+        if (dual)
+        {
+            // Andersen & Broadie's estimator: the price (the rule's value on
+            // the pricing paths) plus the duality gap of the outer paths,
+            // independent, their errors in quadrature.
+            res.dual_bound = res.npv + dual->gap; // the gap is <= 0 for the issuer
+            res.dual_bound_std_error = std::hypot(res.mc_std_error, dual->gap_std_error);
+            res.diagnostics += " | " + dual->note();
+        }
         if (!greeks)
         {
             res.diagnostics += " | price only";

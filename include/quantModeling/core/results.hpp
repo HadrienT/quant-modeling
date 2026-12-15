@@ -85,6 +85,13 @@ namespace quantModeling
         std::optional<Real> discretisation_bias_std_error;
         /// As SimulationMCResult::discretisation_bias_warning.
         std::string discretisation_bias_warning;
+        /// Early exercise with PricingSettings::lsm_dual_paths (#488): the
+        /// dual bound of the fitted rule (Andersen & Broadie 2004), an upper
+        /// bound of the Bermudan the script writes for the holder's
+        /// exercise(), a lower one for the issuer's call(); npv is the
+        /// other side. Absent when not asked for.
+        std::optional<Real> dual_bound;
+        std::optional<Real> dual_bound_std_error;
     };
 } // namespace quantModeling
 
