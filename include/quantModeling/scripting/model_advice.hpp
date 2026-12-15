@@ -303,7 +303,10 @@ namespace quantModeling::scripting
      * estimator fails. The spot, rate, dividend and leverage risks do not
      * pass through 1 / sqrt(v) and are kept.
      *
-     * Heston and SLV only (rough Bergomi's rho is another parameter).
+     * Heston and SLV only (rough Bergomi's rho is another parameter). Since
+     * issue #311 the scripted route replaces them by bumps with common random
+     * numbers (replace_variance_parameter_risks); this stays its fallback
+     * when the bumped runs cannot be paired.
      */
     inline std::optional<Advice> withhold_variance_parameter_risks(RiskReport &risks, const HestonParams &h,
                                                                    ModelKind model)
@@ -337,6 +340,53 @@ namespace quantModeling::scripting
                       "The spot, rate, dividend%s risks are unaffected.",
                       feller, model == ModelKind::StochasticLocalVol ? " and leverage" : "");
         return Advice{"variance_parameter_risks_withheld", "info", buf};
+    }
+
+    /// Whether withhold_variance_parameter_risks would remove risks: Heston
+    /// or SLV below Feller, with at least one of v0, kappa, theta, xi, rho
+    /// among the labels.
+    inline bool variance_parameter_risks_unreliable(const RiskReport &risks, const HestonParams &h,
+                                                    ModelKind model)
+    {
+        RiskReport copy = risks;
+        return withhold_variance_parameter_risks(copy, h, model).has_value();
+    }
+
+    /**
+     * @brief Replaces the pathwise risks to v0, kappa, theta, xi, rho by
+     *        their central finite differences with common random numbers
+     *        (issue #311, variance_parameter_risks_crn), and says so.
+     *
+     * For when variance_parameter_risks_unreliable: the pathwise estimator
+     * has infinite variance there, a bumped price does not (its difference
+     * quotient is bounded for a fixed bump). `labels`, `values` and
+     * `std_errors` are the bumped risks; an entry of `risks` with one of
+     * these labels takes its value and error, the others are left alone.
+     */
+    inline Advice replace_variance_parameter_risks(RiskReport &risks, const HestonParams &h,
+                                                   const std::vector<std::string> &labels,
+                                                   const std::vector<Real> &values,
+                                                   const std::vector<Real> &std_errors, double relative_bump,
+                                                   double rho_bump)
+    {
+        for (std::size_t i = 0; i < risks.labels.size(); ++i)
+            for (std::size_t j = 0; j < labels.size(); ++j)
+                if (risks.labels[i] == labels[j])
+                {
+                    risks.values[i] = values[j];
+                    risks.std_errors[i] = std_errors[j];
+                }
+        const double feller = h.xi > 0.0 ? 2.0 * h.kappa * h.theta / (h.xi * h.xi) : 1e300;
+        char buf[640];
+        std::snprintf(buf, sizeof buf,
+                      "The risks to the variance parameters (v0, kappa, theta, xi, rho) are finite "
+                      "differences, not the adjoint: the calibrated variance breaks the Feller "
+                      "condition (2 kappa theta / xi^2 = %.2f, below 1), where their pathwise "
+                      "estimator has infinite variance. Each is a central difference with common "
+                      "random numbers (the parameter bumped by %g %% up and down, rho by %g, on the "
+                      "same Sobol points), its standard error the spread of the paired replicates.",
+                      feller, 100.0 * relative_bump, rho_bump);
+        return Advice{"variance_parameter_risks_by_finite_differences", "info", buf};
     }
 
     /// lastStepDigital under Heston or SLV whose calibrated variance breaks
