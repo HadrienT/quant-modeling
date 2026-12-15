@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -77,6 +78,16 @@ namespace quantModeling
      * S / B is S0 e^{−qt} times an exponential martingale, today's curve is
      * repriced exactly, and df(T) in a script reads P(t, T | x(t)).
      *
+     * A carry term structure (issue 635): `carry`, when given, is a
+     * deterministic dividend-and-repo curve C(t) = exp(−∫_0^t q_c), a
+     * DiscountCurve whose "discount factors" are the carry's. The equity's
+     * drift is then r − q − q_c(t): log S(t) above loses −ln C(t) on top of
+     * q t, S / B = S0 e^{−qt} C(t) × the same martingale, exact on any grid
+     * (C enters at the event dates only), and the forward of maturity m
+     * read at t is S e^{−q (m − t)} C(m) / C(t) / P(t, m | x). The scalar q
+     * stays the parallel shift the "div" risk differentiates; without a
+     * curve the model is the flat-q one, bit for bit.
+     *
      * A script that ignores spot() is a pure rates product: a Bermudan
      * swaption written with df() and exercise() (tests/testHybrid.cpp checks
      * it against the Hull-White lattice).
@@ -96,8 +107,8 @@ namespace quantModeling
     {
       public:
         HullWhiteEquitySimModel(T s0, T q, T sigma_s, HullWhiteCurveModel rates, Real rho,
-                                CurveFactors factors = {})
-            : s0_(s0), q_(q), sigma_s_(sigma_s), sigma_r_(T(rates.sigma())), rates_(std::move(rates)), rho_(rho)
+                                CurveFactors factors = {}, std::optional<DiscountCurve> carry = std::nullopt)
+            : s0_(s0), q_(q), sigma_s_(sigma_s), sigma_r_(T(rates.sigma())), rates_(std::move(rates)), rho_(rho), carry_(std::move(carry))
         {
             if (!(rho_ >= -1.0 && rho_ <= 1.0))
                 throw InvalidInput("hull_white: the equity-rates correlation must lie in [-1, 1]");
@@ -117,7 +128,7 @@ namespace quantModeling
         }
 
         HullWhiteEquitySimModel(const HullWhiteEquitySimModel &o)
-            : s0_(o.s0_), q_(o.q_), sigma_s_(o.sigma_s_), sigma_r_(o.sigma_r_), rates_(o.rates_), rho_(o.rho_), factors_(o.factors_), theta_(o.theta_), labels_(o.labels_), timeline_(o.timeline_), defline_(o.defline_), steps_(o.steps_), sim_dim_(o.sim_dim_)
+            : s0_(o.s0_), q_(o.q_), sigma_s_(o.sigma_s_), sigma_r_(o.sigma_r_), rates_(o.rates_), rho_(o.rho_), carry_(o.carry_), factors_(o.factors_), theta_(o.theta_), labels_(o.labels_), timeline_(o.timeline_), defline_(o.defline_), steps_(o.steps_), sim_dim_(o.sim_dim_)
         {
             set_param_pointers();
         }
@@ -144,6 +155,7 @@ namespace quantModeling
                 Step st;
                 st.t = t;
                 st.at = point(t);
+                st.log_c = log_carry(t);
                 st.y_unit = y_unit(t);
                 st.draws = t > TIMELINE_EPS;
                 if (st.draws)
@@ -176,7 +188,7 @@ namespace quantModeling
                 for (const Time m : defline[steps_.size()].discount_mats)
                     st.discounts.push_back({point(m), rates_.G(t, m)});
                 for (const Time m : defline[steps_.size()].forward_mats)
-                    st.forwards.push_back({point(m), rates_.G(t, m)});
+                    st.forwards.push_back({point(m), rates_.G(t, m), log_carry(m) - st.log_c});
                 steps_.push_back(std::move(st));
                 s = t;
             }
@@ -190,6 +202,7 @@ namespace quantModeling
             using std::exp;
             const T sr = sigma_r_, sr2 = sigma_r_ * sigma_r_;
             T x(0.0), I(0.0), log_s(0.0), log_p_prev(0.0);
+            double log_c_prev = 0.0;
             std::size_t g = 0;
             for (std::size_t i = 0; i < steps_.size(); ++i)
             {
@@ -207,7 +220,10 @@ namespace quantModeling
                     I = I + I_step;
                     log_s = log_s + (log_p_prev - log_p + I_step) - (q_ + 0.5 * sigma_s_ * sigma_s_) * st.dt +
                             sigma_s_ * w;
+                    if (carry_) // −∫_s^t q_c: deterministic, exact on the grid
+                        log_s = log_s + (st.log_c - log_c_prev);
                 }
+                log_c_prev = st.log_c;
                 log_p_prev = log_p;
                 const T S = s0_ * exp(log_s);
                 Sample<T> &smp = path[i];
@@ -231,7 +247,10 @@ namespace quantModeling
                 for (std::size_t k = 0; k < st.forwards.size(); ++k)
                 {
                     const Time mat = defline_[i].forward_mats[k];
-                    smp.forwards[k] = S * exp(-q_ * (mat - st.t)) / zcb(st.forwards[k]);
+                    if (carry_)
+                        smp.forwards[k] = S * exp(st.forwards[k].log_c - q_ * (mat - st.t)) / zcb(st.forwards[k]);
+                    else
+                        smp.forwards[k] = S * exp(-q_ * (mat - st.t)) / zcb(st.forwards[k]);
                 }
             }
         }
@@ -241,10 +260,10 @@ namespace quantModeling
             return std::make_unique<HullWhiteEquitySimModel<T>>(*this);
         }
 
-        /// S / B = S0 e^{−qt} × an exponential martingale.
+        /// S / B = S0 e^{−qt} C(t) × an exponential martingale.
         bool deflated_spot_mean(std::size_t, Time t, Real &mean) const override
         {
-            mean = to_double(s0_) * std::exp(-to_double(q_) * t);
+            mean = to_double(s0_) * std::exp(-to_double(q_) * t + log_carry(t));
             return true;
         }
 
@@ -261,13 +280,15 @@ namespace quantModeling
         struct Maturity
         {
             Point at;
-            double G = 0.0; ///< G(t, maturity)
+            double G = 0.0;     ///< G(t, maturity)
+            double log_c = 0.0; ///< ln C(maturity) − ln C(t): the carry to the forward's maturity
         };
         struct Step
         {
             Time t = 0.0;
             bool draws = false;
             double dt = 0.0, decay = 1.0, G_step = 0.0, mean_x = 0.0, mean_I = 0.0, y_unit = 0.0;
+            double log_c = 0.0; ///< ln C(t), 0 without a carry curve
             double L[3][3] = {};
             Point at;
             std::vector<Maturity> discounts, forwards;
@@ -296,6 +317,9 @@ namespace quantModeling
                     p.g[k] += wj * pillars[j] * factors_.basis[j * K + k];
             return p;
         }
+
+        /// ln C(t) = −∫_0^t q_c, 0 without a carry curve.
+        double log_carry(Time t) const { return carry_ && t > 0.0 ? std::log(carry_->discount(t)) : 0.0; }
 
         T log_discount(const Point &p) const
         {
@@ -333,6 +357,7 @@ namespace quantModeling
         T s0_{}, q_{}, sigma_s_{}, sigma_r_{};
         HullWhiteCurveModel rates_;
         Real rho_ = 0.0;
+        std::optional<DiscountCurve> carry_;
         CurveFactors factors_;
         std::vector<T> theta_;
         std::vector<std::string> labels_;

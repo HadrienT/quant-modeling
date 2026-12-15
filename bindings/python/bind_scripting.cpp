@@ -247,7 +247,9 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              bool past_rights_unexercised, const std::string &variance_scheme,
                              bool knock_outs_as_thresholds, double time_limit,
                              const std::vector<double> &forward_times, const std::vector<double> &forwards,
-                             const std::vector<double> &forward_dfs)
+                             const std::vector<double> &forward_dfs,
+                             const std::vector<double> &carry_times,
+                             const std::vector<double> &carry_dfs)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -338,7 +340,11 @@ static py::dict price_script(const std::string &script, double spot, double rate
         spec.curve_dfs = curve_dfs;
         spec.curve_factor_basis = curve_factor_basis;
         spec.curve_factor_labels = curve_factor_labels;
+        spec.carry_times = carry_times;
+        spec.carry_dfs = carry_dfs;
     }
+    else if (!carry_times.empty())
+        throw InvalidInput("price_script: carry_times / carry_dfs are read by hull_white and heston_hull_white only");
 
     scripting::ModelKind kind = scripting::ModelKind::BlackScholesFlatVol;
     std::string model_note =
@@ -853,6 +859,7 @@ void register_scripting(py::module_ &m)
           py::arg("knock_outs_as_thresholds") = false, py::arg("time_limit") = 0.0,
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
           py::arg("forward_dfs") = std::vector<double>{},
+          py::arg("carry_times") = std::vector<double>{}, py::arg("carry_dfs") = std::vector<double>{},
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. terms_as_parameters: the script's numbers "
           "are a product's terms (a library product), read as data by the GPU's "
@@ -896,7 +903,11 @@ void register_scripting(py::module_ &m)
           "forward_times / forwards / forward_dfs: the market's forward curve (blueprint/wp/32-forward-curve.md): "
           "black_scholes, local_vol, heston, slv and rough_bergomi on one underlying step on its carry and "
           "discount on its DF(t) (forward_dfs empty: on the flat `rate`), and `rate` and `dividend` are then "
-          "not read; the AAD risks add zero[t] and div_yield[t] per pillar (t its time in years), summing to `rate` and `div`.");
+          "not read; the AAD risks add zero[t] and div_yield[t] per pillar (t its time in years), summing to `rate` and `div`. "
+          "carry_times / carry_dfs (hull_white, heston_hull_white; issue 635): the equity's carry term structure "
+          "C(t) = exp(-integral of q), log-linear between the pillars, the first pillar's carry rate before it and "
+          "the last one's beyond, on top of `dividend` (its parallel shift): the forward is "
+          "S e^{-dividend t} C(t) / P(0, t).");
     m.def(
         "recommend_script_model",
         [](const std::string &script, const std::string &valuation_date,
