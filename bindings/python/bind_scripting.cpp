@@ -13,6 +13,7 @@
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
+#include "quantModeling/engines/mc/variance_risks_crn.hpp"
 #include "quantModeling/instruments/equity/simulatable_asian.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/calendars.hpp"
@@ -439,13 +440,14 @@ static py::dict price_script(const std::string &script, double spot, double rate
         const bool want_multilevel = mlmc_eps > 0.0 || mlmc_rel_eps > 0.0;
         bool multilevel_done = false;
         std::string multilevel_note;
+        // Early exercise: the rule is fitted once, on doubles, and the
+        // adjoint pass differentiates the price under it (the decision is
+        // held fixed: at the optimal boundary its own sensitivity
+        // vanishes, the envelope argument). The bumped variance risks
+        // (#311) keep it too.
+        std::optional<scripting::ExercisePolicy> policy;
         {
             py::gil_scoped_release release;
-            // Early exercise: the rule is fitted once, on doubles, and the
-            // adjoint pass differentiates the price under it (the decision is
-            // held fixed: at the optimal boundary its own sensitivity
-            // vanishes, the envelope argument).
-            std::optional<scripting::ExercisePolicy> policy;
             {
                 ScriptedProduct<Real> probe(script, ctx, script_settings, fixings);
                 if (probe.has_exercise())
@@ -546,6 +548,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
 
         PricingResult res = to_pricing_result(*aad_res);
         bool greeks_withheld = false;
+        std::string bump_note;
         if (res.risks)
         {
             if (auto withheld = scripting::withhold_last_step_digital_greeks(*res.risks, aad_analysis,
@@ -555,11 +558,53 @@ static py::dict price_script(const std::string &script, double spot, double rate
                 greeks_withheld = true;
                 aad_advice.push_back(*withheld);
             }
-            else if (auto withheld = scripting::withhold_variance_parameter_risks(*res.risks, spec.heston, kind))
-                aad_advice.push_back(*withheld);
+            else if (scripting::variance_parameter_risks_unreliable(*res.risks, spec.heston, kind))
+            {
+                // Below Feller (#311): the variance parameters' risks by
+                // central differences with common random numbers, ten
+                // pricings on the request's paths, seed and device; withheld
+                // as before when they cannot be paired.
+                std::optional<CrnBumpRisks> crn;
+                std::string why;
+                const VarianceBumpSizes bumps;
+                {
+                    py::gil_scoped_release release;
+                    ScriptedProduct<Real> product(script, ctx, script_settings, fixings);
+                    if (policy)
+                        product.set_exercise_policy(*policy);
+                    PricingSettings bump_settings;
+                    bump_settings.mc_paths = paths;
+                    bump_settings.mc_seed = static_cast<int>(seed_value);
+                    bump_settings.mc_sampler = SamplerKind::Sobol;
+                    bump_settings.mc_device = device == "gpu"    ? ComputeDevice::Gpu
+                                              : device == "auto" ? ComputeDevice::Auto
+                                                                 : ComputeDevice::Cpu;
+                    bump_settings.mc_deadline = deadline;
+                    ThreadPool bump_pool;
+                    const std::size_t bump_workers =
+                        threads > 0 ? threads - 1 : std::min<std::size_t>(available_cpus(), 16) - 1;
+                    if (bump_workers > 0)
+                        bump_pool.start_on_demand(bump_workers);
+                    crn = variance_parameter_risks_crn(product, spec, bump_settings,
+                                                       bump_workers > 0 ? &bump_pool : nullptr, why, bumps);
+                }
+                if (crn)
+                {
+                    aad_advice.push_back(scripting::replace_variance_parameter_risks(
+                        *res.risks, spec.heston, crn->labels, crn->values, crn->std_errors, bumps.v0, crn->bumps.back()));
+                    bump_note = " | variance-parameter risks by bumping: " + std::to_string(crn->pricings) +
+                                " pricings on the " + crn->device;
+                }
+                else
+                {
+                    if (auto withheld = scripting::withhold_variance_parameter_risks(*res.risks, spec.heston, kind))
+                        aad_advice.push_back(*withheld);
+                    bump_note = " | variance-parameter risks not bumped (" + why + ")";
+                }
+            }
         }
         res.diagnostics += gpu_note + " | scripted, " + std::to_string(aad_events) + " events" +
-                           (fuzzy ? ", fuzzy" : ", hard") + model_note + lsm_note;
+                           (fuzzy ? ", fuzzy" : ", hard") + model_note + lsm_note + bump_note;
         res.device = aad_device;
         if (sampler == "stratified")
             res.diagnostics += " | stratified sampling is not available under AAD -- used "
