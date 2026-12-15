@@ -64,6 +64,20 @@ Z_POINTS = (-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5)
 #: the up-and-out at +0.68 %. 3.6 s on one CPU thread for SPY's four years,
 #: once per surface (cached and stored below).
 SLV_PDE_STEPS_PER_YEAR = 200
+#: Spot cells of the PDE, and the stride its leverage is kept at (#652). The
+#: spot grid is sized on the surface's whole horizon (six standard deviations
+#: of four years on SPY), so at 200 cells a one-month density spans about
+#: four of them and E[v | S] near the spot is read too coarsely: the
+#: one-month at-the-money call came out 19 to 29 implied-vol bp above local
+#: vol on SPY's 2026-12-04 surface and 11 to 16 on 2026-12-14's. 400 cells
+#: bring it to 9 to 14 and 3 to 5; the rms over 15 options of 19 to 60 days
+#: goes from 16.7 to 9.3 bp and 12.0 to 4.3 (particles: 10.9 and 5.1), with
+#: no change beyond three months. The 400-cell grid nests the 200-cell one,
+#: so the leverage is kept on every second node: SLV prices read a grid of
+#: the same size as at 200 cells (keeping all 401 nodes made a one-year call
+#: 45 % slower) and the calibration costs 4.7 s instead of 2.3.
+SLV_PDE_X_INTERVALS = 400
+SLV_PDE_SPOT_STRIDE = 2
 #: The step every SLV price runs on (pricing_service, portfolio_models). The
 #: PDE's leverage is a staircase in time that any step reads; the
 #: measurements above priced at 1/504, the step the particle calibration
@@ -191,6 +205,23 @@ def _refuse_poor_fit(
     )
 
 
+def keep_every_nth_spot(lev: dict, stride: int) -> dict:
+    """The leverage (K-major) on every `stride`-th node of its spot grid, the
+    last node always kept: the PDE's finer grid nests the coarser one, so the
+    nodes kept are the coarser grid's and their values the finer solve's."""
+    if stride <= 1:
+        return lev
+    K, nT, L = lev["K_grid"], len(lev["T_grid"]), lev["leverage_flat"]
+    rows = list(range(0, len(K), stride))
+    if rows[-1] != len(K) - 1:
+        rows.append(len(K) - 1)
+    return dict(
+        lev,
+        K_grid=[K[i] for i in rows],
+        leverage_flat=[x for i in rows for x in L[i * nT : (i + 1) * nT]],
+    )
+
+
 def _calibrate(market: LocalVolMarket) -> StochasticVol:
     start = time.perf_counter()
     strikes, ttms, vols = heston_targets(market)
@@ -223,9 +254,11 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         market.T_grid,
         market.sigma_loc_flat,
         steps_per_year=SLV_PDE_STEPS_PER_YEAR,
+        x_intervals=SLV_PDE_X_INTERVALS,
         # The density moves on the curve SLVSimModel prices on (WP 32 F5).
         **market.curve_kwargs(),
     )
+    lev = keep_every_nth_spot(lev, SLV_PDE_SPOT_STRIDE)
     L = lev["leverage_flat"]
     floor, cap = lev["leverage_floor"], lev["leverage_cap"]
     clamped = sum(1 for x in L if x <= floor * (1 + 1e-12) or x >= cap * (1 - 1e-12))
@@ -271,6 +304,8 @@ def store_key(market: LocalVolMarket) -> str:
             # 5: the forward Fokker-Planck PDE (#454).
             "leverage": 5,
             "pde_steps_per_year": SLV_PDE_STEPS_PER_YEAR,
+            "pde_x_intervals": SLV_PDE_X_INTERVALS,
+            "pde_spot_stride": SLV_PDE_SPOT_STRIDE,
             "ticker": market.ticker,
             "snapshot": market.valuation_date.isoformat(),
             "spot": market.spot,

@@ -236,6 +236,17 @@ The list to ingest is AgenticEnv#108.
   - calibration 2.2 s on one CPU thread (4-year grid) against 2.7 to 8.5 s for 50,000 particles on the CPUs (machine under load) (the GPU when the server has one: 0.9 s);
   - on the legacy Yahoo surface (`QM_OPTION_DATA=legacy`, production's rollback), whose Heston violates Feller harder (2 kappa theta / xi^2 = 0.08), the PDE missed the 1-year ATM call by +1.7 % and the 1.1 strike by +5.4 % where the particles stayed within 0.7 %: #651.
   - The GPU pricing kernels' lookups on the new grid (201 x about 300 points against 100 x 800) were not timed here (the binding used had no CUDA backend); on the CPU the PDE's grid prices 10 to 17 % faster.
+- **The one-month gap is the spot grid (#652, 2026-12-15).** The frozen fixture of #454 is production's 2026-12-04 market (same Heston, same 100 x 50 Dupire grid); the PDE was high at the short end in both, the particles only happened to sit near local vol at the money (on 2026-12-04 they are -15 bp at 31 days K = 1.025 and +17 bp at 1.05). The forward grid is sized on the surface's horizon (six standard deviations of sqrt(v T) at T = 4 years: +-2.8 in ln S, centre cell 0.0117), so a one-month density (sd about 0.04) spans four cells and E[v | S] is averaged over too wide a band where the leverage moves fastest (v0 = 0.041 against a local vol of 0.15 at the money, rho = -0.75). SLV minus local vol, implied-vol bp, 15 options of 19 to 60 days, strikes 0.95 to 1.05 (`price_script`, QE at 1/504, 262,144 Sobol paths):
+
+  | | 2026-12-04 rms | ATM 19 / 31 / 56 d | 2026-12-14 rms | ATM 21 / 36 / 60 d | calibration |
+  |---|---|---|---|---|---|
+  | particles 50k | 10.9 | +4.7 / -3.9 / -5.4 | 5.1 | +0.1 / +1.3 / +1.8 | 2.5 s (CPU) |
+  | PDE 200 cells | 16.7 | +29.3 / +19.4 / +8.2 | 12.0 | +15.6 / +10.7 / +6.0 | 2.3 s |
+  | PDE 400 cells, kept on every 2nd node | 9.3 | +14.1 / +8.8 / +3.1 | 4.3 | +5.0 / +3.3 / +1.5 | 4.7 s |
+  | PDE 400 cells, all nodes | 7.9 | +10.7 / +7.0 / +2.2 | 3.8 | +4.5 / +2.8 / +1.2 | 4.7 s |
+  | PDE 800 cells, all nodes | 6.3 | +5.1 / +3.3 / +0.5 | 2.3 | +1.6 / +0.7 / -0.1 | 9.5 s |
+
+  Neither more time steps (800 a year: +1.15 % against +0.99 % at one month) nor more variance cells (200: +0.95 %) move it. Beyond three months the 400-cell grid changes nothing (91 days to 3 years, strikes 0.9 to 1.1, within 2.5 bp of the 200-cell grid). The site calibrates on 400 cells and keeps the leverage on every second spot node (`SLV_PDE_X_INTERVALS`, `SLV_PDE_SPOT_STRIDE`): the 400-cell grid nests the 200-cell one, so prices read a grid of the same size (all 401 nodes made a one-year call 45 % slower on the CPU, 2.49 s against 1.72). Local vol's own error against the market is the same size at this end (+9.5 bp at 31 days ATM, +18.7 at 19 days on 2026-12-04) and is common to both. Not done: a spot grid concentrated on the short end instead of the horizon (`x_concentration` is not exposed to `SLVPdeCalibrationSettings`), which would give the 800-cell figures at 400 cells' cost. #651 (the legacy surface) has another cause: 200, 400 and 800 cells leave its one-year ATM call at +13 bp.
 
 ## 14. Lot G: the 2D ADI on the GPU (2026-12-08)
 
