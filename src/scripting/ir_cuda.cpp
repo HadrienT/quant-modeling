@@ -268,10 +268,10 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                         o << x(k) << " = (" << a << " != 0.0) ? " << c << " : " << x(in.c) << ";";
                         break;
                     case Op::Up:
-                        o << x(k) << " = qm_up(" << a << ", " << lit(in.x) << ", " << lit(2.0 * in.x) << ");";
+                        o << x(k) << " = qm_up(" << a << ", " << c << ", 2.0 * " << c << ");";
                         break;
                     case Op::Tent:
-                        o << x(k) << " = qm_tent(" << a << ", " << lit(in.x) << ");";
+                        o << x(k) << " = qm_tent(" << a << ", " << c << ");";
                         break;
                     case Op::GridVol:
                         o << x(k) << " = qm_grid_vol(f, " << a << ", " << c << ");";

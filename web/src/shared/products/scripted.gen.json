@@ -1607,7 +1607,7 @@
 				"label": "Cash paid if above the strike"
 			}
 		],
-		"script": "# The payout's probability over the model's last step into the expiry,\n# given the path before it (lastStepDigital): the same price as the\n# threshold, a smaller error, and smooth greeks with no fuzzy smoothing\n# (Giles & Szpruch 2012, section 3.5). Under a model with no closed form over its\n# last step (rough Bergomi) it is the threshold itself.\n#\n# Its greeks under Heston, SLV and rough Bergomi come from a second run on\n# the threshold smoothed over the strike +- eps (greeks: last-step, #372):\n# there the last step's volatility comes near zero (Feller broken) or the\n# slot is the threshold, and lastStepDigital's own greeks fail.\n\n2027-01-04\n    strike = 1.0\n    payout = 100\n    s0 = spot()\n\n2028-01-04\n    pays payout * lastStepDigital(strike * s0)\n",
+		"script": "# The payout's probability over the model's last step into the expiry,\n# given the path before it (lastStepDigital): the same price as the\n# threshold, a smaller error, and smooth greeks with no fuzzy smoothing\n# (Giles & Szpruch 2012, section 3.5). Under a model with no closed form over its\n# last step (rough Bergomi) it is the threshold itself.\n#\n# Its greeks under Heston, SLV and rough Bergomi come from a second run on\n# the threshold smoothed over the strike +- eps s0 (greeks: last-step, #372):\n# there the last step's volatility comes near zero (Feller broken) or the\n# slot is the threshold, and lastStepDigital's own greeks fail.\n\n2027-01-04\n    strike = 1.0\n    payout = 100\n    s0 = spot()\n\n2028-01-04\n    pays payout * lastStepDigital(strike * s0)\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 0,

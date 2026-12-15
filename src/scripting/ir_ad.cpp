@@ -203,15 +203,14 @@ namespace quantModeling::scripting::ir
                             t = b.select(A, zero_or(tb), zero_or(tc));
                         break;
                     }
-                    case Op::Up: // clamp01((a + eps) / (2 eps))
+                    case Op::Up: // clamp01((a + eps) / (2 eps)), eps = b: a width, not differentiated
                         if (ta >= 0)
-                            t = b.select(interior(id), b.div(ta, b.constant(2.0 * in.x)), zero());
+                            t = b.select(interior(id), b.div(ta, b.add(B, B)), zero());
                         break;
-                    case Op::Tent: // clamp01(1 - |a| / eps)
+                    case Op::Tent: // clamp01(1 - |a| / eps), eps = b
                         if (ta >= 0)
                             t = b.select(interior(id),
-                                         b.neg(b.div(b.select(b.value(Op::Ge, A, zero()), ta, b.neg(ta)),
-                                                     b.constant(in.x))),
+                                         b.neg(b.div(b.select(b.value(Op::Ge, A, zero()), ta, b.neg(ta)), B)),
                                          zero());
                         break;
                     case Op::GridVol:
@@ -602,12 +601,12 @@ namespace quantModeling::scripting::ir
                             if (wants(in.c))
                                 accumulate(in.c, b_.select(A, zero(), a));
                             break;
-                        case Op::Up:
-                            accumulate(in.a, b_.select(interior(V), b_.div(a, b_.constant(2.0 * in.x)), zero()));
+                        case Op::Up: // the width b is not differentiated
+                            accumulate(in.a, b_.select(interior(V), b_.div(a, b_.add(B, B)), zero()));
                             break;
                         case Op::Tent:
                         {
-                            const std::int32_t s = b_.neg(b_.div(a, b_.constant(in.x)));
+                            const std::int32_t s = b_.neg(b_.div(a, B));
                             accumulate(in.a, b_.select(interior(V),
                                                        b_.select(b_.value(Op::Ge, A, zero()), s, b_.neg(s)), zero()));
                             break;

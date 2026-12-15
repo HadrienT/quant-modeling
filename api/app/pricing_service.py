@@ -1527,7 +1527,10 @@ def _price_library_script(
     and differentiates one smoothed run (its price bias measured below half
     an error); `separate` takes the price from an unsmoothed run and the
     greeks from a second, smoothed one. A request that sets `fuzzy` or
-    `default_eps` itself is priced as it asks."""
+    `default_eps` itself is priced as it asks.
+
+    The width is relative (#376): `# eps:` is a fraction of the product's
+    initial level, the ramp's half-width eps * s0 (_smoothing_width)."""
     from . import product_templates
 
     eps = template.eps
@@ -1550,7 +1553,8 @@ def _price_library_script(
             library=True,
             start_today=start_today,
         )
-    smoothed = {**fields, "fuzzy": True, "default_eps": eps}
+    width = _smoothing_width(req, template, script, fields, start_today)
+    smoothed = {**fields, "fuzzy": True, "default_eps": width}
     if template.greeks == "joint":
         r = price_script(
             ScriptRequest(script=script, **smoothed),
@@ -1560,8 +1564,9 @@ def _price_library_script(
         return r.model_copy(
             update={
                 "diagnostics": r.diagnostics
-                + f" | price and greeks smoothed at eps {eps:g}, the width measured "
-                "for this product (its price moves by less than half an error)"
+                + f" | price and greeks smoothed at {_width_note(eps, width)}, the "
+                "width measured for this product (its price moves by less than half "
+                "an error)"
             }
         )
     plain = {**fields, "greeks_method": "none", "second_order": False}
@@ -1584,11 +1589,55 @@ def _price_library_script(
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
             "diagnostics": priced.diagnostics
-            + f" | greeks from a second run smoothed at eps {eps:g}, the width "
-            "measured for this product: smoothing would move its price by more "
-            "than half an error, so the price is the unsmoothed run's",
+            + f" | greeks from a second run smoothed at {_width_note(eps, width)}, "
+            "the width measured for this product: smoothing would move its price "
+            "by more than half an error, so the price is the unsmoothed run's",
         }
     )
+
+
+def _initial_level(req, script: str, fields: dict, start_today: bool) -> float:
+    """The level a library product's levels are fractions of (its `s0 =
+    spot()` on its first date): that date's fixing when the product started
+    in the past (a dated term sheet's historical fixings), else today's spot
+    -- the fixing of a product started today (_fix_past), and the best
+    estimate of a later start's. The spot is the one price_script prices on:
+    the market's when it reads one, else the request's."""
+    from . import market_snapshot
+
+    fixings = fields.get("historical_fixings") or {}
+    iso = re.findall(r"\d{4}-\d{2}-\d{2}", script)
+    if fixings and iso:
+        first = min(iso)
+        for day, values in fixings.items():
+            if str(day)[:10] == first and values:
+                return float(list(values)[0])
+    probe = ScriptRequest(script=script, **fields)
+    if probe.ticker and (
+        probe.model not in ("black_scholes", "hull_white") or probe.spot is None
+    ):
+        return market_snapshot.local_vol_market(
+            probe.ticker,
+            probe.rate,
+            probe.valuation_date,
+            _market_horizon(probe, start_today),
+        ).spot
+    return float(probe.spot)
+
+
+def _smoothing_width(req, template, script: str, fields: dict, start_today: bool):
+    """A library product's smoothing half-width in units of the spot: its
+    `# eps:`, a fraction of the initial level, times that level (#376)."""
+    from . import product_templates
+
+    return product_templates.width(
+        template.eps, _initial_level(req, script, fields, start_today)
+    )
+
+
+def _width_note(eps: float, width: float) -> str:
+    """How the diagnostics name a library product's smoothing width."""
+    return f"+- {eps * 100:.3g} % of the initial level ({width:.4g})"
 
 
 def _resolved_model(req, script: str, fields: dict, start_today: bool) -> str:
@@ -1674,15 +1723,16 @@ def _knock_out_library(
         library=True,
         start_today=start_today,
     )
+    width = _smoothing_width(req, template, script, fields, start_today)
     smoothed = {
         **fields,
         "fuzzy": True,
-        "default_eps": template.eps,
+        "default_eps": width,
         "model": priced.model_choice.model if priced.model_choice else model,
     }
     risks = price_script(
         ScriptRequest(
-            script=pt.smoothed_last_step(script, template.eps) if feller else script,
+            script=pt.smoothed_last_step(script, width) if feller else script,
             **smoothed,
             knock_outs_as_thresholds=thresholds or feller,
         ),
@@ -1692,7 +1742,8 @@ def _knock_out_library(
     )
     if thresholds or feller:
         note = (
-            f"greeks from a second run on the thresholds smoothed at eps {template.eps:g}: "
+            "greeks from a second run on the thresholds smoothed at "
+            f"{_width_note(template.eps, width)}: "
             + (
                 "this model cannot condition its step on a knock-out"
                 if thresholds
@@ -1702,8 +1753,9 @@ def _knock_out_library(
         )
     else:
         note = (
-            f"greeks from a second run with the comparisons smoothed at eps "
-            f"{template.eps:g}, the knock-outs still conditioned: smoothing would "
+            "greeks from a second run with the comparisons smoothed at "
+            f"{_width_note(template.eps, width)}, the knock-outs still conditioned: "
+            "smoothing would "
             "move the price by more than half an error, so the price is the "
             "unsmoothed run's"
         )
@@ -1822,7 +1874,8 @@ def _last_step_fallback(
     priced = price_script(
         ScriptRequest(script=script, **plain), library=True, start_today=start_today
     )
-    smoothed = product_templates.smoothed_last_step(script, eps)
+    width = _smoothing_width(req, template, script, fields, start_today)
+    smoothed = product_templates.smoothed_last_step(script, width)
     risks = price_script(
         ScriptRequest(script=smoothed, **fields),
         library=True,
@@ -1839,7 +1892,8 @@ def _last_step_fallback(
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
             "diagnostics": priced.diagnostics
-            + f" | greeks from a second run on the threshold smoothed at eps {eps:g}: "
+            + " | greeks from a second run on the threshold smoothed at "
+            f"{_width_note(eps, width)}: "
             "under this model lastStepDigital's own greeks have infinite variance "
             "(Heston, SLV) or read zero (rough Bergomi)",
         }

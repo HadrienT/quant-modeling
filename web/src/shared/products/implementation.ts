@@ -14,6 +14,12 @@ import type { ScriptedProduct } from "./types";
  * changes: the panel then follows.
  */
 
+/** A library product's smoothing half-width, a fraction of its initial level. */
+const smoothingWidth = (eps: number | null) =>
+	eps == null
+		? ""
+		: `${Number((eps * 100).toPrecision(3))} % of the initial level`;
+
 export type Measured = {
 	slug: string;
 	market: string;
@@ -259,15 +265,15 @@ function productLines(m: Measured, p: ScriptedProduct): Line[] {
 		);
 	if (m.greeks_smoothing?.startsWith("knock-out"))
 		greeks.push(
-			`Each ${m.greeks_smoothing === "knock-out" ? "barrier date" : "early redemption"} is a knock-out the model conditions on [@glassermanStaum]: the step into the date is drawn on the surviving side and the path carries its survival probability${m.greeks_smoothing === "knock-out" ? "" : ", the redemption paid on the probability it loses"}, so this part of the payoff needs no smoothing. Under Heston and SLV, where the conditioned greeks have infinite variance once Feller fails, the greeks come from a second run on the barriers' thresholds smoothed over a half-width of ${m.eps} [@andreasenSavine].`,
+			`Each ${m.greeks_smoothing === "knock-out" ? "barrier date" : "early redemption"} is a knock-out the model conditions on [@glassermanStaum]: the step into the date is drawn on the surviving side and the path carries its survival probability${m.greeks_smoothing === "knock-out" ? "" : ", the redemption paid on the probability it loses"}, so this part of the payoff needs no smoothing. Under Heston and SLV, where the conditioned greeks have infinite variance once Feller fails, the greeks come from a second run on the barriers' thresholds smoothed over a half-width of ${smoothingWidth(m.eps)} [@andreasenSavine].`,
 		);
 	if (m.eps != null && m.greeks_smoothing === "knock-out-separate")
 		greeks.push(
-			`The coupon barrier stays a comparison: for the greeks it is smoothed over a half-width of ${m.eps}, measured for this product [@andreasenSavine], in a second run; the price comes from the unsmoothed run.`,
+			`The coupon barrier stays a comparison: for the greeks it is smoothed over a half-width of ${smoothingWidth(m.eps)}, measured for this product [@andreasenSavine], in a second run; the price comes from the unsmoothed run.`,
 		);
 	if (m.eps != null && !m.greeks_smoothing?.startsWith("knock-out"))
 		greeks.push(
-			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${m.eps}, measured for this product [@andreasenSavine]; ${
+			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${smoothingWidth(m.eps)}, measured for this product [@andreasenSavine]; ${
 				m.greeks_smoothing === "joint"
 					? "price and greeks come from one smoothed run (its price moves by less than half an error)"
 					: "the price comes from an unsmoothed run, the greeks from a second, smoothed one (smoothing would move the price by more than half an error)"

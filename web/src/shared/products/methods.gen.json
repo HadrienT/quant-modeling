@@ -17,7 +17,7 @@
   {
    "slug": "accumulator",
    "market": "SPY",
-   "eps": 0.3,
+   "eps": 0.003,
    "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
@@ -179,7 +179,7 @@
   {
    "slug": "athena-autocall",
    "market": "SPY",
-   "eps": 1.0,
+   "eps": 0.01,
    "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
@@ -233,7 +233,7 @@
   {
    "slug": "barrier-reverse-convertible",
    "market": "SPY",
-   "eps": 0.3,
+   "eps": 0.003,
    "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
@@ -341,8 +341,8 @@
   {
    "slug": "bonus-certificate",
    "market": "SPY",
-   "eps": 1.0,
-   "greeks_smoothing": "separate",
+   "eps": 0.003,
+   "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -503,7 +503,7 @@
   {
    "slug": "corridor-variance-swap",
    "market": "SPY",
-   "eps": 0.3,
+   "eps": 0.003,
    "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
@@ -530,8 +530,8 @@
   {
    "slug": "digital-call",
    "market": "SPY",
-   "eps": 3.0,
-   "greeks_smoothing": "separate",
+   "eps": 0.03,
+   "greeks_smoothing": "last-step",
    "early_exercise": false,
    "model": "local_vol",
    "model_reason": "The payoff depends on spot at each date separately (its marginal law), so today's surface prices it exactly and local vol reproduces that surface. A stochastic model would add cost, not accuracy.",
@@ -557,8 +557,8 @@
   {
    "slug": "digital-put",
    "market": "SPY",
-   "eps": 3.0,
-   "greeks_smoothing": "separate",
+   "eps": 0.03,
+   "greeks_smoothing": "last-step",
    "early_exercise": false,
    "model": "local_vol",
    "model_reason": "The payoff depends on spot at each date separately (its marginal law), so today's surface prices it exactly and local vol reproduces that surface. A stochastic model would add cost, not accuracy.",
@@ -638,8 +638,8 @@
   {
    "slug": "double-barrier-call",
    "market": "SPY",
-   "eps": 3.0,
-   "greeks_smoothing": "separate",
+   "eps": 0.01,
+   "greeks_smoothing": "knock-out",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -665,8 +665,8 @@
   {
    "slug": "double-no-touch",
    "market": "SPY",
-   "eps": 1.0,
-   "greeks_smoothing": "separate",
+   "eps": 0.01,
+   "greeks_smoothing": "knock-out",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -692,8 +692,8 @@
   {
    "slug": "down-and-in-put",
    "market": "SPY",
-   "eps": 1.0,
-   "greeks_smoothing": "separate",
+   "eps": 0.003,
+   "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -1043,7 +1043,7 @@
   {
    "slug": "ladder-call",
    "market": "SPY",
-   "eps": 0.3,
+   "eps": 0.003,
    "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "slv",
@@ -1097,7 +1097,7 @@
   {
    "slug": "one-touch",
    "market": "SPY",
-   "eps": 1.0,
+   "eps": 0.01,
    "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
@@ -1151,7 +1151,7 @@
   {
    "slug": "phoenix-autocall",
    "market": "SPY",
-   "eps": 1.0,
+   "eps": 0.01,
    "greeks_smoothing": "knock-out-separate",
    "early_exercise": false,
    "model": "slv",
@@ -1213,8 +1213,8 @@
   {
    "slug": "range-accrual",
    "market": "SPY",
-   "eps": 0.3,
-   "greeks_smoothing": "joint",
+   "eps": 0.02,
+   "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",
@@ -1267,7 +1267,7 @@
   {
    "slug": "reverse-convertible",
    "market": "SPY",
-   "eps": 0.001,
+   "eps": 1e-05,
    "greeks_smoothing": "joint",
    "early_exercise": false,
    "model": "local_vol",
@@ -1294,7 +1294,7 @@
   {
    "slug": "shark-fin",
    "market": "SPY",
-   "eps": 1.0,
+   "eps": 0.003,
    "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
@@ -1321,7 +1321,7 @@
   {
    "slug": "twin-win",
    "market": "SPY",
-   "eps": 1.0,
+   "eps": 0.01,
    "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
@@ -1348,8 +1348,8 @@
   {
    "slug": "up-and-out-call",
    "market": "SPY",
-   "eps": 3.0,
-   "greeks_smoothing": "separate",
+   "eps": 0.01,
+   "greeks_smoothing": "knock-out",
    "early_exercise": false,
    "model": "slv",
    "model_reason": "The payoff carries state across dates (a running quantity, a trigger or a barrier), so its price depends on the forward smile. Stochastic-local vol: Heston dynamics calibrated to the surface give the forward smile, and the leverage function makes every vanilla of today's surface reprice exactly.",

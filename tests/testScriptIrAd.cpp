@@ -530,7 +530,7 @@ namespace quantModeling
             using ir::Op;
             ir::Builder b;
             const std::int32_t s = b.input(Op::State, 0), th = b.input(Op::Theta, 0), dat = b.input(Op::Data, 0);
-            const std::int32_t degree = b.value(Op::Up, s, -1, 0.5);
+            const std::int32_t degree = b.value(Op::Up, s, b.constant(0.5));
             const std::int32_t fi = b.raw(Op::FuzzyIf, degree, -1);
             b.open_scope();
             const std::int32_t t = b.mul(s, b.value(Op::Exp, b.mul(th, dat)));

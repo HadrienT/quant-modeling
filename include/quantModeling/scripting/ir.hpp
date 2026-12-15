@@ -133,8 +133,8 @@ namespace quantModeling::scripting::ir
         Not,
         Select, ///< a != 0 ? b : c
         // ── fuzzy degrees ───────────────────────────────────────────────────
-        Up,   ///< clamp01((a + x) / (2 x)): the degree of a > 0, half-width x
-        Tent, ///< clamp01(1 - |a| / x): the degree of a = 0
+        Up,   ///< clamp01((a + b) / (2 b)): the degree of a > 0, half-width b
+        Tent, ///< clamp01(1 - |a| / b): the degree of a = 0, half-width b
         // ── the model's grid (local vol): parameters Theta[grid0 ...] ───────
         GridVol,   ///< the local vol at spot a and time b: bilinear, floored (mc::local_vol_bilinear)
         GridSlope, ///< its slope in the spot (0 outside the strikes and where the floor binds)
@@ -250,8 +250,6 @@ namespace quantModeling::scripting::ir
             case Op::Ncdf:
             case Op::InvNcdf:
             case Op::Not:
-            case Op::Up:
-            case Op::Tent:
             case Op::If:
                 return 1u;
             case Op::Select:
@@ -728,10 +726,10 @@ namespace quantModeling::scripting::ir
                     r = a != 0.0 ? c : val[in.c];
                     break;
                 case Op::Up:
-                    r = clamp01((a + in.x) / (2.0 * in.x));
+                    r = clamp01((a + c) / (2.0 * c));
                     break;
                 case Op::Tent:
-                    r = clamp01(1.0 - std::fabs(a) / in.x);
+                    r = clamp01(1.0 - std::fabs(a) / c);
                     break;
 
                 case Op::GridVol:
