@@ -2012,8 +2012,9 @@ class MaturityVega(BaseModel):
 
 
 class MarketVegaResponse(BaseModel):
-    """dV / d(each quoted implied vol) of a library product under the local
-    vol of the stored chain: the Dupire superbucket (lot 17h)."""
+    """dV / d(each quoted implied vol) of a library product: under the local
+    vol of the stored chain, the Dupire superbucket (lot 17h); under Heston,
+    its parameter risks through Heston's calibration (issue 653)."""
 
     product: str
     ticker: str
@@ -2031,4 +2032,17 @@ class MarketVegaResponse(BaseModel):
         "cpu",
         description="Where the adjoint Monte-Carlo ran: the CPU tape, or the "
         "GPU's per-path adjoint (blueprint WP 19 §6).",
+    )
+    model: Literal["local_vol", "heston"] = Field(
+        "local_vol",
+        description="The model differentiated: 'local_vol', the Dupire "
+        "superbucket through each smile's fit; 'heston', the model-parameter "
+        "risks chained through Heston's calibration (issue 653), one vega per "
+        "implied vol Heston was fitted to.",
+    )
+    notes: List[str] = Field(
+        default_factory=list,
+        description="What the figures are not: a parameter frozen on a "
+        "calibration bound, another model's vega shown in place of the one "
+        "priced (SLV: what its own would need).",
     )
