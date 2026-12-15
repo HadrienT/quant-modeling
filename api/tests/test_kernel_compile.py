@@ -141,11 +141,13 @@ def test_compile_says_why_there_is_nothing_to_compile(gpu_server, monkeypatch):
     assert not no_gpu.gpu and "no GPU" in no_gpu.note
 
 
-def test_the_compile_route_answers_on_a_server_without_a_gpu():
+def test_the_compile_route_answers_on_a_server_without_a_gpu(monkeypatch):
+    # The CI's module is a CPU-only build, the server's is built with CUDA
+    # (#677): the no-GPU answer is checked through the route on both.
+    monkeypatch.setattr(kc, "_has_gpu", lambda: False)
     body = client.post(
         "/price/scripted/compile",
         json={"script": SCRIPT, "spot": 100.0, "vol": 0.2, "rate": 0.03},
     ).json()
-    # the CI and this module are CPU-only builds
     assert body["gpu"] is False and body["kernels"] == []
     assert "no GPU" in body["note"]
