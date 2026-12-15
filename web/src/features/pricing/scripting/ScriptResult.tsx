@@ -33,7 +33,11 @@ export function ScriptResult({ result: r }: { result: PricingResult }) {
 						magnitude="price"
 						emphasis
 					/>
-					<ComputeBreakdown timings={r.timings} engine="mc" />
+					<ComputeBreakdown
+						timings={r.timings}
+						engine="mc"
+						kernels={r.kernels}
+					/>
 					<McAccuracy r={r} />
 					{r.diagnostics && (
 						<details className="text-2xs text-ink-muted">

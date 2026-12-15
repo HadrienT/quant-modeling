@@ -673,3 +673,28 @@ def test_a_new_adapter_without_an_object_selects_the_registry_tests(
         build, "quantModeling_tests.dir", ["src/pricers/adapters/new.cpp"]
     )
     assert picked == (["tests/testQuanto.cpp"], False)
+
+
+# ------------------------------------------------------- kernel cache (#620)
+
+
+def test_the_kernel_cache_is_pruned_and_a_cold_one_announced(tmp_path):
+    tool = tmp_path / "qm_kernel_cache"
+    tool.write_text(
+        "#!/bin/sh\n"
+        'echo "args $*"\n'
+        'echo "kernel cache: cold -- every GPU test that prices a script compiles it again"\n'
+    )
+    tool.chmod(0o755)
+    out = io.StringIO()
+    ta.prune_kernel_cache(tmp_path, ta.Console(None, False, out))
+    assert out.getvalue().splitlines() == [
+        "GPU: args prune 7",
+        "GPU: kernel cache: cold -- every GPU test that prices a script compiles it again",
+    ]
+
+
+def test_without_the_cache_tool_nothing_is_pruned(tmp_path):
+    out = io.StringIO()
+    ta.prune_kernel_cache(tmp_path, ta.Console(None, False, out))
+    assert out.getvalue() == ""

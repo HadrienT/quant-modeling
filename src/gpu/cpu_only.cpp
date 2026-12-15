@@ -91,6 +91,11 @@ namespace quantModeling::gpu
         return {};
     }
 
+    ScriptKernelsPruned prune_script_kernels(int)
+    {
+        return {};
+    }
+
     ScriptGpuStats simulate_script(const ScriptGpuRequest &)
     {
         throw GpuUnavailable("GPU requested, but this server has no usable CUDA device (the pricing library was built "

@@ -1,5 +1,6 @@
 #include "script_jit.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -290,6 +291,9 @@ namespace quantModeling::gpu::jit
             if (!in)
                 return nullptr;
             out->from_disk = true;
+            // The age prune_stale() reads is that of the last use.
+            std::error_code touched;
+            std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), touched);
             out->compile_ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             return out;
@@ -448,6 +452,64 @@ namespace quantModeling::gpu::jit
             const bool ok = compile(source, kernel, device, why) != nullptr; // reads, or builds and writes, the current file
             ok ? ++out.rebuilt : ++out.failed;
             std::filesystem::remove(path, ec);
+        }
+        return out;
+    }
+
+    Pruned prune_stale(int max_age_days)
+    {
+        Pruned out;
+        const std::string dir = disk_cache_dir();
+        std::error_code ec;
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec))
+            return out;
+        const auto now = std::filesystem::file_time_type::clock::now();
+        const auto limit = std::chrono::hours(24) * std::max(max_age_days, 0);
+        std::vector<std::filesystem::path> files;
+        for (const auto &entry : std::filesystem::directory_iterator(dir, ec))
+            if (entry.is_regular_file(ec))
+                files.push_back(entry.path());
+        for (const std::filesystem::path &path : files)
+        {
+            const std::uintmax_t bytes = std::filesystem::file_size(path, ec);
+            const auto written = std::filesystem::last_write_time(path, ec);
+            if (ec)
+                continue;
+            const bool old = now - written > limit;
+            const std::string name = path.filename().string();
+            const bool ours = path.extension() == ".qmk";
+            const bool temporary = name.find(".qmk.tmp") != std::string::npos;
+            if (!ours && !temporary)
+                continue; // not the cache's
+            bool current = false;
+            if (ours)
+            {
+                std::ifstream in(path, std::ios::binary);
+                char magic[sizeof kMagic];
+                std::uint64_t linked_with = 0;
+                std::int32_t stored_arch = 0, kernel = -1;
+                in.read(magic, sizeof magic);
+                in.read(reinterpret_cast<char *>(&linked_with), sizeof linked_with);
+                in.read(reinterpret_cast<char *>(&stored_arch), sizeof stored_arch);
+                in.read(reinterpret_cast<char *>(&kernel), sizeof kernel);
+                if (in && std::memcmp(magic, kMagic, sizeof kMagic) == 0 && kernel >= 0 && kernel <= 2)
+                    current = linked_with == kernel_hash(kernel);
+            }
+            if (current)
+            {
+                ++out.current;
+                out.kept_bytes += bytes;
+            }
+            else if (!old)
+            {
+                ++out.recent;
+                out.kept_bytes += bytes;
+            }
+            else if (std::filesystem::remove(path, ec))
+            {
+                ++out.removed;
+                out.removed_bytes += bytes;
+            }
         }
         return out;
     }

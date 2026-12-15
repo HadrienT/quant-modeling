@@ -1,4 +1,5 @@
 #include "quantModeling/engines/mc/script_engine.hpp"
+#include "quantModeling/gpu/kernel_log.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
 
 #include "quantModeling/scripting/ir_ad.hpp"
@@ -675,9 +676,12 @@ namespace quantModeling
                     first.mc_gpus = second.mc_gpus = 1;
                     second.mc_first_gpu = plain.mc_first_gpu + 1;
                     std::exception_ptr failed;
+                    // its kernels count in the caller's kernel log (#626)
+                    std::shared_ptr<gpu::KernelScope> scope = gpu::current_kernel_scope();
                     std::thread beside(
                         [&]
                         {
+                            const gpu::KernelScopeAdopt adopt(scope);
                             try
                             {
                                 coarse = simulate_script(product, model, second, nullptr);

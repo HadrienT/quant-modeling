@@ -177,6 +177,22 @@ namespace quantModeling::gpu
     /// cache directory; on a CPU-only build returns zeros.
     ScriptKernelsRebuilt rebuild_script_kernels(int device = 0);
 
+    struct ScriptKernelsPruned
+    {
+        int current = 0; ///< kernels built for this library, kept
+        int recent = 0;  ///< an older build's kernels used within the age limit, kept
+        int removed = 0; ///< an older build's kernels unused for longer (and stray temporaries)
+        std::uintmax_t removed_bytes = 0;
+        std::uintmax_t kept_bytes = 0;
+    };
+
+    /// The development cache's clean-up (issue #620): every kernel the
+    /// cache directory holds for an older build of the library and that no
+    /// process read for `max_age_days` is removed. A read refreshes its
+    /// file's date, so another branch's kernels stay while it is in use.
+    /// Needs no device; on a CPU-only build returns zeros.
+    ScriptKernelsPruned prune_script_kernels(int max_age_days);
+
     /// Drop the compiled kernels this process holds in memory, as a restart
     /// would: the next request reads the cache on disk, or compiles. For
     /// tests and benchmarks.

@@ -2,6 +2,8 @@
 
 #include "../support/cpu_gpu_tolerance.hpp"
 
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -11,6 +13,7 @@
 
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/gpu/device.hpp"
+#include "quantModeling/gpu/kernel_log.hpp"
 #include "quantModeling/gpu/script.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 
@@ -253,6 +256,158 @@ namespace quantModeling
         unsetenv("QM_KERNEL_CACHE");
         unsetenv("QM_KERNEL_CACHE_DIR");
         std::filesystem::remove_all(dir);
+    }
+
+    // Issue #620: the development cache keeps this build's kernels and those
+    // of older builds read within the age limit; an older build's kernel
+    // unused for longer, and a temporary an interrupted write left, go. A
+    // read refreshes its file's date.
+    TEST_F(GpuScriptJitTest, PruningKeepsTheCurrentAndRecentlyUsedKernels)
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("qm-kernel-prune-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        setenv("QM_KERNEL_CACHE_DIR", dir.c_str(), 1);
+        const std::string script = "2027-06-01\n    pays max(spot() - 103.4567, 0)\n";
+        const ScriptedProduct<Real> product(script, kCtx);
+        const auto price = [&]()
+        {
+            auto m = model(Dyn::BlackScholes, 1);
+            return simulate_script(product, *m, settings(SamplerKind::PseudoRandom));
+        };
+        gpu::forget_compiled_scripts();
+        EXPECT_NE(price().diagnostics.find("compiled in"), std::string::npos);
+        fs::path current;
+        for (const auto &entry : fs::directory_iterator(dir))
+            current = entry.path();
+        ASSERT_FALSE(current.empty());
+
+        const auto older_build = [&](const char *name)
+        {
+            const fs::path p = dir / name;
+            fs::copy_file(current, p);
+            std::fstream f(p, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(8); // the embedded kernel's hash
+            const char other[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+            f.write(other, sizeof other);
+            return p;
+        };
+        const auto days_ago = [](const fs::path &p, int days)
+        { fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::hours(24 * days)); };
+        const fs::path unused = older_build("0000000000000001-sm70.qmk");
+        const fs::path in_use = older_build("0000000000000002-sm70.qmk");
+        const fs::path abandoned = dir / "0000000000000003-sm70.qmk.tmp123";
+        const fs::path foreign = dir / "notes.txt";
+        std::ofstream(abandoned) << "half";
+        std::ofstream(foreign) << "not the cache's";
+        days_ago(unused, 10);
+        days_ago(in_use, 2);
+        days_ago(abandoned, 10);
+        days_ago(foreign, 10);
+        days_ago(current, 30); // this build's: kept whatever its age
+
+        const gpu::ScriptKernelsPruned r = gpu::prune_script_kernels(7);
+        EXPECT_EQ(r.current, 1);
+        EXPECT_EQ(r.recent, 1);
+        EXPECT_EQ(r.removed, 2);
+        EXPECT_GT(r.removed_bytes, 0u);
+        EXPECT_TRUE(fs::exists(current));
+        EXPECT_TRUE(fs::exists(in_use));
+        EXPECT_FALSE(fs::exists(unused));
+        EXPECT_FALSE(fs::exists(abandoned));
+        EXPECT_TRUE(fs::exists(foreign));
+
+        // A read refreshes the date.
+        gpu::forget_compiled_scripts();
+        EXPECT_NE(price().diagnostics.find("read from the kernel cache"), std::string::npos);
+        EXPECT_LT(fs::file_time_type::clock::now() - fs::last_write_time(current), std::chrono::hours(1));
+
+        unsetenv("QM_KERNEL_CACHE_DIR");
+        gpu::forget_compiled_scripts();
+        fs::remove_all(dir);
+    }
+
+    // Issue #626: a kernel log says what each run did with its kernel -- one
+    // compiled, then found loaded -- and records nothing without a scope.
+    TEST_F(GpuScriptJitTest, TheKernelLogSaysWhatEachRunCompiled)
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("qm-kernel-log-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        setenv("QM_KERNEL_CACHE_DIR", dir.c_str(), 1);
+        const ScriptedProduct<Real> product("2027-06-01\n    pays max(spot() - 104.5678, 0)\n", kCtx);
+        const auto price = [&]()
+        {
+            auto m = model(Dyn::BlackScholes, 1);
+            return simulate_script(product, *m, settings(SamplerKind::PseudoRandom));
+        };
+        gpu::forget_compiled_scripts();
+        gpu::begin_kernel_log();
+        price();
+        price();
+        const std::vector<gpu::KernelLogEntry> log = gpu::end_kernel_log();
+        ASSERT_EQ(log.size(), 2u);
+        EXPECT_EQ(log[0].kind, gpu::KernelKind::Price);
+        EXPECT_EQ(log[0].outcome, gpu::KernelOutcome::Compiled);
+        EXPECT_GT(log[0].ms, 0.0);
+        EXPECT_EQ(log[1].outcome, gpu::KernelOutcome::InMemory);
+        EXPECT_EQ(log[1].ms, 0.0);
+
+        price(); // no scope: nothing recorded, nothing changes
+        EXPECT_TRUE(gpu::end_kernel_log().empty());
+        unsetenv("QM_KERNEL_CACHE_DIR");
+        gpu::forget_compiled_scripts();
+        fs::remove_all(dir);
+    }
+
+    // Issue #626: under a compile-only scope a GPU run compiles its kernel and
+    // launches nothing; Auto prices it on the CPU, and the next run outside
+    // the scope finds the kernel compiled.
+    TEST_F(GpuScriptJitTest, ACompileOnlyScopeCompilesAndLaunchesNothing)
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("qm-kernel-request-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        setenv("QM_KERNEL_CACHE_DIR", dir.c_str(), 1);
+        const ScriptedProduct<Real> product("2027-06-01\n    pays max(spot() - 105.6789, 0)\n", kCtx);
+        const auto price = [&](ComputeDevice device)
+        {
+            auto m = model(Dyn::BlackScholes, 1);
+            PricingSettings s = settings(SamplerKind::PseudoRandom);
+            s.mc_device = device;
+            return simulate_script(product, *m, s);
+        };
+        gpu::forget_compiled_scripts();
+        gpu::begin_kernel_log(true);
+        const SimulationMCResult stand_in = price(ComputeDevice::Auto);
+        EXPECT_THROW(price(ComputeDevice::Gpu), gpu::KernelCompiledForRequest); // Gpu refuses the CPU
+        const std::vector<gpu::KernelLogEntry> log = gpu::end_kernel_log();
+        EXPECT_EQ(stand_in.device, "cpu") << stand_in.diagnostics;
+        ASSERT_EQ(log.size(), 2u);
+        EXPECT_EQ(log[0].outcome, gpu::KernelOutcome::Compiled);
+        EXPECT_EQ(log[1].outcome, gpu::KernelOutcome::InMemory);
+
+        gpu::begin_kernel_log();
+        const SimulationMCResult real = price(ComputeDevice::Gpu);
+        const std::vector<gpu::KernelLogEntry> after = gpu::end_kernel_log();
+        EXPECT_EQ(real.device, "gpu");
+        ASSERT_EQ(after.size(), 1u);
+        EXPECT_EQ(after[0].outcome, gpu::KernelOutcome::InMemory);
+        EXPECT_NEAR(real.npv(), stand_in.npv(), 6.0 * std::hypot(real.std_error(), stand_in.std_error()));
+
+        // A script without a kernel (compilation off) is said, and not run.
+        {
+            const JitSwitch off(false);
+            gpu::begin_kernel_log(true);
+            EXPECT_EQ(price(ComputeDevice::Auto).device, "cpu");
+            const std::vector<gpu::KernelLogEntry> interpreted = gpu::end_kernel_log();
+            ASSERT_EQ(interpreted.size(), 1u);
+            EXPECT_EQ(interpreted[0].outcome, gpu::KernelOutcome::Interpreted);
+            EXPECT_NE(interpreted[0].why.find("QM_SCRIPT_JIT=0"), std::string::npos) << interpreted[0].why;
+        }
+        unsetenv("QM_KERNEL_CACHE_DIR");
+        gpu::forget_compiled_scripts();
+        fs::remove_all(dir);
     }
 
     // Issue #560: the kernels the production image was built with

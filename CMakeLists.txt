@@ -45,6 +45,7 @@ set_target_properties(quantModeling PROPERTIES
 target_sources(quantModeling
     PRIVATE
         src/aad/tape.cpp
+        src/gpu/kernel_log.cpp
         src/aad/number.cpp
         src/utils/stats.cpp
         src/utils/special_functions.cpp
@@ -652,6 +653,10 @@ if(QM_BUILD_TESTS)
       $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>
     )
     gtest_discover_tests(quantModeling_gpu_tests PROPERTIES LABELS gpu)
+    # The development kernel cache's clean-up, run by scripts/test_affected.py
+    # before the GPU suite (issue #620).
+    add_executable(qm_kernel_cache tools/qm_kernel_cache.cpp)
+    target_link_libraries(qm_kernel_cache PRIVATE quantModeling)
   endif()
 endif()
 

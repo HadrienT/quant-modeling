@@ -1306,6 +1306,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/price/scripted/compile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compile Script Endpoint
+         * @description The GPU kernels Price would run for the request (its model, sampler and
+         *     greeks), compiled without pricing (kernel_compile.py, issue 626). A
+         *     malformed script or missing market data is a 422, as for Price.
+         */
+        post: operations["compile_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/price/scripted/convergence": {
         parameters: {
             query?: never;
@@ -1909,6 +1931,12 @@ export interface components {
              * @description Fitting the model to that data: the implied-vol surface and Dupire grid, Heston / SLV leverage, rough Bergomi, Hull-White to swaptions. Near zero when the in-process cache holds it.
              */
             calibration_ms: number;
+            /**
+             * Compile Ms
+             * @description Compiling the script's GPU kernels (NVRTC and nvJitLink), taken out of engine_ms: a one-off cost, the next runs of the same script and model read the kernels from the cache. 0 when none was compiled.
+             * @default 0
+             */
+            compile_ms: number;
             /**
              * Engine Ms
              * @description The numerical method alone: the Monte-Carlo run(s) with their adjoint greeks, the tree, the PDE or the closed form.
@@ -3829,6 +3857,55 @@ export interface components {
             spec: components["schemas"]["EquitySpec"] | components["schemas"]["DerivativeSpec"] | components["schemas"]["RateFxSpec"] | components["schemas"]["ScriptSpec"];
         };
         /**
+         * KernelEntry
+         * @description One GPU kernel a script's pricing runs.
+         */
+        KernelEntry: {
+            /**
+             * Kind
+             * @description price: the paths' payoffs; tangent: forward-mode risks; adjoint: the per-path adjoint (the risks); vibrato: the second order of a payoff that jumps.
+             * @enum {string}
+             */
+            kind: "price" | "tangent" | "adjoint" | "vibrato";
+            /**
+             * Ms
+             * @description Compile (or read) time, in milliseconds.
+             */
+            ms: number;
+            /**
+             * Outcome
+             * @description compiled now, read from the disk cache, or already loaded.
+             * @enum {string}
+             */
+            outcome: "compiled" | "read_from_cache" | "in_memory";
+        };
+        /**
+         * KernelReport
+         * @description What a pricing did with its script's GPU kernels (issue 626).
+         */
+        KernelReport: {
+            /**
+             * Compile Ms
+             * @description The time the compiled ones took, in milliseconds.
+             */
+            compile_ms: number;
+            /**
+             * Compiled
+             * @description Kernels compiled by this pricing.
+             */
+            compiled: number;
+            /**
+             * In Memory
+             * @description Kernels found already loaded by the server.
+             */
+            in_memory: number;
+            /**
+             * Read From Cache
+             * @description Kernels read from the server's disk cache.
+             */
+            read_from_cache: number;
+        };
+        /**
          * LeverageFit
          * @description The SLV leverage L(K, T) (market/slv_calibration.hpp).
          */
@@ -4917,6 +4994,8 @@ export interface components {
              */
             gpus: number;
             greeks: components["schemas"]["Greeks"];
+            /** @description Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for. */
+            kernels?: components["schemas"]["KernelReport"] | null;
             /** Mc Std Error */
             mc_std_error: number;
             /** @description Scripted payoffs only: the model used and why. */
@@ -5766,6 +5845,34 @@ export interface components {
             spot_comparison: boolean;
             /** Spot Threshold Test */
             spot_threshold_test: boolean;
+        };
+        /**
+         * ScriptCompileResponse
+         * @description POST /price/scripted/compile: the GPU kernels Price would run for the
+         *     request, compiled without pricing.
+         */
+        ScriptCompileResponse: {
+            /**
+             * Compile Ms
+             * @description The time the kernels compiled now took, in milliseconds.
+             * @default 0
+             */
+            compile_ms: number;
+            /**
+             * Gpu
+             * @description Whether this server has a GPU to compile kernels for.
+             */
+            gpu: boolean;
+            /**
+             * Kernels
+             * @description Each kernel, in the order the pricing asks for them.
+             */
+            kernels?: components["schemas"]["KernelEntry"][];
+            /**
+             * Note
+             * @description Why there is nothing to compile, when there is not (the CPU prices these settings, or the script runs interpreted).
+             */
+            note?: string | null;
         };
         /** ScriptEvent */
         ScriptEvent: {
@@ -7034,6 +7141,8 @@ export interface components {
              */
             gpus: number;
             greeks: components["schemas"]["Greeks"];
+            /** @description Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for. */
+            kernels?: components["schemas"]["KernelReport"] | null;
             /** Mc Std Error */
             mc_std_error: number;
             /** @description Scripted payoffs only: the model used and why. */
@@ -7200,6 +7309,8 @@ export interface components {
              */
             gpus: number;
             greeks: components["schemas"]["Greeks"];
+            /** @description Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for. */
+            kernels?: components["schemas"]["KernelReport"] | null;
             /** Mc Std Error */
             mc_std_error: number;
             /** @description Scripted payoffs only: the model used and why. */
@@ -10535,6 +10646,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConvergenceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compile_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScriptCompileResponse"];
                 };
             };
             /** @description Validation Error */

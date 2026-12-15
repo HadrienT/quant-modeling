@@ -444,7 +444,24 @@ The four items of §6.1, in the order built:
    `~/.cache/quantmodeling/kernels`; `/app/data/kernels`, on the data volume,
    in the compose files; `QM_KERNEL_CACHE=0` turns it off). The file holds
    the source, compared on load, so a hash collision cannot hand out the
-   wrong code. A kernel is 35 to 60 kB.
+   wrong code. A kernel is 35 to 60 kB (130 kB median in the development
+   cache, 2026-12-14). Every change to the embedded kernel makes the whole
+   cache stale; `prune_script_kernels` (`build-cuda/qm_kernel_cache prune
+   7`, run by `scripts/test_affected.py` before the GPU suite) removes an
+   older build's kernels unused for a week, a read refreshing the file's
+   date (issue #620: 58,763 files, 8.9 GB, removed on the first run).
+   *Issue #626*: a pricing reports what it did with its kernels. A kernel
+   log opened on the calling thread (`gpu/kernel_log.hpp`,
+   `begin_kernel_log` / `end_kernel_log`, carried to the threads a run
+   starts) records each kernel compiled, read from the cache or found
+   loaded; the API puts it in `PricingResponse.kernels` and takes the
+   compile out of `engine_ms` into `timings.compile_ms`. A compile-only log
+   makes each GPU script run compile its kernel and throw
+   `KernelCompiledForRequest` (a `GpuUnavailable`, so that Auto prices that
+   run on the CPU on a few paths and the request reaches its next runs):
+   `POST /price/scripted/compile`, the Scripting page's Compile, compiles
+   exactly what Price will run without launching anything, per request
+   where #560's `QM_KERNEL_COMPILE_ONLY` is per process.
 4. **A warm-up at start** (`api/app/kernel_warmup.py`, `QM_KERNEL_WARMUP=1`,
    set in production). Two steps in a background thread: the kernels the
    cache holds from an *older build* are compiled again from the source
