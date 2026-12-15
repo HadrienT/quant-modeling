@@ -204,6 +204,9 @@ namespace quantModeling
     {
         std::size_t x_intervals = 200;
         std::size_t v_intervals = 100;
+        /// The x grid's sinh concentration around the spot, as a share of
+        /// the horizon's standard deviation (pde::SlvPdeSettings, #662).
+        Real x_concentration = 1.0;
         /// Steps a year (at least 50 in all), at t_k = T (k/N)^time_power.
         /// Measured on SPY 2026-12-04 (benchmarks/slv_repricing.cpp, QE at
         /// 1/504): uniform steps need 400 a year (4.2 s) for 8.4 bp rms;

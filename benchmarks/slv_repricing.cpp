@@ -29,7 +29,9 @@
 // calibrator [particles]  particles, or pde: the forward Fokker-Planck PDE
 //                     (calibrate_slv_leverage_pde, WP 33 P4, #456) on
 //                     pde_nx [200] x pde_nv [100] cells, pde_steps [200] a year,
-//                     pde_power [1] (2: steps dense at the start, t ~ (k/N)^2)
+//                     pde_power [1] (2: steps dense at the start, t ~ (k/N)^2),
+//                     pde_xc [1] (the x grid's sinh concentration around
+//                     the spot, a share of the horizon's sd; #662)
 // dump [none]         a file the leverage is written to, one value a line
 // flat_dk [1.6]       case=flat: the strike grid's spacing, from 40 to 200
 // max_dt [0.02]       the calibration's Euler substep and leverage spacing
@@ -202,7 +204,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "0.5"}, {"kernel", "1.5"}, {"estimator", "exact"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"cdevice", "cpu"}, {"dump", ""}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}, {"calibrator", "particles"}, {"pde_nx", "200"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "1"}};
+    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "0.5"}, {"kernel", "1.5"}, {"estimator", "exact"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"cdevice", "cpu"}, {"dump", ""}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}, {"calibrator", "particles"}, {"pde_nx", "200"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "1"}, {"pde_xc", "1"}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -270,6 +272,7 @@ int main(int argc, char **argv)
     pde_cal.v_intervals = std::stoul(kv["pde_nv"]);
     pde_cal.steps_per_year = std::stod(kv["pde_steps"]);
     pde_cal.time_power = std::stod(kv["pde_power"]);
+    pde_cal.x_concentration = std::stod(kv["pde_xc"]);
     if (kv["calibrator"] == "pde")
         std::printf("calibrator: the forward PDE, %zu x %zu cells, %g steps a year\n", pde_cal.x_intervals,
                     pde_cal.v_intervals, pde_cal.steps_per_year);
