@@ -216,7 +216,11 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                     kw = dict(
                         day_count=req.day_count,
                         fuzzy=fuzzy,
-                        default_eps=t.eps if fuzzy else req.default_eps,
+                        default_eps=(
+                            product_templates.width(t.eps, spot)
+                            if fuzzy
+                            else req.default_eps
+                        ),
                         n_paths=SEED_PATHS,
                         seed=1,
                         sampler=req.sampler,
