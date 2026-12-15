@@ -7,6 +7,7 @@
 #include "quantModeling/models/equity/curve_carry.hpp"
 #include "quantModeling/models/equity/knock_out.hpp"
 #include "quantModeling/models/equity/last_step.hpp"
+#include "quantModeling/models/equity/local_vol_step_aad.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/device_model.hpp"
 #include "quantModeling/models/simulation_model.hpp"
@@ -18,6 +19,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace quantModeling
@@ -71,13 +73,14 @@ namespace quantModeling
                     "LocalVolSimModel: sigma_loc size must equal "
                     "K_grid.size() * T_grid.size()");
             set_param_pointers();
+            slopes_ = grid().node_slopes();
         }
 
         /// See models/equity/bs_sim_model.hpp for why this exists: params_
         /// caches pointers into *this* object's own members, so a naive
         /// copy would leave them pointing at the original.
         LocalVolSimModel(const LocalVolSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), K_grid_(other.K_grid_), T_grid_(other.T_grid_), sigma_loc_(other.sigma_loc_), max_dt_(other.max_dt_), refinement_(other.refinement_), milstein_(other.milstein_), milstein_before_dates_(other.milstein_before_dates_), carry_(other.carry_), has_last_step_(other.has_last_step_), has_knock_out_(other.has_knock_out_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_), sim_dim_(other.sim_dim_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), K_grid_(other.K_grid_), T_grid_(other.T_grid_), sigma_loc_(other.sigma_loc_), max_dt_(other.max_dt_), refinement_(other.refinement_), milstein_(other.milstein_), milstein_before_dates_(other.milstein_before_dates_), carry_(other.carry_), has_last_step_(other.has_last_step_), has_knock_out_(other.has_knock_out_), has_monitors_(other.has_monitors_), generic_tape_step_(other.generic_tape_step_), slopes_(other.slopes_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_), sim_dim_(other.sim_dim_)
         {
             set_param_pointers();
         }
@@ -99,6 +102,9 @@ namespace quantModeling
             defline_ = defline;
             check_barrier_assets(defline_, 1, "LocalVolSimModel");
             has_last_step_ = mc::asks_last_step(defline_);
+            has_monitors_ = false;
+            for (const SampleDef &d : defline_)
+                has_monitors_ = has_monitors_ || !d.monitors.empty();
             has_knock_out_ = false;
             for (const SampleDef &d : defline_)
                 if (mc::asks_knock_out(d))
@@ -150,6 +156,12 @@ namespace quantModeling
         /// one. CPU only, like set_milstein. A bridge survival is computed on
         /// every step: with one, the coarse path is not conditioned.
         void set_milstein_before_dates(bool on) { milstein_before_dates_ = on; }
+
+        /// On the CPU tape, record every step operation by operation
+        /// (mc::local_vol_step, the GPU's oracle) instead of as one node
+        /// (mc::local_vol_step_fused, issue 634): the same values to the bit,
+        /// the adjoints to their rounding. For the tests that compare them.
+        void set_generic_tape_step(bool on) { generic_tape_step_ = on; }
 
         /// Giles & Szpruch's coarse-path conditioning (WP 26 §26): the
         /// log-Euler step is lognormal given its draw's first part, so the
@@ -215,6 +227,15 @@ namespace quantModeling
                     mc::fill_last_step(defline_[e], path[e], S, T(0.0));
             };
             std::size_t next = 0; // the event the current step leads to
+            // The last cell of the lookup: the next step's search starts there
+            // (the same cells, so the same bits).
+            mc::GridHint hint;
+            // One tape node a step (issue 634) where nothing reads the step's
+            // variance or its draw's parts: no bridge survival, no last-step
+            // expectation, no knock-out, no conditioned coarse path, log-Euler.
+            constexpr bool tape = std::is_same_v<T, aad::Number>;
+            const bool fused = tape && !generic_tape_step_ && !has_monitors_ && !has_last_step_ &&
+                               !has_knock_out_ && half_.empty() && !milstein_ && !milstein_before_dates_;
             if (!defline_.empty())
                 start_event(0);
 
@@ -261,12 +282,19 @@ namespace quantModeling
                     else // the plain step on the conditioned draw: the IR's step, bit for bit
                         mc::local_vol_step(grid(), rk, q_, S, t, dt, z);
                 }
+                else if (fused)
+                {
+                    if constexpr (tape) // var stays unset: nothing reads it (see `fused`)
+                        mc::local_vol_step_fused(grid(), rk, q_, S, t, dt, gaussians[k], &hint);
+                }
                 else
                     var = milstein_ || (milstein_before_dates_ && reached < 0)
                               ? mc::local_vol_milstein_step(grid(), rk, q_, S, t, dt, gaussians[k])
-                              : mc::local_vol_step(grid(), rk, q_, S, t, dt, gaussians[k]);
+                              : mc::local_vol_step(grid(), rk, q_, S, t, dt, gaussians[k], &hint);
                 t_prev = t;
-                const T drift = (rk - q_) * dt - 0.5 * var; // local_vol_step's, (r - q - sigma^2 / 2) dt
+                // local_vol_step's (r - q - sigma^2 / 2) dt, where it is read
+                const auto drift = [&]
+                { return T((rk - q_) * dt - 0.5 * var); };
 
                 if (next < defline_.size())
                 {
@@ -274,7 +302,7 @@ namespace quantModeling
                     std::vector<T> &surv = path[next].monitored;
                     T S_mid = S;
                     if (conditioned)
-                        S_mid = S_before * exp(drift * w + sqrt(var) * a);
+                        S_mid = S_before * exp(drift() * w + sqrt(var) * a);
                     for (std::size_t b = 0; b < bars.size(); ++b)
                         if (bars[b].kind == StepQuantity::Survival)
                             surv[b] *= conditioned
@@ -294,7 +322,7 @@ namespace quantModeling
                     const SampleDef &d = defline_[static_cast<std::size_t>(event)];
                     Sample<T> &smp = path[static_cast<std::size_t>(event)];
                     if (conditioned)
-                        mc::fill_last_step(d, smp, T(S_before * exp(drift + sqrt(var) * a + 0.5 * var * (1.0 - w))),
+                        mc::fill_last_step(d, smp, T(S_before * exp(drift() + sqrt(var) * a + 0.5 * var * (1.0 - w))),
                                            T(var * (1.0 - w)));
                     else
                         mc::fill_last_step(d, smp, T(S_before * exp((rk - q_) * dt)), var);
@@ -392,7 +420,7 @@ namespace quantModeling
         mc::GridView<T> grid() const
         {
             return {K_grid_.data(), static_cast<int>(K_grid_.size()), T_grid_.data(),
-                    static_cast<int>(T_grid_.size()), sigma_loc_.data()};
+                    static_cast<int>(T_grid_.size()), sigma_loc_.data(), slopes_.empty() ? nullptr : slopes_.data()};
         }
 
         void set_param_pointers()
@@ -428,6 +456,11 @@ namespace quantModeling
         std::optional<ModelCurve<T>> carry_; ///< WP 32: r_, q_ are then shifts over it
         bool has_last_step_ = false;         ///< the defline asks for a lastStep*() expectation
         bool has_knock_out_ = false;         ///< the defline asks for a knock-out (#369)
+        bool has_monitors_ = false;          ///< a bridge survival or a last step is asked somewhere
+        bool generic_tape_step_ = false;     ///< set_generic_tape_step
+        /// The grid's node_slopes(), functions of the strikes only: the
+        /// lookup reads them instead of four divisions (the same bits).
+        std::vector<double> slopes_;
 
         TimeLine timeline_;     // the product's own event dates
         TimeLine sim_timeline_; // timeline_ plus internal Euler steps

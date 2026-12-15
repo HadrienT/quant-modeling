@@ -19,8 +19,9 @@
 // operation, its oracle. The new spot's value is the same to the bit; the
 // adjoints of the spot, the rate, the dividend and every grid value agree to
 // the rounding of their accumulation. Then the whole model: a multi-asset
-// local vol on one asset (the fused step) against the single-asset
-// LocalVolSimModel (the generic step) on the same draws.
+// local vol on one asset against the single-asset LocalVolSimModel, and the
+// latter's fused steps (issue 634) against its generic ones, on the same
+// draws.
 
 namespace quantModeling
 {
@@ -148,8 +149,8 @@ namespace quantModeling
 
     TEST(LocalVolStepAad, OneAssetMultiModelIsTheSingleAssetModel)
     {
-        // The multi-asset model on one asset steps with the fused node, the
-        // single-asset one with the generic tape: on the same Philox draws,
+        // The multi-asset model on one asset against the single-asset one
+        // (both on the fused node since issue 634): on the same Philox draws,
         // the same price to the bit and the same risks to the rounding.
         const ValuationContext ctx{Date::from_iso("2026-06-01")};
         const std::string script = "2026-06-02\n    s0 = spot()\n\n"
@@ -185,6 +186,48 @@ namespace quantModeling
             ASSERT_NE(at, b.risk_labels.end()) << a.risk_labels[j];
             const double expected = b.risks[static_cast<std::size_t>(at - b.risk_labels.begin())];
             EXPECT_NEAR(a.risks[j], expected, 1e-12 * std::max(1.0, std::abs(expected))) << name;
+        }
+    }
+
+    TEST(LocalVolStepAad, SingleAssetFusedStepsAreTheGenericTape)
+    {
+        // Issue 634: LocalVolSimModel on the CPU tape steps with the fused
+        // node where nothing reads the step's variance; set_generic_tape_step
+        // records the generic step instead (the GPU's oracle). The same
+        // price to the bit, the risks to the rounding, on a product without
+        // monitoring (fused) and on one with a barrier's bridge survival
+        // (generic in both runs: the same bits, the same risks).
+        const ValuationContext ctx{Date::from_iso("2026-06-01")};
+        const std::string asian = "2026-06-02\n    s0 = spot()\n\n"
+                                  "2026-12-01\n    m = spot()\n\n"
+                                  "2027-06-01\n    pays max(0.5 * (m + spot()) - s0, 0)\n";
+        const std::string barrier = "2027-06-01\n    pays survivalBelow(130) * max(spot() - 100, 0)\n";
+        for (const std::string &script : {asian, barrier})
+        {
+            const ScriptedProduct<Number> product(script, ctx);
+            const std::vector<double> flat = surface(false);
+            std::vector<Number> g1, g2;
+            for (double x : flat)
+                g1.emplace_back(x), g2.emplace_back(x);
+            LocalVolSimModel<Number> fused(Number(100.0), Number(0.03), Number(0.01), kK, kT, std::move(g1),
+                                           1.0 / 52.0);
+            LocalVolSimModel<Number> generic(Number(100.0), Number(0.03), Number(0.01), kK, kT, std::move(g2),
+                                             1.0 / 52.0);
+            generic.set_generic_tape_step(true);
+            const AADSimulResults a =
+                simulate_aad(product, fused, 2048, 9, first_aad_payoff, RngKind::Philox, SamplerKind::PseudoRandom);
+            const AADSimulResults b =
+                simulate_aad(product, generic, 2048, 9, first_aad_payoff, RngKind::Philox, SamplerKind::PseudoRandom);
+            EXPECT_EQ(a.price, b.price) << script;
+            ASSERT_EQ(a.risks.size(), b.risks.size());
+            double vega = 0.0;
+            for (std::size_t j = 0; j < a.risks.size(); ++j)
+            {
+                EXPECT_EQ(a.risk_labels[j], b.risk_labels[j]);
+                EXPECT_NEAR(a.risks[j], b.risks[j], 1e-12 * std::max(1.0, std::abs(b.risks[j]))) << a.risk_labels[j];
+                vega += std::abs(b.risks[j]);
+            }
+            EXPECT_GT(vega, 0.0);
         }
     }
 
