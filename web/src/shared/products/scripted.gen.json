@@ -201,15 +201,15 @@
 		"methods": {
 			"analytic": {
 				"now": {
-					"market": "Analytic: no closed form for American call",
-					"typed": "Analytic: no closed form for American call"
+					"market": null,
+					"typed": null
 				},
 				"later": {
-					"market": "Analytic: no closed form for American call",
-					"typed": "Analytic: no closed form for American call"
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
 				},
 				"already": {
-					"market": "Analytic: no closed form for American call",
+					"market": null,
 					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
 				}
 			},
@@ -277,15 +277,15 @@
 		"methods": {
 			"analytic": {
 				"now": {
-					"market": "Analytic: no closed form for American put",
-					"typed": "Analytic: no closed form for American put"
+					"market": null,
+					"typed": null
 				},
 				"later": {
-					"market": "Analytic: no closed form for American put",
-					"typed": "Analytic: no closed form for American put"
+					"market": "Analytic: does not cover a product starting later (a forward start)",
+					"typed": "Analytic: does not cover a product starting later (a forward start)"
 				},
 				"already": {
-					"market": "Analytic: no closed form for American put",
+					"market": null,
 					"typed": "Analytic: started in the past, its fixings are a ticker's stored closes, which typed inputs lack"
 				}
 			},
