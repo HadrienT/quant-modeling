@@ -19,9 +19,12 @@
 //                   the SVI slice nearest one year, the products' tenor.
 //
 // Keys (defaults in brackets): paths [262144] seed [7] threads [16]
-// particles [50000] cseed [1] max_dt [0.02] (SLV calibration, as
-// slv_repricing), price_dt [1/252] (the API's pricing step, also the
-// monitoring: one close a step), scheme [qe] (Heston and SLV variance, euler or
+// particles [50000] cseed [1] max_dt [1/504] (SLV calibration's step) and
+// slv_dt [1/504] (SLV pricing's step): production's, stochastic_vol.py's
+// SLV_STEPS_PER_YEAR, the step the leverage is calibrated on and priced at
+// (#432) -- calibrating at 0.02 and pricing at 1/252 instead puts the SLV
+// 20 to 60 bp off its surface, a step mismatch, not the calibration's error;
+// price_dt [1/252] (the closes, and the step of local vol and Heston), scheme [qe] (Heston and SLV variance, euler or
 // qe; the API prices both with QE), models [bs,lv,heston,slv], calibrator
 // [particles] (SLV's leverage: particles, or pde, the forward Fokker-Planck
 // PDE of WP 33 P4 at its default grid).
@@ -166,7 +169,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "262144"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"models", "bs,lv,heston,slv"}, {"calibrator", "particles"}};
+    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "262144"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"max_dt", "0.001984126984126984"}, {"price_dt", "0.003968253968253968"}, {"slv_dt", "0.001984126984126984"}, {"scheme", "qe"}, {"models", "bs,lv,heston,slv"}, {"calibrator", "particles"}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -302,7 +305,7 @@ int main(int argc, char **argv)
         std::printf("SLV leverage (%s): %.1f s, clamped mass %.4f\n", pde ? "forward PDE" : "particles",
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), g.clamped_mass);
         SLVSimModel<Real> slv{s0, r_model, q_model, h.v0, h.kappa, h.theta, h.xi, h.rho,
-                              g.K_grid, g.T_grid, g.leverage, price_dt};
+                              g.K_grid, g.T_grid, g.leverage, std::stod(kv["slv_dt"])};
         slv.set_variance_scheme(scheme);
         add("slv", slv);
     }
