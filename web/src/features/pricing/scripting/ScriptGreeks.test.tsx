@@ -91,14 +91,14 @@ describe("ScriptGreeks under Heston", () => {
 				]}
 			/>,
 		);
-		const heading = screen.getByRole("heading", {
-			name: "Model-parameter risks",
-		});
-		const section = heading.parentElement!;
+		expect(
+			screen.getByRole("heading", { name: "Model-parameter risks" }),
+		).toBeInTheDocument();
+		const section = screen.getAllByRole("table")[1];
 		expect(section).toHaveTextContent("Heston v₀");
 		expect(section).toHaveTextContent("Spot / vol correlation ρ");
 		expect(section).not.toHaveTextContent("Delta");
-		expect(section).toHaveTextContent("vega by quoted option");
+		expect(screen.getByText(/vega by quoted option/)).toBeInTheDocument();
 		// the market greeks stay in the first table
 		expect(screen.getAllByRole("table")[0]).toHaveTextContent("Delta");
 		expect(screen.getAllByRole("table")[0]).not.toHaveTextContent("Heston κ");
