@@ -162,9 +162,9 @@ def test_the_leverage_is_calibrated_by_the_fokker_planck_pde(monkeypatch):
     def leverage(*args, **kwargs):
         seen.update(kwargs)
         return dict(
-            K_grid=[90.0, 110.0],
+            K_grid=[90.0, 100.0, 110.0],
             T_grid=[0.0, 1.0],
-            leverage_flat=[1.0, 1.0, 5.0, 5.0],
+            leverage_flat=[1.0, 1.0, 2.0, 2.0, 5.0, 5.0],
             clamped_mass=0.01,
             leverage_floor=1e-3,
             leverage_cap=5.0,
@@ -175,9 +175,43 @@ def test_the_leverage_is_calibrated_by_the_fokker_planck_pde(monkeypatch):
     monkeypatch.setattr(sv.qm, "calibrate_slv_leverage_pde", leverage)
     fit = sv._calibrate(_market())
     assert seen["steps_per_year"] == sv.SLV_PDE_STEPS_PER_YEAR == 200
+    # 400 spot cells, the leverage kept on every second node (#652)
+    assert seen["x_intervals"] == sv.SLV_PDE_X_INTERVALS == 400
     assert fit.leverage_K_grid == (90.0, 110.0)
+    assert fit.leverage_flat == (1.0, 1.0, 5.0, 5.0)
     assert fit.leverage_T_grid == (0.0, 1.0)
     assert fit.leverage_method == "fokker_planck_pde"
     assert fit.leverage_clamped_share == 0.5  # the two points on the cap
     req = SimpleNamespace(steps_per_year=None)
     assert pricing_service._steps_per_year(req, "slv") == sv.SLV_STEPS_PER_YEAR
+
+
+def test_the_kept_spot_nodes_are_the_coarser_grids():
+    """The 400-cell PDE grid nests the 200-cell one (#652): keeping every
+    second node of the finer solve gives the coarser grid's nodes, with the
+    finer solve's leverage on them, and the last node is always kept."""
+    lev = dict(
+        K_grid=[1.0, 2.0, 3.0, 4.0],
+        T_grid=[0.0, 0.5],
+        leverage_flat=[10.0, 11.0, 20.0, 21.0, 30.0, 31.0, 40.0, 41.0],
+    )
+    kept = sv.keep_every_nth_spot(lev, 2)
+    assert kept["K_grid"] == [1.0, 3.0, 4.0]
+    assert kept["leverage_flat"] == [10.0, 11.0, 30.0, 31.0, 40.0, 41.0]
+    assert sv.keep_every_nth_spot(lev, 1) is lev
+
+
+@pytest.mark.skipif(
+    not hasattr(sv.qm, "calibrate_slv_leverage_pde"), reason="needs the PDE calibration"
+)
+def test_the_finer_pde_grid_nests_the_coarser_one():
+    """What keep_every_nth_spot relies on, on the real solver: the 400-cell
+    grid's even nodes are the 200-cell grid's, and the time grids agree."""
+    m = _market()
+    h = dict(v0=0.04, kappa=2.0, theta=0.04, xi=0.5, rho=-0.7)
+    args = (m.spot, m.rate, m.dividend, h, m.K_grid, m.T_grid, m.sigma_loc_flat)
+    coarse = sv.qm.calibrate_slv_leverage_pde(*args, steps_per_year=50, x_intervals=200)
+    fine = sv.qm.calibrate_slv_leverage_pde(*args, steps_per_year=50, x_intervals=400)
+    kept = sv.keep_every_nth_spot(fine, 2)
+    assert kept["K_grid"] == pytest.approx(coarse["K_grid"], rel=1e-12)
+    assert fine["T_grid"] == coarse["T_grid"]
