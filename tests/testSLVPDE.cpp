@@ -307,4 +307,39 @@ namespace quantModeling
         }
     }
 
+    TEST(SLVPDE, CorrectorConvergesAtSecondOrderInTime)
+    {
+        // #694: one corrector pass re-reads each step's leverage from the
+        // density averaged over the step, which removes the lag's first
+        // order term. The error then has a space part that the steps do not
+        // move, so the order is read on the successive differences
+        // e(n) - e(2n), which cancel it. Uniform steps, no split (the split
+        // of #678 makes the coarse plans uneven). Measured (2026-12-16):
+        // -0.195 / -0.0212 / -0.0091 / -0.0081 % at 25 / 50 / 100 / 200
+        // steps, orders 3.85 and 3.59; past 200 steps the differences reach
+        // the 1e-5 floor of the other errors, so the order is not read
+        // there. 1.7 leaves room under second order.
+        const FlatNvda w;
+        std::vector<Real> e;
+        for (std::size_t n : {25, 50, 100, 200})
+        {
+            pde::SlvPdeSettings st = flat_nvda_settings(200, n, 1.0);
+            st.corrector_iterations = 1;
+            st.max_diffusion_number = 0.0;
+            const auto [err, clamped] = w.atm_error(st);
+            EXPECT_EQ(clamped, 0.0) << n;
+            e.push_back(err);
+            std::printf("%zu steps, one corrector pass: ATM %+.5f %%\n", n, 100 * err);
+        }
+        for (std::size_t k = 0; k + 2 < e.size(); ++k)
+        {
+            const Real order = std::log2(std::abs((e[k] - e[k + 1]) / (e[k + 1] - e[k + 2])));
+            std::printf("steps x2: order %.2f\n", order);
+            EXPECT_GT(order, 1.7);
+        }
+        // Against the lag's first order (ConvergesAtFirstOrderInTime: -0.45 %
+        // at 100 steps), at 100 steps.
+        EXPECT_LT(std::abs(e[1]), 0.05e-2);
+    }
+
 } // namespace quantModeling
