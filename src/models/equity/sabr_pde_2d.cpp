@@ -106,6 +106,8 @@ namespace quantModeling
                         for (std::size_t i = 1; i + 1 < nx_; ++i)
                             mix_[i + nx_ * j] = p.rho * p.nu * std::exp(y_[j]) * std::pow(x_[i], p.beta);
                 has_mix_ = p.rho != 0.0 && p.nu != 0.0;
+                for (auto &d : dx_)
+                    d.assign(nx_, 0.0);
                 x1_.cp.resize(nx_ * ny_);
                 x1_.ib.resize(nx_ * ny_);
                 x1_.a.resize(nx_ * ny_);
@@ -121,18 +123,24 @@ namespace quantModeling
                 std::fill(out.begin(), out.end(), 0.0);
                 if (!has_mix_)
                     return;
+                // Each row's x-derivative once, kept for the three rows that
+                // read it (it was computed three times: the same expression,
+                // so the same bits; #632, 2.6x less time in this operator).
+                Real *dm = dx_[0].data(), *d0 = dx_[1].data(), *dp = dx_[2].data();
+                row_dx(&u[0], dm);
+                row_dx(&u[nx_], d0);
                 for (std::size_t j = 1; j + 1 < ny_; ++j)
                 {
+                    row_dx(&u[nx_ * (j + 1)], dp);
                     const Real *wy = &wy_[3 * j];
-                    const Real *um = &u[nx_ * (j - 1)], *u0 = &u[nx_ * j], *up = &u[nx_ * (j + 1)];
+                    const Real *mix = &mix_[nx_ * j];
+                    Real *o = &out[nx_ * j];
                     for (std::size_t i = 1; i + 1 < nx_; ++i)
-                    {
-                        const Real *wx = &wx_[3 * i];
-                        const Real dm = wx[0] * um[i - 1] + wx[1] * um[i] + wx[2] * um[i + 1];
-                        const Real d0 = wx[0] * u0[i - 1] + wx[1] * u0[i] + wx[2] * u0[i + 1];
-                        const Real dp = wx[0] * up[i - 1] + wx[1] * up[i] + wx[2] * up[i + 1];
-                        out[i + nx_ * j] = mix_[i + nx_ * j] * (wy[0] * dm + wy[1] * d0 + wy[2] * dp);
-                    }
+                        o[i] = mix[i] * (wy[0] * dm[i] + wy[1] * d0[i] + wy[2] * dp[i]);
+                    Real *t = dm;
+                    dm = d0;
+                    d0 = dp;
+                    dp = t;
                 }
             }
 
@@ -191,10 +199,35 @@ namespace quantModeling
                 factor(lo2.data(), di2.data(), up2.data(), -th, ny_, y2_.a.data(), y2_.cp.data(), y2_.ib.data());
             }
 
-            /// x = (I - th A1)^-1 r, in place.
+            /// x = (I - th A1)^-1 r, in place. Thomas's sweeps are one chain
+            /// of dependent multiply-adds along a line, so the lines go four
+            /// at a time: the same operations on each line (the same bits),
+            /// four independent chains in flight (#632: 2.9x less time in
+            /// this solve, the largest share of a step).
             void solve1(std::vector<Real> &r) const
             {
-                for (std::size_t j = 0; j < ny_; ++j)
+                constexpr std::size_t G = 4;
+                std::size_t j = 0;
+                for (; j + G <= ny_; j += G)
+                {
+                    Real *v[G];
+                    const Real *a[G], *cp[G], *ib[G];
+                    for (std::size_t g = 0; g < G; ++g)
+                    {
+                        v[g] = &r[nx_ * (j + g)];
+                        a[g] = &x1_.a[nx_ * (j + g)];
+                        cp[g] = &x1_.cp[nx_ * (j + g)];
+                        ib[g] = &x1_.ib[nx_ * (j + g)];
+                        v[g][0] *= ib[g][0];
+                    }
+                    for (std::size_t i = 1; i < nx_; ++i)
+                        for (std::size_t g = 0; g < G; ++g)
+                            v[g][i] = (v[g][i] - a[g][i] * v[g][i - 1]) * ib[g][i];
+                    for (std::size_t i = nx_ - 1; i-- > 0;)
+                        for (std::size_t g = 0; g < G; ++g)
+                            v[g][i] -= cp[g][i] * v[g][i + 1];
+                }
+                for (; j < ny_; ++j)
                 {
                     Real *v = &r[nx_ * j];
                     const Real *a = &x1_.a[nx_ * j], *cp = &x1_.cp[nx_ * j], *ib = &x1_.ib[nx_ * j];
@@ -233,19 +266,30 @@ namespace quantModeling
             }
 
           private:
+            /// The central x-derivative of one row at the interior nodes.
+            void row_dx(const Real *row, Real *d) const
+            {
+                for (std::size_t i = 1; i + 1 < nx_; ++i)
+                {
+                    const Real *wx = &wx_[3 * i];
+                    d[i] = wx[0] * row[i - 1] + wx[1] * row[i] + wx[2] * row[i + 1];
+                }
+            }
+
             std::size_t nx_, ny_;
             const std::vector<Real> &x_, &y_;
             std::vector<Real> l1_, l2_, e2y_, mix_, wx_, wy_;
             bool has_mix_ = false;
             Factor x1_, y2_;
             Real th_ = -1.0;
+            mutable std::array<std::vector<Real>, 3> dx_;
         };
 
         struct Workspace
         {
-            std::vector<Real> f0, f1, f2, y0, g0, g1, g2;
+            std::vector<Real> f0, f1, f2, y0, g0, g1, g2, g3;
             explicit Workspace(std::size_t n)
-                : f0(n), f1(n), f2(n), y0(n), g0(n), g1(n), g2(n) {}
+                : f0(n), f1(n), f2(n), y0(n), g0(n), g1(n), g2(n), g3(n) {}
         };
 
         /// One backward step u <- u(tau + dt): Douglas (mcs = false) or
@@ -259,12 +303,15 @@ namespace quantModeling
             A.apply0(u, w.f0);
             A.apply1(u, w.f1);
             A.apply2(u, w.f2);
-            for (std::size_t k = 0; k < N; ++k)
-                w.y0[k] = u[k] + dt * (w.f0[k] + w.f1[k] + w.f2[k]);
-            // Y1 = P1 (Y0 - th F1 u), Y2 = P2 (Y1 - th F2 u)
+            // Y1 = P1 (Y0 - th F1 u), Y2 = P2 (Y1 - th F2 u). The passes
+            // over the grid are fused where they were consecutive, each
+            // node's operations in their former order (the same bits).
             std::vector<Real> &y = w.g0;
             for (std::size_t k = 0; k < N; ++k)
+            {
+                w.y0[k] = u[k] + dt * (w.f0[k] + w.f1[k] + w.f2[k]);
                 y[k] = w.y0[k] - th * w.f1[k];
+            }
             A.solve1(y);
             for (std::size_t k = 0; k < N; ++k)
                 y[k] -= th * w.f2[k];
@@ -280,14 +327,19 @@ namespace quantModeling
             if (c != 0.0)
             {
                 A.apply1(y, w.g2);
+                A.apply2(y, w.g3);
                 for (std::size_t k = 0; k < N; ++k)
-                    w.y0[k] += c * (w.g1[k] + w.g2[k] - w.f0[k] - w.f1[k] - w.f2[k]);
-                A.apply2(y, w.g2);
-                for (std::size_t k = 0; k < N; ++k)
-                    w.y0[k] += c * w.g2[k];
+                {
+                    Real z = w.y0[k];
+                    z += c * (w.g1[k] + w.g2[k] - w.f0[k] - w.f1[k] - w.f2[k]);
+                    z += c * w.g3[k];
+                    z += th * (w.g1[k] - w.f0[k]) - th * w.f1[k];
+                    w.y0[k] = z;
+                }
             }
-            for (std::size_t k = 0; k < N; ++k)
-                w.y0[k] += th * (w.g1[k] - w.f0[k]) - th * w.f1[k];
+            else
+                for (std::size_t k = 0; k < N; ++k)
+                    w.y0[k] += th * (w.g1[k] - w.f0[k]) - th * w.f1[k];
             A.solve1(w.y0);
             for (std::size_t k = 0; k < N; ++k)
                 w.y0[k] -= th * w.f2[k];

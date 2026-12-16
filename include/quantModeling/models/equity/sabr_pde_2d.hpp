@@ -53,9 +53,19 @@ namespace quantModeling
      * the defaults, by 0.5 to 0.7 bp, and that falls with the grid.
      *
      * Each strike is one solve on its own grid; the cost is linear in
-     * x_intervals * y_intervals * time_steps: 75 to 100 ms per strike at
-     * the defaults (36,000 nodes, 80 steps) on one core of the server,
-     * 2026-12-14. Accuracy at the defaults (tests/testSABRLiterature.cpp,
+     * x_intervals * y_intervals * time_steps: about 60 ms per strike at
+     * the defaults (36,000 nodes, 80 steps) on one core of the server
+     * (85 ms before #632's profile, 2026-12-16: the x-line Thomas solves
+     * then took 36 % of a step and the mixed term 19 %; the solves now run
+     * four lines at a time, the mixed term computes each row's x-derivative
+     * once and the passes over the grid are fused, with the same bits).
+     * Where the error lies at the defaults (#632): at rho = 0 on
+     * Antonov-Spector's parameters, doubling the y intervals halves it
+     * (0.80 to 0.39 bp at worst against the exact price) while doubling x
+     * or the steps barely moves it (0.73 bp); at rho = -0.8 to -0.2 the
+     * default is balanced (a grid of the same size with fewer x and more y
+     * intervals is no better), and within 0.56 bp of 900 x 480 x 240.
+     * Accuracy at the defaults (tests/testSABRLiterature.cpp,
      * SABRPde2D): 0.7 bp of vol on BENCHOP-SLV set I, 2.9e-6 on set II, 0.8
      * bp against the exact rho = 0 price at 10 and 20 years; second order
      * in the grid.

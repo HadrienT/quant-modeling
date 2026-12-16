@@ -704,6 +704,11 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   add_executable(qm_sabr_distribution_bench benchmarks/sabr_distribution.cpp)
   target_link_libraries(qm_sabr_distribution_bench PRIVATE quantModeling)
   target_compile_definitions(qm_sabr_distribution_bench PRIVATE QM_BENCH_SABR_DEVICE)
+  # Issue #632: Antonov-Spector 2012's Monte Carlo tables against ours on the
+  # GPU (1e7 paths a table) and the 2D PDE.
+  add_executable(qm_sabr_antonov_spector_mc_bench benchmarks/sabr_antonov_spector_mc.cpp)
+  target_link_libraries(qm_sabr_antonov_spector_mc_bench PRIVATE quantModeling)
+  target_include_directories(qm_sabr_antonov_spector_mc_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   add_executable(qm_gpu_bench benchmarks/gpu_time_to_error.cpp)
   target_link_libraries(qm_gpu_bench PRIVATE quantModeling)
   # Lot X7 of blueprint/wp/23-xva.md: the exposure of a netting set, time for
