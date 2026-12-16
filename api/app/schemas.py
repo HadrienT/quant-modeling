@@ -852,7 +852,7 @@ class Greeks(BaseModel):
 
 
 class SecondOrderRisks(BaseModel):
-    """A script's second order per underlying (issue #696): the gamma matrix
+    """A script's second order per underlying (issue 696): the gamma matrix
     and each asset's vanna and volga, central differences of the GPU's
     first-order risks (the method in `second_order_method`). For one
     underlying the 1 x 1 matrix is `greeks.gamma`."""

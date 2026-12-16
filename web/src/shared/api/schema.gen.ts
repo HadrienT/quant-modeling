@@ -5101,6 +5101,8 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
@@ -6689,6 +6691,48 @@ export interface components {
              */
             valuation_date?: string;
         };
+        /**
+         * SecondOrderRisks
+         * @description A script's second order per underlying (issue 696): the gamma matrix
+         *     and each asset's vanna and volga, central differences of the GPU's
+         *     first-order risks (the method in `second_order_method`). For one
+         *     underlying the 1 x 1 matrix is `greeks.gamma`.
+         */
+        SecondOrderRisks: {
+            /**
+             * Gamma
+             * @description d2 price / d S_i d S_j, n x n and symmetric: a cross term is the mean of its two estimates (bump i read on delta j, bump j read on delta i).
+             */
+            gamma: number[][];
+            /** Gamma Std Error */
+            gamma_std_error: number[][];
+            /**
+             * Labels
+             * @description The underlyings' spot labels, in the matrix's order: 'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script).
+             */
+            labels: string[];
+            /**
+             * Spot Bumps
+             * @description Each spot's bump, in its own units (1 % of the spot).
+             */
+            spot_bumps: number[];
+            /**
+             * Vanna
+             * @description d vega_i / d S_i per asset, against its own vol (Black-Scholes) or a parallel shift of its own local-vol grid. Null for a model without one (Heston, SLV).
+             */
+            vanna?: number[] | null;
+            /** Vanna Std Error */
+            vanna_std_error?: number[] | null;
+            /** Vol Bump */
+            vol_bump?: number | null;
+            /**
+             * Volga
+             * @description d vega_i / d vol_i per asset, the same vol direction.
+             */
+            volga?: number[] | null;
+            /** Volga Std Error */
+            volga_std_error?: number[] | null;
+        };
         /** SensitivityAdjustments */
         SensitivityAdjustments: {
             cva: components["schemas"]["Estimate"];
@@ -7328,6 +7372,8 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
@@ -7496,6 +7542,8 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.

@@ -91,11 +91,15 @@ export function SecondOrderRows({
 export function SecondOrderNote({
 	greeks,
 	method,
+	block,
 }: {
 	greeks: Greeks;
 	method: string;
+	/** per underlying (issue 696): vanna and volga per asset there */
+	block?: { vanna?: number[] | null } | null;
 }) {
-	const single = greeks.vanna == null && greeks.volga == null;
+	const single =
+		greeks.vanna == null && greeks.volga == null && block?.vanna == null;
 	return (
 		<p className="text-2xs text-ink-muted">
 			Second order: {method}. A central difference has a bias of the order of

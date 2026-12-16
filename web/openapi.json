@@ -8534,6 +8534,17 @@
             "description": "Scripted library products only: the script priced.",
             "title": "Script"
           },
+          "second_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecondOrderRisks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not."
+          },
           "second_order_method": {
             "anyOf": [
               {
@@ -11864,6 +11875,125 @@
         "title": "ScriptingChatRequest",
         "type": "object"
       },
+      "SecondOrderRisks": {
+        "description": "A script's second order per underlying (issue 696): the gamma matrix\nand each asset's vanna and volga, central differences of the GPU's\nfirst-order risks (the method in `second_order_method`). For one\nunderlying the 1 x 1 matrix is `greeks.gamma`.",
+        "properties": {
+          "gamma": {
+            "description": "d2 price / d S_i d S_j, n x n and symmetric: a cross term is the mean of its two estimates (bump i read on delta j, bump j read on delta i).",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Gamma",
+            "type": "array"
+          },
+          "gamma_std_error": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Gamma Std Error",
+            "type": "array"
+          },
+          "labels": {
+            "description": "The underlyings' spot labels, in the matrix's order: 'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "spot_bumps": {
+            "description": "Each spot's bump, in its own units (1 % of the spot).",
+            "items": {
+              "type": "number"
+            },
+            "title": "Spot Bumps",
+            "type": "array"
+          },
+          "vanna": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "d vega_i / d S_i per asset, against its own vol (Black-Scholes) or a parallel shift of its own local-vol grid. Null for a model without one (Heston, SLV).",
+            "title": "Vanna"
+          },
+          "vanna_std_error": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vanna Std Error"
+          },
+          "vol_bump": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Bump"
+          },
+          "volga": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "d vega_i / d vol_i per asset, the same vol direction.",
+            "title": "Volga"
+          },
+          "volga_std_error": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volga Std Error"
+          }
+        },
+        "required": [
+          "labels",
+          "gamma",
+          "gamma_std_error",
+          "spot_bumps"
+        ],
+        "title": "SecondOrderRisks",
+        "type": "object"
+      },
       "SensitivityAdjustments": {
         "properties": {
           "cva": {
@@ -13682,6 +13812,17 @@
             "description": "Scripted library products only: the script priced.",
             "title": "Script"
           },
+          "second_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecondOrderRisks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not."
+          },
           "second_order_method": {
             "anyOf": [
               {
@@ -14135,6 +14276,17 @@
             ],
             "description": "Scripted library products only: the script priced.",
             "title": "Script"
+          },
+          "second_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecondOrderRisks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not."
           },
           "second_order_method": {
             "anyOf": [
