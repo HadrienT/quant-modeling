@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab. Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`, which the pin of 2026-12-16 does not: bumping `api/quantbacktest.pin` turns it on). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
