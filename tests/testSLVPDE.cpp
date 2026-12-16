@@ -9,11 +9,14 @@
 #include "quantModeling/engines/pde/pde_solver_2d.hpp"
 #include "quantModeling/market/slv_calibration.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
+#include "quantModeling/models/equity/sabr.hpp"
+#include "quantModeling/models/volatility.hpp"
 #include "support/heston_dupire.hpp"
 
 #include <chrono>
 #include <cstdio>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -202,6 +205,141 @@ namespace quantModeling
         // 0.2 s alone on the server (2026-12-08); 3 s here so that a loaded
         // parallel ctest does not fail it.
         EXPECT_LT(secs, 3.0);
+    }
+
+    namespace
+    {
+        /// #678's world: NVDA's Heston (xi 4, Feller ratio 0.19) under a flat
+        /// 55 % surface, whose SLV is Black-Scholes; three months.
+        struct FlatNvda
+        {
+            const HestonParams h{0.83, 4.71, 0.319, 4.0, -0.57};
+            const ForwardCurve curve = ForwardCurve::flat(kS0, 0.04, 0.01);
+            const Time T = 0.25;
+            const Real vol = 0.55;
+            std::vector<Real> K, Tg, sig;
+            FlatNvda()
+            {
+                for (Real k = 10.0; k <= 600.0; k += 2.0)
+                    K.push_back(k);
+                for (int j = 1; j <= 5; ++j)
+                    Tg.push_back(0.05 * j);
+                sig.assign(K.size() * Tg.size(), vol);
+            }
+
+            /// The calibration's own forward density's ATM call, relative to
+            /// Black-Scholes, and its clamped mass.
+            std::pair<Real, Real> atm_error(pde::SlvPdeSettings st) const
+            {
+                const GridLocalVol lv(K, Tg, sig);
+                pde::PdeModel2D m;
+                m.curve = curve;
+                m.heston = h;
+                const pde::SlvPdeCalibration cal = pde::solve_forward_2d(m, T, &lv, st);
+                const Real F = curve.forward(T), df = curve.discount(T);
+                const auto g = [&](Real x)
+                { return std::max(F * std::exp(x) - F, 0.0); };
+                const std::vector<Real> line = pde::cell_average_payoff(cal.xgrid, g, {0.0});
+                const std::size_t nx = cal.xgrid.size();
+                Real price = 0.0;
+                for (std::size_t k = 0; k < cal.p.size(); ++k)
+                    price += cal.p[k] * line[k % nx];
+                return {df * price / black76_call_price(F, F, T, vol, df) - 1.0, cal.clamped_mass};
+            }
+        };
+
+        pde::SlvPdeSettings flat_nvda_settings(std::size_t nx, std::size_t steps, Real power)
+        {
+            pde::SlvPdeSettings st;
+            st.x_intervals = nx;
+            st.v_intervals = 50;
+            st.x_concentration = 0.5;
+            st.time_steps = steps;
+            st.time_power = power;
+            return st;
+        }
+    } // namespace
+
+    TEST(SLVPDE, RefiningXAloneStaysStable)
+    {
+        // #678: at 50 steps (200 a year, power 2), 800 cells put the last
+        // steps at a diffusion number of 438; without the bound the
+        // leverage's explicit coupling blows up (measured: 7.2 % of the mass
+        // on the leverage's cap, the ATM call +0.99 % over Black-Scholes
+        // where 400 cells give -0.29 %). With it the late steps are split
+        // and the error falls with the cells: -0.92 / -0.29 / -0.08 % at
+        // 200 / 400 / 800, the steps growing as 1 / dx^2 with them (59 /
+        // 145 / 489), the error with the steps (the lag, first order).
+        const FlatNvda w;
+        pde::SlvPdeSettings off = flat_nvda_settings(800, 50, 2.0);
+        off.max_diffusion_number = 0.0;
+        const auto [e_off, clamped_off] = w.atm_error(off);
+        std::printf("800 cells, no bound: ATM %+.4f %%, clamped mass %.4f\n", 100 * e_off, clamped_off);
+        EXPECT_GT(clamped_off, 1e-2);
+
+        std::vector<Real> err;
+        for (std::size_t nx : {200, 400, 800})
+        {
+            const auto [e, clamped] = w.atm_error(flat_nvda_settings(nx, 50, 2.0));
+            std::printf("%zu cells: ATM %+.4f %%, clamped mass %.4f\n", nx, 100 * e, clamped);
+            EXPECT_EQ(clamped, 0.0) << nx;
+            err.push_back(std::abs(e));
+        }
+        EXPECT_GT(err[0] / err[1], 2.5);
+        EXPECT_GT(err[1] / err[2], 2.5);
+        EXPECT_LT(err[2], 1.5e-3);
+    }
+
+    TEST(SLVPDE, ConvergesAtFirstOrderInTime)
+    {
+        // The leverage of a step is read at its start (the lag): first order
+        // in the step. Uniform steps at 200 cells: -0.45 / -0.23 / -0.12 %
+        // at 100 / 200 / 400 steps.
+        const FlatNvda w;
+        std::vector<Real> err;
+        for (std::size_t n : {100, 200, 400})
+            err.push_back(std::abs(w.atm_error(flat_nvda_settings(200, n, 1.0)).first));
+        for (std::size_t k = 0; k + 1 < err.size(); ++k)
+        {
+            const Real order = std::log2(err[k] / err[k + 1]);
+            std::printf("steps x2: error %.3e -> %.3e, order %.2f\n", err[k], err[k + 1], order);
+            EXPECT_NEAR(order, 1.0, 0.2);
+        }
+    }
+
+    TEST(SLVPDE, CorrectorConvergesAtSecondOrderInTime)
+    {
+        // #694: one corrector pass re-reads each step's leverage from the
+        // density averaged over the step, which removes the lag's first
+        // order term. The error then has a space part that the steps do not
+        // move, so the order is read on the successive differences
+        // e(n) - e(2n), which cancel it. Uniform steps, no split (the split
+        // of #678 makes the coarse plans uneven). Measured (2026-12-16):
+        // -0.195 / -0.0212 / -0.0091 / -0.0081 % at 25 / 50 / 100 / 200
+        // steps, orders 3.85 and 3.59; past 200 steps the differences reach
+        // the 1e-5 floor of the other errors, so the order is not read
+        // there. 1.7 leaves room under second order.
+        const FlatNvda w;
+        std::vector<Real> e;
+        for (std::size_t n : {25, 50, 100, 200})
+        {
+            pde::SlvPdeSettings st = flat_nvda_settings(200, n, 1.0);
+            st.corrector_iterations = 1;
+            st.max_diffusion_number = 0.0;
+            const auto [err, clamped] = w.atm_error(st);
+            EXPECT_EQ(clamped, 0.0) << n;
+            e.push_back(err);
+            std::printf("%zu steps, one corrector pass: ATM %+.5f %%\n", n, 100 * err);
+        }
+        for (std::size_t k = 0; k + 2 < e.size(); ++k)
+        {
+            const Real order = std::log2(std::abs((e[k] - e[k + 1]) / (e[k + 1] - e[k + 2])));
+            std::printf("steps x2: order %.2f\n", order);
+            EXPECT_GT(order, 1.7);
+        }
+        // Against the lag's first order (ConvergesAtFirstOrderInTime: -0.45 %
+        // at 100 steps), at 100 steps.
+        EXPECT_LT(std::abs(e[1]), 0.05e-2);
     }
 
 } // namespace quantModeling

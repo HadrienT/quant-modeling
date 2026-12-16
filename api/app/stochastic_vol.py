@@ -99,8 +99,26 @@ SLV_PDE_SPOT_STRIDE = 2
 #: two errors cancelling. At 0.5, z = +0.5 on SPY goes from -17.7 / -19.1 /
 #: -15.5 / -10.7 to -15.0 / -16.1 / -12.8 / -8.6 implied-vol bp
 #: (T = 0.052 / 0.066 / 0.085 / 0.114), the long end and the cost unchanged.
-#: 0.2 must not be used: at 1600 cells the long end breaks (#678).
+#: Finer spot grids (cells or concentration) used to break the long end
+#: (#678); the calibration now splits the steps they make too long for its
+#: explicit leverage (max_diffusion_number), so they stay stable at a cost in
+#: steps growing as 1 / dx^2. On this grid SPY and NVDA stay under the bound
+#: (no split, 2026-12-16); a steeper surface may be split, and slower.
 SLV_PDE_X_CONCENTRATION = 0.5
+#: Corrector passes of the PDE's leverage (#694). A step's leverage read off
+#: the density at the step's start lags it by half a step: first order in
+#: the step, -0.27 % at 3 m ATM on this grid under NVDA's Heston (xi 4) and
+#: a flat surface, where SLV is Black-Scholes. One pass re-reads it from the
+#: density averaged over the step, second order: -0.003 % at 3 m. Against
+#: the converged local vol (backward 2D PDE on the leverage, no Monte Carlo
+#: step), 3 m / 6 m / 1 y ATM: NVDA 2026-11-20 -0.35 / -0.23 / -0.12 % to
+#: -0.06 / -0.02 / -0.004 %; SPY 2026-12-04 within 0.03 % either way, its
+#: 3 m 110 % call -0.90 to -0.26 %. Two solves a step: SPY's 4 y from 7.7 s
+#: to 14.7 s, NVDA's 2.2 y from 3.2 s to 6.4 s (loaded server, 2026-12-16).
+#: At the 1/504 pricing step the lag had partly cancelled the SLV Monte
+#: Carlo's own step bias (#672): NVDA's 3 m ATM goes from -0.11 % to +0.18 %
+#: of the converged local vol, a bias that is the step's, not the leverage's.
+SLV_PDE_CORRECTOR_ITERATIONS = 1
 #: The step every SLV price runs on (pricing_service, portfolio_models). The
 #: PDE's leverage is a staircase in time that any step reads; the
 #: measurements above priced at 1/504, the step the particle calibration
@@ -115,8 +133,10 @@ _CACHE_SIZE = 16
 # 6: the forward Fokker-Planck PDE in place of the particles (#454);
 # 7: the PDE's spot grid concentrated at 0.5 (#662);
 # 8: no target past the last expiry with a market forward (#671);
-# 9: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684)
-METHOD = 9
+# 9: the PDE's v grid covering the variance's tail at a large vol of vol (#681);
+# 10: the PDE leverage's corrector pass (#694);
+# 11: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684)
+METHOD = 11
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
@@ -362,6 +382,7 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         steps_per_year=SLV_PDE_STEPS_PER_YEAR,
         x_intervals=SLV_PDE_X_INTERVALS,
         x_concentration=SLV_PDE_X_CONCENTRATION,
+        corrector_iterations=SLV_PDE_CORRECTOR_ITERATIONS,
         # The density moves on the curve SLVSimModel prices on (WP 32 F5).
         **market.curve_kwargs(),
     )
