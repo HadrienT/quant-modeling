@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Counterparty, Instrument } from "@/shared/api";
 import { useTickerClose } from "@/shared/api";
 import type { TradeDraft } from "@/shared/portfolio";
-import { Button, Input, Label } from "@/shared/ui";
+import { Button, Input, Label, Segmented } from "@/shared/ui";
 import type { InitialScript } from "./ScriptFields";
 import { InstrumentPicker, type Picked } from "./InstrumentPicker";
 
@@ -89,20 +89,15 @@ export function TradeForm({
 		// A div, not a form: the derivative's terms are ParamForm's own <form>.
 		<div className="flex flex-col gap-3 rounded-md border border-hairline bg-surface p-4">
 			<div className="flex flex-wrap items-center gap-2">
-				<div role="group" aria-label="Side" className="flex gap-1">
-					{(["buy", "sell"] as const).map((s) => (
-						<Button
-							key={s}
-							type="button"
-							size="sm"
-							variant={side === s ? "primary" : "secondary"}
-							aria-pressed={side === s}
-							onClick={() => setSide(s)}
-						>
-							{s === "buy" ? "Buy" : "Sell"}
-						</Button>
-					))}
-				</div>
+				<Segmented
+					label="Side"
+					options={[
+						{ value: "buy", label: "Buy" },
+						{ value: "sell", label: "Sell" },
+					]}
+					value={side}
+					onChange={setSide}
+				/>
 				{preset && (
 					<span className="text-sm text-ink">{preset.instrument.label}</span>
 				)}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DistributionResponse } from "@/shared/api/types";
 import { formatNumber, formatSigned, ratePct } from "@/shared/format";
+import { Segmented } from "@/shared/ui";
 import { SmileFitChart } from "@/shared/viz";
 import { haganGap, sabrReferenceSeries, smileSeries } from "./distribution";
 
@@ -54,23 +55,13 @@ export function SmilePanel({ data }: { data: DistributionResponse }) {
 			: null;
 	return (
 		<section className="flex flex-col gap-2">
-			<div className="flex flex-wrap gap-1" role="tablist">
-				{all.map((x) => (
-					<button
-						key={x.key}
-						type="button"
-						role="tab"
-						aria-selected={x.key === cur.key}
-						className={`rounded px-2.5 py-1 font-mono text-xs ${
-							x.key === cur.key
-								? "bg-accent text-accent-ink"
-								: "border border-hairline text-ink-secondary"
-						}`}
-						onClick={() => setKey(x.key)}
-					>
-						{x.label}
-					</button>
-				))}
+			<div className="max-w-full self-start">
+				<Segmented
+					label="Smile"
+					options={all.map((x) => ({ value: x.key, label: x.label }))}
+					value={cur.key}
+					onChange={setKey}
+				/>
 			</div>
 			<SmileFitChart
 				title={cur.forward ? "Forward smile" : "Implied volatility smile"}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Portfolio, PnlWindow } from "@/shared/api";
 import { usePortfolioHistory } from "@/shared/api";
+import { Segmented } from "@/shared/ui";
 import { PnlHistoryChart } from "@/shared/viz";
 
 const WINDOWS: PnlWindow[] = ["1M", "3M", "6M", "1Y", "ALL"];
@@ -26,23 +27,13 @@ export function PnlHistory({ pf }: { pf: Portfolio }) {
 
 	return (
 		<div className="flex flex-col gap-2">
-			<div role="group" aria-label="Window" className="flex gap-1 self-end">
-				{WINDOWS.map((w) => (
-					<button
-						key={w}
-						type="button"
-						aria-pressed={w === window}
-						onClick={() => setWindow(w)}
-						className={
-							"rounded-sm border px-2 py-0.5 text-xs " +
-							(w === window
-								? "border-accent bg-accent-soft font-semibold text-accent"
-								: "border-control-border text-ink-secondary hover:text-ink")
-						}
-					>
-						{w}
-					</button>
-				))}
+			<div className="max-w-full self-end">
+				<Segmented
+					label="Window"
+					options={WINDOWS.map((w) => ({ value: w, label: w }))}
+					value={window}
+					onChange={setWindow}
+				/>
 			</div>
 			<PnlHistoryChart
 				points={points}

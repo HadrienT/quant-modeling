@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SimulationModel } from "@/shared/api/types";
-import { Button, LabelText, Select } from "@/shared/ui";
+import { Button, LabelText, Segmented, Select } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { CalibratePanel } from "./CalibratePanel";
 import { ComparePanel } from "./ComparePanel";
@@ -68,17 +68,13 @@ export default function SimulationPage() {
 				</p>
 			</header>
 
-			<div className="flex gap-1 self-start rounded-md border border-hairline p-0.5">
-				{VIEWS.map(([key, label]) => (
-					<button
-						key={key}
-						type="button"
-						className={`rounded px-3 py-1 text-sm ${view === key ? "bg-accent text-accent-ink" : "text-ink-secondary"}`}
-						onClick={() => setView(key)}
-					>
-						{label}
-					</button>
-				))}
+			<div className="max-w-full self-start">
+				<Segmented
+					label="View"
+					options={VIEWS.map(([key, label]) => ({ value: key, label }))}
+					value={view}
+					onChange={setView}
+				/>
 			</div>
 
 			{view === "compare" ? (
@@ -108,36 +104,23 @@ export default function SimulationPage() {
 								</Select>
 							</label>
 
-							<div className="flex gap-1 rounded-md border border-hairline p-0.5">
-								<button
-									type="button"
-									className={`rounded px-3 py-1 text-sm ${
-										mode === "manual"
-											? "bg-accent text-accent-ink"
-											: "text-ink-secondary"
-									}`}
-									onClick={() => setMode("manual")}
-									disabled={model === "local_vol" || model === "slv"}
-									title={
-										model === "local_vol" || model === "slv"
-											? "Calibrated on a ticker's stored option chain only"
-											: undefined
-									}
-								>
-									Manual
-								</button>
-								<button
-									type="button"
-									className={`rounded px-3 py-1 text-sm ${
-										mode === "calibrate"
-											? "bg-accent text-accent-ink"
-											: "text-ink-secondary"
-									}`}
-									onClick={() => setMode("calibrate")}
-								>
-									Calibrate on ticker
-								</button>
-							</div>
+							<Segmented
+								label="Parameters"
+								options={[
+									{
+										value: "manual",
+										label: "Manual",
+										disabled: model === "local_vol" || model === "slv",
+										title:
+											model === "local_vol" || model === "slv"
+												? "Calibrated on a ticker's stored option chain only"
+												: undefined,
+									},
+									{ value: "calibrate", label: "Calibrate on ticker" },
+								]}
+								value={mode}
+								onChange={setMode}
+							/>
 						</div>
 
 						{mode === "calibrate" && <CalibratePanel {...sim} />}
