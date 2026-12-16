@@ -39,9 +39,10 @@ def _req(product, **kw):
 def test_the_widths_are_read_from_the_headers():
     # fractions of the initial level (#376)
     assert pt.get("one-touch").eps == 0.01 and pt.get("one-touch").greeks == "separate"
-    assert (
-        pt.get("ladder-call").eps == 0.003 and pt.get("ladder-call").greeks == "joint"
-    )
+    cvs = pt.get("corridor-variance-swap")
+    assert cvs.eps == 0.003 and cvs.greeks == "joint"
+    # back to separate by the page-error check (#676)
+    assert pt.get("ladder-call").greeks == "separate"
     assert pt.get("european-call").eps is None
 
 
@@ -54,11 +55,13 @@ def test_separate_prices_unsmoothed_and_differentiates_smoothed():
 
 
 def test_joint_prices_and_differentiates_one_smoothed_run():
-    r = ps.price_scripted_product(_req("ladder-call"))
+    r = ps.price_scripted_product(_req("corridor-variance-swap"))
     assert "price and greeks smoothed at +- 0.3 % of the initial level (0.3)" in (
         r.diagnostics
     )
-    hard = ps.price_scripted_product(_req("ladder-call", greeks_method="none"))
+    hard = ps.price_scripted_product(
+        _req("corridor-variance-swap", greeks_method="none")
+    )
     assert abs(r.npv - hard.npv) < 3 * hard.mc_std_error + 1e-9
 
 
