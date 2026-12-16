@@ -80,8 +80,10 @@ namespace quantModeling
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
-                rates_ ? h1hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
-                       : heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_);
+                !rates_ ? heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_)
+                : rates_->approximation == HestonHullWhiteApproximation::H2
+                    ? h2hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
+                    : h1hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_);
             for (std::size_t j = 0; j < s.index.size(); ++j)
             {
                 const std::size_t i = s.index[j];

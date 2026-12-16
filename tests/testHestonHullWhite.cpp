@@ -257,6 +257,52 @@ namespace quantModeling
         EXPECT_LT(move_h1 / move_mc, 1.0);
     }
 
+    TEST(HestonHullWhite, H2HwRemovesH1HwsHighStrikeBiasAtHighEquityRatesCorrelation)
+    {
+        // Grzelak & Oosterlee 2011, section 4.3 and Table 4.1 (kappa 1.2,
+        // theta 0.06 = v0, xi 0.5, rho_{x,v} -0.3, Hull-White lambda 1.2,
+        // eta 0.05, theta_r = r0 = 0.04, T = 10): at rho_{x,r} = 0.8 "the
+        // deterministic approach generates somewhat more bias for high
+        // strikes, whereas the stochastic approach is essentially bias-free".
+        // Measured 2026-12-17 against this model (2^22 paths, dt = 1/48):
+        // H1-HW +0.16 % and +2.08 % at K = 100 and 260, H2-HW -0.009 % and
+        // -0.24 % (standard errors 0.006 % and 0.079 %); the paper's printed
+        // errors are smaller for both (their Monte Carlo's own deviations,
+        // 0.008 to 0.032, are as large as the errors), so only the ordering
+        // is checked here (benchmarks/heston_hull_white_h2.cpp table41).
+        const Date T = kToday + 3650;
+        ScriptModelSpec spec;
+        spec.model = "heston_hull_white";
+        spec.spot = 100.0;
+        spec.heston = HestonParams{0.06, 1.2, 0.06, 0.5, -0.3};
+        spec.hw_mean_reversion = 1.2;
+        spec.hw_sigma = 0.05;
+        spec.hw_rho = 0.8;
+        for (int i = 1; i <= 40; ++i)
+        {
+            spec.curve_times.push_back(0.25 * i);
+            spec.curve_dfs.push_back(orc::vasicek_zcb(1.2, 0.04, 0.05, 0.04, 0.25 * i));
+        }
+        spec.max_dt = 1.0 / 48;
+        const double P = spec.curve_dfs.back(), F = 100.0 / P;
+        const HullWhiteRatesForEquity h1r{1.2, 0.05, 0.8, 0.0};
+        HullWhiteRatesForEquity h2r = h1r;
+        h2r.approximation = HestonHullWhiteApproximation::H2;
+        for (const double K : {100.0, 260.0})
+        {
+            const bool is_call = K >= F; // the out-of-the-money option: less variance, the same bias
+            const auto r = run(is_call ? call(T, K) : put(T, K), spec, 1 << 20);
+            const double h1 = h1hw_cos_prices(F, {K}, 10.0, P, spec.heston, h1r, is_call)[0];
+            const double h2 = h2hw_cos_prices(F, {K}, 10.0, P, spec.heston, h2r, is_call)[0];
+            std::cout << "[hhw] Table 4.1, rho_xr 0.8, K = " << K << (is_call ? " call" : " put") << ": MC "
+                      << r.npv() << " +- " << r.std_error()
+                      << ", H1-HW " << h1 << ", H2-HW " << h2 << "\n";
+            EXPECT_LT(std::abs(h2 - r.npv()), 4.0 * r.std_error()) << "K=" << K;
+            EXPECT_GT(h1 - r.npv(), 8.0 * r.std_error()) << "K=" << K;
+            EXPECT_LT(std::abs(h2 - r.npv()), 0.25 * std::abs(h1 - r.npv())) << "K=" << K;
+        }
+    }
+
     TEST(HestonHullWhite, VanishingVolOfVolIsBlackScholesUnderHullWhite)
     {
         // xi -> 0 with v0 = theta: Black-Scholes at sqrt(theta) under
