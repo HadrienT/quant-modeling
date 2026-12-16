@@ -2001,6 +2001,7 @@ def _closed_form_part(
     return like.model_copy(
         update={
             "npv": c["price"],
+            "script": script,  # the part as priced, not `like`'s (#706)
             "mc_std_error": 0.0,
             "greeks": Greeks(**g),
             "risks": risks,
@@ -2080,7 +2081,11 @@ def _signed_sum(runs, choice) -> PricingResponse:
                 None if any(b is None for b in biases) else sum(abs(b) for b in biases)
             ),
             "discretisation_bias_std_error": None,
-            "script": "\n".join(f"# part: {sign(s)}\n{p}" for s, p, _ in runs),
+            # each part as priced (its dates moved onto the valuation date
+            # by _fix_past), not as rendered LEAD_DAYS ahead (#706)
+            "script": "\n".join(
+                f"# part: {sign(s)}\n{r.script or p}" for s, p, r in runs
+            ),
             "diagnostics": f"signed parts ({len(runs)} runs, one model, the errors in quadrature) || "
             + " || ".join(f"part {sign(s)}: {r.diagnostics}" for s, _, r in runs),
         }
