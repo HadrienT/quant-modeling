@@ -3763,3 +3763,55 @@ hexadecimal floats):
 
 What is left (about 3 %) is within what the inliner moves from one merge to
 the next. Nothing was traded for it: no approximation, the same bits.
+
+## 30. The page's displayed error against the spread across seeds (#689, 2026-12-17)
+
+Batch 14 saw, on 16 seeds, the spread of the Price page's prices about 1.25
+times the error it displays under SLV and 1.1 times under Heston and local
+vol. Measured again on 64 to 640 seeds, the displayed error is right: what
+16 seeds showed was the ratio's own noise (about ±18 % at 16 seeds), and the
+products' AAD prices were then the smoothed run's, which #676 has since
+replaced by the unsmoothed one.
+
+**Set-up.** `pricing_service.price_scripted_product` on the Price page's
+request bodies (`page_requests.json`, 50,000 paths) through the qmharness
+production adapter (AgenticEnv #134), on its flat market: spot 100, r 3 %,
+q 1 %, flat 20 % local vol; Heston v0 = theta = 0.04, kappa 1.5, xi 0.8,
+rho -0.7; SLV on leverage 1. GPU, seeds 1..n, plain (`greeks_method="none"`)
+and AAD requests separately. Ratio = sd of the n prices / rms of the n
+displayed errors (sd / mean of the errors is 1-2 % higher: the mean of a
+16-replicate error is c4(16) = 0.983 of its rms); coverage = share of
+|price - mean of the n prices| < 1.96 x the displayed error.
+
+**What to expect.** Every route's error is an estimate from replicates: 16
+Sobol replicates on the plain route (Heston and SLV price there, with the
+steps halved), 32 a level under local vol's multilevel QMC. A price over its
+own 16-replicate error is a Student t with 15 degrees of freedom, so ±1.96
+covers 93.1 % of the runs (t with 31: 94.1 %), and the standardised errors'
+spread is sqrt(15/13) = 1.074, not 1.
+
+| Model | Seeds x products | Ratio (95 % CI, chi-square) | Coverage ±1.96 (binomial 95 % CI) | sd of z |
+|---|---|---|---|---|
+| Black-Scholes | 64 x 6 | 0.963 [0.899, 1.037] | 93.8 % [90.8, 96.0] | 1.051 |
+| local vol (multilevel QMC) | 64 x 6 | 1.013 [0.946, 1.091] | 93.5 % [90.5, 95.7] | 1.037 |
+| Heston | 256 x 6 | 0.984 [0.950, 1.020] | 93.2 % [91.8, 94.4] | 1.065 |
+| SLV | 256 x 6 | 0.996 [0.962, 1.032] | 93.4 % [92.0, 94.6] | 1.072 |
+
+Products: European call (control), barrier reverse convertible, bonus
+certificate, corridor variance swap, ladder call, reverse convertible. On
+the first 64 seeds the AAD requests give each model's ratio within 0.01 of
+the plain ones (most prices are the plain run's since #676; the corridor
+variance swap and the reverse convertible price their smoothed run, 0.91-1.17
+and 0.84-1.11 cell by cell).
+
+The one cell whose interval left 1 on 64 seeds, the accumulator under local
+vol (1.26 [1.08, 1.53], coverage 88 %), went to 1.041 [0.99, 1.10], coverage
+93.4 %, on 640 seeds. The multilevel run's stopping rule does select its
+error a little: it stops at the first point count whose estimated variance is
+under the target, so a run that stops early on a low estimate shows too small
+an error (the 16 runs of 640 that stopped at 4,096 points showed 0.063 for an
+actual 0.079). A Gaussian model of the rule (32 replicates, the variance
+halving at each doubling) puts the effect at 3-5 % on the ratio, coverage
+93.4-93.9 %; deciding on half the replicates and reporting the other half's
+error removes it (ratio 1.00) but covers 93.1 % (15 degrees of freedom): not
+worth a change of the displayed number. Nothing was changed.
