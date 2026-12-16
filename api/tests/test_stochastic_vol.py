@@ -206,7 +206,11 @@ def test_the_kept_spot_nodes_are_the_coarser_grids():
 )
 def test_the_finer_pde_grid_nests_the_coarser_one():
     """What keep_every_nth_spot relies on, on the real solver: the 400-cell
-    grid's even nodes are the 200-cell grid's, and the time grids agree."""
+    grid's even nodes are the 200-cell grid's. The time grids need not be
+    equal: a finer spot grid may split steps that its diffusion number makes
+    too long (max_diffusion_number, #678; here 104 steps against 187), but
+    they share the horizon, and on this market every coarse step end is a
+    fine one."""
     m = _market()
     h = dict(v0=0.04, kappa=2.0, theta=0.04, xi=0.5, rho=-0.7)
     args = (m.spot, m.rate, m.dividend, h, m.K_grid, m.T_grid, m.sigma_loc_flat)
@@ -214,7 +218,8 @@ def test_the_finer_pde_grid_nests_the_coarser_one():
     fine = sv.qm.calibrate_slv_leverage_pde(*args, steps_per_year=50, x_intervals=400)
     kept = sv.keep_every_nth_spot(fine, 2)
     assert kept["K_grid"] == pytest.approx(coarse["K_grid"], rel=1e-12)
-    assert fine["T_grid"] == coarse["T_grid"]
+    assert fine["T_grid"][-1] == coarse["T_grid"][-1]
+    assert set(coarse["T_grid"]) <= set(fine["T_grid"])
 
 
 # -- No target past the last expiry with a market forward (issue #671) --------
