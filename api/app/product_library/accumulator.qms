@@ -7,7 +7,7 @@
 # param: knock_out = 1.05 | percent | Knock-out level, % of the initial level
 # param: gearing = 2 | number | Shares bought below the strike, per share above
 # eps: 0.003
-# greeks: joint
+# greeks: separate
 #
 # Weekly for six months. Each purchase is marked at the close: its value is
 # (spot - strike) per share, paid on the purchase date. The knock-out is

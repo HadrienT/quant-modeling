@@ -781,8 +781,9 @@ P0, since a displayed figure must be defensible.
     +0.00004. It is back to `separate` (eps 0.3 % kept for its greeks).
     The other `joint` products, against an unsmoothed run in page errors:
     accumulator -1.4, bonus certificate -0.5, barrier reverse convertible
-    -0.4. Re-deriving the split in the page's error is the follow-up issue
-    filed with this note.
+    -0.4. Re-deriving the split in the page's error is #676. The
+    accumulator, which misses the half-an-error rule in the page's error,
+    is back to `separate` too (maintainer's decision, 2026-12-16).
   - **Rule** (unchanged, the vega added): eps minimises the delta's rmse
     among the widths whose vega bias is below 5 %; one run (`joint`) when
     the price moves by less than half an error at that width, or at a
