@@ -684,6 +684,7 @@ size their launches smaller and run slower, but they do not fail. A pause of
 | Boucle de redirection HTTPS | Mode SSL/TLS Cloudflare sur *Flexible* → passer à **Full (strict)**. |
 | Page blanche / JS non exécuté | **Rocket Loader** encore activé → Off. Vider le cache Cloudflare (Caching → Purge Everything). |
 | Violations CSP dans la console | Une ressource externe s'est glissée dans le build. La CSP interdit toute origine tierce — c'est voulu (blueprint WP 14 §3). |
+| CSP violation on an inline script that calls `/cdn-cgi/challenge-platform/` | Cloudflare's JavaScript detections (Bot Fight Mode). The CSP carries a per-response `'nonce-$request_id'` that Cloudflare copies onto the scripts it injects (#511, `web/nginx-security-headers.conf`); check that the response's CSP header still has the nonce and that the page is not cached (`index.html` is `no-store`). Never add `'unsafe-inline'`. |
 | `cloudflared` refuse de démarrer | `CLOUDFLARE_TUNNEL_TOKEN` absent/mauvais dans `.env`. Recopie le jeton depuis la page du tunnel (§3.1). |
 | `https://…` → erreur 1016 / DNS | l'hôte public n'est pas ajouté dans le tunnel (§3.3), ou le DNS de l'ancien site n'a pas été écrasé. |
 | Market en erreur, le reste OK | `data-ingest-postgres` down ou pas sur le réseau `dataplatform`. |
