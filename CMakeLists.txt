@@ -362,6 +362,10 @@ if(QM_BUILD_CLI)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
+  # Issue #664: Grzelak-Oosterlee's H1-HW and H2-HW against the Monte-Carlo
+  # Heston-Hull-White, and what each costs a calibration.
+  add_executable(qm_heston_hull_white_h2 benchmarks/heston_hull_white_h2.cpp)
+  target_link_libraries(qm_heston_hull_white_h2 PRIVATE quantModeling)
   # Issue #494: the scripted Monte Carlo's RQMC standard error over many
   # seeds, against Lewis's exact Heston prices (benchmarks/rqmc_se_study.py).
   add_executable(qm_rqmc_se_study benchmarks/rqmc_se_study.cpp)

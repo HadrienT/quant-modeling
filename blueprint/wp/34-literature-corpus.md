@@ -248,3 +248,81 @@ itself. To adopt it anyway: the DGS5 2-year estimate, wired like rho_{S,r}'s
 switch), for index underlyings only, ideally after H2-HW (Grzelak and Oosterlee
 §4.3) closes the calibration gap. The response's source string and the
 `rho_variance` field description now say this instead of "no stored history".
+
+## 9. Heston-Hull-White: H1-HW against H2-HW (#664, 2026-12-17)
+
+**Status:** *Set aside*: H2-HW is implemented and measured, not adopted as the
+calibration's characteristic function; `calibrate_heston_hull_white` keeps
+H1-HW by default (`HullWhiteRatesForEquity::approximation`). Nothing the site
+shows moves.
+
+Grzelak & Oosterlee 2011 (kbase `grzelak-oosterlee-2011-heston-model-stochastic-interest`,
+§4.1-4.3) replace sqrt(v) in the non-affine cross terms either by its mean
+(H1-HW, §3, what the calibration uses since #616) or by a Gaussian process y
+driven by the variance's Brownian motion with sqrt(v)'s first two moments
+(H2-HW, (4.7)-(4.8), Lemma 4.2). `H2HWCharacteristicFunction`
+(`engines/analytic/heston_hull_white_h1.hpp`) implements it under the
+T-forward measure, extended to rho_{v,r} the way H1-HW is (every sqrt(v)
+becomes y), with the exact moments of sqrt(v) instead of the paper's normal
+approximation (4.9), which has no real value once 4 kappa theta / xi^2 < 1/2
+(SPY's fits, BENCHOP-SLV problem 3). The ODE in E (the coefficient of y) is
+integrated by the exponential trapezoid with Richardson extrapolation on a
+mesh graded at both ends: 128 intervals are within 1.3e-7 of 4096.
+
+Measured against the Monte-Carlo model (`heston_hull_white`, QE, dt = 1/48,
+2^21 or 2^22 paths), implied-vol error in bp
+(`benchmarks/heston_hull_white_h2.cpp`, raw output in
+`benchmarks/results/2026-12-17-664-h2-hw.txt`):
+
+| Case (T = 10 unless stated) | MC s.e. | H1-HW | H2-HW |
+|---|---|---|---|
+| Table 4.1, rho_{x,r} = 0.2, K = 40 to 260 | 0.3-0.5 | -5.7 to +7.2 | -0.0 to +0.6 |
+| Table 4.1, rho_{x,r} = 0.8, K = 40 to 260 | 0.3-1.2 | -18.9 to +24.5 | -4.3 to +2.7 |
+| BENCHOP-SLV 3, rho_{S,r} -0.5, rho_{v,r} +0.5 | 0.7-1.2 | -152 to -117 | -319 to -276 |
+| BENCHOP-SLV 3, rho_{S,r} +0.5, rho_{v,r} -0.5 | 0.7-2.2 | +84 to +115 | -168 to -157 |
+| #616's case (sigma_r 3 %, rho_{S,r} 0.3), xi 0.5, rho_{v,r} -0.5 | 0.4-0.5 | -4.5 to +33.8 | -18.4 to -15.0 |
+| same, xi 1, rho_{v,r} -0.5 | 0.7-0.8 | +16.7 to +44.4 | -21.3 to -10.6 |
+| same, rho_{v,r} +0.5, xi 0.5 or 1 | 0.3-1.2 | +5.3 to +41.8 | no price |
+| SPY-like (sigma_r 1 %, rho_{S,r} 0.278), T = 2 and 10: the 30 cells H2-HW prices | 0.2-1.4 | -10.1 to +14.4 | -1.4 to +6.8 |
+| SPY-like, xi 1, T = 10, rho_{v,r} 0 or +0.5 | 0.5-1.7 | -7.5 to +23.3 | no price |
+
+SPY-like: SPY's Heston fit of 2026-11-18 with rho_{S,v} -0.65, Hull-White
+a = 0.03, sigma_r = 1 % (the API's defaults), SPY's historical rho_{S,r}
+(0.278 on 2026-12-15), xi in {0.5, 1}, rho_{v,r} in {-0.5, 0, 0.5}, strikes
+F exp(-/+1.5 x 0.2 sqrt(T)) and F. Table 4.1: the paper's parameters, K = 40,
+100, 160, 260. The paper's own printed errors (fractions of the price, with
+their Monte Carlo's deviations as large as the errors) cannot be reproduced
+digit for digit; its ordering is (H1-HW biased up at high strikes for
+rho_{x,r} = 0.8, H2-HW within noise), and `testHestonHullWhite.cpp` checks it.
+
+Why it is not adopted, against #664's rule (close the gap at a comparable cost):
+
+1. **H2-HW's function is not a characteristic function everywhere.** Where
+   Var[sqrt(v_t)] stops growing (kappa t large, or v0 > theta), psi = 0, the
+   coefficient E grows like u^2 undamped, and 1/2 psi^2 E^2 near t = 0
+   outgrows Heston's decay: |phi(u)| > 1 from u = 19 to 36 on SPY's fit at
+   xi 1 and T = 10, from u = 14 to 23 on #616's case at rho_{v,r} = +0.5. COS then
+   returns no price at all (overflow), as the "no price" rows show. The
+   paper's (4.9) moments do not help (they are not even real there).
+2. **It does not close the gap where the gap is largest.** BENCHOP-SLV 3
+   (Feller ratio 0.04): both approximations miss by 1 to 3 vol points, H2-HW
+   by 1.5 to 2.1 times H1-HW's; the paper itself notes (§4.1) that at long
+   maturities its normal stand-in for sqrt(v) is only as good as the degrees
+   of freedom 4 kappa theta / xi^2 are large (0.08 here). On #616's rho_{v,r} case, H2-HW turns H1-HW's +44 bp into
+   -21 bp, not into noise.
+3. **Cost** (one thread; the results file's run, other runs on the shared
+   server gave x2.9 to x4.6 per u and x235 per calibration). Per u, H2-HW
+   costs 12.6-14.5 us against H1-HW's 3.4-4.2 us (x3.1 to x4.3), its set-up
+   140-233 us against 19-23 us. A 30-quote surface takes 33 ms against
+   1.25 ms (x26: more COS terms, presumably, since COS doubles them while
+   |phi(omega_N)| / omega_N^2 > 1e-12 and H2-HW's tail is slower; not
+   instrumented) and a whole calibration 25.8 s against 0.087 s (x296), on
+   #616's case with rho_{v,r} = 0.
+
+Where it gives prices (the site's sigma_r = 1 %, except xi 1 at T = 10), H2-HW
+is the more accurate (SPY-like: within 7 bp where H1-HW reaches 14 bp on the
+same cells, 23 bp on all), but those H1-HW errors are already of the order of
+a long-dated quote's bid-ask. A lead for later, if
+rho_{v,r} matters: a mean-reverting y (an Ornstein-Uhlenbeck process can
+match a *decreasing* Var[sqrt(v)], which a driftless-in-y Gaussian cannot),
+which would keep psi > 0 and the function bounded.

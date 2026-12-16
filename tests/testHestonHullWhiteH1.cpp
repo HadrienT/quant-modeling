@@ -181,4 +181,127 @@ namespace quantModeling
         EXPECT_LE(fit.params.rho, band.hi);
         EXPECT_THROW(calibrate_heston_hull_white(quotes, spot, rate, dividend, {0.05, 0.01, 1.0, 0.0}), InvalidInput);
     }
+
+    // ---- H2-HW (issue 664): Grzelak & Oosterlee's stochastic approximation ----
+
+    TEST(HestonHullWhiteH2, IsHestonWithoutRateVolAndH1WithoutRatesCorrelations)
+    {
+        // sigma_r = 0: the forward is Heston's whatever the correlations.
+        // rho_{S,r} = rho_{v,r} = 0: Heston times an independent bond, where
+        // H1-HW is exact; BENCHOP-SLV problem 3 to its published digits.
+        const double T = 3.0, P = std::exp(-0.03 * T), F = 104.0;
+        const HestonParams h{0.05, 1.2, 0.06, 0.7, -0.6};
+        const std::vector<double> strikes{60.0, 104.0, 170.0};
+        const auto heston = heston_cos_prices(F, strikes, T, P, h, true);
+        const auto h2 = h2hw_cos_prices(F, strikes, T, P, h, {0.04, 0.0, 0.4, -0.3}, true);
+        for (std::size_t k = 0; k < strikes.size(); ++k)
+            EXPECT_NEAR(h2[k], heston[k], 1e-13 * heston[k]) << "K=" << strikes[k];
+
+        const double P3 = orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, 10.0);
+        const HestonParams p3{0.04, 0.5, 0.04, 1.0, -0.9};
+        const double published[3] = {35.437896876285350, 54.728065308229503, 75.397596834993621};
+        const double spots[3] = {75, 100, 125};
+        for (int i = 0; i < 3; ++i)
+        {
+            const double h1 = h1hw_cos_prices(spots[i] / P3, {100.0}, 10.0, P3, p3, {0.08, 0.09, 0.0, 0.0}, true)[0];
+            const double h2v = h2hw_cos_prices(spots[i] / P3, {100.0}, 10.0, P3, p3, {0.08, 0.09, 0.0, 0.0}, true)[0];
+            EXPECT_NEAR(h2v, h1, 1e-14 * h1) << "S0=" << spots[i];
+            EXPECT_NEAR(h2v, published[i], 2e-8 * published[i]) << "S0=" << spots[i];
+        }
+    }
+
+    TEST(HestonHullWhiteH2, PsiMatchesTheVarianceOfSqrtV)
+    {
+        // psi^2 = d/dt Var[sqrt(v_t)]: psi(0)^2 = xi^2 / 4 (Ito on sqrt(v)),
+        // and its integral is E[v_t] - E[sqrt(v_t)]^2. 40-point Gauss-Legendre
+        // on [0, t] against the closed form: 1.2e-7 relative at t = 0.5
+        // (measured 2026-12-17), the central difference inside psi (step
+        // 1e-3 t, truncation ~1e-7), hence 5e-7.
+        const HestonParams h{0.04, 1.5, 0.05, 0.4, -0.5};
+        EXPECT_DOUBLE_EQ(H2HWCharacteristicFunction::sqrt_variance_variance_rate(h, 0.0), 0.04);
+        EXPECT_NEAR(H2HWCharacteristicFunction::sqrt_variance_variance_rate(h, 1e-6), 0.04, 1e-6);
+        // 20-point Gauss-Legendre, the positive half (the H1-HW quadrature's).
+        const double x[10] = {0.0765265211334973, 0.2277858511416451, 0.3737060887154195, 0.5108670019508271,
+                              0.6360536807265150, 0.7463319064601508, 0.8391169718222188, 0.9122344282513259,
+                              0.9639719272779138, 0.9931285991850949};
+        const double w[10] = {0.1527533871307258, 0.1491729864726037, 0.1420961093183820, 0.1316886384491766,
+                              0.1181945319615184, 0.1019301198172404, 0.0832767415767048, 0.0626720483341091,
+                              0.0406014298003869, 0.0176140071391521};
+        for (const double t : {0.5, 2.0})
+        {
+            double integral = 0.0;
+            for (int half = 0; half < 2; ++half) // [0, t/2] and [t/2, t]
+            {
+                const double m = 0.25 * t + 0.5 * t * half, r = 0.25 * t;
+                for (int i = 0; i < 10; ++i)
+                    for (const double s : {-1.0, 1.0})
+                        integral += r * w[i] * H2HWCharacteristicFunction::sqrt_variance_variance_rate(h, m + s * r * x[i]);
+            }
+            const double ev = h.theta + (h.v0 - h.theta) * std::exp(-h.kappa * t);
+            const double phi = heston_expected_sqrt_variance(h.v0, h.kappa, h.theta, h.xi, t);
+            std::cout << "[h2hw] t = " << t << ": int psi^2 relative error " << integral / (ev - phi * phi) - 1.0
+                      << "\n";
+            EXPECT_NEAR(integral, ev - phi * phi, 5e-7 * (ev - phi * phi)) << "t=" << t;
+        }
+    }
+
+    TEST(HestonHullWhiteH2, MeshConvergesAndPutCallParityHolds)
+    {
+        // The exponential trapezoid with Richardson extrapolation: the
+        // default 128 intervals against 2048 (against 4096 in the bench,
+        // measured 2026-12-16: 1.3e-7
+        // (BENCHOP-SLV 3 with rho_{S,r} = -0.5, rho_{v,r} = 0.5) and 3.5e-8
+        // (Grzelak-Oosterlee's Table 4.1 at rho_{x,r} = 0.8) relative,
+        // fourth order from 64 intervals on (benchmarks/heston_hull_white_h2.cpp mesh).
+        struct Case
+        {
+            HestonParams h;
+            HullWhiteRatesForEquity r;
+            double T, P;
+        };
+        const Case cases[] = {
+            {{0.04, 0.5, 0.04, 1.0, -0.9}, {0.08, 0.09, -0.5, 0.5}, 10.0, orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, 10.0)},
+            {{0.06, 1.2, 0.06, 0.5, -0.3}, {1.2, 0.05, 0.8, 0.0}, 10.0, orc::vasicek_zcb(1.2, 0.04, 0.05, 0.04, 10.0)},
+        };
+        for (const Case &c : cases)
+        {
+            const double F = 100.0 / c.P;
+            const std::vector<double> strikes{0.5 * F, F, 2.0 * F};
+            const H2HWCharacteristicFunction fine(c.h, c.r, c.T, 2048);
+            const auto ref = cos_prices([&fine](Real u)
+                                        { return fine(u); }, F, strikes, c.P, true);
+            const auto calls = h2hw_cos_prices(F, strikes, c.T, c.P, c.h, c.r, true);
+            const auto puts = h2hw_cos_prices(F, strikes, c.T, c.P, c.h, c.r, false);
+            for (std::size_t k = 0; k < strikes.size(); ++k)
+            {
+                EXPECT_NEAR(calls[k], ref[k], 3e-7 * ref[k]) << "K/F=" << strikes[k] / F;
+                EXPECT_NEAR(calls[k] - puts[k], c.P * (F - strikes[k]), 1e-10 * F) << "K/F=" << strikes[k] / F;
+            }
+        }
+        EXPECT_THROW(H2HWCharacteristicFunction(cases[0].h, cases[0].r, 10.0, 127), InvalidInput);
+    }
+
+    TEST(HestonHullWhiteH2, IsNoCharacteristicFunctionOnceVarianceOfSqrtVStopsGrowing)
+    {
+        // H2-HW's stand-in for sqrt(v) is Gaussian with psi^2 = d/dt
+        // Var[sqrt(v_t)], floored at 0. Where Var[sqrt(v)] has saturated
+        // (kappa t large) or decreases (v0 > theta), psi = 0: E grows like
+        // u^2 undamped there, then 1/2 psi^2 E^2 near t = 0 outgrows Heston's
+        // decay, and |phi(u)| exceeds 1 -- no distribution has that. On SPY's
+        // fit (kappa 3.31) at T = 10 it does from u = 40 (|phi| ~ 2e3,
+        // measured 2026-12-16); on Grzelak-Oosterlee's Table 4.1 (kappa 1.2,
+        // v0 = theta, rho_{x,r} = 0.8) only from u = 272, past what COS reads
+        // at T = 10. This is why the calibration keeps H1-HW (issue 664).
+        const HestonParams spy{0.0485, 3.31, 0.0374, 1.0, -0.65};
+        const HullWhiteRatesForEquity r{0.03, 0.01, 0.278, 0.0};
+        EXPECT_LT(H2HWCharacteristicFunction::sqrt_variance_variance_rate(spy, 1.0), 0.0);
+        const H2HWCharacteristicFunction h2(spy, r, 10.0);
+        const H1HWCharacteristicFunction h1(spy, r, 10.0);
+        EXPECT_GT(std::abs(h2(40.0)), 1.0);
+        EXPECT_LT(std::abs(h1(40.0)), 1e-30);
+        const H2HWCharacteristicFunction table41({0.06, 1.2, 0.06, 0.5, -0.3}, {1.2, 0.05, 0.8, 0.0}, 10.0);
+        for (double u = 0.5; u <= 250.0; u += 0.5)
+            ASSERT_LE(std::abs(table41(u)), 1.0 + 1e-12) << "u=" << u;
+        EXPECT_GT(std::abs(table41(280.0)), 1.0);
+    }
 } // namespace quantModeling

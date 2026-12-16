@@ -11,6 +11,16 @@
 namespace quantModeling
 {
 
+    /// Which of Grzelak & Oosterlee's affine approximations of
+    /// Heston-Hull-White prices a quote: H1-HW (sqrt(v) replaced by its mean,
+    /// section 3) or H2-HW (by a Gaussian process with its two moments,
+    /// section 4).
+    enum class HestonHullWhiteApproximation
+    {
+        H1,
+        H2
+    };
+
     /// The Hull-White short rate and its two correlations, as the H1-HW
     /// approximation reads them (the curve itself only sets the forward and
     /// the discount factor: see h1hw_log_forward_characteristic_function).
@@ -20,6 +30,8 @@ namespace quantModeling
         Real sigma = 0.01;          ///< sigma_r
         Real rho_spot = 0.0;        ///< rho_{S,r}
         Real rho_variance = 0.0;    ///< rho_{v,r}
+        /// The approximation calibrate_heston_hull_white prices with.
+        HestonHullWhiteApproximation approximation = HestonHullWhiteApproximation::H1;
     };
 
     /**
@@ -69,6 +81,70 @@ namespace quantModeling
         std::vector<Real> tau_;     ///< quadrature nodes of the rho_{v,r} integral
         std::vector<Real> w_b_phi_; ///< weight x B(tau) x phi(T - tau)
     };
+
+    /**
+     * The same characteristic function in Grzelak & Oosterlee's H2-HW
+     * approximation (SIAM J. Financial Math. 2, 2011, section 4): sqrt(v) in
+     * the cross terms is replaced not by its mean but by a Gaussian process
+     * y driven by the variance's own Brownian motion,
+     *
+     *   dy = mu(t) dt + psi(t) dW_v,  y_0 = sqrt(v_0),
+     *   mu = d/dt E[sqrt(v_t)],  psi^2 = d/dt Var[sqrt(v_t)]   (their 4.7-4.8),
+     *
+     * which matches sqrt(v_t)'s first two moments at every t. The moments are
+     * the exact ones here (E[sqrt(v)] from heston_expected_sqrt_variance, E[v]
+     * in closed form), not the paper's normal approximation (4.9), which is
+     * undefined once 4 kappa theta / xi^2 < 1/2 (BENCHOP-SLV problem 3:
+     * 0.08); psi^2 is floored at 0 where Var[sqrt(v)] decreases.
+     *
+     * The state (ln F, v, y) is affine. With E(u, tau) the coefficient of y
+     * and C(u, tau) Heston's of v (tau = T - t), the paper's Lemma 4.2 under
+     * the T-forward measure and extended to rho_{v,r} reads
+     *
+     *   dE/dtau = sigma_r B (rho_{S,r} iu (iu - 1) + rho_{v,r} xi (iu - 1) C)
+     *             + psi (rho_{S,v} iu + xi C) E,                    E(0) = 0,
+     *   ln phi_H2HW(u) = ln phi_Heston(u) + 1/2 iu (iu - 1) sigma_r^2 int_0^T B^2
+     *     + int_0^T [ E[sqrt(v_{T-tau})] dE/dtau + 1/2 psi^2 E^2
+     *                 + rho_{v,r} sigma_r B psi iu E ] dtau,
+     *
+     * after an integration by parts that trades mu for E[sqrt(v)]. With
+     * psi = 0 it is H1-HW (H1HWCharacteristicFunction); with rho_{v,r} = 0 it
+     * is the paper's Lemma 4.2 (their dW^sigma is our dW_v, zeta =
+     * rho_{S,v}). E is integrated by the exponential trapezoid rule (the
+     * psi xi C E term is stiff at large u) on a mesh graded towards both
+     * ends, tau = T (s - sin(2 pi s) / (2 pi)): C turns within ~1 / |D| of
+     * tau = 0, and the moments of sqrt(v) move fastest near t = 0.
+     */
+    class H2HWCharacteristicFunction
+    {
+      public:
+        /// `intervals`: the mesh of the E and A integrals (2nd order; the
+        /// default keeps the price within 1e-8 relative on the tests' cases).
+        H2HWCharacteristicFunction(const HestonParams &heston, const HullWhiteRatesForEquity &rates, Real ttm,
+                                   std::size_t intervals = 128);
+
+        std::complex<Real> operator()(Real u) const;
+
+        /// psi(t)^2 = d/dt Var[sqrt(v_t)] before the floor at 0, exposed for
+        /// the tests (psi(0)^2 = xi^2 / 4 by Ito's lemma on sqrt(v)).
+        static Real sqrt_variance_variance_rate(const HestonParams &heston, Real t);
+
+      private:
+        HestonParams heston_;
+        HullWhiteRatesForEquity rates_;
+        Real ttm_;
+        Real int_b2_ = 0.0;     ///< int_0^T B^2
+        std::vector<Real> tau_; ///< mesh nodes, 0 to T
+        std::vector<Real> b_;   ///< B(tau)
+        std::vector<Real> phi_; ///< E[sqrt(v_{T - tau})]
+        std::vector<Real> psi_; ///< psi(T - tau)
+    };
+
+    /// European prices under H2-HW by the COS method, as h1hw_cos_prices.
+    std::vector<Real> h2hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
+                                      Real discount_factor, const HestonParams &heston,
+                                      const HullWhiteRatesForEquity &rates, bool is_call,
+                                      const HestonCOSSettings &settings = {});
 
     /// European prices under H1-HW by the COS method (cos_prices): one
     /// maturity, several strikes; `forward` = S e^{-qT} / P(0, T),
