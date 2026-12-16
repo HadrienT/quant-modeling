@@ -7,6 +7,7 @@
 #include "quantModeling/models/lazy_labels.hpp"
 #include "quantModeling/models/equity/correlation_factor.hpp"
 #include "quantModeling/models/equity/local_vol_step_aad.hpp"
+#include "quantModeling/models/device_model.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
@@ -38,7 +39,11 @@ namespace quantModeling
      * (add_monitoring_steps with max_dt), n draws per step, mixed by the
      * correlation factor like MultiAssetBSSimModel's.
      *
-     * CPU only: describe_device declines, and the script engine says so.
+     * On the GPU (#644): describe_device gives the device each asset's grid
+     * and the correlation factor, and the script IR steps the model as
+     * generate_path does -- the draws mixed by the factor's full rows, then
+     * mc::local_vol_step on each asset's grid -- so the scripts' kernels
+     * price it and their per-path adjoint gives every risk below.
      * Every grid value is a parameter (labels "lvol[i:a,b]", asset i, grid
      * point (a, b)), so simulate_aad reports each asset's local vegas.
      */
@@ -158,6 +163,46 @@ namespace quantModeling
         std::unique_ptr<ISimulationModel<T>> clone() const override
         {
             return std::make_unique<MultiAssetLocalVolSimModel<T>>(*this);
+        }
+
+        /// The device's description (#644): local vol on n grids, the
+        /// correlation factor row-major, every step drawing its n gaussians.
+        bool describe_device(DeviceModel &d) const override
+        {
+            if constexpr (!std::is_same_v<T, Real>)
+                return false;
+            else
+            {
+                const std::size_t n = s0_.size();
+                if (n > 1 && chol_.rows() != static_cast<Eigen::Index>(n))
+                    return false;
+                d = DeviceModel{};
+                d.kind = DeviceModel::Kind::LocalVol;
+                d.n_assets = static_cast<int>(n);
+                d.r = r_;
+                d.q = q_[0];
+                d.s0 = s0_;
+                d.divs = q_;
+                for (std::size_t a = 0; a < n; ++a)
+                    for (std::size_t c = 0; c < n; ++c)
+                        d.chol.push_back(chol_(static_cast<Eigen::Index>(a), static_cast<Eigen::Index>(c)));
+                for (const Surface &s : surfaces_)
+                {
+                    d.K.insert(d.K.end(), s.K_grid.begin(), s.K_grid.end());
+                    d.T_grid.insert(d.T_grid.end(), s.T_grid.begin(), s.T_grid.end());
+                    d.grid.insert(d.grid.end(), s.sigma_loc.begin(), s.sigma_loc.end());
+                    d.grid_nK.push_back(static_cast<int>(s.K_grid.size()));
+                    d.grid_nT.push_back(static_cast<int>(s.T_grid.size()));
+                }
+                d.t = sim_timeline_;
+                d.draws.assign(sim_timeline_.size(), 1);
+                d.event.clear();
+                for (const std::ptrdiff_t e : event_index_of_step_)
+                    d.event.push_back(static_cast<int>(e));
+                d.factors = static_cast<int>(n);
+                d.stride = static_cast<int>(n);
+                return true;
+            }
         }
 
         /// Log-Euler is exact in mean: S_i(t) / N(t) is a martingale on the

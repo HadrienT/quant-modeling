@@ -136,6 +136,8 @@ namespace quantModeling::scripting::ir
         Up,   ///< clamp01((a + b) / (2 b)): the degree of a > 0, half-width b
         Tent, ///< clamp01(1 - |a| / b): the degree of a = 0, half-width b
         // ── the model's grid (local vol): parameters Theta[grid0 ...] ───────
+        // x is the asset whose grid (local vol on several assets, #644; 0
+        // for one), for GridVol, GridSlope, GridAccum and GridCurv.
         GridVol,   ///< the local vol at spot a and time b: bilinear, floored (mc::local_vol_bilinear)
         GridSlope, ///< its slope in the spot (0 outside the strikes and where the floor binds)
         GridAccum, ///< a statement: adjoint a of the vol at (spot b, time c), added to its four corners
@@ -537,6 +539,12 @@ namespace quantModeling::scripting::ir
         }
     } // namespace detail
 
+    /// Ints per asset of a multi-grid table (Frame::grid_table,
+    /// PathData::grid_table): first strike, strikes, first time, times,
+    /// first value in theta. The strike nodes' slope coefficients of grid a
+    /// start at 3 x its first strike.
+    inline constexpr int kGridTableCols = 5;
+
     /**
      * @brief What a block runs against: the memory behind each class of
      *        input and output. A null pointer is a class the block does not
@@ -572,8 +580,24 @@ namespace quantModeling::scripting::ir
         const Real *grid_T = nullptr;
         int grid_nT = 0;
         int grid0 = 0;
+        /// Local vol on several assets (#644): grid a > 0 per
+        /// PathData::grid_table, kGridTableCols ints an asset -- its first
+        /// strike and its count, its first time and its count (into grid_K
+        /// and grid_T), its first value in theta. Null: one grid, the above
+        /// (asset 0's, always).
+        const std::int32_t *grid_table = nullptr;
 
         mc::GridView<Real> grid() const { return {grid_K, grid_nK, grid_T, grid_nT, theta + grid0}; }
+        /// The grid of asset `a` (an instruction's x): the above for 0.
+        mc::GridView<Real> grid(int a) const
+        {
+            if (a == 0 || !grid_table)
+                return grid();
+            const std::int32_t *g = grid_table + kGridTableCols * a;
+            return {grid_K + g[0], g[1], grid_T + g[2], g[3], theta + g[4]};
+        }
+        /// Where grid a's values start in theta.
+        int grid0_of(int a) const { return a == 0 || !grid_table ? grid0 : grid_table[kGridTableCols * a + 4]; }
     };
 
     /**
@@ -733,16 +757,17 @@ namespace quantModeling::scripting::ir
                     break;
 
                 case Op::GridVol:
-                    r = mc::local_vol_bilinear<Real>(f.grid(), a, c);
+                    r = mc::local_vol_bilinear<Real>(f.grid(static_cast<int>(in.x)), a, c);
                     break;
                 case Op::GridSlope:
-                    r = grid_slope(f.grid(), a, c);
+                    r = grid_slope(f.grid(static_cast<int>(in.x)), a, c);
                     break;
                 case Op::GridAccum: // adjoint a of the vol at (spot b, time c)
-                    grid_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint, f.theta_stride, f.grid0);
+                    grid_accumulate(f.grid(static_cast<int>(in.x)), c, val[in.c], a, f.theta_adjoint, f.theta_stride,
+                                    f.grid0_of(static_cast<int>(in.x)));
                     continue;
                 case Op::GridCurv:
-                    r = grid_curvature(f.grid(), a, c);
+                    r = grid_curvature(f.grid(static_cast<int>(in.x)), a, c);
                     break;
                 case Op::GridAccumDir: // into the Hessian's row of direction x
                     grid_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint_tangent + static_cast<int>(in.x),

@@ -335,7 +335,8 @@ namespace quantModeling
                 // coarse step -- and its kernel combines them (WP 26 §26.2).
                 // Local vol, compiled kernels, a script with step quantities.
                 if (s.coarse_conditioning && product_.program().has_monitor &&
-                    dm_coarse_.kind == DeviceModel::Kind::LocalVol && gpu::script_jit_enabled() &&
+                    dm_coarse_.kind == DeviceModel::Kind::LocalVol && dm_coarse_.n_assets == 1 &&
+                    gpu::script_jit_enabled() &&
                     dm_coarse_.t.size() == lc.times.size() && lf.times.size() == 2 * lc.times.size())
                 {
                     dm_coarse_.half_share.resize(lc.times.size());

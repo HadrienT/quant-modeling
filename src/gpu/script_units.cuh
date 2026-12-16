@@ -40,6 +40,10 @@ struct QmFrame
     void *hint; // the path's mc::GridHint: its last grid indices
     const double *gS; // the strike nodes' slope coefficients (GridView::slope)
     double *lpil;     // the forward curve's pillars' adjoints, this path's (#361, #560)
+    /// Local vol on several assets (#644): per asset, its grid's first
+    /// strike and count, first time and count, first value in th
+    /// (ir::kGridTableCols ints); null for one grid.
+    const int *gA;
 };
 
 namespace quantModeling::gpu::detail
@@ -157,6 +161,7 @@ namespace quantModeling::gpu::detail
         const Real *grid_T = nullptr;
         int grid_nK = 0, grid_nT = 0, grid0 = 0;
         const double *grid_slope = nullptr; ///< GridView::slope
+        const int *grid_table = nullptr;    ///< several assets' grids (ir::PathData::grid_table), or null
 
         mc::SpotControls controls;
 

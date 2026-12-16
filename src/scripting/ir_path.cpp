@@ -17,10 +17,11 @@ namespace quantModeling::scripting::ir
         {
             case DeviceModel::Kind::BlackScholes:
                 return "";
-            case DeviceModel::Kind::LocalVol:
+            case DeviceModel::Kind::LocalVol: // one grid per asset (#644)
+                return n_assets >= 1 && n_assets <= mc::ScriptLimits::kAssets ? "" : "too many underlyings";
             case DeviceModel::Kind::Heston:
             case DeviceModel::Kind::SLV:
-                return n_assets == 1 ? "" : "local vol, Heston and SLV have one underlying";
+                return n_assets == 1 ? "" : "Heston and SLV have one underlying";
         }
         return "unknown model";
     }
@@ -116,12 +117,26 @@ namespace quantModeling::scripting::ir
                 l.step_cols = risk ? 2 : 2 * n;
                 break;
             case DeviceModel::Kind::LocalVol:
-                l.n_model = 1;
-                l.factors = 1;
-                l.th_spot = 0, l.th_rate = 1, l.th_div = 2;
-                l.n_theta = l.n_risks = 3;
-                l.th_grid = 3;
-                l.step_cols = 3;
+                if (n == 1)
+                {
+                    l.n_model = 1;
+                    l.factors = 1;
+                    l.th_spot = 0, l.th_rate = 1, l.th_div = 2;
+                    l.n_theta = l.n_risks = 3;
+                    l.th_grid = 3;
+                    l.step_cols = 3;
+                    break;
+                }
+                // Several assets (#644), MultiAssetLocalVolSimModel's label
+                // order: rate, the spots, the dividends, then each asset's
+                // grid in turn; the correlation factor in the step row.
+                l.n_model = n;
+                l.factors = n;
+                l.th_rate = 0, l.th_spot = 1, l.th_div = 1 + n;
+                l.n_theta = l.n_risks = 1 + 2 * n;
+                l.th_grid = l.n_theta;
+                l.chol_col0 = 3;
+                l.step_cols = 3 + n * n;
                 break;
             case DeviceModel::Kind::Heston:
             case DeviceModel::Kind::SLV:
@@ -164,14 +179,14 @@ namespace quantModeling::scripting::ir
         }
         if (half)
         {
-            if (kind != DeviceModel::Kind::LocalVol)
+            if (kind != DeviceModel::Kind::LocalVol || n_assets != 1)
                 throw InvalidInput("script IR: the coarse path's conditioning on the fine one runs under local vol");
             l.half = true;
             l.half_col = l.step_cols++;
         }
         if (milstein)
         {
-            if (kind != DeviceModel::Kind::LocalVol)
+            if (kind != DeviceModel::Kind::LocalVol || n_assets != 1)
                 throw InvalidInput("script IR: Milstein before the dates is local vol's");
             if (risk)
                 throw InvalidInput("script IR: Milstein's risks run on the CPU's tape (the IR does not differentiate "
@@ -181,6 +196,8 @@ namespace quantModeling::scripting::ir
         }
         if (curve)
         {
+            if (kind == DeviceModel::Kind::LocalVol && n_assets != 1)
+                throw InvalidInput("script IR: local vol on several underlyings steps on a flat rate");
             l.curve = true;
             if (kind != DeviceModel::Kind::BlackScholes || risk)
                 l.carry_col = l.step_cols++;
@@ -594,85 +611,112 @@ namespace quantModeling::scripting::ir
                     }
                     break;
                 case DeviceModel::Kind::LocalVol:
-                {
-                    const std::int32_t S = state(0);
-                    const std::int32_t sig = b.value(Op::GridVol, S, data(0));
-                    const std::int32_t drift =
-                        b.mul(b.sub(b.sub(rate(), theta(l.th_div)), b.mul(b.mul(b.constant(0.5), sig), sig)),
-                              data(1));
-                    const std::int32_t vol_sqrt_dt = b.mul(sig, data(2));
-                    // drift + sd z, and with Milstein before the dates (#371),
-                    // on a step that reaches no date, Milstein's term
-                    // 1/2 sigma (S dsigma/dS) dt (z^2 - 1), as
-                    // mc::local_vol_milstein_step: in a region on the step
-                    // row's flag, the same for every path of a step.
-                    const auto log_return = [&](std::int32_t z)
+                    if (n > 1)
                     {
-                        const std::int32_t x = b.add(drift, b.mul(vol_sqrt_dt, z));
-                        if (!l.milstein)
-                            return x;
-                        const std::int32_t head = b.raw(Op::If, data(l.mil_col));
-                        b.open_scope();
-                        const std::int32_t slope = b.value(Op::GridSlope, S, data(0));
-                        const std::int32_t correction =
-                            b.mul(b.mul(b.mul(b.mul(b.constant(0.5), sig), b.mul(S, slope)), data(1)),
-                                  b.sub(b.mul(z, z), b.constant(1.0)));
-                        const std::int32_t xm = b.add(x, correction);
-                        b.close_scope();
-                        const std::int32_t mid = b.raw(Op::Else, head);
-                        const std::int32_t end = b.raw(Op::EndIf, head);
-                        b.at(mid).c = end;
-                        b.at(head).b = mid;
-                        b.at(head).c = end;
-                        return b.raw(Op::Phi, xm, x, head);
-                    };
-                    std::int32_t S_next = -1;
-                    if (!l.knock_out)
-                        S_next = b.mul(S, exp(log_return(draw(0))));
-                    else if (!l.half) // LocalVolSimModel: local_vol_step on the conditioned draw
-                        S_next = b.mul(S, exp(log_return(knock_out(draw(0), [&]
-                                                                   { return b.value(Op::Log, S); }, drift, vol_sqrt_dt))));
-                    else
-                    {
-                        // A coarse path conditioned on the fine one: only the
-                        // part of the step after the fine sub-step a is
-                        // conditioned, from S e^{drift w + sd a}, with the
-                        // fine path's own last draw (z - a) / sqrt(1 - w).
-                        // The CPU model conditions a step whose share w < 1
-                        // and takes w = a = 0 otherwise; so does this one.
-                        const std::int32_t S_plain = b.mul(S, exp(log_return(draw(0))));
-                        const std::vector<std::int32_t> v = on_knock_out_step(
-                            [&]
-                            {
-                                const std::int32_t split = b.value(Op::Lt, half_w, b.constant(1.0));
-                                const std::int32_t w = b.select(split, half_w, b.constant(0.0));
-                                const std::int32_t a = b.select(split, half_a, b.constant(0.0));
-                                const std::int32_t rest = b.sub(b.constant(1.0), w);
-                                const std::int32_t S_start =
-                                    b.mul(S, exp(b.add(b.mul(drift, w), b.mul(vol_sqrt_dt, a))));
-                                const std::int32_t mean = b.mul(drift, rest);
-                                const std::int32_t sd = b.mul(vol_sqrt_dt, b.value(Op::Sqrt, rest));
-                                const std::int32_t z2 = b.div(b.sub(draw(0), a), b.value(Op::Sqrt, rest));
-                                const std::vector<std::int32_t> c =
-                                    conditioned_draw(z2, b.value(Op::Log, S_start), mean, sd);
-                                return std::vector<std::int32_t>{b.mul(S_start, exp(b.add(mean, b.mul(sd, c[0])))),
-                                                                 c[1]};
-                            },
-                            {S_plain, ko_one});
-                        S_next = v[0];
-                        out(l.ko(), v[1]);
+                        // MultiAssetLocalVolSimModel::generate_path (#644):
+                        // z = chol u, the full rows (acc = 0.0; acc +=
+                        // chol * u), then mc::local_vol_step on each asset's
+                        // own grid (the instruction's x) and dividend.
+                        std::int32_t z[mc::ScriptLimits::kAssets];
+                        for (int a = 0; a < n; ++a)
+                        {
+                            z[a] = b.constant(0.0);
+                            for (int c = 0; c < n; ++c)
+                                z[a] = b.add(z[a], b.mul(data(l.chol_col0 + a * n + c), draw(c)));
+                        }
+                        for (int a = 0; a < n; ++a)
+                        {
+                            const std::int32_t S = state(a);
+                            const std::int32_t sig = b.value(Op::GridVol, S, data(0), static_cast<double>(a));
+                            const std::int32_t drift =
+                                b.mul(b.sub(b.sub(rate(), theta(l.th_div + a)), b.mul(b.mul(b.constant(0.5), sig), sig)),
+                                      data(1));
+                            const std::int32_t vol_sqrt_dt = b.mul(sig, data(2));
+                            const std::int32_t S_next = b.mul(S, exp(b.add(drift, b.mul(vol_sqrt_dt, z[a]))));
+                            out(a, S_next);
+                            last(a, S, drift, vol_sqrt_dt);
+                        }
+                        break;
                     }
-                    out(0, S_next);
-                    last(0, S, drift, vol_sqrt_dt);
-                    if (l.n_surv > 0)
                     {
-                        if (l.half)
-                            survive_through_midpoint(S, S_next, drift, vol_sqrt_dt);
+                        const std::int32_t S = state(0);
+                        const std::int32_t sig = b.value(Op::GridVol, S, data(0));
+                        const std::int32_t drift =
+                            b.mul(b.sub(b.sub(rate(), theta(l.th_div)), b.mul(b.mul(b.constant(0.5), sig), sig)),
+                                  data(1));
+                        const std::int32_t vol_sqrt_dt = b.mul(sig, data(2));
+                        // drift + sd z, and with Milstein before the dates (#371),
+                        // on a step that reaches no date, Milstein's term
+                        // 1/2 sigma (S dsigma/dS) dt (z^2 - 1), as
+                        // mc::local_vol_milstein_step: in a region on the step
+                        // row's flag, the same for every path of a step.
+                        const auto log_return = [&](std::int32_t z)
+                        {
+                            const std::int32_t x = b.add(drift, b.mul(vol_sqrt_dt, z));
+                            if (!l.milstein)
+                                return x;
+                            const std::int32_t head = b.raw(Op::If, data(l.mil_col));
+                            b.open_scope();
+                            const std::int32_t slope = b.value(Op::GridSlope, S, data(0));
+                            const std::int32_t correction =
+                                b.mul(b.mul(b.mul(b.mul(b.constant(0.5), sig), b.mul(S, slope)), data(1)),
+                                      b.sub(b.mul(z, z), b.constant(1.0)));
+                            const std::int32_t xm = b.add(x, correction);
+                            b.close_scope();
+                            const std::int32_t mid = b.raw(Op::Else, head);
+                            const std::int32_t end = b.raw(Op::EndIf, head);
+                            b.at(mid).c = end;
+                            b.at(head).b = mid;
+                            b.at(head).c = end;
+                            return b.raw(Op::Phi, xm, x, head);
+                        };
+                        std::int32_t S_next = -1;
+                        if (!l.knock_out)
+                            S_next = b.mul(S, exp(log_return(draw(0))));
+                        else if (!l.half) // LocalVolSimModel: local_vol_step on the conditioned draw
+                            S_next = b.mul(S, exp(log_return(knock_out(draw(0), [&]
+                                                                       { return b.value(Op::Log, S); }, drift, vol_sqrt_dt))));
                         else
-                            survive(S, S_next, b.mul(vol_sqrt_dt, vol_sqrt_dt));
+                        {
+                            // A coarse path conditioned on the fine one: only the
+                            // part of the step after the fine sub-step a is
+                            // conditioned, from S e^{drift w + sd a}, with the
+                            // fine path's own last draw (z - a) / sqrt(1 - w).
+                            // The CPU model conditions a step whose share w < 1
+                            // and takes w = a = 0 otherwise; so does this one.
+                            const std::int32_t S_plain = b.mul(S, exp(log_return(draw(0))));
+                            const std::vector<std::int32_t> v = on_knock_out_step(
+                                [&]
+                                {
+                                    const std::int32_t split = b.value(Op::Lt, half_w, b.constant(1.0));
+                                    const std::int32_t w = b.select(split, half_w, b.constant(0.0));
+                                    const std::int32_t a = b.select(split, half_a, b.constant(0.0));
+                                    const std::int32_t rest = b.sub(b.constant(1.0), w);
+                                    const std::int32_t S_start =
+                                        b.mul(S, exp(b.add(b.mul(drift, w), b.mul(vol_sqrt_dt, a))));
+                                    const std::int32_t mean = b.mul(drift, rest);
+                                    const std::int32_t sd = b.mul(vol_sqrt_dt, b.value(Op::Sqrt, rest));
+                                    const std::int32_t z2 = b.div(b.sub(draw(0), a), b.value(Op::Sqrt, rest));
+                                    const std::vector<std::int32_t> c =
+                                        conditioned_draw(z2, b.value(Op::Log, S_start), mean, sd);
+                                    return std::vector<std::int32_t>{b.mul(S_start, exp(b.add(mean, b.mul(sd, c[0])))),
+                                                                     c[1]};
+                                },
+                                {S_plain, ko_one});
+                            S_next = v[0];
+                            out(l.ko(), v[1]);
+                        }
+                        out(0, S_next);
+                        last(0, S, drift, vol_sqrt_dt);
+                        if (l.n_surv > 0)
+                        {
+                            if (l.half)
+                                survive_through_midpoint(S, S_next, drift, vol_sqrt_dt);
+                            else
+                                survive(S, S_next, b.mul(vol_sqrt_dt, vol_sqrt_dt));
+                        }
+                        break;
                     }
-                    break;
-                }
                 case DeviceModel::Kind::Heston:
                 case DeviceModel::Kind::SLV:
                 {
@@ -899,6 +943,9 @@ namespace quantModeling::scripting::ir
             if (l.th_chol >= 0)
                 std::copy(m.chol.begin(), m.chol.end(), d.theta.begin() + l.th_chol);
         }
+        else if (n > 1) // local vol on several assets (#644)
+            for (int k = 0; k < n; ++k)
+                d.theta[static_cast<std::size_t>(l.th_div + k)] = m.divs.at(static_cast<std::size_t>(k));
         else
             d.theta[static_cast<std::size_t>(l.th_div)] = m.q;
         if (l.th_heston >= 0)
@@ -908,6 +955,23 @@ namespace quantModeling::scripting::ir
         }
         if (l.th_grid >= 0)
             d.theta.insert(d.theta.end(), m.grid.begin(), m.grid.end());
+        if (l.chol_col0 >= 0)
+        {
+            // One grid per asset (#644): where each starts, as the frames read it.
+            if (m.n_grids() != n || m.chol.size() != static_cast<std::size_t>(n * n))
+                throw InvalidInput("script IR: local vol on several underlyings needs one grid per asset and the "
+                                   "correlation factor");
+            int k0 = 0, t0 = 0, v0 = l.th_grid;
+            for (int a = 0; a < n; ++a)
+            {
+                const int nK = m.nK_of(a), nT = m.nT_of(a);
+                d.grid_table.insert(d.grid_table.end(), {k0, nK, t0, nT, v0});
+                k0 += nK, t0 += nT, v0 += nK * nT;
+            }
+            if (static_cast<std::size_t>(k0) != m.K.size() || static_cast<std::size_t>(t0) != m.T_grid.size() ||
+                static_cast<std::size_t>(v0) != d.theta.size())
+                throw InvalidInput("script IR: the assets' grids do not add up to the model's");
+        }
 
         const std::size_t n_steps = m.t.size(), cols = static_cast<std::size_t>(l.step_cols);
         d.step_rows.assign(n_steps * cols, 0.0);
@@ -927,7 +991,11 @@ namespace quantModeling::scripting::ir
                 }
             }
             else if (l.kind == DeviceModel::Kind::LocalVol || l.kind == DeviceModel::Kind::SLV)
+            {
                 row[0] = ts, row[1] = dt, row[2] = std::sqrt(dt);
+                if (l.chol_col0 >= 0)
+                    std::copy(m.chol.begin(), m.chol.end(), row + l.chol_col0);
+            }
             else
                 row[0] = dt, row[1] = std::sqrt(dt);
             if (l.half)
@@ -1070,6 +1138,16 @@ namespace quantModeling::scripting::ir
         return d;
     }
 
+    void set_grids(Frame &f, const PathLayout &l, const PathData &data, const DeviceModel &model)
+    {
+        f.grid_K = model.K.data();
+        f.grid_nK = model.nK_of(0);
+        f.grid_T = model.T_grid.data();
+        f.grid_nT = model.nT_of(0);
+        f.grid0 = l.th_grid;
+        f.grid_table = data.grid_table.empty() ? nullptr : data.grid_table.data();
+    }
+
     PathScratch::PathScratch(const PathProgram &p)
     {
         std::size_t longest = std::max(p.init.code.size(), p.step.code.size());
@@ -1088,11 +1166,7 @@ namespace quantModeling::scripting::ir
         f.state = scratch.state.data();
         f.theta = data.theta.data();
         f.draws = z;
-        f.grid_K = model.K.data();
-        f.grid_nK = static_cast<int>(model.K.size());
-        f.grid_T = model.T_grid.data();
-        f.grid_nT = static_cast<int>(model.T_grid.size());
-        f.grid0 = l.th_grid;
+        set_grids(f, l, data, model);
         f.data = data.baseline.data();
         run_block(p.init, f, scratch.val.data());
         int d = 0;

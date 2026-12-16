@@ -11,13 +11,14 @@
 // after a warm-up.
 //
 //   build/qm_multi_asset_lv_bench [product=himalaya] [paths=20000] [threads=2] [reps=3]
-//                                 [mode=aad|price|profile] [budget_ms=0]
+//                                 [mode=aad|price|profile|gpu] [budget_ms=0]
 //
 // `product` is a library script on 2 to 4 underlyings (its "# underlyings:"
 // line), its dates as written in the .qms. `profile` splits one thread's
 // adjoint run into its phases (path generation on the tape, the payoff,
 // the backward sweep to the mark, the sweep to the parameters) and counts
-// the tape's nodes per path. `budget_ms` > 0 makes it a gate: the exit
+// the tape's nodes per path. `gpu` runs the same request on the GPU's
+// per-path adjoint (#644; `threads` unused). `budget_ms` > 0 makes it a gate: the exit
 // status is 1 when the median exceeds it (scripts/page_budget.sh).
 
 #include <algorithm>
@@ -28,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -224,6 +226,39 @@ int main(int argc, char **argv)
                                     { npv = qm::simulate_script(product, *model, ps, threads > 1 ? &pool : nullptr).npv(); });
         std::printf("%s price  %zu paths, %zu threads: %.0f ms (median of %d)  npv %.17g\n", name.c_str(), paths,
                     threads, ms, reps, npv);
+        return budget_ms > 0.0 && ms > budget_ms ? 1 : 0;
+    }
+
+    if (mode == "gpu")
+    {
+        // The same request on the GPU's per-path adjoint (#644): the first
+        // run compiles the kernel (or reads it from the cache), the median
+        // is of the runs after it.
+        const qm::ScriptedProduct<qm::Real> product(script, ctx);
+        auto model = qm::scripting::make_script_model<qm::Real>(s);
+        std::optional<qm::AADSimulResults> res;
+        std::string why;
+        const auto t0 = std::chrono::steady_clock::now();
+        res = qm::simulate_script_aad_gpu(product, *model, paths, 1, why, qm::SamplerKind::Sobol);
+        const double first = ms_since(t0);
+        if (!res)
+        {
+            std::fprintf(stderr, "not on the GPU: %s\n", why.c_str());
+            return 2;
+        }
+        const double ms = median_ms(reps, [&]
+                                    { res = qm::simulate_script_aad_gpu(product, *model, paths, 1, why,
+                                                                        qm::SamplerKind::Sobol); });
+        std::printf("%s gpu  %lld paths: %.0f ms (median of %d; first run %.0f ms)  %s\n", name.c_str(), res->n_paths,
+                    ms, reps, first, res->diagnostics.c_str());
+        std::printf("price %.17g +- %.3g\n", res->price, res->price_std_error);
+        double sum_vega = 0.0;
+        for (std::size_t j = 0; j < res->risks.size(); ++j)
+            if (res->risk_labels[j].rfind("lvol", 0) == 0)
+                sum_vega += res->risks[j];
+        for (std::size_t j = 0; j < res->risks.size() && j < 7; ++j)
+            std::printf("  %-10s %.17g\n", res->risk_labels[j].c_str(), res->risks[j]);
+        std::printf("  sum lvol   %.17g  (%zu risks)\n", sum_vega, res->risks.size());
         return budget_ms > 0.0 && ms > budget_ms ? 1 : 0;
     }
 
