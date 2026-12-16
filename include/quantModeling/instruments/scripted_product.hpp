@@ -31,7 +31,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <map>
+#include <type_traits>
 #include <optional>
 #include <memory>
 #include <string>
@@ -655,6 +657,11 @@ namespace quantModeling
         struct PilotScratch
         {
             std::vector<T> vars, payoffs;
+            // The exercised branches' tails (#685): the variables at the
+            // start of event i of a branch already run that paid nothing
+            // from there on (tail_ok[i]), and the branch being run.
+            std::vector<T> tail_vars, run_vars, run_payoffs;
+            std::vector<char> tail_ok;
             std::vector<std::int32_t> log_events;
             std::vector<double> log_regressors;
         };
@@ -1039,6 +1046,35 @@ namespace quantModeling
             m.exercise_log = nullptr;
             m.exercise_mode = scripting::ExerciseMode::AtEvent;
             out.opportunities.reserve(static_cast<std::size_t>(log.count));
+            // A branch exercised at event e runs e and the events after it,
+            // but past e what an event does is a function of the variables
+            // and the payoff at its start and of the path alone: exercise()
+            // answers false there in every branch and in the never-exercised
+            // run, and only `pays` touches the payoff. So a branch stops at
+            // the first event i > e where (#685)
+            // - its variables and payoff are the never-exercised run's at i
+            //   (the right was exercised where the script ignores it, out of
+            //   the money): its value is that run's, to the bit;
+            // - its variables are those of an earlier branch at i whose
+            //   payoff did not move from i to the end (an American's
+            //   branches all reach the day after their exercise with
+            //   done = 1): it pays nothing more either. To the bit when the
+            //   tail pays nothing; a tail whose flows cancelled exactly on
+            //   the earlier branch's payoff is the one case this would miss.
+            // An American's branch then runs two events instead of all the
+            // dates left: the pilot is linear in the dates, not quadratic
+            // (daily put on SPY, 248 dates, 20,000 paths: 5,767 events run
+            // a path after its never-exercised run, then 2 a branch).
+            constexpr bool memo = std::is_same_v<T, double>;
+            if constexpr (memo)
+            {
+                w.tail_vars.resize(n_events * n_vars);
+                w.run_vars.resize(n_events * n_vars);
+                w.run_payoffs.resize(n_events);
+                w.tail_ok.assign(n_events, 0);
+            }
+            const auto same = [n_vars](const T *x, const T *y)
+            { return std::memcmp(x, y, n_vars * sizeof(T)) == 0; };
             for (std::int32_t k = 0; k < log.count; ++k)
             {
                 const auto event = static_cast<std::size_t>(log.events[k]);
@@ -1047,8 +1083,47 @@ namespace quantModeling
                 m.exercised = false;
                 m.exercise_event = -1;
                 m.exercise_at = log.events[k];
+                std::size_t stop = n_events;
+                bool as_never = false;
                 for (std::size_t i = event; i < n_events; ++i)
+                {
+                    if constexpr (memo)
+                    {
+                        if (i > event)
+                        {
+                            if (std::memcmp(&m.payoff, &w.payoffs[i], sizeof(T)) == 0 &&
+                                same(b.vars.data(), w.vars.data() + i * n_vars))
+                            {
+                                m.payoff = static_cast<T>(out.never);
+                                as_never = true;
+                                stop = i;
+                                break;
+                            }
+                            if (w.tail_ok[i] && same(b.vars.data(), w.tail_vars.data() + i * n_vars))
+                            {
+                                stop = i;
+                                break;
+                            }
+                            std::copy_n(b.vars.data(), n_vars, w.run_vars.data() + i * n_vars);
+                            w.run_payoffs[i] = m.payoff;
+                        }
+                    }
                     run(i);
+                }
+                if constexpr (memo)
+                {
+                    // This branch's own tails that paid nothing: from where
+                    // it stopped back while its payoff stood still (it ran
+                    // to the end or reached an earlier such tail).
+                    if (!as_never)
+                        for (std::size_t i = stop; i-- > event + 1;)
+                        {
+                            if (std::memcmp(&w.run_payoffs[i], &m.payoff, sizeof(T)) != 0)
+                                break;
+                            std::copy_n(w.run_vars.data() + i * n_vars, n_vars, w.tail_vars.data() + i * n_vars);
+                            w.tail_ok[i] = 1;
+                        }
+                }
                 const double *r = w.log_regressors.data() +
                                   static_cast<std::size_t>(k) * static_cast<std::size_t>(scripting::kMaxExerciseRegressors);
                 out.opportunities.push_back(

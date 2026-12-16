@@ -9,11 +9,14 @@
 #include "quantModeling/scripting/parser.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "quantModeling/utils/stats.hpp"
+#include "quantModeling/utils/philox.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 #include "support/bermudan_put.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -345,6 +348,79 @@ namespace quantModeling
                     s.mc_seed = 3;
                     EXPECT_EQ(simulate<Real>(one, *m1, s).npv(), simulate<Real>(many, *m2, s).npv()) << script;
                 }
+    }
+
+    // Issue #685: the compiled pilot stops a branch exercised at e at the
+    // first later event whose state an earlier run already took to the end
+    // (the never-exercised run's, or an exercised branch's that paid nothing
+    // more); the tree evaluator's pilot runs every branch to the end. Both
+    // give every value to the bit -- on the library's daily American put and
+    // call (exercise() reached out of the money too, ignored there by the
+    // script), a chooser whose decision is read at maturity, an issuer's call
+    // that stops coupons, and the other scripts above, hard and fuzzy.
+    TEST(Lsm, ThePilotsShortcutsGiveEveryBranchsValueToTheBit)
+    {
+        std::vector<std::string> scripts = early_exercise_scripts();
+        std::vector<Date> daily = dates_every(1, 121);
+        const Date first = daily.front();
+        daily.erase(daily.begin());
+        const std::string days = date_line(daily);
+        const std::string start = first.to_iso() + "\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\n";
+        const std::string end = (kToday + 125).to_iso() + "\n    if done = 0 then\n";
+        // the library's american-put.qms and american-call.qms on 120 days
+        scripts.push_back(start + days +
+                          "\n    if spot() < strike * s0 and exercise(spot() / s0) then\n"
+                          "        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n" +
+                          end + "        pays max(strike * s0 - spot(), 0)\n    endIf\n");
+        scripts.push_back(start + days +
+                          "\n    if spot() > strike * s0 and spot() - strike * s0 > (fwd(" + (kToday + 125).to_iso() +
+                          ") - strike * s0) * df(" + (kToday + 125).to_iso() +
+                          ") and exercise(spot() / s0) then\n"
+                          "        pays spot() - strike * s0\n        done = 1\n    endIf\n\n" +
+                          end + "        pays max(spot() - strike * s0, 0)\n    endIf\n");
+        const ScriptModelSpec spec = black_scholes(36.0, 0.06, 0.3, 0.04);
+        for (const std::string &script : scripts)
+            for (const bool fuzzy : {false, true})
+            {
+                ScriptedProduct<Real> compiled(script, ctx(), exercise_settings(fuzzy, true));
+                ScriptedProduct<Real> tree(script, ctx(), exercise_settings(fuzzy, false));
+                ASSERT_TRUE(compiled.program().has_exercise) << script;
+                auto model = make_script_model<Real>(spec);
+                model->init(compiled.timeline(), compiled.defline());
+                const std::size_t dim = model->sim_dim();
+                Scenario<Real> path;
+                allocate_scenario(path, compiled.defline(), model->n_underlyings());
+                std::vector<double> gauss(std::max<std::size_t>(dim, 1));
+                PhiloxGaussianSource source(11);
+                const auto a = compiled.make_pilot_state(), b = tree.make_pilot_state();
+                std::size_t opportunities = 0, changed = 0;
+                for (std::uint64_t p = 0; p < 400; ++p)
+                {
+                    source.set_path(p);
+                    for (std::size_t d = 0; d < dim; ++d)
+                        gauss[d] = source.next();
+                    model->generate_path(std::span<const double>(gauss.data(), dim), path);
+                    const ExercisePilotPath x = compiled.exercise_pilot(path, *a), y = tree.exercise_pilot(path, *b);
+                    EXPECT_EQ(x.never, y.never) << script;
+                    ASSERT_EQ(x.opportunities.size(), y.opportunities.size()) << script;
+                    for (std::size_t k = 0; k < x.opportunities.size(); ++k)
+                    {
+                        EXPECT_EQ(x.opportunities[k].event, y.opportunities[k].event);
+                        EXPECT_EQ(x.opportunities[k].exercised, y.opportunities[k].exercised)
+                            << "path " << p << ", decision " << k << (fuzzy ? ", fuzzy\n" : ", hard\n") << script;
+                        EXPECT_EQ(x.opportunities[k].regressors, y.opportunities[k].regressors);
+                        changed += x.opportunities[k].exercised != x.never ? 1 : 0;
+                    }
+                    opportunities += x.opportunities.size();
+                }
+                EXPECT_GT(changed, 0u) << script;
+                // The Americans reach exercise() out of the money too: both
+                // shortcuts are taken.
+                if (&script >= &scripts[scripts.size() - 2])
+                {
+                    EXPECT_LT(changed, opportunities) << script;
+                }
+            }
     }
 
     TEST(Lsm, TheBytecodesTapeRisksAreTheTreeEvaluators)
