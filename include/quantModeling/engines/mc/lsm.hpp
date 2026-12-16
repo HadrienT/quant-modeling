@@ -12,7 +12,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -127,30 +126,80 @@ namespace quantModeling
                           }
                       });
 
-        // Paths by exercise date: (path, opportunity) pairs.
-        std::map<std::size_t, std::vector<std::pair<std::size_t, std::size_t>>> by_event;
-        for (std::size_t p = 0; p < pilot.size(); ++p)
-            for (std::size_t k = 0; k < pilot[p].opportunities.size(); ++k)
-                by_event[pilot[p].opportunities[k].event].push_back({p, k});
-        if (by_event.empty())
+        // The pilot packed by exercise date, path by path within a date
+        // (#685): each date's members contiguous -- their path, the value
+        // exercised there, the regressors -- instead of a walk through every
+        // path's vectors at each pass of each date (5 million opportunities
+        // on a daily American's 20,000 paths, 0.6 s of pointer chasing). A
+        // path's opportunities are freed once packed. The same rule to the
+        // bit.
+        std::size_t n_events = 0, n_members = 0;
+        for (const ExercisePilotPath &path : pilot)
+            for (const auto &opp : path.opportunities)
+            {
+                n_events = std::max(n_events, opp.event + 1);
+                ++n_members;
+            }
+        if (n_members == 0)
             return report; // no pilot path ever reached an exercise date
+        std::size_t n = 0;
+        {
+            // As before: the first member of the earliest date.
+            std::size_t earliest = n_events, p_first = 0, k_first = 0;
+            for (std::size_t p = 0; p < pilot.size(); ++p)
+                for (std::size_t k = 0; k < pilot[p].opportunities.size(); ++k)
+                    if (pilot[p].opportunities[k].event < earliest)
+                    {
+                        earliest = pilot[p].opportunities[k].event;
+                        p_first = p;
+                        k_first = k;
+                    }
+            n = pilot[p_first].opportunities[k_first].regressors.size();
+        }
+        report.regressors = n;
+        std::vector<std::size_t> begin(n_events + 1, 0);
+        for (const ExercisePilotPath &path : pilot)
+            for (const auto &opp : path.opportunities)
+                ++begin[opp.event + 1];
+        for (std::size_t e = 0; e < n_events; ++e)
+            begin[e + 1] += begin[e];
+        std::vector<std::size_t> fill(begin.begin(), begin.end() - 1);
+        std::vector<std::uint32_t> member_path(n_members);
+        std::vector<double> member_exercised(n_members), member_regressors(n_members * n), never(pilot.size());
+        for (std::size_t p = 0; p < pilot.size(); ++p)
+        {
+            never[p] = pilot[p].never;
+            for (const auto &opp : pilot[p].opportunities)
+            {
+                if (opp.regressors.size() != n)
+                    throw InvalidInput("exercise(): the number of regressors changed between two dates");
+                const std::size_t m = fill[opp.event]++;
+                member_path[m] = static_cast<std::uint32_t>(p);
+                member_exercised[m] = opp.exercised;
+                std::copy(opp.regressors.begin(), opp.regressors.end(), member_regressors.begin() + m * n);
+            }
+            std::vector<ExercisePilotPath::Opportunity>().swap(pilot[p].opportunities);
+        }
 
-        report.regressors = pilot[by_event.begin()->second.front().first]
-                                .opportunities[by_event.begin()->second.front().second]
-                                .regressors.size();
         const int degree = settings.degree > 0 ? settings.degree : (report.regressors <= 2 ? 3 : 2);
         report.degree = degree;
 
         scripting::ExercisePolicy policy;
         policy.issuer = product.issuer_exercise();
-        std::vector<double> Y(pilot.size());
-        for (std::size_t p = 0; p < pilot.size(); ++p)
-            Y[p] = pilot[p].never;
+        std::vector<double> Y = never;
 
         const std::size_t n_basis = scripting::monomials(report.regressors, degree).size();
-        for (auto it = by_event.rbegin(); it != by_event.rend(); ++it)
+        std::vector<char> changes;
+        std::vector<double> fit_rows, fit_gains;
+        for (std::size_t e = n_events; e-- > 0;)
         {
-            const auto &members = it->second;
+            const std::size_t first = begin[e], count = begin[e + 1] - first;
+            if (count == 0)
+                continue;
+            const std::uint32_t *path_of = member_path.data() + first;
+            const double *exercised_at = member_exercised.data() + first;
+            const auto regressors = [&](std::size_t m) -> const double *
+            { return member_regressors.data() + (first + m) * n; };
             // "In the money" (Longstaff & Schwartz), for any script:
             // exercising now changes the path's value. Where it does not,
             // the gain is never - Y, <= 0 for the holder (continuing under
@@ -161,39 +210,24 @@ namespace quantModeling
             // issue #639: fitted on every path, its rule left 0.08 to 0.33
             // on Longstaff & Schwartz's Bermudan puts). Too few such paths
             // for the basis: all of them.
-            const auto changes = [&](std::size_t m)
-            {
-                const auto &[p, k] = members[m];
-                const double ex = pilot[p].opportunities[k].exercised, nv = pilot[p].never;
-                return std::abs(ex - nv) > 1e-12 * std::max({1.0, std::abs(ex), std::abs(nv)});
-            };
+            changes.resize(count);
             std::size_t in_money = 0;
-            for (std::size_t m = 0; m < members.size(); ++m)
-                in_money += changes(m) ? 1 : 0;
-            const bool restrict = in_money >= 2 * n_basis && in_money < members.size();
-            // The regressors of member m, read where the pilot left them;
-            // the fitted rows packed once, row-major (no row copied twice).
-            const std::size_t n = report.regressors;
-            const auto regressors = [&](std::size_t m) -> const double *
+            for (std::size_t m = 0; m < count; ++m)
             {
-                const auto &[p, k] = members[m];
-                return pilot[p].opportunities[k].regressors.data();
-            };
-            std::vector<double> fit_rows, fit_gains;
-            fit_rows.reserve(members.size() * n);
-            fit_gains.reserve(members.size());
-            for (std::size_t m = 0; m < members.size(); ++m)
-            {
-                const auto &[p, k] = members[m];
-                const auto &opp = pilot[p].opportunities[k];
-                if (opp.regressors.size() != n)
-                    throw InvalidInput("exercise(): the number of regressors changed between two dates");
-                if (!restrict || changes(m))
-                {
-                    fit_rows.insert(fit_rows.end(), opp.regressors.begin(), opp.regressors.end());
-                    fit_gains.push_back(opp.exercised - Y[p]);
-                }
+                const double ex = exercised_at[m], nv = never[path_of[m]];
+                changes[m] = std::abs(ex - nv) > 1e-12 * std::max({1.0, std::abs(ex), std::abs(nv)});
+                in_money += changes[m] ? 1 : 0;
             }
+            const bool restrict = in_money >= 2 * n_basis && in_money < count;
+            // The fitted rows packed row-major.
+            fit_rows.clear();
+            fit_gains.clear();
+            for (std::size_t m = 0; m < count; ++m)
+                if (!restrict || changes[m])
+                {
+                    fit_rows.insert(fit_rows.end(), regressors(m), regressors(m) + n);
+                    fit_gains.push_back(exercised_at[m] - Y[path_of[m]]);
+                }
             scripting::ExerciseRegression reg =
                 scripting::fit_exercise_regression(fit_rows.data(), fit_gains.size(), n, fit_gains.data(), degree);
             if (restrict)
@@ -209,8 +243,8 @@ namespace quantModeling
                         reg.hi[i] = std::max(reg.hi[i], fit_rows[row * n + i]);
                     }
                 std::vector<char> below(n, 0), above(n, 0);
-                for (std::size_t m = 0; m < members.size(); ++m)
-                    if (!changes(m))
+                for (std::size_t m = 0; m < count; ++m)
+                    if (!changes[m])
                         for (std::size_t i = 0; i < n; ++i)
                         {
                             if (regressors(m)[i] < reg.lo[i])
@@ -227,21 +261,20 @@ namespace quantModeling
                 }
             }
             int exercised = 0;
-            for (std::size_t m = 0; m < members.size(); ++m)
+            for (std::size_t m = 0; m < count; ++m)
             {
-                if (restrict && !changes(m))
+                if (restrict && !changes[m])
                     continue; // calling or exercising changes nothing there
                 const double g = reg.gain(regressors(m), n);
                 if (policy.issuer ? g < 0.0 : g > 0.0)
                 {
-                    const auto &[p, k] = members[m];
-                    Y[p] = pilot[p].opportunities[k].exercised;
+                    Y[path_of[m]] = exercised_at[m];
                     ++exercised;
                 }
             }
-            policy.by_event[it->first] = reg;
-            report.dates.push_back({it->first, static_cast<int>(members.size()),
-                                    static_cast<double>(exercised) / static_cast<double>(members.size())});
+            policy.by_event[e] = reg;
+            report.dates.push_back(
+                {e, static_cast<int>(count), static_cast<double>(exercised) / static_cast<double>(count)});
         }
         std::reverse(report.dates.begin(), report.dates.end());
         product.set_exercise_policy(std::move(policy));
