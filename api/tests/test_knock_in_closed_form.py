@@ -259,3 +259,37 @@ def test_a_risk_the_closed_form_cannot_give_is_an_error(curved):
             {"model": "slv", "ticker": "TEST", "rate": 0.03, "valuation_date": SNAP},
             mc,
         )
+
+
+@pytest.mark.parametrize(
+    "product,model",
+    [
+        ("down-and-in-put", "heston"),
+        ("bonus-certificate", "heston"),
+        ("shark-fin", "heston"),
+        ("shark-fin", "local_vol"),
+    ],
+)
+def test_the_response_shows_the_parts_as_priced(curved, monkeypatch, product, model):
+    """#706: the response's script is each part with the dates it was priced
+    on (moved onto the valuation date by _fix_past), not as rendered
+    LEAD_DAYS ahead. Every product of parts, the closed-form part included."""
+    import re
+
+    priced = []
+    fix_past = pricing_service._fix_past
+
+    def spy(*args, **kwargs):
+        out = fix_past(*args, **kwargs)
+        priced.append(out[0])
+        return out
+
+    monkeypatch.setattr(pricing_service, "_fix_past", spy)
+    r = _product(product, model, heston=FELLER if model == "heston" else None)
+    assert r.diagnostics.startswith("signed parts")
+    shown = [p.split("\n", 1)[1] for p in r.script.split("# part: ")[1:]]
+    assert len(shown) == len(product_templates.get(product).parts)
+    for part in shown:
+        assert part.strip("\n") in [s.strip("\n") for s in priced], part
+        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", part)
+        assert min(dates) == SNAP.isoformat()
