@@ -20,7 +20,7 @@ attrs==26.1.0
     #   referencing
 bcrypt==5.0.0
     # via -r api/requirements.in
-black==26.1.0
+black==24.10.0
     # via -r api/requirements-dev.in
 build==1.4.0
     # via pip-tools
@@ -186,8 +186,6 @@ python-dateutil==2.9.0.post0
     # via pandas
 python-jose==3.5.0
     # via -r api/requirements.in
-pytokens==0.4.1
-    # via black
 referencing==0.37.0
     # via
     #   jsonschema

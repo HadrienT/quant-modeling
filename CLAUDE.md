@@ -69,6 +69,7 @@ syntax), update `assistant/prompt.py`**. `pytest` validates its examples against
 | `scripts/build_wheel.sh` | pybind11 wheel in `dist/` |
 | `scripts/install_quantbacktest.sh` | builds and installs the `quantbacktest` wheel (backtest engine, repository `~/quant-backtest`) at the commit pinned in `api/quantbacktest.pin`; no effect if that commit is already installed. Also read by both Docker images and by CI: **bumping the engine version means changing this one file**. `NPROC=n` bounds the compilations (16 by default) |
 | `scripts/run_api.sh` | venv + wheel + pinned `quantbacktest` wheel + `uvicorn --reload` |
+| `scripts/dev_install.sh` | editable install of `quantmodeling` into `.venv` (build tree `build/pypkg`): afterwards `import quantmodeling` recompiles the changed C++ first, bounded by the ninja pools and `nice` that `pyproject.toml` sets (#680; rerun this script once for an existing `build/pypkg` to pick them up). `SKBUILD_EDITABLE_SKIP=$PWD/build/pypkg` imports the last built module with no rebuild: use it to read results while someone else is editing the C++, or from a worktree whose sources are not the module's. The venv's dev tools come from `api/requirements-dev.txt`; `black` there is pinned to the pre-commit hook's version, bump both together |
 | `pytest` | Python tests of the API (`api/tests/`: scripting assistant with the real parser and a fake LLM, market snapshot, audit trail, Kafka producer on a fake broker, valuation replay), from the root (`pytest.ini`). Run by CI (`pytest` job, with the real wheel) |
 | ML training side (WP 25) | separate `.venv-ml` environment, CI job `pytest-ml`; commands in `blueprint/wp/25-ml.md` (ADR-M3 section) |
 | `docker compose up --build` | full stack (API + front end with HMR) |
@@ -161,6 +162,9 @@ The project's "JIRA" is the repository's **GitHub Issues**. `gh` is authenticate
 `HadrienT`).
 
 - **At the start of a session**: `gh issue list --state open`.
+- **Reading an issue**: `gh issue view <n> --json title,body,comments`. Outside a terminal,
+  `gh issue view <n> --comments` prints the comments only, without the title or the body, so
+  nothing at all for an issue with no comment (#680).
 - **Issue handled** → `gh issue close <n> --comment "done in <sha>"`.
 - **Waiting on a PR's CI**: hand it to the `ci-watcher` subagent (`.claude/agents/ci-watcher.md`, Haiku) with the PR number rather than polling `gh` in the main session; it reports "green" or the failing job with the useful lines of its log, and never pushes or merges.
 - **Never** a markdown handoff file between sessions. A task that outlives the session is

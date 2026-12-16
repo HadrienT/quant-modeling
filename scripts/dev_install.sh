@@ -9,6 +9,9 @@
 #
 #   - Fast inner loop for API / notebook work: edit a .cpp, restart the process,
 #     next import rebuilds that file only (~1-3 s).
+#   - Those rebuilds run at nice -n 15 with at most 24 compilations and one
+#     link (ninja job pools, pyproject.toml's editable override, #680).
+#     SKBUILD_EDITABLE_SKIP=<repo>/build/pypkg imports without rebuilding.
 #   - Use scripts/build_wheel.sh instead to produce a distributable wheel in
 #     dist/ (isolated build, for releases).
 #
