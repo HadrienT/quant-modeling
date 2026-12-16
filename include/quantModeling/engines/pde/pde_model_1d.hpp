@@ -7,6 +7,7 @@
 #include "quantModeling/models/volatility.hpp"
 
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace quantModeling::pde
@@ -87,6 +88,14 @@ namespace quantModeling::pde
         /// Whether the coefficients do not depend on t (built once).
         virtual bool time_homogeneous() const = 0;
 
+        /// Where the coefficients jump in time, each as the two times
+        /// (left, right) whose values are its left and right limits: a
+        /// local-vol grid's expiries (two columns 1e-9 apart, dupire_from_svi),
+        /// the forward's jumps when the vol reads S = F(t) e^x. The time grid
+        /// lands on each left time and a segment after it reads the right
+        /// one: a step across a jump is only first order in time (#686).
+        virtual std::vector<std::pair<Time, Time>> time_jumps() const { return {}; }
+
         /// A volatility no smaller than the model's over [0, horizon] near
         /// the forward: it sizes the domain (Kangro & Nicolaides 2000).
         virtual Real reference_vol(Time horizon) const = 0;
@@ -122,6 +131,7 @@ namespace quantModeling::pde
                           std::vector<Real> &b, std::vector<Real> &c) const override;
         bool time_homogeneous() const override { return flat_; }
         Real reference_vol(Time horizon) const override;
+        std::vector<std::pair<Time, Time>> time_jumps() const override;
         /// a = sigma^2 / 2: sigma_bar = a_bar sigma, into the parallel vega
         /// and, on a GridLocalVol, into its nodes (the interpolation's own
         /// weights); the shift through d sigma / d ln S (the Hermite's slope

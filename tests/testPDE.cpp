@@ -11,7 +11,9 @@
 #include "quantModeling/models/volatility.hpp"
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/utils/stats.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -565,6 +567,49 @@ namespace quantModeling
                                                                                : c.S * std::exp(-c.q * c.T);
                 EXPECT_NEAR(sum, expected, 1e-10 * std::max(1.0, c.S)) << "K=" << c.K << " T=" << c.T;
             }
+    }
+
+    // Issue #686: a local vol that jumps in time (dupire_from_svi puts two
+    // columns 1e-9 apart at every expiry) is second order in time once the
+    // grid lands on the jump and reads each side's own vol; a step across it
+    // was first order whatever the steps (on SPY's daily American, the error
+    // halved, not quartered, as the steps doubled). Flat in the strike, the
+    // price is Black-Scholes on the integrated variance.
+    TEST(PDE1D, ALocalVolJumpInTimeKeepsSecondOrder)
+    {
+        const Real S = 100.0, r = 0.03, q = 0.01, T = 1.0, t_jump = 0.37, lo = 0.15, hi = 0.35;
+        const GridLocalVol vol({50.0, 200.0}, {0.2, t_jump, t_jump * (1.0 + 1e-9), 0.8},
+                               {lo, lo, hi, hi, lo, lo, hi, hi});
+        const ForwardCurve curve = ForwardCurve::flat(S, r, q);
+        const pde::LocalVolPdeModel1D model(curve, vol);
+        ASSERT_EQ(model.time_jumps().size(), 1u);
+        pde::PdeProblem1D problem;
+        problem.maturity = T;
+        problem.payoff = [=](Real s)
+        { return std::max(S - s, Real(0.0)); };
+        problem.kinks = {S};
+        const auto solve = [&](std::size_t steps)
+        {
+            pde::PdeSettings1D s;
+            s.space_intervals = 800;
+            s.time_steps = steps;
+            return pde::solve_pde_1d(problem, model, s).value;
+        };
+        // Steps that never land on t = 0.37 by themselves.
+        const Real fine = solve(6400);
+        std::vector<Real> err;
+        for (std::size_t steps : {50, 100, 200, 400})
+            err.push_back(std::abs(solve(steps) - fine));
+        const Real order = std::log2(err[1] / err[3]) / 2.0;
+        // Measured 2.00 (errors 8.9e-4, 2.3e-4, 5.7e-5, 1.4e-5); 1.04 without
+        // the jump (6.5e-2, 3.3e-2, 1.6e-2, 7.7e-3).
+        EXPECT_GT(order, 1.8) << "errors " << err[0] << " " << err[1] << " " << err[2] << " " << err[3];
+        EXPECT_LT(order, 2.3);
+        // And the price is the integrated variance's.
+        const Real sd = std::sqrt(lo * lo * t_jump + hi * hi * (T - t_jump));
+        const Real F = S * std::exp((r - q) * T), d1 = std::log(F / S) / sd + 0.5 * sd, d2 = d1 - sd;
+        const Real exact = std::exp(-r * T) * (S * norm_cdf(-d2) - F * norm_cdf(-d1));
+        EXPECT_NEAR(fine, exact, 1e-4 * exact);
     }
 
 } // namespace quantModeling

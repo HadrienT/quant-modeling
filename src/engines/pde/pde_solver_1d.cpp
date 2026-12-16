@@ -57,18 +57,45 @@ namespace quantModeling::pde
             }
             Real drift() const { return drift_; }
 
-            const Tridiagonal &at(Time tau) override
+            /// The coefficients' jumps in time, (left, right) as
+            /// IPdeModel1D::time_jumps gives them, each left time a cut of
+            /// the time grid (#686).
+            void set_jumps(std::vector<std::pair<Time, Time>> jumps) { jumps_ = std::move(jumps); }
+
+            /// The segment being marched, as calendar times t_lo < t_hi: one
+            /// that starts at a jump's left time reads the coefficients at
+            /// its right time there, their limit from inside the segment.
+            void set_segment(Time t_lo, Time t_hi)
+            {
+                seg_lo_ = t_lo;
+                seg_hi_ = t_hi;
+            }
+
+            /// The time the model is read at for tau: t = T - tau, or a
+            /// jump's right time at the start of the segment after it.
+            Time model_time(Time tau) const
+            {
+                const Time t = std::max(maturity_ - tau, Time(0.0));
+                const Time tol = 1e-12 * std::max(Time(1.0), maturity_);
+                for (const auto &[left, right] : jumps_)
+                    if (std::abs(t - left) <= tol && std::abs(seg_lo_ - left) <= tol && seg_hi_ > left + tol)
+                        return right;
+                return t;
+            }
+
+            const Tridiagonal &at(Time tau) override { return at_time(model_time(tau)); }
+
+            const Tridiagonal &at_time(Time t)
             {
                 // In the spot's frame the model's x moves with F(t), so only
                 // an x-independent (flat) model may be cached.
                 if (model_.time_homogeneous() && slots_[0].valid)
                     return slots_[0].L;
                 for (Slot &slot : slots_)
-                    if (slot.valid && slot.tau == tau)
+                    if (slot.valid && slot.t == t)
                         return slot.L;
                 Slot &slot = slots_[victim_];
                 victim_ = 1 - victim_;
-                const Time t = std::max(maturity_ - tau, Time(0.0));
                 const Real shift = frame_.log_forward_over_level(t);
                 for (std::size_t i = 0; i < xf_.size(); ++i)
                     xf_[i] = grid_.x[i] - shift;
@@ -83,7 +110,7 @@ namespace quantModeling::pde
                     slot.L.lower[0] = slot.L.diag[0] = slot.L.upper[0] = 0.0;
                 if (dirichlet_hi_)
                     slot.L.lower[n - 1] = slot.L.diag[n - 1] = slot.L.upper[n - 1] = 0.0;
-                slot.tau = tau;
+                slot.t = t;
                 slot.valid = true;
                 if (model_.time_homogeneous() && &slot != &slots_[0])
                 {
@@ -104,7 +131,8 @@ namespace quantModeling::pde
                 // A cached operator is one matrix for the whole segment, and
                 // one time's uses come in a row: their adjoints add up, and
                 // are turned into sensitivities once.
-                if (pending_ && tau != acc_tau_ && !model_.time_homogeneous())
+                const Time t = model_time(tau);
+                if (pending_ && t != acc_t_ && !model_.time_homogeneous())
                     flush();
                 for (std::size_t i = 0; i < n; ++i)
                 {
@@ -112,7 +140,7 @@ namespace quantModeling::pde
                     acc_.diag[i] += L_bar.diag[i];
                     acc_.upper[i] += L_bar.upper[i];
                 }
-                acc_tau_ = tau;
+                acc_t_ = t;
                 pending_ = true;
             }
 
@@ -129,11 +157,11 @@ namespace quantModeling::pde
                 if (dirichlet_hi_)
                     acc_.lower[n - 1] = acc_.diag[n - 1] = acc_.upper[n - 1] = 0.0;
                 // The coefficients L(tau) was built from (the build's own).
-                at(acc_tau_);
+                at_time(acc_t_);
                 const Slot *slot = &slots_[0];
                 if (!model_.time_homogeneous())
-                    slot = (slots_[0].valid && slots_[0].tau == acc_tau_) ? &slots_[0] : &slots_[1];
-                const Time t = std::max(maturity_ - acc_tau_, Time(0.0));
+                    slot = (slots_[0].valid && slots_[0].t == acc_t_) ? &slots_[0] : &slots_[1];
+                const Time t = acc_t_;
                 const Real shift = frame_.log_forward_over_level(t);
                 for (std::size_t i = 0; i < xf_.size(); ++i)
                     xf_[i] = grid_.x[i] - shift;
@@ -163,7 +191,7 @@ namespace quantModeling::pde
             {
                 Tridiagonal L;
                 Coefficients1D coef;
-                Time tau = 0.0;
+                Time t = 0.0; ///< the model's time (model_time)
                 bool valid = false;
             };
             const IPdeModel1D &model_;
@@ -174,12 +202,14 @@ namespace quantModeling::pde
             Slot slots_[2];
             int victim_ = 0;
             std::vector<Real> xf_;
+            std::vector<std::pair<Time, Time>> jumps_;
+            Time seg_lo_ = 0.0, seg_hi_ = 0.0;
             Real drift_ = 0.0;
             // The adjoint's state.
             PdeSensitivities1D *sens_ = nullptr;
             Tridiagonal acc_;
             Coefficients1D coef_bar_;
-            Time acc_tau_ = 0.0;
+            Time acc_t_ = 0.0;
             bool pending_ = false;
             Real drift_bar_ = 0.0;
         };
@@ -613,6 +643,32 @@ namespace quantModeling::pde
             cuts.push_back({T - cash_jumps[k].before, true, false, false, static_cast<int>(k)});
         }
         cuts.push_back({T, false});
+        // The coefficients' jumps in time (a local-vol grid's expiries): the
+        // grid lands on each, and ModelOperator reads the segment after it
+        // at the jump's right limit (#686). A jump closer than kJumpSegment
+        // to a cut already there (an exercise date on the expiry) is moved
+        // onto it: no segment that short, which the spot's frame would take
+        // for a dividend and which would take the floor of steps meant for
+        // the interval after the date.
+        {
+            const std::size_t n_cuts = cuts.size();
+            std::vector<std::pair<Time, Time>> jumps;
+            for (const auto &[left, right] : model.time_jumps())
+            {
+                if (!(left > 0.0 && left < T))
+                    continue;
+                Time tau_j = T - left;
+                const auto near = std::find_if(cuts.begin(), cuts.begin() + static_cast<std::ptrdiff_t>(n_cuts),
+                                               [&](const Cut &c)
+                                               { return std::abs(c.tau - tau_j) < kJumpSegment; });
+                if (near != cuts.begin() + static_cast<std::ptrdiff_t>(n_cuts))
+                    tau_j = near->tau;
+                else
+                    cuts.push_back({tau_j, false});
+                jumps.push_back({T - tau_j, right});
+            }
+            L.set_jumps(std::move(jumps));
+        }
         std::sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b)
                   { return a.tau < b.tau; });
         // Merge equal times (an event wins); a monitoring date at maturity
@@ -718,6 +774,7 @@ namespace quantModeling::pde
             else
             {
                 L.set_drift(dlnF / (next - tau));
+                L.set_segment(t_lo, t_hi);
                 auto steps = std::max<std::size_t>(
                     1, static_cast<std::size_t>(std::lround(static_cast<Real>(settings.time_steps) * (next - tau) / T)));
                 // An interval that starts at a date (or at maturity, before
@@ -810,6 +867,7 @@ namespace quantModeling::pde
                 continue;
             }
             L.set_drift(seg.drift);
+            L.set_segment(t_lo, t_hi);
             march_adjoint(u_bar, seg.tau0, seg.tau1, seg.steps, march_settings, L, seg.restart, every_step,
                           seg.tape);
             L.flush();
