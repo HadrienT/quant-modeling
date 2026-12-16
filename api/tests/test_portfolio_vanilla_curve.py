@@ -169,7 +169,7 @@ def test_the_curves_forward_reads_each_slices_atm_vol(store):
     assert off > 1e-3
 
 
-def _page(product, k, payout=None):
+def _page(product, k, payout=None, **extra):
     """The Pricing page's analytic price and the (S, T) it ran at."""
     seen = {}
     real = pricing_service._black_scholes
@@ -182,6 +182,7 @@ def _page(product, k, payout=None):
     terms = {"strike": k}
     if payout is not None:
         terms["payout"] = payout
+    terms.update(extra)
     pricing_service._black_scholes = spy
     try:
         res = pricing_service.price_scripted_product(
@@ -262,3 +263,24 @@ def test_a_later_spot_moves_the_forward_with_it(store):
     want = black(F, SPOT, T, sigma, math.exp(-RATE * T), True)
     assert up.value == pytest.approx(want, rel=1e-12)
     assert up.value > base.value
+
+
+@pytest.mark.parametrize("k", [0.9, 1.0, 1.1])
+def test_a_portfolio_future_is_the_pages_equity_forward(store, k):
+    """#710: a future is the Pricing page's equity forward on the same
+    market: F(T) from the curve, discounted at the typed rate, not the
+    trade's flat (r, q). Agree to 1e-10 relative (measured: equal to the
+    last bit)."""
+    page, S, T = _page("equity-forward", k, notional=1.0)
+    assert S == SPOT
+    m = _mark("future", k, T, True)
+    assert m.value == pytest.approx(page.npv, rel=1e-10)
+    assert m.greeks["delta"] == pytest.approx(page.greeks.delta, rel=1e-10)
+    assert m.greeks["rho"] == pytest.approx(page.greeks.rho, rel=1e-10)
+    F, df = _smile().forward(T), math.exp(-RATE * T)
+    assert m.value == pytest.approx(df * (F - k * SPOT), rel=1e-12)
+    assert "forward curve" in {p.name for p in m.model.params}
+    # The trade's own carry (r = 4 %, q = 0) is off by about 2 % of the
+    # spot here: the check above would not pass on it.
+    flat = SPOT - k * SPOT * df
+    assert abs(flat - m.value) > 1e-3 * SPOT

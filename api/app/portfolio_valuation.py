@@ -318,8 +318,9 @@ class MarkStore:
     #: stochastic-local vol; v4: its leverage from the floored variance; v5:
     #: the library's puts and put digitals by their closed form, WP 36 lot 4;
     #: v6: path-dependent products on the option market's forward curve, the
-    #: leverage calibrated on it, #679; v7: vanillas and digitals on that
-    #: curve too, and the smile's moneyness measured at its forwards, #687).
+    #: leverage calibrated on it, #679; v7: vanillas, digitals and futures
+    #: on that curve too, and the smile's moneyness measured at its
+    #: forwards, #687, #710).
     METHOD = 7
 
     def __init__(self) -> None:
@@ -835,8 +836,8 @@ METHODOLOGY = [
             "the day (Dupire local volatility where Heston cannot be fitted). Where the "
             "chain gives the market's forwards, every one of these products reads that "
             "forward curve, as on the Price page, not the stored dividend yield: the "
-            "vanillas and digitals take their forward at expiry from it, the others step "
-            "on it, and the smile measures moneyness against it.",
+            "vanillas, digitals and futures take their forward at expiry from it, the "
+            "others step on it, and the smile measures moneyness against it.",
             "Without a stored chain there is no smile to fit: the volatility is the "
             "underlying's realised volatility over the last 63 business days — a proxy, "
             "shown as such. It is measured over elapsed time (squared log returns "

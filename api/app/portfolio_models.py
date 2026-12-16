@@ -54,6 +54,21 @@ def _rate(params: dict) -> float:
     return float(params.get("rate", params.get("rate_domestic", 0.0)))
 
 
+def _smile(
+    spec: DerivativeSpec, params: dict, d: date, md: "MarketData"
+) -> Optional[vol_smile.Smile]:
+    """The underlying's smile valid on `d`, its forwards discounted at the
+    currency's one-year zero rate on the snapshot date (the trade's rate
+    when the curve has none), or None: no option chain stored."""
+    fallback = _rate(params)
+
+    def one_year(snap: date) -> float:
+        got = md.zero_rate(spec.currency, snap, 1.0)
+        return got[1] if got else fallback
+
+    return vol_smile.smile_for(spec.underlying, d, one_year)
+
+
 def _asset_vol(
     spec: DerivativeSpec, params: dict, d: date, md: "MarketData", K: float, T: float
 ) -> Tuple[float, ModelParam, Input, Optional[vol_smile.Smile]]:
@@ -61,17 +76,12 @@ def _asset_vol(
     A stress scenario (portfolio_risk.py) shifts it in parallel through the
     market it hands in (`vol_shift`, absolute, 0 for a mark)."""
     u = spec.underlying
-    fallback = _rate(params)
     shift = float(getattr(md, "vol_shift", 0.0))
 
     def moved(v: float) -> float:
         return max(v + shift, 0.01) if shift else v
 
-    def one_year(snap: date) -> float:
-        got = md.zero_rate(spec.currency, snap, 1.0)
-        return got[1] if got else fallback
-
-    smile = vol_smile.smile_for(u, d, one_year)
+    smile = _smile(spec, params, d, md)
     if smile is not None:
         s = moved(smile.implied_vol(K, T))
         src = f"SVI surface of the {u} option chain of {smile.snapshot}"
@@ -168,6 +178,11 @@ def _catalog(product: str, params: dict, curve=None) -> SimpleNamespace:
     side = "call" if params.get("is_call", True) else "put"
     if product == "future":
         n = float(params.get("notional", 1.0))
+        if curve is not None and T > 0.0:
+            # the forward's (r, q) on the curve, as the page's equity
+            # forward reads them (#710); the vol does not enter
+            terms = {"strike": K / S, "notional": n}
+            r, q, _ = _on_the_curve("equity-forward", terms, S, r, 0.2, T, curve)
         dq, dr = math.exp(-q * T), math.exp(-r * T)
         greeks = dict(
             delta=n * dq,
@@ -309,7 +324,21 @@ def _digital(spec, d, md, params, inputs) -> Mark:
 
 
 def _future(spec, d, md, params, inputs) -> Mark:
-    resp = _catalog("future", params)
+    # On the option market's forward curve when the underlying has a chain,
+    # as the Pricing page's equity forward (WP 32 F6, #710): F(T) is the
+    # curve's, discounted at the trade's rate.
+    smile = _smile(spec, params, d, md) if spec.underlying else None
+    curve = _on_curve(smile, float(params["spot"]))
+    resp = _catalog("future", params, curve)
+    why = (
+        "A future has no optionality: its value is the discounted forward "
+        "minus the strike, F(T) read on the day's option-implied forward "
+        "curve; no volatility enters."
+        if curve is not None
+        else "A future has no optionality: F = S·e^{(r−q)T}, no volatility "
+        "enters. No option chain is stored for this underlying on this date, "
+        "so the forward is carried at the stored dividend yield."
+    )
     return Mark(
         float(resp.npv),
         spec.currency,
@@ -318,8 +347,8 @@ def _future(spec, d, md, params, inputs) -> Mark:
         model=ModelInfo(
             "Cost of carry",
             "closed form",
-            "A future has no optionality: F = S·e^{(r−q)T}, no volatility enters.",
-            _market_params(params, inputs),
+            why,
+            _market_params(params, inputs) + _curve_params(smile, spec),
         ),
     )
 
