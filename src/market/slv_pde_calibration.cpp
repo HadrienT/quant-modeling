@@ -21,6 +21,7 @@ namespace quantModeling
         model.heston = heston;
         pde::SlvPdeSettings st;
         st.x_intervals = settings.x_intervals;
+        st.x_concentration = settings.x_concentration;
         st.v_intervals = settings.v_intervals;
         st.time_steps = std::max<std::size_t>(50, static_cast<std::size_t>(std::ceil(settings.steps_per_year * T)));
         st.leverage_floor = settings.leverage_floor;

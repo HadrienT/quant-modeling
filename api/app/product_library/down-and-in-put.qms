@@ -7,7 +7,7 @@
 # param: strike = 1.0 | percent | Strike, % of the initial level
 # param: barrier = 0.7 | percent | Knock-in barrier, % of the initial level
 # eps: 0.003
-# greeks: joint
+# greeks: separate
 # parts-models: heston
 #
 # Daily closes. The building block of every barrier reverse convertible.

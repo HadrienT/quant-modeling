@@ -17,6 +17,8 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <tuple>
 #include <optional>
 #include <span>
 #include <string>
@@ -172,6 +174,37 @@ namespace quantModeling
                 return tab;
             }
         };
+
+        /**
+         * The process's coupling tables, shared by every model, clone and
+         * call with the same (kappa, theta, xi, dt) (issue 667): each worker
+         * thread inits its own clone, and a table costs ~10 ms, so the
+         * tables were rebuilt per thread and per pricing (16 threads: ~0.16 s
+         * a pricing; the rho_{S,r} sensitivity reprices 40 times). A table is
+         * a pure function of its key, so sharing it changes no number. The
+         * cache is cleared when it holds kMaxTables, which bounds it to ~4 MB.
+         */
+        inline std::shared_ptr<const HhwCouplingTable> shared_coupling_table(const mc::HestonParamsT<double> &h,
+                                                                             double dt)
+        {
+            using Key = std::tuple<double, double, double, double>;
+            static constexpr std::size_t kMaxTables = 1024;
+            static std::mutex mutex;
+            static std::map<Key, std::shared_ptr<const HhwCouplingTable>> cache;
+            const Key key{h.kappa, h.theta, h.xi, dt};
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (const auto it = cache.find(key); it != cache.end())
+                    return it->second;
+            }
+            // Built outside the lock: two threads may build the same table
+            // once each, the same bits either way.
+            auto table = std::make_shared<const HhwCouplingTable>(HhwCouplingTable::build(h, dt));
+            std::lock_guard<std::mutex> lock(mutex);
+            if (cache.size() >= kMaxTables)
+                cache.clear();
+            return cache.try_emplace(key, std::move(table)).first->second;
+        }
     } // namespace detail
 
     /// The three correlations of Heston-Hull-White: equity-variance (Heston's
@@ -374,11 +407,20 @@ namespace quantModeling
                 st.i_i = sr * l22;
                 // The cross terms' corrections (detail::HhwCouplingTable), one
                 // table per distinct step length, when a cross term exists.
+                // Equal steps computed as t - s differ in their last bits;
+                // a table (~10 ms each) is shared by the step lengths within
+                // 1e-10 relative of its own, whose factors are smooth in dt
+                // (issue 667: one table per rounding of a 3-year grid cost
+                // ~1.5 s per pricing).
                 if (rho_vr_ != 0.0 || beta_ != 0.0)
                 {
-                    const auto [it, fresh] = table_of_dt_.try_emplace(st.dt, tables_.size());
-                    if (fresh)
-                        tables_.push_back(detail::HhwCouplingTable::build(heston_, st.dt));
+                    constexpr double kSameDt = 1e-10;
+                    auto it = table_of_dt_.lower_bound(st.dt * (1.0 - kSameDt));
+                    if (it == table_of_dt_.end() || it->first > st.dt * (1.0 + kSameDt))
+                    {
+                        it = table_of_dt_.emplace(st.dt, tables_.size()).first;
+                        tables_.push_back(detail::shared_coupling_table(heston_, st.dt));
+                    }
                     st.table = it->second;
                 }
                 steps_.push_back(st);
@@ -418,7 +460,7 @@ namespace quantModeling
                 // standard normal, independent of the past).
                 double copula = 1.0, trapezoid = 1.0;
                 if (st.table != kNoTable)
-                    tables_[st.table].lookup(v, copula, trapezoid);
+                    tables_[st.table]->lookup(v, copula, trapezoid);
                 const double c = std::clamp(rho_vr_ * copula, -1.0, 1.0);
                 const double s_r = std::sqrt(std::max(0.0, 1.0 - c * c));
                 const double z_w = c * z_v + s_r * z_rp;
@@ -536,7 +578,7 @@ namespace quantModeling
         std::vector<std::ptrdiff_t> event_index_of_step_;
         bool today_event_ = false;
         std::vector<Step> steps_;
-        std::vector<detail::HhwCouplingTable> tables_;
+        std::vector<std::shared_ptr<const detail::HhwCouplingTable>> tables_;
         std::map<double, std::size_t> table_of_dt_;
         std::vector<EventMats> events_;
         std::vector<Real *> no_params_;

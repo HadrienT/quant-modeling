@@ -641,7 +641,10 @@ class ScriptedProductRequest(ScriptPricingInputs):
             "and best-of calls on three assets (Johnson 1987) under "
             "correlated Black-Scholes, each asset at its smile's implied vol "
             "at the strike k x its spot and the expiry, deltas and vegas per "
-            "asset by central bumps (`risks`). 'pde': "
+            "asset by central bumps (`risks`); the American call and put by "
+            "Andersen-Lake-Offengenden (2016) under Black-Scholes at the same "
+            "smile vol, continuous exercise (the script's exercise dates, "
+            "weekly by default, are the PDE's and the Monte Carlo's). 'pde': "
             "the 1D finite-difference PDE under local vol ('auto' or "
             "'local_vol') or Black-Scholes, for the vanillas, digitals, "
             "Americans and single-asset barriers (blueprint/wp/33-pde.md): "
@@ -2026,8 +2029,9 @@ class MaturityVega(BaseModel):
 
 
 class MarketVegaResponse(BaseModel):
-    """dV / d(each quoted implied vol) of a library product under the local
-    vol of the stored chain: the Dupire superbucket (lot 17h)."""
+    """dV / d(each quoted implied vol) of a library product: under the local
+    vol of the stored chain, the Dupire superbucket (lot 17h); under Heston,
+    its parameter risks through Heston's calibration (issue 653)."""
 
     product: str
     ticker: str
@@ -2045,4 +2049,17 @@ class MarketVegaResponse(BaseModel):
         "cpu",
         description="Where the adjoint Monte-Carlo ran: the CPU tape, or the "
         "GPU's per-path adjoint (blueprint WP 19 §6).",
+    )
+    model: Literal["local_vol", "heston"] = Field(
+        "local_vol",
+        description="The model differentiated: 'local_vol', the Dupire "
+        "superbucket through each smile's fit; 'heston', the model-parameter "
+        "risks chained through Heston's calibration (issue 653), one vega per "
+        "implied vol Heston was fitted to.",
+    )
+    notes: List[str] = Field(
+        default_factory=list,
+        description="What the figures are not: a parameter frozen on a "
+        "calibration bound, another model's vega shown in place of the one "
+        "priced (SLV: what its own would need).",
     )

@@ -3,10 +3,12 @@
 # underlyings: 1
 # source: Longstaff & Schwartz, Valuing American Options by Simulation: A Simple Least-Squares Approach, Review of Financial Studies 14(1), 2001
 # source: Merton, Theory of Rational Option Pricing, Bell Journal of Economics and Management Science 4(1), 1973
-# summary: The right to buy the stock at the strike on any week until expiry: worth more than the European call only on a dividend payer, whose holder may exercise to collect the dividends.
+# summary: The right to buy the stock at the strike on any business day until expiry: worth more than the European call only on a dividend payer, whose holder may exercise to collect the dividends.
 # param: strike = 1.0 | percent | Strike, % of the initial level
 #
-# Exercise every week, decided by a least-squares regression of the
+# Exercise every business day, as a listed US equity option (issue 629); the
+# dates stop four days before the expiry so that none rolls past it,
+# decided by a least-squares regression of the
 # continuation value on the moneyness spot / s0. Exercising is ever worth it
 # only in the money and above the forward held to the expiry: the option is
 # worth at least (fwd(T) - K) df(T), what holding the stock to expiry and
@@ -21,7 +23,7 @@
     s0 = spot()
     done = 0
 
-schedule(2027-01-11, 2027-12-27, 1W, US, F)
+schedule(2027-01-05, 2027-12-31, 1D, US, F)
     if spot() > strike * s0 and spot() - strike * s0 > (fwd(2028-01-04) - strike * s0) * df(2028-01-04) and exercise(spot() / s0) then
         pays spot() - strike * s0
         done = 1

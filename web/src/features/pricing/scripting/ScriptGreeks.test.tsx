@@ -76,3 +76,40 @@ describe("ScriptGreeks on the market's forward curve", () => {
 		expect(screen.queryByText(/Exactly zero/)).toBeNull();
 	});
 });
+
+describe("ScriptGreeks under Heston", () => {
+	it("puts the model's parameters under their own heading (issue 653)", () => {
+		render(
+			<ScriptGreeks
+				risks={[
+					{ label: "spot", value: 0.73, std_error: 0.003 },
+					{ label: "rate", value: 443, std_error: 2 },
+					{ label: "v0", value: 150.9, std_error: 12.8 },
+					{ label: "kappa", value: 3.1, std_error: 0.36 },
+					{ label: "rho", value: 3.2, std_error: 2.3 },
+					{ label: "jump_vol", value: 0, std_error: 0 },
+				]}
+			/>,
+		);
+		expect(
+			screen.getByRole("heading", { name: "Model-parameter risks" }),
+		).toBeInTheDocument();
+		const section = screen.getAllByRole("table")[1];
+		expect(section).toHaveTextContent("Heston v₀");
+		expect(section).toHaveTextContent("Spot / vol correlation ρ");
+		expect(section).not.toHaveTextContent("Delta");
+		expect(screen.getByText(/vega by quoted option/)).toBeInTheDocument();
+		// the market greeks stay in the first table
+		expect(screen.getAllByRole("table")[0]).toHaveTextContent("Delta");
+		expect(screen.getAllByRole("table")[0]).not.toHaveTextContent("Heston κ");
+	});
+
+	it("draws no such heading without model parameters", () => {
+		render(
+			<ScriptGreeks risks={[{ label: "spot", value: 0.5, std_error: 0.01 }]} />,
+		);
+		expect(
+			screen.queryByRole("heading", { name: "Model-parameter risks" }),
+		).toBeNull();
+	});
+});

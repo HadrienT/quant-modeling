@@ -48,8 +48,19 @@ request = {
                    "vol_shocks": {}}],
     "threads": 8,                              # does not change the numbers
     "pde": {"space_steps": 800, "time_steps": 400},        # the defaults
+    "strict": False,                           # True: no default is substituted (below)
 }
 ```
+
+**Strict mode (#658).** By default the wheel fills a few omitted fields with a convenient value:
+a missing rate is 0, a missing `dividend_yield` 0, `settlement_time` `"PM"`, `exercise_style`
+`"european"`, `multiplier` 1 and `grid` an 11 x 4 default. For an execution service that must fail
+closed, `"strict": true` makes each of them required: its absence raises `ValueError` with the
+field's name (`underlying SPX dividend_yield is missing (strict mode: ...)`), like a missing
+`as_of`. The rate counts as given when `rate` or `rate_curve` is in `market` or in the
+underlying's own entry; `settlement_time` is required only without `expiry_time`, `exercise_style`
+only for options; `grid` needs both `spot_shocks` and `vol_shocks`. Strict mode changes no number:
+a strict request that passes gives the same answer and replay digest as without the flag.
 
 Times are ACT/365 from `as_of` to the instant: an expiry at its settlement time in New York
 (EST/EDT handled), a surface or rate-curve date at that day's close, an ex-date at that day's open
@@ -82,7 +93,9 @@ answer = {
                   "gamma_dollars_1pct", "vega_dollars", "theta_dollars"},
       "grid_prices": [[...]], "grid_pnl": [[...]],   # [spot shock][vol shock]
       "scenarios": {name: dollar P&L}}},
-  "underlyings": {key: {"spot", <dollar fields>, "grid_pnl": [[...]], "scenarios": {name: pnl}}},
+  "underlyings": {key: {"spot", <dollar fields>, "grid_pnl": [[...]], "scenarios": {name: pnl},
+                        "market_used": {"rate" | "rate_curve": {"times", "zero_rates"},
+                                        "dividend_yield", "dividend_count"}}},
   "total": {<dollar fields without the share counts>},
   "scenarios": {name: dollar P&L of the whole book},
   "grid": {"spot_shocks", "vol_shocks", "pnl": [[...]]},

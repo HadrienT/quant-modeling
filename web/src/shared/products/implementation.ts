@@ -271,17 +271,21 @@ function productLines(m: Measured, p: ScriptedProduct): Line[] {
 		greeks.push(
 			`The coupon barrier stays a comparison: for the greeks it is smoothed over a half-width of ${smoothingWidth(m.eps)}, measured for this product [@andreasenSavine], in a second run; the price comes from the unsmoothed run.`,
 		);
-	if (m.eps != null && !m.greeks_smoothing?.startsWith("knock-out"))
+	if (m.greeks_smoothing === "last-step")
+		greeks.push(
+			`The payout is read as its probability over the model's last step into the expiry, given the path before it (section 3.5 of [@gilesSzpruch]): the threshold's price with a smaller error, and smooth in the spot and the vol. Under Black-Scholes and local volatility the greeks are that probability's own pathwise derivatives, from the run that gives the price, with no smoothing. Under Heston, stochastic-local volatility and rough Bergomi they fail (the last step's volatility comes near zero where Feller fails; rough Bergomi has no closed form over a step, so its delta would read zero): there the price still comes from that run, and the greeks from a second run on the threshold smoothed over a half-width of ${smoothingWidth(m.eps)} [@andreasenSavine]. Second order (gamma, vanna, volga): central differences of these first-order risks, the spot bumped by 1 % and the vol by 25 bp, each pair on the same points.`,
+		);
+	if (
+		m.eps != null &&
+		m.greeks_smoothing !== "last-step" &&
+		!m.greeks_smoothing?.startsWith("knock-out")
+	)
 		greeks.push(
 			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${smoothingWidth(m.eps)}, measured for this product [@andreasenSavine]; ${
 				m.greeks_smoothing === "joint"
 					? "price and greeks come from one smoothed run (its price moves by less than half an error)"
 					: "the price comes from an unsmoothed run, the greeks from a second, smoothed one (smoothing would move the price by more than half an error)"
-			}. ${
-				/digital/.test(m.slug)
-					? "Second order (gamma, vanna, volga): Vibrato, pathwise up to the last step and a likelihood ratio over it [@vibrato]."
-					: "Second order: not covered by Vibrato [@vibrato], which needs the jump at the last date; the page says so in its diagnostics."
-			}`,
+			}. Second order: not covered by Vibrato [@vibrato], which needs the jump at the last date; the page says so in its diagnostics.`,
 		);
 	lines.push({ label: "Greeks", text: greeks.join(" ") });
 	const gpus = grab(diag, /(\d+ x Tesla[^,)]*|Tesla[^,)]*)/);

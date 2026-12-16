@@ -3,12 +3,10 @@ import type { PricingResult } from "@/shared/api";
 import { Badge } from "@/shared/ui";
 import { Uncertainty } from "@/shared/ui/density";
 import type { SmileDynamics } from "../deltaDynamics";
-import { DynamicsBadge } from "../DeltaDynamics";
 import { CurveRisks, PILLAR } from "./CurveRisks";
+import { ModelParameterRisks, type Risk, RiskRow } from "./RiskRow";
 import { SecondOrderNote, SecondOrderRows } from "./SecondOrderGreeks";
-import { describe } from "./scriptRiskNames";
-
-type Risk = NonNullable<PricingResult["risks"]>[number];
+import { describe, MODEL_PARAMETER } from "./scriptRiskNames";
 
 /** A local-vol or leverage grid node: one sensitivity per (strike, date),
  * `lvol[a:i,j]` for underlying a of several. */
@@ -77,7 +75,9 @@ export function ScriptGreeks({
 	const pillars = risks.filter(isPillar);
 	const scalars = risks.filter((r) => !GRID.test(r.label) && !isPillar(r));
 	const zero = scalars.filter((r) => r.value === 0 && r.std_error === 0);
-	const rows = scalars.filter((r) => !zero.includes(r));
+	const nonzero = scalars.filter((r) => !zero.includes(r));
+	const rows = nonzero.filter((r) => !MODEL_PARAMETER.has(r.label));
+	const modelRows = nonzero.filter((r) => MODEL_PARAMETER.has(r.label));
 	return (
 		<section
 			aria-label="Greeks"
@@ -97,38 +97,9 @@ export function ScriptGreeks({
 					</tr>
 				</thead>
 				<tbody>
-					{rows.map((r) => {
-						const [name, unit] = describe(r.label, names);
-						const noise = Math.abs(r.value) <= 2 * r.std_error;
-						return (
-							<tr key={r.label} className="border-t border-hairline">
-								<td className="py-1 pr-2 text-ink">
-									{name}
-									{/^spot(\[\d+\])?$/.test(r.label) && (
-										<DynamicsBadge dynamics={dynamics} />
-									)}
-									{noise && (
-										<Badge tone="neutral" className="ml-2">
-											not significant
-										</Badge>
-									)}
-									<span className="block text-2xs text-ink-muted sm:hidden">
-										{unit}
-									</span>
-								</td>
-								<td className="px-2 py-1 text-right">
-									<Uncertainty
-										value={r.value}
-										stdError={r.std_error}
-										magnitude="greek"
-									/>
-								</td>
-								<td className="hidden py-1 pl-2 text-2xs text-ink-secondary sm:table-cell">
-									{unit}
-								</td>
-							</tr>
-						);
-					})}
+					{rows.map((r) => (
+						<RiskRow key={r.label} risk={r} names={names} dynamics={dynamics} />
+					))}
 					{surfaces(grid, names).map((s) => (
 						<tr key={s.name} className="border-t border-hairline">
 							<td className="py-1 pr-2 text-ink">
@@ -159,6 +130,7 @@ export function ScriptGreeks({
 			{intervalNote && (
 				<p className="text-2xs text-ink-muted">{intervalNote}</p>
 			)}
+			<ModelParameterRisks risks={modelRows} names={names} />
 			<CurveRisks pillars={pillars} />
 			{zero.length > 0 && (
 				<p className="text-2xs text-ink-muted">

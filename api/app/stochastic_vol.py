@@ -86,6 +86,15 @@ SLV_PDE_STEPS_PER_YEAR = 200
 #: 45 % slower) and the calibration costs 4.7 s instead of 2.3.
 SLV_PDE_X_INTERVALS = 400
 SLV_PDE_SPOT_STRIDE = 2
+#: Concentration of the PDE's spot grid around the spot (#662, #645). The
+#: grid's sinh stretch is sized on the four-year horizon, so a one-month
+#: density spans few cells and the coarse grid flattens the short-end
+#: leverage's peak; the 400-cell grid's good at-the-money figures came from
+#: two errors cancelling. At 0.5, z = +0.5 on SPY goes from -17.7 / -19.1 /
+#: -15.5 / -10.7 to -15.0 / -16.1 / -12.8 / -8.6 implied-vol bp
+#: (T = 0.052 / 0.066 / 0.085 / 0.114), the long end and the cost unchanged.
+#: 0.2 must not be used: at 1600 cells the long end breaks (#678).
+SLV_PDE_X_CONCENTRATION = 0.5
 #: The step every SLV price runs on (pricing_service, portfolio_models). The
 #: PDE's leverage is a staircase in time that any step reads; the
 #: measurements above priced at 1/504, the step the particle calibration
@@ -98,8 +107,9 @@ _CACHE_SIZE = 16
 # 2: E[v|S] of the floored variance (#113); 3: the pricing step (#432);
 # 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4);
 # 6: the forward Fokker-Planck PDE in place of the particles (#454);
-# 7: no target past the last expiry with a market forward (#671)
-METHOD = 7
+# 7: the PDE's spot grid concentrated at 0.5 (#662);
+# 8: no target past the last expiry with a market forward (#671)
+METHOD = 8
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
@@ -333,6 +343,7 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         market.sigma_loc_flat,
         steps_per_year=SLV_PDE_STEPS_PER_YEAR,
         x_intervals=SLV_PDE_X_INTERVALS,
+        x_concentration=SLV_PDE_X_CONCENTRATION,
         # The density moves on the curve SLVSimModel prices on (WP 32 F5).
         **market.curve_kwargs(),
     )

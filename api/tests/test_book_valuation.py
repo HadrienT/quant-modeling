@@ -202,3 +202,65 @@ def test_incomplete_or_wrong_data_is_refused(breaks):
     breaks(req)
     with pytest.raises((ValueError, RuntimeError)):
         qm.value_book(req)
+
+
+def strict_book():
+    """book() with every field strict mode requires (#658)."""
+    req = book()
+    req["strict"] = True
+    req["market"]["underlyings"]["XYZ"]["dividend_yield"] = "0"
+    req["positions"][2]["settlement_time"] = "PM"
+    req["grid"] = {"spot_shocks": [-0.1, 0, 0.1], "vol_shocks": [0, 0.05]}
+    return req
+
+
+def test_strict_mode_with_every_field_gives_the_lenient_numbers():
+    strict = qm.value_book(strict_book())
+    lenient_req = strict_book()
+    del lenient_req["strict"]
+    lenient = qm.value_book(lenient_req)
+    assert strict["positions"] == lenient["positions"]
+    assert strict["replay"]["digest"] == lenient["replay"]["digest"]
+
+
+@pytest.mark.parametrize(
+    "breaks, field",
+    [
+        (lambda r: r["market"].pop("rate"), "underlying SPX rate"),
+        (
+            lambda r: r["market"]["underlyings"]["SPX"].pop("dividend_yield"),
+            "underlying SPX dividend_yield",
+        ),
+        (lambda r: r["positions"][0].pop("settlement_time"), "spx_c settlement_time"),
+        (lambda r: r["positions"][0].pop("exercise_style"), "spx_c exercise_style"),
+        (lambda r: r["positions"][0].pop("multiplier"), "spx_c multiplier"),
+        (lambda r: r["positions"][3].pop("multiplier"), "es multiplier"),
+        (lambda r: r.pop("grid"), "grid"),
+        (lambda r: r["grid"].pop("spot_shocks"), "grid spot_shocks"),
+        (lambda r: r["grid"].pop("vol_shocks"), "grid vol_shocks"),
+    ],
+)
+def test_strict_mode_refuses_each_omitted_field_by_name(breaks, field):
+    req = strict_book()
+    breaks(req)
+    with pytest.raises(ValueError, match=field):
+        qm.value_book(req)
+    del req["strict"]  # the lenient default still answers
+    qm.value_book(req)
+
+
+def test_strict_flag_must_be_a_boolean():
+    req = strict_book()
+    req["strict"] = "yes"
+    with pytest.raises(ValueError, match="strict"):
+        qm.value_book(req)
+
+
+def test_the_answer_echoes_the_market_inputs_used():
+    out = qm.value_book(book())
+    spx = out["underlyings"]["SPX"]["market_used"]
+    assert spx == {"rate": 0.04, "dividend_yield": 0.013, "dividend_count": 0}
+    xyz = out["underlyings"]["XYZ"]["market_used"]
+    assert xyz["dividend_yield"] == 0.0 and xyz["dividend_count"] == 2
+    assert xyz["rate_curve"]["zero_rates"] == [0.043, 0.041]
+    assert len(xyz["rate_curve"]["times"]) == 2

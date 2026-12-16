@@ -253,6 +253,12 @@ static py::dict price_american_vanilla_bs_pde(const quantModeling::AmericanVanil
     return pricing_result_to_dict(res);
 }
 
+static py::dict price_american_vanilla_bs_analytic(const quantModeling::AmericanVanillaBSInput &in)
+{
+    auto res = quantModeling::price_american_vanilla_impl(in, quantModeling::EngineKind::Analytic);
+    return pricing_result_to_dict(res);
+}
+
 static py::dict price_american_vanilla_bs_trinomial(const quantModeling::AmericanVanillaBSInput &in)
 {
     auto res = quantModeling::price_american_vanilla_impl(in, quantModeling::EngineKind::TrinomialTree);
@@ -329,6 +335,9 @@ void register_pricing(py::module_ &m)
           "Price American vanilla option under Black-Scholes (PDE with early exercise, TR-BDF2 by default).");
     m.def("price_american_vanilla_bs_trinomial", &price_american_vanilla_bs_trinomial,
           "Price American vanilla option under Black-Scholes (Trinomial tree).");
+    m.def("price_american_vanilla_bs_analytic", &price_american_vanilla_bs_analytic,
+          "Price American vanilla option under Black-Scholes, continuous exercise (Andersen-Lake-Offengenden "
+          "2016, src/engines/analytic/american_alo.cpp; #629).");
     m.def("price_asian_bs_analytic", &price_asian_bs_analytic,
           "Price Asian option under Black-Scholes (analytic): the geometric Asian's closed form; the arithmetic "
           "one is Turnbull-Wakeman's moment-matching approximation on the continuous average, up to 2.6 % high.");

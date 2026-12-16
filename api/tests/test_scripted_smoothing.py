@@ -104,3 +104,28 @@ def test_a_knock_out_products_conditioned_vega_is_the_bumped_prices():
     )
     assert "smoothed" not in r.diagnostics
     assert r.greeks.vega == pytest.approx((up.npv - dn.npv) / 0.02, rel=0.1)
+
+
+@pytest.mark.parametrize(
+    "resolved, fallback", [("heston", True), ("slv", True), ("black_scholes", False)]
+)
+def test_the_last_step_fallback_follows_the_model_auto_resolves_to(
+    monkeypatch, resolved, fallback
+):
+    # A digital on lastStepDigital under 'auto': the smoothed second run is
+    # chosen on the model auto resolves to, as the knock-outs' is, not on
+    # the raw "auto" that is never in LAST_STEP_FALLBACK_MODELS.
+    seen = {}
+    monkeypatch.setattr(ps, "_resolved_model", lambda req, *a, **k: resolved)
+    monkeypatch.setattr(
+        ps, "_last_step_fallback", lambda *a, **k: seen.setdefault("path", "fallback")
+    )
+    monkeypatch.setattr(
+        ps, "price_script", lambda *a, **k: seen.setdefault("path", "plain")
+    )
+    req = _req("digital-call", model="auto")
+    template = pt.get("digital-call")
+    assert template.greeks == "last-step"
+    fields = {"model": "auto", "spot": 100.0, "vol": 0.25}
+    ps._price_library_script(req, template, "script", fields)
+    assert seen["path"] == ("fallback" if fallback else "plain")

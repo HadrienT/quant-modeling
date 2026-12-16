@@ -197,6 +197,9 @@ namespace quantModeling
         int lsm_dual_paths = 0;
         /// Its sub-simulations per exercise date reached (antithetic pairs).
         int lsm_dual_inner_paths = 500;
+        /// Control variates in those sub-simulations (LsmDualSettings::
+        /// inner_control, #638): on by default, off for the plain mean.
+        bool lsm_dual_inner_control = true;
     };
 
     struct MarketView

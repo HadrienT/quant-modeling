@@ -731,10 +731,14 @@ namespace quantModeling
          * Restarts from the outer path's never-exercised state at the start
          * of event `first`, so the events before it are not run again;
          * `first` past the last event is the outer path never exercised.
+         * `stopped`, when given, receives the event where the rule exercised
+         * on `path` (the number of events if it never did): a stopping time
+         * of the path, for the dual's control variates.
          */
-        double dual_continuation(const Scenario<T> &path, std::size_t first, DualState &s) const
+        double dual_continuation(const Scenario<T> &path, std::size_t first, DualState &s,
+                                 std::size_t *stopped = nullptr) const
         {
-            return dual_restart(path, first, -1, s);
+            return dual_restart(path, first, -1, s, stopped);
         }
 
         /// A sub-simulation of the dual bound: the value of `path` (as
@@ -758,9 +762,12 @@ namespace quantModeling
         /// From the outer path's never-exercised state at the start of
         /// `first`: under the rule (`at` = -1), never exercised (-2), or
         /// exercised at event `at` (>= 0).
-        double dual_restart(const Scenario<T> &path, std::size_t first, std::int64_t at, DualState &s) const
+        double dual_restart(const Scenario<T> &path, std::size_t first, std::int64_t at, DualState &s,
+                            std::size_t *stopped = nullptr) const
         {
             const std::size_t n_events = events_.size();
+            if (stopped)
+                *stopped = n_events;
             if (first >= n_events)
                 return s.never;
             if (!compiled_)
@@ -774,7 +781,11 @@ namespace quantModeling
                     ev.set_exercise_at(static_cast<std::size_t>(at));
                 ev.restore(s.at_start[first]);
                 for (std::size_t i = first; i < n_events; ++i)
+                {
                     run_event(path, i, ev);
+                    if (stopped && *stopped == n_events && ev.exercised())
+                        *stopped = i;
+                }
                 const double value = static_cast<double>(ev.payoff());
                 ev.set_exercise_policy(&policy_);
                 return value;
@@ -802,6 +813,8 @@ namespace quantModeling
                 scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
                                      smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
                                      smp.forwards.data());
+                if (stopped && *stopped == n_events && m.exercised)
+                    *stopped = i;
             }
             if (m.exercise_twice)
                 throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");

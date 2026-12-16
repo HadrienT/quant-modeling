@@ -4110,8 +4110,9 @@ export interface components {
         };
         /**
          * MarketVegaResponse
-         * @description dV / d(each quoted implied vol) of a library product under the local
-         *     vol of the stored chain: the Dupire superbucket (lot 17h).
+         * @description dV / d(each quoted implied vol) of a library product: under the local
+         *     vol of the stored chain, the Dupire superbucket (lot 17h); under Heston,
+         *     its parameter risks through Heston's calibration (issue 653).
          */
         MarketVegaResponse: {
             /**
@@ -4127,6 +4128,18 @@ export interface components {
             mc_std_error: number;
             /** Method */
             method: string;
+            /**
+             * Model
+             * @description The model differentiated: 'local_vol', the Dupire superbucket through each smile's fit; 'heston', the model-parameter risks chained through Heston's calibration (issue 653), one vega per implied vol Heston was fitted to.
+             * @default local_vol
+             * @enum {string}
+             */
+            model: "local_vol" | "heston";
+            /**
+             * Notes
+             * @description What the figures are not: a parameter frozen on a calibration bound, another model's vega shown in place of the one priced (SLV: what its own would need).
+             */
+            notes?: string[];
             /** Npv */
             npv: number;
             /** Product */
@@ -6480,7 +6493,7 @@ export interface components {
             end?: string | null;
             /**
              * Engine
-             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included); the basket call (Choi 2018), the outperformance option (Margrabe at spread 0), the worst-of and best-of calls on three assets (Johnson 1987) under correlated Black-Scholes, each asset at its smile's implied vol at the strike k x its spot and the expiry, deltas and vegas per asset by central bumps (`risks`). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
+             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included); the basket call (Choi 2018), the outperformance option (Margrabe at spread 0), the worst-of and best-of calls on three assets (Johnson 1987) under correlated Black-Scholes, each asset at its smile's implied vol at the strike k x its spot and the expiry, deltas and vegas per asset by central bumps (`risks`); the American call and put by Andersen-Lake-Offengenden (2016) under Black-Scholes at the same smile vol, continuous exercise (the script's exercise dates, weekly by default, are the PDE's and the Monte Carlo's). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
              * @default mc
              * @enum {string}
              */

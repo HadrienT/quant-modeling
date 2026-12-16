@@ -688,7 +688,12 @@ def _price_scripted_analytic(
     }
     fixings.setdefault(val.isoformat(), [float(S)])
     events = qm.validate_script(
-        script, val.isoformat(), req.day_count, historical_fixings=fixings
+        script,
+        val.isoformat(),
+        req.day_count,
+        historical_fixings=fixings,
+        # an American's past dates: rights not used (place_term_sheet warns)
+        past_rights_unexercised=placed is not None and bool(placed.fixings),
     )["events"]
     T = max(events[-1]["t"], 1e-6)
     if typed:
@@ -729,6 +734,11 @@ def _price_scripted_analytic(
             t1 = events[0]["t"]
             npv, greeks, what = _rubinstein(req.product, k, S, r, q, sigma, t1, T)
             pillars = None
+        elif req.product.startswith("american"):
+            npv, greeks, r, q, what = _american_alo(
+                req.product, terms, S, r, q, req.rate, sigma, T, curve
+            )
+            pillars = None
         elif smile_vol is not None and req.product.startswith("digital"):
             npv, greeks, pillars, r, q, what, sigma = _digital_on_the_smile(
                 req.product, terms, S, r, q, req.rate, T, curve, smile_vol
@@ -747,15 +757,98 @@ def _price_scripted_analytic(
         f"Analytic {what}, Black-Scholes at vol {sigma:.4f} ({source}; {struck}, "
         f"expiry T = {T:.4f} y)"
     )
+    warnings = [] if typed else list(market.warnings)
+    if req.product.startswith("american"):
+        diagnostics += (
+            "; continuous exercise at that one Black-Scholes vol, not the "
+            f"script's {len(events)} exercise dates"
+        )
+        warnings.append(
+            {
+                "code": "american_continuous_exercise",
+                "severity": "warning",
+                "message": american_continuous_warning(
+                    (
+                        "typed"
+                        if typed
+                        else "the smile's implied vol at the option's strike and expiry"
+                    ),
+                    len(events),
+                ),
+            }
+        )
     response = _pricing_response_from_dict(
-        {"npv": npv, "greeks": greeks, "diagnostics": diagnostics, "risks": pillars}
-    )
-    return response.model_copy(
-        update={
-            "script": script,
-            "warnings": [] if typed else list(market.warnings),
+        {
+            "npv": npv,
+            "greeks": greeks,
+            "diagnostics": diagnostics,
+            "risks": pillars,
+            "warnings": warnings,
         }
     )
+    return response.model_copy(update={"script": script})
+
+
+def american_continuous_warning(vol_source: str, n_dates: int) -> str:
+    """What the Analytic method of the library's American call and put prices
+    (issue 629), against the script the PDE and the Monte Carlo price: its
+    exercise dates (every business day by default, the term sheet's interval
+    otherwise),
+    `n_dates` still to come, the expiry included."""
+    return (
+        "Analytic prices the American with continuous exercise (exercise at "
+        "any time up to the expiry), by Andersen-Lake-Offengenden under "
+        f"Black-Scholes at one vol ({vol_source}). The PDE and Monte Carlo "
+        "methods price the script itself, which can be exercised on its "
+        f"{n_dates} exercise dates only (a Bermudan), under the chosen model: "
+        "exercise on dates is worth a little less than continuous, and a model "
+        "other than this "
+        "Black-Scholes moves their price either way. The gap is not an error "
+        "of either method."
+    )
+
+
+#: The vol step of the American's vanna and volga, central differences of
+#: the engine's delta and vega.
+ALO_VOL_STEP = 1e-4
+
+
+def _american_alo(product, terms, S, r, q, rate, sigma, T, curve):
+    """The American call or put with continuous exercise under Black-Scholes
+    at one vol, by Andersen, Lake and Offengenden ("High-performance American
+    option pricing", Journal of Computational Finance 20(1), 2016;
+    src/engines/analytic/american_alo.cpp). On the market's forward curve,
+    the flat (rate, dividend) that reprice it at the expiry, as the
+    European's closed form takes them: an American's boundary depends on the
+    whole curve, which no closed form here reads, so it has no risk per
+    pillar. Delta, gamma and theta come from the engine's formula, vega and
+    rho from its central differences (the boundary re-solved at each bump);
+    vanna and volga are central differences of those in the vol."""
+    call = product == "american-call"
+    if curve is not None:
+        vanilla = "european-call" if call else "european-put"
+        r, q, _ = _on_the_curve(vanilla, terms, S, rate, sigma, T, curve)
+    inp = qm.AmericanVanillaBSInput()
+    inp.spot, inp.strike, inp.maturity = float(S), float(terms["strike"]) * S, T
+    inp.rate, inp.dividend, inp.is_call = float(r), float(q), call
+
+    def run(vol: float) -> dict:
+        inp.vol = float(vol)
+        return qm.price_american_vanilla_bs_analytic(inp)
+
+    base = run(sigma)
+    h = min(ALO_VOL_STEP, 0.5 * sigma)
+    up, down = run(sigma + h)["greeks"], run(sigma - h)["greeks"]
+    g = base["greeks"]
+    greeks = {
+        n: g[n]
+        for n in ("delta", "gamma", "vega", "theta", "rho")
+        if g.get(n) is not None
+    }
+    greeks["vanna"] = (up["delta"] - down["delta"]) / (2 * h)
+    greeks["volga"] = (up["vega"] - down["vega"]) / (2 * h)
+    what = f"American {'call' if call else 'put'} (Andersen-Lake-Offengenden)"
+    return base["npv"], greeks, r, q, what
 
 
 def _price_multi_asset_closed_form(
@@ -1551,9 +1644,10 @@ def _price_library_script(
         )
     if template.greeks == "last-step":
         if (
-            req.model in product_templates.LAST_STEP_FALLBACK_MODELS
-            and req.greeks_method == "aad"
+            req.greeks_method == "aad"
             and not asked
+            and _resolved_model(req, script, fields, start_today)
+            in product_templates.LAST_STEP_FALLBACK_MODELS
         ):
             return _last_step_fallback(req, template, script, fields, start_today)
         eps = None  # lastStepDigital's own greeks
@@ -2009,6 +2103,9 @@ def _last_step_fallback(
     )
     width = _smoothing_width(req, template, script, fields, start_today)
     smoothed = product_templates.smoothed_last_step(script, width)
+    if priced.model_choice:
+        # the greeks under the model 'auto' priced with, as _knock_out_library
+        fields = {**fields, "model": priced.model_choice.model}
     risks = price_script(
         ScriptRequest(script=smoothed, **fields),
         library=True,
@@ -2234,7 +2331,7 @@ def price_script(
             choice["calibration"]["rates_curve"] = label
     if model == "heston_hull_white":
         with phase("calibration"):
-            (hw_params, curve_times, curve_dfs, hhw_fit, hhw_extra) = (
+            hw_params, curve_times, curve_dfs, hhw_fit, hhw_extra = (
                 _heston_hull_white_inputs(req, market, choice)
             )
         market_warnings = market_warnings + hhw_extra["warnings"]
