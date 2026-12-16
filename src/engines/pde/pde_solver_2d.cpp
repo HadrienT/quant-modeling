@@ -1661,18 +1661,31 @@ namespace quantModeling::pde
         const std::size_t nx = xg.size(), nv = vg.size(), N = nx * nv;
         cal.anchor_x = xg.anchor;
         cal.anchor_v = vg.anchor;
+        // The local vol's jumps in time (a GridLocalVol's expiries, two
+        // columns 1e-9 apart from dupire_from_svi, and the forward's jumps
+        // it reads S through): a step ends on each, so that the vol a step
+        // reads at its midpoint is one side's. A step across a jump read
+        // one side's vol for the whole step: first order in time, an
+        // erratic 0.1 % on a call (#693).
+        std::vector<Time> jumps;
+        if (local_vol != nullptr)
+            for (const auto &jump : LocalVolPdeModel1D(model.curve, *local_vol).time_jumps())
+                jumps.push_back(jump.first);
         if (st.time_power == 1.0)
-            cal.plan = forward_plan({T}, st.time_steps, st.rannacher_steps);
+            cal.plan = forward_plan({T}, st.time_steps, st.rannacher_steps, jumps);
         else
         {
             // t_k = T (k/N)^power, the first and last `rannacher` steps
             // split into two implicit half steps each.
-            const std::size_t n = std::max<std::size_t>(st.time_steps, 2 * st.rannacher_steps + 1);
+            const std::size_t n0 = std::max<std::size_t>(st.time_steps, 2 * st.rannacher_steps + 1);
+            std::vector<Time> nodes(n0 + 1);
+            for (std::size_t k = 0; k <= n0; ++k)
+                nodes[k] = k == n0 ? T : T * std::pow(static_cast<Real>(k) / static_cast<Real>(n0), st.time_power);
+            land_on_jumps(nodes, jumps);
+            const std::size_t n = nodes.size() - 1;
             for (std::size_t k = 0; k < n; ++k)
             {
-                const Time t0 = T * std::pow(static_cast<Real>(k) / static_cast<Real>(n), st.time_power);
-                const Time t1 =
-                    k + 1 == n ? T : T * std::pow(static_cast<Real>(k + 1) / static_cast<Real>(n), st.time_power);
+                const Time t0 = nodes[k], t1 = nodes[k + 1];
                 if (k < st.rannacher_steps || k + st.rannacher_steps >= n)
                 {
                     const Time mid = 0.5 * (t0 + t1);
