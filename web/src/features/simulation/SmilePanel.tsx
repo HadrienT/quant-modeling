@@ -109,9 +109,9 @@ function SabrReference({
 			<span className="font-mono">{grid.join(" × ")}</span>, no expansion,
 			within <span className="font-mono">0.8 bp</span> of vol on its benchmarks
 			(exact ρ = 0 price, BENCHOP-SLV; issue 500); a doubled grid moves the vols
-			shown by <span className="font-mono">2.2 bp</span> at most in our checks,
-			and strikes priced below 10⁻⁶ of the forward are left out (issue 632).
-			Hagan 2002 is an expansion in ν²T
+			shown by <span className="font-mono">2.9 bp</span> at most in our checks
+			to 20 years, and strikes priced below 10⁻⁶ of the forward are left out
+			(issue 632). Hagan 2002 is an expansion in ν²T
 			{gap && (
 				<>
 					: here{" "}
