@@ -3798,10 +3798,11 @@ spread is sqrt(15/13) = 1.074, not 1.
 | SLV | 256 x 6 | 0.996 [0.962, 1.032] | 93.4 % [92.0, 94.6] | 1.072 |
 
 Products: European call (control), barrier reverse convertible, bonus
-certificate, corridor variance swap, ladder call, reverse convertible. The AAD
-requests give the same table within 0.01 (most prices are the plain run's
-since #676; the corridor variance swap and the reverse convertible price
-their smoothed run, 1.02-1.18 and 0.85-1.13 cell by cell on 64 seeds).
+certificate, corridor variance swap, ladder call, reverse convertible. On
+the first 64 seeds the AAD requests give each model's ratio within 0.01 of
+the plain ones (most prices are the plain run's since #676; the corridor
+variance swap and the reverse convertible price their smoothed run, 0.91-1.17
+and 0.84-1.11 cell by cell).
 
 The one cell whose interval left 1 on 64 seeds, the accumulator under local
 vol (1.26 [1.08, 1.53], coverage 88 %), went to 1.041 [0.99, 1.10], coverage
