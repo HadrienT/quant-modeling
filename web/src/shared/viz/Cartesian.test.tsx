@@ -9,7 +9,7 @@ function titleBottom(svg: SVGSVGElement, label: string): number {
 		(t) => t.textContent === label,
 	)!;
 	let y = Number(text.getAttribute("y") ?? 0);
-	for (let el: Element | null = text.parentElement; el && el !== svg; ) {
+	for (let el: Element | null = text.parentElement; el && el !== svg;) {
 		const m = /translate\(\s*[-\d.]+[ ,]+([-\d.]+)\s*\)/.exec(
 			el.getAttribute("transform") ?? "",
 		);
@@ -20,7 +20,7 @@ function titleBottom(svg: SVGSVGElement, label: string): number {
 }
 
 describe("Cartesian", () => {
-	// #711: visx sets the title's baseline 36 px under the axis by default,
+	// issue 711: visx sets the title's baseline 36 px under the axis by default,
 	// past the 34 px bottom margin of the smile chart: "K / F" was clipped.
 	it.each([28, 34, 44])(
 		"keeps the x-axis title inside the svg with a %i px bottom margin",

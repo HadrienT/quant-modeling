@@ -54,7 +54,7 @@ export function Cartesian({
 	// visx puts the x-axis title's baseline TICK + LABEL_GAP + 2 * FONT
 	// below the axis (tick, tick label, then the title's own size), 36 px
 	// with its defaults: below most charts' bottom margin (28-34), which
-	// clipped the title (#711). The gap is tightened and the margin grown
+	// clipped the title (issue 711). The gap is tightened and the margin grown
 	// to hold the title and its descenders, whatever the chart passes.
 	const xTitleBottom = TICK + LABEL_GAP + 2 * FONT + DESCENT;
 	const margin = xLabel
