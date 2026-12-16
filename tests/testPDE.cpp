@@ -4,6 +4,7 @@
 
 #include "quantModeling/engines/pde/pde_engine_1d.hpp"
 #include "quantModeling/engines/pde/pde_model_1d.hpp"
+#include "quantModeling/engines/pde/pde_pricing.hpp"
 #include "quantModeling/engines/pde/pde_solver_1d.hpp"
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/market/forward_curve.hpp"
@@ -610,6 +611,50 @@ namespace quantModeling
         const Real F = S * std::exp((r - q) * T), d1 = std::log(F / S) / sd + 0.5 * sd, d2 = d1 - sd;
         const Real exact = std::exp(-r * T) * (S * norm_cdf(-d2) - F * norm_cdf(-d1));
         EXPECT_NEAR(fine, exact, 1e-4 * exact);
+    }
+
+    // Issue #686: after an exercise date that is nothing else the floor of
+    // steps is the exercise's own (32 at 800 cells), not the barrier's (64):
+    // the projection leaves a kink, and the time error after it is second
+    // order in the interval's steps. On a daily Bermudan put (249 dates) the
+    // default leaves a time error under a quarter of the space error the
+    // price reports as its bias (benchmarks/pde_exercise_floor.cpp).
+    TEST(PDE1D, ADailyBermudansTimeErrorIsSecondOrderInTheExerciseFloor)
+    {
+        const Real S = 100.0, K = 100.0;
+        const FlatVol vol(0.2);
+        const ForwardCurve curve = ForwardCurve::flat(S, 0.04, 0.015);
+        pde::PdeProblem1D p;
+        p.maturity = 1.0;
+        p.payoff = [=](Real s)
+        { return std::max(K - s, Real(0.0)); };
+        p.kinks = {K};
+        pde::PdeExercise ex;
+        ex.value = p.payoff;
+        for (int k = 1; k < 250; ++k)
+            ex.dates.push_back(k / 250.0);
+        p.exercise = ex;
+        const auto price = [&](std::size_t floor, bool defaults)
+        {
+            pde::PdeSettings1D s;
+            s.space_intervals = 800;
+            s.time_steps = 4; // the floor alone sets the steps
+            if (!defaults)
+            {
+                s.min_steps_per_exercise_interval = floor;
+                s.exercise_steps_per_cell = 0.0;
+            }
+            return pde::price_local_vol_pde({{1.0, p}}, curve, vol, s, 1.0, "bermudan put");
+        };
+        const Real ref = price(256, false).npv;
+        const Real e8 = price(8, false).npv - ref, e16 = price(16, false).npv - ref, e32 = price(32, false).npv - ref;
+        // Measured 4.01 and 4.05.
+        EXPECT_NEAR(e8 / e16, 4.0, 0.3) << e8 << " " << e16 << " " << e32;
+        EXPECT_NEAR(e16 / e32, 4.0, 0.3) << e8 << " " << e16 << " " << e32;
+        const PricingResult def = price(0, true);
+        // Measured: 6.0e-6 against a bias of 3.6e-5.
+        EXPECT_LT(std::abs(def.npv - ref), 0.25 * std::abs(def.discretisation_bias.value_or(0.0)));
+        EXPECT_NEAR(def.npv, price(32, false).npv, 1e-14 * S);
     }
 
 } // namespace quantModeling

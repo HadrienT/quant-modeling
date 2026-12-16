@@ -389,6 +389,10 @@ if(QM_BUILD_CLI)
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
   target_link_libraries(qm_lsm_dual_bench PRIVATE quantModeling)
   target_include_directories(qm_lsm_dual_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #686: a daily Bermudan's time error against the floor of steps
+  # after each exercise date.
+  add_executable(qm_pde_exercise_floor benchmarks/pde_exercise_floor.cpp)
+  target_link_libraries(qm_pde_exercise_floor PRIVATE quantModeling)
   # WP 26 lot P0: hand-written reference paths, the ceiling of the script
   # engine's CPU rows in benchmarks/perf_matrix.py.
   add_executable(qm_reference_bench benchmarks/reference/reference_cpu.cpp)

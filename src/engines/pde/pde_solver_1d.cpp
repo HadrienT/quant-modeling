@@ -701,7 +701,8 @@ namespace quantModeling::pde
             march_settings.scheme = every_step != nullptr ? PdeScheme::TrBdf2 : PdeScheme::CrankNicolsonRannacher;
         sol.scheme = march_settings.scheme;
         Time tau = 0.0;
-        bool restart = true; // after the payoff and after every event
+        bool restart = true;              // after the payoff and after every event
+        bool after_exercise_only = false; // the last event an exercise date alone
         const bool dated = ko_at_maturity || std::any_of(merged.begin(), merged.end(), [](const Cut &c)
                                                          { return c.event; });
         // What the adjoint sweep replays, segment by segment (issue #568).
@@ -778,11 +779,18 @@ namespace quantModeling::pde
                 auto steps = std::max<std::size_t>(
                     1, static_cast<std::size_t>(std::lround(static_cast<Real>(settings.time_steps) * (next - tau) / T)));
                 // An interval that starts at a date (or at maturity, before
-                // the first one) gets its floor of steps.
+                // the first one) gets its floor of steps; after an exercise
+                // date that is nothing else, the exercise's own (#686).
                 if (dated && restart)
-                    steps = std::max({steps, settings.min_steps_per_event_interval,
-                                      static_cast<std::size_t>(std::lround(settings.event_steps_per_cell *
-                                                                           static_cast<Real>(settings.space_intervals)))});
+                {
+                    const std::size_t floor = after_exercise_only ? settings.min_steps_per_exercise_interval
+                                                                  : settings.min_steps_per_event_interval;
+                    const Real per_cell =
+                        after_exercise_only ? settings.exercise_steps_per_cell : settings.event_steps_per_cell;
+                    steps = std::max({steps, floor,
+                                      static_cast<std::size_t>(std::lround(
+                                          per_cell * static_cast<Real>(settings.space_intervals)))});
+                }
                 // Crank-Nicolson restarts after every event (§4.4): the floor
                 // or the knock-out leaves a kink, as the payoff does.
                 if (rec != nullptr)
@@ -795,6 +803,7 @@ namespace quantModeling::pde
                       rec != nullptr ? &rec->tape : nullptr);
             }
             restart = c.event;
+            after_exercise_only = c.exercise && !c.monitor && c.dividend < 0;
             if (c.monitor)
                 knock_out(sol.grid, sol.u, *ko, S0);
             if (c.exercise)
