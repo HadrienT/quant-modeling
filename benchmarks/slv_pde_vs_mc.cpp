@@ -24,6 +24,11 @@
 // zcap [library's] the calibration's max_diffusion_number (#678)
 // pde_vc, bwd_vc [0.002] the v grids' concentration
 // heston [0]  1: leverage 1 everywhere (pure Heston), against COS
+// corr [0] the calibration's corrector_iterations (#694)
+// horizon [0] >0: the leverage is calibrated once on the local vol up to this
+//          horizon (the site calibrates on the surface's whole horizon, 4 y
+//          on SPY), its grid and steps sized on it, and read at each of mats
+//          by the backward PDE and the Monte Carlo; fwd is then not printed
 
 #include "quantModeling/engines/analytic/heston_cos.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
@@ -40,6 +45,7 @@
 #include "slv_market.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -90,7 +96,7 @@ namespace
 int main(int argc, char **argv)
 {
     std::map<std::string, std::string> kv{
-        {"case", "flat"}, {"vol", "0.55"}, {"r", "0.04"}, {"q", "0.01"}, {"v0", "0.83"}, {"kappa", "4.71"}, {"theta", "0.319"}, {"xi", "4.0"}, {"rho", "-0.57"}, {"mats", "0.25,0.5,1"}, {"moneyness", "0.9,1,1.1"}, {"pde_nx", "400"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "2"}, {"pde_xc", "0.5"}, {"bwd_nx", "400"}, {"bwd_nv", "200"}, {"bwd_nt", "800"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"price_dt", "0.000992063492063492"}, {"scheme", "qe"}, {"lv", "1"}, {"mc", "1"}, {"heston", "0"}, {"vmax", "5"}, {"vtail", "1e-5"}, {"zcap", "-1"}, {"bwd_vc", "0.002"}, {"pde_vc", "0.002"}};
+        {"case", "flat"}, {"vol", "0.55"}, {"r", "0.04"}, {"q", "0.01"}, {"v0", "0.83"}, {"kappa", "4.71"}, {"theta", "0.319"}, {"xi", "4.0"}, {"rho", "-0.57"}, {"mats", "0.25,0.5,1"}, {"moneyness", "0.9,1,1.1"}, {"pde_nx", "400"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "2"}, {"pde_xc", "0.5"}, {"bwd_nx", "400"}, {"bwd_nv", "200"}, {"bwd_nt", "800"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"price_dt", "0.000992063492063492"}, {"scheme", "qe"}, {"lv", "1"}, {"mc", "1"}, {"heston", "0"}, {"vmax", "5"}, {"vtail", "1e-5"}, {"zcap", "-1"}, {"bwd_vc", "0.002"}, {"pde_vc", "0.002"}, {"corr", "0"}, {"horizon", "0"}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -115,7 +121,7 @@ int main(int argc, char **argv)
         m.curve = ForwardCurve::flat(m.spot, m.rate, m.dividend);
         for (Real K = 10.0; K <= 600.0 + 1e-9; K += 2.0)
             m.K_grid.push_back(K);
-        for (int j = 1; j <= 40; ++j)
+        for (int j = 1; j <= 80; ++j)
             m.T_grid.push_back(0.05 * static_cast<Real>(j));
         m.sigma_loc.assign(m.K_grid.size() * m.T_grid.size(), m.flat_vol);
     }
@@ -134,6 +140,7 @@ int main(int argc, char **argv)
     cs.v_max_tail = std::stod(kv["vtail"]);
     if (std::stod(kv["zcap"]) >= 0.0)
         cs.max_diffusion_number = std::stod(kv["zcap"]);
+    cs.corrector_iterations = std::stoul(kv["corr"]);
     PricingSettings ps;
     ps.mc_paths = std::stoi(kv["paths"]);
     ps.mc_seed = std::stoi(kv["seed"]);
@@ -168,8 +175,21 @@ int main(int argc, char **argv)
                 sig[i * nTg + j] = m.sigma_loc[i * nT_full + j];
 
         const bool heston_only = kv["heston"] != "0";
+        // The calibration's own grid: up to TT, or up to the horizon.
+        const Real horizon = std::stod(kv["horizon"]);
+        std::vector<Real> Tc, sigc;
+        for (Time t : m.T_grid)
+            if (Tc.empty() || Tc.back() < std::max(TT, horizon) - 1e-12)
+                Tc.push_back(t);
+        sigc.resize(m.K_grid.size() * Tc.size());
+        for (std::size_t i = 0; i < m.K_grid.size(); ++i)
+            for (std::size_t j = 0; j < Tc.size(); ++j)
+                sigc[i * Tc.size() + j] = m.sigma_loc[i * nT_full + j];
+        const auto t_cal = std::chrono::steady_clock::now();
         SLVLeverageGrid g =
-            calibrate_slv_leverage_pde(m.spot, m.rate, m.dividend, h, m.K_grid, Tg, sig, cs, &*m.curve);
+            calibrate_slv_leverage_pde(m.spot, m.rate, m.dividend, h, m.K_grid, Tc, sigc, cs, &*m.curve);
+        std::printf("calibration to %.3f: %.3f s\n", Tc.back(),
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - t_cal).count());
         // The same forward solve, for its density at TT.
         const GridLocalVol vol(m.K_grid, Tg, sig);
         pde::PdeModel2D fm;
@@ -186,8 +206,10 @@ int main(int argc, char **argv)
         st.v_max_floor = std::stod(kv["vmax"]);
         st.v_max_tail = cs.v_max_tail;
         st.max_diffusion_number = cs.max_diffusion_number;
+        st.corrector_iterations = cs.corrector_iterations;
         st.v_concentration = std::stod(kv["pde_vc"]);
-        const pde::SlvPdeCalibration cal = pde::solve_forward_2d(fm, TT, heston_only ? nullptr : &vol, st);
+        const pde::SlvPdeCalibration cal = horizon > 0.0 ? pde::SlvPdeCalibration{}
+                                                         : pde::solve_forward_2d(fm, TT, heston_only ? nullptr : &vol, st);
         if (heston_only)
             std::fill(g.leverage.begin(), g.leverage.end(), 1.0);
         const std::size_t nx = cal.xgrid.size(), nv = cal.vgrid.size();
@@ -241,12 +263,16 @@ int main(int argc, char **argv)
                                                        : lv[b];
             const auto payoff = [&](Real x)
             { return std::max(F * std::exp(x) - K, 0.0); };
-            const std::vector<Real> line = pde::cell_average_payoff(cal.xgrid, payoff, {std::log(K / F)});
-            Real fwd = 0.0;
-            for (std::size_t j = 0; j < nv; ++j)
-                for (std::size_t i = 0; i < nx; ++i)
-                    fwd += cal.p[i + nx * j] * line[i];
-            fwd *= df;
+            Real fwd = NAN;
+            if (horizon <= 0.0)
+            {
+                const std::vector<Real> line = pde::cell_average_payoff(cal.xgrid, payoff, {std::log(K / F)});
+                fwd = 0.0;
+                for (std::size_t j = 0; j < nv; ++j)
+                    for (std::size_t i = 0; i < nx; ++i)
+                        fwd += cal.p[i + nx * j] * line[i];
+                fwd *= df;
+            }
             pde::PdeProblem1D p;
             p.maturity = TT;
             p.payoff = [K](Real S)
