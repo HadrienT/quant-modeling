@@ -2810,7 +2810,8 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     rho_vr_source = (
         "typed"
         if "rho_variance" in hw.model_fields_set
-        else "default 0 (no stored history of the variance; H1-HW exact at 0; "
+        else "default 0 (VIX's weekly history against rates gives no estimate "
+        "that beats 0 on every rate series, issue 665; H1-HW exact at 0; "
         "de Graaf, Kandhai and Reisinger 2016, §5.5)"
     )
     try:

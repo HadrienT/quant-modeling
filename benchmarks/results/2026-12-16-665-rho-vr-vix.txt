@@ -1,0 +1,111 @@
+# Issue 665, 2026-12-16, commit base b7a1ab7c. benchmarks/rho_vr_vix_study.py [--prices] (estimates and BENCHOP-SLV 3)
+VIXCLS 1990-01-02 .. 2026-12-14, as of 2026-12-14
+
+== rho_v,r: d(VIX^2) vs dDTB3
+window           rho  95% low 95% high  weeks
+1y            -0.114   -0.375    0.164     52
+2y            -0.110   -0.296    0.084    104
+3y            -0.096   -0.249    0.062    156
+5y            -0.047   -0.168    0.074    261
+full          -0.107   -0.151   -0.063   1927
+rolling 2y (quarterly, 100 windows since 2002): mean -0.139, sd 0.125, min -0.465 (2008-01-01), max 0.099 (2015-04-01), interval excludes 0 in 27%, positive in 8%
+last 12 rolling 2y: -0.01, -0.02, -0.08, -0.14, -0.09, -0.03, -0.12, -0.12, -0.10, -0.10, -0.10, -0.08
+next-year forecast RMSE over 96 dates: 0 -> 0.190, trailing 2y -> 0.217, expanding -> 0.152
+
+== rho_v,r: d(VIX^2) vs dDFF
+window           rho  95% low 95% high  weeks
+1y             0.015   -0.259    0.287     52
+2y            -0.028   -0.219    0.166    104
+3y             0.014   -0.143    0.171    156
+5y            -0.002   -0.123    0.120    261
+full           0.028   -0.017    0.072   1927
+rolling 2y (quarterly, 100 windows since 2002): mean 0.006, sd 0.117, min -0.304 (2020-04-01), max 0.306 (2010-10-01), interval excludes 0 in 15%, positive in 56%
+last 12 rolling 2y: -0.01, +0.04, +0.03, -0.07, -0.00, +0.08, +0.02, +0.02, +0.01, +0.02, +0.01, +0.00
+next-year forecast RMSE over 96 dates: 0 -> 0.147, trailing 2y -> 0.197, expanding -> 0.154
+
+== rho_v,r: d(VIX^2) vs dDGS5
+window           rho  95% low 95% high  weeks
+1y            -0.215   -0.461    0.062     52
+2y            -0.293   -0.460   -0.107    104
+3y            -0.226   -0.370   -0.071    156
+5y            -0.116   -0.234    0.005    261
+full          -0.156   -0.200   -0.112   1927
+rolling 2y (quarterly, 100 windows since 2002): mean -0.255, sd 0.140, min -0.491 (2008-07-01), max 0.218 (2024-04-01), interval excludes 0 in 79%, positive in 5%
+last 12 rolling 2y: +0.07, +0.22, +0.20, -0.03, -0.01, +0.09, -0.15, -0.18, -0.23, -0.21, -0.19, -0.13
+next-year forecast RMSE over 96 dates: 0 -> 0.330, trailing 2y -> 0.219, expanding -> 0.255
+
+== rho_S,r (reference): dlog SPY vs dDGS5
+window           rho  95% low 95% high  weeks
+1y             0.166   -0.112    0.420     52
+2y             0.266    0.077    0.436    104
+3y             0.125   -0.032    0.277    156
+5y            -0.084   -0.203    0.038    261
+full           0.252    0.202    0.300   1405
+rolling 2y (quarterly, 100 windows since 2002): mean 0.251, sd 0.225, min -0.363 (2024-07-01), max 0.532 (2013-04-01), interval excludes 0 in 77%, positive in 86%
+last 12 rolling 2y: -0.27, -0.34, -0.36, -0.24, -0.20, -0.26, -0.08, +0.01, +0.12, +0.11, +0.12, +0.07
+next-year forecast RMSE over 96 dates: 0 -> 0.372, trailing 2y -> 0.289, expanding -> 0.294
+
+== rho_S,v (sanity: Heston's leverage): dlog SPY vs d(VIX^2)
+window           rho  95% low 95% high  weeks
+1y            -0.829   -0.899   -0.719     52
+2y            -0.803   -0.862   -0.722    104
+3y            -0.782   -0.837   -0.713    156
+5y            -0.737   -0.788   -0.676    261
+full          -0.722   -0.746   -0.696   1405
+rolling 2y (quarterly, 100 windows since 2002): mean -0.774, sd 0.075, min -0.883 (2015-07-01), max -0.518 (2022-04-01), interval excludes 0 in 100%, positive in 0%
+last 12 rolling 2y: -0.77, -0.77, -0.79, -0.75, -0.78, -0.76, -0.73, -0.74, -0.76, -0.75, -0.76, -0.75
+next-year forecast RMSE over 96 dates: 0 -> 0.790, trailing 2y -> 0.118, expanding -> 0.104
+
+== BENCHOP-SLV 3 (xi = 1, rho_S,v = -0.9, rho_S,r = 0), 8 seeds x 262144 paths
+   T    S0  rho_vr      price   MC se     move  move se  move/se
+   1   100    0.00    12.3035  0.0014   0.0000   0.0000         
+   1   100   -0.29    12.3717  0.0014   0.0682   0.0007     92.8
+   1   100   -0.16    12.3404  0.0014   0.0369   0.0004     89.2
+   1   100    0.22    12.2537  0.0013  -0.0498   0.0008    -64.0
+   5   100    0.00    39.1514  0.0048   0.0000   0.0000         
+   5   100   -0.29    39.2167  0.0049   0.0653   0.0027     23.8
+   5   100   -0.16    39.1984  0.0049   0.0470   0.0015     31.6
+   5   100    0.22    39.0529  0.0047  -0.0985   0.0015    -66.7
+  10    75    0.00    35.4355  0.0060   0.0000   0.0000         
+  10    75   -0.29    35.4555  0.0063   0.0200   0.0030      6.7
+  10    75   -0.16    35.4529  0.0061   0.0174   0.0016     11.2
+  10    75    0.22    35.3853  0.0059  -0.0502   0.0015    -34.5
+  10   100    0.00    54.7215  0.0076   0.0000   0.0000         
+  10   100   -0.29    54.8163  0.0081   0.0948   0.0034     28.2
+  10   100   -0.16    54.7820  0.0078   0.0605   0.0018     34.4
+  10   100    0.22    54.6138  0.0074  -0.1077   0.0020    -53.2
+  10   125    0.00    75.3886  0.0089   0.0000   0.0000         
+  10   125   -0.29    75.5574  0.0091   0.1688   0.0035     47.8
+  10   125   -0.16    75.4896  0.0088   0.1010   0.0025     39.9
+  10   125    0.22    75.2238  0.0089  -0.1648   0.0034    -48.4
+
+
+# BENCHOP-SLV 3, move at rho_vr = -0.29 against steps a year (6 seeds x 2^18)
+2027-12-14 16 p0=12.3044 move=0.0672 +- 0.0004
+2027-12-14 32 p0=12.3092 move=0.0651 +- 0.0011
+2027-12-14 64 p0=12.3101 move=0.0642 +- 0.0006
+2036-12-11 16 p0=54.7282 move=0.0923 +- 0.0040
+2036-12-11 32 p0=54.7316 move=0.0903 +- 0.0053
+2036-12-11 64 p0=54.7285 move=0.0957 +- 0.0046
+
+
+# SPY on the site's route, K = 696 (4 seeds x 2^18; chain_iv + eSSVI, 2026-12-16)
+2027-12-17 0.0 xi=1.132 v0=0.0484 theta=0.0579 kappa=3.050 rho=-0.746 rho_sr=0.278 iv_rmse=0.0052 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'heston_fit']
+2027-12-17 -0.29 xi=1.148 v0=0.0484 theta=0.0576 kappa=3.167 rho=-0.740 rho_sr=0.278 iv_rmse=0.0051 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'rho_variance_approximation', 'heston_fit']
+2027-12-17 -0.16 xi=1.141 v0=0.0484 theta=0.0578 kappa=3.114 rho=-0.743 rho_sr=0.278 iv_rmse=0.0052 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'rho_variance_approximation', 'heston_fit']
+2027-12-17 rho_vr=+0.00 price=68.8808 se=0.0237 move=+0.0000 move_se=0.0000 rel=+0.0bp
+2027-12-17 rho_vr=-0.29 price=68.9960 se=0.0247 move=+0.1152 move_se=0.0111 rel=+16.7bp
+2027-12-17 rho_vr=-0.16 price=68.9456 se=0.0241 move=+0.0648 move_se=0.0081 rel=+9.4bp
+2028-12-15 0.0 xi=1.132 v0=0.0484 theta=0.0579 kappa=3.050 rho=-0.746 rho_sr=0.278 iv_rmse=0.0052 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'heston_fit']
+2028-12-15 -0.29 xi=1.148 v0=0.0484 theta=0.0576 kappa=3.167 rho=-0.740 rho_sr=0.278 iv_rmse=0.0051 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'rho_variance_approximation', 'heston_fit']
+2028-12-15 -0.16 xi=1.141 v0=0.0484 theta=0.0578 kappa=3.114 rho=-0.743 rho_sr=0.278 iv_rmse=0.0052 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'rho_variance_approximation', 'heston_fit']
+2028-12-15 rho_vr=+0.00 price=110.2286 se=0.0502 move=+0.0000 move_se=0.0000 rel=+0.0bp
+2028-12-15 rho_vr=-0.29 price=110.4107 se=0.0503 move=+0.1821 move_se=0.0160 rel=+16.5bp
+2028-12-15 rho_vr=-0.16 price=110.3329 se=0.0505 move=+0.1043 move_se=0.0103 rel=+9.5bp
+2031-12-19 0.0 xi=1.132 v0=0.0484 theta=0.0579 kappa=3.050 rho=-0.746 rho_sr=0.278 iv_rmse=0.0052 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'hybrid_carry_beyond_last_expiry', 'heston_fit']
+2031-12-19 -0.29 xi=1.148 v0=0.0484 theta=0.0576 kappa=3.167 rho=-0.740 rho_sr=0.278 iv_rmse=0.0051 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'rho_variance_approximation', 'hybrid_carry_beyond_last_expiry', 'heston_fit']
+2031-12-19 -0.16 xi=1.141 v0=0.0484 theta=0.0578 kappa=3.114 rho=-0.743 rho_sr=0.278 iv_rmse=0.0052 ['european_proxy_surface', 'market_carry', 'discrete_dividends', 'forward_extended_by_proxy', 'heston_fit_beyond_last_expiry', 'rho_variance_approximation', 'hybrid_carry_beyond_last_expiry', 'heston_fit']
+2031-12-19 rho_vr=+0.00 price=195.9800 se=0.0971 move=+0.0000 move_se=0.0000 rel=+0.0bp
+2031-12-19 rho_vr=-0.29 price=196.3681 se=0.0986 move=+0.3881 move_se=0.0303 rel=+19.8bp
+2031-12-19 rho_vr=-0.16 price=196.2044 se=0.0975 move=+0.2244 move_se=0.0133 rel=+11.4bp
+

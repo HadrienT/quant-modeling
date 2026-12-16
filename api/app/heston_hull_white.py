@@ -39,10 +39,15 @@ The correlations, each with its source:
   to 0 with a warning (`rho_spot_rate_default`), not silently; asking for
   it explicitly (`hull_white.rho_historical`) is an error then.
 - rho_{v,r} (`hull_white.rho_variance`): typed, 0 by default. Its history
-  would need the variance's own history, which no stored series gives
-  (realised variance is a noisy proxy of v; the stored option chains are
-  snapshots, not a history of v0), and zero is the case where H1-HW is
-  exact. The literature does the same: de Graaf, Kandhai and Reisinger
+  was measured (issue 665, benchmarks/rho_vr_vix_study.py, WP 34 §8):
+  weekly changes of VIX^2 (FRED VIXCLS, stored since 1990) against weekly
+  changes of the 5-year yield give -0.29 [-0.46, -0.11] on 2 years and a
+  trailing 2-year estimate that forecasts the next year better than 0, but
+  against the short rate (DTB3, DFF) no estimate beats 0, and at SPY's
+  fitted xi (1.13) a nonzero value moves prices by under 0.1 vol point while
+  H1-HW, exact only at 0, misses most of the coupling. So 0 stays, and the
+  maintainer decides. VIX is the S&P 500's variance: a proxy for an index,
+  not for a single stock. The literature does the same: de Graaf, Kandhai and Reisinger
   (2016, §5.5): "it is unclear how to estimate the correlations between
   the stochastic variance and the other risk factors ... they are assumed
   to be zero"; Briani, Caramellino and Zanette (2015, §2): the important
