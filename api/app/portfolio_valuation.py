@@ -316,8 +316,10 @@ class MarkStore:
     #: stored by an older method are never served as today's (v2: the desk-
     #: model policy of portfolio_models.py; v3: path-dependent products under
     #: stochastic-local vol; v4: its leverage from the floored variance; v5:
-    #: the library's puts and put digitals by their closed form, WP 36 lot 4).
-    METHOD = 5
+    #: the library's puts and put digitals by their closed form, WP 36 lot 4;
+    #: v6: path-dependent products on the option market's forward curve, the
+    #: leverage calibrated on it, #679).
+    METHOD = 6
 
     def __init__(self) -> None:
         self._mem: Dict[str, Dict[str, dict]] = {}
@@ -827,8 +829,11 @@ METHODOLOGY = [
             "maturity (Black-Scholes is then only the quoting convention; American "
             "options on a binomial tree). Digitals are the strike derivative of the "
             "vanilla on the smile: the flat-vol price corrected by vega × skew. Asians, "
-            "barriers and lookbacks run on Dupire local volatility built from the same "
-            "surface, which reprices every vanilla of the day.",
+            "barriers and lookbacks run on stochastic-local volatility: Heston fitted to "
+            "the same surface, times a leverage that makes it reprice every vanilla of "
+            "the day (Dupire local volatility where Heston cannot be fitted). Where the "
+            "chain gives the market's forwards, they step on that forward curve, as on "
+            "the Price page, not on the stored dividend yield.",
             "Without a stored chain there is no smile to fit: the volatility is the "
             "underlying's realised volatility over the last 63 business days — a proxy, "
             "shown as such. It is measured over elapsed time (squared log returns "

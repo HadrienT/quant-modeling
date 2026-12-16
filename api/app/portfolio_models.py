@@ -363,6 +363,12 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             historical_fixings=fixings,
             past_rights_unexercised=True,
         )
+        if smile is not None:
+            # The market's forward curve the leverage and the Dupire grid
+            # were built on, as on the Pricing page (WP 32 F5, #679): q is
+            # then not read, nor r when the curve has its own discounts.
+            # Empty under legacy.
+            common.update(smile.curve_kwargs(spot))
         if sv is not None:
             return qm.price_script(
                 script,
@@ -484,7 +490,21 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             value=None,
             text=f"{len(smile.K_grid)}×{len(smile.T_grid)} grid from the SVI fit",
         )
-    else:
+    if smile is not None and smile.curve is not None:
+        # What the run read in place of the trade's rate and dividend (#679).
+        c = smile.curve
+        extra.append(
+            ModelParam(
+                "forward curve",
+                text=f"{c.n_expiries} expiries to {c.times[-1]:.2f}y",
+                status="observed",
+                source=(
+                    f"forwards of the {u} option chain of {smile.snapshot}, moved "
+                    "with the spot: the dividend yield is not read"
+                ),
+            )
+        )
+    if smile is None:
         model = "Black-Scholes, flat volatility"
         why = (
             "No option chain is stored for this underlying on this date, so no smile to calibrate: "
