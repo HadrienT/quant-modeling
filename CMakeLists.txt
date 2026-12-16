@@ -397,6 +397,11 @@ if(QM_BUILD_CLI)
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
   target_link_libraries(qm_lsm_dual_bench PRIVATE quantModeling)
   target_include_directories(qm_lsm_dual_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #692: the LSM pilot's time and heap allocations, compiled and on
+  # the tree evaluator, and the library's early-exercise prices to the bit.
+  add_executable(qm_lsm_pilot_bench benchmarks/lsm_pilot.cpp)
+  target_link_libraries(qm_lsm_pilot_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_lsm_pilot_bench PRIVATE QM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
   # Issue #686: a daily Bermudan's time error against the floor of steps
   # after each exercise date.
   add_executable(qm_pde_exercise_floor benchmarks/pde_exercise_floor.cpp)

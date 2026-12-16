@@ -389,7 +389,7 @@ namespace quantModeling
                     for (std::size_t k = 0; k < n; ++k)
                     {
                         const auto &opp = path.opportunities[k];
-                        exercise[k] = policy.decide(opp.event, opp.regressors) ? 1 : 0;
+                        exercise[k] = policy.decide(opp.event, path.regressors_of(k), path.n_regressors) ? 1 : 0;
                         // The sub-paths keep the outer path's draws up to
                         // this date; one stream per (outer path, date).
                         const std::size_t shared = lsm_dual_detail::shared_draws(layout, timeline[opp.event]);

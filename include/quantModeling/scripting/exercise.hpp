@@ -59,6 +59,8 @@ namespace quantModeling::scripting
         std::map<std::size_t, ExerciseRegression> by_event;
 
         bool decide(std::size_t event, const std::vector<double> &regressors) const;
+        /// The same on `n` regressors in place (a pilot path's flat row).
+        bool decide(std::size_t event, const double *regressors, std::size_t n) const;
         bool empty() const { return by_event.empty(); }
     };
 
