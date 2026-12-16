@@ -370,6 +370,10 @@ if(QM_BUILD_CLI)
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
   target_link_libraries(qm_slv_repricing PRIVATE quantModeling)
+  # Issue #681: the PDE leverage read by the forward density, the backward
+  # 2D PDE and the Monte Carlo, against Black-Scholes or local vol.
+  add_executable(qm_slv_pde_vs_mc benchmarks/slv_pde_vs_mc.cpp)
+  target_link_libraries(qm_slv_pde_vs_mc PRIVATE quantModeling)
   # Issue #432 lot 5: SLV calibrated to a Heston surface prices exotics as
   # Heston does (leverage 1 in theory).
   add_executable(qm_slv_heston_exotics benchmarks/slv_heston_exotics.cpp)
@@ -389,6 +393,10 @@ if(QM_BUILD_CLI)
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
   target_link_libraries(qm_lsm_dual_bench PRIVATE quantModeling)
   target_include_directories(qm_lsm_dual_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #686: a daily Bermudan's time error against the floor of steps
+  # after each exercise date.
+  add_executable(qm_pde_exercise_floor benchmarks/pde_exercise_floor.cpp)
+  target_link_libraries(qm_pde_exercise_floor PRIVATE quantModeling)
   # WP 26 lot P0: hand-written reference paths, the ceiling of the script
   # engine's CPU rows in benchmarks/perf_matrix.py.
   add_executable(qm_reference_bench benchmarks/reference/reference_cpu.cpp)
@@ -520,6 +528,7 @@ if(QM_BUILD_TESTS)
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
     tests/testSLVPDE.cpp
+    tests/testSLVStepLeverage.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp

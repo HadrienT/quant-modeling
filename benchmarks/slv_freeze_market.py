@@ -10,6 +10,9 @@ QM_VOL_SURFACE, PG*) pointing at the data-ingest database:
     python benchmarks/slv_freeze_market.py SPY 2026-12-04 \
         benchmarks/data/slv_spy_2026-12-04.txt
 
+A fifth argument sets a flat rate (QM_OPTION_DATA=legacy needs one: 0.04 in
+#651).
+
 Reads only. The audit trail goes to the local spool (QM_AUDIT_SINK unset):
 never run it against the production platform.
 
@@ -41,10 +44,12 @@ def _fmt(values) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
     ticker, day, out = sys.argv[1], date.fromisoformat(sys.argv[2]), Path(sys.argv[3])
-    m = market_snapshot.local_vol_market(ticker, None, day)
+    # An optional flat rate: QM_OPTION_DATA=legacy has no market discount.
+    rate = float(sys.argv[4]) if len(sys.argv) == 5 else None
+    m = market_snapshot.local_vol_market(ticker, rate, day)
     strikes, ttms, vols = stochastic_vol.heston_targets(m)
     fit = qm.calibrate_heston(strikes, ttms, vols, m.spot, m.rate, m.dividend)
     h = [float(fit[k]) for k in stochastic_vol.HESTON_KEYS]

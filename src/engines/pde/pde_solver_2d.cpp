@@ -841,7 +841,8 @@ namespace quantModeling::pde
                     std::lround(static_cast<Real>(x_intervals) * (J(hi) - J(lo)) / (J(hi0) - J(lo0))));
             }
             sol.xgrid = make_anchored_grid(lo, hi, centers, alpha, x_intervals, anchors, 0.0);
-            const Real vmax = std::max(settings.v_max_factor * vref, settings.v_max_floor);
+            const Real vmax = std::max({settings.v_max_factor * vref, settings.v_max_floor,
+                                        heston_variance_tail_bound(h, T, settings.v_max_tail)});
             const bool v0_on_node = h.v0 > 0.0 && h.v0 < vmax;
             sol.vgrid = make_anchored_grid(0.0, vmax, {0.0}, v_alpha(settings.v_concentration, vmax, h),
                                            settings.v_intervals, {}, v0_on_node ? h.v0 : 1e-3 * vmax);
@@ -1513,7 +1514,8 @@ namespace quantModeling::pde
             Grids2D g;
             g.xg = make_anchored_grid(-st.domain_stddevs * sd, st.domain_stddevs * sd, {0.0}, alpha, x_intervals, {},
                                       0.0);
-            const Real vmax = std::max(st.v_max_factor * vref, st.v_max_floor);
+            const Real vmax =
+                std::max({st.v_max_factor * vref, st.v_max_floor, heston_variance_tail_bound(h, T, st.v_max_tail)});
             if (!(h.v0 > 0.0 && h.v0 < vmax))
                 throw std::invalid_argument("solve_forward_2d: needs 0 < v0 < v_max");
             g.vg = make_anchored_grid(0.0, vmax, {0.0}, v_alpha(st.v_concentration, vmax, h), st.v_intervals, {}, h.v0);
@@ -1682,6 +1684,42 @@ namespace quantModeling::pde
             }
         }
 
+        if (local_vol != nullptr && st.max_diffusion_number > 0.0)
+        {
+            // #678: a step's leverage is read off the density at its start
+            // and held through it, an explicit coupling (a lower E[v | x]
+            // raises L, which diffuses the high-v mass out of the node
+            // faster, which lowers E[v | x] further) that is stable only
+            // while h sigma_loc^2 / (2 dx^2) stays bounded. Each step past
+            // the bound becomes equal substeps of the same theta, each with
+            // its own leverage: refining x alone then refines t with it.
+            std::vector<PdeStep> refined;
+            refined.reserve(cal.plan.size());
+            for (const PdeStep &step : cal.plan)
+            {
+                const Time tm = 0.5 * (step.t0 + step.t1);
+                const Real F = model.curve.forward(tm);
+                Real rate = 0.0; // max over the nodes of sigma^2 / (2 dx- dx+)
+                for (std::size_t i = 1; i + 1 < nx; ++i)
+                {
+                    const Real sig = local_vol->value(F * std::exp(xg.x[i]), tm);
+                    if (std::isfinite(sig))
+                        rate = std::max(rate, 0.5 * sig * sig / ((xg.x[i] - xg.x[i - 1]) * (xg.x[i + 1] - xg.x[i])));
+                }
+                const Real h = step.t1 - step.t0, z = h * rate;
+                const std::size_t n_sub =
+                    z > st.max_diffusion_number ? static_cast<std::size_t>(std::ceil(z / st.max_diffusion_number)) : 1;
+                for (std::size_t k = 0; k < n_sub; ++k)
+                {
+                    const Time a = step.t0 + h * static_cast<Real>(k) / static_cast<Real>(n_sub);
+                    const Time b = k + 1 == n_sub ? step.t1
+                                                  : step.t0 + h * static_cast<Real>(k + 1) / static_cast<Real>(n_sub);
+                    refined.push_back({a, b, step.theta});
+                }
+            }
+            cal.plan = std::move(refined);
+        }
+
         PdeModel2D frozen = model;
         frozen.leverage = nullptr; // the leverage is set step by step
         SplitOperator A(frozen, xg, vg, T, false, false, false);
@@ -1834,7 +1872,8 @@ namespace quantModeling::pde
         out.on_gpu = on_gpu;
         out.xgrid = make_anchored_grid(lo - settings.domain_stddevs * sd, hi + settings.domain_stddevs * sd, {0.0},
                                        settings.x_concentration * sd, settings.x_intervals, {}, 0.0);
-        const Real vmax = std::max(settings.v_max_factor * vref, settings.v_max_floor);
+        const Real vmax = std::max({settings.v_max_factor * vref, settings.v_max_floor,
+                                    heston_variance_tail_bound(h, T, settings.v_max_tail)});
         if (!(h.v0 > 0.0 && h.v0 < vmax))
             throw std::invalid_argument("solve_pde_2d_strip: needs 0 < v0 < v_max");
         out.vgrid = make_anchored_grid(0.0, vmax, {0.0}, v_alpha(settings.v_concentration, vmax, h), settings.v_intervals, {},
@@ -1903,6 +1942,53 @@ namespace quantModeling::pde
         for (std::size_t b = 0; b < B; ++b)
             out.values[b] = DF * u[b + B * k0];
         return out;
+    }
+
+    Real heston_variance_tail_bound(const HestonParams &h, Time T, Real tail)
+    {
+        if (!(tail > 0.0 && tail < 1.0) || !(h.xi > 0.0) || !(T > 0.0))
+            return 0.0;
+        const Real log_inv_tail = -std::log(tail);
+        const Real d2 = 2.0 * h.kappa * h.theta / (h.xi * h.xi); // half the degrees of freedom
+        Real bound = 0.0;
+        for (int k = 0; k < 8; ++k)
+        {
+            const Time t = T * std::ldexp(1.0, -k);
+            // (1 - e^{-kappa t}) / kappa, t at kappa = 0.
+            const Real g = std::abs(h.kappa * t) > 1e-12 ? -std::expm1(-h.kappa * t) / h.kappa : t;
+            const Real c = 0.25 * h.xi * h.xi * g;
+            const Real m0 = h.v0 * std::exp(-h.kappa * t);
+            // x at u = s / (2 c), s in (0, 1): 2 c (ln MGF + ln(1/tail)) / s.
+            const auto level = [&](Real s)
+            { return 2.0 * c * (-d2 * std::log1p(-s) + s * m0 / (2.0 * c * (1.0 - s)) + log_inv_tail) / s; };
+            Real a = 0.0, b = 1.0;
+            const Real phi = 0.5 * (std::sqrt(5.0) - 1.0);
+            Real x1 = b - phi * (b - a), x2 = a + phi * (b - a);
+            Real f1 = level(x1), f2 = level(x2);
+            for (int it = 0; it < 80; ++it)
+            {
+                if (f1 < f2)
+                {
+                    b = x2;
+                    x2 = x1;
+                    f2 = f1;
+                    x1 = b - phi * (b - a);
+                    f1 = level(x1);
+                }
+                else
+                {
+                    a = x1;
+                    x1 = x2;
+                    f1 = f2;
+                    x2 = a + phi * (b - a);
+                    f2 = level(x2);
+                }
+            }
+            const Real x = std::min(f1, f2);
+            if (std::isfinite(x))
+                bound = std::max(bound, x);
+        }
+        return bound;
     }
 
     void PdeSensitivities2D::add(const PdeSensitivities2D &o, Real weight)

@@ -14,10 +14,16 @@ option chain and the Dupire grid derived from them.
    Maturities under MIN_TTM are left out: five parameters cannot follow the
    steepest short-dated skew, and the leverage below reprices it anyway.
    Under chain_iv, so are the slices past the last expiry with a market
-   forward (forward_horizon, issue #671): SPY's surface is ^SPX's quotes
-   carried onto SPY's forwards, and ^SPX lists expiries (3 and 4 years) past
-   SPY's last listed one (2.1 years), where SPY's forward is only its last
-   carry held flat. The response says so (horizon_warning).
+   forward (forward_horizon, issue #671), where the forward would be the
+   last carry held flat. The response says so (horizon_warning). SPY's
+   surface is ^SPX's quotes carried onto SPY's forwards, and ^SPX lists
+   expiries (3 and 4 years) past SPY's last listed one (2.1 years): SPY's
+   curve is continued on ^SPX's forwards (market_snapshot.market_expiries,
+   #684) so that a product past 2.1 years steps on them, but the fit stays
+   on SPY's listed expiries (the maintainer's choice of 2026-12-16: fitted
+   to four years, kappa 3.89 -> 3.41 and the fit's RMSE 0.446 -> 0.552 on
+   2026-12-14). The fit itself does not read the forward (the targets are
+   in ln(K/F) on the flat carry, and the carried quotes keep their k).
 2. The SLV leverage L(K, T) is calibrated by the forward Fokker-Planck PDE
    so that the Heston dynamics times L reproduce the Dupire grid's marginals
    (C++ market/slv_calibration.hpp, calibrate_slv_leverage_pde; WP 33 P4).
@@ -93,8 +99,26 @@ SLV_PDE_SPOT_STRIDE = 2
 #: two errors cancelling. At 0.5, z = +0.5 on SPY goes from -17.7 / -19.1 /
 #: -15.5 / -10.7 to -15.0 / -16.1 / -12.8 / -8.6 implied-vol bp
 #: (T = 0.052 / 0.066 / 0.085 / 0.114), the long end and the cost unchanged.
-#: 0.2 must not be used: at 1600 cells the long end breaks (#678).
+#: Finer spot grids (cells or concentration) used to break the long end
+#: (#678); the calibration now splits the steps they make too long for its
+#: explicit leverage (max_diffusion_number), so they stay stable at a cost in
+#: steps growing as 1 / dx^2. On this grid SPY and NVDA stay under the bound
+#: (no split, 2026-12-16); a steeper surface may be split, and slower.
 SLV_PDE_X_CONCENTRATION = 0.5
+#: Corrector passes of the PDE's leverage (#694). A step's leverage read off
+#: the density at the step's start lags it by half a step: first order in
+#: the step, -0.27 % at 3 m ATM on this grid under NVDA's Heston (xi 4) and
+#: a flat surface, where SLV is Black-Scholes. One pass re-reads it from the
+#: density averaged over the step, second order: -0.003 % at 3 m. Against
+#: the converged local vol (backward 2D PDE on the leverage, no Monte Carlo
+#: step), 3 m / 6 m / 1 y ATM: NVDA 2026-11-20 -0.35 / -0.23 / -0.12 % to
+#: -0.06 / -0.02 / -0.004 %; SPY 2026-12-04 within 0.03 % either way, its
+#: 3 m 110 % call -0.90 to -0.26 %. Two solves a step: SPY's 4 y from 7.7 s
+#: to 14.7 s, NVDA's 2.2 y from 3.2 s to 6.4 s (loaded server, 2026-12-16).
+#: At the 1/504 pricing step the lag had partly cancelled the SLV Monte
+#: Carlo's own step bias (#672): NVDA's 3 m ATM goes from -0.11 % to +0.18 %
+#: of the converged local vol, a bias that is the step's, not the leverage's.
+SLV_PDE_CORRECTOR_ITERATIONS = 1
 #: The step every SLV price runs on (pricing_service, portfolio_models). The
 #: PDE's leverage is a staircase in time that any step reads; the
 #: measurements above priced at 1/504, the step the particle calibration
@@ -108,8 +132,11 @@ _CACHE_SIZE = 16
 # 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4);
 # 6: the forward Fokker-Planck PDE in place of the particles (#454);
 # 7: the PDE's spot grid concentrated at 0.5 (#662);
-# 8: no target past the last expiry with a market forward (#671)
-METHOD = 8
+# 8: no target past the last expiry with a market forward (#671);
+# 9: the PDE's v grid covering the variance's tail at a large vol of vol (#681);
+# 10: the PDE leverage's corrector pass (#694);
+# 11: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684)
+METHOD = 11
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
@@ -170,10 +197,15 @@ def _svi_w(sl: dict, k: float) -> float:
 
 
 def forward_horizon(market: LocalVolMarket) -> Optional[float]:
-    """The last expiry with a market forward, in years: the market curve's
-    last pillar under chain_iv (the ticker's last accepted expiry in
+    """The last expiry with a listed market forward, in years: the market
+    curve's last pillar under chain_iv (the ticker's last accepted expiry in
     options.chain_iv_expiries), None under legacy, which has no forward
-    curve to run out of."""
+    curve to run out of. A curve continued on an index's forwards (#684)
+    ends at the index's last expiry; its horizon stays the ticker's own last
+    listed expiry, where the extension starts (see the module's note)."""
+    extension = getattr(market, "extension", None)
+    if extension is not None:
+        return float(extension.anchor)
     curve = getattr(market, "curve", None)
     if curve is None or not curve.times:
         return None
@@ -208,6 +240,7 @@ def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, st
     reads the Heston dynamics extrapolated."""
     dropped = slices_past_horizon(market)
     horizon = forward_horizon(market)
+    extension = getattr(market, "extension", None)
     if not dropped or horizon is None:
         return None
     expiry = market.valuation_date + timedelta(days=round(horizon * 365.0))
@@ -219,8 +252,13 @@ def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, st
             f"model='{model}': Heston is fitted up to {horizon:.2f}y, the last "
             f"{market.ticker} option expiry with a market forward "
             f"({expiry.isoformat()}). The surface's slices past it ({listed}) are "
-            "left out of the fit: their forward would be the last carry held "
-            "flat, not one read from the market."
+            + (
+                "left out of the fit, which stays on the ticker's listed "
+                f"options; past it the forwards follow {extension.proxy}'s."
+                if extension is not None
+                else "left out of the fit: their forward would be the last carry "
+                "held flat, not one read from the market."
+            )
         ),
     }
 
@@ -344,6 +382,7 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
         steps_per_year=SLV_PDE_STEPS_PER_YEAR,
         x_intervals=SLV_PDE_X_INTERVALS,
         x_concentration=SLV_PDE_X_CONCENTRATION,
+        corrector_iterations=SLV_PDE_CORRECTOR_ITERATIONS,
         # The density moves on the curve SLVSimModel prices on (WP 32 F5).
         **market.curve_kwargs(),
     )

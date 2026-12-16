@@ -151,6 +151,12 @@ struct BackwardCell
     /// each kept from its vol's lookup to its accumulation (a step's
     /// backward sweep looks every asset up before it accumulates any).
     grid::GridCell *more = nullptr;
+    /// The step leverage's slope adjoint (#672), held until the leverage's
+    /// own accumulate writes both into the cell's two corners: one trail pair
+    /// a step instead of two. The sweep emits the slope's accumulate before
+    /// the leverage's (the slope is read after the leverage in the primal),
+    /// and the leverage's lookup resets it.
+    double slope_adjoint;
 };
 
 // The grid's lookups: the models' own functions (path_steps.hpp), so that a
@@ -202,6 +208,7 @@ extern "C" __device__ double qm_grid_leverage(const QmFrame *f, double spot, dou
     {
         grid::LeverageCell &c = static_cast<BackwardCell *>(f->cell)->cell.leverage;
         c = grid::leverage_cell(grid_of(f), spot, t, hint_of(f));
+        static_cast<BackwardCell *>(f->cell)->slope_adjoint = 0.0;
         return grid::leverage_value(grid_of(f), c);
     }
     return mc::leverage_staircase<Real>(grid_of(f), spot, t, hint_of(f));
@@ -215,9 +222,19 @@ extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spo
 extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double spot, double t, double adjoint)
 {
     BackwardCell &b = *static_cast<BackwardCell *>(f->cell);
-    grid::leverage_accumulate_to(b.cell.leverage, f->nT, adjoint, f->grid0,
-                                 [&](long p, double v)
-                                 { b.trail.add(p, v); });
+    grid::leverage_and_slope_accumulate_to(b.cell.leverage, f->nT, adjoint, b.slope_adjoint, f->grid0,
+                                           [&](long p, double v)
+                                           { b.trail.add(p, v); });
+    b.slope_adjoint = 0.0;
+}
+// The leverage slope's adjoint (the step's leverage reads the slope, #672):
+// held in the cell and written with the leverage's (above), so the step adds
+// one trail pair, not two. Two pairs cost the corrected step's adjoint 2.4x
+// the held leverage's (european-call/slv, 262 144 paths, V100: 39.8 ms held,
+// 132 ms with the slope's own pair, 2026-12-16).
+extern "C" __device__ void qm_grid_leverage_slope_accumulate(const QmFrame *f, double, double, double adjoint)
+{
+    static_cast<BackwardCell *>(f->cell)->slope_adjoint += adjoint;
 }
 // The same on asset a's grid (local vol on several assets, #644): its own
 // search hints and, backward, its own cell; its nodes' adjoints go to the

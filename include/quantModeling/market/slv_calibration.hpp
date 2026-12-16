@@ -216,9 +216,18 @@ namespace quantModeling
         Real steps_per_year = 80.0;
         Real leverage_floor = 1e-3;
         Real leverage_cap = 5.0;
+        /// pde::SlvPdeSettings::corrector_iterations: 1 makes the leverage
+        /// second order in the step instead of first, at two solves a step
+        /// (#694; the site takes 1).
         std::size_t corrector_iterations = 0;
         Real douglas_theta = 0.5;
         Real time_power = 2.0;
+        /// The v grid's tail probability (pde::SlvPdeSettings::v_max_tail,
+        /// #681); 0 keeps the fixed v_max of 5 the calibration had before.
+        Real v_max_tail = 1e-5;
+        /// pde::SlvPdeSettings::max_diffusion_number (#678): the steps past
+        /// it are split, so that refining x alone stays stable; 0: no bound.
+        Real max_diffusion_number = 25.0;
     };
 
     /**

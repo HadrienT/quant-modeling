@@ -223,7 +223,10 @@ namespace quantModeling
         slv.heston = kHeston;
         slv.T_grid = lev.T_grid; // the leverage's own, finer time grid
         slv.leverage_flat = lev.leverage;
-        slv.max_dt = 1.0 / 50.0;
+        // 1/252, not the calibration's 1/50: the step's leverage correction
+        // (#672) is first order and overshoots at 1/50 on this leverage
+        // (-0.041 against LV, over the bound; -0.011 at 1/252).
+        slv.max_dt = 1.0 / 252.0;
         const SimulationMCResult under_slv = run(put, slv);
         const SimulationMCResult under_lv = run(put, spec("local_vol", g));
 

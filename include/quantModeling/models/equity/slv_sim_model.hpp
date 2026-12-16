@@ -166,7 +166,7 @@ namespace quantModeling
                 T var(0.0);
                 if (has_last_step_ && event >= 0) // the step's log-variance L^2 v+ dt, as slv_step takes it
                 {
-                    const T lev = mc::leverage_staircase(leverage_grid(), S, t);
+                    const T lev = mc::slv_step_leverage(leverage_grid(), heston(), S, v, t, dt);
                     var = lev * lev * max(v, mc::variance_floor()) * dt;
                 }
                 bool stepped = false;
@@ -181,7 +181,7 @@ namespace quantModeling
                         if (scheme_ == mc::VarianceScheme::QE) // the variance first, then the spot's law given it
                         {
                             double mean, sd;
-                            const double L = mc::leverage_staircase(leverage_grid(), S, t);
+                            const double L = mc::slv_step_leverage(leverage_grid(), heston(), S, v, t, dt);
                             mc::qe_variance_step(heston(), L, rk, q_, v, dt, z_spot, mean, sd);
                             double z = z_indep;
                             survival = mc::condition_on_survival(ko, log(S), mean, sd, z, mc::knock_out_log_refs<T>(ko, path));
@@ -190,7 +190,7 @@ namespace quantModeling
                         }
                     if (!stepped) // Euler, as slv_step: z_spot drives the spot, then the variance
                     {
-                        const T Lp = mc::leverage_staircase(leverage_grid(), S, t);
+                        const T Lp = mc::slv_step_leverage(leverage_grid(), heston(), S, v, t, dt);
                         const T v_plus = max(v, mc::variance_floor());
                         const T sqrt_v_plus = sqrt(v_plus);
                         const T mean = (rk - q_ - 0.5 * Lp * Lp * v_plus) * dt;

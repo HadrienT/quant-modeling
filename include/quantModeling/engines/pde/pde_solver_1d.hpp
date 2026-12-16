@@ -90,6 +90,22 @@ namespace quantModeling::pde
         /// whatever the cells (#603). 0.08 gives 32 at the default 400 cells;
         /// the floor is the larger of the two.
         Real event_steps_per_cell = 0.08;
+        /// The same two floors after an exercise date that is no other
+        /// event (no monitoring date, no cash dividend): the projection onto
+        /// the payoff leaves a kink, not a jump, and the time error after it
+        /// is second order in the steps of the interval (#686). Measured on
+        /// the Price page's daily American put and call on SPY (248 dates,
+        /// 800 cells, benchmarks/pde_exercise_floor.cpp, 2026-12-16): the
+        /// time error against 256 steps a date is, at 16 / 32 / 64 steps a
+        /// date, 2.4e-4 / 5.9e-5 / 1.4e-5 for the put under Black-Scholes
+        /// (whose space error is 2.2e-4) and 1.4e-4 / 3.9e-5 / 1.1e-5 under
+        /// the local vol (space error 1.2e-3); the call 1.4e-4 / 3.6e-5 /
+        /// 8.5e-6 and 5.6e-5 / 1.7e-5 / 5.5e-6. 32 a date at 800 cells
+        /// (0.04 a cell) adds at most a quarter of the space error, at half
+        /// the barrier floor's cost; 16 would double the error under
+        /// Black-Scholes.
+        std::size_t min_steps_per_exercise_interval = 16;
+        Real exercise_steps_per_cell = 0.04;
         /// The sinh map's alpha around a discretely monitored barrier, as a
         /// fraction of concentration x sd (#489). On the same down-and-out
         /// call at 800 cells, m = 5, H from 90 to 99.9, and m = 25 to 1000 at

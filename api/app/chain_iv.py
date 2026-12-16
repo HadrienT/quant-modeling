@@ -71,6 +71,17 @@ ZERO_BID_STOP = 2
 #: that chain's ticker in options.chain_iv.
 EUROPEAN_PROXY: Dict[str, str] = {"SPY": "^SPX"}
 
+#: The fund's annual fee, the drift of its forward against its index's past
+#: its own last listed expiry (extended_by_proxy, #684). SPY: the SPDR S&P
+#: 500 ETF Trust's expense ratio, 0.0945 % a year (its prospectus), which
+#: the trust deducts from the dividends it collects.
+EXPENSE_RATIO: Dict[str, float] = {"SPY": 0.000945}
+
+#: An index expiry extends the fund's curve when it lies at least this far
+#: past the fund's last expiry (one day, in years): the index's AM-settled
+#: expiry of the fund's last date is not a new pillar.
+EXTENSION_GAP = 1.0 / 365.0
+
 
 def usable(rows: Sequence["db.ChainIvRow"]) -> List["db.ChainIvRow"]:
     """The rows the surface may read: OTM, unflagged by EXCLUDED, and short
@@ -178,6 +189,96 @@ def carried_onto(
         f = target.forward(r.ttm)
         out.append(quote(r, f / r.forward, f))
     return out
+
+
+@dataclass(frozen=True)
+class ProxyExtension:
+    """How a fund's forward curve was continued past its last listed expiry
+    on its index's (extended_by_proxy)."""
+
+    proxy: str
+    #: The fund's last accepted expiry, in years: where the extension starts.
+    anchor: float
+    #: The pillars added past it, in years.
+    ttms: Tuple[float, ...]
+    #: ln(F/S) of the fund minus ln(F/S) of the index at the anchor: the
+    #: basis the extension carries on unchanged, plus the fee's drift.
+    basis: float
+    expense_ratio: float
+
+
+def extended_by_proxy(
+    expiries: Sequence["db.ChainIvExpiry"],
+    proxy_expiries: Sequence["db.ChainIvExpiry"],
+    proxy: str,
+    expense_ratio: float,
+) -> Tuple[List["db.ChainIvExpiry"], Optional[ProxyExtension]]:
+    """A fund's accepted expiries continued past its last one on its
+    index's (#684): for each index expiry T past the fund's last T_L,
+
+        F_fund(T) = F_fund(T_L) * F_index(T) / F_index(T_L) * exp(-fee (T - T_L)),
+
+    F_index(T_L) read on the index's curve (ln F linear in T, as MarketCurve
+    reads it), and the index's own discount DF(T), the day's curve both
+    share. Past its last listed expiry the fund's forward carry is the
+    index's less the fee: SPY holds the index and pays its dividends out,
+    less the fee, a quarter late.
+
+    Anchored on the fund's last forward, not on a carry basis measured over
+    the overlap: the basis there moves with each day's quote asynchrony and
+    the fund's dividend projection, and every term of it but the fee is
+    level, so it is held as of T_L (the measurements are in #684). What
+    remains is the fund's dividend phase: its accrued dividends at T_L,
+    up to a quarter's, which it pays at the next ex-date; at most one
+    month's (about 9 bp of the forward) from SPY's January LEAPS.
+
+    The list is returned unchanged, with no extension, when the index lists
+    no expiry past the fund's or does not bracket its last."""
+    own = sorted(expiries, key=lambda e: e.ttm)
+    index = sorted(proxy_expiries, key=lambda e: e.ttm)
+    if not own or len(index) < 2:
+        return list(own), None
+    last = own[-1]
+    t_l = last.ttm
+    beyond = [e for e in index if e.ttm > t_l + EXTENSION_GAP]
+    before = [e for e in index if e.ttm <= t_l]
+    if not beyond or not before:
+        return list(own), None
+    p0, p1 = before[-1], beyond[0]
+    # ln F of the index at T_L, on its own curve's interpolation (MarketCurve
+    # carries every forward onto one close; the index's share it already).
+    w = (t_l - p0.ttm) / (p1.ttm - p0.ttm)
+    ln_index_l = (1.0 - w) * math.log(p0.forward) + w * math.log(p1.forward)
+    ln_fund_l = math.log(last.forward)
+    added = [
+        db.ChainIvExpiry(
+            expiry=e.expiry,
+            root=e.root,
+            ttm=e.ttm,
+            forward=math.exp(
+                ln_fund_l
+                + math.log(e.forward)
+                - ln_index_l
+                - expense_ratio * (e.ttm - t_l)
+            ),
+            discount=e.discount,
+            # The fund's own spot: CarryCurve and MarketCurve read ln(F / S)
+            # against it.
+            spot=last.spot,
+            discount_source=e.discount_source,
+        )
+        for e in beyond
+    ]
+    index_spot = p0.spot or p1.spot
+    fund_spot = last.spot
+    basis = (
+        (ln_fund_l - math.log(fund_spot)) - (ln_index_l - math.log(index_spot))
+        if index_spot and fund_spot
+        else float("nan")
+    )
+    return own + added, ProxyExtension(
+        proxy, t_l, tuple(e.ttm for e in added), basis, expense_ratio
+    )
 
 
 @dataclass(frozen=True)

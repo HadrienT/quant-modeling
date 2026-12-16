@@ -106,6 +106,7 @@ extern "C" __device__ void qm_grid_accumulate_of(const QmFrame *f, int asset, do
 extern "C" __device__ double qm_grid_leverage(const QmFrame *f, double spot, double t);
 extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spot, double t);
 extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ void qm_grid_leverage_slope_accumulate(const QmFrame *f, double spot, double t, double adjoint);
 extern "C" __device__ void qm_theta_add(const QmFrame *f, int index, double adjoint);
 
 static __device__ __forceinline__ double qm_clamp01(double v)
@@ -314,6 +315,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                     case Op::GridLevAccum:
                         o << "qm_grid_leverage_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
                         break;
+                    case Op::GridLevSlopeAccum:
+                        o << "qm_grid_leverage_slope_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                        break;
                     case Op::CurveShift: // a pillar shift, at zero (WP 32)
                         o << x(k) << " = 0.0;";
                         break;
@@ -413,7 +417,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         {
             int n = 0;
             for (const ir::Inst &in : b.code)
-                n += in.op == ir::Op::GridAccum ? 8 : (in.op == ir::Op::GridLevAccum ? 2 : 0);
+                n += in.op == ir::Op::GridAccum
+                         ? 8
+                         : (in.op == ir::Op::GridLevAccum ? 2 : 0);
             for (const ir::Out &out : b.outs)
                 n += out.cls == ir::Op::Theta && out.index >= local_thetas ? 1 : 0;
             return n;
