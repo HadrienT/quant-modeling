@@ -19,10 +19,11 @@ option chain and the Dupire grid derived from them.
    surface is ^SPX's quotes carried onto SPY's forwards, and ^SPX lists
    expiries (3 and 4 years) past SPY's last listed one (2.1 years): SPY's
    curve is continued on ^SPX's forwards (market_snapshot.market_expiries,
-   #684), so its horizon is ^SPX's last expiry and those slices are fitted.
-   The fit itself does not read the forward (the targets are in ln(K/F) on
-   the flat carry, and the carried quotes keep their k): #684 measured the
-   same Heston to four digits on the flat and the extended curve.
+   #684) so that a product past 2.1 years steps on them, but the fit stays
+   on SPY's listed expiries (the maintainer's choice of 2026-12-16: fitted
+   to four years, kappa 3.89 -> 3.41 and the fit's RMSE 0.446 -> 0.552 on
+   2026-12-14). The fit itself does not read the forward (the targets are
+   in ln(K/F) on the flat carry, and the carried quotes keep their k).
 2. The SLV leverage L(K, T) is calibrated by the forward Fokker-Planck PDE
    so that the Heston dynamics times L reproduce the Dupire grid's marginals
    (C++ market/slv_calibration.hpp, calibrate_slv_leverage_pde; WP 33 P4).
@@ -113,8 +114,9 @@ _CACHE_SIZE = 16
 # 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4);
 # 6: the forward Fokker-Planck PDE in place of the particles (#454);
 # 7: the PDE's spot grid concentrated at 0.5 (#662);
-# 8: no target past the last expiry with a market forward (#671)
-METHOD = 8
+# 8: no target past the last expiry with a market forward (#671);
+# 9: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684)
+METHOD = 9
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
@@ -175,10 +177,15 @@ def _svi_w(sl: dict, k: float) -> float:
 
 
 def forward_horizon(market: LocalVolMarket) -> Optional[float]:
-    """The last expiry with a market forward, in years: the market curve's
-    last pillar under chain_iv (the ticker's last accepted expiry in
+    """The last expiry with a listed market forward, in years: the market
+    curve's last pillar under chain_iv (the ticker's last accepted expiry in
     options.chain_iv_expiries), None under legacy, which has no forward
-    curve to run out of."""
+    curve to run out of. A curve continued on an index's forwards (#684)
+    ends at the index's last expiry; its horizon stays the ticker's own last
+    listed expiry, where the extension starts (see the module's note)."""
+    extension = getattr(market, "extension", None)
+    if extension is not None:
+        return float(extension.anchor)
     curve = getattr(market, "curve", None)
     if curve is None or not curve.times:
         return None
@@ -213,6 +220,7 @@ def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, st
     reads the Heston dynamics extrapolated."""
     dropped = slices_past_horizon(market)
     horizon = forward_horizon(market)
+    extension = getattr(market, "extension", None)
     if not dropped or horizon is None:
         return None
     expiry = market.valuation_date + timedelta(days=round(horizon * 365.0))
@@ -224,8 +232,13 @@ def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, st
             f"model='{model}': Heston is fitted up to {horizon:.2f}y, the last "
             f"{market.ticker} option expiry with a market forward "
             f"({expiry.isoformat()}). The surface's slices past it ({listed}) are "
-            "left out of the fit: their forward would be the last carry held "
-            "flat, not one read from the market."
+            + (
+                "left out of the fit, which stays on the ticker's listed "
+                f"options; past it the forwards follow {extension.proxy}'s."
+                if extension is not None
+                else "left out of the fit: their forward would be the last carry "
+                "held flat, not one read from the market."
+            )
         ),
     }
 

@@ -156,6 +156,9 @@ class LocalVolMarket:
     #: the horizon, for what still reads scalars (several underlyings,
     #: Hull-White); a closed form reads the curve at its expiry (F6).
     curve: Optional["chain_iv.MarketCurve"] = None
+    #: chain_iv only: how `curve` was continued past the ticker's last listed
+    #: expiry on its index's forwards (D2: SPY on ^SPX, #684), else None.
+    extension: Optional["chain_iv.ProxyExtension"] = None
 
     def curve_kwargs(self) -> Dict[str, List[float]]:
         """The module's forward_times / forwards / forward_dfs arguments:
@@ -814,6 +817,7 @@ def _local_vol_market(
         carry=carry,
         expiries=tuple(expiries) if carry is not None else (),
         curve=curve,
+        extension=extension,
     )
 
 
