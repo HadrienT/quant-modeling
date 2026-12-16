@@ -16,3 +16,12 @@ def test_the_generated_simm_header_is_in_sync():
         text=True,
     )
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_the_methodology_text_names_the_version_the_library_uses():
+    import re
+
+    header = (ROOT / "include/quantModeling/risk/simm_parameters.hpp").read_text()
+    version = re.search(r'version = "([^"]+)"', header).group(1)
+    text = (ROOT / "api/app/xva/methodology_text.py").read_text()
+    assert f"methodology version {version}" in text
