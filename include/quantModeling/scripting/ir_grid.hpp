@@ -206,6 +206,41 @@ namespace quantModeling::scripting::ir::detail
         leverage_accumulate(leverage_cell(g, S, t), g.nT, a, base, stride, grid0);
     }
 
+    /// `a` times the slope's derivatives in its two corners, -1/dK and
+    /// +1/dK, handed to add(parameter, adjoint); none where leverage_slope
+    /// is 0 whatever the nodes (outside the strikes, the floor binding).
+    template <class Add>
+    QM_HOST_DEVICE inline void leverage_slope_accumulate_to(const LeverageCell &c, long nT, double a, int grid0,
+                                                            Add &&add)
+    {
+        if (!c.free || !c.inside || c.dK <= 1e-12)
+            return;
+        const double s = a / c.dK;
+        add(grid0 + c.i0 * nT + c.j, -s);
+        add(grid0 + c.i1 * nT + c.j, s);
+    }
+
+    /// leverage_accumulate_to and leverage_slope_accumulate_to on the same
+    /// cell in one pair of writes: `a` the leverage's adjoint, `as` its
+    /// slope's.
+    template <class Add>
+    QM_HOST_DEVICE inline void leverage_and_slope_accumulate_to(const LeverageCell &c, long nT, double a, double as,
+                                                                int grid0, Add &&add)
+    {
+        if (!c.free)
+            return;
+        const double s = c.inside && c.dK > 1e-12 ? as / c.dK : 0.0;
+        add(grid0 + c.i0 * nT + c.j, a * (1.0 - c.wK) - s);
+        add(grid0 + c.i1 * nT + c.j, a * c.wK + s);
+    }
+
+    QM_HOST_DEVICE inline void leverage_slope_accumulate(const mc::GridView<Real> &g, double S, double t, double a,
+                                                         double *base, long stride, int grid0)
+    {
+        leverage_slope_accumulate_to(leverage_cell(g, S, t), g.nT, a, grid0, [&](long p, double v)
+                                     { base[p * stride] += v; });
+    }
+
 } // namespace quantModeling::scripting::ir::detail
 
 #endif // QM_SCRIPTING_IR_GRID_HPP

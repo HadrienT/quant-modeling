@@ -144,6 +144,7 @@ namespace quantModeling::scripting::ir
             case Op::FuzzyPhiPay:
             case Op::GridAccum:
             case Op::GridLevAccum:
+            case Op::GridLevSlopeAccum:
                 id = b.raw(in.op, m(in.a), m(in.b), m(in.c));
                 break;
             case Op::GridAccumDir:
@@ -1005,6 +1006,8 @@ namespace quantModeling::scripting::ir
                     return "grid_leverage_slope";
                 case Op::GridLevAccum:
                     return "grid_leverage_accumulate";
+                case Op::GridLevSlopeAccum:
+                    return "grid_leverage_slope_accumulate";
                 case Op::CurveShift:
                     return "curve_shift";
                 case Op::CurveAccum:

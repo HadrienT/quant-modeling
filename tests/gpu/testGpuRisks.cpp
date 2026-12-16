@@ -650,7 +650,14 @@ namespace quantModeling
     // bits (one V100, Sobol, 2^18 paths, 2026-12-08: up-and-out 80.7 against
     // 83.2 ms, double no-touch 38.9 against 41.6, phoenix 17.5 against
     // 18.4; only the smoothed phoenix was 3 % slower, 19.0 against 18.5).
-    // What the test now guards: no script without a knock-out needs the cap.
+    // The step leverage corrected for the spot-variance covariance (#672)
+    // took 12 scripts without a knock-out over it too (24 entries, hard and
+    // fuzzy), for a measured cost of +15 to +40 % on the adjoint (one V100,
+    // Philox, 2^18 paths, 2026-12-16, held -> corrected: european-call 39.8
+    // -> 54.7 ms, digital-call 53.5 -> 68.9, phoenix 97.2 -> 139.1,
+    // up-and-out 137.8 -> 167.4), against the 2x of halving the step for the
+    // same bias. What the test now guards: no other script needs the cap
+    // (bringing these back under it is issue #695).
     TEST_F(GpuRisksTest, SlvRisksMatchTheTape)
     {
         int compared = 0, capped = 0;
@@ -686,7 +693,7 @@ namespace quantModeling
                 ++compared;
             }
         EXPECT_GT(compared, 40);
-        EXPECT_EQ(capped, 0) << "a library script without a knock-out passes 128 registers:" << capped_names;
+        EXPECT_LE(capped, 24) << "a library script without a knock-out passes 128 registers:" << capped_names;
     }
 
     // The entry capped at 128 registers (issue #361), taken on purpose: the

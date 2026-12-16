@@ -45,7 +45,6 @@ namespace quantModeling::scripting::ir
                 case Op::Or:
                 case Op::Not:
                 case Op::GridSlope:
-                case Op::GridLevSlope:
                     return false;
                 default:
                     return true;
@@ -81,7 +80,7 @@ namespace quantModeling::scripting::ir
         {
             const Inst &in = src.code[static_cast<std::size_t>(k)];
             const std::int32_t id = r.copy(k);
-            if (in.op == Op::GridLevAccum || in.op == Op::GridLevSlope)
+            if (in.op == Op::GridLevAccum || in.op == Op::GridLevSlopeAccum)
                 throw InvalidInput("script IR: no exact second order through the SLV leverage (linear by pieces in "
                                    "the spot: its slope jumps at every strike)");
             if (in.op == Op::GridAccumDir || in.op == Op::GridSlopeAccumDir)
@@ -225,7 +224,9 @@ namespace quantModeling::scripting::ir
                             t = b.select(b.value(Op::Eq, A, b.constant(static_cast<double>(pillar))), B, zero());
                         break;
                     }
-                    case Op::GridSlope: // of an adjoint block: the curvature (C¹ grid, §14.16)
+                    case Op::GridLevSlope: // in a primal (the step's leverage, #672): constant in
+                        break;             // the spot within its cell; no node is a direction, as for GridLev
+                    case Op::GridSlope:    // of an adjoint block: the curvature (C¹ grid, §14.16)
                         if (ta >= 0)
                             t = b.mul(b.value(Op::GridCurv, A, B), ta);
                         break;
@@ -503,6 +504,7 @@ namespace quantModeling::scripting::ir
                             continue;
                         case Op::GridAccum:
                         case Op::GridLevAccum:
+                        case Op::GridLevSlopeAccum:
                         case Op::CurveAccum:
                             throw InvalidInput("script IR: the adjoint is taken of a primal block");
                         default:
@@ -618,6 +620,12 @@ namespace quantModeling::scripting::ir
                         case Op::GridLev:
                             accumulate(in.a, b_.mul(a, b_.value(Op::GridLevSlope, A, B)));
                             b_.raw(Op::GridLevAccum, a, A, B);
+                            break;
+                        case Op::GridLevSlope: // constant in the spot within its cell: only the nodes move it
+                            // The sweep meets it before its GridLev (read after it in the
+                            // step): the GPU holds this adjoint until the leverage's
+                            // accumulate writes both in one trail pair (script_jit_kernel.cu).
+                            b_.raw(Op::GridLevSlopeAccum, a, A, B);
                             break;
                         case Op::CurveShift: // the pillar's adjoint, through the row's slot and coefficient
                             b_.raw(Op::CurveAccum, a, reread(in.a), reread(in.b), in.x);

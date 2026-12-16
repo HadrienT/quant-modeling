@@ -679,8 +679,29 @@ namespace quantModeling::scripting::ir
                     const bool slv = l.kind == DeviceModel::Kind::SLV;
                     const std::int32_t S = state(0), V = state(1);
                     const std::int32_t dt = data(slv ? 1 : 0), sqdt = data(slv ? 2 : 1);
-                    // slv_step reads its leverage before anything else
-                    const std::int32_t lev = slv ? b.value(Op::GridLev, S, data(0)) : -1;
+                    // slv_step reads its leverage before anything else:
+                    // mc::slv_step_leverage, operation for operation (#672)
+                    std::int32_t lev = -1;
+                    if (slv)
+                    {
+                        const int h = l.th_heston;
+                        const std::int32_t k = theta(h + 1), th = theta(h + 2), xi = theta(h + 3), rho = theta(h + 4);
+                        const std::int32_t L0 = b.value(Op::GridLev, S, data(0));
+                        const std::int32_t slope = b.value(Op::GridLevSlope, S, data(0));
+                        const std::int32_t half = b.constant(0.5);
+                        const std::int32_t vq = b.value(Op::Max, V, b.constant(0.0));
+                        const std::int32_t ekt = exp(b.mul(b.neg(k), dt));
+                        const std::int32_t m = b.add(th, b.mul(b.sub(vq, th), ekt));
+                        const std::int32_t vbar = b.value(Op::Max, b.mul(half, b.add(vq, m)), b.constant(1e-14));
+                        const std::int32_t w =
+                            b.div(b.add(b.mul(b.mul(half, vq), dt),
+                                        b.mul(b.mul(k, b.sub(th, vq)), b.div(b.mul(dt, dt), b.constant(6.0)))),
+                                  vbar);
+                        const std::int32_t e =
+                            b.mul(b.mul(b.mul(b.mul(b.mul(b.constant(2.0), slope), S), rho), xi), w);
+                        lev = b.mul(L0, b.value(Op::Sqrt, b.value(Op::Max, b.add(b.constant(1.0), e),
+                                                                  b.constant(1e-4))));
+                    }
                     if (l.qe)
                     {
                         // mc::qe_step (slv_qe_step), operation for operation:
