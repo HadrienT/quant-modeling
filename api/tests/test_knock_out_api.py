@@ -152,7 +152,7 @@ def test_a_library_knock_out_under_local_vol_conditions_with_its_own_greeks(
 
 def test_a_library_knock_out_under_heston_takes_smoothed_greeks(store):  # noqa: F811
     r = _library("up-and-out-call", "heston")
-    assert "thresholds smoothed at eps 3" in r.diagnostics
+    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     # the price is the conditioned run's, the hard script's within error
     hard = _hard(r, "heston")
@@ -307,13 +307,13 @@ def test_the_library_phoenix_is_a_knock_out_with_its_redemption_as_rebate():
     from app import product_templates as pt
 
     t = pt.get("phoenix-autocall")
-    assert t.greeks == "knock-out-separate" and t.eps == 1
+    assert t.greeks == "knock-out-separate" and t.eps == 0.01
     assert "knockOutAbove(autocall * s0, notional * (1 + coupon * (miss + 1)))" in (
         t.script
     )
     assert "alive" not in t.script and "lastStepPut(protection * s0)" in t.script
     with pytest.raises(ValueError, match="knock-out-separate"):
-        pt.parse("phoenix-autocall", t.text.replace("# eps: 1\n", ""))
+        pt.parse("phoenix-autocall", t.text.replace("# eps: 0.01\n", ""))
 
 
 @pytest.mark.parametrize("model", ["black_scholes", "local_vol"])
@@ -325,9 +325,8 @@ def test_the_phoenix_prices_its_hard_script_and_smooths_only_the_coupon(
     # since #553 scales with n_paths, so both would end on it
     plain = {"mlmc": "off"} if model == "local_vol" else {}
     r = _library("phoenix-autocall", model, maturity=2, n_paths=8000, **plain)
-    assert "comparisons smoothed at eps 1, the knock-outs still conditioned" in (
-        r.diagnostics
-    )
+    assert "comparisons smoothed at +- 1 % of the initial level" in r.diagnostics
+    assert "the knock-outs still conditioned" in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     hard = _phoenix_hard(r, model, **plain)
     err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5
@@ -339,7 +338,7 @@ def test_the_phoenix_under_heston_takes_its_greeks_on_smoothed_thresholds(
     store,
 ):  # noqa: F811
     r = _library("phoenix-autocall", "heston", maturity=2, n_paths=8000)
-    assert "thresholds smoothed at eps 1" in r.diagnostics
+    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     hard = _phoenix_hard(r, "heston")
     err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5

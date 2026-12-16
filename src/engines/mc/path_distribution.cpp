@@ -232,6 +232,7 @@ namespace quantModeling
         const Real tau = ttm - (settings.forward_start ? tg[settings.forward_start] : 0.0);
         const Real fwd_ratio = std::exp((r - q) * tau);
         std::vector<Moments> fwd_acc(settings.forward_start ? settings.smile_moneyness.size() : 0);
+        long long fwd_absorbed = 0;
         Moments barrier_acc, vanilla_acc;
         const bool has_barrier = settings.barrier != 0.0;
         const Real B = settings.barrier * spot, Kb = settings.barrier_strike * spot;
@@ -270,10 +271,18 @@ namespace quantModeling
             const Sample<Real> &last = scenario[n - 1];
             if (settings.forward_start)
             {
-                const Real ratio = last.spots.front() / scenario[settings.forward_start - 1].spots.front();
-                for (std::size_t j = 0; j < fwd_acc.size(); ++j)
-                    fwd_acc[j].add(otm_payoff(ratio, settings.smile_moneyness[j] * fwd_ratio, fwd_ratio) /
-                                   last.numeraire);
+                // A path absorbed at 0 by t1 has no ratio (0 / 0): it is left
+                // out, and the smile is conditional on S_t1 > 0 (issue 617).
+                const Real start = scenario[settings.forward_start - 1].spots.front();
+                if (!(start > 0.0))
+                    ++fwd_absorbed;
+                else
+                {
+                    const Real ratio = last.spots.front() / start;
+                    for (std::size_t j = 0; j < fwd_acc.size(); ++j)
+                        fwd_acc[j].add(otm_payoff(ratio, settings.smile_moneyness[j] * fwd_ratio, fwd_ratio) /
+                                       last.numeraire);
+                }
             }
             if (has_barrier)
             {
@@ -371,8 +380,12 @@ namespace quantModeling
             // E[(S_T / S_t1 - K)^+ / N_T] = e^{-rT} E[(R - K)^+]: Black-76 on
             // the ratio's forward over T - t1, discounted over the whole of T.
             out.has_forward_smile = true;
+            const Real alive = np - static_cast<Real>(fwd_absorbed);
+            if (alive < 2.0)
+                throw InvalidInput("simulate_path_distribution: fewer than two paths alive at the forward start date");
             out.forward_smile =
-                finish_smile(settings.forward_start, tau, fwd_ratio, df[n], settings.smile_moneyness, fwd_acc, np);
+                finish_smile(settings.forward_start, tau, fwd_ratio, df[n], settings.smile_moneyness, fwd_acc, alive);
+            out.forward_smile.absorbed = static_cast<Real>(fwd_absorbed) / np;
         }
         if (has_barrier)
         {

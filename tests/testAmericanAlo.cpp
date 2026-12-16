@@ -286,6 +286,60 @@ namespace quantModeling
             EXPECT_NEAR(a.price, pde, 3e-6); // measured 1.0e-6
         }
 
+        // Issue 612: at sigma <= 3e-4 system A's fixed point reached 0 / 0 and
+        // the NaN boundary passed for converged (std::max drops a NaN), so the
+        // engine returned npv = nan with no exception. Away from the boundary
+        // the limit sigma -> 0 is max(intrinsic, European), exact to 1e-10
+        // here (the premium is exponentially small in the distance to it, in
+        // standard deviations); at the money it is a premium of order sigma^2
+        // (measured 4.9e-10, 4.8e-8, 4.8e-6 at sigma = 1e-6, 1e-5, 1e-4).
+        TEST(AloEngine, VeryLowVolatilityGivesTheZeroVolLimitOrRefuses)
+        {
+            struct Case
+            {
+                bool call;
+                double S, K, r, q;
+            };
+            const Case cases[] = {
+                {false, 50, 52, 0.04, 0.02}, // exercised: intrinsic
+                {true, 50, 48, 0.02, 0.04},  // the call by the symmetry
+                {false, 50, 52, 0.02, 0.04}, // q > r: waiting is worth more, European
+                {true, 50, 48, 0.04, 0.02},
+                {false, 55, 52, 0.04, 0.02}, // out of the money
+                {true, 45, 48, 0.02, 0.04},
+            };
+            const double T = 0.4;
+            for (const double sigma : {1e-6, 1e-5, 1e-4, 3e-4, 1e-3})
+                for (const Case &c : cases)
+                {
+                    const double limit = std::max(c.call ? c.S - c.K : c.K - c.S,
+                                                  european(c.S, c.K, T, c.r, c.q, sigma, c.call));
+                    const AloResult a = alo_american(c.call, c.S, c.K, T, c.r, c.q, sigma);
+                    EXPECT_NEAR(a.price, limit, 1e-10) << "sigma " << sigma << " S " << c.S << " call " << c.call;
+                    // A forced system: the same price, or InvalidInput, never a NaN.
+                    for (const AloSystem system : {AloSystem::A, AloSystem::B})
+                    {
+                        AloSettings st;
+                        st.system = system;
+                        try
+                        {
+                            EXPECT_NEAR(alo_american(c.call, c.S, c.K, T, c.r, c.q, sigma, st).price, limit, 1e-10)
+                                << "forced system " << static_cast<int>(system) << " sigma " << sigma;
+                        }
+                        catch (const InvalidInput &)
+                        {
+                        }
+                    }
+                }
+            // At the money the premium over the limit (0) falls as sigma^2.
+            for (const double sigma : {1e-6, 1e-5, 1e-4})
+            {
+                const double premium = alo_american(false, 52, 52, T, 0.04, 0.02, sigma).price;
+                ASSERT_TRUE(std::isfinite(premium));
+                EXPECT_NEAR(premium / (sigma * sigma), 480.0, 40.0) << "sigma " << sigma; // measured 486, 475, 478
+            }
+        }
+
         // ── Wiring and speed ──────────────────────────────────────────────────
 
         TEST(AloEngine, RegistryRoutesAnalyticAmericanToAlo)

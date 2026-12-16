@@ -3,11 +3,13 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/analytic/heston_cos.hpp"
+#include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
 #include "quantModeling/market/calibration/levenberg_marquardt.hpp"
 #include "quantModeling/market/calibration/objective_function.hpp"
 #include "quantModeling/models/equity/heston.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace quantModeling
@@ -42,9 +44,14 @@ namespace quantModeling
     class HestonSurfaceObjective final : public calibration::ObjectiveFunction
     {
       public:
+        /// `rates`: Heston under Hull-White rates, each quote priced by the
+        /// H1-HW approximation (heston_hull_white_h1.hpp) on the same forward
+        /// and discount factor; rho_{S,v} is then bounded to the interval
+        /// that keeps the (S, v, r) correlation matrix positive semi-definite.
         HestonSurfaceObjective(std::vector<HestonCalibrationQuote> quotes, Real spot,
                                Real rate, Real dividend,
-                               const HestonCOSSettings &cos = {});
+                               const HestonCOSSettings &cos = {},
+                               std::optional<HullWhiteRatesForEquity> rates = std::nullopt);
 
         std::size_t num_params() const override { return 5; }
         std::size_t num_residuals() const override { return n_quotes_; }
@@ -87,6 +94,7 @@ namespace quantModeling
         std::vector<bool> is_call_;
         std::size_t n_quotes_;
         HestonCOSSettings cos_;
+        std::optional<HullWhiteRatesForEquity> rates_;
     };
 
     struct HestonCalibration
@@ -126,6 +134,24 @@ namespace quantModeling
 
     HestonCalibration calibrate_heston(
         std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,
+        const calibration::LevenbergMarquardtSettings &settings = heston_lm_settings(),
+        const HestonCOSSettings &cos = {});
+
+    /**
+     * Heston's parameters fitted to the surface under Hull-White rates
+     * (issue 616): the Hull-White calibration (a, sigma_r) and the two
+     * rates correlations are given, and each quote is priced by
+     * Grzelak-Oosterlee's H1-HW approximation instead of Heston's
+     * deterministic-rate characteristic function. The forwards and
+     * discount factors are the quotes' own (spot, rate, dividend), as
+     * calibrate_heston's: under Hull-White a call is P(0, T) E^T[(F_T - K)^+]
+     * whatever the curve, so the curve only enters through them. The same
+     * starts, settings and report as calibrate_heston; rho_{S,v} stays in
+     * the interval spot_variance_correlation_interval allows (less 1e-3).
+     */
+    HestonCalibration calibrate_heston_hull_white(
+        std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,
+        const HullWhiteRatesForEquity &rates,
         const calibration::LevenbergMarquardtSettings &settings = heston_lm_settings(),
         const HestonCOSSettings &cos = {});
 

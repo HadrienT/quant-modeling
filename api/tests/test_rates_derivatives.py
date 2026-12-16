@@ -140,7 +140,7 @@ def test_every_model_prices_the_same_forward_and_the_bermudan_beats_the_european
 ):
     sw = _swaption(quotes)["swaption"]
     models = {p["key"]: p for p in sw["prices"]}
-    assert set(models) == {"bachelier", "black", "sabr", "hull_white"}
+    assert set(models) == {"bachelier", "black", "sabr", "sabr_pde", "hull_white"}
     for p in sw["prices"]:
         assert p["price"] > 0 and p["implied_normal_vol"] > 0
     assert sw["bermudan_price"] > models["hull_white"]["price"]
@@ -186,6 +186,30 @@ def test_an_atm_vol_on_a_strike_away_from_the_money_is_flagged(quotes):
     assert warning["code"] == "atm_vol_off_the_money" and "50 bp" in warning["message"]
     # A vol given by hand is the user's: nothing to flag.
     assert _swaption(quotes, strike=forward + 0.005, normal_vol=0.007)["warnings"] == []
+
+
+def test_the_sabr_pde_agrees_with_hagan_short_and_is_flagged_long(quotes):
+    """Hagan's expansion is right to O(nu^2 T): on the 2Y x 10Y quotes it and
+    the PDE agree well within the 5 bp threshold, nothing is flagged; at 20
+    years with nu = 0.6 the expansion overprices (Antonov & Spector 2012) and
+    the gap is reported with the PDE's grid."""
+    short = _swaption(quotes)
+    rows = {p["key"]: p for p in short["swaption"]["prices"]}
+    assert "300 × 120 × 80" in rows["sabr_pde"]["detail"]
+    gap = rows["sabr"]["implied_normal_vol"] - rows["sabr_pde"]["implied_normal_vol"]
+    assert abs(gap) * 1e4 < 1.0  # bp of normal vol (0.75 measured)
+    assert short["warnings"] == []
+
+    sabr = {**quotes["swaption"]["sabr"], "nu": 0.6}
+    long = _swaption(quotes, expiry=20.0, sabr=sabr)
+    rows = {p["key"]: p for p in long["swaption"]["prices"]}
+    assert rows["sabr"]["price"] > 1.5 * rows["sabr_pde"]["price"]
+    [warning] = long["warnings"]
+    assert (warning["code"], warning["severity"]) == ("sabr_expansion", "warning")
+    assert "7.20" in warning["message"] and "lower" in warning["message"]
+    # Without SABR parameters there is no PDE row to show.
+    keys = {p["key"] for p in _swaption(quotes, sabr=None)["swaption"]["prices"]}
+    assert "sabr_pde" not in keys
 
 
 @pytest.mark.parametrize(

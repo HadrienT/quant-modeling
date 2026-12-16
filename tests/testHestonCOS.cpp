@@ -42,7 +42,68 @@ namespace quantModeling
         {
             const Real heston_price = heston_cos_price(kForward, strike, kTtm, kDiscount, p, /*is_call=*/true);
             const Real bs_price = black76_call_price(kForward, strike, kTtm, sigma, kDiscount);
-            EXPECT_NEAR(heston_price, bs_price, 1e-4) << "strike=" << strike;
+            EXPECT_NEAR(heston_price, bs_price, 1e-8) << "strike=" << strike; // O(xi^2): ~2e-10 (6e-7 before #635)
+        }
+    }
+
+    TEST(HestonCOS, ConvergesToBlackScholesAtTheIntegratedVarianceAsVolOfVolVanishes)
+    {
+        // Issue 635: with xi -> 0 the variance follows its mean path, so the
+        // price tends to Black's at the integrated variance theta T + (v0 -
+        // theta)(1 - e^{-kappa T}) / kappa; the gap is O(xi rho) + O(xi^2).
+        // Before, log((1 - G e^{-DT}) / (1 - G)) of a ratio within O(xi^2)
+        // of 1, times kappa theta / xi^2, lost the digits: 6e-7 off at xi =
+        // 1e-5, 5e-5 at 1e-6, 0.25 at 1e-8 and 1.25 at 1e-10 (v0 = 0.05,
+        // theta = 0.04, T = 1). Now: with rho = 0 the gap is below 1e-10 from
+        // xi = 1e-6 down; with rho != 0 the gap over xi converges to its
+        // first-order coefficient, without a jump anywhere in between (the
+        // old form drifted from xi ~ 1e-4).
+        const Real T = 1.0, df = std::exp(-0.03);
+        for (const Real rho : {0.0, -0.7, 0.5})
+        {
+            double first_order[3] = {0.0, 0.0, 0.0};
+            int s = 0;
+            for (const Real strike : {80.0, 100.0, 120.0})
+            {
+                double prev = 0.0;
+                bool have_prev = false;
+                for (Real xi = 1e-4; xi > 5e-13; xi /= std::sqrt(10.0))
+                {
+                    const HestonParams p{0.05, 1.5, 0.04, xi, rho};
+                    const Real V = p.theta * T + (p.v0 - p.theta) * -std::expm1(-p.kappa * T) / p.kappa;
+                    const Real gap = heston_cos_price(kForward, strike, T, df, p, true) -
+                                     black76_call_price(kForward, strike, T, std::sqrt(V / T), df);
+                    if (rho == 0.0)
+                    {
+                        // O(xi^2): below 1e-10 from 1e-6, 2e-14 at the end.
+                        if (xi < 1.1e-6)
+                        {
+                            EXPECT_LT(std::abs(gap), 1e-10) << "xi=" << xi << " K=" << strike;
+                        }
+                        continue;
+                    }
+                    const double slope = gap / xi;
+                    // gap / xi settles: from one xi to the next it moves by
+                    // the O(xi) second-order term (1.2 % from 1e-4 to 3e-5)
+                    // plus the rounding of the gap (3e-14 on a price of 10) over xi.
+                    if (have_prev)
+                    {
+                        EXPECT_NEAR(slope, prev, 200.0 * xi * std::sqrt(10.0) * std::abs(prev) + 1e-13 / xi)
+                            << "rho=" << rho << " xi=" << xi;
+                    }
+                    prev = slope, have_prev = true;
+                    if (xi < 1e-11)
+                    {
+                        EXPECT_LT(std::abs(gap), 1e-10) << "rho=" << rho << " K=" << strike;
+                    }
+                    first_order[s] = slope;
+                }
+                ++s;
+            }
+            if (rho != 0.0) // the first-order term is O(rho): not zero
+            {
+                EXPECT_GT(std::abs(first_order[1]), 1e-3) << rho;
+            }
         }
     }
 

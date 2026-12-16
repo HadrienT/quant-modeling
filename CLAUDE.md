@@ -65,6 +65,7 @@ syntax), update `assistant/prompt.py`**. `pytest` validates its examples against
 | `cmake --preset release` | `-march=native` + google-benchmark benchmarks |
 | `cmake --preset cuda && cmake --build build-cuda` | CUDA backend (WP 19, both V100s) in `build-cuda/`; nvcc uses `g++-13` as host (CUDA 12.4 rejects gcc 14). `ctest --test-dir build-cuda -L gpu` for the GPU tests only (CI has no GPU and does not build them). The benchmarks (`qm_gpu_bench` and the others): the `hpc-finance` skill. `QM_SCRIPT_JIT=0` turns off the run-time compilation of scripts (NVRTC + nvJitLink). On the Python side: `QM_ENABLE_CUDA=1 scripts/run_api.sh` (or `scripts/dev_install.sh`, `scripts/build_wheel.sh`) for a module with GPU; the production image does so by default (`QM_CUDA=ON`) |
 | `scripts/test_affected.py` | the tests a change can affect (level 1, below); `--pr` for level 2; `--dry-run` prints the selection; `--files f1 f2` or `--range A..B` to check what a change would run; `--verbose` streams every step's output. `scripts/test_watch.py` follows a run from another terminal |
+| `scripts/page_budget.py` | the Pricing page's default requests on several underlyings (`api/app/page_requests.json`, model `auto`) timed by `qm_multi_asset_lv_bench` on two pinned cores, the production container's; exits 1 when one exceeds the route's engine budget (15 s). Run it before a PR that touches the multi-asset local vol, the AAD tape or the script engine (#615) |
 | `scripts/build_wheel.sh` | pybind11 wheel in `dist/` |
 | `scripts/install_quantbacktest.sh` | builds and installs the `quantbacktest` wheel (backtest engine, repository `~/quant-backtest`) at the commit pinned in `api/quantbacktest.pin`; no effect if that commit is already installed. Also read by both Docker images and by CI: **bumping the engine version means changing this one file**. `NPROC=n` bounds the compilations (16 by default) |
 | `scripts/run_api.sh` | venv + wheel + pinned `quantbacktest` wheel + `uvicorn --reload` |
@@ -84,8 +85,15 @@ Copy `.env.placeholder` to `.env`.
 
 ## Tests: three levels
 
-Running everything after every change is slow (the GPU suite alone takes 4 to 7
+Running everything after every change is slow (the GPU suite alone takes about 9
 minutes, pytest 2.5, and each run rebuilds), and the CI runs everything anyway.
+The GPU suite takes 40 to 50 minutes once after any change to the embedded script
+kernel (`src/gpu/script_jit_kernel.cu` and the headers it includes, listed in
+`build-cuda/qm_script_jit_kernel_0.fatbin.d`, `core/types.hpp` and `utils/rng.hpp`
+among them): every cached cubin is then stale and each script test compiles its
+kernels again (#620). `test_affected.py` says so before the suite ("kernel cache:
+cold"), and prunes the cache first (`build-cuda/qm_kernel_cache prune 7`: an older
+build's kernels unused for a week).
 
 1. **While developing**: `scripts/test_affected.py`: the C++, GPU, API and front-end
    tests the files changed against `origin/main` can affect (selection rules in the

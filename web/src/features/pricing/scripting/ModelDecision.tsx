@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { ModelChoice } from "@/shared/api";
 import { formatDuration, formatNumber } from "@/shared/format";
 import { Badge } from "@/shared/ui";
+import { HestonHullWhiteRows } from "./HestonHullWhiteRows";
 import { MODEL_LABELS } from "./modelLabels";
 import { UnderlyingsUsed } from "./UnderlyingsUsed";
 
@@ -123,6 +124,7 @@ export function ModelDecision({
 }) {
 	const cal = choice.calibration;
 	const auto = choice.requested === "auto";
+	const fitted = cal?.heston || cal?.rough_bergomi || cal?.heston_hull_white;
 	return (
 		<section
 			aria-label="Pricing model"
@@ -139,7 +141,9 @@ export function ModelDecision({
 							{auto ? "AUTO" : "BY HAND"}
 						</Badge>
 					</span>
-					{(auto || choice.model === "hull_white") && (
+					{(auto ||
+						choice.model === "hull_white" ||
+						choice.model === "heston_hull_white") && (
 						<span className="mt-1 block text-xs text-ink-secondary">
 							{choice.reason}
 						</span>
@@ -157,13 +161,20 @@ export function ModelDecision({
 				))}
 				{cal && (
 					<Item label="Calibration">
-						<details open={Boolean(cal.heston || cal.rough_bergomi)}>
+						<details open={Boolean(fitted)}>
 							<summary className="cursor-pointer text-ink-secondary">
 								{cal.ticker} option chain of {cal.snapshot}
-								{(cal.heston || cal.rough_bergomi) &&
+								{fitted &&
 									` · ${formatDuration(cal.seconds * 1000)}, once per snapshot`}
 							</summary>
-							{cal.rough_bergomi ? (
+							{cal.heston_hull_white ? (
+								<dl className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-2xs">
+									<HestonHullWhiteRows
+										fit={cal.heston_hull_white}
+										curve={cal.rates_curve}
+									/>
+								</dl>
+							) : cal.rough_bergomi ? (
 								<dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-2xs">
 									<RoughRows r={cal.rough_bergomi} />
 								</dl>

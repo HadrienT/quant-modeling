@@ -336,7 +336,12 @@ namespace quantModeling
                     if (!(bn > 0.0) || !std::isfinite(bn))
                         bn = f; // the plain fixed point step when Newton's leaves (0, X]
                     bn = std::min(bn, X);
-                    change = std::max(change, std::abs(bn - b) / X);
+                    // Not std::max: it drops a NaN (max(0, NaN) is 0), and a
+                    // NaN boundary then passed for converged (issue 612: at
+                    // sigma <= 3e-4 system A's N / D is 0 / 0).
+                    const Real move = std::abs(bn - b) / X;
+                    if (!(move <= change))
+                        change = move;
                     g[i] = bn;
                 }
                 B = g;
@@ -431,6 +436,17 @@ namespace quantModeling
                 bd.iterations += bd.system == AloSystem::B ? spent : alt.iterations;
             }
         }
+        // Never a NaN boundary, and never a forced system's unconverged one,
+        // as a price (issue 612: system A at sigma <= 3e-4 reached 0 / 0, and
+        // forced at 1e-3 it stopped 13 % below the price). Auto keeps the
+        // system that moved least when neither converged, as before.
+        bool finite = true;
+        for (const Real a : bd.a)
+            finite = finite && std::isfinite(a);
+        if (!finite || (st.system != AloSystem::Auto && !bd.converged))
+            throw InvalidInput(std::string("ALO boundary: system ") + (bd.system == AloSystem::A ? "A" : "B") +
+                               (finite ? " did not converge" : " gave a non-finite boundary") +
+                               " at this volatility; AloSystem::Auto falls back on the other system");
         return bd;
     }
 

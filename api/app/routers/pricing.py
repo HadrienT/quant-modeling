@@ -28,7 +28,9 @@ from ..schemas import (
     ComputeDevicesResponse,
     ComputeTimings,
     ConvergenceResponse,
+    KernelReport,
     PricingResponse,
+    ScriptCompileResponse,
     ScriptRequest,
     ScriptValidateRequest,
     ScriptValidateResponse,
@@ -124,24 +126,51 @@ async def _price(
         update={
             "compute_ms": priced.duration_s * 1000,
             "timings": _timings(priced),
+            "kernels": _kernels(priced.kernels),
         }
     )
     return response
 
 
+def _compiled_ms(kernels: list[dict]) -> float:
+    return sum(k["ms"] for k in kernels if k["outcome"] == "compiled")
+
+
 def _timings(priced: valuation.Priced) -> ComputeTimings:
-    """The pricing's phases in milliseconds, the remainder as `other`."""
+    """The pricing's phases in milliseconds, the remainder as `other`; a
+    kernel compile (issue 626) is its own phase, taken out of the engine's
+    (where the runs compile), else out of the remainder."""
     ms = {k: v * 1000 for k, v in priced.phases.items()}
     market, calibration, engine = (
         ms.get("market", 0.0),
         ms.get("calibration", 0.0),
         ms.get("engine", 0.0),
     )
+    other = max(priced.duration_s * 1000 - market - calibration - engine, 0.0)
+    compile_ms = _compiled_ms(priced.kernels)
+    from_engine = min(compile_ms, engine)
+    from_other = min(compile_ms - from_engine, other)
     return ComputeTimings(
         market_ms=market,
         calibration_ms=calibration,
-        engine_ms=engine,
-        other_ms=max(priced.duration_s * 1000 - market - calibration - engine, 0.0),
+        engine_ms=engine - from_engine,
+        compile_ms=from_engine + from_other,
+        other_ms=other - from_other,
+    )
+
+
+def _kernels(kernels: list[dict]) -> KernelReport | None:
+    """What the pricing did with its GPU kernels; None when it asked for none
+    (a run that took the interpreter asked for none either)."""
+    asked = [k for k in kernels if k["outcome"] != "interpreted"]
+    if not asked:
+        return None
+    count = lambda outcome: sum(k["outcome"] == outcome for k in asked)  # noqa: E731
+    return KernelReport(
+        compiled=count("compiled"),
+        read_from_cache=count("read_from_cache"),
+        in_memory=count("in_memory"),
+        compile_ms=_compiled_ms(asked),
     )
 
 
@@ -226,6 +255,19 @@ async def market_vega_endpoint(req: ScriptedProductRequest) -> MarketVegaRespons
 
     try:
         return await _run_with_timeout(market_vega.market_vega, req)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/price/scripted/compile", response_model=ScriptCompileResponse)
+async def compile_script_endpoint(req: ScriptRequest) -> ScriptCompileResponse:
+    """The GPU kernels Price would run for the request (its model, sampler and
+    greeks), compiled without pricing (kernel_compile.py, issue 626). A
+    malformed script or missing market data is a 422, as for Price."""
+    from .. import kernel_compile
+
+    try:
+        return await _run_with_timeout(kernel_compile.compile_script, req)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

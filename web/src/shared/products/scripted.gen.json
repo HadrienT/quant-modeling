@@ -1017,7 +1017,7 @@
 				"label": "Barrier, % of the initial level"
 			}
 		],
-		"script": "# Once the barrier is touched the certificate is plain stock.\n\n2027-01-04\n    notional = 1000\n    bonus = 1.2\n    barrier = 0.7\n    s0 = spot()\n    hit = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then hit = 1 endIf\n\n2028-01-04\n    if spot() <= barrier * s0 then hit = 1 endIf\n    if hit = 0 then\n        pays notional * max(spot() / s0, bonus)\n    else\n        pays notional * spot() / s0\n    endIf\n",
+		"script": "# Once the barrier is touched the certificate is plain stock.\n\n2027-01-04\n    notional = 1000\n    bonus = 1.2\n    barrier = 0.7\n    s0 = spot()\n    hit = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then hit = 1 endIf\n\n2028-01-04\n    if spot() <= barrier * s0 then hit = 1 endIf\n    if hit = 0 then\n        pays notional * max(spot() / s0, bonus)\n    else\n        pays notional * spot() / s0\n    endIf\n\n# Under Heston the Price page prices it as signed parts (#380): the stock,\n# plus the bonus's floor where the barrier is never touched,\n# 1000 S/s0 + 1{alive} 1000/s0 max(bonus s0 - S, 0). The stock is a closed\n# form (no error, no time); the floor's knock-out steps conditioned on\n# survival (#369). Measured on SPY, the price's\n# error at equal time is smaller than the hard script's, the delta's is not\n# (WP 26, section 26.4). Under the other models the script above prices it.\n\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 1,
@@ -1607,7 +1607,7 @@
 				"label": "Cash paid if above the strike"
 			}
 		],
-		"script": "# The payout's probability over the model's last step into the expiry,\n# given the path before it (lastStepDigital): the same price as the\n# threshold, a smaller error, and smooth greeks with no fuzzy smoothing\n# (Giles & Szpruch 2012, section 3.5). Under a model with no closed form over its\n# last step (rough Bergomi) it is the threshold itself.\n#\n# Its greeks under Heston, SLV and rough Bergomi come from a second run on\n# the threshold smoothed over the strike +- eps (greeks: last-step, #372):\n# there the last step's volatility comes near zero (Feller broken) or the\n# slot is the threshold, and lastStepDigital's own greeks fail.\n\n2027-01-04\n    strike = 1.0\n    payout = 100\n    s0 = spot()\n\n2028-01-04\n    pays payout * lastStepDigital(strike * s0)\n",
+		"script": "# The payout's probability over the model's last step into the expiry,\n# given the path before it (lastStepDigital): the same price as the\n# threshold, a smaller error, and smooth greeks with no fuzzy smoothing\n# (Giles & Szpruch 2012, section 3.5). Under a model with no closed form over its\n# last step (rough Bergomi) it is the threshold itself.\n#\n# Its greeks under Heston, SLV and rough Bergomi come from a second run on\n# the threshold smoothed over the strike +- eps s0 (greeks: last-step, #372):\n# there the last step's volatility comes near zero (Feller broken) or the\n# slot is the threshold, and lastStepDigital's own greeks fail.\n\n2027-01-04\n    strike = 1.0\n    payout = 100\n    s0 = spot()\n\n2028-01-04\n    pays payout * lastStepDigital(strike * s0)\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 0,
@@ -2110,7 +2110,7 @@
 				"label": "Knock-in barrier, % of the initial level"
 			}
 		],
-		"script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2027-01-04\n    strike = 1.0\n    barrier = 0.7\n    s0 = spot()\n    ki = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2028-01-04\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n",
+		"script": "# Daily closes. The building block of every barrier reverse convertible.\n\n2027-01-04\n    strike = 1.0\n    barrier = 0.7\n    s0 = spot()\n    ki = 0\n\nschedule(2027-01-05, 2027-12-30, 1D, US, F)\n    if spot() <= barrier * s0 then ki = 1 endIf\n\n2028-01-04\n    if spot() <= barrier * s0 then ki = 1 endIf\n    if ki = 1 then pays max(strike * s0 - spot(), 0) endIf\n\n# Under Heston the Price page prices it as signed parts (#380): a knock-in is\n# the European less its knock-out, E[1{hit} f] = E[f] - E[1{alive} f]. The\n# put is Heston's closed form (no error, no time); the knock-out's step is\n# conditioned on survival (#369). Measured on SPY, the price's\n# error at equal time is smaller than the hard script's, the delta's is not\n# (WP 26, section 26.4). Under the other models the script above prices it.\n\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 1,

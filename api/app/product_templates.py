@@ -11,8 +11,10 @@ header the site reads:
                                        another currency, paid in this one)
     # market: rates                    (optional: no stock -- priced on the
                                        government curve, by Hull-White)
-    # eps: 1                           (optional: the smoothing half-width of
-                                       its adjoint greeks, measured -- WP 26,
+    # eps: 0.01                        (optional: the smoothing half-width of
+                                       its adjoint greeks as a fraction of the
+                                       initial level -- 0.01 smooths over
+                                       +- 1 % of s0 (#376) -- measured: WP 26,
                                        qm_gpu_fuzzy_eps_bench)
     # greeks: separate                 (with eps: "joint", one smoothed run
                                        for the price and the greeks; or
@@ -60,7 +62,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping, Optional, Tuple
 
 from .term_schedule import Schedule
 from . import term_schedule
@@ -70,7 +72,7 @@ LEAD_DAYS = 7
 UNITS = ("percent", "amount", "number", "side")
 
 _META = re.compile(
-    r"^# (title|category|underlyings|quanto|market|curve|eps|greeks|source|summary): (.+)$"
+    r"^# (title|category|underlyings|quanto|market|curve|eps|greeks|parts-models|source|summary): (.+)$"
 )
 _PARAM = re.compile(r"^# param: (\w+) = (\S+) \| (\w+) \| (.+)$")
 _ISO = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -108,8 +110,11 @@ class Template:
     #: Hull-White calibrated to the swaptions traded with them: swaps and
     #: swaptions, rates_derivatives.sofr_hull_white).
     curve: str = "government"
-    #: The smoothing half-width of its adjoint greeks (None: none), in the
-    #: units of the expressions its conditions compare, and how the price is
+    #: The smoothing half-width of its adjoint greeks (None: none), as a
+    #: fraction of the product's initial level s0 -- every library script
+    #: compares a spot to `level * s0` -- so that it smooths the same share
+    #: of the move on a $20 stock as on a $700 one (#376): the ramp's width
+    #: is eps * s0 (width()). And how the price is
     #: taken: "joint" from the smoothed run (its bias measured below half an
     #: error), "separate" from a second, unsmoothed run (WP 26 §5, #226
     #: follow-up), or "last-step" (smoothed_last_step).
@@ -123,9 +128,64 @@ class Template:
     #: same dates; the Price page's Monte-Carlo prices them (render_parts),
     #: every other use reads `script`, the product as one hard script.
     parts: tuple = ()
+    #: The models the parts are priced under (`# parts-models: heston`,
+    #: #380); empty: every model. Under the others the Price page prices
+    #: `script`, the hard script, as before.
+    parts_models: tuple = ()
 
 
 _PART = re.compile(r"^# part: ([+-])\s*(.*)$")
+
+#: A part priced by its closed form rather than its Monte Carlo (#380):
+#: `# closed-form: <kind> <strike>[; units <units>]` inside the part, kind
+#: `call` or `put` (units x max(+-(S(T) - strike), 0)) or `stock` (units x
+#: S(T), no strike), paid on the part's last date; strike and units are
+#: expressions in the part's terms and s0 (+ - * / and parentheses). The
+#: script below it stays the oracle its test prices by Monte Carlo.
+_CLOSED_FORM = re.compile(
+    r"^\s*# closed-form: (\w+)\s*([^;]*?)\s*(?:;\s*units\s+(.+?))?\s*$", re.M
+)
+CLOSED_FORM_KINDS = ("call", "put", "stock")
+
+
+def closed_form_of(part: str) -> Optional[Tuple[str, str, str]]:
+    """(kind, strike expression, units expression) of a part's
+    `# closed-form:` line, or None."""
+    m = _CLOSED_FORM.search(part)
+    if m is None:
+        return None
+    return m.group(1), m.group(2) or "0", m.group(3) or "1"
+
+
+def evaluate(expr: str, names: Mapping[str, float]) -> float:
+    """An arithmetic expression of a closed-form line: numbers, names,
+    + - * / and parentheses, nothing else."""
+    import ast
+    import operator
+
+    ops = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+    }
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return float(n.value)
+        if isinstance(n, ast.Name):
+            if n.id not in names:
+                raise ValueError(f"closed-form: unknown name {n.id}")
+            return float(names[n.id])
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+            return -ev(n.operand)
+        raise ValueError(f"closed-form: unsupported expression {expr!r}")
+
+    return ev(ast.parse(expr, mode="eval"))
 
 
 def parse(slug: str, text: str) -> Template:
@@ -171,6 +231,9 @@ def parse(slug: str, text: str) -> Template:
         parts=tuple(
             (sign, "\n".join(lines).strip("\n") + "\n") for sign, lines in parts
         ),
+        parts_models=tuple(
+            m.strip() for m in meta.get("parts-models", "").split(",") if m.strip()
+        ),
     )
     if t.greeks not in GREEKS_MODES:
         raise ValueError(f"{slug}: greeks must be one of {', '.join(GREEKS_MODES)}")
@@ -185,7 +248,11 @@ def parse(slug: str, text: str) -> Template:
     if t.eps is not None and not t.eps > 0:
         raise ValueError(f"{slug}: eps must be positive")
     span = lambda s: (min(_ISO.findall(s)), max(_ISO.findall(s)))  # noqa: E731
+    if t.parts_models and not t.parts:
+        raise ValueError(f"{slug}: parts-models without parts")
     for sign, part in t.parts:
+        if (c := closed_form_of(part)) is not None and c[0] not in CLOSED_FORM_KINDS:
+            raise ValueError(f"{slug}: closed-form kind is one of {CLOSED_FORM_KINDS}")
         # render dates every part from its first date and stretches it to
         # its last: the parts must span the script's dates exactly
         if not _ISO.findall(part) or span(part) != span(t.script):
@@ -531,6 +598,7 @@ __all__ = [
     "span_years",
     "start_on",
     "stretch",
+    "width",
 ]
 
 
@@ -553,9 +621,20 @@ KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white")
 GREEKS_MODES = ("joint", "separate", "last-step", "knock-out", "knock-out-separate")
 
 
+def width(eps: float, s0: float) -> float:
+    """The ramp's half-width, in the units of the spot, of a library
+    product whose `# eps:` is `eps` (a fraction of its initial level) and
+    whose initial level is `s0`. At s0 = 100 it is the absolute width the
+    headers held before #376, to the bit."""
+    if not (s0 > 0 and math.isfinite(s0)):
+        raise ValueError(f"the initial level must be a positive number, not {s0}")
+    return eps * s0
+
+
 def smoothed_last_step(script: str, eps: float) -> str:
     """The script with each lastStepDigital(K[, i]) written as the threshold
-    it stands for, smoothed over [K - eps, K + eps] like fuzzy's call spread:
+    it stands for, smoothed over [K - eps, K + eps] like fuzzy's call spread
+    (eps the half-width in units of the spot: width() for a library product):
     smooth(spot([i]) - (K), eps); and each lastStepCall / lastStepPut as its
     payoff on that smoothed threshold, (S - K) smooth(S - K, eps) and
     (K - S) smooth(K - S, eps), whose gamma the same width bounds. Its price
@@ -594,6 +673,7 @@ def _smooth_last_step(code: str, eps: float, name: str, form: str) -> str:
         bounds = [first - 1, *commas, i - 1]
         parts = [code[a + 1 : b].strip() for a, b in zip(bounds, bounds[1:])]
         spot = f"spot({parts[1]})" if len(parts) > 1 else "spot()"
-        out.append(code[pos:start] + form.format(S=spot, K=parts[0], e=f"{eps:g}"))
+        # the width in full: eps * s0 is any number since #376
+        out.append(code[pos:start] + form.format(S=spot, K=parts[0], e=_fmt(eps)))
         pos = i
     return "".join(out) + code[pos:]

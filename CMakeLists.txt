@@ -45,6 +45,7 @@ set_target_properties(quantModeling PROPERTIES
 target_sources(quantModeling
     PRIVATE
         src/aad/tape.cpp
+        src/gpu/kernel_log.cpp
         src/aad/number.cpp
         src/utils/stats.cpp
         src/utils/special_functions.cpp
@@ -164,8 +165,10 @@ target_sources(quantModeling
         src/instruments/rates/fixed_rate_bond.cpp
         src/models/equity/sabr.cpp
         src/models/equity/sabr_pde.cpp
+        src/models/equity/sabr_pde_2d.cpp
         src/models/equity/heston.cpp
         src/engines/analytic/heston_cos.cpp
+        src/engines/analytic/heston_hull_white_h1.cpp
         src/engines/mc/heston_qe.cpp
         src/engines/mc/rough_bergomi_hybrid.cpp
         src/engines/mc/rough_bergomi_surface.cpp
@@ -174,6 +177,7 @@ target_sources(quantModeling
         src/engines/mc/path_distribution.cpp
         src/engines/mc/sabr_path_distribution.cpp
         src/engines/mc/script_engine.cpp
+        src/engines/mc/variance_risks_crn.cpp
         src/models/rates/flat_rate.cpp
         src/models/rates/vasicek.cpp
         src/models/rates/gaussian_bond_option.cpp
@@ -200,6 +204,7 @@ target_sources(quantModeling
         src/pricers/adapters/bonds.cpp
         src/pricers/adapters/rates_short_rate.cpp
         src/pricers/adapters/equity_vol_swap.cpp
+        src/pricers/adapters/forward_sabr.cpp
         src/pricers/adapters/fx.cpp
         src/pricers/adapters/commodity.cpp
         src/pricers/adapters/commodity_schwartz_smith.cpp
@@ -350,6 +355,10 @@ if(QM_BUILD_CLI)
   # period by a loop over the period against prefix sums.
   add_executable(qm_mpor_flows_bench benchmarks/mpor_flows.cpp)
   target_link_libraries(qm_mpor_flows_bench PRIVATE quantModeling)
+  # Issue #311: the bias / noise trade-off of the Heston variance-parameter
+  # risks by central differences with common random numbers, below Feller.
+  add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
+  target_link_libraries(qm_heston_crn_bumps PRIVATE quantModeling)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
@@ -369,6 +378,8 @@ if(QM_BUILD_CLI)
   # the discretised model's Monte Carlo (BS, local vol, Heston, SLV).
   add_executable(qm_knock_in_european_part benchmarks/knock_in_european_part.cpp)
   target_link_libraries(qm_knock_in_european_part PRIVATE quantModeling)
+  add_executable(qm_knock_in_equal_time benchmarks/knock_in_equal_time.cpp)
+  target_link_libraries(qm_knock_in_equal_time PRIVATE quantModeling)
   # Issue #363: the multilevel corrections' variance decay, hard payoffs
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
@@ -388,6 +399,12 @@ if(QM_BUILD_CLI)
   add_executable(qm_script_ir_adjoint_bench benchmarks/script_ir_adjoint_bench.cpp)
   target_link_libraries(qm_script_ir_adjoint_bench PRIVATE quantModeling)
   target_compile_definitions(qm_script_ir_adjoint_bench PRIVATE
+    QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
+  # Issue #615: the page's multi-asset default under 'auto' (local vol on
+  # three Dupire surfaces, the CPU tape's adjoint), on the production's cores.
+  add_executable(qm_multi_asset_lv_bench benchmarks/multi_asset_local_vol_bench.cpp)
+  target_link_libraries(qm_multi_asset_lv_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_multi_asset_lv_bench PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
   add_executable(qm_script_cpu_bench benchmarks/script_cpu_bench.cpp)
   target_link_libraries(qm_script_cpu_bench PRIVATE quantModeling)
@@ -416,6 +433,7 @@ if(QM_BUILD_TESTS)
     tests/testAADSecondOrder.cpp
     tests/testMultiAssetBSSimModel.cpp
     tests/testMultiAssetLocalVolSimModel.cpp
+    tests/testLocalVolStepAad.cpp
     tests/testLocalVolSimModel.cpp
     tests/testMlmc.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
@@ -425,6 +443,7 @@ if(QM_BUILD_TESTS)
     tests/testVasicekSimModel.cpp
     tests/testSLVSimModel.cpp
     tests/testSLVHestonExotics.cpp
+    tests/testVarianceRisksCrn.cpp
     tests/testRoughBergomiSimModel.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
@@ -466,6 +485,7 @@ if(QM_BUILD_TESTS)
     tests/testJumpLiterature.cpp
     tests/testLocalVolLiterature.cpp
     tests/testSABRLiterature.cpp
+    tests/testForwardOptionSABR.cpp
     tests/testMultiAssetLiterature.cpp
     tests/testVolDerivativesLiterature.cpp
     tests/testSeasonedVarianceSwap.cpp
@@ -491,6 +511,7 @@ if(QM_BUILD_TESTS)
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEAdjoint.cpp
+    tests/testPDEAdjoint2D.cpp
     tests/testPDEBarrier.cpp
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
@@ -532,7 +553,9 @@ if(QM_BUILD_TESTS)
     tests/testLsm.cpp
     tests/testHybrid.cpp
     tests/testHestonHullWhite.cpp
+    tests/testHestonHullWhiteH1.cpp
     tests/testHybridCurveAdjoints.cpp
+    tests/testHybridCarryCurve.cpp
     tests/testCurveAwareBSSimModel.cpp
     tests/testRawVolSurface.cpp
     tests/testSVI.cpp
@@ -634,6 +657,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuPdeAdi.cpp
       tests/gpu/testGpuOutOfMemory.cpp
       tests/gpu/testGpuSabr.cpp
+      tests/gpu/testGpuVarianceRisksCrn.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
@@ -643,6 +667,10 @@ if(QM_BUILD_TESTS)
       $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>
     )
     gtest_discover_tests(quantModeling_gpu_tests PROPERTIES LABELS gpu)
+    # The development kernel cache's clean-up, run by scripts/test_affected.py
+    # before the GPU suite (issue #620).
+    add_executable(qm_kernel_cache tools/qm_kernel_cache.cpp)
+    target_link_libraries(qm_kernel_cache PRIVATE quantModeling)
   endif()
 endif()
 

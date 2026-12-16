@@ -10,6 +10,7 @@
 #include "quantModeling/models/equity/black_scholes.hpp"
 #include "quantModeling/utils/brownian_bridge.hpp"
 #include "quantModeling/utils/sobol.hpp"
+#include "support/rqmc_tolerance.hpp"
 
 namespace quantModeling
 {
@@ -262,6 +263,18 @@ namespace quantModeling
         const PricingResult a = priceVanilla(SamplerKind::Sobol, 1 << 14, OptionType::Put);
         const PricingResult b = priceVanilla(SamplerKind::Sobol, 1 << 14, OptionType::Put);
         EXPECT_NEAR(a.npv, b.npv, 1e-12);
+    }
+
+    TEST(Sobol, RqmcThresholdIsTheStudentTQuantile)
+    {
+        // The tests' threshold for a standard error from RQMC replicates
+        // (#494) against scipy.stats.t.isf(p / 2, dof), p = 2 * norm.sf(3.5).
+        EXPECT_NEAR(test_support::rqmc_z(3.5, 16), 4.452631960408996, 1e-9);
+        EXPECT_NEAR(test_support::rqmc_z(3.5, 32), 3.9127712142074103, 1e-9);
+        // the 95 % quantile at 16 replicates: t.isf(0.025, 15)
+        EXPECT_NEAR(test_support::rqmc_z(1.959963984540054, 16), 2.131449545559776, 1e-9);
+        // and the Gaussian's in the limit
+        EXPECT_NEAR(test_support::rqmc_z(3.5, 100001), 3.5, 1e-3);
     }
 
 } // namespace quantModeling

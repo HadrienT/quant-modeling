@@ -64,10 +64,10 @@ namespace quantModeling
         /// at a step scaled to the distribution, 0.02 / sqrt(c2): a step of
         /// 1e-4 divides rounding by h^4. On SPY-like parameters c4 agrees to
         /// 0.2 % for steps from 1e-3 to 5e-2, and only sets the range's width.
-        Cumulants estimate_cumulants(Real ttm, const HestonParams &params, Real h)
+        Cumulants estimate_cumulants(const LogReturnCharacteristicFunction &phi, Real h)
         {
             const auto g = [&](Real u)
-            { return std::log(heston_log_return_characteristic_function(u, ttm, params)); };
+            { return std::log(phi(u)); };
             const C g_plus = g(h), g_minus = g(-h);
 
             const C i(0.0, 1.0);
@@ -97,7 +97,16 @@ namespace quantModeling
         Real discount_factor, const HestonParams &params, bool is_call,
         const HestonCOSSettings &settings)
     {
-        const auto [c1, c2, c4] = estimate_cumulants(ttm, params, settings.cumulant_step);
+        return cos_prices([&](Real u)
+                          { return heston_log_return_characteristic_function(u, ttm, params); },
+                          forward, strikes, discount_factor, is_call, settings);
+    }
+
+    std::vector<Real> cos_prices(const LogReturnCharacteristicFunction &phi_of, Real forward,
+                                 const std::vector<Real> &strikes, Real discount_factor, bool is_call,
+                                 const HestonCOSSettings &settings)
+    {
+        const auto [c1, c2, c4] = estimate_cumulants(phi_of, settings.cumulant_step);
         const Real half_width =
             settings.truncation_L * std::sqrt(std::max(c2, Real(1e-12)) + std::sqrt(std::max(c4, Real(0.0))));
         // For x = ln(F/K): a = x + c1 - half_width and b = x + c1 + half_width,
@@ -113,7 +122,7 @@ namespace quantModeling
         while (n_terms < settings.max_terms)
         {
             const Real omega = omega_of(n_terms);
-            if (std::abs(heston_log_return_characteristic_function(omega, ttm, params)) / (omega * omega) <=
+            if (std::abs(phi_of(omega)) / (omega * omega) <=
                 settings.tail_tolerance)
                 break;
             n_terms = std::min(2 * n_terms, settings.max_terms);
@@ -124,7 +133,7 @@ namespace quantModeling
         for (std::size_t k = 0; k < n_terms; ++k)
         {
             const Real omega = omega_of(k);
-            const C phi = heston_log_return_characteristic_function(omega, ttm, params);
+            const C phi = phi_of(omega);
             phi_rotated[k] = (phi * std::exp(C(0.0, omega * x_minus_a))).real();
         }
 

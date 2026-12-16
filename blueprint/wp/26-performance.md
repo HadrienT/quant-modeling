@@ -698,7 +698,142 @@ P0, since a displayed figure must be defensible.
     on the delta: the vega keeps a smoothing bias of a few percent
     (up-and-out, 11 %). The widths were measured before the products
     started today (the follow-up below), on the forward-start scripts; the
-    bench is to be rerun on the started ones (#324).
+    bench was rerun on the started ones (the next follow-up, #324).
+
+  **Follow-up (2026-12-15, #376 and #324): the width relative to the
+  initial level, measured on the products started today, the vega too.**
+  - **The unit.** `# eps:` was absolute, in units of the spot, measured on
+    a spot of about 100: `eps: 3` smoothed +- 0.4 % of SPY (718) and +- 15 %
+    of a $20 stock. It is now a fraction of the product's initial level s0
+    (`eps: 0.03` = +- 3 % of s0): every library script compares a spot to
+    `level * s0`, so the headers became the former widths over 100 (0.3 ->
+    0.003, 1 -> 0.01, 3 -> 0.03, the reverse convertible's 0.001 ->
+    0.00001), and at s0 = 100 the widths are the former ones to the bit
+    (prices, deltas and vegas at spot 100 bit-identical to before).
+  - **Where s0 comes from.** The API multiplies: width = eps * s0, s0 the
+    first date's fixing of a product started in the past, else the spot it
+    is priced on, today's fixing of a product started today
+    (`pricing_service._initial_level`, `product_templates.width`). The
+    digitals' fallback greeks (`smoothed_last_step`, WP 27 §14.18) take the
+    same width, written in full in the script.
+  - **The kernel.** Of the issue's two options (the API computes the width;
+    the script carries it), the first keeps the script language and the
+    library files unchanged. But the width was an immediate of the IR's
+    ramp (`Up`, `Tent`) and so a literal of the generated CUDA source: a
+    width that moves with the spot every day would have compiled a new
+    kernel per product, ticker and day, defeating the one kernel per
+    product shape of WP 27 L1b and the warm-up. The ramp now reads its
+    half-width from an operand: a `Param` when the terms are data (the
+    library), a `Const` otherwise. Same operations, same bits (the IR,
+    bytecode and tree tests unchanged; the codegen test
+    `SmoothingWidthIsDataWithTheTerms` checks that the price and adjoint
+    sources do not depend on the width).
+  - **Bench.** `qm_gpu_fuzzy_eps_bench 16` now starts each script on the
+    valuation date as `product_templates.start_on` does (a historical
+    fixing there, so the delta is taken at fixed levels, as the site's),
+    with the terms as data, smooths what the site smooths for each greeks
+    mode (the comparisons; the knock-outs as their thresholds for
+    `knock-out`; the coupon comparisons with the knock-outs conditioned for
+    `knock-out-separate`; lastStepDigital as `smooth(spot() - K, eps s0)`
+    for `last-step`), and measures the adjoint vega against a +- 1 vol
+    point bump of the whole grid, its error from the run's replicates.
+    Local vol (the earlier surface, its strikes in % of s0), 52 steps a
+    year, Sobol, 2^16 points, 16 seeds; the references 2^18 points.
+  - **Scale invariance.** At s0 = 20, 100 and 700, eps 1 %: every printed
+    figure of the 18 products identical (price bias, delta and vega bias,
+    noise, rmse; the reference deltas in proportion). The same relative
+    width smooths the same share of the move whatever the level.
+  - **Table** (2026-12-15, V100s shared with another agent's SLV benches:
+    the numbers, not their time; a repeat of the 1 % column gave the same
+    bits). Each cell: the price bias in errors of one hard run / the
+    adjoint delta's rmse (bias and noise, % of the reference) / the
+    adjoint vega's bias (% of the bumped vega).
+
+| script (mode measured) | 0.1 % | 0.3 % | 1 % | 2 % | 3 % | 5 % |
+|---|---|---|---|---|---|---|
+| accumulator (joint) | -0.03 / 6.5% / 0.0% | -0.46 / 3.3% / 0.1% | -5.96 / 2.1% / 1.6% | -22.57 / 2.4% / 6.2% | -45.97 / 4.4% / 12.6% | -96.28 / 5.0% / 27.4% |
+| athena-autocall (separate) | +2.10 / 15.9% / 3.2% | +6.36 / 8.0% / -1.3% | +21.49 / 4.5% / -3.2% | +43.87 / 3.2% / -6.3% | +67.14 / 2.7% / -9.7% | +116.41 / 2.8% / -16.8% |
+| barrier-reverse-convertible (joint) | -0.05 / 9.0% / 1.7% | -0.43 / 5.0% / 0.2% | -4.72 / 3.2% / -1.2% | -15.70 / 5.7% / -3.4% | -29.98 / 9.8% / -5.8% | -63.30 / 18.5% / -10.2% |
+| bonus-certificate (separate) | -0.05 / 5.0% / 3.3% | -0.41 / 2.9% / 2.5% | -4.18 / 1.8% / -0.2% | -14.20 / 3.3% / -1.5% | -27.03 / 5.3% / -2.0% | -57.08 / 10.2% / -3.2% |
+| corridor-variance-swap (joint) | -0.04 / 1.5% / 0.1% | -0.20 / 0.9% / 0.1% | -1.83 / 0.5% / -0.0% | -7.12 / 0.4% / -0.1% | -15.98 / 0.4% / -0.2% | -44.37 / 0.5% / -0.6% |
+| digital-call (last-step) | -0.26 / 6.4% / 0.2% | -0.32 / 3.4% / -0.0% | -0.37 / 1.3% / 0.0% | -0.46 / 0.6% / 0.5% | -0.85 / 0.4% / 1.1% | -2.11 / 0.8% / 3.3% |
+| digital-put (last-step) | +0.26 / 6.4% / -0.2% | +0.32 / 3.4% / 0.0% | +0.37 / 1.3% / -0.0% | +0.46 / 0.6% / -0.5% | +0.85 / 0.4% / -1.1% | +2.11 / 0.8% / -3.3% |
+| double-barrier-call (knock-out) | -0.08 / 20.9% / -2.2% | -1.12 / 10.9% / -1.1% | -11.94 / 7.5% / 0.6% | -38.42 / 9.0% / 3.5% | -70.75 / 13.2% / 6.2% | -143.42 / 27.7% / 11.8% |
+| double-no-touch (knock-out) | -0.63 / 396.7% / -0.0% | -2.66 / 220.7% / 0.3% | -23.45 / 152.9% / 2.1% | -77.14 / 114.4% / 6.0% | -145.71 / 88.8% / 10.9% | -302.38 / 80.6% / 25.4% |
+| down-and-in-put (separate) | +0.03 / 5.7% / -1.9% | +0.34 / 3.3% / -1.4% | +3.67 / 1.9% / 0.0% | +12.46 / 3.2% / 0.3% | +23.57 / 4.9% / 0.2% | +48.78 / 9.1% / -0.0% |
+| ladder-call (joint) | -0.38 / 2.7% / -0.0% | +0.00 / 1.5% / 0.1% | +12.20 / 1.0% / -0.5% | +48.00 / 2.5% / -1.6% | +95.40 / 4.4% / -2.7% | +212.37 / 9.3% / -6.0% |
+| one-touch (separate) | +0.04 / 5.5% / -0.5% | +0.67 / 3.4% / -0.5% | +7.68 / 2.3% / -0.4% | +26.13 / 4.0% / -1.4% | +50.06 / 7.3% / -2.0% | +107.19 / 14.1% / -4.6% |
+| phoenix-autocall (knock-out-separate) | +0.01 / 2.6% / -0.5% | +0.02 / 1.8% / -0.3% | +0.03 / 1.4% / -0.3% | +0.10 / 1.4% / -0.3% | +0.20 / 1.3% / -0.2% | +0.41 / 1.3% / -0.2% |
+| range-accrual (joint) | -0.02 / 7.4% / -0.0% | -0.30 / 5.4% / -0.0% | -3.50 / 4.0% / 0.2% | -14.16 / 3.3% / 0.7% | -32.00 / 3.6% / 1.5% | -89.27 / 6.5% / 4.2% |
+| reverse-convertible (joint) | +0.03 / 0.1% / -0.0% | +0.25 / 0.1% / -0.0% | +2.75 / 0.1% / -0.0% | +10.97 / 0.1% / -0.1% | +24.66 / 0.1% / -0.3% | +68.15 / 0.1% / -0.8% |
+| shark-fin (separate) | -0.05 / 12.3% / -2.3% | -0.52 / 7.2% / -0.5% | -5.26 / 4.4% / 5.1% | -16.84 / 5.2% / 13.2% | -30.41 / 7.6% / 22.8% | -57.92 / 11.7% / 42.8% |
+| twin-win (separate) | -0.03 / 5.4% / 9.3% | -0.35 / 3.1% / 6.8% | -3.70 / 1.8% / -0.0% | -12.57 / 3.0% / -1.5% | -23.77 / 4.7% / -0.8% | -49.21 / 8.6% / 0.2% |
+| up-and-out-call (knock-out) | -0.04 / 26.1% / -2.7% | -1.06 / 14.1% / -0.9% | -11.50 / 10.3% / 1.1% | -36.64 / 16.0% / 4.9% | -66.86 / 26.2% / 8.7% | -133.60 / 52.4% / 15.5% |
+
+  - **Rule** (unchanged, the vega added): eps minimises the delta's rmse
+    among the widths whose vega bias is below 5 %; one run (`joint`) when
+    the price moves by less than half an error at that width, or at a
+    smaller one whose delta rmse stays within 1.5x (or +2 points) and whose
+    vega bias stays below 5 %; otherwise `separate`. A width is kept when
+    the optimum beats it by less than 0.2 point (the rmse's own noise).
+    The `last-step`, `knock-out` and `knock-out-separate` modes are
+    structural (their price is the unsmoothed run's): only the width is
+    chosen.
+  - **Sources** (searched in the corpus on 2026-12-15, maintainer's rule
+    that tolerances rest on the literature where it covers them).
+    - *The relative width* has a source: Savine (*Modern Computational
+      Finance*, 2018, §6.3, the barrier option) sets the smoothing to "x %
+      of the spot both ways", after his Fuzzy Logic talk (Global
+      Derivatives 2016); Burgos and Giles (2011, §5.2) scale it with the
+      level too, beta = sigma sqrt(h*) S_T.
+    - *The bias threshold* has none. The papers describe the trade-off
+      (bias of order eps, variance growing as eps shrinks: Fries 2018 §5.2,
+      Scoleri, Bianchetti and Kucherenko 2026 App. A, Lakshtanov 2026 §1,
+      Glasserman 2003 §7.2.3) and say eps must be tuned per product and per
+      greek, but none states an acceptable bias. The 5 % vega line and the
+      1.5x / +2 points delta band are therefore our own choice, kept as
+      measured.
+    - Two leads the literature opens, not taken here: a width scaled with
+      the volatility as well as the level (Burgos-Giles' sigma sqrt(h*)),
+      and unbiased greeks without smoothing by a boundary correction
+      (Lakshtanov 2026, arXiv 2609.06137: pathwise term plus a jump term at
+      each discontinuity, greeks within 0.1-4 % of references under GBM,
+      Heston, Hull-White).
+  - **Chosen** (before -> after, relative):
+    - unchanged: accumulator, barrier reverse convertible, corridor
+      variance swap, ladder call 0.3 % joint; athena autocall, one-touch,
+      twin-win 1 % separate (twin-win's 0.3 % would be joint, but its vega
+      bias is 6.8 % there); digital call and put 3 % last-step; double
+      no-touch 1 % knock-out (its delta is near zero, -5.1 +- 0.2 per 100
+      of spot, so its relative delta error says nothing: chosen on the
+      vega, 2.1 % biased at 1 %, 10.9 % at 3 %); phoenix 1 %
+      knock-out-separate (3 % gives 1.3 % against 1.4 %: within the
+      noise); reverse convertible 0.001 % joint (its payoff is continuous:
+      0.1 % at every width).
+    - up-and-out call: 3 % -> 1 % (knock-out). Delta rmse 26.2 % -> 10.3 %,
+      vega bias 8.7 % -> 1.1 % (the 11 % the follow-up above left).
+    - double barrier call: 3 % -> 1 % (knock-out). Delta rmse 13.2 % ->
+      7.5 %, vega bias 6.2 % -> 0.6 %.
+    - bonus certificate: 1 % separate -> 0.3 % joint (delta rmse 2.9 %
+      against 1.8 % at 1 %, within +2 points; price -0.41 error; vega
+      2.5 %): one run instead of two.
+    - down-and-in put: 1 % separate -> 0.3 % joint (3.3 % against 1.9 %;
+      price +0.34 error; vega -1.4 %): one run.
+    - range accrual: 0.3 % joint -> 2 % separate (delta rmse 5.4 % ->
+      3.3 %: 0.3 % is just outside 1.5x / +2 points of the optimum).
+    - shark-fin: 1 % -> 0.3 % separate (1 %'s vega bias, 5.1 +- 0.9 %, is
+      over the 5 % line by its error; delta rmse 4.4 % -> 7.2 %, vega rmse
+      6.3 % either way). The Price page prices it as signed parts, whose
+      knock-out is conditioned: the width serves only the models that
+      cannot condition and Heston / SLV below Feller.
+  - **Not measured yet** (#376's robustness list): the maturity (3 months,
+    3 years), the barrier's distance and the terms' range, Heston and SLV
+    with Feller broken for the digitals and the knock-outs (where these
+    widths actually run), rough Bergomi on the CPU, and the live site's
+    before / after on SPY and a low-priced ticker. The scripting page's
+    `default_eps` stays absolute (a user's script compares what it wants;
+    a relative option would need its s0, which only the library's scripts
+    name). The rest is #642.
 
 **Decided and done (2026-11-11, measurements in #214).** R stays 16: at
 equal total paths, R = 32 costs 1.4-2.3x in variance on smooth payoffs, and
@@ -3081,7 +3216,7 @@ Measured on the synthetic surface (six months, daily closes, 8,000 paths; local 
 The prices agree with the hard script within error.
 - **The knock-ins lose.** A knock-in is one large part less another. Under local vol the multilevel target is relative to each part's price (the one-touch's knock-out part is worth about 83, the product 13), and under SLV the two runs' variances add up. So they stay on their hard script: no displayed number moves for them (the maintainer's decision, 2026-11-25).
 - **The shark-fin wins.** Its unconditioned part is a constant, the rebate, with no variance. At fixed paths (SLV) its error is 1.8 times smaller. Under local vol part of its gain is a tighter target: the knock-out part's price sets it.
-- **A closed form for the knock-ins' European part** (the Black-Scholes formula, the surface for local vol and SLV, Heston's formula) would make a knock-in's error its knock-out's. Measured below (#380), not adopted: the production route of the knock-ins is unchanged.
+- **A closed form for the knock-ins' European part** (the Black-Scholes formula, the surface for local vol and SLV, Heston's formula) would make a knock-in's error its knock-out's. Measured below (#380): the bias is a few bp, but at equal time the route does not win on all four products (it loses under Black-Scholes on each), so it is not adopted and the knock-ins' production route is unchanged.
 
 **The knock-ins' European part: the gap to the closed form (#380, measured 2026-12-15).** `benchmarks/knock_in_european_part.cpp` (`qm_knock_in_european_part`) prices, on one set of paths, each knock-in's hard Monte Carlo, its knock-out part and its European part f, and compares the Monte Carlo of f with f's closed form: the Black-Scholes formula, Heston's by COS, the SVI surface for local vol and SLV. The gap is a bias the closed form would bring into the knock-in (closed form less the knock-out's run), which no path count removes. The four products are the library's, daily closes, s0 the spot:
 
@@ -3123,6 +3258,35 @@ SPY of 2026-12-04 (`benchmarks/data/slv_spy_2026-12-04.txt`), T = 1.035, Heston 
 **What it decides (left to the maintainer).** With production's steps, the closed form of the European part is within a few bp of every model's own Monte Carlo: none for Black-Scholes and the one-touch, Heston's QE within the noise, local vol +4.7 bp (its Dupire grid's floor, 0.2 to 0.6 % of the knock-in), SLV a few bp either way with the particles (their seed noise, #454) or with the PDE. So the closed form would make a knock-in's error its knock-out part's, at the price of a bias of that size, which dominates the hard knock-in's error only beyond some 10^5 paths (local vol: 2 to 4 × 10^4). Whether that trade is worth a production change (signed parts with a closed-form part, as the shark-fin's rebate) is the maintainer's call. Nothing changed in production: the knock-ins stay on their hard script.
 
 Run: `build-cuda/qm_knock_in_european_part case=benchmarks/data/slv_spy_2026-12-04.txt [calibrator=pde] [cseed=n]`, `case=flat` for the flat surface (under 40 s on 8 threads, most of it the particle calibration at 1/504 on the CPU). The output of the four runs is in `benchmarks/results/2026-12-15-knock-in-european-part.txt`.
+
+**The maintainer's condition, measured: error at equal time (#380, 2026-12-15).** On 2026-12-15 the maintainer approved the closed-form route on one condition: its error at equal time must be smaller on all four products. The closed form costs nothing and has no error, so the new route's error is the knock-out part's alone. `benchmarks/knock_in_equal_time.cpp` (`qm_knock_in_equal_time`) prices each knock-in's hard script and its knock-out part (`knockOutBelow` at every close, the conditioned step) under the same model, at the Pricing page's defaults: 50,000 paths, Sobol RQMC with Philox, production's steps (closes; SLV at 1/504 on production's particles), on SPY 2026-12-04. Each figure is pooled over 8 seeds: the mean of the reported variances, because one 16-replicate variance alone is ±36 %. The gain is the variance per unit of time, `(se_hard² t_hard) / (se_KO² t_KO)`; above 1 the new route wins, and the error at equal time falls by its square root. The values are the same on CPU and GPU, bit for bit, so only the times differ:
+
+| Model | one-touch | down-and-in put | barrier reverse convertible | bonus certificate |
+|---|---|---|---|---|
+| Black-Scholes, CPU / GPU | 0.74 / 0.67 | 0.76 / 0.67 | 0.75 / 0.63 | 0.80 / 0.73 |
+| local vol | 0.81 / 0.83 | 1.04 / 1.05 | 0.76 / 0.78 | 1.09 / 1.11 |
+| Heston (QE) | 0.84 / 0.79 | **1.92 / 1.79** | 1.01 / 0.87 | 1.28 / 1.23 |
+| SLV (QE, particles) | 1.02 / 0.88 | **2.18 / 1.96** | 1.03 / 0.88 | 1.42 / 1.18 |
+
+- **Why it loses.** The conditioned step costs 1.15 to 3.3 times the hard step (CPU 0.23 s against 0.07 s under Black-Scholes; GPU 6 ms against 2 ms). Every step reaches a close, so every step computes the conditioned draw (N⁻¹ and three N). The variance falls by only 1.2 to 2.6 times, because a knock-in's knock-out part is the larger quantity: the one-touch's is worth 70 to 79, the product 15 to 25. The knock-outs of §26.4 won (÷4.8 at unit variance on the GPU) because their whole price is the conditioned part.
+- **Where it wins.** The down-and-in put under Heston and SLV (×1.8 to 2.2: error at equal time ÷1.34 to 1.48), and the bonus certificate under Heston and SLV (×1.2 to 1.4). Local vol is even on both.
+- **Decision: not adopted.** The condition fails on all four products: under Black-Scholes each one loses (×0.63 to 0.80), and the one-touch and the reverse convertible lose or break even under every model. The knock-ins stay on their hard script. A per-model route (the put and the bonus certificate under Heston and SLV, `auto`'s model on SPY) would win, with the bias above (a few bp). It would need the closed form's greeks and risks under each model, summed label by label with the knock-out part's. It is left to the maintainer, on #380.
+
+
+**Step 1 under Heston, through the API: price and greeks (#380, 2026-12-15).** The maintainer then approved the per-model route under Heston for the down-and-in put and the bonus certificate, provided the greeks gain too. It is implemented: `# parts-models: heston` and a `# closed-form:` part in each script (`product_templates.closed_form_of`), the European part priced by `heston_closed_form_on_curve` (`heston_vanilla` in `curve_closed_forms`: COS on F(T) and DF(T), its risks by central differences, the pillars through the curve's weights) and summed label by label with the knock-out part's Monte-Carlo risks (`pricing_service._closed_form_part`; a risk or greek it cannot give is an error). `benchmarks/knock_in_heston_route.py` times both routes end to end through `price_scripted_product` on SPY 2026-12-04 (the frozen fixture, Heston fit Feller ratio 0.18), the page's request (50,000 paths, Philox, AAD, 1 year), 8 seeds, gain = `(se_old² t_old) / (se_new² t_new)` with t the route's wall time:
+
+| Product (CPU / GPU) | price gain | delta gain | route time old → new |
+|---|---|---|---|
+| down-and-in put | **1.62 / 1.59** | 0.83 / 0.82 | 1.86 → 2.28 s / 45 → 56 ms |
+| bonus certificate | **1.26 / 1.23** | 0.96 / 0.94 | 2.04 → 2.17 s / 43 → 47 ms |
+
+- **The delta does not gain.** SPY's fit breaks Feller, so the knock-out part's greeks cannot be taken on its conditioned step (infinite variance, #372): `_knock_out_library` takes them from a second run with the knock-outs as smoothed thresholds, the same estimator the hard script's greeks use. Its delta error is the hard script's (0.0071 against 0.0072 for the put; 0.0214 against 0.0217 for the bonus), and the route costs the conditioned price run on top. The closed form's exact delta removes the European part's noise only, a small share. There is no vega under Heston, and the variance-parameter risks are withheld below Feller on this branch (#648 computes them by common-random-number bumps).
+- **Decision: shipped under Heston (the maintainer, 2026-12-15).** The price gains (x1.23 to 1.62 in variance x time; at the page's 50,000 paths its standard error is 29 % lower for the down-and-in put and 14 % for the bonus certificate, for 6-23 % more CPU time) and both routes are unbiased, the closed form being exact for the model; the delta's standard error is unchanged (it comes from the knock-out part), so its efficiency loses 4-18 % through the extra time. The maintainer chose the price's precision. Above Feller the knock-out's greeks would come from the conditioned step itself, so the route may win there too (not measured); SPY's fits are below.
+- **Checked.** The closed form against Fang and Oosterlee's T = 1 value (5.785155434, to 1e-9), parity, its pillar risks against bumps, its parameter derivatives against a ten-times-finer difference, the Black-Scholes limit (`tests/testCurveClosedForms.cpp`); against the Monte Carlo of its own script, price and every risk after Richardson's extrapolation of the Euler risks over 252 and 504 steps, and the new route against the hard script on every risk row (`api/tests/test_knock_in_closed_form.py`).
+
+Run: `.venv/bin/python benchmarks/knock_in_heston_route.py device=cpu|gpu seeds=8`.
+
+Run: `build-cuda/qm_knock_in_equal_time case=benchmarks/data/slv_spy_2026-12-04.txt [device=gpu] [repeats=8] [paths=50000]` (about 3 min on the CPU, mostly the SLV calibration; the GPU run compiles each script once). Output: `benchmarks/results/2026-12-15-knock-in-equal-time.txt`.
 
 Tests: `tests/testKnockOut.cpp`:
 - one date against the closed form;

@@ -85,5 +85,12 @@ def test_a_typed_pricing_spends_its_time_in_the_engine():
     t = body["timings"]
     assert t["market_ms"] == 0.0 and t["calibration_ms"] == 0.0
     assert t["engine_ms"] > 0.0
-    total = t["market_ms"] + t["calibration_ms"] + t["engine_ms"] + t["other_ms"]
+    assert t["compile_ms"] == 0.0 and body["kernels"] is None  # the CPU's run
+    total = (
+        t["market_ms"]
+        + t["calibration_ms"]
+        + t["engine_ms"]
+        + t["compile_ms"]
+        + t["other_ms"]
+    )
     assert total == pytest.approx(body["compute_ms"], rel=1e-9, abs=1e-9)

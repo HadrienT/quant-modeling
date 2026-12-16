@@ -4,6 +4,7 @@ import {
 	convergencePath,
 	useConvergence,
 } from "@/shared/api";
+import { replicatesNote } from "@/shared/format";
 import { ConvergenceChart } from "@/shared/viz";
 import { type MeasuredPoint, fitSlope, slopeLine } from "./convergenceSlope";
 
@@ -71,6 +72,8 @@ export function ConvergencePanel({
 				1/√N law of plain Monte Carlo, drawn from the first point. The slope is
 				the least-squares fit of ln(std error) on ln(paths), ± its regression
 				standard error. The study costs just under one pricing more.
+				{replicatesNote(priced.diagnostics) &&
+					` ${replicatesNote(priced.diagnostics)}`}
 			</p>
 		</div>
 	);

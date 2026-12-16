@@ -6,6 +6,8 @@
 #include "quantModeling/instruments/equity/barrier.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/models/equity/heston.hpp"
+#include "quantModeling/models/equity/sabr.hpp"
+#include "quantModeling/models/equity/sabr_pde_2d.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include <string>
 #include <vector>
@@ -210,12 +212,17 @@ namespace quantModeling
         int time_steps = 200;
         PdeScheme scheme = PdeScheme::Auto;
         /// Vega (a parallel shift of the local vol) and rho (the rate, the
-        /// forward moving with it), by the adjoint of the scheme (#568).
+        /// forward moving with it, cash dividends' amounts held fixed:
+        /// #618), by the adjoint of the scheme (#568).
         bool compute_greeks = true;
         /// With compute_greeks, the adjoint's whole report in
-        /// PricingResult::risks: "rate", "div" (the dividend rho), and "vol"
+        /// PricingResult::risks: "rate", "div" (the dividend rho, cash
+        /// amounts held fixed as for rho), and "vol"
         /// for a flat vol or "lvol[i,j]" per node of the surface (K_grid[i],
-        /// T_grid[j]), whose sum is the vega.
+        /// T_grid[j]), whose sum is the vega. Under the 2D PDE
+        /// (PdeStochVolInput, #614): "v0", "kappa", "theta", "xi", "rho",
+        /// "rate", "div" and, for SLV, "lev[i,j]" per leverage node
+        /// (lev_K_grid[i], lev_T_grid[j]).
         bool risk_report = false;
 
         /// Cash dividends (#566; blueprint/wp/33-pde.md §4.6): ex-dates
@@ -558,6 +565,33 @@ namespace quantModeling
         Real notional = 1.0;
         int n_paths = 200000; ///< Monte Carlo only
         int seed = 1;         ///< Monte Carlo only
+    };
+
+    /**
+     * @brief A European option on a forward (a swap rate under its annuity
+     *        measure, a futures price) under shifted SABR (issue #632).
+     *
+     * The forward F + shift follows SABR (Hagan et al. 2002): the option pays
+     * (F_T - K)^+ or (K - F_T)^+ times `numeraire` today, the numeraire being
+     * a discount factor, or for a swaption the annuity. Engines:
+     * EngineKind::Analytic is Hagan 2002's implied-vol expansion into Black-76;
+     * EngineKind::PDEFiniteDifference solves the model's own 2D PDE
+     * (sabr_pde_2d_prices), with no expansion, on the grid `pde`.
+     */
+    struct ForwardOptionSABRInput
+    {
+        Real forward;
+        Real strike;
+        Time expiry;
+        SABRParams sabr;
+        bool is_call = true;
+        /// The numeraire's value today: a discount factor, or an annuity.
+        Real numeraire = 1.0;
+        Real notional = 1.0;
+        /// Shifted SABR: the model runs on F + shift, the strike on K + shift.
+        Real shift = 0.0;
+        /// The 2D PDE's grid (EngineKind::PDEFiniteDifference only).
+        SABRPDE2DSettings pde{};
     };
 
 } // namespace quantModeling

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { SectionLabel } from "@/shared/ui";
 import { deviceLabel, type PricingResult } from "@/shared/api";
+import { replicatesNote } from "@/shared/format";
 import { ComputeTime, Uncertainty } from "@/shared/ui/density";
 import { ComputeBreakdown } from "@/shared/ui/compute-breakdown";
 import { McAccuracy } from "../McAccuracy";
@@ -32,7 +33,11 @@ export function ScriptResult({ result: r }: { result: PricingResult }) {
 						magnitude="price"
 						emphasis
 					/>
-					<ComputeBreakdown timings={r.timings} engine="mc" />
+					<ComputeBreakdown
+						timings={r.timings}
+						engine="mc"
+						kernels={r.kernels}
+					/>
 					<McAccuracy r={r} />
 					{r.diagnostics && (
 						<details className="text-2xs text-ink-muted">
@@ -47,6 +52,7 @@ export function ScriptResult({ result: r }: { result: PricingResult }) {
 			{r.risks && r.risks.length > 0 && (
 				<ScriptGreeks
 					risks={r.risks}
+					intervalNote={replicatesNote(r.diagnostics)}
 					secondOrder={
 						r.second_order_method
 							? { greeks: r.greeks, method: r.second_order_method }

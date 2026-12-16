@@ -39,6 +39,22 @@ namespace quantModeling
     bool feller_condition_satisfied(const HestonParams &p) noexcept;
 
     /**
+     * E[sqrt(v_t) | v_0 = v] for Heston's variance (a CIR process): v_t =
+     * c chi'^2_d(lambda), c = xi^2 (1 - e^{-kappa t}) / (4 kappa), d = 4 kappa
+     * theta / xi^2, lambda = 4 kappa v e^{-kappa t} / (xi^2 (1 - e^{-kappa t})),
+     * and
+     *   E[sqrt(v_t)] = sqrt(2c) e^{-lambda/2} sum_k (lambda/2)^k / k!
+     *                  Gamma((1 + d)/2 + k) / Gamma(d/2 + k)
+     * (Grzelak & Oosterlee, SIAM J. Financial Math. 2, 2011, eq. 3.9),
+     * summed over the window of Poisson weights that matters (12 standard
+     * deviations either side of the mode). Past lambda/2 = 2e4 (a short t,
+     * a variance far from 0) the sum is replaced by the expansion of sqrt
+     * around the mean through the sixth central moment, whose relative
+     * error is O(lambda^-4), below 1e-16 there. Exact for any Feller ratio.
+     */
+    Real heston_expected_sqrt_variance(Real v, Real kappa, Real theta, Real xi, Real t);
+
+    /**
      * Characteristic function of the log forward return, ln(F_T/F_0), under
      * Heston -- i.e. E[exp(iu * ln(F_T/F_0))]. Excludes any log(F_0) or
      * log(K) term (those are applied separately by the caller, e.g.

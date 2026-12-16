@@ -16,9 +16,13 @@ namespace quantModeling::pde
      *        sensitivities of the discrete price, on its frozen grid, to the
      *        model and the curve.
      *
-     * The curve's are held as time-weighted sums, which is what a parallel
-     * shift of the rate or of the dividend yield reads
-     * (ForwardCurve::shifted): F(t) e^{(dr - dq) t} and DF(t) e^{-dr t}.
+     * The curve's are held as weighted sums, which is what a parallel shift
+     * of the rate or of the dividend yield reads: DF(t) e^{-dr t}, and each
+     * forward F(t) moved by d ln F(t)/d mu = ForwardCurve::carry_sensitivity(t)
+     * per unit of carry mu = r - q. That is t, F(t) e^{(dr - dq) t}
+     * (ForwardCurve::shifted), unless the curve holds cash dividends: their
+     * amounts are then held fixed and the forwards rebuilt at the shifted
+     * rate (ForwardCurve::shifted_fixed_cash, the desk's rho, #618).
      */
     struct PdeSensitivities1D
     {
@@ -28,17 +32,21 @@ namespace quantModeling::pde
         /// dV/d sigma_loc[i * n_T + j] of a GridLocalVol, K-major like the
         /// surface (empty for any other volatility).
         std::vector<Real> vol_nodes;
-        /// sum over the uses of the curve of t dV/d ln F(t).
+        /// sum over the uses of the curve of (d ln F(t)/d mu) dV/d ln F(t).
         Real log_forward_time = 0.0;
         /// sum over the uses of the curve of t dV/d ln DF(t).
         Real log_discount_time = 0.0;
 
-        void add_log_forward(Time t, Real v) { log_forward_time += t * v; }
+        /// A use of the forward F(t) of `curve`, whose adjoint is v.
+        void add_log_forward(const ForwardCurve &curve, Time t, Real v)
+        {
+            log_forward_time += curve.carry_sensitivity(t) * v;
+        }
         void add_log_discount(Time t, Real v) { log_discount_time += t * v; }
 
-        /// dV/dr, the forward moving with the rate (ForwardCurve::shifted(dr, 0)).
+        /// dV/dr, the forward moving with the rate (ForwardCurve::shifted_fixed_cash(dr, 0)).
         Real rho() const { return log_forward_time - log_discount_time; }
-        /// dV/dq (ForwardCurve::shifted(0, dq)).
+        /// dV/dq (ForwardCurve::shifted_fixed_cash(0, dq)).
         Real dividend_rho() const { return -log_forward_time; }
 
         /// this += weight * other.

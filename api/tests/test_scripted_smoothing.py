@@ -37,8 +37,11 @@ def _req(product, **kw):
 
 
 def test_the_widths_are_read_from_the_headers():
-    assert pt.get("one-touch").eps == 1.0 and pt.get("one-touch").greeks == "separate"
-    assert pt.get("ladder-call").eps == 0.3 and pt.get("ladder-call").greeks == "joint"
+    # fractions of the initial level (#376)
+    assert pt.get("one-touch").eps == 0.01 and pt.get("one-touch").greeks == "separate"
+    assert (
+        pt.get("ladder-call").eps == 0.003 and pt.get("ladder-call").greeks == "joint"
+    )
     assert pt.get("european-call").eps is None
 
 
@@ -46,20 +49,22 @@ def test_separate_prices_unsmoothed_and_differentiates_smoothed():
     r = ps.price_scripted_product(_req("one-touch"))
     hard = ps.price_scripted_product(_req("one-touch", greeks_method="none"))
     assert r.npv == hard.npv  # the unsmoothed run's price, to the bit
-    assert "second run smoothed at eps 1" in r.diagnostics
+    assert "second run smoothed at +- 1 % of the initial level (1)" in r.diagnostics
     assert not any(w.code == "greeks_hard_threshold" for w in r.warnings)
 
 
 def test_joint_prices_and_differentiates_one_smoothed_run():
     r = ps.price_scripted_product(_req("ladder-call"))
-    assert "price and greeks smoothed at eps 0.3" in r.diagnostics
+    assert "price and greeks smoothed at +- 0.3 % of the initial level (0.3)" in (
+        r.diagnostics
+    )
     hard = ps.price_scripted_product(_req("ladder-call", greeks_method="none"))
     assert abs(r.npv - hard.npv) < 3 * hard.mc_std_error + 1e-9
 
 
 def test_a_request_that_sets_fuzzy_is_priced_as_it_asks():
     r = ps.price_scripted_product(_req("one-touch", fuzzy=False))
-    assert "smoothed at eps" not in r.diagnostics
+    assert "of the initial level" not in r.diagnostics
     assert any(w.code == "greeks_hard_threshold" for w in r.warnings)
 
 

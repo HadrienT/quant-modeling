@@ -1,0 +1,184 @@
+#include <gtest/gtest.h>
+
+#include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
+#include "quantModeling/market/heston_calibration.hpp"
+#include "quantModeling/models/equity/heston.hpp"
+#include "quantModeling/models/equity/sabr.hpp"
+#include "support/short_rate_oracle.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+// Grzelak-Oosterlee's H1-HW approximation of Heston-Hull-White, and the
+// Heston fit under Hull-White rates it serves (issue 616):
+// engines/analytic/heston_hull_white_h1.hpp, market/heston_calibration.hpp.
+namespace quantModeling
+{
+    namespace
+    {
+        namespace orc = test_support::rates;
+    } // namespace
+
+    TEST(HestonHullWhiteH1, ExpectedSqrtVarianceMatchesTheSeries)
+    {
+        // E[sqrt(v_t)] against the series of Grzelak & Oosterlee's (3.9)
+        // summed term by term at 40 digits (mpmath, 2026-12-14): Feller
+        // violated 25-fold (BENCHOP-SLV problem 3's variance), satisfied,
+        // from v = 0, and short times where the cumulant expansion takes
+        // over (lambda/2 = 2962 and 88888).
+        struct Case
+        {
+            double v, kappa, theta, xi, t, expected;
+        };
+        const Case cases[] = {
+            {0.04, 0.5, 0.04, 1.0, 0.01, 0.19342696626705087},
+            {0.04, 0.5, 0.04, 1.0, 0.1, 0.13696557518268917},
+            {0.04, 0.5, 0.04, 1.0, 1.0, 0.074212281417469873},
+            {0.04, 0.5, 0.04, 1.0, 10.0, 0.067241138992258451},
+            {0.0, 0.5, 0.04, 1.0, 0.1, 0.014849492656163144},
+            {0.04, 1.5, 0.04, 0.3, 1.0, 0.18301231404119702},
+            {0.04, 1.5, 0.04, 0.3, 0.001, 0.19994381064545107},
+            {0.04, 1.5, 0.04, 0.3, 0.0003, 0.1999831304580324},
+            {0.04, 1.5, 0.04, 0.3, 1e-5, 0.19999943750606446},
+            {0.09, 2.0, 0.05, 0.4, 0.05, 0.29038598261920267},
+        };
+        for (const Case &c : cases)
+            EXPECT_NEAR(heston_expected_sqrt_variance(c.v, c.kappa, c.theta, c.xi, c.t), c.expected,
+                        1e-13 * c.expected)
+                << "v=" << c.v << " t=" << c.t;
+        EXPECT_DOUBLE_EQ(heston_expected_sqrt_variance(0.04, 1.0, 0.04, 0.5, 0.0), 0.2);
+    }
+
+    TEST(HestonHullWhiteH1, IsExactWithoutRatesCorrelations)
+    {
+        // rho_{S,r} = rho_{v,r} = 0: Heston on the forward times an
+        // independent log-normal bond, the exact price (the Lewis oracle).
+        // BENCHOP-SLV problem 3 (von Sydow et al. 2019, Table A7) to its
+        // published digits, and a Feller-satisfied case on three strikes.
+        const double P3 = orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, 10.0);
+        const HestonParams p3{0.04, 0.5, 0.04, 1.0, -0.9};
+        const double published[3] = {35.437896876285350, 54.728065308229503, 75.397596834993621};
+        const double spots[3] = {75, 100, 125};
+        for (int i = 0; i < 3; ++i)
+        {
+            const double h1 = h1hw_cos_prices(spots[i] / P3, {100.0}, 10.0, P3, p3, {0.08, 0.09, 0.0, 0.0}, true)[0];
+            EXPECT_NEAR(h1, published[i], 2e-8 * published[i]) << "S0=" << spots[i];
+        }
+        const double T = 5.0, P = std::exp(-0.04 * T), S = 100.0, F = S * std::exp(-0.01 * T) / P;
+        const orc::HestonHullWhiteOracle oracle{S * std::exp(-0.01 * T), T, P, 0.05, 2.0, 0.04, 0.4, -0.6, 0.1, 0.015};
+        const std::vector<double> strikes{60.0, 100.0, 160.0};
+        const auto h1 = h1hw_cos_prices(F, strikes, T, P, {0.05, 2.0, 0.04, 0.4, -0.6}, {0.1, 0.015, 0.0, 0.0}, true);
+        for (std::size_t k = 0; k < strikes.size(); ++k)
+            EXPECT_NEAR(h1[k], oracle.call(strikes[k]), 1e-9 * oracle.call(strikes[k])) << "K=" << strikes[k];
+    }
+
+    TEST(HestonHullWhiteH1, VanishingVolOfVolIsBlackScholesUnderHullWhite)
+    {
+        // xi -> 0 with v0 = theta and rho_{S,v} = 0: sqrt(v) is the constant
+        // sqrt(theta), so H1-HW's replacement of sqrt(v) by its mean is exact
+        // and the price is Rabinovitch's for any rho_{S,r}, rho_{v,r} = 0.
+        // The gap left is O(xi^2): 2.4e-4, 2.4e-6, 2.3e-8 at xi = 1e-2, 1e-3,
+        // 1e-4 (measured 2026-12-14); below 1e-4 Heston's characteristic
+        // function loses digits to the kappa theta / xi^2 factor.
+        const double T = 10.0, P = std::exp(-0.045 * T), F = 100.0 * std::exp(-0.01 * T) / P;
+        for (const double rho_sr : {-0.6, 0.0, 0.5})
+            for (const double K : {70.0, 100.0, 140.0})
+            {
+                const double V = orc::hybrid_forward_variance(0.2, 0.05, 0.02, rho_sr, T);
+                const double exact = orc::black_forward_call(100.0, K, 0.01, P, T, V);
+                const double h1 =
+                    h1hw_cos_prices(F, {K}, T, P, {0.04, 1.5, 0.04, 1e-4, 0.0}, {0.05, 0.02, rho_sr, 0.0}, true)[0];
+                EXPECT_NEAR(h1, exact, 2e-9 * exact) << "rho_sr=" << rho_sr << " K=" << K;
+            }
+    }
+
+    TEST(HestonHullWhiteH1, PutCallParityAndTheCorrelationInterval)
+    {
+        const double T = 3.0, P = std::exp(-0.03 * T), F = 105.0;
+        const HestonParams h{0.05, 1.2, 0.06, 0.7, -0.6};
+        const HullWhiteRatesForEquity r{0.04, 0.012, 0.25, -0.35};
+        const std::vector<double> strikes{70.0, 105.0, 150.0};
+        const auto calls = h1hw_cos_prices(F, strikes, T, P, h, r, true);
+        const auto puts = h1hw_cos_prices(F, strikes, T, P, h, r, false);
+        for (std::size_t k = 0; k < strikes.size(); ++k)
+            EXPECT_NEAR(calls[k] - puts[k], P * (F - strikes[k]), 1e-10 * F) << "K=" << strikes[k];
+        // The rho_{S,v} interval keeps the 3 x 3 correlation matrix PSD:
+        // its determinant vanishes at both ends.
+        const CorrelationInterval band = spot_variance_correlation_interval(0.25, -0.35);
+        for (const double rsv : {band.lo, band.hi})
+        {
+            const double det = 1.0 - rsv * rsv - 0.25 * 0.25 - 0.35 * 0.35 + 2.0 * rsv * 0.25 * -0.35;
+            EXPECT_NEAR(det, 0.0, 1e-14);
+        }
+        EXPECT_LT(band.lo, -0.9);
+        EXPECT_GT(band.hi, 0.7);
+    }
+
+    TEST(HestonHullWhiteH1, CalibrationUnderRatesRecoversTheParameters)
+    {
+        // A surface made by H1-HW itself (Heston + Hull-White a = 0.05,
+        // sigma_r = 1.5 %, rho_{S,r} = 0.3, rho_{v,r} = -0.2) is fitted back
+        // by calibrate_heston_hull_white to rounding, and the parameters come
+        // back; the deterministic-rate fit (calibrate_heston) of the same
+        // surface puts the bond's variance into Heston's and misses the
+        // long end.
+        const double spot = 100.0, rate = 0.035, dividend = 0.01;
+        const HestonParams truth{0.045, 1.8, 0.05, 0.6, -0.65};
+        const HullWhiteRatesForEquity rates{0.05, 0.015, 0.3, -0.2};
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double T : {0.25, 0.5, 1.0, 2.0, 5.0, 10.0})
+        {
+            const double P = std::exp(-rate * T), F = spot * std::exp((rate - dividend) * T);
+            std::vector<double> strikes;
+            for (const double m : {-0.3, -0.15, 0.0, 0.15, 0.3})
+                strikes.push_back(F * std::exp(m * std::sqrt(T)));
+            const auto calls = h1hw_cos_prices(F, strikes, T, P, truth, rates, true);
+            for (std::size_t k = 0; k < strikes.size(); ++k)
+                quotes.push_back({strikes[k], T, black76_implied_vol(calls[k], F, strikes[k], T, P), 1.0});
+        }
+        const HestonCalibration fit = calibrate_heston_hull_white(quotes, spot, rate, dividend, rates);
+        std::cout << "[h1hw] fit iv_rmse " << fit.iv_rmse << " worst " << fit.iv_worst << ": v0 " << fit.params.v0
+                  << " kappa " << fit.params.kappa << " theta " << fit.params.theta << " xi " << fit.params.xi
+                  << " rho " << fit.params.rho << "\n";
+        EXPECT_LT(fit.iv_rmse, 1e-6);
+        EXPECT_EQ(fit.n_unpriced, 0u);
+        EXPECT_NEAR(fit.params.v0, truth.v0, 1e-4);
+        EXPECT_NEAR(fit.params.kappa, truth.kappa, 2e-2);
+        EXPECT_NEAR(fit.params.theta, truth.theta, 1e-4);
+        EXPECT_NEAR(fit.params.xi, truth.xi, 5e-3);
+        EXPECT_NEAR(fit.params.rho, truth.rho, 2e-3);
+
+        const HestonCalibration flat = calibrate_heston(quotes, spot, rate, dividend);
+        std::cout << "[h1hw] deterministic-rate fit iv_rmse " << flat.iv_rmse << ": theta " << flat.params.theta
+                  << "\n";
+        EXPECT_GT(flat.iv_rmse, 20.0 * fit.iv_rmse);
+        EXPECT_GT(flat.params.theta, truth.theta); // the bond's variance lands in Heston's
+    }
+
+    TEST(HestonHullWhiteH1, CalibrationKeepsTheCorrelationMatrixPositive)
+    {
+        // rho_{S,r} = 0.8 and rho_{v,r} = 0.6 leave rho_{S,v} in
+        // [0.48 - 0.48, 0.48 + 0.48] = [0, 0.96]: a skewed surface whose
+        // Heston rho would be negative is fitted at the interval's edge.
+        const double spot = 100.0, rate = 0.03, dividend = 0.0;
+        const HestonParams skewed{0.04, 1.5, 0.04, 0.5, -0.7};
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double T : {0.5, 1.0, 2.0})
+        {
+            const double P = std::exp(-rate * T), F = spot * std::exp(rate * T);
+            for (const double m : {-0.2, 0.0, 0.2})
+            {
+                const double K = F * std::exp(m * std::sqrt(T));
+                const double c = heston_cos_price(F, K, T, P, skewed, true);
+                quotes.push_back({K, T, black76_implied_vol(c, F, K, T, P), 1.0});
+            }
+        }
+        const HullWhiteRatesForEquity rates{0.05, 0.01, 0.8, 0.6};
+        const HestonCalibration fit = calibrate_heston_hull_white(quotes, spot, rate, dividend, rates);
+        const CorrelationInterval band = spot_variance_correlation_interval(0.8, 0.6);
+        EXPECT_GE(fit.params.rho, band.lo);
+        EXPECT_LE(fit.params.rho, band.hi);
+        EXPECT_THROW(calibrate_heston_hull_white(quotes, spot, rate, dividend, {0.05, 0.01, 1.0, 0.0}), InvalidInput);
+    }
+} // namespace quantModeling

@@ -54,7 +54,47 @@ class HullWhiteInputs(BaseModel):
     sigma: float = Field(
         0.01, gt=0.0, le=0.1, description="Short-rate vol, rate units (0.01 = 100bp)."
     )
-    rho: float = Field(0.0, ge=-1.0, le=1.0, description="Equity-rates correlation.")
+    rho: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        description="Equity-rates correlation rho_{S,r}. 0 by default under "
+        "model='hull_white'. Under model='heston_hull_white' the default is the "
+        "historical estimate (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years; Bouzoubaa and "
+        "Osseiran 2010, §20.1.1: no traded instrument implies it, historical "
+        "estimates are the best starting point); a value typed here overrides "
+        "it.",
+    )
+    rho_historical: bool = Field(
+        False,
+        description="model='heston_hull_white' on a ticker: insist on the "
+        "historical rho_{S,r} (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years, with its 95 % "
+        "interval in the response), even if `rho` is set, and fail when the "
+        "history is missing. Without it, the historical estimate is still the "
+        "default, falling back to 0 with a warning when there is no history.",
+    )
+    rho_spot_rate_risk: bool = Field(
+        False,
+        description="model='heston_hull_white': also price at rho_{S,r} -/+ 0.2 "
+        "and, when it is the historical estimate, at its 95 % interval's bounds, "
+        "each on common random numbers with Heston re-fitted. Off by default: "
+        "it adds 40 pricings and 4 calibrations, about 60 to 70 s on a "
+        "five-year SPY product, beyond the pricing route's 20 s budget.",
+    )
+    rho_variance: float = Field(
+        0.0,
+        gt=-1.0,
+        lt=1.0,
+        description="model='heston_hull_white': the correlation rho_{v,r} of "
+        "the Heston variance with the short rate. 0 by default: no stored "
+        "series gives the variance's history to estimate it from (de Graaf, "
+        "Kandhai and Reisinger 2016, §5.5, assume it zero for the same reason), "
+        "and at 0 the H1-HW approximation the Heston fit uses is exact. Any "
+        "other value gets a warning: H1-HW then approximates the coupling "
+        "(Grzelak and Oosterlee 2011, §3.2).",
+    )
     currency: Literal["USD", "EUR", "GBP", "CHF", "JPY"] = "USD"
     curve: Literal["government", "sofr", "flat"] = Field(
         "government",
@@ -220,6 +260,7 @@ class ScriptPricingInputs(BaseModel):
         "slv",
         "rough_bergomi",
         "hull_white",
+        "heston_hull_white",
     ] = Field(
         "auto",
         description=(
@@ -238,11 +279,21 @@ class ScriptPricingInputs(BaseModel):
             "dividend then come from the database. 'hull_white': the equity at a "
             "flat vol (as black_scholes) under stochastic Hull-White rates fitted "
             "to the government curve of `hull_white.currency`; df() in the script "
-            "reads the simulated curve (equity-rates hybrids, rates products)."
+            "reads the simulated curve (equity-rates hybrids, rates products). "
+            "On a ticker both hybrids carry the equity on an implied carry curve "
+            "(repo and dividend) that puts its forward on the option market's at "
+            "every expiry, held flat past the last one (a warning says so). "
+            "'heston_hull_white': Heston under those Hull-White rates, its five "
+            "parameters fitted to the ticker's surface given the rates and the "
+            "correlations hull_white.rho and hull_white.rho_variance "
+            "(Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with "
+            "greeks_method='none' (no adjoint of its QE variance step)."
         ),
     )
     hull_white: Optional[HullWhiteInputs] = Field(
-        None, description="Parameters of model='hull_white' (defaults when omitted)."
+        None,
+        description="Parameters of model='hull_white' and model='heston_hull_white' "
+        "(defaults when omitted).",
     )
     model_overrides: Optional[ModelOverrides] = Field(
         None,
@@ -888,10 +939,98 @@ class RoughBergomiFit(BaseModel):
     mc_vol_error: float
 
 
+class ParameterSource(BaseModel):
+    """One parameter of a calibrated model and where its value comes from."""
+
+    name: str
+    value: float
+    source: str
+
+
+class RhoSpotRateScenario(BaseModel):
+    """The price at one bumped rho_{S,r} (heston_hull_white.py)."""
+
+    label: str = Field(..., description="'-0.2', '+0.2', '95 % low', '95 % high'.")
+    rho: float = Field(..., description="The rho_{S,r} priced at, after clamping.")
+    clamped: bool = Field(
+        False, description="The bump was cut to keep |rho_{S,r}| <= 0.99."
+    )
+    npv: Optional[float] = Field(
+        None, description="The price there: the base price plus `change`."
+    )
+    change: Optional[float] = Field(
+        None, description="npv minus the base price, on common random numbers."
+    )
+    change_std_error: Optional[float] = Field(
+        None,
+        description="The Monte-Carlo standard error of `change`, from paired "
+        "replicates (same seed and paths at both correlations).",
+    )
+    error: Optional[str] = Field(
+        None,
+        description="Why this scenario could not be priced (the Heston fit "
+        "failed at that correlation): reported, not dropped.",
+    )
+
+
+class RhoSpotRateRisk(BaseModel):
+    """model='heston_hull_white': the price's sensitivity to the equity-rates
+    correlation, which no traded instrument implies (Bouzoubaa and Osseiran
+    2010, §20.1.1: "risk-related margins will need to be taken")."""
+
+    base_rho: float
+    method: str = Field(
+        ...,
+        description="How the scenarios are priced: common random numbers, "
+        "the Heston re-fitted by H1-HW at each correlation.",
+    )
+    replicates: int = Field(
+        ..., description="Paired runs the standard errors are estimated from."
+    )
+    independent_std_error: float = Field(
+        ...,
+        description="The standard error a difference of two independent runs "
+        "of the base path count would have: what common random numbers save.",
+    )
+    scenarios: List[RhoSpotRateScenario]
+    seconds: float = Field(..., description="Wall time of the scenarios.")
+
+
+class HestonHullWhiteFit(BaseModel):
+    """model='heston_hull_white': Heston fitted to the stored surface under
+    the Hull-White rates and the two rates correlations, each quote priced
+    by Grzelak-Oosterlee's H1-HW approximation (C++
+    market/heston_calibration.hpp, calibrate_heston_hull_white).
+    iv_rmse / iv_worst: exact implied-vol errors of that approximation over
+    the fitted points, in vol (0.01 = one vol point)."""
+
+    iv_rmse: float
+    iv_worst: float
+    n_quotes: int
+    n_maturities: int
+    feller: bool = Field(..., description="2 kappa theta > xi^2.")
+    rho_bounds: List[float] = Field(
+        ...,
+        description="The interval rho_{S,v} was fitted in: the (S, v, r) "
+        "correlation matrix is positive semi-definite inside it.",
+    )
+    parameters: List[ParameterSource] = Field(
+        ...,
+        description="Every parameter of the model, Heston's and the rates', "
+        "with its source.",
+    )
+    rho_spot_rate_risk: Optional[RhoSpotRateRisk] = Field(
+        None,
+        description="The price at other equity-rates correlations "
+        "(hull_white.rho_spot_rate_risk, off by default).",
+    )
+
+
 class ModelCalibration(BaseModel):
     ticker: str
     snapshot: date
     heston: Optional[HestonFit] = None
+    heston_hull_white: Optional[HestonHullWhiteFit] = None
     leverage: Optional[LeverageFit] = None
     rough_bergomi: Optional[RoughBergomiFit] = None
     flat_vol: Optional[float] = Field(
@@ -1031,9 +1170,16 @@ class ModelChoice(BaseModel):
         "slv",
         "rough_bergomi",
         "hull_white",
+        "heston_hull_white",
     ]
     model: Literal[
-        "black_scholes", "local_vol", "heston", "slv", "rough_bergomi", "hull_white"
+        "black_scholes",
+        "local_vol",
+        "heston",
+        "slv",
+        "rough_bergomi",
+        "hull_white",
+        "heston_hull_white",
     ]
     code: str = Field(
         ..., description="Stable key of the reason ('user' when chosen by hand)."
@@ -1078,10 +1224,69 @@ class ComputeTimings(BaseModel):
         description="The numerical method alone: the Monte-Carlo run(s) with "
         "their adjoint greeks, the tree, the PDE or the closed form.",
     )
+    compile_ms: float = Field(
+        0.0,
+        description="Compiling the script's GPU kernels (NVRTC and nvJitLink), "
+        "taken out of engine_ms: a one-off cost, the next runs of the same "
+        "script and model read the kernels from the cache. 0 when none was "
+        "compiled.",
+    )
     other_ms: float = Field(
         ...,
         description="What no phase covers: script parsing, model choice, "
         "Python glue.",
+    )
+
+
+class KernelReport(BaseModel):
+    """What a pricing did with its script's GPU kernels (issue 626)."""
+
+    compiled: int = Field(..., description="Kernels compiled by this pricing.")
+    read_from_cache: int = Field(
+        ..., description="Kernels read from the server's disk cache."
+    )
+    in_memory: int = Field(
+        ..., description="Kernels found already loaded by the server."
+    )
+    compile_ms: float = Field(
+        ..., description="The time the compiled ones took, in milliseconds."
+    )
+
+
+class KernelEntry(BaseModel):
+    """One GPU kernel a script's pricing runs."""
+
+    kind: Literal["price", "tangent", "adjoint", "vibrato"] = Field(
+        ...,
+        description="price: the paths' payoffs; tangent: forward-mode risks; "
+        "adjoint: the per-path adjoint (the risks); vibrato: the second order "
+        "of a payoff that jumps.",
+    )
+    outcome: Literal["compiled", "read_from_cache", "in_memory"] = Field(
+        ...,
+        description="compiled now, read from the disk cache, or already loaded.",
+    )
+    ms: float = Field(..., description="Compile (or read) time, in milliseconds.")
+
+
+class ScriptCompileResponse(BaseModel):
+    """POST /price/scripted/compile: the GPU kernels Price would run for the
+    request, compiled without pricing."""
+
+    gpu: bool = Field(
+        ..., description="Whether this server has a GPU to compile kernels for."
+    )
+    kernels: List[KernelEntry] = Field(
+        default_factory=list,
+        description="Each kernel, in the order the pricing asks for them.",
+    )
+    compile_ms: float = Field(
+        0.0, description="The time the kernels compiled now took, in milliseconds."
+    )
+    note: Optional[str] = Field(
+        None,
+        description="Why there is nothing to compile, when there is not (the "
+        "CPU prices these settings, or the script runs interpreted).",
     )
 
 
@@ -1181,6 +1386,11 @@ class PricingResponse(BaseModel):
         None,
         description="Where the server time went (compute_timing.py). Null "
         "outside the pricing routes.",
+    )
+    kernels: Optional[KernelReport] = Field(
+        None,
+        description="Script pricings on the GPU: the kernels compiled, read "
+        "from the cache or found loaded. Null when no GPU kernel was asked for.",
     )
     bumped_greeks: List[str] = Field(
         default_factory=list,
@@ -1661,6 +1871,14 @@ class SmileOut(BaseModel):
         ..., description="Black-76; null outside the no-arbitrage bounds."
     )
     iv_stderr: List[Optional[float]]
+    absorbed: float = Field(
+        0.0,
+        description=(
+            "Forward smile: share of the paths absorbed at 0 by the start date"
+            " (SABR, beta < 1). The forward smile is conditional on the forward"
+            " alive at t1. 0 for the spot smiles."
+        ),
+    )
     market_iv: Optional[List[Optional[float]]] = Field(
         None,
         description="The stored SVI surface at the same moneyness; null where not quoted.",

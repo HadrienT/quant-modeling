@@ -155,7 +155,7 @@ namespace quantModeling::pde
             if (bumps.rho)
             {
                 const Real dr = bumps.rate_bump;
-                out.greeks.rho = N * (reprice(curve.shifted(dr, 0.0), vol) - reprice(curve.shifted(-dr, 0.0), vol)) /
+                out.greeks.rho = N * (reprice(curve.shifted_fixed_cash(dr, 0.0), vol) - reprice(curve.shifted_fixed_cash(-dr, 0.0), vol)) /
                                  (2.0 * dr);
             }
         }

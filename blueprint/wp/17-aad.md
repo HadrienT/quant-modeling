@@ -892,6 +892,58 @@ d'agrégat — la règle déjà écrite dans
   tableau comparatif sur le panier à cinquante sous-jacents, écart AAD / bump
   avec barres d'erreur.
 
+### 13.3 Variance-parameter risks below Feller: bumps with common random numbers (issue #311, 2026-12-15)
+
+Below the Feller condition (2κθ < ξ²) the pathwise risks to v0, κ, θ, ξ and
+ρ under Heston and SLV have infinite variance (the adjoint of √v near 0), and
+they were withheld (`scripting::withhold_variance_parameter_risks`). They are
+now central finite differences with common random numbers:
+`variance_parameter_risks_crn` (`engines/mc/variance_risks_crn.hpp`) prices
+each parameter at p ± h by the plain engine on the same Sobol RQMC replicates
+(same seed, 16 replicates), takes replicate b's (P_b(p+h) − P_b(p−h)) / 2h,
+and reports their mean and spread. The bumped runs step the variance by
+full-truncation Euler, as the adjoint run whose price they accompany; under
+SLV the leverage is held, as the adjoint holds it. The price, the other
+risks and everything above Feller are untouched. The response says so in an
+info warning, `variance_parameter_risks_by_finite_differences`, and the
+diagnostics count the pricings.
+
+**Bump size, measured** (`qm_heston_crn_bumps`, a one-year ATM call, 65,536
+Sobol points, 365 steps a year, against the derivative of the COS price):
+
+| relative bump | 30 % | 10 % | 3 % | 1 % | 0.1 % |
+|---|---|---|---|---|---|
+| SPY fit (Feller 0.13), error of dP/dv0 (24.34) | 0.46 | 1.08 | 1.95 | 10.4 | 65.8 |
+| SPY fit, central difference's own bias on dP/dθ (69.24) | 0.30 | 0.033 | 0.003 | 0.0003 | 0 |
+| moderate (Feller 0.42), error of dP/dv0 (44.70) | 0.22 | 0.31 | 0.49 | 0.97 | 2.18 |
+| moderate, own bias on dP/dθ (47.50) | 0.20 | 0.022 | 0.002 | 0.0002 | 0 |
+
+The noise grows as the bump shrinks, about as 1/h on SPY's fit (√v is not
+Lipschitz at 0, so the per-path difference quotient is unbounded as h → 0),
+and the bias falls as h². **10 %** (ρ: 0.1 absolute, at most half its room to
+±1) is the trade-off: its bias is at most 0.05 % of the derivative for v0, κ,
+θ, ξ and 0.4 % for ρ, under a tenth of the error at 65,536 points and about a
+sixth at a million, while 1 % would be ten times noisier on SPY's fit. At
+65,536 points the reported error covers the error against COS on every
+bump from 10 % down (|error| / se ≤ 2.5, 1.3 at 10 %); at 20-30 % the
+bias shows on ξ (2 to 3 se). What remains is the Euler scheme's own bias on
+the derivative, the same as the adjoint's above Feller: at a million points
+and 365 steps a year it shows on ρ (+0.018 on 0.475, 3.4 se at 10 %, the
+same at every bump) and v0 (+0.2 on 44.7); at 52 steps dP/dξ is 6 % off
+COS's (0.13 on 2.36).
+
+**Cost:** ten pricings of the request's size. For a 50,000-path call under
+Heston on the CPU (16 threads), the risk request goes from 0.16-0.21 s to
+0.57-0.71 s at 52 steps a year, from 0.67 s to 2.6 s at 252, about 3.5 to 4
+times the adjoint run alone. The bumped pricings take the request's device:
+with `auto` or `gpu` they run on the GPU's price kernel, whose Sobol
+replicates are paired the same way (its validation on the GPU: issue #640).
+
+**Tests:** `testVarianceRisksCrn.cpp` (brackets Lewis's derivative within four
+reported errors at 10 %, 1 % and 0.1 %, the error growing as the bump shrinks;
+pairing cuts the error seven times or more at 1 %; SLV with unit leverage;
+same bits on the same seed), `api/tests/test_variance_risks_crn.py`.
+
 ---
 
 ## 14. Tests

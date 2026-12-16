@@ -42,6 +42,7 @@
 #include "support/discrete_barrier_oracle.hpp"
 #include "support/library_product.hpp"
 #include "support/lookback_oracle.hpp"
+#include "support/rqmc_tolerance.hpp"
 
 #include <algorithm>
 #include <array>
@@ -740,8 +741,10 @@ namespace quantModeling
                 library_test::price(sheet, library_test::black_scholes(100.0, 0.05, 0.02, 0.25),
                                     library_test::paths(200000, 3));
             const double v = library_test::npv(r), se = library_test::std_error(r);
-            record_margin(std::string("lookback_mc_") + c.id, v, c.truth, 3.5 * se, se);
-            EXPECT_NEAR(v, c.truth, 3.5 * se) << c.id;
+            // se from 16 Sobol replicates: the t(15) threshold (#494)
+            const double z = test_support::rqmc_z(3.5);
+            record_margin(std::string("lookback_mc_") + c.id, v, c.truth, z * se, se);
+            EXPECT_NEAR(v, c.truth, z * se) << c.id;
             // Discrete monitoring is worth less than continuous, by
             // O(sigma sqrt(dt)): the script must not be the continuous price.
             const double cont = c.floating ? o.floating_continuous(true, 100.0) : o.fixed_continuous(true, c.K, 100.0);

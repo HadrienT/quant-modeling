@@ -144,7 +144,7 @@ namespace quantModeling::pde
                 // S = F(t) e^x in the forward's frame; in the spot's the
                 // model's x moves with F(t) and S does not.
                 if (!frame_.spot)
-                    sens_->add_log_forward(t, shift_bar);
+                    sens_->add_log_forward(frame_.curve, t, shift_bar);
                 std::fill(acc_.lower.begin(), acc_.lower.end(), 0.0);
                 std::fill(acc_.diag.begin(), acc_.diag.end(), 0.0);
                 std::fill(acc_.upper.begin(), acc_.upper.end(), 0.0);
@@ -201,7 +201,7 @@ namespace quantModeling::pde
           public:
             ExerciseConstraint(const PdeExercise &ex, const Grid1D &grid, const Frame &frame, Time T,
                                LcpMethod method)
-                : ex_(ex), frame_(frame), T_(T), method_(method), ey_(grid.size()), g_(grid.size())
+                : ex_(ex), frame_(frame), T_(T), method_(method), x_(grid.x), ey_(grid.size()), g_(grid.size())
             {
                 for (std::size_t i = 0; i < grid.size(); ++i)
                     ey_[i] = std::exp(grid.x[i]);
@@ -247,6 +247,65 @@ namespace quantModeling::pde
                     u[i] = std::max(u[i], g[i]);
             }
 
+            /// The projection at a cash dividend's ex-date, just before the
+            /// drop (#613): u = g + max(u - g, 0), and on the two nodes
+            /// around each crossing of u and g the mean of max(u - g, 0)
+            /// over the node's dual cell instead, u - g linear between the
+            /// nodes. The floor leaves a kink there, wherever it falls in
+            /// its cell, and the next march starts from it: on the nodes
+            /// alone its position in the cell made the error's constant
+            /// change with the grid, which threw the discretisation bias off
+            /// (Pooley, Vetzal & Forsyth 2003 smooth a payoff's kink the
+            /// same way). Away from a crossing it is the plain projection.
+            void project_smoothed(std::vector<Real> &u, Time tau)
+            {
+                const auto &g = floor(tau);
+                const std::size_t n = u.size();
+                d_.resize(n);
+                for (std::size_t i = 0; i < n; ++i)
+                    d_[i] = u[i] - g[i];
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    if (const auto c = crossing(i))
+                        u[i] = g[i] + c->mean;
+                    else
+                        u[i] = g[i] + std::max(d_[i], Real(0.0));
+                }
+            }
+
+            /// The adjoint of project_smoothed: `before` the values it was
+            /// applied to; u_bar holds dV/du after it on entry, before it on
+            /// return.
+            void project_smoothed_adjoint(const std::vector<Real> &before, std::vector<Real> &u_bar, Time tau)
+            {
+                const std::vector<Real> &g = floor(tau);
+                const std::size_t n = u_bar.size();
+                d_.resize(n);
+                for (std::size_t i = 0; i < n; ++i)
+                    d_[i] = before[i] - g[i];
+                std::vector<Real> d_bar(n, 0.0);
+                g_bar_.assign(n, 0.0);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const Real ob = u_bar[i];
+                    g_bar_[i] += ob;
+                    if (const auto c = crossing(i))
+                    {
+                        d_bar[i - 1] += ob * c->dm[0];
+                        d_bar[i] += ob * c->dm[1];
+                        d_bar[i + 1] += ob * c->dm[2];
+                    }
+                    else if (d_[i] > 0.0)
+                        d_bar[i] += ob;
+                }
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    u_bar[i] = d_bar[i];
+                    g_bar_[i] -= d_bar[i];
+                }
+                floor_adjoint(tau, g_bar_);
+            }
+
             void solve(const Tridiagonal &A, Real scale, const std::vector<Real> &rhs, std::vector<Real> &x,
                        Time tau) override
             {
@@ -287,6 +346,52 @@ namespace quantModeling::pde
             }
 
           private:
+            /// The dual cell's mean of max(d, 0) at node i of d_ = u - g,
+            /// and its derivatives in d_[i - 1], d_[i], d_[i + 1]; none
+            /// unless d_ changes sign next to the node.
+            struct Crossing
+            {
+                Real mean;
+                Real dm[3];
+            };
+
+            std::optional<Crossing> crossing(std::size_t i) const
+            {
+                const std::size_t n = d_.size();
+                if (i == 0 || i + 1 == n)
+                    return std::nullopt;
+                const bool up = d_[i] > 0.0;
+                if ((d_[i - 1] > 0.0) == up && (d_[i + 1] > 0.0) == up)
+                    return std::nullopt;
+                // The mean of max(l, 0) over an interval where l is linear
+                // from p to q, and its derivatives in p and q.
+                struct Part
+                {
+                    Real mean, dp, dq;
+                };
+                const auto positive = [](Real p, Real q)
+                {
+                    if (p >= 0.0 && q >= 0.0)
+                        return Part{0.5 * (p + q), 0.5, 0.5};
+                    if (p <= 0.0 && q <= 0.0)
+                        return Part{0.0, 0.0, 0.0};
+                    // hi^2 / (2 (hi - lo)), hi > 0 > lo.
+                    const Real hi = std::max(p, q), lo = std::min(p, q), w = hi - lo;
+                    const Real dhi = hi * (hi - 2.0 * lo) / (2.0 * w * w), dlo = hi * hi / (2.0 * w * w);
+                    return p > q ? Part{0.5 * hi * hi / w, dhi, dlo} : Part{0.5 * hi * hi / w, dlo, dhi};
+                };
+                const Real a = 0.5 * (x_[i] - x_[i - 1]), b = 0.5 * (x_[i + 1] - x_[i]);
+                const Part left = positive(0.5 * (d_[i - 1] + d_[i]), d_[i]);
+                const Part right = positive(d_[i], 0.5 * (d_[i] + d_[i + 1]));
+                const Real wl = a / (a + b), wr = b / (a + b);
+                Crossing c;
+                c.mean = wl * left.mean + wr * right.mean;
+                c.dm[0] = wl * 0.5 * left.dp;
+                c.dm[1] = wl * (0.5 * left.dp + left.dq) + wr * (right.dp + 0.5 * right.dq);
+                c.dm[2] = wr * 0.5 * right.dq;
+                return c;
+            }
+
             /// g = DF(t) / DF(T) value(F(t) e^x): ln DF(t), ln DF(T) and, in
             /// the forward's frame, ln F(t) through the exercise value's
             /// slope (a central difference of 1e-6 in ln S: exact on a
@@ -313,7 +418,7 @@ namespace quantModeling::pde
                     const Real S = F * ey_[i];
                     df += g_bar[i] * scale * (ex_.value(S * up) - ex_.value(S * dn)) / (2.0 * eps);
                 }
-                sens_->add_log_forward(t, df);
+                sens_->add_log_forward(frame_.curve, t, df);
             }
 
           private:
@@ -322,7 +427,8 @@ namespace quantModeling::pde
             Time T_;
             LcpMethod method_;
             ExerciseSide side_ = ExerciseSide::Low;
-            std::vector<Real> ey_, g_;
+            std::vector<Real> x_, ey_, g_;
+            std::vector<Real> d_; // u - g at a smoothed projection
             Time tau_cached_ = -1.0;
             LcpSolver lcp_;
             PdeSensitivities1D *sens_ = nullptr;
@@ -589,12 +695,13 @@ namespace quantModeling::pde
                     rec->cash_before = sol.u;
                 }
                 cash_dividend_values(sol.grid, sol.u, curve.forward(jump.before), curve.forward(jump.after));
-                // An American may be exercised just before the drop.
+                // An American may be exercised just before the drop: the
+                // floor, its kink smoothed (#613).
                 if (exercise && problem.exercise->continuous)
                 {
                     if (rec != nullptr)
                         rec->cash_projected = sol.u;
-                    exercise->project(sol.u, next);
+                    exercise->project_smoothed(sol.u, next);
                 }
             }
             else if (frame.spot && next - tau < kJumpSegment)
@@ -686,20 +793,20 @@ namespace quantModeling::pde
                 // (applied after it), reversed.
                 const CashJump &jump = cash_jumps[static_cast<std::size_t>(seg.dividend)];
                 if (!seg.cash_projected.empty())
-                    exercise->project_adjoint(seg.cash_projected, u_bar, seg.tau1);
+                    exercise->project_smoothed_adjoint(seg.cash_projected, u_bar, seg.tau1);
                 Real before_bar = 0.0, after_bar = 0.0;
                 cash_dividend_values_adjoint(sol.grid, seg.cash_before, curve.forward(jump.before),
                                              curve.forward(jump.after), u_bar, before_bar, after_bar);
-                sens.add_log_forward(jump.before, before_bar);
-                sens.add_log_forward(jump.after, after_bar);
+                sens.add_log_forward(curve, jump.before, before_bar);
+                sens.add_log_forward(curve, jump.after, after_bar);
                 continue;
             }
             if (seg.jump)
             {
                 Real c_bar = 0.0;
                 shift_values_adjoint(sol.grid, seg.before, seg.dlnF, ko, u_bar, c_bar);
-                sens.add_log_forward(t_hi, c_bar);
-                sens.add_log_forward(t_lo, -c_bar);
+                sens.add_log_forward(curve, t_hi, c_bar);
+                sens.add_log_forward(curve, t_lo, -c_bar);
                 continue;
             }
             L.set_drift(seg.drift);
@@ -711,8 +818,8 @@ namespace quantModeling::pde
             {
                 // drift = (ln F(t_hi) - ln F(t_lo)) / (tau1 - tau0).
                 const Real per = drift_bar / (seg.tau1 - seg.tau0);
-                sens.add_log_forward(t_hi, per);
-                sens.add_log_forward(t_lo, -per);
+                sens.add_log_forward(curve, t_hi, per);
+                sens.add_log_forward(curve, t_lo, -per);
             }
             seg.tape.states.clear();
         }
@@ -738,7 +845,7 @@ namespace quantModeling::pde
             Real dT = 0.0;
             for (std::size_t i = 0; i < u_bar.size(); ++i)
                 dT += u_bar[i] * (up[i] - dn[i]) / (2.0 * h);
-            sens.add_log_forward(T, dT);
+            sens.add_log_forward(curve, T, dT);
         }
         return sol;
     }

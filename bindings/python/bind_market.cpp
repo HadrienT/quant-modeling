@@ -247,10 +247,29 @@ static py::dict calibrate_sabr_slice_impl(
 // ── Stochastic-vol calibration: Heston on an implied-vol surface, then the
 //    SLV leverage on the Dupire grid of that same surface ───────────────────
 
+// The Hull-White rates of a Heston fit under stochastic rates (issue 616):
+// {mean_reversion, sigma, rho, rho_variance}; empty: deterministic rates.
+static std::optional<quantModeling::HullWhiteRatesForEquity>
+hull_white_rates_from_py(const std::map<std::string, double> &hw)
+{
+    if (hw.empty())
+        return std::nullopt;
+    const auto get = [&](const char *k)
+    {
+        const auto it = hw.find(k);
+        if (it == hw.end())
+            throw std::invalid_argument(std::string("hull_white: missing '") + k + "'");
+        return it->second;
+    };
+    return quantModeling::HullWhiteRatesForEquity{get("mean_reversion"), get("sigma"), get("rho"),
+                                                  get("rho_variance")};
+}
+
 static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
                                       const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols,
-                                      double spot, double rate, double dividend)
+                                      double spot, double rate, double dividend,
+                                      const std::map<std::string, double> &hull_white)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -264,7 +283,9 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
     HestonCalibration res;
     {
         py::gil_scoped_release release;
-        res = calibrate_heston(std::move(quotes), spot, rate, dividend);
+        const auto rates = hull_white_rates_from_py(hull_white);
+        res = rates ? calibrate_heston_hull_white(std::move(quotes), spot, rate, dividend, *rates)
+                    : calibrate_heston(std::move(quotes), spot, rate, dividend);
     }
 
     py::dict out;
@@ -292,7 +313,8 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
 // calibrated parameters give the calibration's own iv_rmse and iv_worst.
 static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols, double spot, double rate,
-                                      double dividend, const std::map<std::string, double> &heston)
+                                      double dividend, const std::map<std::string, double> &heston,
+                                      const std::map<std::string, double> &hull_white)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -316,7 +338,8 @@ static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const 
     std::vector<Real> errors;
     {
         py::gil_scoped_release release;
-        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend);
+        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend, {},
+                                               hull_white_rates_from_py(hull_white));
         errors = objective.implied_vol_errors(p);
     }
     double sum2 = 0.0, worst = 0.0;
@@ -524,6 +547,7 @@ static py::dict smile_to_py(const quantModeling::SmileEstimate &s)
     d["price_stderr"] = s.price_stderr;
     d["implied_vols"] = s.implied_vols;
     d["iv_stderr"] = s.iv_stderr;
+    d["absorbed"] = s.absorbed;
     return d;
 }
 
@@ -612,6 +636,67 @@ namespace
         out["pillars"] = pillars;
         return out;
     }
+
+    /// heston_closed_form_on_curve (#380): a Heston European on the
+    /// market's forward curve, with every risk the scripted Heston Monte
+    /// Carlo reports, labelled as it labels them.
+    py::dict heston_closed_form_on_curve_impl(const std::string &kind, double spot, double rate, double dividend,
+                                              const py::dict &heston, double strike, double maturity, double units,
+                                              const std::vector<double> &forward_times,
+                                              const std::vector<double> &forwards,
+                                              const std::vector<double> &forward_dfs)
+    {
+        using namespace quantModeling;
+        const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
+        const ForwardCurve c = curve ? *curve : ForwardCurve::flat(spot, rate, dividend);
+        HestonCurveClosedForm v;
+        if (kind == "stock")
+        {
+            // units x S(T): units DF F, linear in F
+            v.value = equity_forward(c, 0.0, maturity);
+            v.value.price *= units;
+            for (auto &e : v.value.sensitivity.log_forward)
+                e.second *= units;
+            for (auto &e : v.value.sensitivity.log_discount)
+                e.second *= units;
+            v.d2_log_forward = v.value.price;
+        }
+        else if (kind == "call" || kind == "put")
+        {
+            const auto at = [&](const char *k)
+            { return heston[k].cast<double>(); };
+            const HestonParams p{at("v0"), at("kappa"), at("theta"), at("xi"), at("rho")};
+            v = heston_vanilla(c, p, strike, maturity, kind == "call", units);
+        }
+        else
+            throw std::invalid_argument("heston_closed_form_on_curve: kind is call, put or stock");
+        const Real g1 = v.value.sensitivity.log_forward.front().second;
+        const auto [rho, dq] = curve_parallel_risks(v.value.sensitivity);
+        py::list pillars;
+        for (const PillarRisk &pr : curve_pillar_risks(c, v.value.sensitivity))
+        {
+            py::dict d;
+            d["label"] = pr.label;
+            d["value"] = pr.value;
+            pillars.append(d);
+        }
+        py::dict params;
+        const char *names[5] = {"v0", "kappa", "theta", "xi", "rho"};
+        for (int i = 0; i < 5; ++i)
+            params[names[i]] = v.d_params[i];
+        py::dict out;
+        out["price"] = v.value.price;
+        out["forward"] = c.forward(maturity);
+        out["discount"] = c.discount(maturity);
+        // F(T) moves with the spot, ln F(T) by d ln S
+        out["delta"] = g1 / spot;
+        out["gamma"] = (v.d2_log_forward - g1) / (spot * spot);
+        out["rho"] = rho;
+        out["dividend_risk"] = dq;
+        out["pillars"] = pillars;
+        out["heston"] = params;
+        return out;
+    }
 } // namespace
 
 void register_market(py::module_ &m)
@@ -650,6 +735,17 @@ void register_market(py::module_ &m)
           "forward and discount at maturity, rho and dividend_risk (parallel shifts) and pillars: "
           "[{label, value}] per pillar, zero[t] and div_yield[t] as the Monte Carlo's, summing to them.");
 
+    m.def("heston_closed_form_on_curve", &heston_closed_form_on_curve_impl, py::arg("kind"), py::arg("spot"),
+          py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("strike"), py::arg("maturity"),
+          py::arg("units") = 1.0, py::arg("forward_times") = std::vector<double>{},
+          py::arg("forwards") = std::vector<double>{}, py::arg("forward_dfs") = std::vector<double>{},
+          "A Heston European paid at `maturity` (#380): kind 'call' or 'put' (units x max(+-(S(T) - strike), 0), "
+          "the COS price on F(T) and DF(T)) or 'stock' (units x S(T)), on the market's forward curve (none: "
+          "flat at rate and dividend). Returns price, forward, discount, delta and gamma in the spot, rho and "
+          "dividend_risk (parallel), pillars [{label, value}] labelled as the Monte Carlo's zero[t] and "
+          "div_yield[t], and heston {v0, kappa, theta, xi, rho}: the price's derivatives, by central "
+          "differences of the closed form.");
+
     m.def("dupire_superbucket", &dupire_superbucket_impl, py::arg("slices"), py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("k_min"), py::arg("k_max"),
           py::arg("n_strikes"), py::arg("n_maturities"), py::arg("dV_dsigma_loc"),
@@ -666,12 +762,17 @@ void register_market(py::module_ &m)
           "(market/superbucket.hpp, essvi_superbucket; WP 30 E3).");
     m.def("calibrate_heston", &calibrate_heston_impl, py::arg("strikes"),
           py::arg("ttms"), py::arg("implied_vols"), py::arg("spot"), py::arg("rate"),
-          py::arg("dividend"),
+          py::arg("dividend"), py::arg("hull_white") = std::map<std::string, double>{},
           "Fit Heston (v0, kappa, theta, xi, rho) to an implied-vol surface by "
           "Levenberg-Marquardt on COS prices (market/heston_calibration.hpp). "
-          "iv_rmse / iv_worst are the exact implied-vol errors, in vol points.");
+          "iv_rmse / iv_worst are the exact implied-vol errors, in vol points. "
+          "hull_white = {mean_reversion, sigma, rho, rho_variance}: Heston under "
+          "those Hull-White rates, each quote priced by Grzelak-Oosterlee's "
+          "H1-HW approximation (calibrate_heston_hull_white); rho then stays "
+          "where the (S, v, r) correlation matrix is positive semi-definite.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
+          py::arg("hull_white") = std::map<std::string, double>{},
           "Implied-vol errors (model - market, vol points) of given Heston parameters on the surface "
           "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller.");
     m.def("rough_bergomi_iv_errors", &rough_bergomi_iv_errors_impl, py::arg("targets"), py::arg("xi_times"),

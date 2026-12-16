@@ -11,7 +11,7 @@ Three levels (CLAUDE.md, "Tests: three levels"):
       definition: the script library, tests/data), the GPU tests only when
       the change reaches them (all of them when it reaches src/gpu/ or the
       compiled-script kernel), the API tests that import a changed module (all of them when none does, as for a
-      router), and the front end's typecheck, lint and vitest when web/ changed;
+      router), and the front end's typecheck, lint, format and vitest when web/ changed;
   level 2, before opening a PR (--pr): the whole CPU suite, the whole GPU suite
       when the change reaches the CUDA code (the CI has no GPU), the whole
       pytest when the API, the bindings or the library changed;
@@ -348,6 +348,20 @@ def reaches_kernels(build: Path, changed: list[str]) -> bool:
     return any(ninja_deps(build, t) & absolute for t in targets)
 
 
+def prune_kernel_cache(build: Path, console: "Console") -> None:
+    """Before the GPU suite, the kernel cache's clean-up (issue #620): the
+    cubins of older builds of the embedded script kernel that nothing read
+    for a week are removed, and a cold cache is announced -- every script
+    test then compiles its kernels again, which multiplies the suite's
+    time by about five."""
+    tool = build / "qm_kernel_cache"
+    if not tool.exists():
+        return
+    r = run([str(tool), "prune", "7"])
+    for line in r.stdout.splitlines():
+        console.say(f"GPU: {line}")
+
+
 def script_tests(changed: list[str]) -> set[str]:
     """The tests of the repository's scripts (scripts/tests/) a change
     reaches: a changed test itself, for scripts/<name>.py the tests named
@@ -430,7 +444,7 @@ INDENT = "     "  # a failure's output, under its "FAILED" line
 @dataclass
 class Step:
     name: str
-    kind: str  # build, ctest, pytest, vitest, tsc, eslint: how to read its output
+    kind: str  # build, ctest, pytest, vitest, tsc, eslint, prettier: how to read its output
     cmd: list[str]
 
 
@@ -665,6 +679,20 @@ def parse_tsc(lines: list[str], rc: int) -> Outcome:
     return Outcome(f"{errors} error(s)", [Failure("", trim(lines))])
 
 
+def parse_prettier(lines: list[str], rc: int) -> Outcome:
+    files = [
+        l.split("]", 1)[1].strip()
+        for l in lines
+        if l.startswith("[warn] ") and not l.startswith("[warn] Code style")
+    ]
+    if rc == 0:
+        return Outcome("ok", [])
+    return Outcome(
+        f"{len(files)} file(s) not formatted (npm --prefix web run format)",
+        [Failure("", trim(lines))],
+    )
+
+
 ESLINT_RE = re.compile(r"✖ (\d+) problems? \((\d+) errors?, (\d+) warnings?\)")
 
 
@@ -725,6 +753,7 @@ PARSERS = {
     "vitest": parse_vitest,
     "tsc": parse_tsc,
     "eslint": parse_eslint,
+    "prettier": parse_prettier,
 }
 
 
@@ -1022,7 +1051,7 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
     steps: list[Step] = []
     if cpp_changed:
         targets = ["quantModeling_tests"] + (
-            ["quantModeling_gpu_tests"] if has_gpu_build else []
+            ["quantModeling_gpu_tests", "qm_kernel_cache"] if has_gpu_build else []
         )
         if not args.dry_run:
             b = Step(
@@ -1087,6 +1116,9 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
             gpu_sources, gpu_all = affected_tests(
                 build, "quantModeling_gpu_tests.dir", changed
             )
+            selected = gpu_all or reaches_kernels(build, changed) or gpu_sources
+            if selected and not args.dry_run:
+                prune_kernel_cache(build, console)
             if gpu_all or reaches_kernels(build, changed):
                 console.say(
                     "GPU: the change reaches the CUDA code -- the whole GPU suite"
@@ -1115,10 +1147,12 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
     web = [c for c in changed if c.startswith("web/")]
     if web:
         npm = ["npm", "--prefix", "web", "run", "-s"]
-        console.say("web: typecheck, lint and vitest")
+        console.say("web: typecheck, lint, format and vitest")
         steps += [
             Step("web typecheck", "tsc", npm + ["typecheck"]),
             Step("web lint", "eslint", npm + ["lint"]),
+            # The CI's web job runs it first: PR #628 failed there alone.
+            Step("web format", "prettier", npm + ["format:check"]),
             Step("web tests", "vitest", npm + ["test"]),
         ]
 

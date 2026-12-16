@@ -387,6 +387,7 @@ def _smile_out(
         model_iv=_finite(s["implied_vols"]),
         iv_stderr=_finite(s["iv_stderr"]),
         market_iv=market_iv,
+        absorbed=s.get("absorbed", 0.0),
     )
 
 
