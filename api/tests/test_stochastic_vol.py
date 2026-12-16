@@ -278,6 +278,28 @@ def test_nothing_is_dropped_or_said_within_the_forwards():
     assert sv.horizon_warning(market, "heston") is None
 
 
+def test_a_curve_continued_on_the_index_keeps_the_fit_on_the_listed_expiries():
+    """#684: SPY's curve runs to ^SPX's last expiry, the Heston fit stays on
+    SPY's own listed expiries (the maintainer's choice of 2026-12-16)."""
+    from app import chain_iv
+
+    market = _curve_market(4.018)
+    market.extension = chain_iv.ProxyExtension(
+        proxy="^SPX",
+        anchor=2.1014,
+        ttms=(3.021, 4.018),
+        basis=0.0,
+        expense_ratio=0.000945,
+    )
+    _, ttms, _ = sv.heston_targets(market)
+    assert set(ttms) == {0.5, 1.0, 2.0047}
+    assert sv.forward_horizon(market) == 2.1014
+    assert sv.fit_horizon(market) == 2.1014
+    message = sv.horizon_warning(market, "slv")["message"]
+    assert "3.02y, 4.02y" in message and "^SPX" in message
+    assert "held flat" not in message
+
+
 def test_legacy_has_no_forward_horizon():
     """Under legacy the market has no forward curve: every slice is fitted."""
     market = _curve_market(None)

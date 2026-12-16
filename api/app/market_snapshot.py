@@ -21,7 +21,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 import quantmodeling as qm
 
@@ -156,6 +156,9 @@ class LocalVolMarket:
     #: the horizon, for what still reads scalars (several underlyings,
     #: Hull-White); a closed form reads the curve at its expiry (F6).
     curve: Optional["chain_iv.MarketCurve"] = None
+    #: chain_iv only: how `curve` was continued past the ticker's last listed
+    #: expiry on its index's forwards (D2: SPY on ^SPX, #684), else None.
+    extension: Optional["chain_iv.ProxyExtension"] = None
 
     def curve_kwargs(self) -> Dict[str, List[float]]:
         """The module's forward_times / forwards / forward_dfs arguments:
@@ -348,7 +351,7 @@ def _iv_chain(ticker: str, load: "db.ChainIvLoad", spot: float) -> _Chain:
             )
         if proxy_load is not None:
             proxy_rows, proxy_fp, _ = _iv_rows(proxy, proxy_load)
-            expiries = read_store(db.options_chain_iv_expiries, ticker, snap)
+            expiries, _ = market_expiries(ticker, snap)
             if expiries:
                 quotes = chain_iv.carried_onto(
                     proxy_rows, chain_iv.CarryCurve.of(expiries, spot)
@@ -458,6 +461,46 @@ def read_store(fn, *args):
         ) from exc
 
 
+def market_expiries(
+    ticker: str, snap: date
+) -> Tuple[list, Optional["chain_iv.ProxyExtension"]]:
+    """A ticker's accepted expiries of options.chain_iv_expiries on `snap`:
+    its market forwards and discounts. A fund with a European index proxy
+    (D2: SPY on ^SPX) is continued past its last listed expiry on the
+    index's forwards less the fund's fee (chain_iv.extended_by_proxy,
+    #684), so its curve reaches the index's last expiry; the extension is
+    returned with them, None when there is none."""
+    expiries = read_store(db.options_chain_iv_expiries, ticker, snap)
+    proxy = chain_iv.EUROPEAN_PROXY.get(ticker)
+    if not expiries or proxy is None:
+        return expiries, None
+    proxy_expiries = read_store(db.options_chain_iv_expiries, proxy, snap)
+    return chain_iv.extended_by_proxy(
+        expiries, proxy_expiries or [], proxy, chain_iv.EXPENSE_RATIO.get(ticker, 0.0)
+    )
+
+
+def extension_warning(
+    ticker: str, snap: date, ext: "chain_iv.ProxyExtension"
+) -> Dict[str, str]:
+    """The response's note that a fund's forward curve runs past its last
+    listed expiry on its index's (market_expiries)."""
+    listed = ", ".join(f"{t:.2f}y" for t in ext.ttms)
+    basis = f"{ext.basis * 1e4:+.0f} bp" if ext.basis == ext.basis else "not measured"
+    return {
+        "code": "forward_extended_by_proxy",
+        "severity": "info",
+        "message": (
+            f"{ticker}'s listed options end at {ext.anchor:.2f}y on "
+            f"{snap.isoformat()}. Past it, its forward curve follows "
+            f"{ext.proxy}'s parity forwards ({listed}), less {ticker}'s "
+            f"{ext.expense_ratio:.4%} a year expense ratio, from {ticker}'s "
+            f"own forward at {ext.anchor:.2f}y (ln F/S {basis} from "
+            f"{ext.proxy}'s there), and {ext.proxy}'s discounts."
+        ),
+    }
+
+
 #: The horizon a market is fitted to when the caller names none (a display,
 #: not a product): one year.
 DEFAULT_HORIZON_YEARS = 1.0
@@ -530,9 +573,10 @@ def _local_vol_market(
 
     carry = None
     curve = None
+    extension = None
     typed_rate = rate
     if data == "chain_iv":
-        expiries = read_store(db.options_chain_iv_expiries, ticker, snap)
+        expiries, extension = market_expiries(ticker, snap)
         if not expiries:
             raise MarketDataUnavailable(
                 f"no accepted expiry for '{ticker}' on {snap.isoformat()} in "
@@ -709,6 +753,8 @@ def _local_vol_market(
                     ),
                 }
             )
+        if extension is not None:
+            warnings.append(extension_warning(ticker, snap, extension))
         if carry.typed:
             warnings.append(
                 {
@@ -771,6 +817,7 @@ def _local_vol_market(
         carry=carry,
         expiries=tuple(expiries) if carry is not None else (),
         curve=curve,
+        extension=extension,
     )
 
 
