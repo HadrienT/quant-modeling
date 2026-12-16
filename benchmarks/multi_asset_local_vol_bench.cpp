@@ -1,6 +1,7 @@
 // The Pricing page's default request of a product on several underlyings
 // under model 'auto' (issue #615): local vol on three Dupire surfaces, the
-// adjoint risks on the CPU tape -- the only engine that takes this model.
+// adjoint risks on the CPU tape (the fallback without a GPU) or, in mode
+// `gpu`, on the GPU's per-path adjoint (#644).
 //
 // The himalaya of the product library, three underlyings, each on a
 // 100 x 50 Dupire grid (market_snapshot.py's N_STRIKES x N_MATURITIES)
@@ -19,7 +20,7 @@
 // the backward sweep to the mark, the sweep to the parameters) and counts
 // the tape's nodes per path. `gpu` runs the same request on the GPU's
 // per-path adjoint (#644; `threads` unused). `budget_ms` > 0 makes it a gate: the exit
-// status is 1 when the median exceeds it (scripts/page_budget.sh).
+// status is 1 when the median exceeds it (scripts/page_budget.py).
 
 #include <algorithm>
 #include <chrono>
