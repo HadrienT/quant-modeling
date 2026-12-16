@@ -142,9 +142,11 @@ namespace quantModeling::scripting::ir
             case Op::Phi:
             case Op::FuzzyPhi:
             case Op::FuzzyPhiPay:
-            case Op::GridAccum:
             case Op::GridLevAccum:
                 id = b.raw(in.op, m(in.a), m(in.b), m(in.c));
+                break;
+            case Op::GridAccum: // x: the asset whose grid (#644)
+                id = b.raw(in.op, m(in.a), m(in.b), m(in.c), in.x);
                 break;
             case Op::GridAccumDir:
             case Op::GridSlopeAccumDir:

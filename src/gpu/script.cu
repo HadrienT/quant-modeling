@@ -182,11 +182,23 @@ namespace quantModeling::gpu
             v.divs = mem.put(dm.divs);
             v.vols = mem.put(dm.vols);
             v.heston = dm.heston;
-            v.grid = {mem.put(dm.K), static_cast<int>(dm.K.size()), mem.put(dm.T_grid),
-                      static_cast<int>(dm.T_grid.size()), mem.put(dm.grid)};
-            // the strike nodes' slope coefficients, computed once (issue #419)
-            v.grid.slope = mem.put(mc::GridView<Real>{dm.K.data(), static_cast<int>(dm.K.size()), nullptr, 0, nullptr}
-                                       .node_slopes());
+            // Asset 0's grid (the one grid but under local vol on several
+            // assets, #644, where the others follow it in K, T_grid and grid).
+            v.grid = {mem.put(dm.K), dm.nK_of(0), mem.put(dm.T_grid), dm.nT_of(0), mem.put(dm.grid)};
+            // the strike nodes' slope coefficients, computed once (issue #419),
+            // each grid's from its own strikes
+            {
+                std::vector<double> slopes;
+                std::size_t k0 = 0;
+                for (int a = 0; a < dm.n_grids(); ++a)
+                {
+                    const std::vector<double> s_a =
+                        mc::GridView<Real>{dm.K.data() + k0, dm.nK_of(a), nullptr, 0, nullptr}.node_slopes();
+                    slopes.insert(slopes.end(), s_a.begin(), s_a.end());
+                    k0 += static_cast<std::size_t>(dm.nK_of(a));
+                }
+                v.grid.slope = mem.put(slopes);
+            }
             v.t = mem.put(dm.t);
             v.draws = mem.put(dm.draws);
             v.event = mem.put(dm.event);
@@ -644,6 +656,7 @@ namespace quantModeling::gpu
             u.grid_nT = v.grid.nT;
             u.grid_slope = v.grid.slope;
             u.grid0 = l.th_grid;
+            u.grid_table = data.grid_table.empty() ? nullptr : mem.put(data.grid_table);
             u.controls = req.controls;
             // On a forward curve (WP 32 F4) the host's rows: the curve's
             // factors, as the CPU model computes them.
@@ -765,6 +778,11 @@ namespace quantModeling::gpu
                 if (req.program && req.program->has_forward)
                     throw InvalidInput("GPU: fwd() needs the kernels compiled from the IR, and they are not "
                                        "available here (" +
+                                       why + ")");
+                // Local vol on several assets is stepped by the IR alone (#644).
+                if (req.model->kind == DeviceModel::Kind::LocalVol && req.model->n_assets > 1)
+                    throw InvalidInput("GPU: local vol on several underlyings needs the kernels compiled from the "
+                                       "IR, and they are not available here (" +
                                        why + ")");
                 out.note = "interpreted bytecode (" + why + ")";
                 return out;
@@ -1182,6 +1200,9 @@ namespace quantModeling::gpu
             path.n_pillars = layout.n_pillars;
             if (layout.n_pillars > 0)
                 path.pillar_adjoints = mem.alloc<double>(urows * static_cast<std::size_t>(layout.n_pillars));
+            // Time-major rows for one grid; several assets' grids (#644) keep
+            // the risks' order (the identity: the same sums, in a row's other
+            // place).
             GridOrder order;
             if (layout.th_grid >= 0 && !req.model->grid.empty() &&
                 static_cast<long>(path.grid0) + static_cast<long>(path.grid_nK) * path.grid_nT == n_params)

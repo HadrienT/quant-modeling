@@ -91,6 +91,9 @@ namespace quantModeling::scripting::ir
                                    "are first order)");
             if (in.op == Op::GridAccum)
             {
+                if (in.x != 0.0)
+                    throw InvalidInput("script IR: no second order through the grids of several assets (local vol "
+                                       "on several underlyings: first order only)");
                 // The statement adds a w_n(S) to node n's adjoint, the
                 // weights being functions of the spot (C¹, §14.15): its
                 // tangent adds a' w_n + a w_n'(S) S' to the node's entry in
@@ -216,7 +219,7 @@ namespace quantModeling::scripting::ir
                     case Op::GridVol:
                     case Op::GridLev:
                         if (ta >= 0)
-                            t = b.mul(b.value(in.op == Op::GridVol ? Op::GridSlope : Op::GridLevSlope, A, B), ta);
+                            t = b.mul(b.value(in.op == Op::GridVol ? Op::GridSlope : Op::GridLevSlope, A, B, in.x), ta);
                         break;
                     case Op::CurveShift: // coef [slot = direction's pillar], dirs[d] = x + slot
                     {
@@ -227,7 +230,7 @@ namespace quantModeling::scripting::ir
                     }
                     case Op::GridSlope: // of an adjoint block: the curvature (C¹ grid, §14.16)
                         if (ta >= 0)
-                            t = b.mul(b.value(Op::GridCurv, A, B), ta);
+                            t = b.mul(b.value(Op::GridCurv, A, B, in.x), ta);
                         break;
                     case Op::Phi:
                         if (ta >= 0 || tb >= 0)
@@ -612,8 +615,8 @@ namespace quantModeling::scripting::ir
                             break;
                         }
                         case Op::GridVol:
-                            accumulate(in.a, b_.mul(a, b_.value(Op::GridSlope, A, B)));
-                            b_.raw(Op::GridAccum, a, A, B);
+                            accumulate(in.a, b_.mul(a, b_.value(Op::GridSlope, A, B, in.x)));
+                            b_.raw(Op::GridAccum, a, A, B, in.x); // x: the asset's grid (#644)
                             break;
                         case Op::GridLev:
                             accumulate(in.a, b_.mul(a, b_.value(Op::GridLevSlope, A, B)));
@@ -687,11 +690,7 @@ namespace quantModeling::scripting::ir
         {
             Frame f;
             f.theta = data.theta.data();
-            f.grid_K = model.K.data();
-            f.grid_nK = static_cast<int>(model.K.size());
-            f.grid_T = model.T_grid.data();
-            f.grid_nT = static_cast<int>(model.T_grid.size());
-            f.grid0 = l.th_grid;
+            set_grids(f, l, data, model);
             return f;
         }
     } // namespace

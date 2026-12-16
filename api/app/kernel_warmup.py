@@ -82,10 +82,11 @@ def page_requests() -> Tuple[str, List[dict]]:
 
 
 #: The models the pricing page offers a library product with that the GPU
-#: runs, by its number of underlyings (rough Bergomi and Hull-White, and
-#: local vol on several underlyings, run on the CPU: no kernel to build).
+#: runs, by its number of underlyings (rough Bergomi and Hull-White run on
+#: the CPU: no kernel to build). Local vol on several underlyings runs on
+#: the GPU since #644, one Dupire grid per asset.
 LIBRARY_MODELS = {1: ("black_scholes", "local_vol", "heston", "slv")}
-LIBRARY_MODELS_MULTI = ("black_scholes",)
+LIBRARY_MODELS_MULTI = ("black_scholes", "local_vol")
 #: The page's requests: greeks by default, without, and with second order.
 LIBRARY_VARIANTS = (("aad", False), ("none", False), ("aad", True))
 #: The models `auto` picks for a product on a ticker with a stored smile
@@ -248,6 +249,14 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                                 for j in range(n)
                             ],
                         )
+                        if model == "local_vol":
+                            # one grid per asset, as pricing_service sends
+                            # them; their sizes are data
+                            kw.update(
+                                K_grids=[strikes] * n,
+                                T_grids=[tenors] * n,
+                                sigma_loc_flats=[sigma] * n,
+                            )
                     elif model in ("local_vol", "slv"):
                         kw.update(K_grid=strikes, T_grid=tenors)
                         kw.update(
