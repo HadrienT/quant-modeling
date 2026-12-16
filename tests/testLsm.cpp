@@ -353,7 +353,8 @@ namespace quantModeling
     // Issue #685: the compiled pilot stops a branch exercised at e at the
     // first later event whose state an earlier run already took to the end
     // (the never-exercised run's, or an exercised branch's that paid nothing
-    // more); the tree evaluator's pilot runs every branch to the end. Both
+    // more); since #692 the tree evaluator's pilot does too, and
+    // exercise_pilot_every_branch runs every branch to the end. All three
     // give every value to the bit -- on the library's daily American put and
     // call (exercise() reached out of the money too, ignored there by the
     // script), a chooser whose decision is read at maturity, an issuer's call
@@ -392,7 +393,8 @@ namespace quantModeling
                 allocate_scenario(path, compiled.defline(), model->n_underlyings());
                 std::vector<double> gauss(std::max<std::size_t>(dim, 1));
                 PhiloxGaussianSource source(11);
-                const auto a = compiled.make_pilot_state(), b = tree.make_pilot_state();
+                const auto a = compiled.make_pilot_state(), b = tree.make_pilot_state(),
+                           c = tree.make_pilot_state();
                 std::size_t opportunities = 0, changed = 0;
                 for (std::uint64_t p = 0; p < 400; ++p)
                 {
@@ -400,17 +402,28 @@ namespace quantModeling
                     for (std::size_t d = 0; d < dim; ++d)
                         gauss[d] = source.next();
                     model->generate_path(std::span<const double>(gauss.data(), dim), path);
-                    const ExercisePilotPath x = compiled.exercise_pilot(path, *a), y = tree.exercise_pilot(path, *b);
-                    EXPECT_EQ(x.never, y.never) << script;
-                    ASSERT_EQ(x.opportunities.size(), y.opportunities.size()) << script;
-                    for (std::size_t k = 0; k < x.opportunities.size(); ++k)
+                    const ExercisePilotPath x = compiled.exercise_pilot(path, *a),
+                                            y = tree.exercise_pilot_every_branch(path, *c),
+                                            z = tree.exercise_pilot(path, *b);
+                    for (const ExercisePilotPath *w : {&x, &z})
                     {
-                        EXPECT_EQ(x.opportunities[k].event, y.opportunities[k].event);
-                        EXPECT_EQ(x.opportunities[k].exercised, y.opportunities[k].exercised)
-                            << "path " << p << ", decision " << k << (fuzzy ? ", fuzzy\n" : ", hard\n") << script;
-                        EXPECT_EQ(x.opportunities[k].regressors, y.opportunities[k].regressors);
-                        changed += x.opportunities[k].exercised != x.never ? 1 : 0;
+                        const char *pilot = w == &x ? "compiled" : "tree";
+                        EXPECT_EQ(w->never, y.never) << pilot << "\n"
+                                                     << script;
+                        ASSERT_EQ(w->opportunities.size(), y.opportunities.size()) << pilot << "\n"
+                                                                                   << script;
+                        EXPECT_EQ(w->n_regressors, y.n_regressors) << pilot;
+                        EXPECT_EQ(w->regressors, y.regressors) << pilot;
+                        for (std::size_t k = 0; k < w->opportunities.size(); ++k)
+                        {
+                            EXPECT_EQ(w->opportunities[k].event, y.opportunities[k].event);
+                            EXPECT_EQ(w->opportunities[k].exercised, y.opportunities[k].exercised)
+                                << pilot << ", path " << p << ", decision " << k << (fuzzy ? ", fuzzy\n" : ", hard\n")
+                                << script;
+                        }
                     }
+                    for (std::size_t k = 0; k < x.opportunities.size(); ++k)
+                        changed += x.opportunities[k].exercised != x.never ? 1 : 0;
                     opportunities += x.opportunities.size();
                 }
                 EXPECT_GT(changed, 0u) << script;

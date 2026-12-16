@@ -90,16 +90,21 @@ namespace quantModeling::scripting
 
     bool ExercisePolicy::decide(std::size_t event, const std::vector<double> &regressors) const
     {
+        return decide(event, regressors.data(), regressors.size());
+    }
+
+    bool ExercisePolicy::decide(std::size_t event, const double *regressors, std::size_t n) const
+    {
         const auto it = by_event.find(event);
         if (it == by_event.end())
             return false;
-        if (regressors.size() != it->second.mean.size())
+        if (n != it->second.mean.size())
             throw InvalidInput("exercise(): the number of regressors changed between the pilot and the pricing");
         const ExerciseRegression &reg = it->second;
-        for (std::size_t i = 0; i < reg.lo.size() && i < regressors.size(); ++i)
+        for (std::size_t i = 0; i < reg.lo.size() && i < n; ++i)
             if (regressors[i] < reg.lo[i] || regressors[i] > reg.hi[i])
                 return false; // outside where the rule was fitted
-        const double g = reg.gain(regressors);
+        const double g = reg.gain(regressors, n);
         return issuer ? g < 0.0 : g > 0.0;
     }
 

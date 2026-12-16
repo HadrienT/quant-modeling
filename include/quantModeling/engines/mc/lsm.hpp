@@ -142,20 +142,16 @@ namespace quantModeling
             }
         if (n_members == 0)
             return report; // no pilot path ever reached an exercise date
+        // The regressors' count: a path's own is the same at every date
+        // (exercise_pilot), and every path's must be the first one's that
+        // reached a date.
         std::size_t n = 0;
-        {
-            // As before: the first member of the earliest date.
-            std::size_t earliest = n_events, p_first = 0, k_first = 0;
-            for (std::size_t p = 0; p < pilot.size(); ++p)
-                for (std::size_t k = 0; k < pilot[p].opportunities.size(); ++k)
-                    if (pilot[p].opportunities[k].event < earliest)
-                    {
-                        earliest = pilot[p].opportunities[k].event;
-                        p_first = p;
-                        k_first = k;
-                    }
-            n = pilot[p_first].opportunities[k_first].regressors.size();
-        }
+        for (const ExercisePilotPath &path : pilot)
+            if (!path.opportunities.empty())
+            {
+                n = path.n_regressors;
+                break;
+            }
         report.regressors = n;
         std::vector<std::size_t> begin(n_events + 1, 0);
         for (const ExercisePilotPath &path : pilot)
@@ -169,16 +165,19 @@ namespace quantModeling
         for (std::size_t p = 0; p < pilot.size(); ++p)
         {
             never[p] = pilot[p].never;
-            for (const auto &opp : pilot[p].opportunities)
+            const ExercisePilotPath &path = pilot[p];
+            if (!path.opportunities.empty() && path.n_regressors != n)
+                throw InvalidInput("exercise(): the number of regressors changed between two dates");
+            for (std::size_t k = 0; k < path.opportunities.size(); ++k)
             {
-                if (opp.regressors.size() != n)
-                    throw InvalidInput("exercise(): the number of regressors changed between two dates");
+                const auto &opp = path.opportunities[k];
                 const std::size_t m = fill[opp.event]++;
                 member_path[m] = static_cast<std::uint32_t>(p);
                 member_exercised[m] = opp.exercised;
-                std::copy(opp.regressors.begin(), opp.regressors.end(), member_regressors.begin() + m * n);
+                std::copy_n(path.regressors_of(k), n, member_regressors.begin() + static_cast<std::ptrdiff_t>(m * n));
             }
             std::vector<ExercisePilotPath::Opportunity>().swap(pilot[p].opportunities);
+            std::vector<double>().swap(pilot[p].regressors);
         }
 
         const int degree = settings.degree > 0 ? settings.degree : (report.regressors <= 2 ? 3 : 2);
