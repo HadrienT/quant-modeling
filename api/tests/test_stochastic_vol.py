@@ -177,6 +177,8 @@ def test_the_leverage_is_calibrated_by_the_fokker_planck_pde(monkeypatch):
     assert seen["steps_per_year"] == sv.SLV_PDE_STEPS_PER_YEAR == 200
     # 400 spot cells, the leverage kept on every second node (#652)
     assert seen["x_intervals"] == sv.SLV_PDE_X_INTERVALS == 400
+    # one corrector pass: the leverage second order in the step (#694)
+    assert seen["corrector_iterations"] == sv.SLV_PDE_CORRECTOR_ITERATIONS == 1
     assert fit.leverage_K_grid == (90.0, 110.0)
     assert fit.leverage_flat == (1.0, 1.0, 5.0, 5.0)
     assert fit.leverage_T_grid == (0.0, 1.0)

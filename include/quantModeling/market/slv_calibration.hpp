@@ -216,6 +216,9 @@ namespace quantModeling
         Real steps_per_year = 80.0;
         Real leverage_floor = 1e-3;
         Real leverage_cap = 5.0;
+        /// pde::SlvPdeSettings::corrector_iterations: 1 makes the leverage
+        /// second order in the step instead of first, at two solves a step
+        /// (#694; the site takes 1).
         std::size_t corrector_iterations = 0;
         Real douglas_theta = 0.5;
         Real time_power = 2.0;
