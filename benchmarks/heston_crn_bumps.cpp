@@ -12,6 +12,13 @@
 //
 //   qm_heston_crn_bumps [paths=65536] [steps_per_year=365] [case=moderate|spy] [device=cpu|gpu]
 //
+//   qm_heston_crn_bumps [paths] [steps_per_year] timing [device] [k_points=200] [t_points=200]
+//
+// timing (#659): the wall time of one pricing, repeated, under Heston and
+// under SLV with a unit leverage on a k_points x t_points grid (the site's
+// PDE leverage is about 200 x 200), then of the ten CRN-bumped pricings:
+// what a bumped SLV pricing costs beyond the kernel.
+//
 // device=gpu runs every pricing, the bumped ones included, on the GPU's
 // price kernel (#640): the same Sobol replicates, so the same values within
 // the CPU/GPU tolerance.
@@ -52,6 +59,60 @@ namespace
         dn.*f = x - step;
         return (cos_call(up) - cos_call(dn)) / (2.0 * step);
     }
+
+    int timing(int paths, int steps, const std::string &device, int nk, int nt)
+    {
+        const HestonParams h{0.0485, 3.314, 0.0374, 1.377, -0.70};
+        const ValuationContext ctx{Date::from_iso("2024-06-03")};
+        const ScriptedProduct<Real> product("2025-06-03\n    pays max(spot() - 100, 0)\n", ctx);
+        PricingSettings s;
+        s.mc_paths = paths;
+        s.mc_seed = 1;
+        s.mc_sampler = SamplerKind::Sobol;
+        s.mc_device = device == "gpu" ? ComputeDevice::Gpu : ComputeDevice::Cpu;
+        ThreadPool pool;
+        pool.start_on_demand(std::min(7u, std::max(1u, std::thread::hardware_concurrency()) - 1));
+        std::printf("timing: %d paths, %d steps/yr, %s, SLV grid %d x %d\n", paths, steps, device.c_str(), nk, nt);
+        for (const char *model : {"heston", "slv"})
+        {
+            scripting::ScriptModelSpec spec;
+            spec.model = model;
+            spec.spot = S;
+            spec.rate = r;
+            spec.heston = h;
+            spec.max_dt = 1.0 / steps;
+            if (spec.model == "slv")
+            {
+                for (int i = 0; i < nk; ++i)
+                    spec.K_grid.push_back(S * std::exp(-2.0 + 4.0 * i / (nk - 1)));
+                for (int j = 0; j < nt; ++j)
+                    spec.T_grid.push_back(2.0 * (j + 1) / nt);
+                spec.leverage_flat.assign(static_cast<std::size_t>(nk) * nt, 1.0);
+            }
+            for (int rep = 0; rep < 4; ++rep)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                auto m = scripting::make_script_model<Real>(spec);
+                const auto t1 = std::chrono::steady_clock::now();
+                const SimulationMCResult res = simulate_script(product, *m, s, &pool);
+                const auto t2 = std::chrono::steady_clock::now();
+                std::printf("  %-6s pricing %d: model %.1f ms, simulate %.1f ms, npv %.6f on the %s\n", model, rep,
+                            std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                            std::chrono::duration<double, std::milli>(t2 - t1).count(), res.npv(),
+                            res.device.c_str());
+            }
+            std::string why;
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto crn = variance_parameter_risks_crn(product, spec, s, &pool, why, VarianceBumpSizes{});
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (crn)
+                std::printf("  %-6s CRN risks: %d pricings, %.1f ms (%.1f ms each) on the %s\n", model, crn->pricings, ms,
+                            ms / crn->pricings, crn->device.c_str());
+            else
+                std::printf("  %-6s CRN risks refused: %s\n", model, why.c_str());
+        }
+        return 0;
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -60,6 +121,8 @@ int main(int argc, char **argv)
     const int steps = argc > 2 ? std::atoi(argv[2]) : 365;
     const std::string which = argc > 3 ? argv[3] : "moderate";
     const std::string device = argc > 4 ? argv[4] : "cpu";
+    if (which == "timing")
+        return timing(paths, steps, device, argc > 5 ? std::atoi(argv[5]) : 200, argc > 6 ? std::atoi(argv[6]) : 200);
 
     // moderate: 2 kappa theta / xi^2 = 0.42 (#311's comment: the flat SLV
     // of qm_gpu_risk_bench); spy: SPY's fit, ratio 0.13 (#317).

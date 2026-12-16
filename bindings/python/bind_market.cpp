@@ -786,12 +786,13 @@ void register_market(py::module_ &m)
            const std::vector<double> &K_grid, const std::vector<double> &T_grid,
            const std::vector<double> &sigma_loc_flat, const std::vector<double> &forward_times,
            const std::vector<double> &forwards, const std::vector<double> &forward_dfs, std::size_t x_intervals,
-           std::size_t v_intervals, double steps_per_year)
+           std::size_t v_intervals, double steps_per_year, double x_concentration)
         {
             using namespace quantModeling;
             const HestonParams h = heston_from_py(heston);
             SLVPdeCalibrationSettings settings;
             settings.x_intervals = x_intervals;
+            settings.x_concentration = x_concentration;
             settings.v_intervals = v_intervals;
             settings.steps_per_year = steps_per_year;
             SLVLeverageGrid grid;
@@ -817,8 +818,10 @@ void register_market(py::module_ &m)
         py::arg("x_intervals") = quantModeling::SLVPdeCalibrationSettings{}.x_intervals,
         py::arg("v_intervals") = quantModeling::SLVPdeCalibrationSettings{}.v_intervals,
         py::arg("steps_per_year") = quantModeling::SLVPdeCalibrationSettings{}.steps_per_year,
+        py::arg("x_concentration") = quantModeling::SLVPdeCalibrationSettings{}.x_concentration,
         "The SLV leverage by the forward Fokker-Planck PDE (WP 33 P4, #456): deterministic, no seed. The same "
-        "dict as calibrate_slv_leverage (its own K and T grids, a staircase in T).");
+        "dict as calibrate_slv_leverage (its own K and T grids, a staircase in T). x_concentration: the x "
+        "grid's sinh concentration around the spot, a share of the horizon's sd (#662).");
 
     m.def("calibrate_slv_leverage", &calibrate_slv_leverage_impl, py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("K_grid"),

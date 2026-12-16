@@ -43,13 +43,17 @@ const VIEWPORTS = [
 						if (el.closest("details:not([open]) > :not(summary)")) continue;
 						if (!(r.width && r.right > vw + 1) || getComputedStyle(el).position === "fixed")
 							continue;
-						// clipped by a box that ends inside the page (the editor's
-						// scroller, a truncated line): it does not widen the page
+						// inside a horizontally scrolling row (a tab bar, a table's
+						// box), or clipped by a box that ends inside the page (a
+						// truncated line): it does not widen the page; the scroller
+						// itself is still checked
 						let clipped = false;
-						for (let a = el.parentElement; a && !clipped; a = a.parentElement)
+						for (let a = el.parentElement; a && !clipped; a = a.parentElement) {
+							const ox = getComputedStyle(a).overflowX;
 							clipped =
-								/(auto|scroll|hidden|clip)/.test(getComputedStyle(a).overflowX) &&
-								a.getBoundingClientRect().right <= vw + 1;
+								/(auto|scroll)/.test(ox) ||
+								(/(hidden|clip)/.test(ox) && a.getBoundingClientRect().right <= vw + 1);
+						}
 						if (!clipped) out.push(`${el.tagName.toLowerCase()} right=${Math.round(r.right)}`);
 					}
 					return out.slice(0, 5);

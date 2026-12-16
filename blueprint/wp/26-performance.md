@@ -770,6 +770,20 @@ P0, since a displayed figure must be defensible.
 | twin-win (separate) | -0.03 / 5.4% / 9.3% | -0.35 / 3.1% / 6.8% | -3.70 / 1.8% / -0.0% | -12.57 / 3.0% / -1.5% | -23.77 / 4.7% / -0.8% | -49.21 / 8.6% / 0.2% |
 | up-and-out-call (knock-out) | -0.04 / 26.1% / -2.7% | -1.06 / 14.1% / -0.9% | -11.50 / 10.3% / 1.1% | -36.64 / 16.0% / 4.9% | -66.86 / 26.2% / 8.7% | -133.60 / 52.4% / 15.5% |
 
+  - **Correction (2026-12-16, batch 13).** The "errors of one hard run"
+    above are the sd of one 2^16-point run, about ten times the error the
+    page shows under local vol, where multilevel Monte Carlo prices to a
+    relative target (mlmc_rel_eps x price): for a cheap product the
+    half-an-error rule is then far too loose. The down-and-in put, put to
+    `joint` at 0.3 % by this table, priced +0.0074 (+0.37 %, 3.4 page
+    errors per run, z = 10.5 over 12 seeds) above the exact 1.99382 of the
+    qmharness case `prod_down-and-in-put_local_vol_flat`; unsmoothed,
+    +0.00004. It is back to `separate` (eps 0.3 % kept for its greeks).
+    The other `joint` products, against an unsmoothed run in page errors:
+    accumulator -1.4, bonus certificate -0.5, barrier reverse convertible
+    -0.4. Re-deriving the split in the page's error is #676. The
+    accumulator, which misses the half-an-error rule in the page's error,
+    is back to `separate` too (maintainer's decision, 2026-12-16).
   - **Rule** (unchanged, the vega added): eps minimises the delta's rmse
     among the widths whose vega bias is below 5 %; one run (`joint`) when
     the price moves by less than half an error at that width, or at a
@@ -3282,6 +3296,14 @@ Run: `build-cuda/qm_knock_in_european_part case=benchmarks/data/slv_spy_2026-12-
 
 - **The delta does not gain.** SPY's fit breaks Feller, so the knock-out part's greeks cannot be taken on its conditioned step (infinite variance, #372): `_knock_out_library` takes them from a second run with the knock-outs as smoothed thresholds, the same estimator the hard script's greeks use. Its delta error is the hard script's (0.0071 against 0.0072 for the put; 0.0214 against 0.0217 for the bonus), and the route costs the conditioned price run on top. The closed form's exact delta removes the European part's noise only, a small share. There is no vega under Heston, and the variance-parameter risks are withheld below Feller on this branch (#648 computes them by common-random-number bumps).
 - **Decision: shipped under Heston (the maintainer, 2026-12-15).** The price gains (x1.23 to 1.62 in variance x time; at the page's 50,000 paths its standard error is 29 % lower for the down-and-in put and 14 % for the bonus certificate, for 6-23 % more CPU time) and both routes are unbiased, the closed form being exact for the model; the delta's standard error is unchanged (it comes from the knock-out part), so its efficiency loses 4-18 % through the extra time. The maintainer chose the price's precision. Above Feller the knock-out's greeks would come from the conditioned step itself, so the route may win there too (not measured); SPY's fits are below.
+- **Remeasured at the relative width (2026-12-16, before merging #675).** The merge with #649 makes the knock-out part's smoothing width 0.3 % of the initial level (2.18 on the fixture's spot of 728.08) instead of #663's absolute 1 (0.137 %): 2.2 times wider. The same bench (8 seeds; times under other load than the table above, so only the ratios compare):
+
+  | Product (CPU / GPU) | price gain | delta gain | delta error, page |
+  |---|---|---|---|
+  | down-and-in put | **1.72 / 1.78** | 0.90 / 0.93 | 0.0048 (0.0071 at 0.137 %) |
+  | bonus certificate | **1.23 / 1.26** | 0.95 / 0.97 | 0.0148 (0.0214 at 0.137 %) |
+
+  The price does not depend on the width: under Heston below Feller it is the conditioned knock-out's, unsmoothed, whatever `# greeks:` says (the same to every digit at the three widths below). The delta's bias, 16 paired seeds through the new route on GPU, at widths 0.05 / 0.137 / 0.3 %: put -0.15769 ± 0.00267 / -0.15765 ± 0.00182 / -0.15654 ± 0.00107; bonus 0.63591 ± 0.00859 / 0.63585 ± 0.00549 / 0.63272 ± 0.00295. From 0.05 to 0.3 % the delta moves by 0.0012 (put) and 0.0032 (bonus), within its noise and under a quarter of the page's error (0.23 and 0.22 errors), the half-an-error rule's bound (§5). The relative width is kept: the delta's page error is a third lower for no measurable bias.
 - **Checked.** The closed form against Fang and Oosterlee's T = 1 value (5.785155434, to 1e-9), parity, its pillar risks against bumps, its parameter derivatives against a ten-times-finer difference, the Black-Scholes limit (`tests/testCurveClosedForms.cpp`); against the Monte Carlo of its own script, price and every risk after Richardson's extrapolation of the Euler risks over 252 and 504 steps, and the new route against the hard script on every risk row (`api/tests/test_knock_in_closed_form.py`).
 
 Run: `.venv/bin/python benchmarks/knock_in_heston_route.py device=cpu|gpu seeds=8`.

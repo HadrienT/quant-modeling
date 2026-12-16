@@ -10,6 +10,7 @@
 #include "quantModeling/models/equity/local_vol_step_aad.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/device_model.hpp"
+#include "quantModeling/models/lazy_labels.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
 #include <algorithm>
@@ -411,7 +412,8 @@ namespace quantModeling
         const std::vector<T *> &parameters() const override { return params_; }
         const std::vector<std::string> &parameter_labels() const override
         {
-            return labels_;
+            return labels_.get([this]
+                               { return make_labels(); });
         }
 
         const std::vector<Real> &K_grid() const { return K_grid_; }
@@ -428,24 +430,30 @@ namespace quantModeling
         void set_param_pointers()
         {
             params_.clear();
-            labels_.clear();
-            params_.push_back(&s0_);
-            labels_.push_back("spot");
-            params_.push_back(&r_);
-            labels_.push_back("rate");
-            params_.push_back(&q_);
-            labels_.push_back("div");
+            params_.reserve(3 + sigma_loc_.size());
+            for (T *p : {&s0_, &r_, &q_})
+                params_.push_back(p);
+            for (T &s : sigma_loc_)
+                params_.push_back(&s);
+            if (carry_)
+                for (T &shift : carry_->shifts())
+                    params_.push_back(&shift);
+            labels_.invalidate();
+        }
 
+        /// parameters()' labels, in the same order (built on request,
+        /// issue 659).
+        std::vector<std::string> make_labels() const
+        {
+            std::vector<std::string> labels{"spot", "rate", "div"};
+            labels.reserve(params_.size());
             const std::size_t nT = T_grid_.size();
             for (std::size_t i = 0; i < K_grid_.size(); ++i)
                 for (std::size_t j = 0; j < nT; ++j)
-                {
-                    params_.push_back(&sigma_loc_[i * nT + j]);
-                    labels_.push_back("lvol[" + std::to_string(i) + "," +
-                                      std::to_string(j) + "]");
-                }
+                    labels.push_back("lvol[" + std::to_string(i) + "," + std::to_string(j) + "]");
             if (carry_)
-                carry_->append_parameters(params_, labels_);
+                labels.insert(labels.end(), carry_->shift_labels().begin(), carry_->shift_labels().end());
+            return labels;
         }
 
         T s0_{}, r_{}, q_{};
@@ -481,7 +489,7 @@ namespace quantModeling
         std::span<const double> half_, share_;
 
         std::vector<T *> params_;
-        std::vector<std::string> labels_;
+        LazyLabels labels_;
     };
 
 } // namespace quantModeling

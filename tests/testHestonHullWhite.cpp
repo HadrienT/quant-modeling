@@ -7,6 +7,7 @@
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/valuation_context.hpp"
 #include "quantModeling/models/device_model.hpp"
+#include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 #include "quantModeling/aad/number.hpp"
@@ -341,6 +342,27 @@ namespace quantModeling
         const auto low = run(c, hybrid(-0.3, 0.0), 1 << 18);
         const auto high = run(c, hybrid(0.3, 0.0), 1 << 18);
         EXPECT_GT(high.npv() - low.npv(), 4.0 * std::hypot(high.std_error(), low.std_error()));
+    }
+
+    TEST(HestonHullWhite, CouplingTablesAreSharedAndRepricingIsUnchanged)
+    {
+        // Issue 667: a table is a pure function of (kappa, theta, xi, dt),
+        // shared by every model, clone and call; the second pricing reads the
+        // first one's tables and gives the same bits.
+        mc::HestonParamsT<double> h{};
+        h.v0 = 0.04;
+        h.kappa = 1.5;
+        h.theta = 0.04;
+        h.xi = 0.5;
+        h.rho = -0.5;
+        const auto a = detail::shared_coupling_table(h, 1.0 / 12.0);
+        EXPECT_EQ(a.get(), detail::shared_coupling_table(h, 1.0 / 12.0).get());
+        h.xi = 0.6;
+        EXPECT_NE(a.get(), detail::shared_coupling_table(h, 1.0 / 12.0).get());
+        const std::string c = call(kToday + 730, 100.0);
+        const auto first = run(c, hybrid(0.3, 0.2), 1 << 12);
+        const auto second = run(c, hybrid(0.3, 0.2), 1 << 12);
+        EXPECT_EQ(first.npv(), second.npv());
     }
 
     TEST(HestonHullWhite, RefusesWhatItCannotDo)

@@ -1465,14 +1465,54 @@ namespace quantModeling::pde
             Grid1D xg, vg;
         };
 
-        Grids2D forward_grids(const PdeModel2D &model, Time T, const SlvPdeSettings &st)
+        /// The calibrated spot's vol is the local vol (E[L^2 v | S] =
+        /// sigma_loc^2): its largest ratio to sqrt(vref) on the body of the
+        /// distribution, F(t) e^{-sd}, F(t), F(t) e^{+sd} at t = 0, T/2 and T,
+        /// floored at 1 -- the backward solve's leverage_scale (#497) with
+        /// the leverage the calibration is about to find (#631).
+        Real local_vol_scale(const PdeModel2D &model, const IVolatility *local_vol, Time T, Real sd, Real vref)
+        {
+            if (local_vol == nullptr)
+                return 1.0;
+            Real m = 1.0;
+            for (const Time t : {Time(0.0), 0.5 * T, T})
+            {
+                const Real F = model.curve.forward(t);
+                for (const Real S : {F * std::exp(-sd), F, F * std::exp(sd)})
+                {
+                    const Real r = local_vol->value(S, t) / std::sqrt(vref);
+                    if (std::isfinite(r))
+                        m = std::max(m, r);
+                }
+            }
+            return m;
+        }
+
+        Grids2D forward_grids(const PdeModel2D &model, Time T, const IVolatility *local_vol, const SlvPdeSettings &st)
         {
             const auto &h = model.heston;
             const Real vref = std::max({h.v0, h.theta, Real(1e-4)});
-            const Real sd = std::sqrt(vref * T);
+            const Real sd0 = std::sqrt(vref * T);
+            // Where the local vol exceeds sqrt(vref) on the body, the domain
+            // widens by that factor and the nodes with it, at the same
+            // density (alpha and the centre kept), as the backward solve
+            // does (#497). Without it a steep surface piles the density on
+            // the boundary nodes: 1.6 % of the mass on the three outer nodes
+            // at 3 years on SPY's Heston and a 1 / S skew (#631).
+            const Real scale = local_vol_scale(model, local_vol, T, sd0, vref);
+            const Real sd = sd0 * scale;
+            const Real alpha = st.x_concentration * sd0;
+            std::size_t x_intervals = st.x_intervals;
+            if (scale > 1.0)
+            {
+                const auto J = [&](Real x)
+                { return alpha * std::asinh(x / alpha); };
+                x_intervals = static_cast<std::size_t>(std::lround(
+                    static_cast<Real>(x_intervals) * J(st.domain_stddevs * sd) / J(st.domain_stddevs * sd0)));
+            }
             Grids2D g;
-            g.xg = make_anchored_grid(-st.domain_stddevs * sd, st.domain_stddevs * sd, {0.0},
-                                      st.x_concentration * sd, st.x_intervals, {}, 0.0);
+            g.xg = make_anchored_grid(-st.domain_stddevs * sd, st.domain_stddevs * sd, {0.0}, alpha, x_intervals, {},
+                                      0.0);
             const Real vmax = std::max(st.v_max_factor * vref, st.v_max_floor);
             if (!(h.v0 > 0.0 && h.v0 < vmax))
                 throw std::invalid_argument("solve_forward_2d: needs 0 < v0 < v_max");
@@ -1612,7 +1652,7 @@ namespace quantModeling::pde
         if (!(T > 0.0))
             throw std::invalid_argument("solve_forward_2d: T must be > 0");
         SlvPdeCalibration cal;
-        const Grids2D g = forward_grids(model, T, st);
+        const Grids2D g = forward_grids(model, T, local_vol, st);
         cal.xgrid = g.xg;
         cal.vgrid = g.vg;
         const Grid1D &xg = cal.xgrid, &vg = cal.vgrid;

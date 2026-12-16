@@ -33,6 +33,14 @@ namespace quantModeling
         /// exactly never exercising (see lsm_dual_bound). Off only to
         /// measure what it brings.
         bool skip_unchanged = true;
+        /// Control variates in the sub-simulations (issue #638; see
+        /// lsm_dual_bound): the squares of the sub-path's fresh Brownian
+        /// increments, of mean exactly 0 for any model, their coefficients
+        /// cross-fitted on the two halves of the antithetic pairs. On by
+        /// default (maintainer, 2026-12-16): the worst gap on the 20 puts of
+        /// qm_lsm_dual_bench drops from 0.096 to 0.019 for 1.7 % more time.
+        /// Off keeps the plain mean, to the bit.
+        bool inner_control = true;
     };
 
     /// The two bounds of an early-exercise script under its fitted rule, on
@@ -86,6 +94,150 @@ namespace quantModeling
                 ++blocks;
             return blocks * layout.stride;
         }
+
+        /// The control variates of a sub-simulation branching at block
+        /// `first` (the first drawing step it draws afresh) and stopped by
+        /// the rule after `stop` steps (those drawn by the event it
+        /// exercised at; all of them if it never did): for each of the
+        /// model's first `factors` (at most 3), the Hermite martingales of
+        /// W_j, the sum of sqrt(dt_b) g_{b,j} over the fresh steps b, at the
+        /// stopping time -- W, W^2 - t and W^3 - 3 t W, t the time since the
+        /// branching. The draws are iid N(0, 1) whatever the model does with
+        /// them, and the stopping step is decided on the draws up to it
+        /// (bounded): by optional stopping each control has mean exactly 0
+        /// given the outer path, for any model and any script.
+        struct InnerControls
+        {
+            static constexpr std::size_t kDegrees = 3;
+            std::size_t factors = 0, stride = 0, first = 0;
+            std::vector<double> sqrt_dt; // per block from `first`
+            std::vector<double> t_end;   // time since the branching at the end of each block from `first`
+
+            std::size_t size() const { return factors * kDegrees; }
+
+            void set(const BrownianLayout &layout, std::size_t first_block)
+            {
+                sqrt_dt.clear();
+                t_end.clear();
+                factors = std::min<std::size_t>(layout.factors, 3);
+                stride = layout.stride;
+                first = first_block;
+                const std::size_t nb = layout.times.size();
+                if (first >= nb)
+                {
+                    factors = 0;
+                    return;
+                }
+                const double t_start = first == 0 ? 0.0 : layout.times[first - 1];
+                for (std::size_t b = first; b < nb; ++b)
+                {
+                    sqrt_dt.push_back(std::sqrt(layout.times[b] - (b == 0 ? 0.0 : layout.times[b - 1])));
+                    t_end.push_back(layout.times[b] - t_start);
+                }
+            }
+
+            std::vector<double> walk; // W_j at the end of each block from `first`, factor-major
+
+            /// W_j along the draws `g` (the whole path's): once per
+            /// antithetic pair, the other sub-path's being its negative.
+            void walk_along(const std::vector<double> &g)
+            {
+                const std::size_t m = sqrt_dt.size();
+                walk.resize(factors * m);
+                for (std::size_t j = 0; j < factors; ++j)
+                {
+                    double w = 0.0;
+                    for (std::size_t i = 0; i < m; ++i)
+                    {
+                        w += sqrt_dt[i] * g[(first + i) * stride + j];
+                        walk[j * m + i] = w;
+                    }
+                }
+            }
+
+            /// Adds the controls of the last walk_along's draws times `sign`
+            /// (+1, or -1 for the antithetic sub-path), stopped after `stop`
+            /// steps, to `x` (factor-major).
+            void add(double sign, std::size_t stop, double *x) const
+            {
+                if (factors == 0 || stop <= first)
+                    return; // stopped before any fresh draw: all 0
+                const std::size_t m = sqrt_dt.size();
+                const std::size_t i = std::min(stop - 1 - first, m - 1);
+                const double t = t_end[i];
+                for (std::size_t j = 0; j < factors; ++j)
+                {
+                    const double w = sign * walk[j * m + i];
+                    x[j * kDegrees + 0] += w;
+                    x[j * kDegrees + 1] += w * w - t;
+                    x[j * kDegrees + 2] += w * (w * w - 3.0 * t);
+                }
+            }
+        };
+
+        /// The least-squares coefficients of y on the controls x (of known
+        /// mean 0) over the pairs i with i % 2 == parity: the covariance
+        /// equations, a constant fitted alongside; 0 where they are
+        /// singular.
+        inline void control_coefficients(const std::vector<double> &y, const std::vector<double> &x, std::size_t q,
+                                         int parity, std::vector<double> &beta)
+        {
+            beta.assign(q, 0.0);
+            std::size_t n = 0;
+            std::vector<double> my(1, 0.0), mx(q, 0.0);
+            for (std::size_t i = static_cast<std::size_t>(parity); i < y.size(); i += 2, ++n)
+            {
+                my[0] += y[i];
+                for (std::size_t a = 0; a < q; ++a)
+                    mx[a] += x[i * q + a];
+            }
+            if (n < q + 2)
+                return;
+            my[0] /= static_cast<double>(n);
+            for (double &v : mx)
+                v /= static_cast<double>(n);
+            std::vector<double> A(q * q, 0.0), b(q, 0.0);
+            for (std::size_t i = static_cast<std::size_t>(parity); i < y.size(); i += 2)
+                for (std::size_t a = 0; a < q; ++a)
+                {
+                    const double xa = x[i * q + a] - mx[a];
+                    b[a] += xa * (y[i] - my[0]);
+                    for (std::size_t c = 0; c <= a; ++c)
+                        A[a * q + c] += xa * (x[i * q + c] - mx[c]);
+                }
+            // Cholesky, A = L L^T (lower triangle kept).
+            for (std::size_t a = 0; a < q; ++a)
+            {
+                for (std::size_t c = 0; c <= a; ++c)
+                {
+                    double v = A[a * q + c];
+                    for (std::size_t e = 0; e < c; ++e)
+                        v -= A[a * q + e] * A[c * q + e];
+                    if (a == c)
+                    {
+                        if (!(v > 1e-12 * (1.0 + std::abs(A[a * q + a]))))
+                            return; // singular: no control
+                        A[a * q + a] = std::sqrt(v);
+                    }
+                    else
+                        A[a * q + c] = v / A[c * q + c];
+                }
+            }
+            for (std::size_t a = 0; a < q; ++a)
+            {
+                double v = b[a];
+                for (std::size_t e = 0; e < a; ++e)
+                    v -= A[a * q + e] * beta[e];
+                beta[a] = v / A[a * q + a];
+            }
+            for (std::size_t a = q; a-- > 0;)
+            {
+                double v = beta[a];
+                for (std::size_t e = a + 1; e < q; ++e)
+                    v -= A[e * q + a] * beta[e];
+                beta[a] = v / A[a * q + a];
+            }
+        }
     } // namespace lsm_dual_detail
 
     /**
@@ -127,6 +279,33 @@ namespace quantModeling
      * (LsmDualSettings::skip_unchanged): stopping there is never better than
      * never stopping, so an optimal rule need not (Broadie & Cao 2008's
      * sub-optimality check, written for any script).
+     *
+     * Control variates (LsmDualSettings::inner_control, issue #638). The
+     * gap is mostly the inner noise the maximum picks up at the continuation
+     * dates near the boundary, and the antithetic pairs cancel only the part
+     * of a sub-path's value odd in its draws. Each sub-path reports the event
+     * where the rule exercised on it (ScriptedProduct::dual_continuation's
+     * `stopped`), and the controls are the Hermite martingales W, W^2 - t
+     * and W^3 - 3 t W of the sub-path's fresh draws (dt-weighted, per model
+     * factor, at most 3) at that stopping step, t the time since the
+     * branching (lsm_dual_detail::InnerControls). The draws are iid N(0, 1)
+     * whatever the model makes of them and the stopping step is decided on
+     * the draws up to it, so by optional stopping each control has mean
+     * exactly 0 given the outer path: generic over models and scripts, no
+     * product knowledge needed (a European put's value would be a better
+     * control for a put, but no script exposes one). The coefficients are
+     * fitted by least squares on the pairs' means, cross-fitted: the even
+     * pairs take those fitted on the odd ones and the reverse, so each
+     * half's controlled mean is exactly unbiased for C_k given the outer
+     * path (a coefficient fitted on the same sub-paths would bias C_k by
+     * O(1/n), in no known direction), and the bound stays valid by the same
+     * Jensen argument as the plain mean. Measured on the 20 Longstaff-
+     * Schwartz puts (qm_lsm_dual_bench, 1000 x 500 paths, 8 threads): the
+     * gap falls from 0.007-0.096 to 0.003-0.019, on the same sub-paths, in
+     * 224 s for the 20 rows against 221 s, and the bound still brackets the
+     * exact Bermudan on every row. They need enough pairs to fit their 3 a
+     * factor coefficients (no gain measured on Heston at 100 sub-paths).
+     * H_k, where exercising does not pay on the past, keeps its plain mean.
      *
      * Everything is in the script's values (all its flows, deflated), so a
      * script paying before or after its exercise dates is covered: the flows
@@ -188,6 +367,12 @@ namespace quantModeling
                 PhiloxGaussianSource outer_source(outer_seed), inner_source(inner_seed);
                 std::vector<double> C, H;
                 std::vector<char> exercise, skip;
+                lsm_dual_detail::InnerControls controls;
+                // The drawing steps each event's sample depends on.
+                std::vector<std::size_t> event_block(timeline.size());
+                for (std::size_t i = 0; i < timeline.size(); ++i)
+                    event_block[i] = lsm_dual_detail::shared_draws(layout, timeline[i]) / layout.stride;
+                std::vector<double> pair_y, pair_x, beta_even, beta_odd;
                 for (std::size_t p = first_path; p < last_path; ++p)
                 {
                     outer_source.set_path(static_cast<std::uint64_t>(p));
@@ -230,12 +415,26 @@ namespace quantModeling
                         bool adapted = true;
                         double sum = 0.0, sum_ex = 0.0;
                         int done = 0;
+                        std::size_t q = 0; // the controls per sub-path, 0 when off
+                        if (settings.inner_control)
+                        {
+                            controls.set(layout, shared / layout.stride);
+                            q = controls.size();
+                            pair_y.clear();
+                            pair_x.clear();
+                        }
                         for (int i = 0; i < n_inner; i += 2)
                         {
                             for (std::size_t d = shared; d < dim; ++d)
                             {
                                 plus[d] = inner_source.next();
                                 minus[d] = -plus[d];
+                            }
+                            double pair_sum = 0.0;
+                            if (q > 0)
+                            {
+                                pair_x.resize(pair_x.size() + q, 0.0);
+                                controls.walk_along(plus);
                             }
                             for (const std::vector<double> *g : {&plus, &minus})
                             {
@@ -255,8 +454,21 @@ namespace quantModeling
                                     if (i == 0 && unchanged)
                                         unchanged = e == product.dual_never(inner, opp.event, *state);
                                 }
-                                sum += product.dual_continuation(inner, opp.event + 1, *state);
+                                std::size_t stopped = 0;
+                                const double c =
+                                    product.dual_continuation(inner, opp.event + 1, *state, q > 0 ? &stopped : nullptr);
+                                if (q > 0)
+                                    controls.add(g == &plus ? 1.0 : -1.0, stopped < event_block.size() ? event_block[stopped] : layout.times.size(),
+                                                 pair_x.data() + pair_x.size() - q);
+                                sum += c;
+                                pair_sum += c;
                                 ++done;
+                            }
+                            if (q > 0)
+                            {
+                                pair_y.push_back(0.5 * pair_sum);
+                                for (std::size_t a = pair_x.size() - q; a < pair_x.size(); ++a)
+                                    pair_x[a] *= 0.5;
                             }
                             if (i == 0 && unchanged)
                                 break;
@@ -264,6 +476,26 @@ namespace quantModeling
                         runs += static_cast<std::uint64_t>(done);
                         skip[k] = unchanged ? 1 : 0;
                         C[k] = sum / static_cast<double>(done);
+                        if (q > 0 && !unchanged)
+                        {
+                            // Cross-fitted: each half of the pairs takes the
+                            // coefficients fitted on the other, independent
+                            // of it, so each half's controlled mean is
+                            // unbiased for C_k given the outer path, and so
+                            // is their pooled mean.
+                            lsm_dual_detail::control_coefficients(pair_y, pair_x, q, 0, beta_even);
+                            lsm_dual_detail::control_coefficients(pair_y, pair_x, q, 1, beta_odd);
+                            double total = 0.0;
+                            for (std::size_t i = 0; i < pair_y.size(); ++i)
+                            {
+                                const std::vector<double> &beta = i % 2 == 0 ? beta_odd : beta_even;
+                                double v = pair_y[i];
+                                for (std::size_t a = 0; a < q; ++a)
+                                    v -= beta[a] * pair_x[i * q + a];
+                                total += v;
+                            }
+                            C[k] = total / static_cast<double>(pair_y.size());
+                        }
                         H[k] = adapted ? Z : sum_ex / static_cast<double>(done);
                     }
                     subs[p] = runs;
