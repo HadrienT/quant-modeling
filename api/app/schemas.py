@@ -851,6 +851,39 @@ class Greeks(BaseModel):
     volga_std_error: Optional[float] = None
 
 
+class SecondOrderRisks(BaseModel):
+    """A script's second order per underlying (issue #696): the gamma matrix
+    and each asset's vanna and volga, central differences of the GPU's
+    first-order risks (the method in `second_order_method`). For one
+    underlying the 1 x 1 matrix is `greeks.gamma`."""
+
+    labels: List[str] = Field(
+        description="The underlyings' spot labels, in the matrix's order: "
+        "'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script)."
+    )
+    gamma: List[List[float]] = Field(
+        description="d2 price / d S_i d S_j, n x n and symmetric: a cross term "
+        "is the mean of its two estimates (bump i read on delta j, bump j read "
+        "on delta i)."
+    )
+    gamma_std_error: List[List[float]]
+    spot_bumps: List[float] = Field(
+        description="Each spot's bump, in its own units (1 % of the spot)."
+    )
+    vanna: Optional[List[float]] = Field(
+        None,
+        description="d vega_i / d S_i per asset, against its own vol "
+        "(Black-Scholes) or a parallel shift of its own local-vol grid. Null "
+        "for a model without one (Heston, SLV).",
+    )
+    vanna_std_error: Optional[List[float]] = None
+    volga: Optional[List[float]] = Field(
+        None, description="d vega_i / d vol_i per asset, the same vol direction."
+    )
+    volga_std_error: Optional[List[float]] = None
+    vol_bump: Optional[float] = None
+
+
 class BondAnalytics(BaseModel):
     macaulay_duration: Optional[float] = None
     modified_duration: Optional[float] = None
@@ -1428,6 +1461,11 @@ class PricingResponse(BaseModel):
         description="Scripts priced with second_order=True: how gamma, vanna "
         "and volga were computed (the bump on the GPU's adjoint, its bumps and "
         "pairing). Null when they were not.",
+    )
+    second_order: Optional[SecondOrderRisks] = Field(
+        None,
+        description="Scripts priced with second_order=True: the gamma matrix "
+        "and the vanna and volga of each underlying. Null when they were not.",
     )
     precision: Optional[PrecisionOutcome] = Field(
         None, description="Set when priced to a precision (the request's `precision`)."

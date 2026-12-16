@@ -134,6 +134,7 @@ def _pricing_response_from_dict(result: Dict) -> PricingResponse:
         discretisation_bias=result.get("discretisation_bias"),
         discretisation_bias_std_error=result.get("discretisation_bias_std_error"),
         second_order_method=result.get("second_order_method"),
+        second_order=result.get("second_order"),
         # Only price_script(greeks_method="aad") populates this today
         # (blueprint/wp/17-aad.md §13.1); every other pricer's dict carries
         # risks=None, same as before this field existed.
@@ -1689,6 +1690,7 @@ def _price_library_script(
             "risks": risks.risks,
             "bumped_greeks": risks.bumped_greeks,
             "second_order_method": risks.second_order_method,
+            "second_order": risks.second_order,
             "compute_ms": (priced.compute_ms or 0.0) + (risks.compute_ms or 0.0),
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
@@ -1782,6 +1784,7 @@ def _with_greeks_of(priced: PricingResponse, risks: PricingResponse, note: str):
             "risks": risks.risks,
             "bumped_greeks": risks.bumped_greeks,
             "second_order_method": risks.second_order_method,
+            "second_order": risks.second_order,
             "compute_ms": (priced.compute_ms or 0.0) + (risks.compute_ms or 0.0),
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
@@ -2073,6 +2076,7 @@ def _signed_sum(runs, choice) -> PricingResponse:
             "risks": risks,
             "bumped_greeks": [],
             "second_order_method": None,
+            "second_order": None,
             "warnings": warnings,
             "model_choice": model_choice,
             "compute_ms": sum((r.compute_ms or 0.0) for _, _, r in runs),
@@ -2118,6 +2122,7 @@ def _last_step_fallback(
             "risks": risks.risks,
             "bumped_greeks": risks.bumped_greeks,
             "second_order_method": risks.second_order_method,
+            "second_order": risks.second_order,
             "compute_ms": (priced.compute_ms or 0.0) + (risks.compute_ms or 0.0),
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
@@ -2607,7 +2612,7 @@ def _qe_price_euler_risks(
     priced = run("none", False, "qe")
     risks = run("aad", second_order, "euler", bias_estimate=False)
     merged = dict(priced)
-    for key in ("greeks", "risks", "second_order_method"):
+    for key in ("greeks", "risks", "second_order_method", "second_order"):
         if key in risks:
             merged[key] = risks[key]
     merged["warnings"] = list(priced.get("warnings", [])) + [

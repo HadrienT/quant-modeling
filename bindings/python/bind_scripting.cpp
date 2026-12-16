@@ -660,15 +660,45 @@ static py::dict price_script(const std::string &script, double spot, double rate
             py::dict greeks = out["greeks"].cast<py::dict>();
             if (so)
             {
-                greeks["gamma"] = so->gamma;
-                greeks["gamma_std_error"] = so->gamma_std_error;
-                if (so->vanna)
+                const std::size_t n_assets = so->spot_labels.size();
+                // One underlying: the greeks' gamma, vanna and volga, as
+                // before. Several (issue #696): no single gamma -- the
+                // second-order block below carries the matrix.
+                if (n_assets <= 1)
                 {
-                    greeks["vanna"] = *so->vanna;
-                    greeks["vanna_std_error"] = *so->vanna_std_error;
-                    greeks["volga"] = *so->volga;
-                    greeks["volga_std_error"] = *so->volga_std_error;
+                    greeks["gamma"] = so->gamma;
+                    greeks["gamma_std_error"] = so->gamma_std_error;
+                    if (so->vanna)
+                    {
+                        greeks["vanna"] = *so->vanna;
+                        greeks["vanna_std_error"] = *so->vanna_std_error;
+                        greeks["volga"] = *so->volga;
+                        greeks["volga_std_error"] = *so->volga_std_error;
+                    }
                 }
+                const auto matrix = [n_assets](const std::vector<Real> &flat)
+                {
+                    py::list rows;
+                    for (std::size_t a = 0; a < n_assets; ++a)
+                        rows.append(py::cast(std::vector<Real>(flat.begin() + static_cast<std::ptrdiff_t>(a * n_assets),
+                                                               flat.begin() +
+                                                                   static_cast<std::ptrdiff_t>((a + 1) * n_assets))));
+                    return rows;
+                };
+                py::dict block;
+                block["labels"] = so->spot_labels;
+                block["gamma"] = matrix(so->gamma_matrix);
+                block["gamma_std_error"] = matrix(so->gamma_matrix_std_errors);
+                block["spot_bumps"] = so->spot_bumps;
+                if (!so->vannas.empty())
+                {
+                    block["vanna"] = so->vannas;
+                    block["vanna_std_error"] = so->vanna_std_errors;
+                    block["volga"] = so->volgas;
+                    block["volga_std_error"] = so->volga_std_errors;
+                    block["vol_bump"] = so->vol_bump;
+                }
+                out["second_order"] = block;
                 out["second_order_method"] = so->method;
             }
             else
