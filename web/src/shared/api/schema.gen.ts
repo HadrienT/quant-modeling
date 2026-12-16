@@ -3698,7 +3698,7 @@ export interface components {
             rho_spot_rate_risk: boolean;
             /**
              * Rho Variance
-             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: no stored series gives the variance's history to estimate it from (de Graaf, Kandhai and Reisinger 2016, §5.5, assume it zero for the same reason), and at 0 the H1-HW approximation the Heston fit uses is exact. Any other value gets a warning: H1-HW then approximates the coupling (Grzelak and Oosterlee 2011, §3.2).
+             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: weekly VIX^2 changes against the 5-year yield give about -0.3 on two years, but against the short rate no historical estimate beats 0 (issue 665; de Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero), and at 0 the H1-HW approximation the Heston fit uses is exact. Any other value gets a warning: H1-HW then approximates the coupling (Grzelak and Oosterlee 2011, §3.2).
              * @default 0
              */
             rho_variance: number;

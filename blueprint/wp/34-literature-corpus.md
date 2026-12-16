@@ -179,3 +179,72 @@ to the maintainer. Recommendation: keep 16 batches -- the more accurate
 estimator at a given number of paths, and an SE that is unbiased, so the
 number shown is defensible as a standard error -- and, wherever the site turns
 it into an interval, use the t(15) quantile (2.13 SEs for 95 %, not 1.96).
+
+## 8. Heston-Hull-White's variance-rate correlation from VIX (#665, 2026-12-16)
+
+rho_{v,r} is 0 by default (decided with #616). The question: does history give
+an estimate that beats 0? `benchmarks/rho_vr_vix_study.py` estimates it with
+rho_{S,r}'s estimator (`xva_equity._correlation`: Pearson correlation of
+weekly Friday-close changes, 95 % Fisher-z interval). The variance proxy is
+VIX^2 (FRED `VIXCLS`, in data-ingest's `macro.fred_series_latest` since 1990):
+(VIX / 100)^2 is the 30-day variance swap rate, affine in v under Heston. No
+data-ingest issue is needed. VIX is the S&P 500's variance: a proxy for an
+index, not for a single stock. Raw output:
+`benchmarks/results/2026-12-16-665-rho-vr-vix.txt`.
+
+Estimates as of 2026-12-14 (weekly changes of VIX^2 against weekly changes of
+the rate):
+
+| Rate | 1 y | 2 y | 3 y | 5 y | Full (1990-) |
+|---|---|---|---|---|---|
+| 5-year yield (DGS5, rho_{S,r}'s series) | -0.22 [-0.46, 0.06] | **-0.29 [-0.46, -0.11]** | -0.23 [-0.37, -0.07] | -0.12 [-0.23, 0.01] | -0.16 [-0.20, -0.11] |
+| 3-month bill (DTB3) | -0.11 [-0.38, 0.16] | -0.11 [-0.30, 0.08] | -0.10 [-0.25, 0.06] | -0.05 [-0.17, 0.07] | -0.11 [-0.15, -0.06] |
+| Fed funds (DFF) | 0.02 [-0.26, 0.29] | -0.03 [-0.22, 0.17] | 0.01 [-0.14, 0.17] | -0.00 [-0.12, 0.12] | 0.03 [-0.02, 0.07] |
+
+Stability, 100 rolling 2-year windows stepped by a quarter since 2002, and an
+out-of-sample test: at 96 quarterly dates, the RMSE of a forecast of the next
+52 weeks' realised correlation by 0, by the trailing 2-year estimate and by the
+expanding (all history to date) estimate. rho_{S,r} (SPY against DGS5, the
+adopted default) is the reference:
+
+| Pair | Rolling 2 y: mean (sd), range | Interval excludes 0 | Forecast RMSE: 0 / trailing 2 y / expanding |
+|---|---|---|---|
+| v, DGS5 | -0.26 (0.14), -0.49 .. +0.22 | 79 % | 0.330 / **0.219** / 0.255 |
+| v, DTB3 | -0.14 (0.13), -0.47 .. +0.10 | 27 % | 0.190 / 0.217 / **0.152** |
+| v, DFF | +0.01 (0.12), -0.30 .. +0.31 | 15 % | **0.147** / 0.197 / 0.154 |
+| S, DGS5 (rho_{S,r}, adopted) | +0.25 (0.23), -0.36 .. +0.53 | 77 % | 0.372 / **0.289** / 0.294 |
+
+Effect on prices, rho_{v,r} = 0 against the estimates, on common random numbers
+(the move's standard error is the spread of per-seed differences):
+
+- BENCHOP-SLV problem 3 (xi = 1, rho_{S,v} = -0.9, rho_{S,r} = 0, Vasicek
+  sigma = 0.09; QE, 16 steps a year, Sobol, 8 seeds x 2^18 paths), ATM call:
+  T = 1: +0.068 at -0.29 (12.30, +55 bp; 93 move SEs), T = 5: +0.065 (+17 bp),
+  T = 10: +0.095 (+17 bp), and S0 = 125: +0.169 (+22 bp); +0.22 (the highest
+  rolling value) moves them by -0.05 to -0.16. The move is not discretisation:
+  at T = 1 it is 0.067, 0.065, 0.064 at 16, 32, 64 steps a year.
+- SPY, the site's route (`pricing_service.price_script`, chain_iv + eSSVI,
+  government curve, a = 0.03, sigma_r = 0.01, rho_{S,r} historical = 0.28,
+  Heston refitted by H1-HW at each rho_{v,r}; 4 seeds x 2^18 paths), ATM
+  calls (K = 696): 1 y +0.115 (+17 bp, 10 move SEs, 2.4 single-run SEs),
+  2 y +0.18 (+17 bp), 5 y +0.39 (+20 bp) at -0.29; about +10 bp at -0.16.
+  In vol terms 0.04 (1 y) to 0.07 (5 y) vol point, against the fit's 0.52 vol
+  point RMSE. The fit barely moves (xi 1.13 -> 1.15, kappa 3.05 -> 3.17, IV
+  RMSE 0.0052 -> 0.0051), so the price move on a vanilla the fit reprices is
+  the coupling H1-HW misses at xi = 1.13 (it is exact only at 0), and every
+  SPY price at the default would carry the strong `rho_variance_approximation`
+  warning (xi > 0.5).
+
+Decision (unattended run, left for the maintainer to confirm): **rho_{v,r}
+stays 0.** Against the 5-year yield the trailing 2-year estimate beats 0 out of
+sample (RMSE 0.22 against 0.33, a gain like rho_{S,r}'s), but Hull-White's r is
+the short rate, and against it no window beats 0 (the bill's trailing estimate
+is worse than 0, fed funds is uncorrelated). Which series stands for r decides
+the sign of the conclusion, the price effect is below 0.1 vol point on SPY,
+and a nonzero default would put the H1-HW warning on every price while making
+the fit inconsistent with the Monte-Carlo by about as much as the effect
+itself. To adopt it anyway: the DGS5 2-year estimate, wired like rho_{S,r}'s
+(`heston_hull_white.historical_spot_rate_correlation`, a `rho_variance_historical`
+switch), for index underlyings only, ideally after H2-HW (Grzelak and Oosterlee
+§4.3) closes the calibration gap. The response's source string and the
+`rho_variance` field description now say this instead of "no stored history".
