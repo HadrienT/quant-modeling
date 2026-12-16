@@ -26,6 +26,17 @@ editable.verbose = false
 if.state = "editable"
 build-dir = "build/pypkg"
 editable.rebuild = true
+# Bounded builds (#680): the import-time rebuild runs a bare
+# `cmake --build build/pypkg` (scikit-build-core passes no -j and ignores
+# build.tool-args there), so ninja would use every core, next to production.
+# Ninja job pools and a `nice` launcher are stored in the build tree's cache
+# and bound every build of it, whoever starts it. Same bounds as the cppdev
+# tools (nice -n 15, -j 24); one link at a time.
+inherit.cmake.define = "append"
+cmake.define.CMAKE_JOB_POOLS = ["compile=24", "link=1"]
+cmake.define.CMAKE_JOB_POOL_COMPILE = "compile"
+cmake.define.CMAKE_JOB_POOL_LINK = "link"
+cmake.define.CMAKE_CXX_COMPILER_LAUNCHER = ["nice", "-n", "15"]
 
 # uv must not build the project (#539): `uv run ...` from the root treated it
 # as a package, built it editable in a throwaway environment and rewrote

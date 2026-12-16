@@ -1,6 +1,8 @@
 -r requirements.in
 pip-tools
-black
+# Same version as the black hook in .pre-commit-config.yaml (#680): two
+# blacks disagree on some layouts and undo each other's formatting.
+black==24.10.0
 pytest
 # Validates events against the envelope JSON Schema copied from quant-platform.
 jsonschema
