@@ -893,7 +893,7 @@ class HestonFit(BaseModel):
     feller: bool = Field(..., description="2 kappa theta > xi^2.")
     horizon: Optional[float] = Field(
         None,
-        description="Set when the fit left surface slices out (issue #671): "
+        description="Set when the fit left surface slices out (issue 671): "
         "the last maturity it sees, in years, the last option expiry with a "
         "market forward. The warning heston_fit_beyond_last_expiry lists the "
         "slices left out.",
@@ -1023,7 +1023,7 @@ class HestonHullWhiteFit(BaseModel):
     )
     horizon: Optional[float] = Field(
         None,
-        description="Set when the fit left surface slices out (issue #671): "
+        description="Set when the fit left surface slices out (issue 671): "
         "the last maturity it sees, in years, the last option expiry with a "
         "market forward. The warning heston_fit_beyond_last_expiry lists the "
         "slices left out.",

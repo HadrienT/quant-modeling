@@ -3377,7 +3377,7 @@ export interface components {
             feller: boolean;
             /**
              * Horizon
-             * @description Set when the fit left surface slices out (issue #671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.
+             * @description Set when the fit left surface slices out (issue 671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.
              */
             horizon?: number | null;
             /** Iv Rmse */
@@ -3416,7 +3416,7 @@ export interface components {
             feller: boolean;
             /**
              * Horizon
-             * @description Set when the fit left surface slices out (issue #671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.
+             * @description Set when the fit left surface slices out (issue 671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.
              */
             horizon?: number | null;
             /** Iv Rmse */
