@@ -1900,6 +1900,18 @@ class SmileOut(BaseModel):
         None,
         description="The stored SVI surface at the same moneyness; null where not quoted.",
     )
+    hagan_iv: Optional[List[Optional[float]]] = Field(
+        None,
+        description="SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.",
+    )
+    pde_iv: Optional[List[Optional[float]]] = Field(
+        None,
+        description=(
+            "SABR only, spot smiles: the model's implied vol by its 2D PDE"
+            " (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null"
+            " outside the no-arbitrage bounds."
+        ),
+    )
 
 
 class MartingaleOut(BaseModel):
@@ -1974,6 +1986,10 @@ class DistributionResponse(BaseModel):
         "cpu",
         description="Where the paths were simulated: 'cpu', or 'gpu (<card>)' "
         "for SABR when the server has a GPU (the same scheme and draws as the CPU).",
+    )
+    sabr_pde_grid: Optional[List[int]] = Field(
+        None,
+        description="SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).",
     )
 
 
