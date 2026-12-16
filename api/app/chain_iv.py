@@ -481,6 +481,25 @@ class MarketCurve:
             "forward_dfs": list(self.discounts),
         }
 
+    def forward(self, spot: float, t: float) -> float:
+        """F(t) from `spot` (the close the forwards were carried onto), as
+        the C++ ForwardCurve::forward reads it (src/market/forward_curve.cpp):
+        ln F / S linear in t between the pillars, from 0 at t = 0 to the
+        first, and the last segment's carry rate past the last pillar."""
+        if t <= 0.0:
+            return spot
+        ts = self.times
+        y = [math.log(f / spot) for f in self.forwards]
+        n = len(ts)
+        if t <= ts[0]:
+            return spot * math.exp(y[0] * t / ts[0])
+        if t >= ts[-1]:
+            slope = y[0] / ts[0] if n == 1 else (y[-1] - y[-2]) / (ts[-1] - ts[-2])
+            return spot * math.exp(y[-1] + slope * (t - ts[-1]))
+        i = bisect.bisect_right(ts, t)
+        w = (t - ts[i - 1]) / (ts[i] - ts[i - 1])
+        return spot * math.exp((1.0 - w) * y[i - 1] + w * y[i])
+
     def key(self) -> List[List[float]]:
         """What a cache key or an audit record keeps of it."""
         return [list(self.times), list(self.forwards), list(self.discounts)]

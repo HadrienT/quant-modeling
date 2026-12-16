@@ -3033,6 +3033,8 @@ def _atm_implied_vol(
         K_grid=(),
         T_grid=(),
         sigma_loc_flat=(),
+        # k measured at the forwards the slices were fitted at (#687)
+        curve=getattr(market, "curve", None),
     )
     vol = smile.implied_vol(
         market.spot if strike is None else strike, max(horizon, 1e-4)
