@@ -164,6 +164,51 @@ namespace quantModeling
         EXPECT_NEAR(res.npv(), expected, 4.0 * res.std_error());
     }
 
+    // ── the shift's crossings of 0 (issue #690): at beta = 0 and nu = 0 the
+    // forward is the absorbed Brownian motion dF = alpha dW1 whatever rho,
+    // and the scheme's three pieces per step (half the correlated shift, the
+    // orthogonal part, the other half) are Brownian pieces laid end to end,
+    // each absorbed exactly (the shift's by its bridge, the orthogonal part
+    // by the Bessel transition of dimension 1): the absorbed mass is then
+    // exact at any step, P(F_T = 0) = 2 Phi(-F0 / (alpha sqrt T)). The test
+    // of each step's second half is decided by the next step's draw, so the
+    // path ends with a step of 1e-3 years: what it leaves undecided is
+    // negligible. Before #690 the shift was a plain translation and its
+    // crossings were missed: at steps of 1/4, 0.0378 for the exact 0.0455
+    // (400,000 paths, 23 standard errors), with this test's draws 0.0396 for
+    // 0.0456 (9.1 standard errors); now 0.0462 (0.8 standard errors).
+
+    TEST(SABRSimModel, AbsorbedMassIsExactForTheAbsorbedBrownianMotion)
+    {
+        const double F0 = 0.5, alpha0 = 0.25, rho = -0.8, T = 1.001;
+        SABRSimModel<Real> model(F0, 0.0, alpha0, 0.0, rho, 0.0, 0.25);
+        const TimeLine dates{1.0, T};
+        const std::vector<SampleDef> defline(2);
+        model.init(dates, defline);
+        ASSERT_EQ(model.sim_timeline().size(), 5u);
+        Scenario<Real> path;
+        allocate_scenario(path, defline, model.n_underlyings());
+        std::mt19937_64 gen(2026);
+        std::normal_distribution<double> normal;
+        std::vector<double> z(model.sim_dim());
+        const int n = 100000;
+        double absorbed = 0.0, mean = 0.0, second = 0.0;
+        for (int p = 0; p < n; ++p)
+        {
+            for (double &x : z)
+                x = normal(gen);
+            model.generate_path(std::span<const double>(z), path);
+            const double F = path[1].spots[0];
+            absorbed += F > 0.0 ? 0.0 : 1.0;
+            mean += F - F0;
+            second += (F - F0) * (F - F0);
+        }
+        const double P = absorbed / n, exact = std::erfc(F0 / (alpha0 * std::sqrt(T)) / std::sqrt(2.0));
+        EXPECT_NEAR(P, exact, 4.0 * std::sqrt(exact * (1.0 - exact) / n));
+        mean /= n;
+        EXPECT_NEAR(mean, 0.0, 4.0 * std::sqrt((second / n - mean * mean) / n));
+    }
+
     // ── the AAD trap, closed ─────────────────────────────────────────────
 
     TEST(SABRSimModel, CloneKeepsItsOwnParameterPointers)
@@ -324,7 +369,7 @@ namespace quantModeling
 
     TEST(CevTransition, DerivativesMatchCentralDifferences)
     {
-        // ds/du and ds/dnu by the implicit function theorem, in both
+        // ds/du, ds/dnu and ds/dz by the implicit function theorem, in both
         // evaluations, against a five-point difference of the quantile.
         for (const double u : {0.8, 12.0, 35.0, 55.0, 400.0, 1e4})
             for (const double nu : {0.5, 1.28125, 3.0})
@@ -344,6 +389,12 @@ namespace quantModeling
                                       (12 * hn);
                     EXPECT_NEAR(q.ds_du, du, 1e-6 * std::abs(du) + 1e-9) << "u=" << u << " nu=" << nu << " z=" << z;
                     EXPECT_NEAR(q.ds_dnu, dn, 1e-6 * std::abs(dn) + 1e-9) << "u=" << u << " nu=" << nu << " z=" << z;
+                    auto s_z = [&](double zz)
+                    { return absorbed_besq_quantile(u, nu, zz, false).s; };
+                    const double hz = 1e-3;
+                    const double dz =
+                        (-s_z(z + 2 * hz) + 8 * s_z(z + hz) - 8 * s_z(z - hz) + s_z(z - 2 * hz)) / (12 * hz);
+                    EXPECT_NEAR(q.ds_dz, dz, 1e-6 * std::abs(dz) + 1e-9) << "u=" << u << " nu=" << nu << " z=" << z;
                 }
     }
 
@@ -416,17 +467,13 @@ namespace quantModeling
         std::cout << "[measure] storage_free worst_value=" << worst_value << " worst_density=" << worst_density << "\n";
     }
 
-    TEST(SABRSimModel, AdjointsMatchBumpsNearTheBoundary)
+    void expect_adjoints_match_bumps_near_the_boundary(Time max_dt)
     {
-        // BENCHOP set II's low forward and high vol of vol, on 3 years:
-        // paths absorbed, paths through the mixture and through the
-        // expansion. Every adjoint of the call against a common-random-number
-        // central bump over the same 200 paths.
         const double F0 = 0.07, alpha0 = 0.4, beta = 0.5, rho = -0.6, nu = 0.8, Tm = 3.0, K = 0.07;
         EuroCallT<Number> product(K, Tm);
         std::mt19937_64 gen(17);
         std::normal_distribution<double> normal;
-        SABRSimModel<Real> probe(F0, 0.0, alpha0, beta, rho, nu);
+        SABRSimModel<Real> probe(F0, 0.0, alpha0, beta, rho, nu, max_dt);
         probe.init(product.timeline(), product.defline());
         std::vector<std::vector<double>> draws(200, std::vector<double>(probe.sim_dim()));
         for (auto &z : draws)
@@ -436,7 +483,7 @@ namespace quantModeling
         auto price_real = [&](const double p[4])
         {
             EuroCallT<Real> call(K, Tm);
-            SABRSimModel<Real> m(p[0], 0.0, p[1], beta, p[2], p[3]);
+            SABRSimModel<Real> m(p[0], 0.0, p[1], beta, p[2], p[3], max_dt);
             m.init(call.timeline(), call.defline());
             Scenario<Real> path;
             allocate_scenario(path, call.defline(), m.n_underlyings());
@@ -454,7 +501,7 @@ namespace quantModeling
         Tape tape;
         TapeSwitch guard(tape);
         Number f(F0), r(0.0), a(alpha0), c(rho), n(nu);
-        SABRSimModel<Number> model(f, r, a, beta, c, n);
+        SABRSimModel<Number> model(f, r, a, beta, c, n, max_dt);
         model.init(product.timeline(), product.defline());
         Scenario<Number> path;
         allocate_scenario(path, product.defline(), model.n_underlyings());
@@ -483,6 +530,24 @@ namespace quantModeling
             const double bump = (price_real(up) - price_real(down)) / (2.0 * h);
             EXPECT_NEAR(adjoints[i], bump, 1e-6 * std::abs(bump) + 1e-9) << "parameter " << i;
         }
+    }
+
+    TEST(SABRSimModel, AdjointsMatchBumpsNearTheBoundary)
+    {
+        // BENCHOP set II's low forward and high vol of vol, on 3 years:
+        // paths absorbed, paths through the mixture and through the
+        // expansion. Every adjoint of the call against a common-random-number
+        // central bump over the same 200 paths.
+        expect_adjoints_match_bumps_near_the_boundary(1.0 / 50.0);
+    }
+
+    TEST(SABRSimModel, AdjointsMatchBumpsThroughTheShiftsCrossings)
+    {
+        // The same at steps of 1/4, where the shift's chance of touching 0
+        // (issue #690) is far from 0 on many steps: it moves the Bessel
+        // step's draw, and the tape carries that move (sabr_step.hpp,
+        // forward_step).
+        expect_adjoints_match_bumps_near_the_boundary(0.25);
     }
 
 } // namespace quantModeling

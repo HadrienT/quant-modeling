@@ -87,6 +87,7 @@ namespace quantModeling
         Real s = 0.0;      ///< X_tau / (2 tau); 0 when absorbed
         Real ds_du = 0.0;  ///< d s / d u at fixed z and nu
         Real ds_dnu = 0.0; ///< d s / d nu at fixed z and u
+        Real ds_dz = 0.0;  ///< d s / d z at fixed u and nu: phi(z) / density
     };
 
     namespace cev_detail
@@ -890,7 +891,8 @@ namespace quantModeling
 
     /**
      * @brief absorbed_besq_quantile_value, with want_derivatives also ds/du
-     *        and ds/dnu at fixed z (implicit function theorem): the AAD
+     *        and ds/dnu at fixed z, and ds/dz at fixed u and nu (implicit
+     *        function theorem): the AAD
      *        tape's (host only, through the stored windows of Mixture and
      *        Asymptotic, at the s solved above).
      */
@@ -916,6 +918,7 @@ namespace quantModeling
             // s = y'^2, u = y^2.
             out.ds_du = yp / y * (-dC_dy / density);
             out.ds_dnu = 2.0 * yp * (-dC_dnu / density);
+            out.ds_dz = 2.0 * yp * std::exp(-0.5 * z * z - kLnSqrt2Pi) / density;
             return out;
         }
         Mixture mix(u, nu, true, sc);
@@ -924,6 +927,7 @@ namespace quantModeling
         mix.derivatives(dC_du, dC_dnu);
         out.ds_du = -dC_du / density;
         out.ds_dnu = -dC_dnu / density;
+        out.ds_dz = std::exp(-0.5 * z * z - kLnSqrt2Pi) / density;
         return out;
     }
 } // namespace quantModeling

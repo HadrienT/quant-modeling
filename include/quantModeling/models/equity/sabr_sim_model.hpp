@@ -94,7 +94,31 @@ namespace quantModeling
      * rho^2) I) z), with no splitting at all (I by Simpson's rule on the
      * step's three vol values); beta = 0 is the absorbed Brownian motion
      * (delta = 1). F = 0 is absorbing: once hit, it stays, including when
-     * either half of the shift takes Y below 0. The step itself is
+     * either half of the shift takes Y below 0, or when the shift's path
+     * touched 0 within its half step (issue #690): given the vol path that
+     * path is a Brownian motion of variance rho^2 I / 2, and the chance it
+     * touched 0 between two positive ends is its bridge's, exp(-2 Y_a Y_b /
+     * (rho^2 I / 2)). Both halves' chances (the second half's carried to
+     * the next step) are decided on the step's own z, before the Bessel
+     * step, which takes the rest of z's uniform: no extra draw, still
+     * monotone in z. The shift taken as a plain translation missed those
+     * crossings, an error of order sqrt(dt) in the absorbed mass that the
+     * step barely reduced: on Antonov-Spector's table 10 (beta 0.3, rho
+     * -0.8, T = 20, absorbed mass 0.3065 by an independent Euler scheme
+     * with the same bridge test, steps 1/250 to 1/4000 alike), 0.3059 at
+     * 1/50, which left the call at K = 1.6 2.9 bp of vol under the 2D PDE.
+     * Now 0.3063, within 0.2 to 1.3 bp of the PDE (issue #690's numbers).
+     * At beta = 0 and nu = 0 the three pieces of a step are Brownian
+     * pieces, each absorbed exactly, and the absorbed mass is exact at any
+     * step (SABRSimModel.AbsorbedMassIsExactForTheAbsorbedBrownianMotion).
+     * What remains at beta > 0 is the split's own error next to 0, where
+     * the Bessel part runs on the dimension 1 - 2c / (1 - rho^2) and not
+     * the model's 1 - 2c: on table 10, absorbed mass short by 1.8e-3,
+     * 7.7e-4 and 4.3e-4 at 1/2, 1/5 and 1/12.5 (1e7 paths, standard error
+     * 1.4e-4; 4.7e-3, 2.4e-3 and 1.4e-3 before), some 2e-4 at 1/50. A
+     * path's last half shift is decided by no later step: its chance at
+     * the last date is left undecided, 1.1e-5 of the paths' mass at 1/50
+     * on table 10, first order in the step. The step itself is
      * sabr_step.hpp's, the one the GPU path kernel runs (src/gpu/sabr.cu,
      * issue #600).
      *
@@ -198,6 +222,7 @@ namespace quantModeling
             const sabr_detail::StepConstants<T> c = sabr_detail::step_constants(rho_, nu_, beta_);
             T F = f0_;
             T alpha = alpha0_;
+            T pending(0.0); // the last step's second half shift touching 0 (sabr_step.hpp)
             Time t_prev = 0.0;
             std::size_t g = 0;
             for (std::size_t i = 0; i < sim_timeline_.size(); ++i)
@@ -206,7 +231,7 @@ namespace quantModeling
                 const double z_f = gaussians[g++]; // the forward's orthogonal shock
                 const double z_v = gaussians[g++]; // the vol's increment over the step
                 const double z_m = gaussians[g++]; // the vol's Brownian bridge at mid-step
-                sabr_detail::step(c, F, alpha, t - t_prev, z_f, z_v, z_m);
+                sabr_detail::step(c, F, alpha, pending, t - t_prev, z_f, z_v, z_m);
                 t_prev = t;
 
                 const std::ptrdiff_t event = event_index_of_step_[i];
