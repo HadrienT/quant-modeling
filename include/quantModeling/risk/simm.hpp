@@ -2,6 +2,7 @@
 #define QM_RISK_SIMM_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/risk/simm_parameters.hpp"
 
 #include <array>
 #include <cstddef>
@@ -16,11 +17,17 @@ namespace quantModeling::simm
      *        netting set of swaps and swaptions in one currency needs
      *        (blueprint/wp/23-xva.md §5.3, lot X5b).
      *
-     * Every parameter below is that of the ISDA SIMM Methodology,
-     * **version 2.8+2512** (calibrated to December 2025, effective 11 July
-     * 2026), read from the public document; the paragraph is given with
-     * each. ISDA recalibrates them every year: a new version is a change of
-     * these tables, not of the code.
+     * The parameters are data (item S6 of blueprint/wp/23-xva.md §20): the
+     * risk weights, correlations, concentration thresholds, VRW and HVR of
+     * the ISDA SIMM Methodology live in
+     * src/risk/simm_parameters/isda-simm-<version>.json, with the version,
+     * its source and the paragraph of each table, and
+     * scripts/gen_simm_parameters.py turns that file into the `constexpr`
+     * tables of risk/simm_parameters.hpp (`simm::version` says which; today
+     * 2.8+2512, calibrated to December 2025, effective 11 July 2026). ISDA
+     * recalibrates them every year (Gregory, The xVA Challenge, §9.4.4): a
+     * new version is a new data file and a regenerated header, not a change
+     * of this code. Nothing is read from disk at run time.
      *
      * The margin is built from sensitivities, not from a simulation:
      *
@@ -38,36 +45,6 @@ namespace quantModeling::simm
      * cross-currency basis, the other risk classes and the aggregation
      * across them (§6). Using SIMM commercially takes a licence from ISDA.
      */
-
-    /// The vertices of the yield curve (§14): 2w, 1m, 3m, 6m, 1y, 2y, 3y,
-    /// 5y, 10y, 15y, 20y, 30y.
-    inline constexpr std::size_t vertices = 12;
-    /// In years, with the document's convention for curvature (§11a): 12m is
-    /// 365 days, 1m is 365/12 days, two weeks 14 days.
-    inline constexpr std::array<Time, vertices> vertex_years = {
-        14.0 / 365.0, 1.0 / 12.0, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 15.0, 20.0, 30.0};
-
-    /// Correlations between vertices (§36).
-    inline constexpr std::array<std::array<Real, vertices>, vertices> correlation = {{
-        {1.00, 0.74, 0.65, 0.54, 0.40, 0.29, 0.25, 0.22, 0.17, 0.16, 0.14, 0.14},
-        {0.74, 1.00, 0.85, 0.72, 0.50, 0.36, 0.30, 0.25, 0.20, 0.16, 0.14, 0.14},
-        {0.65, 0.85, 1.00, 0.90, 0.69, 0.53, 0.46, 0.40, 0.34, 0.27, 0.25, 0.25},
-        {0.54, 0.72, 0.90, 1.00, 0.86, 0.73, 0.65, 0.58, 0.52, 0.47, 0.44, 0.42},
-        {0.40, 0.50, 0.69, 0.86, 1.00, 0.94, 0.87, 0.81, 0.73, 0.69, 0.64, 0.63},
-        {0.29, 0.36, 0.53, 0.73, 0.94, 1.00, 0.97, 0.92, 0.86, 0.82, 0.77, 0.76},
-        {0.25, 0.30, 0.46, 0.65, 0.87, 0.97, 1.00, 0.97, 0.91, 0.87, 0.82, 0.81},
-        {0.22, 0.25, 0.40, 0.58, 0.81, 0.92, 0.97, 1.00, 0.96, 0.93, 0.89, 0.88},
-        {0.17, 0.20, 0.34, 0.52, 0.73, 0.86, 0.91, 0.96, 1.00, 0.98, 0.95, 0.95},
-        {0.16, 0.16, 0.27, 0.47, 0.69, 0.82, 0.87, 0.93, 0.98, 1.00, 0.98, 0.97},
-        {0.14, 0.14, 0.25, 0.44, 0.64, 0.77, 0.82, 0.89, 0.95, 0.98, 1.00, 0.98},
-        {0.14, 0.14, 0.25, 0.42, 0.63, 0.76, 0.81, 0.88, 0.95, 0.97, 0.98, 1.00},
-    }};
-
-    /// VRW, the vega risk weight of the interest rate risk class (§35).
-    inline constexpr Real vega_risk_weight = 0.20;
-    /// HVR, the historical volatility ratio of the class (§34): the
-    /// curvature margin is divided by its square (§11).
-    inline constexpr Real historical_volatility_ratio = 0.74;
 
     /// What depends on the currency: its risk weights (§33) and its
     /// concentration thresholds (§74, §81).

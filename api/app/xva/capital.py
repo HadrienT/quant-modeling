@@ -220,6 +220,7 @@ def _capital(
         cva_capital_today=k["cva_capital_today"],
         times=k["times"],
         expected_ead=k["expected_ead"],
+        expected_ead_error=k["expected_ead_error"],
         discounted_capital=k["discounted_capital"],
         pd=max(inputs["pd"], _PD_FLOOR),
         pd_source="entered" if default_rate is None else "historical",

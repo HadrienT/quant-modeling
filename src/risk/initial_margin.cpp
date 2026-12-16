@@ -13,6 +13,16 @@ namespace quantModeling
 {
     namespace
     {
+        /// Standard error of the mean of N values, from their sum and the
+        /// sum of their squares; 0 below two values.
+        Real mean_error(Real sum, Real sum2, std::size_t N)
+        {
+            if (N < 2)
+                return 0.0;
+            const Real count = static_cast<Real>(N), mean = sum / count;
+            return std::sqrt(std::max(sum2 / count - mean * mean, 0.0) / (count - 1.0));
+        }
+
         std::vector<std::size_t> netted(const ExposurePaths &paths, std::vector<std::size_t> trades)
         {
             if (paths.dates() == 0 || paths.paths == 0 || paths.trades() == 0)
@@ -198,11 +208,12 @@ namespace quantModeling
         out.margin.resize(N * m);
         out.expected.assign(m, 0.0);
         out.discounted_expected.assign(m, 0.0);
+        out.expected_error.assign(m, 0.0);
         for (std::size_t r = 0; r < m; ++r)
         {
             const Date &date = dates_[r];
             out.times.push_back(paths.times[date.index]);
-            Real sum = 0.0;
+            Real sum = 0.0, sum2 = 0.0;
             for (std::size_t p = 0; p < N; ++p)
             {
                 Real im = out.today;
@@ -216,10 +227,13 @@ namespace quantModeling
                                      quantile_ * std::sqrt(fitted > 0.0 ? fitted : date.average_variance));
                 }
                 out.margin[p * m + r] = im;
-                sum += paths.discount_weight[p * n + date.index] * im;
+                const Real discounted = paths.discount_weight[p * n + date.index] * im;
+                sum += discounted;
+                sum2 += discounted * discounted;
             }
             out.discounted_expected[r] = sum / static_cast<Real>(N);
             out.expected[r] = out.discounted_expected[r] / paths.discount[date.index];
+            out.expected_error[r] = mean_error(sum, sum2, N) / paths.discount[date.index];
         }
         return out;
     }
@@ -281,21 +295,25 @@ namespace quantModeling
         out.margin.resize(N * m);
         out.expected.assign(m, 0.0);
         out.discounted_expected.assign(m, 0.0);
+        out.expected_error.assign(m, 0.0);
         for (std::size_t r = 0; r < m; ++r)
         {
             const MarginPeriod &pair = pairs[r];
             out.times.push_back(paths.times[pair.date]);
-            Real sum = 0.0;
+            Real sum = 0.0, sum2 = 0.0;
             for (std::size_t p = 0; p < N; ++p)
             {
                 const Real im = pair.lagged == MarginPeriod::kToday
                                     ? out.today
                                     : paths.simm[p * n + pair.lagged];
                 out.margin[p * m + r] = im;
-                sum += paths.discount_weight[p * n + pair.date] * im;
+                const Real discounted = paths.discount_weight[p * n + pair.date] * im;
+                sum += discounted;
+                sum2 += discounted * discounted;
             }
             out.discounted_expected[r] = sum / static_cast<Real>(N);
             out.expected[r] = out.discounted_expected[r] / paths.discount[pair.date];
+            out.expected_error[r] = mean_error(sum, sum2, N) / paths.discount[pair.date];
         }
         return out;
     }

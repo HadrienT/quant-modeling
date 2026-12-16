@@ -1,0 +1,64 @@
+{
+  "methodology": "ISDA SIMM",
+  "version": "2.8+2512",
+  "calibration": "December 2025",
+  "effective_date": "2026-07-11",
+  "source": "ISDA SIMM Methodology, version 2.8+2512 (based on v2.8, calibrated to December 2025, effective 11 July 2026), public document published by ISDA; paragraph and table numbers below are that document's",
+  "interest_rate": {
+    "vertices": {
+      "paragraph": "§14; in years with the curvature convention of §11a: 12m is 365 days, 1m is 365/12 days, 2w is 14 days",
+      "labels": ["2w", "1m", "3m", "6m", "1y", "2y", "3y", "5y", "10y", "15y", "20y", "30y"],
+      "years": ["14/365", "1/12", 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30]
+    },
+    "correlation": {
+      "paragraph": "§36",
+      "matrix": [
+        [1.00, 0.74, 0.65, 0.54, 0.40, 0.29, 0.25, 0.22, 0.17, 0.16, 0.14, 0.14],
+        [0.74, 1.00, 0.85, 0.72, 0.50, 0.36, 0.30, 0.25, 0.20, 0.16, 0.14, 0.14],
+        [0.65, 0.85, 1.00, 0.90, 0.69, 0.53, 0.46, 0.40, 0.34, 0.27, 0.25, 0.25],
+        [0.54, 0.72, 0.90, 1.00, 0.86, 0.73, 0.65, 0.58, 0.52, 0.47, 0.44, 0.42],
+        [0.40, 0.50, 0.69, 0.86, 1.00, 0.94, 0.87, 0.81, 0.73, 0.69, 0.64, 0.63],
+        [0.29, 0.36, 0.53, 0.73, 0.94, 1.00, 0.97, 0.92, 0.86, 0.82, 0.77, 0.76],
+        [0.25, 0.30, 0.46, 0.65, 0.87, 0.97, 1.00, 0.97, 0.91, 0.87, 0.82, 0.81],
+        [0.22, 0.25, 0.40, 0.58, 0.81, 0.92, 0.97, 1.00, 0.96, 0.93, 0.89, 0.88],
+        [0.17, 0.20, 0.34, 0.52, 0.73, 0.86, 0.91, 0.96, 1.00, 0.98, 0.95, 0.95],
+        [0.16, 0.16, 0.27, 0.47, 0.69, 0.82, 0.87, 0.93, 0.98, 1.00, 0.98, 0.97],
+        [0.14, 0.14, 0.25, 0.44, 0.64, 0.77, 0.82, 0.89, 0.95, 0.98, 1.00, 0.98],
+        [0.14, 0.14, 0.25, 0.42, 0.63, 0.76, 0.81, 0.88, 0.95, 0.97, 0.98, 1.00]
+      ]
+    },
+    "vega_risk_weight": {"paragraph": "§35", "value": 0.20},
+    "historical_volatility_ratio": {"paragraph": "§34", "value": 0.74},
+    "currency_groups": {
+      "paragraph": "risk weights §33 (Tables 1 to 3); thresholds §74 (delta, USD millions per bp) and §81 (vega, USD millions)",
+      "regular_well_traded": {
+        "table": "Table 1",
+        "currencies": ["USD", "EUR", "GBP"],
+        "risk_weight": [107, 101, 90, 69, 68, 69, 66, 61, 60, 58, 58, 66],
+        "delta_concentration_threshold_usd_mm_per_bp": 220,
+        "vega_concentration_threshold_usd_mm": 3800
+      },
+      "regular_less_traded": {
+        "table": "Table 1",
+        "currencies": ["AUD", "CAD", "CHF", "DKK", "HKD", "KRW", "NOK", "NZD", "SEK", "SGD", "TWD"],
+        "risk_weight": [107, 101, 90, 69, 68, 69, 66, 61, 60, 58, 58, 66],
+        "delta_concentration_threshold_usd_mm_per_bp": 110,
+        "vega_concentration_threshold_usd_mm": 520
+      },
+      "low_volatility": {
+        "table": "Table 2",
+        "currencies": ["JPY"],
+        "risk_weight": [15, 18, 12, 11, 15, 21, 23, 25, 29, 27, 26, 28],
+        "delta_concentration_threshold_usd_mm_per_bp": 370,
+        "vega_concentration_threshold_usd_mm": 1100
+      },
+      "high_volatility": {
+        "table": "Table 3",
+        "currencies": ["every other currency"],
+        "risk_weight": [167, 102, 79, 82, 90, 93, 92, 88, 88, 98, 101, 96],
+        "delta_concentration_threshold_usd_mm_per_bp": 71,
+        "vega_concentration_threshold_usd_mm": 160
+      }
+    }
+  }
+}

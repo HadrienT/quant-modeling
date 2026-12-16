@@ -9,8 +9,6 @@ namespace quantModeling::simm
 {
     namespace
     {
-        constexpr Real kMillion = 1e6;
-
         /// The two vertices around `years` and the weight of the first.
         struct Bracket
         {
@@ -70,24 +68,32 @@ namespace quantModeling::simm
         }
     } // namespace
 
+    namespace
+    {
+        CurrencyParameters of(const parameters::CurrencyGroup &group)
+        {
+            return {group.risk_weight, group.delta_concentration_threshold, group.vega_concentration_threshold};
+        }
+    } // namespace
+
     CurrencyParameters regular_well_traded()
     {
-        return {{107, 101, 90, 69, 68, 69, 66, 61, 60, 58, 58, 66}, 220.0 * kMillion, 3800.0 * kMillion};
+        return of(parameters::regular_well_traded);
     }
 
     CurrencyParameters regular_less_traded()
     {
-        return {{107, 101, 90, 69, 68, 69, 66, 61, 60, 58, 58, 66}, 110.0 * kMillion, 520.0 * kMillion};
+        return of(parameters::regular_less_traded);
     }
 
     CurrencyParameters low_volatility()
     {
-        return {{15, 18, 12, 11, 15, 21, 23, 25, 29, 27, 26, 28}, 370.0 * kMillion, 1100.0 * kMillion};
+        return of(parameters::low_volatility);
     }
 
     CurrencyParameters high_volatility()
     {
-        return {{167, 102, 79, 82, 90, 93, 92, 88, 88, 98, 101, 96}, 71.0 * kMillion, 160.0 * kMillion};
+        return of(parameters::high_volatility);
     }
 
     Real scaling_function(Time expiry_years)
