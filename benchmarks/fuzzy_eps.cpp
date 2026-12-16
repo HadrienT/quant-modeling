@@ -26,8 +26,19 @@
 //                    averaged over `seeds` seeds;
 //   reference vega   the same, every node of the local-vol grid +- 1 vol
 //                    point (a parallel shift);
-//   price bias       (mean smoothed price - mean hard price) / sd of one
-//                    hard run: 1 is the error the page shows;
+//   price bias       (mean smoothed price - mean hard price) / |mean hard
+//                    price|, in % of the price. NOT the joint / separate
+//                    criterion: that one is in the error the Price page
+//                    reports (#676). The sd of one hard 2^16-point run used
+//                    here before is about ten times the page's error under
+//                    local vol, whose multilevel run prices to a relative
+//                    target, and it let the down-and-in put go joint at
+//                    +3.3 page errors. Divide this column by the page's
+//                    relative error (the se price_scripted_product returns
+//                    at the page's defaults, over the price) for each model
+//                    the page offers; WP 26 §5 has those measured, and
+//                    api/tests/test_smoothing_joint_bias.py checks every
+//                    joint product against its unsmoothed price;
 //   delta bias       (mean adjoint delta - reference) / |reference|;
 //   delta noise      the adjoint delta's own standard error / |reference|;
 //   rmse             sqrt(bias^2 + noise^2): what one run's delta misses;
@@ -197,11 +208,11 @@ int main(int argc, char **argv)
             files.push_back(e.path());
     std::sort(files.begin(), files.end());
 
-    std::printf("Fuzzy eps (relative, width eps * s0), started on the valuation date, s0 = %g: price bias (sd of "
-                "one hard run), adjoint delta and vega bias / noise / rmse (%% of the reference), %d seeds, %d "
+    std::printf("Fuzzy eps (relative, width eps * s0), started on the valuation date, s0 = %g: price bias (%% of "
+                "the price, not the page's error: WP 26 §5), adjoint delta and vega bias / noise / rmse (%% of the reference), %d seeds, %d "
                 "points.\n\n",
                 S0, seeds, points);
-    std::printf("%-28s %-19s %7s %8s | %8s %8s %8s | %8s %8s %8s | %18s %18s\n", "script", "greeks", "eps", "p bias",
+    std::printf("%-28s %-19s %7s %8s | %8s %8s %8s | %8s %8s %8s | %18s %18s\n", "script", "greeks", "eps", "p bias %",
                 "d bias", "d noise", "d rmse", "v bias", "v noise", "v rmse", "ref delta * s0", "ref vega");
     for (const auto &path : files)
     {
@@ -252,7 +263,7 @@ int main(int argc, char **argv)
         }
         const double ref = mean(fd), ref_se = sd(fd) / std::sqrt(seeds);
         const double vref = mean(fv), vref_se = sd(fv) / std::sqrt(seeds);
-        const double hard_sd = sd(hard_price), hard_mean = mean(hard_price);
+        const double hard_mean = mean(hard_price);
         if (std::abs(ref) < 1e-12)
         {
             std::printf("%-28s skipped: no delta\n", path.stem().string().c_str());
@@ -315,10 +326,10 @@ int main(int argc, char **argv)
             const double bias = (mean(d) - ref) / std::abs(ref), noise = mean(se) / std::abs(ref);
             const double vden = std::abs(vref) > 1e-12 ? std::abs(vref) : NAN;
             const double vbias = (mean(v) - vref) / vden, vnoise = mean(vse) / vden;
-            std::printf("%-28s %-19s %7.4f %8.2f | %7.1f%% %7.1f%% %7.1f%% | %7.1f%% %7.1f%% %7.1f%% | %9.4f+-%.4f "
+            std::printf("%-28s %-19s %7.4f %8.4f | %7.1f%% %7.1f%% %7.1f%% | %7.1f%% %7.1f%% %7.1f%% | %9.4f+-%.4f "
                         "%9.3f+-%.3f\n",
                         path.stem().string().c_str(), mode.c_str(), eps,
-                        hard_sd > 0 ? (mean(p) - hard_mean) / hard_sd : 0.0, 100 * bias, 100 * noise,
+                        std::abs(hard_mean) > 0 ? 100 * (mean(p) - hard_mean) / std::abs(hard_mean) : 0.0, 100 * bias, 100 * noise,
                         100 * std::hypot(bias, noise), 100 * vbias, 100 * vnoise, 100 * std::hypot(vbias, vnoise),
                         ref * S0, ref_se * S0, vref, vref_se);
             std::fflush(stdout);

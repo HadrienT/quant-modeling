@@ -786,7 +786,9 @@ P0, since a displayed figure must be defensible.
     is back to `separate` too (maintainer's decision, 2026-12-16).
   - **Rule** (unchanged, the vega added): eps minimises the delta's rmse
     among the widths whose vega bias is below 5 %; one run (`joint`) when
-    the price moves by less than half an error at that width, or at a
+    the price moves by less than half an error at that width (the error
+    the page reports, under every model it offers: #676, the follow-up
+    below), or at a
     smaller one whose delta rmse stays within 1.5x (or +2 points) and whose
     vega bias stays below 5 %; otherwise `separate`. A width is kept when
     the optimum beats it by less than 0.2 point (the rmse's own noise).
@@ -848,6 +850,162 @@ P0, since a displayed figure must be defensible.
     `default_eps` stays absolute (a user's script compares what it wants;
     a relative option would need its s0, which only the library's scripts
     name). The rest is #642.
+
+  **Follow-up (2026-12-16, #676 and #642): the joint criterion in the
+  page's error; the widths across maturity, barrier distance and models.**
+  - **The criterion's unit (#676).** The table above divides the price
+    bias by the sd of one hard 2^16-point run. The page shows another
+    error: the se `price_scripted_product` returns at the page's defaults,
+    which under local vol is the multilevel run's (sized to
+    mlmc_rel_eps = 0.2 % of the price, and below it on Sobol points), and
+    under the other models the 50,000-path run's. The bench's unit was
+    about ten times too large for a cheap knock-in, and other products
+    move differently (a barrier reverse convertible's page error is
+    0.005-0.014 % of its price, mostly fixed coupons). The rule is now
+    measured where the page computes it: the smoothed (`joint`) run
+    against the same request with `greeks_method='none'` (the price
+    `separate` shows, the unsmoothed oracle), paired seeds, under every
+    model the page offers (Black-Scholes, local vol, Heston, SLV, and
+    'auto''s choice), in units of the joint run's own reported error.
+    `qm_gpu_fuzzy_eps_bench` now prints the price bias in % of the price
+    and says it is not the criterion. `api/tests/test_smoothing_joint_bias.py`
+    checks every `joint` product against its oracle under Black-Scholes on
+    the CPU (the CI's), and pins the list of `joint` products, so that a
+    mode change has to pass it.
+  - **Measured** (16 paired seeds through `price_scripted_product`, GPU,
+    the page's request bodies of `page_requests.json`; a flat market:
+    spot 100, r 3 %, q 1 %, flat 20 % local vol, Heston v0 = theta = 0.04,
+    kappa 1.5, xi 0.8, rho -0.7, Feller broken as SPY's, SLV on leverage 1;
+    and SPY's stored market of 2026-12-16, where 'auto' picks SLV but for
+    the reverse convertible, local vol). Each cell: bias in page errors
+    (its own se about 0.02-0.07 unless given; the corridor's local vol on
+    SPY pairs poorly, 6.5 minutes a pair on shared GPUs, 4 seeds); bold,
+    over half an error.
+
+| product (0.3 %) | BS | LV | Heston | SLV | SPY: BS / LV / Heston / SLV (auto) |
+|---|---|---|---|---|---|
+| down-and-in put (forced joint, the check) | | +3.31 | | | |
+| accumulator (forced joint, the check) | | -1.74 | | | |
+| barrier reverse convertible | **-0.55** | -0.40 | -0.09 | -0.12 | **-0.52** / -0.10 / -0.08 / -0.07 |
+| bonus certificate | **-1.00** | **-0.64** | parts (#380) | -0.09 | **-0.71** / -0.13 / parts / -0.18 (8 seeds) |
+| ladder call | +0.00 | +0.09 | **+0.54** | **+0.53** | +0.05 / -0.36 / 0.48 / 0.45 |
+| corridor variance swap | -0.15 | -0.19 | -0.01 | -0.01 | -0.10 / -0.10 +- 0.49 / -0.04 (4 seeds each) / -0.02 |
+| reverse convertible (0.001 %) | 0 | 0 | 0 | 0 | 0 (LV, auto's choice for it) |
+
+  - **Decision.** One mode per product, so `joint` must hold under every
+    model the page offers. The barrier reverse convertible, the bonus
+    certificate and the ladder call go to `separate` (the price from an
+    unsmoothed run, the greeks from the smoothed one, at the same width);
+    the corridor variance swap and the reverse convertible stay `joint`.
+    The method reproduces batch 13's two cases (down-and-in put +3.3,
+    accumulator -1.7, both already `separate`). Under Heston and SLV
+    `separate` costs about what `joint` did (the price is the QE run in
+    both, the greeks a second, Euler run); under local vol and
+    Black-Scholes it adds one price-only run. Displayed prices move for
+    the three products by their bias above (at most one page error),
+    their greeks not.
+  - **A side observation.** The page's reported error against the sd of
+    the 16 seeds' prices: 1.0-1.4 (mean about 1.2 under Heston and SLV,
+    1.36 for the accumulator under local vol). Sixteen seeds give that
+    ratio about +-18 %; a dedicated check is #689.
+  - **The widths' robustness (#642).** A sweep through
+    `pricing_service.price_script`, as the site calls it: each script
+    started on the valuation date and fixed there at s0 = 100 (a historical
+    fixing, so the delta is taken at fixed levels, as the site's),
+    smoothed as its mode smooths it (fuzzy comparisons for `separate`; the
+    knock-outs as fuzzy thresholds for `knock-out`; lastStepDigital as
+    `smooth(spot() - K, eps s0)` for `last-step`), the page's 50,000 paths
+    (multilevel off, so that the runs pair), 8 seeds. Reference delta: the
+    central difference of the hard price (conditioned knock-outs where the
+    model conditions; thresholds under rough Bergomi) at s0 +- 1 %,
+    200,000 paths, common seeds; under local vol the vega too (flat
+    surface +- 1 vol point). The flat market above; SLV is not run apart
+    (on leverage 1 it is Heston), rough Bergomi is H 0.1, eta 1.9,
+    rho -0.9 on the CPU. Each cell: delta rmse (bias / one run's noise),
+    % of the reference; the best width in bold.
+
+| product (mode, width) | model | T | terms | ref delta | delta rmse at the three widths (bias / noise) | LV vega bias |
+|---|---|---|---|---|---|---|
+| down-and-in-put (separate, 0.3 %) | local_vol | 0.25 | strike 1, barrier 0.7 | -0.0033 | 0.1 %: 76.2 (-6.4 / 75.9); **0.3 %: 16.9 (+4.8 / 16.2)**; 1 %: 18.1 (-7.4 / 16.6) | +1.4 / -9.4 / +0.6 |
+| down-and-in-put (separate, 0.3 %) | local_vol | 1 | strike 1, barrier 0.7 | -0.2207 | 0.1 %: 6.7 (-3.1 / 5.9); **0.3 %: 1.7 (+0.0 / 1.7)**; 1 %: 2.7 (-2.1 / 1.7) | +3.2 / -0.1 / +0.4 |
+| down-and-in-put (separate, 0.3 %) | local_vol | 3 | strike 1, barrier 0.7 | -0.3542 | 0.1 %: 6.6 (+1.1 / 6.5); 0.3 %: 3.1 (-0.6 / 3.0); **1 %: 2.1 (-0.8 / 1.9)** | -0.7 / +0.9 / +0.0 |
+| down-and-in-put (separate, 0.3 %) | local_vol | 1 | strike 1, barrier 0.6 | -0.0533 | 0.1 %: 12.2 (-5.9 / 10.6); **0.3 %: 7.8 (+0.1 / 7.8)**; 1 %: 9.6 (-7.7 / 5.6) | +6.0 / -0.2 / +6.2 |
+| down-and-in-put (separate, 0.3 %) | local_vol | 1 | strike 1, barrier 0.85 | -0.4332 | 0.1 %: 2.3 (+1.3 / 1.9); 0.3 %: 1.5 (+0.5 / 1.4); **1 %: 1.3 (-0.3 / 1.2)** | -1.2 / -0.6 / -1.0 |
+| down-and-in-put (separate, 0.3 %) | heston | 0.25 | strike 1, barrier 0.7 | -0.0623 | 0.1 %: 10.8 (+4.2 / 10.0); 0.3 %: 5.4 (+1.8 / 5.1); **1 %: 4.1 (-2.1 / 3.5)** |  |
+| down-and-in-put (separate, 0.3 %) | heston | 1 | strike 1, barrier 0.7 | -0.1484 | 0.1 %: 4.8 (-0.3 / 4.8); 0.3 %: 4.3 (-1.8 / 3.9); **1 %: 3.0 (-2.0 / 2.2)** |  |
+| down-and-in-put (separate, 0.3 %) | heston | 3 | strike 1, barrier 0.7 | -0.2011 | 0.1 %: 4.5 (-1.4 / 4.2); 0.3 %: 2.8 (-0.1 / 2.8); **1 %: 1.6 (-0.1 / 1.5)** |  |
+| down-and-in-put (separate, 0.3 %) | heston | 1 | strike 1, barrier 0.6 | -0.0975 | 0.1 %: 17.8 (-5.1 / 17.0); 0.3 %: 6.5 (-0.8 / 6.4); **1 %: 3.1 (-2.5 / 1.8)** |  |
+| down-and-in-put (separate, 0.3 %) | heston | 1 | strike 1, barrier 0.85 | -0.2406 | 0.1 %: 3.0 (-0.2 / 3.0); 0.3 %: 1.2 (+0.1 / 1.2); **1 %: 0.8 (-0.3 / 0.8)** |  |
+| down-and-in-put (separate, 0.3 %) | rough_bergomi | 1 | strike 1, barrier 0.7 | -0.1643 | 0.1 %: 5.6 (+3.6 / 4.3); 0.3 %: 3.1 (+2.6 / 1.8); **1 %: 1.4 (+0.4 / 1.3)** |  |
+| one-touch (separate, 1 %) | local_vol | 0.25 | level 0.8 | -0.5719 | 0.3 %: 6.4 (+0.6 / 6.3); **1 %: 6.2 (-5.3 / 3.2)**; 3 %: 51.2 (-51.2 / 2.1) | +0.0 / +3.5 / +34.6 |
+| one-touch (separate, 1 %) | local_vol | 1 | level 0.8 | -1.9901 | 0.3 %: 4.8 (-4.2 / 2.4); **1 %: 3.7 (-3.2 / 1.7)**; 3 %: 10.8 (-10.8 / 1.2) | +4.1 / +0.7 / -1.9 |
+| one-touch (separate, 1 %) | local_vol | 3 | level 0.8 | -1.6809 | 0.3 %: 5.2 (+0.3 / 5.2); **1 %: 3.0 (-0.4 / 2.9)**; 3 %: 4.7 (-4.5 / 1.5) | -0.8 / -2.4 / -7.5 |
+| one-touch (separate, 1 %) | local_vol | 1 | level 0.7 | -0.7341 | **0.3 %: 1.1 (-0.4 / 1.0)**; 1 %: 3.7 (-3.1 / 2.0); 3 %: 23.1 (-23.0 / 2.0) | +0.2 / +1.2 / +12.6 |
+| one-touch (separate, 1 %) | local_vol | 1 | level 0.9 | -3.2964 | 0.3 %: 2.8 (+0.5 / 2.8); **1 %: 1.6 (-0.4 / 1.5)**; 3 %: 4.8 (-4.7 / 0.9) | -0.9 / -4.0 / -17.6 |
+| one-touch (separate, 1 %) | heston | 0.25 | level 0.8 | -0.7349 | 0.3 %: 4.8 (+0.1 / 4.8); **1 %: 3.6 (-2.9 / 2.2)**; 3 %: 20.3 (-20.1 / 2.6) |  |
+| one-touch (separate, 1 %) | heston | 1 | level 0.8 | -1.0453 | 0.3 %: 3.9 (+2.5 / 3.0); **1 %: 3.1 (-1.7 / 2.6)**; 3 %: 13.7 (-13.4 / 2.3) |  |
+| one-touch (separate, 1 %) | heston | 3 | level 0.8 | -1.1987 | **0.3 %: 2.4 (+0.3 / 2.4)**; 1 %: 2.4 (+0.4 / 2.4); 3 %: 8.6 (-8.4 / 2.0) |  |
+| one-touch (separate, 1 %) | heston | 1 | level 0.7 | -0.4892 | 0.3 %: 7.3 (-3.1 / 6.6); **1 %: 5.0 (-3.2 / 3.8)**; 3 %: 12.2 (-11.7 / 3.4) |  |
+| one-touch (separate, 1 %) | heston | 1 | level 0.9 | -2.5421 | 0.3 %: 4.3 (-2.3 / 3.6); **1 %: 4.1 (-3.9 / 1.3)**; 3 %: 18.9 (-18.9 / 1.2) |  |
+| one-touch (separate, 1 %) | rough_bergomi | 1 | level 0.8 | -1.1775 | 0.3 %: 4.4 (-0.3 / 4.4); **1 %: 3.7 (-1.9 / 3.2)**; 3 %: 10.2 (-10.1 / 1.4) |  |
+| up-and-out-call (knock-out, 1 %) | heston | 0.25 | strike 1, barrier 1.3 | 0.6598 | 0.3 %: 0.5 (+0.2 / 0.5); **1 %: 0.3 (+0.2 / 0.3)**; 3 %: 0.5 (-0.3 / 0.3) |  |
+| up-and-out-call (knock-out, 1 %) | heston | 1 | strike 1, barrier 1.3 | 0.5581 | **0.3 %: 2.3 (+0.2 / 2.2)**; 1 %: 2.7 (-0.9 / 2.5); 3 %: 7.0 (-6.9 / 1.5) |  |
+| up-and-out-call (knock-out, 1 %) | heston | 3 | strike 1, barrier 1.3 | -0.0859 | 0.3 %: 34.6 (-20.8 / 27.6); **1 %: 21.7 (-18.4 / 11.5)**; 3 %: 42.2 (-39.2 / 15.4) |  |
+| up-and-out-call (knock-out, 1 %) | heston | 1 | strike 1, barrier 1.15 | -0.0103 | **0.3 %: 149.4 (+13.5 / 148.8)**; 1 %: 349.7 (-294.4 / 188.8); 3 %: 825.1 (-819.3 / 97.9) |  |
+| up-and-out-call (knock-out, 1 %) | heston | 1 | strike 1, barrier 1.5 | 0.6908 | 0.3 %: 0.7 (-0.4 / 0.6); **1 %: 0.4 (-0.3 / 0.3)**; 3 %: 0.6 (-0.2 / 0.6) |  |
+| up-and-out-call (knock-out, 1 %) | rough_bergomi | 1 | strike 1, barrier 1.3 | 0.5389 | 0.3 %: 3.0 (-0.3 / 3.0); **1 %: 2.5 (-1.7 / 1.8)**; 3 %: 11.2 (-11.2 / 0.8) |  |
+| up-and-out-call (knock-out, 1 %) | rough_bergomi | 0.25 | strike 1, barrier 1.3 | 0.6527 | 0.3 %: 0.3 (+0.1 / 0.3); 1 %: 0.3 (+0.1 / 0.3); **3 %: 0.3 (+0.0 / 0.3)** |  |
+| digital-call (last-step, 3 %) | heston | 0.25 | strike 1 | 4.3518 | 1 %: 1.6 (-1.2 / 1.2); **3 %: 1.1 (+1.0 / 0.4)**; 5 %: 3.6 (+3.6 / 0.2) |  |
+| digital-call (last-step, 3 %) | heston | 1 | strike 1 | 2.2229 | 1 %: 1.3 (-0.2 / 1.3); **3 %: 0.7 (+0.5 / 0.4)**; 5 %: 2.2 (+2.1 / 0.6) |  |
+| digital-call (last-step, 3 %) | heston | 3 | strike 1 | 1.0868 | 1 %: 2.1 (-1.4 / 1.6); 3 %: 1.8 (+0.0 / 1.8); **5 %: 1.4 (-0.1 / 1.4)** |  |
+| digital-call (last-step, 3 %) | heston | 1 | strike 0.9 | 0.9220 | 1 %: 2.6 (+0.7 / 2.5); **3 %: 1.8 (+0.9 / 1.6)**; 5 %: 3.3 (+3.1 / 1.1) |  |
+| digital-call (last-step, 3 %) | heston | 1 | strike 1.1 | 3.9949 | **1 %: 1.9 (-1.5 / 1.1)**; 3 %: 4.5 (-4.5 / 0.7); 5 %: 8.7 (-8.7 / 0.4) |  |
+| digital-call (last-step, 3 %) | rough_bergomi | 1 | strike 1 | 2.0574 | 1 %: 1.9 (+0.5 / 1.9); **3 %: 1.1 (+0.3 / 1.1)**; 5 %: 1.1 (+0.9 / 0.7) |  |
+| digital-call (last-step, 3 %) | rough_bergomi | 0.25 | strike 1 | 4.3048 | 1 %: 1.3 (-0.9 / 0.9); **3 %: 0.8 (+0.4 / 0.7)**; 5 %: 1.0 (+0.9 / 0.4) |  |
+
+  - **What it says.** The fixed relative widths hold: in 32 of the 36
+    configurations the product's width is within the rule's band of the
+    best of three (1.5x or +2 points of delta rmse), from 3 months to 3
+    years, barriers from 0.6 to 0.85 (knock-in), 1.15 to 1.5 (knock-out),
+    touch levels 0.7 to 0.9, digital strikes 0.9 to 1.1, under local vol,
+    Heston below Feller and rough Bergomi. The four outside it:
+    - the down-and-in put at barrier 0.6 under Heston: 1 % gives 3.1 %
+      against 0.3 %'s 6.5 % (noise). Under Heston the page prices it as
+      parts, whose knock-out greeks take the same width;
+    - the one-touch at level 0.7 under local vol: 0.3 % gives 1.1 %
+      against 1 %'s 3.7 % (bias -3.1 %);
+    - the digital call at strike 1.1 under Heston: 1 % gives 1.9 % against
+      3 %'s 4.5 % (bias -4.5 %);
+    - the up-and-out call at barrier 1.15 under Heston, whose delta is
+      near zero (-0.010): relative figures say nothing; in delta units
+      0.3 % is better (bias +0.001 against -0.030 at 1 %).
+    The optimum moves by one grid step (0.3 % <-> 1 %) at most, and not
+    in one direction a scaling would capture: the far one-touch wants a
+    narrower width, the far knock-in under Heston a wider one; at 3 years
+    the down-and-in put and the one-touch prefer 1 % (a sigma sqrt(T)
+    trend), at 3 months the down-and-in put under Heston prefers 1 % too
+    (against it). So no `|level - 1|` or `sigma sqrt(T)` rule: the widths
+    stay as they are.
+  - **One width to revisit.** The down-and-in put's 0.3 % was chosen for
+    `joint` (the smaller width that kept its price within half an error,
+    on the wrong unit). Back to `separate`, its price no longer constrains
+    the width, and 1 % is the best of the three in 7 of its 11
+    configurations (all of Heston and rough Bergomi, local vol at 3 years
+    and at barrier 0.85), 0.3 % at the default 1-year local vol (1.7 %
+    against 2.7 %) and at barrier 0.6. 1 % (its width before #324) is the
+    more robust choice; it moves the displayed greeks, so it is left to
+    the maintainer (#642).
+  - **The 3-year up-and-out call under Heston** misses 18-21 % of its
+    small delta (-0.086) at every width, so not from smoothing: on 8
+    seeds at 1 %, the central difference of the QE price smoothed gives
+    -0.089 (smoothing -0.003), that of the Euler run's price -0.095
+    (scheme -0.007), the adjoint -0.102 +- 0.003. The Euler adjoint's
+    scheme, which the diagnostics already name ("its price ..."), not the
+    width.
+  - **Not done here:** the live site's before / after on SPY and a
+    low-priced ticker for the greeks (the price side is the table above,
+    on SPY). The relative width is scale-invariant (the follow-up above),
+    so a low-priced ticker differs from SPY only by its surface.
 
 **Decided and done (2026-11-11, measurements in #214).** R stays 16: at
 equal total paths, R = 32 costs 1.4-2.3x in variance on smooth payoffs, and
