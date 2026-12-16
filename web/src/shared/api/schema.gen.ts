@@ -196,6 +196,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Report */
+        post: operations["backtest_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/risk-model": {
         parameters: {
             query?: never;
@@ -1441,6 +1458,11 @@ export interface components {
             cva_rule_of_thumb: number;
             /** Cva Unilateral */
             cva_unilateral: number;
+            /**
+             * Cva Unilateral Error
+             * @description Monte-Carlo standard error of the unilateral CVA, path by path
+             */
+            cva_unilateral_error: number;
             dva: components["schemas"]["Estimate"];
             dva_independent: components["schemas"]["Estimate"];
             /** Fba */
@@ -1776,6 +1798,11 @@ export interface components {
             ead_today: number;
             /** Expected Ead */
             expected_ead: number[];
+            /**
+             * Expected Ead Error
+             * @description Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method
+             */
+            expected_ead_error: number[];
             /** Investment Grade */
             investment_grade: boolean;
             /** Lgd */
@@ -3862,6 +3889,11 @@ export interface components {
             /** Expected */
             expected: number[];
             /**
+             * Expected Error
+             * @description Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it is conditional on the fitted model: the regression's own noise is not in it
+             */
+            expected_error: number[];
+            /**
              * Model
              * @description What the margin of each scenario is computed with
              * @enum {string}
@@ -5551,6 +5583,81 @@ export interface components {
             years: number;
         };
         /**
+         * ReportChart
+         * @description A chart as data: the page draws it (ADR-016). `x` holds dates when
+         *     `x_unit` is "date"; `lower` and `upper` are its band, when it has one.
+         */
+        ReportChart: {
+            /** Convention */
+            convention: string;
+            /** Lower */
+            lower?: (number | null)[] | null;
+            /** Unit */
+            unit: string;
+            /** Upper */
+            upper?: (number | null)[] | null;
+            /** X */
+            x: (number | string | null)[];
+            /** X Unit */
+            x_unit: string;
+            /** Y */
+            y: (number | null)[];
+        };
+        /** ReportIdentity */
+        ReportIdentity: {
+            /** Build Info */
+            build_info: {
+                [key: string]: string;
+            };
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            /** Data Fingerprint */
+            data_fingerprint: string | null;
+            /** Script */
+            script?: unknown | null;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            undefined_days: components["schemas"]["UndefinedDays"];
+        };
+        /** ReportSection */
+        ReportSection: {
+            /** Charts */
+            charts: {
+                [key: string]: components["schemas"]["ReportChart"];
+            };
+            /** Figures */
+            figures: {
+                [key: string]: components["schemas"]["Metric"];
+            };
+            /** Name */
+            name: string;
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Tables */
+            tables: {
+                [key: string]: components["schemas"]["ReportTable"];
+            };
+        };
+        /** ReportTable */
+        ReportTable: {
+            /** Convention */
+            convention: string;
+            /** Units */
+            units: {
+                [key: string]: string;
+            };
+            /** Values */
+            values: {
+                [key: string]: (number | string | null)[];
+            };
+        };
+        /**
          * RhoSpotRateRisk
          * @description model='heston_hull_white': the price's sensitivity to the equity-rates
          *     correlation, which no traded instrument implies (Bouzoubaa and Osseiran
@@ -7008,6 +7115,34 @@ export interface components {
             /** Values */
             values: (components["schemas"]["FigureCell"] | null)[];
         };
+        /**
+         * StrategyReportResponse
+         * @description `strategy_report()` of the wheel, reshaped only: dates into strings,
+         *     NaN into null, the sections into a list in the engine's order.
+         */
+        StrategyReportResponse: {
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            /** Compute Ms */
+            compute_ms: number;
+            data: components["schemas"]["DataRead"];
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            engine: components["schemas"]["EngineBuild"];
+            identity: components["schemas"]["ReportIdentity"];
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /** Sections */
+            sections: components["schemas"]["ReportSection"][];
+            /** Tickers */
+            tickers: string[];
+            /** Trials */
+            trials: number;
+        };
         /** StrategyRequest */
         StrategyRequest: {
             /** Bootstrap Replications */
@@ -7731,6 +7866,20 @@ export interface components {
             zone: string;
         };
         /**
+         * UndefinedDays
+         * @description The days without a portfolio, and the rule the run applied to them.
+         */
+        UndefinedDays: {
+            /** Count */
+            count: number;
+            /** Dates */
+            dates: string[];
+            /** Messages */
+            messages: string[];
+            /** Rule */
+            rule: string;
+        };
+        /**
          * UnderlyingUsed
          * @description What one underlying of a multi-asset script was priced with.
          */
@@ -7786,6 +7935,11 @@ export interface components {
              * Format: date
              */
             last: string;
+            /**
+             * Report Available
+             * @default false
+             */
+            report_available: boolean;
             /** Stocks */
             stocks: components["schemas"]["Asset"][];
         };
@@ -8378,6 +8532,11 @@ export interface components {
             /** Incremental Cva */
             incremental_cva: number;
             /**
+             * Incremental Cva Error
+             * @description Monte-Carlo standard error of the incremental CVA: that of the paired difference path by path, not of two independent estimates
+             */
+            incremental_cva_error: number;
+            /**
              * Kind
              * @enum {string}
              */
@@ -8387,6 +8546,11 @@ export interface components {
              * @description Euler share of the CVA; none under a CSA
              */
             marginal_cva: number | null;
+            /**
+             * Marginal Cva Error
+             * @description Monte-Carlo standard error of the marginal CVA; none when it is none
+             */
+            marginal_cva_error: number | null;
             /**
              * Maturity
              * @description Years to the trade's last payment
@@ -8408,6 +8572,11 @@ export interface components {
             script: string | null;
             /** Standalone Cva */
             standalone_cva: number;
+            /**
+             * Standalone Cva Error
+             * @description Monte-Carlo standard error of the stand-alone CVA, path by path
+             */
+            standalone_cva_error: number;
             /**
              * Start
              * @description Start of a swap, expiry of a swaption, first exercise date of a Bermudan (then exercisable each year)
@@ -8861,6 +9030,51 @@ export interface operations {
             };
             /** @description Too many backtests queued. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyReportResponse"];
+                };
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The installed engine has no strategy report. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

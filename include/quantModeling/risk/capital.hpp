@@ -133,6 +133,17 @@ namespace quantModeling
         Real cva_capital_today = 0.0;
         /// E[EAD(t)], under the t-forward measure like the exposure profiles.
         std::vector<Real> expected_ead;
+        /**
+         * @brief Monte-Carlo standard error of `expected_ead`, date by date
+         *        (item P1 of blueprint/wp/23-xva.md §20). Under SA-CCR the
+         *        EAD is a function of each path: the error of the mean of
+         *        D(t) EAD(t) over the paths, divided by P(0, t). Under the
+         *        internal models method it is a function of the whole
+         *        expected profile (the Effective EPE of the year ahead): by
+         *        batch means (error_batches()), like the Effective EPE's.
+         *        Conditional on any initial margin model.
+         */
+        std::vector<Real> expected_ead_error;
         /// E[D(t) K(t)], by charge and in total: what KVA integrates.
         std::vector<Real> discounted_default_capital;
         std::vector<Real> discounted_cva_capital;

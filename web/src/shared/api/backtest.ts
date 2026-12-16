@@ -8,6 +8,7 @@ import type {
 	BacktestRiskModelRequest,
 	BacktestTask,
 	BacktestStrategy,
+	BacktestStrategyReport,
 	BacktestStrategyRequest,
 	BacktestUniverse,
 	BacktestValidation,
@@ -45,6 +46,25 @@ export function useBacktestStrategy(request: BacktestStrategyRequest | null) {
 		queryFn: ({ signal }) =>
 			call<BacktestStrategy>(signal, (s) =>
 				api.POST("/api/backtest/strategy", {
+					body: request as BacktestStrategyRequest,
+					signal: s,
+				}),
+			),
+	});
+}
+
+/** The strategy report of the same request (quant-backtest B14; null: not
+ * asked for). An engine without it answers 501, `report_unavailable`. */
+export function useBacktestReport(request: BacktestStrategyRequest | null) {
+	return useQuery<BacktestStrategyReport, ApiError>({
+		queryKey: queryKeys.backtest.report(request),
+		enabled: request != null,
+		staleTime: Infinity,
+		retry: false,
+		placeholderData: keepPreviousData,
+		queryFn: ({ signal }) =>
+			call<BacktestStrategyReport>(signal, (s) =>
+				api.POST("/api/backtest/report", {
 					body: request as BacktestStrategyRequest,
 					signal: s,
 				}),

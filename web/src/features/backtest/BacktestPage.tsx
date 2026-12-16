@@ -15,6 +15,7 @@ import { HedgingSection } from "./HedgingSection";
 import { RiskModelSection } from "./RiskModelSection";
 import { InferencePanel } from "./InferencePanel";
 import { PerformancePanel } from "./PerformancePanel";
+import { ReportView } from "./report/ReportView";
 import { ValidationPanel } from "./ValidationPanel";
 import {
 	type BacktestView,
@@ -29,6 +30,7 @@ const TABS = [
 	"costs",
 	"inference",
 	"validation",
+	"report",
 	"data",
 ] as const;
 type Tab = (typeof TABS)[number];
@@ -55,11 +57,14 @@ export default function BacktestPage() {
 	const search = useSearch({ from: "/backtest" });
 	const navigate = useNavigate({ from: "/backtest" });
 	const view = decodeView(search.c);
-	const tab: Tab = TABS.find((t) => t === search.tab) ?? "performance";
+	const universe = useBacktestUniverse();
+	// The report needs quant-backtest B14: an older engine has no tab for it.
+	const reportable = universe.data?.report_available === true;
+	const tab: Tab =
+		TABS.find((t) => t === search.tab && (t !== "report" || reportable)) ??
+		"performance";
 	const section: View =
 		VIEWS.find(([v]) => v === search.view)?.[0] ?? "strategy";
-
-	const universe = useBacktestUniverse();
 	const last = universe.data?.last ?? "";
 	const result = useBacktestStrategy(
 		universe.data && section === "strategy"
@@ -136,6 +141,9 @@ export default function BacktestPage() {
 								<TabsTrigger value="costs">Costs</TabsTrigger>
 								<TabsTrigger value="inference">Significance</TabsTrigger>
 								<TabsTrigger value="validation">Overfitting</TabsTrigger>
+								{reportable && (
+									<TabsTrigger value="report">Full report</TabsTrigger>
+								)}
 								<TabsTrigger value="data">Data and conventions</TabsTrigger>
 							</TabsList>
 							<TabsContent value="performance">
@@ -150,6 +158,11 @@ export default function BacktestPage() {
 							<TabsContent value="validation">
 								<ValidationPanel request={validationRequest(view, last)} />
 							</TabsContent>
+							{reportable && (
+								<TabsContent value="report">
+									<ReportView request={strategyRequest(view, last)} />
+								</TabsContent>
+							)}
 							<TabsContent value="data">
 								<DataPanel data={data} />
 							</TabsContent>

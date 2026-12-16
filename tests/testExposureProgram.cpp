@@ -311,15 +311,26 @@ namespace quantModeling
                 EXPECT_NEAR(got.incremental_cva, want.incremental_cva, 1e-9 * scale) << "trade " << j;
                 EXPECT_GT(got.standalone_cva_error, 0.0);
                 EXPECT_GE(got.incremental_cva_error, 0.0);
+                // The report's errors (item P1 of blueprint/wp/23-xva.md §20)
+                // are the same per-path sums: equal to rounding.
+                EXPECT_NEAR(got.standalone_cva_error, want.standalone_cva_error,
+                            1e-9 * got.standalone_cva_error)
+                    << "trade " << j;
+                EXPECT_NEAR(got.incremental_cva_error, want.incremental_cva_error,
+                            1e-9 * got.incremental_cva_error + 1e-12 * scale)
+                    << "trade " << j;
                 if (collateralised)
                 {
                     EXPECT_TRUE(std::isnan(got.marginal_cva));
                     EXPECT_TRUE(std::isnan(want.marginal_cva));
+                    EXPECT_TRUE(std::isnan(want.marginal_cva_error));
                 }
                 else
                 {
                     EXPECT_NEAR(got.marginal_cva, want.marginal_cva, 1e-9 * scale) << "trade " << j;
                     EXPECT_GT(got.marginal_cva_error, 0.0);
+                    EXPECT_NEAR(got.marginal_cva_error, want.marginal_cva_error, 1e-9 * got.marginal_cva_error)
+                        << "trade " << j;
                     marginal_sum += got.marginal_cva;
                 }
             }

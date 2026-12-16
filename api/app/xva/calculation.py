@@ -286,6 +286,9 @@ def compute(
                 standalone_cva=c["standalone_cva"],
                 incremental_cva=c["incremental_cva"],
                 marginal_cva=c["marginal_cva"],
+                standalone_cva_error=c["standalone_cva_error"],
+                incremental_cva_error=c["incremental_cva_error"],
+                marginal_cva_error=c["marginal_cva_error"],
             )
         )
     open_set = result["uncollateralised"]
@@ -322,6 +325,7 @@ def compute(
                 today=result["initial_margin"]["today"],
                 times=result["exposure"]["times"],
                 expected=result["initial_margin"]["expected"],
+                expected_error=result["initial_margin"]["expected_error"],
                 requested=req.csa.initial_margin_model,
                 model=margin_model,
                 reason=margin_reason,

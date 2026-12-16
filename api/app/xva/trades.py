@@ -194,6 +194,7 @@ def _adjustments(r: dict) -> Adjustments:
         cva_independent=Estimate(**r["cva_independent"]),
         dva_independent=Estimate(**r["dva_independent"]),
         cva_unilateral=r["cva_unilateral"],
+        cva_unilateral_error=r["cva_unilateral_error"],
         fca=r["fca"],
         fba=r["fba"],
         colva=r["colva"],

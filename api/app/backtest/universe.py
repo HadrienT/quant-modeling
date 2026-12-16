@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from .. import db
 from ..cache import TTLCache
-from . import engine, market
+from . import engine, market, report
 from . import schemas as s
 
 #: The funds data-ingest stores bars for (`_equity_raw_common.ETFS`).
@@ -73,6 +73,7 @@ def universe() -> s.UniverseResponse:
         first=min(a.first for a in etfs),
         last=max(a.last for a in etfs),
         engine=engine.build(),
+        report_available=report.available(),
     )
     _cache.set("universe", response)
     return response
