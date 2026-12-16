@@ -789,7 +789,8 @@ def _price_scripted_analytic(
 def american_continuous_warning(vol_source: str, n_dates: int) -> str:
     """What the Analytic method of the library's American call and put prices
     (issue 629), against the script the PDE and the Monte Carlo price: its
-    exercise dates (weekly by default, the term sheet's interval otherwise),
+    exercise dates (every business day by default, the term sheet's interval
+    otherwise),
     `n_dates` still to come, the expiry included."""
     return (
         "Analytic prices the American with continuous exercise (exercise at "

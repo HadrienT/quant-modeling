@@ -144,7 +144,7 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			"\\sup_{\\tau\\le T}\\ \\mathbb{E}\\big[e^{-r\\tau}\\max(\\phi(S_\\tau-K),0)\\big],\\quad \\phi=\\pm1",
 		assumptions: [
 			bsDynamics,
-			"Early exercise every week (a Bermudan standing for continuous exercise).",
+			"Early exercise on every business day, as a listed US equity option.",
 		],
 		pricingMethods: [
 			{
@@ -160,11 +160,11 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Analytic (Andersen-Lake-Offengenden)",
 				detail:
-					"Continuous exercise under Black-Scholes at one vol (the smile's implied vol at the option's strike and expiry, or the typed one): the exercise boundary solved from its integral equation by a Chebyshev collocation, then the price as the European plus the early-exercise premium. It prices exercise at every instant, so it sits slightly above the PDE and Monte Carlo tabs, which price the script's weekly dates: 0.66 bp of spot (0.10 % of the price) for the one-year at-the-money put at r = 4 %, q = 1.5 %, 20 % vol.",
+					"Continuous exercise under Black-Scholes at one vol (the smile's implied vol at the option's strike and expiry, or the typed one): the exercise boundary solved from its integral equation by a Chebyshev collocation, then the price as the European plus the early-exercise premium. It prices exercise at every instant, so it sits slightly above the PDE and Monte Carlo tabs, which price the script's business days: 0.20 bp of spot (0.03 % of the price) for the one-year at-the-money put at r = 4 %, q = 1.5 %, 20 % vol.",
 			},
 		],
 		notes: [
-			"The price is a lower bound: an estimated rule can only lose value against the optimal one, and weekly exercise is worth a little less than continuous. Under Black-Scholes at S = K = 100, one year, 20 % vol, 5 % rate, it is 0.4 % under a 4,000-step binomial tree.",
+			"The price is a lower bound: an estimated rule can only lose value against the optimal one, and exercise on business days is worth a little less than continuous. Under Black-Scholes at S = K = 100, one year, 20 % vol, 5 % rate, it is 0.4 % under the continuous price (Andersen-Lake-Offengenden).",
 			"A call on a stock without dividend is never exercised early (Merton 1973): it is the European call. On a dividend payer, exercising is worth it only above the forward held to the expiry, which needs the dividend the script does not see; without that bound an estimated rule can price under the European.",
 		],
 		references: [

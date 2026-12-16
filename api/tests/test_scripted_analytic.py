@@ -64,7 +64,7 @@ def test_the_closed_form_is_the_scripts_flat_vol_price(chain, product):
     if product.startswith("digital"):
         return
     if product.startswith("american"):
-        # continuous exercise (issue 629) above the script's weekly one, which
+        # continuous exercise (issue 629) above the script's daily one, which
         # Longstaff-Schwartz bounds from below
         assert mc.npv - 4 * mc.mc_std_error < exact.npv < mc.npv + 0.02 * exact.npv
         return
@@ -243,7 +243,7 @@ def test_the_american_is_alo_at_the_european_s_vol_and_above_it(chain, side, k):
             historical_fixings={SNAP.isoformat(): [chain.spot]},
         )["events"]
     )
-    assert n == 52  # weekly over a year, the expiry included
+    assert n == 247  # US business days to four days before the expiry, and the expiry
     assert f"{n} exercise dates only (a Bermudan)" in w.message
     assert "smile's implied vol" in w.message
     assert f"not the script's {n} exercise dates" in american.diagnostics
@@ -282,16 +282,16 @@ def test_the_american_call_is_the_put_with_spot_and_strike_rate_and_dividend_swa
     assert call.npv > european.npv * (1 + 1e-4)
 
 
-def test_the_american_sits_above_the_weekly_bermudan_of_the_pde():
-    # The PDE prices the script's weekly exercise dates: continuous exercise
-    # is worth more, by about 0.1 % of the price at the money (issue 629,
-    # measured 0.66 bp of the spot on this put)
+def test_the_american_sits_above_the_daily_bermudan_of_the_pde():
+    # The PDE prices the script's daily exercise dates: continuous exercise
+    # is worth more, by about 0.03 % of the price at the money (issue 629,
+    # measured 0.20 bp of the spot on the put at q = 1.5 %; 0.10 % weekly)
     for product in ("american-put", "american-call"):
         alo = ps.price_scripted_product(_typed(product, 1.0, dividend=0.04))
         pde = ps.price_scripted_product(
             _typed(product, 1.0, dividend=0.04, engine="pde", model="black_scholes")
         )
-        assert pde.npv < alo.npv < pde.npv * 1.002
+        assert pde.npv < alo.npv < pde.npv * 1.0005
 
 
 def test_the_american_s_greeks_are_the_engine_s_and_its_vol_differences():

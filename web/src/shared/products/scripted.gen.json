@@ -182,7 +182,7 @@
 			"Longstaff & Schwartz, Valuing American Options by Simulation: A Simple Least-Squares Approach, Review of Financial Studies 14(1), 2001",
 			"Merton, Theory of Rational Option Pricing, Bell Journal of Economics and Management Science 4(1), 1973"
 		],
-		"summary": "The right to buy the stock at the strike on any week until expiry: worth more than the European call only on a dividend payer, whose holder may exercise to collect the dividends.",
+		"summary": "The right to buy the stock at the strike on any business day until expiry: worth more than the European call only on a dividend payer, whose holder may exercise to collect the dividends.",
 		"params": [
 			{
 				"name": "strike",
@@ -191,11 +191,11 @@
 				"label": "Strike, % of the initial level"
 			}
 		],
-		"script": "# Exercise every week, decided by a least-squares regression of the\n# continuation value on the moneyness spot / s0. Exercising is ever worth it\n# only in the money and above the forward held to the expiry: the option is\n# worth at least (fwd(T) - K) df(T), what holding the stock to expiry and\n# paying the strike then is worth now, dividends forgone. Only there is it\n# considered, so that the estimated rule never exercises where holding is\n# certainly better -- without that bound, on a small dividend, it priced\n# under the European. Without dividends it never exercises (Merton 1973).\n# The price is a lower bound: the rule is estimated.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\nschedule(2027-01-11, 2027-12-27, 1W, US, F)\n    if spot() > strike * s0 and spot() - strike * s0 > (fwd(2028-01-04) - strike * s0) * df(2028-01-04) and exercise(spot() / s0) then\n        pays spot() - strike * s0\n        done = 1\n    endIf\n\n2028-01-04\n    if done = 0 then\n        pays max(spot() - strike * s0, 0)\n    endIf\n",
+		"script": "# Exercise every business day, as a listed US equity option (issue 629); the\n# dates stop four days before the expiry so that none rolls past it,\n# decided by a least-squares regression of the\n# continuation value on the moneyness spot / s0. Exercising is ever worth it\n# only in the money and above the forward held to the expiry: the option is\n# worth at least (fwd(T) - K) df(T), what holding the stock to expiry and\n# paying the strike then is worth now, dividends forgone. Only there is it\n# considered, so that the estimated rule never exercises where holding is\n# certainly better -- without that bound, on a small dividend, it priced\n# under the European. Without dividends it never exercises (Merton 1973).\n# The price is a lower bound: the rule is estimated.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\nschedule(2027-01-05, 2027-12-31, 1D, US, F)\n    if spot() > strike * s0 and spot() - strike * s0 > (fwd(2028-01-04) - strike * s0) * df(2028-01-04) and exercise(spot() / s0) then\n        pays spot() - strike * s0\n        done = 1\n    endIf\n\n2028-01-04\n    if done = 0 then\n        pays max(spot() - strike * s0, 0)\n    endIf\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 1,
-			"observation_frequency": "1W",
+			"observation_frequency": "1D",
 			"event_dates": 0
 		},
 		"methods": {
@@ -258,7 +258,7 @@
 			"Longstaff & Schwartz, Valuing American Options by Simulation: A Simple Least-Squares Approach, Review of Financial Studies 14(1), 2001",
 			"Hull, Options, Futures, and Other Derivatives, 11th ed., Pearson, ch. 21 and 27"
 		],
-		"summary": "The right to sell the stock at the strike on any week until expiry: worth more than the European put, since exercising early collects the strike sooner.",
+		"summary": "The right to sell the stock at the strike on any business day until expiry: worth more than the European put, since exercising early collects the strike sooner.",
 		"params": [
 			{
 				"name": "strike",
@@ -267,11 +267,11 @@
 				"label": "Strike, % of the initial level"
 			}
 		],
-		"script": "# Exercise every week (a Bermudan standing for continuous exercise), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\nschedule(2027-01-11, 2027-12-27, 1W, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2028-01-04\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n",
+		"script": "# Exercise every business day, as a listed US equity option (issue 629); the\n# dates stop four days before the expiry so that none rolls past it (the\n# last days' early exercise is worth 0.02 bp of the spot at the money), decided\n# by a least-squares regression of the continuation value on the moneyness\n# spot / s0 (the strike moves with s0, the spot alone would not say how deep\n# in the money a path is). Only in the money is exercising ever worth it, so\n# only there is it considered: fitting the out-of-the-money paths too bends\n# the rule where it matters and prices too low. The price is a lower bound:\n# the rule is estimated.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\nschedule(2027-01-05, 2027-12-31, 1D, US, F)\n    if spot() < strike * s0 and exercise(spot() / s0) then\n        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n2028-01-04\n    if done = 0 then\n        pays max(strike * s0 - spot(), 0)\n    endIf\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 1,
-			"observation_frequency": "1W",
+			"observation_frequency": "1D",
 			"event_dates": 0
 		},
 		"methods": {
