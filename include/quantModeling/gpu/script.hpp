@@ -75,6 +75,11 @@ namespace quantModeling::gpu
         if (p.has_monitor && !script_jit_enabled())
             return "lastStep*() and survivalAbove() / survivalBelow() run in the GPU kernels compiled from the IR, "
                    "and compilation is off (QM_SCRIPT_JIT=0)";
+        // the interpreted kernels step one local-vol grid: several assets'
+        // run in the kernels compiled from the IR only (#644)
+        if (m.kind == DeviceModel::Kind::LocalVol && m.n_assets > 1 && !script_jit_enabled())
+            return "local vol on several underlyings runs in the GPU kernels compiled from the IR, and compilation "
+                   "is off (QM_SCRIPT_JIT=0)";
         if (p.has_bridge && m.n_assets != 1)
             return "survivalAbove() / survivalBelow() cover one underlying";
         if (p.has_bridge && m.kind != DeviceModel::Kind::BlackScholes && m.kind != DeviceModel::Kind::LocalVol)

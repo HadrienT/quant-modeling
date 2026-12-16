@@ -433,6 +433,7 @@ if(QM_BUILD_TESTS)
     tests/testAADSecondOrder.cpp
     tests/testMultiAssetBSSimModel.cpp
     tests/testMultiAssetLocalVolSimModel.cpp
+    tests/testMultiAssetLocalVolIr.cpp
     tests/testLocalVolStepAad.cpp
     tests/testLocalVolSimModel.cpp
     tests/testMlmc.cpp
@@ -649,6 +650,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuScriptJit.cpp
       tests/gpu/testGpuParallelUnits.cpp
       tests/gpu/testGpuRisks.cpp
+      tests/gpu/testGpuMultiAssetLocalVol.cpp
       tests/gpu/testGpuSobolIs.cpp
       tests/gpu/testGpuTwoCards.cpp
       tests/gpu/testGpuMlqmc.cpp

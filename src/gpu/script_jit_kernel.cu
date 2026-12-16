@@ -77,7 +77,17 @@ namespace
         f.nK = u.grid_nK;
         f.nT = u.grid_nT;
         f.grid0 = u.grid0;
+        f.gA = u.grid_table;
         return f;
+    }
+
+    /// Local vol on several assets (#644): asset a's grid, from the frame's
+    /// table (ir::kGridTableCols ints an asset; its strike nodes' slope
+    /// coefficients from 3 x its first strike).
+    __device__ __forceinline__ mc::GridView<Real> grid_at(const QmFrame *f, int a)
+    {
+        const int *g = f->gA + 5 * a;
+        return {f->gK + g[0], g[1], f->gT + g[2], g[3], f->th + g[4], f->gS + 3 * g[0]};
     }
 
     /// The unit with the spec's constants in place of the arguments they
@@ -137,6 +147,10 @@ struct BackwardCell
         grid::LeverageCell leverage;
     } cell;
     GridTrail trail;
+    /// Local vol on several assets (#644): the cells of assets 1, 2, ...,
+    /// each kept from its vol's lookup to its accumulation (a step's
+    /// backward sweep looks every asset up before it accumulates any).
+    grid::GridCell *more = nullptr;
 };
 
 // The grid's lookups: the models' own functions (path_steps.hpp), so that a
@@ -205,6 +219,34 @@ extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double 
                                  [&](long p, double v)
                                  { b.trail.add(p, v); });
 }
+// The same on asset a's grid (local vol on several assets, #644): its own
+// search hints and, backward, its own cell; its nodes' adjoints go to the
+// same trail.
+extern "C" __device__ double qm_grid_vol_of(const QmFrame *f, int a, double spot, double t)
+{
+    const mc::GridView<Real> g = grid_at(f, a);
+    mc::GridHint *hint = hint_of(f) + a;
+    if (f->cell)
+    {
+        grid::GridCell &c = static_cast<BackwardCell *>(f->cell)->more[a - 1];
+        c = grid::grid_cell(g, spot, t, hint);
+        return c.sigma < 1e-6 ? 1e-6 : c.sigma;
+    }
+    return mc::local_vol_bilinear<Real>(g, spot, t, hint);
+}
+extern "C" __device__ double qm_grid_slope_of(const QmFrame *f, int a, double spot, double t)
+{
+    const mc::GridView<Real> g = grid_at(f, a);
+    if (f->cell)
+        return grid::grid_slope(g, static_cast<const BackwardCell *>(f->cell)->more[a - 1]);
+    return grid::grid_slope(g, spot, t);
+}
+extern "C" __device__ void qm_grid_accumulate_of(const QmFrame *f, int a, double spot, double t, double adjoint)
+{
+    BackwardCell &b = *static_cast<BackwardCell *>(f->cell);
+    grid::grid_accumulate_to(b.more[a - 1], f->gA[5 * a + 3], adjoint, f->gA[5 * a + 4], [&](long p, double v)
+                             { b.trail.add(p, v); });
+}
 // A grid parameter's adjoint the generated code writes as a block's output.
 extern "C" __device__ void qm_theta_add(const QmFrame *f, int index, double adjoint)
 {
@@ -258,8 +300,9 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double si
     mc::PathDraws &draws = *static_cast<mc::PathDraws *>(draws_);
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.z = z;
     f.dat = u.baseline;
@@ -404,8 +447,9 @@ extern "C" __device__ void qm_drive(const void *unit_, void *draws_, double *out
         dst[i] = 0.0;
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.dst = dst;
     f.z = z;
@@ -492,8 +536,9 @@ extern "C" __device__ void qm_drive_vibrato(const void *unit_, void *draws_, dou
             s_last = s;
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.dst = dst;
     f.z = z;
@@ -603,8 +648,9 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     const long step_cols = qm_step_cols(), event_cols = qm_event_cols();
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.z = z;
     f.dat = u.baseline;
@@ -658,6 +704,8 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
         lpil[j * rows] = 0.0;
     // the cell of a backward step, and the path's trail
     BackwardCell cell{};
+    grid::GridCell more[mc::ScriptLimits::kAssets - 1]; // several assets' grids (#644)
+    cell.more = more;
     cell.trail.index = u.trail_index + row;
     cell.trail.value = u.trail_value + row;
     cell.trail.stride = rows;

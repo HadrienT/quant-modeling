@@ -60,6 +60,10 @@ namespace quantModeling::mc
         ScriptPathHost(const scripting::Program &p, const DeviceModel &dm,
                        const std::vector<std::vector<Time>> &discount_mats, const std::vector<Real> &baseline)
         {
+            // The interpreter steps one local-vol grid; several assets' run
+            // from the IR alone (#644).
+            if (dm.kind == DeviceModel::Kind::LocalVol && dm.n_assets > 1)
+                throw InvalidInput("script path: local vol on several underlyings runs from the script's IR");
             for (const auto &mats : discount_mats)
             {
                 disc_mats.insert(disc_mats.end(), mats.begin(), mats.end());

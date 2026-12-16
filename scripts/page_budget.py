@@ -3,9 +3,12 @@
 fit the pricing route's budget on the production container's cores (#615).
 
 Under model 'auto', those requests (api/app/page_requests.json) resolve to
-local vol on several underlyings, whose adjoint risks run on the CPU tape
-only: the one page default whose engine time grows with the core count the
-container is given (docker-compose.prod.yml, cpus: 2.0). For each of them,
+local vol on several underlyings. Since #644 their adjoint risks run on the
+GPU (28-111 ms a product on one V100, 16384 Sobol paths); the CPU tape stays
+the fallback of a server without a GPU, or with its kernels off, and that
+fallback is what this gate times: the one page default whose engine time
+grows with the core count the container is given (docker-compose.prod.yml,
+cpus: 2.0). For each of them,
 qm_multi_asset_lv_bench prices the library script with the page's
 paths, AAD greeks and Sobol RQMC on three synthetic Dupire grids of the
 page's size (100 x 50), 252 steps a year, pinned to two cores, and the

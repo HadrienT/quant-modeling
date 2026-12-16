@@ -94,11 +94,15 @@ struct QmFrame
     void *hint;             // the path's last grid indices, for the lookups (not read here)
     const double *gS;       // the strike nodes' slope coefficients (not read here)
     double *lpil;           // the forward curve's pillars' adjoints, this path's (their count is data)
+    const int *gA;          // local vol on several assets: each asset's grid (not read here)
 };
 
 extern "C" __device__ double qm_grid_vol(const QmFrame *f, double spot, double t);
 extern "C" __device__ double qm_grid_slope(const QmFrame *f, double spot, double t);
 extern "C" __device__ void qm_grid_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ double qm_grid_vol_of(const QmFrame *f, int asset, double spot, double t);
+extern "C" __device__ double qm_grid_slope_of(const QmFrame *f, int asset, double spot, double t);
+extern "C" __device__ void qm_grid_accumulate_of(const QmFrame *f, int asset, double spot, double t, double adjoint);
 extern "C" __device__ double qm_grid_leverage(const QmFrame *f, double spot, double t);
 extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spot, double t);
 extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double spot, double t, double adjoint);
@@ -273,14 +277,28 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                     case Op::Tent:
                         o << x(k) << " = qm_tent(" << a << ", " << c << ");";
                         break;
+                    // Asset 0's grid is the frame's own; another asset's
+                    // (local vol on several, #644) the _of lookups'.
                     case Op::GridVol:
-                        o << x(k) << " = qm_grid_vol(f, " << a << ", " << c << ");";
+                        if (in.x == 0.0)
+                            o << x(k) << " = qm_grid_vol(f, " << a << ", " << c << ");";
+                        else
+                            o << x(k) << " = qm_grid_vol_of(f, " << static_cast<int>(in.x) << ", " << a << ", " << c
+                              << ");";
                         break;
                     case Op::GridSlope:
-                        o << x(k) << " = qm_grid_slope(f, " << a << ", " << c << ");";
+                        if (in.x == 0.0)
+                            o << x(k) << " = qm_grid_slope(f, " << a << ", " << c << ");";
+                        else
+                            o << x(k) << " = qm_grid_slope_of(f, " << static_cast<int>(in.x) << ", " << a << ", " << c
+                              << ");";
                         break;
                     case Op::GridAccum:
-                        o << "qm_grid_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                        if (in.x == 0.0)
+                            o << "qm_grid_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                        else
+                            o << "qm_grid_accumulate_of(f, " << static_cast<int>(in.x) << ", " << c << ", " << x(in.c)
+                              << ", " << a << ");";
                         break;
                     case Op::GridCurv:
                     case Op::GridAccumDir:
@@ -449,14 +467,19 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
             out.why = "Vibrato covers one underlying under Black-Scholes or local vol";
             return out;
         }
-        if (half && (kind != DeviceModel::Kind::LocalVol || kernel == PathKernel::Vibrato))
+        if (half && (kind != DeviceModel::Kind::LocalVol || n_assets != 1 || kernel == PathKernel::Vibrato))
         {
             out.why = "the coarse path's conditioning on the fine one runs under local vol, without Vibrato";
             return out;
         }
-        if (milstein && (kind != DeviceModel::Kind::LocalVol || kernel != PathKernel::Price))
+        if (milstein && (kind != DeviceModel::Kind::LocalVol || n_assets != 1 || kernel != PathKernel::Price))
         {
             out.why = "Milstein before the dates prices on the GPU under local vol; its risks run on the CPU's tape";
+            return out;
+        }
+        if (curve && kind == DeviceModel::Kind::LocalVol && n_assets != 1)
+        {
+            out.why = "local vol on several underlyings steps on a flat rate";
             return out;
         }
         const ir::PathProgram primal =
