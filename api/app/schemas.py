@@ -894,6 +894,13 @@ class HestonFit(BaseModel):
     n_quotes: int
     n_maturities: int
     feller: bool = Field(..., description="2 kappa theta > xi^2.")
+    horizon: Optional[float] = Field(
+        None,
+        description="Set when the fit left surface slices out (issue 671): "
+        "the last maturity it sees, in years, the last option expiry with a "
+        "market forward. The warning heston_fit_beyond_last_expiry lists the "
+        "slices left out.",
+    )
 
 
 class LeverageFit(BaseModel):
@@ -1016,6 +1023,13 @@ class HestonHullWhiteFit(BaseModel):
         ...,
         description="The interval rho_{S,v} was fitted in: the (S, v, r) "
         "correlation matrix is positive semi-definite inside it.",
+    )
+    horizon: Optional[float] = Field(
+        None,
+        description="Set when the fit left surface slices out (issue 671): "
+        "the last maturity it sees, in years, the last option expiry with a "
+        "market forward. The warning heston_fit_beyond_last_expiry lists the "
+        "slices left out.",
     )
     parameters: List[ParameterSource] = Field(
         ...,

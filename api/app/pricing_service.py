@@ -221,6 +221,8 @@ def _user_choice(model: str) -> Dict:
 
 def _calibration_of(market, sv, model: str) -> Dict:
     """What was calibrated for `model`, for the response."""
+    from . import stochastic_vol
+
     out: Dict = {"ticker": market.ticker, "snapshot": market.valuation_date}
     if sv is None:
         out["seconds"] = 0.0
@@ -233,6 +235,7 @@ def _calibration_of(market, sv, model: str) -> Dict:
         "n_quotes": sv.n_quotes,
         "n_maturities": sv.n_maturities,
         "feller": sv.feller,
+        "horizon": stochastic_vol.fit_horizon(market),
     }
     if model == "slv":
         out["leverage"] = {
@@ -2267,6 +2270,11 @@ def price_script(
                 "n_maturities": rv.n_maturities,
                 "mc_vol_error": rv.mc_vol_error,
             }
+    if market is not None and model in ("heston", "slv", "heston_hull_white"):
+        # Heston is fitted up to the last expiry with a market forward (#671).
+        horizon = stochastic_vol.horizon_warning(market, model)
+        if horizon is not None:
+            market_warnings.append(horizon)
 
     # The market's carry when there is a market (WP 31 L6: under chain_iv
     # the rate and dividend fitted to its forward and discount at the
@@ -2753,7 +2761,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     Heston fitted to the ticker's surface
     under them (heston_hull_white.py). Fills `choice` with the fit, its
     error and each parameter's source."""
-    from . import heston_hull_white
+    from . import heston_hull_white, stochastic_vol
 
     if req.greeks_method == "aad":
         raise ValueError(
@@ -2844,6 +2852,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
         "feller": fit.feller,
         "rho_bounds": list(fit.rho_bounds),
         "parameters": params,
+        "horizon": stochastic_vol.fit_horizon(market),
     }
     if rates_fit is not None:
         choice["rates_calibration"] = rates_fit
