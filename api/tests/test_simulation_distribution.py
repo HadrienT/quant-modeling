@@ -125,7 +125,7 @@ def test_sabr_reference_smile_the_pde_meets_the_paths_and_hagan_drifts_away():
 
 
 def test_sabr_reference_smile_leaves_out_prices_below_its_floor():
-    """The page's default SABR (about 2 % of vol): at 0.25 year most strikes
+    """The page's default SABR before #711 (about 2 % of vol): at 0.25 year most strikes
     are many standard deviations out, their prices below 1e-6 of the forward,
     and no PDE vol is shown there; Hagan's closed form still is."""
     out = _sabr(alpha=0.2, beta=0.5, rho=-0.4, nu=0.5)
@@ -187,3 +187,20 @@ def test_a_smile_with_a_call_spread_arbitrage_is_not_a_density():
         dict(ttm=t, a=0.04 * t, b=0.0, rho=0.0, m=0.0, sigma=0.1) for t in (1.0, 1.2)
     ]
     assert simulation_market.is_density(flat, 1.0, F, strikes)
+
+
+def test_distribution_horizon_is_20_years_for_sabr_only():
+    """Issue #711: SABR's long maturities, where Hagan's expansion fails
+    most, are open to 20 years; the other models keep their 5."""
+    sabr = dict(alpha=2.0, beta=0.5, rho=-0.4, nu=0.5)
+    assert DistributionRequest(model="sabr", spot=100.0, ttm=20.0, sabr=sabr).ttm == 20
+    with pytest.raises(ValidationError):
+        DistributionRequest(model="sabr", spot=100.0, ttm=20.5, sabr=sabr)
+    assert DistributionRequest(model="black_scholes", spot=100.0, ttm=5.0, vol=0.2)
+    for model, kw in (
+        ("black_scholes", dict(spot=100.0, vol=0.2)),
+        ("heston", dict(ticker="TEST")),
+        ("local_vol", dict(ticker="TEST")),
+    ):
+        with pytest.raises(ValidationError, match="at most 5 years"):
+            DistributionRequest(model=model, ttm=10.0, **kw)

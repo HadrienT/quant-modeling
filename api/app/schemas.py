@@ -1806,6 +1806,14 @@ class SABRParamsIn(BaseModel):
     nu: float = Field(..., ge=0)
 
 
+#: The distribution's horizon: 20 y for SABR, whose long maturities are
+#: where Hagan's expansion fails and the 2D PDE smile matters (issue 711; route
+#: time measured there), 5 y for the other models as before (a ticker's
+#: surface beyond its listed maturities is extrapolated).
+DISTRIBUTION_MAX_TTM = 5.0
+DISTRIBUTION_MAX_TTM_SABR = 20.0
+
+
 class DistributionRequest(BaseModel):
     """The law of a model's paths (engines/mc/path_distribution.hpp, WP 29).
 
@@ -1823,7 +1831,14 @@ class DistributionRequest(BaseModel):
     sabr: Optional[SABRParamsIn] = None
     heston: Optional[HestonParams] = None
     rate: float = 0.05
-    ttm: float = Field(1.0, gt=0, le=5)
+    ttm: float = Field(
+        1.0,
+        gt=0,
+        le=DISTRIBUTION_MAX_TTM_SABR,
+        description=f"Horizon in years: up to {DISTRIBUTION_MAX_TTM_SABR:g} for "
+        f"SABR (where Hagan's expansion fails most, issue 711), "
+        f"{DISTRIBUTION_MAX_TTM:g} for the other models.",
+    )
     n_steps: int = Field(60, ge=4, le=250)
     n_paths: int = Field(10_000, ge=1_000, le=20_000)
     n_display: int = Field(30, ge=0, le=100)
@@ -1866,6 +1881,11 @@ class DistributionRequest(BaseModel):
                 raise ValueError(
                     f"{self.model.value} needs its parameters and a spot, or a ticker"
                 )
+        if self.model != SimulationModel.sabr and self.ttm > DISTRIBUTION_MAX_TTM:
+            raise ValueError(
+                f"ttm is at most {DISTRIBUTION_MAX_TTM:g} years for "
+                f"{self.model.value} ({DISTRIBUTION_MAX_TTM_SABR:g} for SABR)"
+            )
         if self.barrier <= self.barrier_strike:
             raise ValueError("the barrier must be above the strike")
         if any(m <= 0 for m in self.moneyness):
