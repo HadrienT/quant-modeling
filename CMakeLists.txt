@@ -370,6 +370,10 @@ if(QM_BUILD_CLI)
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
   target_link_libraries(qm_slv_repricing PRIVATE quantModeling)
+  # Issue #681: the PDE leverage read by the forward density, the backward
+  # 2D PDE and the Monte Carlo, against Black-Scholes or local vol.
+  add_executable(qm_slv_pde_vs_mc benchmarks/slv_pde_vs_mc.cpp)
+  target_link_libraries(qm_slv_pde_vs_mc PRIVATE quantModeling)
   # Issue #432 lot 5: SLV calibrated to a Heston surface prices exotics as
   # Heston does (leverage 1 in theory).
   add_executable(qm_slv_heston_exotics benchmarks/slv_heston_exotics.cpp)

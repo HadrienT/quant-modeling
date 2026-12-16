@@ -29,6 +29,7 @@ namespace quantModeling
         st.corrector_iterations = settings.corrector_iterations;
         st.douglas_theta = settings.douglas_theta;
         st.time_power = settings.time_power;
+        st.v_max_tail = settings.v_max_tail;
         const pde::SlvPdeCalibration cal = pde::solve_forward_2d(model, T, &vol, st);
 
         // A fixed strike axis: the grid's spots at today's level.

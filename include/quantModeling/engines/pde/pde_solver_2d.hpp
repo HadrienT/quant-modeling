@@ -47,6 +47,26 @@ namespace quantModeling::pde
     };
 
     /**
+     * @brief A level the Heston (CIR) variance exceeds with probability at
+     *        most `tail` at any of the times T 2^-k, k = 0..7 (#681): the
+     *        upper end of the 2D PDEs' v grid.
+     *
+     * v_t is c_t times a noncentral chi-square, c_t = xi^2 (1 - e^{-kappa
+     * t}) / (4 kappa), whose moment generating function is closed:
+     *   E[e^{u v_t}] = (1 - 2 c_t u)^{-2 kappa theta / xi^2}
+     *                  exp(u v0 e^{-kappa t} / (1 - 2 c_t u)),  u < 1/(2 c_t).
+     * The Chernoff bound P(v_t > x) <= E[e^{u v_t}] e^{-u x} gives, for each
+     * u, the level x(u) = (ln E[e^{u v_t}] + ln(1/tail)) / u; the bound is
+     * its minimum over u (golden-section search). Conservative: for NVDA's
+     * Heston at one year and tail 1e-5 it gives 21.4, where the price has
+     * converged from V = 10 on (benchmarks/slv_pde_vs_mc.cpp). Below a
+     * small vol of vol it falls under the fixed floor of 5 and changes
+     * nothing: SPY's production Heston gives 3.8 at four years.
+     * Returns 0 for tail <= 0 or xi = 0.
+     */
+    Real heston_variance_tail_bound(const HestonParams &heston, Time T, Real tail);
+
+    /**
      * @brief The SLV leverage of a grid of nodes, K-major (L[i nT + j] at
      *        K[i], T[j]), read as the Monte Carlo reads it
      *        (mc::leverage_staircase: linear in K, piecewise constant in t),
@@ -119,13 +139,21 @@ namespace quantModeling::pde
         /// every x (#497).
         Real domain_stddevs = 6.0;
         Real x_concentration = 1.0;
-        /// v's upper end: max(v_max_factor * max(v0, theta), v_max_floor).
+        /// v's upper end: max(v_max_factor * max(v0, theta), v_max_floor,
+        /// heston_variance_tail_bound(heston, T, v_max_tail)).
         /// The floor is in 't Hout & Foulon (2010)'s V = 5: measured on
         /// 2026-12-08 with xi = 0.9 (Feller ratio 0.1), V = 1 cut the
         /// variance's tail and moved out-of-the-money prices by 0.4 %;
-        /// V = 3 or 5 agree with COS (L = 20) within 1e-4.
+        /// V = 3 or 5 agree with COS (L = 20) within 1e-4. A fixed V does
+        /// not hold for a large vol of vol (#681): NVDA's Heston (v0 0.83,
+        /// kappa 4.71, theta 0.319, xi 4) has 0.4 % of its variance above 5
+        /// at one year, and V = 5 priced the 1 y ATM call 0.39 % under COS;
+        /// the tail bound (V = 21 there) puts it within 0.01 %.
         Real v_max_factor = 5.0;
         Real v_max_floor = 5.0;
+        /// The probability the variance may exceed v_max at some time up to
+        /// T, by heston_variance_tail_bound; 0 turns the bound off.
+        Real v_max_tail = 1e-5;
         /// The v grid's sinh alpha as a share of v_max: in 't Hout & Foulon
         /// take V / 500. Below Feller the solver tightens it by
         /// min(1, 2 kappa theta / xi^2)^(3/2) (#498).
@@ -188,6 +216,7 @@ namespace quantModeling::pde
         Real x_concentration = 1.0;
         Real v_max_factor = 5.0;
         Real v_max_floor = 5.0;
+        Real v_max_tail = 1e-5; ///< as PdeSettings2D's (#681)
         Real v_concentration = 1.0 / 500.0;
         /// L is held in [floor, cap], as the particles' (slv_calibration.hpp).
         Real leverage_floor = 1e-3;

@@ -10,6 +10,7 @@
 #include "quantModeling/market/forward_curve.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace quantModeling
@@ -210,6 +211,83 @@ namespace quantModeling
         const Real a = pde::solve_pde_2d(vanilla(false, 95, 1.0), lev, grid(300, 150, 150)).value;
         const Real ref = cos_price(100, 0.02, 0.0, h, false, 95, 1.0);
         EXPECT_NEAR(a, ref, 2e-3);
+    }
+
+    namespace
+    {
+        // NVDA's production Heston on 2026-11-20 (#681): xi on its bound, the
+        // Feller ratio 0.19, v0 far above theta.
+        const HestonParams kNvda{0.83, 4.71, 0.319, 4.0, -0.57};
+
+        /// P(v > x) of the stationary law of the variance, Gamma(shape
+        /// 2 kappa theta / xi^2, scale xi^2 / (2 kappa)), by the trapezoid
+        /// rule on a log grid out to 60 scales past x.
+        Real stationary_tail(const HestonParams &h, Real x)
+        {
+            const Real a = 2.0 * h.kappa * h.theta / (h.xi * h.xi), s = h.xi * h.xi / (2.0 * h.kappa);
+            const auto pdf = [&](Real v)
+            { return std::exp((a - 1.0) * std::log(v / s) - v / s - std::lgamma(a)) / s; };
+            const int n = 20000;
+            const Real lo = std::log(x), hi = std::log(x + 60.0 * s);
+            Real sum = 0.0;
+            for (int i = 0; i <= n; ++i)
+            {
+                const Real u = lo + (hi - lo) * i / n, v = std::exp(u);
+                sum += (i == 0 || i == n ? 0.5 : 1.0) * pdf(v) * v;
+            }
+            return sum * (hi - lo) / n;
+        }
+    } // namespace
+
+    TEST(PDEHeston, VarianceTailBoundHoldsAndLeavesSmallVolOfVolAlone)
+    {
+        // The Chernoff bound holds (the stationary law is the variance's
+        // limit, the law the bound's later times approach), it grows as the
+        // tail shrinks, and it is less than 2.5 times the exact level.
+        for (const HestonParams &h : {kNvda, kNoFeller})
+        {
+            Real previous = 0.0;
+            for (Real tail : {1e-3, 1e-5, 1e-7})
+            {
+                const Real b = pde::heston_variance_tail_bound(h, 50.0, tail);
+                const Real p = stationary_tail(h, b);
+                EXPECT_LE(p, tail) << "xi=" << h.xi << " tail=" << tail;
+                // The exact level, by bisection. Measured: 13.4 / 6.8, 21.4 / 13.8,
+                // 29.3 / 21.1 at xi = 4 (tails 1e-3, 1e-5, 1e-7); 3.0 / 1.4,
+                // 4.9 / 3.0, 6.8 / 4.7 at xi = 0.9: within 2.5 times.
+                Real lo = 0.0, hi = b;
+                for (int it = 0; it < 60; ++it)
+                    (stationary_tail(h, 0.5 * (lo + hi)) > tail ? lo : hi) = 0.5 * (lo + hi);
+                std::printf("xi %.1f tail %.0e: bound %.3f, exact level %.3f\n", h.xi, tail, b, hi);
+                EXPECT_LT(b, 2.5 * hi) << "xi=" << h.xi << " tail=" << tail;
+                EXPECT_GT(b, previous);
+                previous = b;
+            }
+        }
+        // Below the fixed floor of 5 for the usual vol of vol, so their v
+        // grids do not move: SPY's production Heston at four years (3.8),
+        // and this file's two.
+        const HestonParams spy{0.0406, 4.025, 0.0539, 1.569, -0.746};
+        for (const HestonParams &h : {spy, kFeller, kNoFeller})
+            EXPECT_LT(pde::heston_variance_tail_bound(h, 4.0, 1e-5), 5.0) << "xi=" << h.xi;
+        EXPECT_GT(pde::heston_variance_tail_bound(kNvda, 1.0, 1e-5), 15.0);
+        EXPECT_EQ(pde::heston_variance_tail_bound(kNvda, 1.0, 0.0), 0.0);
+    }
+
+    TEST(PDEHeston, LargeVolOfVolMatchesCos)
+    {
+        // #681: with v_max fixed at 5, NVDA's 1 y at-the-money call came out
+        // 0.39 % under COS (0.12 % at 3 m), the variance's tail above 5 cut
+        // off; the SLV calibrated on that truncated grid then disagreed with
+        // its own Monte Carlo by 3 to 6 standard errors.
+        for (Time T : {0.25, 1.0})
+            for (Real K : {90.0, 100.0, 110.0})
+            {
+                const Real ref = cos_price(100, 0.04, 0.01, kNvda, true, K, T);
+                const Real pde = pde::solve_pde_2d(vanilla(true, K, T), model(100, 0.04, 0.01, kNvda), grid(400, 200, 200)).value;
+                std::printf("T %.2f K %.0f: PDE / COS - 1 = %+.2e\n", T, K, pde / ref - 1.0);
+                EXPECT_NEAR(pde / ref, 1.0, 3e-4) << "T=" << T << " K=" << K;
+            }
     }
 
 } // namespace quantModeling

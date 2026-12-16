@@ -219,6 +219,9 @@ namespace quantModeling
         std::size_t corrector_iterations = 0;
         Real douglas_theta = 0.5;
         Real time_power = 2.0;
+        /// The v grid's tail probability (pde::SlvPdeSettings::v_max_tail,
+        /// #681); 0 keeps the fixed v_max of 5 the calibration had before.
+        Real v_max_tail = 1e-5;
     };
 
     /**
