@@ -196,6 +196,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Report */
+        post: operations["backtest_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/risk-model": {
         parameters: {
             query?: never;
@@ -5545,6 +5562,81 @@ export interface components {
             years: number;
         };
         /**
+         * ReportChart
+         * @description A chart as data: the page draws it (ADR-016). `x` holds dates when
+         *     `x_unit` is "date"; `lower` and `upper` are its band, when it has one.
+         */
+        ReportChart: {
+            /** Convention */
+            convention: string;
+            /** Lower */
+            lower?: (number | null)[] | null;
+            /** Unit */
+            unit: string;
+            /** Upper */
+            upper?: (number | null)[] | null;
+            /** X */
+            x: (number | string | null)[];
+            /** X Unit */
+            x_unit: string;
+            /** Y */
+            y: (number | null)[];
+        };
+        /** ReportIdentity */
+        ReportIdentity: {
+            /** Build Info */
+            build_info: {
+                [key: string]: string;
+            };
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            /** Data Fingerprint */
+            data_fingerprint: string | null;
+            /** Script */
+            script?: unknown | null;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            undefined_days: components["schemas"]["UndefinedDays"];
+        };
+        /** ReportSection */
+        ReportSection: {
+            /** Charts */
+            charts: {
+                [key: string]: components["schemas"]["ReportChart"];
+            };
+            /** Figures */
+            figures: {
+                [key: string]: components["schemas"]["Metric"];
+            };
+            /** Name */
+            name: string;
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Tables */
+            tables: {
+                [key: string]: components["schemas"]["ReportTable"];
+            };
+        };
+        /** ReportTable */
+        ReportTable: {
+            /** Convention */
+            convention: string;
+            /** Units */
+            units: {
+                [key: string]: string;
+            };
+            /** Values */
+            values: {
+                [key: string]: (number | string | null)[];
+            };
+        };
+        /**
          * RhoSpotRateRisk
          * @description model='heston_hull_white': the price's sensitivity to the equity-rates
          *     correlation, which no traded instrument implies (Bouzoubaa and Osseiran
@@ -6992,6 +7084,34 @@ export interface components {
             /** Values */
             values: (components["schemas"]["FigureCell"] | null)[];
         };
+        /**
+         * StrategyReportResponse
+         * @description `strategy_report()` of the wheel, reshaped only: dates into strings,
+         *     NaN into null, the sections into a list in the engine's order.
+         */
+        StrategyReportResponse: {
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            /** Compute Ms */
+            compute_ms: number;
+            data: components["schemas"]["DataRead"];
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            engine: components["schemas"]["EngineBuild"];
+            identity: components["schemas"]["ReportIdentity"];
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /** Sections */
+            sections: components["schemas"]["ReportSection"][];
+            /** Tickers */
+            tickers: string[];
+            /** Trials */
+            trials: number;
+        };
         /** StrategyRequest */
         StrategyRequest: {
             /** Bootstrap Replications */
@@ -7715,6 +7835,20 @@ export interface components {
             zone: string;
         };
         /**
+         * UndefinedDays
+         * @description The days without a portfolio, and the rule the run applied to them.
+         */
+        UndefinedDays: {
+            /** Count */
+            count: number;
+            /** Dates */
+            dates: string[];
+            /** Messages */
+            messages: string[];
+            /** Rule */
+            rule: string;
+        };
+        /**
          * UnderlyingUsed
          * @description What one underlying of a multi-asset script was priced with.
          */
@@ -7770,6 +7904,11 @@ export interface components {
              * Format: date
              */
             last: string;
+            /**
+             * Report Available
+             * @default false
+             */
+            report_available: boolean;
             /** Stocks */
             stocks: components["schemas"]["Asset"][];
         };
@@ -8845,6 +8984,51 @@ export interface operations {
             };
             /** @description Too many backtests queued. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyReportResponse"];
+                };
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The installed engine has no strategy report. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

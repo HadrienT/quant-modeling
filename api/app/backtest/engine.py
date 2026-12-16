@@ -251,12 +251,13 @@ def _factor_regression(
     return regression, qb.fingerprint(f.dates, f.values, f.risk_free)
 
 
-def run_strategy(req: s.StrategyRequest) -> s.StrategyResponse:
-    began = time.perf_counter()
+def allocate(req: s.StrategyRequest) -> tuple[_Inputs, np.ndarray, str, dict]:
+    """Read the request's data and run its allocation: what the strategy
+    response and the strategy report (`report.py`) share. The benchmark's
+    total returns are on the market's days."""
     inputs = _read(req, req.lookback)
     market = inputs.market
     benchmark, benchmark_print = _benchmark(inputs)
-
     result = qb.run_allocation(
         market.dates,
         market.close,
@@ -269,6 +270,13 @@ def run_strategy(req: s.StrategyRequest) -> s.StrategyResponse:
         timing=req.timing,
         **inputs.tables,
     )
+    return inputs, benchmark, benchmark_print, result
+
+
+def run_strategy(req: s.StrategyRequest) -> s.StrategyResponse:
+    began = time.perf_counter()
+    inputs, benchmark, benchmark_print, result = allocate(req)
+    market = inputs.market
 
     # Returns are on the days after the book opens.
     first = inputs.start_index + 1
