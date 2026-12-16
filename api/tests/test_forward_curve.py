@@ -5,7 +5,12 @@ instead of the flat (rate, yield) WP 31 L6 fitted at the product's last date.
 The store is a fake holding a synthetic computed chain whose rate and
 dividend yield both rise with the maturity (a flat 20 % smile), so a flat fit
 at two years misprices a date at three months by far more than the Monte-Carlo
-error. The calibration and the pricing are the real native ones."""
+error. Its carry r(T) - q(T) is term-structured (3 % at three months, 1.5 % at
+two years) and a cash dividend goes ex between the 0.5 y and 1 y expiries,
+after the 0.75 y the closed forms are priced at (#710): a carry interpolated
+between expiries, or a flat carry fitted elsewhere, misses the curve's
+forward there, where a constant carry would have hidden it. The calibration
+and the pricing are the real native ones."""
 
 import math
 from datetime import date, timedelta
@@ -26,12 +31,25 @@ def zero(t):  # 3 % at three months to 5 % at two years
     return 0.03 + 0.02 * (t - 0.25) / 1.75
 
 
-def yld(t):  # no dividend at three months, 2 % at two years
-    return 0.02 * (t - 0.25) / 1.75
+def yld(t):  # no dividend at three months, 3.5 % at two years
+    return 0.035 * (t - 0.25) / 1.75
+
+
+#: A cash dividend going ex between the 0.5 y and 1 y expiries, after
+#: 0.75 y (options.chain_iv_dividends' (ttm, amount)): the forwards past it
+#: are net of it, carried to their expiry.
+T_DIV, DIV = 0.85, 2.0
+DIVIDENDS = [(T_DIV, DIV)]
+#: The curve's pillars: the expiries, and two per dividend a second apart
+#: (chain_iv.MarketCurve.with_dividends), each with its own rho and
+#: dividend risk.
+N_PILLARS = len(TTMS) + 2 * len(DIVIDENDS)
 
 
 def forward(t):
-    return SPOT * math.exp((zero(t) - yld(t)) * t)
+    c = zero(t) - yld(t)
+    f = SPOT * math.exp(c * t)
+    return f - DIV * math.exp(c * (t - T_DIV)) if t > T_DIV else f
 
 
 def discount(t):
@@ -99,6 +117,7 @@ def store(monkeypatch):
     monkeypatch.setattr(db, "options_chain_iv", lambda t, d: chain)
     monkeypatch.setattr(db, "options_chain_iv_expiries", lambda t, d: EXPIRIES)
     monkeypatch.setattr(db, "price_on_or_before", lambda t, d: (SNAP, SPOT))
+    monkeypatch.setattr(db, "options_chain_iv_dividends", lambda t, d: DIVIDENDS)
     yield
     ms.clear_caches()
 
@@ -125,7 +144,12 @@ def test_the_curve_is_the_expiries_forwards_on_the_close():
 
 def test_the_market_carries_its_curve_under_chain_iv_only(store, monkeypatch):
     m = ms.local_vol_market("AAA", None, SNAP, 2.0)
-    assert m.curve is not None and m.curve_kwargs()["forward_times"] == list(TTMS)
+    assert m.curve is not None and m.curve.n_expiries == len(TTMS)
+    # the expiries, and the dividend's two pillars a second apart
+    times = m.curve_kwargs()["forward_times"]
+    assert sorted(set(times) - set(TTMS)) == pytest.approx(
+        [T_DIV, T_DIV + chain_iv.DIVIDEND_GAP], abs=1e-15
+    )
     monkeypatch.setenv(ms.OPTION_DATA_ENV, "legacy")
     assert ms.LocalVolMarket("AAA", SNAP, SPOT, 0.0, [], [], []).curve_kwargs() == {}
 
@@ -140,6 +164,7 @@ def test_one_surface_serves_every_horizon(store):
     assert short.sigma_loc_flat == long.sigma_loc_flat
     # Its strikes span the log-moneyness band at the curve's forward at the
     # slices' mid maturity (dupire_from_svi.cpp's F_mid).
+    # (1.125 y, past the dividend: the expiries' pillars alone read it)
     c = qm.ForwardCurve(
         SPOT, list(TTMS), [forward(t) for t in TTMS], [discount(t) for t in TTMS]
     )
@@ -176,9 +201,34 @@ def test_an_early_date_reads_the_markets_forward(store, model):
     r = price(SCRIPT, model)
     want = discount(0.25) * forward(0.25) + discount(2.0)
     assert abs(r.npv - want) <= 4.0 * r.mc_std_error + 1e-3, (r.npv, want)
-    # The flat fit at two years (WP 31 L6) would have missed it.
-    flat = SPOT * math.exp(-yld(2.0) * 0.25) + discount(2.0)
+    # The flat fit at two years (WP 31 L6) would have missed it:
+    # DF_flat(t) F_flat(t) = S exp((c(2) - r(2)) t).
+    c2 = math.log(forward(2.0) / SPOT) / 2.0
+    flat = SPOT * math.exp((c2 - zero(2.0)) * 0.25) + discount(2.0)
     assert abs(flat - want) > 20.0 * r.mc_std_error + 1e-3
+
+
+# ── #709: the flat carry is the curve's forward at its horizon ────────────
+
+
+@pytest.mark.parametrize("horizon", [0.75, 1.25, 2.0, 3.0])
+def test_the_flat_carry_is_the_curves_forward_at_its_horizon(store, horizon):
+    """What reads the scalar (rate, dividend) (several underlyings,
+    Hull-White, the Heston fit) sees the forward every model on one
+    underlying steps on, at the product's horizon: before the dividend at
+    0.75 y, past the last expiry at 3 y."""
+    m = ms.local_vol_market("AAA", None, SNAP, horizon)
+    want = m.curve.forward(SPOT, horizon)
+    assert SPOT * math.exp((m.rate - m.dividend) * horizon) == pytest.approx(
+        want, rel=1e-12
+    )
+    cpp = qm.ForwardCurve(SPOT, *m.curve.key())
+    assert want == pytest.approx(cpp.forward(horizon), rel=1e-14)
+    if horizon == 0.75:
+        # a carry interpolated between the expiries spreads the dividend
+        # over 0.5 y to 1 y: 1 % of the forward off at 0.75 y
+        old = chain_iv.CarryCurve.of(m.expiries, SPOT).forward(horizon)
+        assert abs(old / want - 1.0) > 5e-3
 
 
 def test_a_typed_rate_discounts_the_curves_forwards(store):
@@ -192,7 +242,7 @@ def test_the_adjoint_risks_split_rho_by_expiry(store):
     risks = {x.label: x.value for x in r.risks}
     zeros = {k: v for k, v in risks.items() if k.startswith("zero[")}
     yields = {k: v for k, v in risks.items() if k.startswith("div_yield[")}
-    assert len(zeros) == len(TTMS) and len(yields) == len(TTMS)
+    assert len(zeros) == N_PILLARS and len(yields) == N_PILLARS
     assert sum(zeros.values()) == pytest.approx(risks["rate"], rel=1e-9)
     assert sum(yields.values()) == pytest.approx(risks["div"], rel=1e-9)
     # The payment at two years is a zero coupon: -2 DF(2) on its own pillar.
@@ -238,14 +288,15 @@ def test_a_closed_form_between_expiries_is_the_monte_carlos(store, product):
         assert abs(exact.npv - mc.npv) <= max(
             4 * mc.mc_std_error, 1e-9 * abs(exact.npv)
         )
-    # Rho and the dividend risk by expiry: exact, summing to the formula's
-    # rho, on the two expiries around 0.75 y only.
+    # Rho and the dividend risk by pillar: exact, summing to the formula's
+    # rho, on the two pillars around 0.75 y only: the 0.5 y expiry and the
+    # dividend's ex-date, 0.85 y.
     risks = {x.label: x.value for x in exact.risks}
     zeros = {k: v for k, v in risks.items() if k.startswith("zero[")}
-    assert len(zeros) == len(TTMS) and all(x.std_error == 0.0 for x in exact.risks)
+    assert len(zeros) == N_PILLARS and all(x.std_error == 0.0 for x in exact.risks)
     assert sum(zeros.values()) == pytest.approx(exact.greeks.rho, rel=1e-9)
     read = {k for k, v in risks.items() if v != 0.0}
-    assert read == {"zero[0.5]", "zero[1]", "div_yield[0.5]", "div_yield[1]"}
+    assert read == {"zero[0.5]", "zero[0.85]", "div_yield[0.5]", "div_yield[0.85]"}
 
 
 def test_a_typed_rate_keeps_the_curves_forward_in_the_closed_form(store):
