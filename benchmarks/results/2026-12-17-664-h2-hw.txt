@@ -1,0 +1,130 @@
+# qm_heston_hull_white_h2 (issue #664), 2026-12-17, commit 8ba22f14
+# mesh and cost: build/qm_heston_hull_white_h2 mesh|cost
+== H2-HW mesh convergence (price at n intervals minus n = 4096, relative)
+  BENCHOP 3, rho_sr -0.5, rho_vr 0.5
+    n=  16  K/F=0.5 -6.40e-04  K/F=1.0 -5.15e-04  K/F=2.0 +7.44e-04
+    n=  32  K/F=0.5 -1.14e-04  K/F=1.0 -1.70e-04  K/F=2.0 -1.28e-04
+    n=  64  K/F=0.5 -1.14e-05  K/F=1.0 -1.49e-05  K/F=2.0 -5.42e-06
+    n= 128  K/F=0.5 -4.08e-08  K/F=1.0 -1.02e-07  K/F=2.0 -1.27e-07
+    n= 256  K/F=0.5 -5.61e-09  K/F=1.0 -1.05e-08  K/F=2.0 -1.02e-08
+    n= 512  K/F=0.5 -3.52e-10  K/F=1.0 -6.58e-10  K/F=2.0 -6.41e-10
+  Table 4.1, rho_xr 0.8
+    n=  16  K/F=0.5 +4.04e-06  K/F=1.0 +3.33e-05  K/F=2.0 +3.38e-05
+    n=  32  K/F=0.5 +2.03e-07  K/F=1.0 +1.46e-06  K/F=2.0 +1.14e-06
+    n=  64  K/F=0.5 +1.00e-08  K/F=1.0 -2.18e-07  K/F=2.0 -5.85e-07
+    n= 128  K/F=0.5 +6.41e-10  K/F=1.0 -1.27e-08  K/F=2.0 -3.46e-08
+    n= 256  K/F=0.5 +4.02e-11  K/F=1.0 -7.95e-10  K/F=2.0 -2.16e-09
+    n= 512  K/F=0.5 +2.51e-12  K/F=1.0 -4.97e-11  K/F=2.0 -1.35e-10
+  SPY xi 1, rho_vr 0.5, T 1
+    n=  16  K/F=0.5 -1.40e-08  K/F=1.0 -5.50e-07  K/F=2.0 +3.94e-04
+    n=  32  K/F=0.5 +2.47e-09  K/F=1.0 -9.83e-07  K/F=2.0 +1.72e-04
+    n=  64  K/F=0.5 -1.92e-09  K/F=1.0 +5.56e-07  K/F=2.0 -9.16e-05
+    n= 128  K/F=0.5 +2.45e-10  K/F=1.0 -7.47e-08  K/F=2.0 +1.22e-05
+    n= 256  K/F=0.5 +1.44e-10  K/F=1.0 -4.46e-08  K/F=2.0 +7.11e-06
+    n= 512  K/F=0.5 -5.42e-11  K/F=1.0 +1.67e-08  K/F=2.0 -2.67e-06
+== cost (min of 5 trials, one thread)
+  T= 0.25 per u: Heston 0.292 us, H1-HW 3.412 us, H2-HW 14.523 us (x4.3 H1); set-up: H1 22.9 us, H2 233.1 us
+  T= 2.00 per u: Heston 0.248 us, H1-HW 3.650 us, H2-HW 12.620 us (x3.5 H1); set-up: H1 20.4 us, H2 180.3 us
+  T=10.00 per u: Heston 0.268 us, H1-HW 4.204 us, H2-HW 12.844 us (x3.1 H1); set-up: H1 19.2 us, H2 139.6 us
+  rho_vr +0.0: the 30-quote surface priced once: H1-HW 1.25 ms, H2-HW 33.06 ms (x26.5)
+  calibration rho_vr +0.0 by H1-HW: 0.087 s (min of 3, 8 starts, 1 LM iterations of the winner), iv rmse 4.33 bp, xi 0.4843 rho -0.5013 theta 0.04036
+  calibration rho_vr +0.0 by H2-HW: 25.778 s (min of 3, 8 starts, 1 LM iterations of the winner), iv rmse 0.00 bp, xi 0.5000 rho -0.5000 theta 0.04000
+  rho_vr +0.5: the 30-quote surface priced once: H1-HW 6.55 ms, H2-HW 116.42 ms (x17.8)
+# table41 22 8
+== Grzelak-Oosterlee Table 4.1 (relative error in % of the MC price; theirs in brackets)
+  Table 4.1, rho_xr 0.2              T=10.00: H2-HW |phi(u)| > 1 from u = never below 400
+  Table 4.1, rho_xr 0.2              T=10.00 K=  40.000  MC   74.21484 +- 0.00050  iv 0.2754 (se  0.26 bp)  H1   -5.67 bp  H2   +0.11 bp  H2-H1   +5.78 bp
+  Table 4.1, rho_xr 0.2              T=10.00 K= 100.000  MC   44.78847 +- 0.00281  iv 0.2489 (se  0.33 bp)  H1   +2.07 bp  H2   +0.64 bp  H2-H1   -1.43 bp
+  Table 4.1, rho_xr 0.2              T=10.00 K= 160.000  MC   26.73632 +- 0.00597  iv 0.2388 (se  0.49 bp)  H1   +5.75 bp  H2   -0.01 bp  H2-H1   -5.77 bp
+  Table 4.1, rho_xr 0.2              T=10.00 K= 260.000  MC   11.96550 +- 0.00493  iv 0.2326 (se  0.42 bp)  H1   +7.22 bp  H2   +0.11 bp  H2-H1   -7.10 bp
+    K= 40  H1 -0.015 % [+0.003]  H2 +0.000 % [+0.003]  (MC se 0.001 %)  H2-H1 +0.015 % [+0.000]
+    K=100  H1 +0.039 % [+0.005]  H2 +0.012 % [+0.006]  (MC se 0.006 %)  H2-H1 -0.027 % [+0.001]
+    K=160  H1 +0.261 % [+0.008]  H2 -0.001 % [+0.009]  (MC se 0.022 %)  H2-H1 -0.262 % [+0.001]
+    K=260  H1 +0.703 % [+0.012]  H2 +0.011 % [+0.014]  (MC se 0.041 %)  H2-H1 -0.693 % [+0.002]
+  Table 4.1, rho_xr 0.8              T=10.00: H2-HW |phi(u)| > 1 from u = 271.750000
+  Table 4.1, rho_xr 0.8              T=10.00 K=  40.000  MC   74.49659 +- 0.00070  iv 0.2893 (se  0.33 bp)  H1  -18.89 bp  H2   +2.69 bp  H2-H1  +21.58 bp
+  Table 4.1, rho_xr 0.8              T=10.00 K= 100.000  MC   46.20512 +- 0.00278  iv 0.2656 (se  0.33 bp)  H1   +8.67 bp  H2   -0.47 bp  H2-H1   -9.15 bp
+  Table 4.1, rho_xr 0.8              T=10.00 K= 160.000  MC   28.91298 +- 0.01441  iv 0.2568 (se  1.20 bp)  H1  +19.87 bp  H2   -4.29 bp  H2-H1  -24.16 bp
+  Table 4.1, rho_xr 0.8              T=10.00 K= 260.000  MC   14.18058 +- 0.01116  iv 0.2513 (se  0.93 bp)  H1  +24.46 bp  H2   -2.81 bp  H2-H1  -27.26 bp
+    K= 40  H1 -0.054 % [-0.006]  H2 +0.008 % [+0.001]  (MC se 0.001 %)  H2-H1 +0.061 % [+0.007]
+    K=100  H1 +0.160 % [-0.010]  H2 -0.009 % [+0.003]  (MC se 0.006 %)  H2-H1 -0.169 % [+0.013]
+    K=160  H1 +0.826 % [-0.021]  H2 -0.178 % [+0.006]  (MC se 0.050 %)  H2-H1 -1.004 % [+0.027]
+    K=260  H1 +2.076 % [-0.047]  H2 -0.238 % [+0.010]  (MC se 0.079 %)  H2-H1 -2.314 % [+0.057]
+# benchop 21 8
+== BENCHOP-SLV problem 3 with rates correlations (rho_{S,v} = -0.9 admits only these pairs)
+  P3 rho_sr -0.5 rho_vr +0.5         T=10.00: H2-HW |phi(u)| > 1 from u = never below 400
+  P3 rho_sr -0.5 rho_vr +0.5         T=10.00 K=  75.297  MC   60.01354 +- 0.00859  iv 0.3945 (se  1.16 bp)  H1 -151.58 bp  H2 -318.79 bp  H2-H1 -167.21 bp
+  P3 rho_sr -0.5 rho_vr +0.5         T=10.00 K= 125.496  MC   46.60088 +- 0.00907  iv 0.3933 (se  0.87 bp)  H1 -133.65 bp  H2 -300.46 bp  H2-H1 -166.82 bp
+  P3 rho_sr -0.5 rho_vr +0.5         T=10.00 K= 200.793  MC   34.11227 +- 0.00879  iv 0.3922 (se  0.72 bp)  H1 -116.64 bp  H2 -275.83 bp  H2-H1 -159.19 bp
+  P3 rho_sr +0.5 rho_vr -0.5         T=10.00: H2-HW |phi(u)| > 1 from u = never below 400
+  P3 rho_sr +0.5 rho_vr -0.5         T=10.00 K=  75.297  MC   63.80329 +- 0.01568  iv 0.4466 (se  2.20 bp)  H1  +83.71 bp  H2 -156.57 bp  H2-H1 -240.28 bp
+  P3 rho_sr +0.5 rho_vr -0.5         T=10.00 K= 125.496  MC   51.17466 +- 0.00883  iv 0.4383 (se  0.89 bp)  H1 +101.98 bp  H2 -167.76 bp  H2-H1 -269.74 bp
+  P3 rho_sr +0.5 rho_vr -0.5         T=10.00 K= 200.793  MC   38.95309 +- 0.00857  iv 0.4323 (se  0.72 bp)  H1 +114.62 bp  H2 -167.95 bp  H2-H1 -282.57 bp
+# batch11 22 8
+== #616's coupling case, sigma_r 3 %, rho_sr 0.3
+  #616 xi 0.5 rho_vr -0.5            T=10.00: H2-HW |phi(u)| > 1 from u = never below 400
+  #616 xi 0.5 rho_vr -0.5            T=10.00 K=  80.992  MC   46.27351 +- 0.00281  iv 0.2765 (se  0.41 bp)  H1   -4.49 bp  H2  -14.96 bp  H2-H1  -10.47 bp
+  #616 xi 0.5 rho_vr -0.5            T=10.00 K= 134.986  MC   29.18321 +- 0.00543  iv 0.2630 (se  0.52 bp)  H1  +18.69 bp  H2  -17.86 bp  H2-H1  -36.55 bp
+  #616 xi 0.5 rho_vr -0.5            T=10.00 K= 215.977  MC   14.99654 +- 0.00501  iv 0.2520 (se  0.45 bp)  H1  +33.75 bp  H2  -18.42 bp  H2-H1  -52.17 bp
+  #616 xi 0.5 rho_vr +0.5            T=10.00: H2-HW |phi(u)| > 1 from u = 22.500000
+  #616 xi 0.5 rho_vr +0.5            T=10.00 K=  80.992  MC   45.24746 +- 0.00190  iv 0.2613 (se  0.28 bp)  H1  +11.09 bp  H2    +nan bp  H2-H1    +nan bp
+  #616 xi 0.5 rho_vr +0.5            T=10.00 K= 134.986  MC   28.62902 +- 0.00627  iv 0.2578 (se  0.60 bp)  H1  +20.38 bp  H2    +nan bp  H2-H1    +nan bp
+  #616 xi 0.5 rho_vr +0.5            T=10.00 K= 215.977  MC   15.47023 +- 0.00575  iv 0.2563 (se  0.51 bp)  H1  +23.96 bp  H2    +nan bp  H2-H1    +nan bp
+  #616 xi 1.0 rho_vr -0.5            T=10.00: H2-HW |phi(u)| > 1 from u = never below 400
+  #616 xi 1.0 rho_vr -0.5            T=10.00 K=  80.992  MC   45.38686 +- 0.00473  iv 0.2634 (se  0.70 bp)  H1  +16.67 bp  H2  -20.24 bp  H2-H1  -36.91 bp
+  #616 xi 1.0 rho_vr -0.5            T=10.00 K= 134.986  MC   27.07100 +- 0.00816  iv 0.2430 (se  0.77 bp)  H1  +40.40 bp  H2  -21.26 bp  H2-H1  -61.66 bp
+  #616 xi 1.0 rho_vr -0.5            T=10.00 K= 215.977  MC   12.43023 +- 0.00771  iv 0.2289 (se  0.70 bp)  H1  +44.36 bp  H2  -10.59 bp  H2-H1  -54.95 bp
+  #616 xi 1.0 rho_vr +0.5            T=10.00: H2-HW |phi(u)| > 1 from u = 14.250000
+  #616 xi 1.0 rho_vr +0.5            T=10.00 K=  80.992  MC   44.26576 +- 0.00360  iv 0.2465 (se  0.54 bp)  H1   +5.31 bp  H2    +nan bp  H2-H1    +nan bp
+  #616 xi 1.0 rho_vr +0.5            T=10.00 K= 134.986  MC   26.59048 +- 0.01300  iv 0.2385 (se  1.22 bp)  H1  +31.64 bp  H2    +nan bp  H2-H1    +nan bp
+  #616 xi 1.0 rho_vr +0.5            T=10.00 K= 215.977  MC   13.19631 +- 0.01284  iv 0.2359 (se  1.16 bp)  H1  +41.82 bp  H2    +nan bp  H2-H1    +nan bp
+# spy 21 8
+== SPY-like, historical rho_{S,r} = 0.278
+  SPY xi 0.5 rho_vr -0.5             T= 2.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 0.5 rho_vr -0.5             T= 2.00 K=  69.193  MC   34.94430 +- 0.00037  iv 0.2322 (se  0.19 bp)  H1   -2.89 bp  H2   +0.26 bp  H2-H1   +3.16 bp
+  SPY xi 0.5 rho_vr -0.5             T= 2.00 K= 105.760  MC   10.44386 +- 0.00124  iv 0.1902 (se  0.23 bp)  H1   +2.87 bp  H2   +0.66 bp  H2-H1   -2.21 bp
+  SPY xi 0.5 rho_vr -0.5             T= 2.00 K= 161.650  MC    0.26236 +- 0.00065  iv 0.1547 (se  0.63 bp)  H1   +1.19 bp  H2   -0.45 bp  H2-H1   -1.64 bp
+  SPY xi 0.5 rho_vr -0.5             T=10.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 0.5 rho_vr -0.5             T=10.00 K=  51.238  MC   56.00898 +- 0.00104  iv 0.2276 (se  0.38 bp)  H1   -8.85 bp  H2   -1.06 bp  H2-H1   +7.79 bp
+  SPY xi 0.5 rho_vr -0.5             T=10.00 K= 132.313  MC   22.68023 +- 0.00520  iv 0.2063 (se  0.49 bp)  H1   +3.87 bp  H2   -1.31 bp  H2-H1   -5.18 bp
+  SPY xi 0.5 rho_vr -0.5             T=10.00 K= 341.673  MC    1.81469 +- 0.00437  iv 0.1857 (se  0.94 bp)  H1  +14.38 bp  H2   -1.08 bp  H2-H1  -15.46 bp
+  SPY xi 0.5 rho_vr +0.0             T= 2.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 0.5 rho_vr +0.0             T= 2.00 K=  69.193  MC   34.92312 +- 0.00042  iv 0.2311 (se  0.22 bp)  H1   -2.95 bp  H2   -0.28 bp  H2-H1   +2.67 bp
+  SPY xi 0.5 rho_vr +0.0             T= 2.00 K= 105.760  MC   10.43718 +- 0.00146  iv 0.1901 (se  0.27 bp)  H1   +1.39 bp  H2   +0.72 bp  H2-H1   -0.68 bp
+  SPY xi 0.5 rho_vr +0.0             T= 2.00 K= 161.650  MC    0.29070 +- 0.00062  iv 0.1574 (se  0.57 bp)  H1   +6.39 bp  H2   +0.06 bp  H2-H1   -6.33 bp
+  SPY xi 0.5 rho_vr +0.0             T=10.00: H2-HW |phi(u)| > 1 from u = 95.000000
+  SPY xi 0.5 rho_vr +0.0             T=10.00 K=  51.238  MC   55.92321 +- 0.00097  iv 0.2244 (se  0.36 bp)  H1   -6.44 bp  H2   -0.32 bp  H2-H1   +6.11 bp
+  SPY xi 0.5 rho_vr +0.0             T=10.00 K= 132.313  MC   22.59966 +- 0.00628  iv 0.2055 (se  0.59 bp)  H1   +3.64 bp  H2   +0.55 bp  H2-H1   -3.09 bp
+  SPY xi 0.5 rho_vr +0.0             T=10.00 K= 341.673  MC    1.97863 +- 0.00492  iv 0.1891 (se  1.01 bp)  H1  +13.67 bp  H2   +1.00 bp  H2-H1  -12.67 bp
+  SPY xi 0.5 rho_vr +0.5             T= 2.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 0.5 rho_vr +0.5             T= 2.00 K=  69.193  MC   34.90045 +- 0.00055  iv 0.2299 (se  0.30 bp)  H1   -2.36 bp  H2   -0.09 bp  H2-H1   +2.26 bp
+  SPY xi 0.5 rho_vr +0.5             T= 2.00 K= 105.760  MC   10.43309 +- 0.00184  iv 0.1900 (se  0.34 bp)  H1   -0.33 bp  H2   +0.32 bp  H2-H1   +0.65 bp
+  SPY xi 0.5 rho_vr +0.5             T= 2.00 K= 161.650  MC    0.31802 +- 0.00097  iv 0.1598 (se  0.84 bp)  H1  +10.91 bp  H2   +1.69 bp  H2-H1   -9.22 bp
+  SPY xi 0.5 rho_vr +0.5             T=10.00: H2-HW |phi(u)| > 1 from u = 34.000000
+  SPY xi 0.5 rho_vr +0.5             T=10.00 K=  51.238  MC   55.83673 +- 0.00085  iv 0.2211 (se  0.33 bp)  H1   -4.50 bp  H2   +0.14 bp  H2-H1   +4.64 bp
+  SPY xi 0.5 rho_vr +0.5             T=10.00 K= 132.313  MC   22.52416 +- 0.00632  iv 0.2048 (se  0.60 bp)  H1   +3.58 bp  H2   +1.87 bp  H2-H1   -1.72 bp
+  SPY xi 0.5 rho_vr +0.5             T=10.00 K= 341.673  MC    2.13068 +- 0.00693  iv 0.1921 (se  1.37 bp)  H1  +13.72 bp  H2   +4.60 bp  H2-H1   -9.12 bp
+  SPY xi 1.0 rho_vr -0.5             T= 2.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 1.0 rho_vr -0.5             T= 2.00 K=  69.193  MC   35.20914 +- 0.00094  iv 0.2455 (se  0.45 bp)  H1   -2.37 bp  H2   +0.78 bp  H2-H1   +3.15 bp
+  SPY xi 1.0 rho_vr -0.5             T= 2.00 K= 105.760  MC    9.52511 +- 0.00246  iv 0.1734 (se  0.45 bp)  H1   +7.48 bp  H2   +1.63 bp  H2-H1   -5.85 bp
+  SPY xi 1.0 rho_vr -0.5             T= 2.00 K= 161.650  MC    0.11948 +- 0.00066  iv 0.1374 (se  1.06 bp)  H1   -5.86 bp  H2   -1.37 bp  H2-H1   +4.49 bp
+  SPY xi 1.0 rho_vr -0.5             T=10.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 1.0 rho_vr -0.5             T=10.00 K=  51.238  MC   56.22416 +- 0.00174  iv 0.2352 (se  0.60 bp)  H1  -10.07 bp  H2   -1.21 bp  H2-H1   +8.87 bp
+  SPY xi 1.0 rho_vr -0.5             T=10.00 K= 132.313  MC   21.57383 +- 0.01256  iv 0.1959 (se  1.18 bp)  H1  +10.21 bp  H2   -0.54 bp  H2-H1  -10.74 bp
+  SPY xi 1.0 rho_vr -0.5             T=10.00 K= 341.673  MC    0.87637 +- 0.00444  iv 0.1615 (se  1.43 bp)  H1  +13.73 bp  H2   +4.23 bp  H2-H1   -9.50 bp
+  SPY xi 1.0 rho_vr +0.0             T= 2.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 1.0 rho_vr +0.0             T= 2.00 K=  69.193  MC   35.18224 +- 0.00087  iv 0.2442 (se  0.42 bp)  H1   -3.25 bp  H2   -0.33 bp  H2-H1   +2.92 bp
+  SPY xi 1.0 rho_vr +0.0             T= 2.00 K= 105.760  MC    9.52243 +- 0.00257  iv 0.1733 (se  0.47 bp)  H1   +3.23 bp  H2   +1.69 bp  H2-H1   -1.54 bp
+  SPY xi 1.0 rho_vr +0.0             T= 2.00 K= 161.650  MC    0.14131 +- 0.00086  iv 0.1407 (se  1.23 bp)  H1   +1.21 bp  H2   +2.70 bp  H2-H1   +1.49 bp
+  SPY xi 1.0 rho_vr +0.0             T=10.00: H2-HW |phi(u)| > 1 from u = 36.000000
+  SPY xi 1.0 rho_vr +0.0             T=10.00 K=  51.238  MC   56.10455 +- 0.00141  iv 0.2310 (se  0.50 bp)  H1   -7.25 bp  H2    +nan bp  H2-H1    +nan bp
+  SPY xi 1.0 rho_vr +0.0             T=10.00 K= 132.313  MC   21.47525 +- 0.01401  iv 0.1950 (se  1.31 bp)  H1   +6.62 bp  H2    +nan bp  H2-H1    +nan bp
+  SPY xi 1.0 rho_vr +0.0             T=10.00 K= 341.673  MC    1.09383 +- 0.00529  iv 0.1681 (se  1.50 bp)  H1  +21.25 bp  H2    +nan bp  H2-H1    +nan bp
+  SPY xi 1.0 rho_vr +0.5             T= 2.00: H2-HW |phi(u)| > 1 from u = never below 400
+  SPY xi 1.0 rho_vr +0.5             T= 2.00 K=  69.193  MC   35.15511 +- 0.00122  iv 0.2428 (se  0.59 bp)  H1   -4.22 bp  H2   -1.43 bp  H2-H1   +2.79 bp
+  SPY xi 1.0 rho_vr +0.5             T= 2.00 K= 105.760  MC    9.52214 +- 0.00429  iv 0.1733 (se  0.78 bp)  H1   -0.65 bp  H2   +1.48 bp  H2-H1   +2.13 bp
+  SPY xi 1.0 rho_vr +0.5             T= 2.00 K= 161.650  MC    0.16522 +- 0.00091  iv 0.1439 (se  1.18 bp)  H1   +5.75 bp  H2   +6.80 bp  H2-H1   +1.06 bp
+  SPY xi 1.0 rho_vr +0.5             T=10.00: H2-HW |phi(u)| > 1 from u = 18.750000
+  SPY xi 1.0 rho_vr +0.5             T=10.00 K=  51.238  MC   55.98930 +- 0.00133  iv 0.2269 (se  0.49 bp)  H1   -7.47 bp  H2    +nan bp  H2-H1    +nan bp
+  SPY xi 1.0 rho_vr +0.5             T=10.00 K= 132.313  MC   21.38214 +- 0.01174  iv 0.1941 (se  1.10 bp)  H1   +4.46 bp  H2    +nan bp  H2-H1    +nan bp
+  SPY xi 1.0 rho_vr +0.5             T=10.00 K= 341.673  MC    1.30458 +- 0.00661  iv 0.1738 (se  1.69 bp)  H1  +23.34 bp  H2    +nan bp  H2-H1    +nan bp

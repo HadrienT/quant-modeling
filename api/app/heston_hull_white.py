@@ -16,9 +16,12 @@ against the Monte-Carlo model: within 0.4 % in price; the rho_{v,r}
 coupling is the weak point, 90 % of the Monte-Carlo's effect at xi = 0.5,
 the gap reaching 75 % at xi = 1). Grzelak and Oosterlee's §4.3 finds the
 deterministic approximation biased at high strikes when rho_{S,r} is high,
-and their stochastic H2-HW essentially bias-free: the lead if the warning
-below fires often. H1-HW serves the calibration only; the Monte-Carlo model
-prices.
+and their stochastic H2-HW essentially bias-free; H2-HW was measured in #664
+(blueprint/wp/34-literature-corpus.md §8) and not adopted: its function
+exceeds 1 in modulus, leaving no price, on SPY's fit at xi = 1 and T = 10 and
+whenever Var[sqrt(v)] stops growing; it misses BENCHOP-SLV 3 by more than
+H1-HW; and a calibration costs over 200 times more.
+H1-HW serves the calibration only; the Monte-Carlo model prices.
 
 The warning (`rho_variance_approximation`, decided 2026-12-15): whenever
 rho_{v,r} != 0, since H1-HW is exact only at 0; worded as a strong warning
