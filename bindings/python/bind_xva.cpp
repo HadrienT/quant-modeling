@@ -133,6 +133,7 @@ namespace
         out["cva_independent"] = estimate_dict(r.cva_independent);
         out["dva_independent"] = estimate_dict(r.dva_independent);
         out["cva_unilateral"] = r.cva_unilateral;
+        out["cva_unilateral_error"] = r.cva_unilateral_error;
         out["fca"] = r.fca;
         out["fba"] = r.fba;
         out["cva_rule_of_thumb"] = r.cva_rule_of_thumb;
@@ -153,6 +154,7 @@ namespace
             py::dict margin;
             margin["today"] = r.initial_margin_today;
             margin["expected"] = r.expected_initial_margin;
+            margin["expected_error"] = r.expected_initial_margin_error;
             out["initial_margin"] = margin;
         }
         if (!r.capital)
@@ -166,6 +168,7 @@ namespace
             capital["default_capital_today"] = k.default_capital_today;
             capital["cva_capital_today"] = k.cva_capital_today;
             capital["expected_ead"] = k.expected_ead;
+            capital["expected_ead_error"] = k.expected_ead_error;
             capital["discounted_capital"] = k.discounted_capital;
             capital["discounted_default_capital"] = k.discounted_default_capital;
             capital["discounted_cva_capital"] = k.discounted_cva_capital;
@@ -180,6 +183,11 @@ namespace
             row["incremental_cva"] = c.incremental_cva;
             // NaN under a CSA: no exact allocation exists.
             row["marginal_cva"] = std::isnan(c.marginal_cva) ? py::object(py::none()) : py::cast(c.marginal_cva);
+            // Monte-Carlo standard errors, from the CVA of each path.
+            row["standalone_cva_error"] = c.standalone_cva_error;
+            row["incremental_cva_error"] = c.incremental_cva_error;
+            row["marginal_cva_error"] =
+                std::isnan(c.marginal_cva_error) ? py::object(py::none()) : py::cast(c.marginal_cva_error);
             contributions.append(row);
         }
         out["contributions"] = contributions;

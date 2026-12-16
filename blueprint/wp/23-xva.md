@@ -1741,7 +1741,13 @@ modèle dans `qm.xva_netting_set` et l'API ; tests dans `tests/testSimm.cpp`,
   seuils de concentration (§74, §81). Chaque constante porte son paragraphe ;
   un test vérifie la symétrie de la matrice et des valeurs relevées dans le
   texte. L'ISDA recalibre chaque année : une nouvelle version est un
-  changement de tables.
+  changement de tables. **Since 2026-12-16 (§20 S6) the tables are data**:
+  `src/risk/simm_parameters/isda-simm-2.8+2512.json` holds them with the
+  version, its source and each table's paragraph;
+  `scripts/gen_simm_parameters.py` generates the `constexpr` header
+  `risk/simm_parameters.hpp` from it (`simm::version`), and a pytest fails
+  when the committed header drifts from the file. A new version is a new JSON
+  file and a rerun of the script.
 - **Ce qui est couvert** : une devise, une sous-courbe (la courbe OIS) —
   marges delta (§7), vega (§10) et courbure (§11, avec le facteur $HVR^{-2}$
   propre aux taux). Pas plusieurs devises ni sous-courbes, pas l'inflation ni
@@ -2197,6 +2203,11 @@ EPE 325 373 ± 9 177.
 
 Reste sans erreur : le CVA autonome, incrémental et marginal de chaque
 transaction, le CVA unilatéral, les profils de marge et d'EAD (§20, P1).
+**Since 2026-12-16 they have theirs** (§20 P1): `xva_report` keeps the CVA
+of each path for every subset, the API returns the errors
+(`XvaTrade.*_cva_error`, `Adjustments.cva_unilateral_error`,
+`InitialMarginOut.expected_error`, `CapitalOut.expected_ead_error`); the page
+has no slot for them and is unchanged.
 
 **Pas vérifié** : la page n'a pas été ouverte dans un navigateur contre
 l'API réelle (pile de développement à l'arrêt) ; les tests tournent dans
@@ -2865,7 +2876,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | S3 | Plusieurs devises et sous-courbes, inflation, base de change ; les autres classes de risque | la SIMM codée est celle d'un netting set de taux dans une devise |
 | S4 | Parts de chaque transaction sous SIMM par chemin | aujourd'hui calculées avec la régression recalée sur la SIMM |
 | S5 | Vega : interpolation dans le cube de vols plutôt que la vol propre de chaque swaption | suffisant tant que le modèle n'a qu'une volatilité |
-| S6 | Suivre les versions de l'ISDA (recalibrage annuel) : paramètres en données plutôt qu'en constantes | la version 2.8+2512 est codée en dur |
+| S6 | Suivre les versions de l'ISDA (recalibrage annuel) : paramètres en données plutôt qu'en constantes | **Done (2026-12-16)**: risk weights, correlations, concentration thresholds, VRW and HVR are read from `src/risk/simm_parameters/isda-simm-<version>.json` (version, source, paragraphs) by `scripts/gen_simm_parameters.py`, which writes the `constexpr` header `risk/simm_parameters.hpp`: no file is read at run time, and the yearly recalibration (Gregory, *The xVA Challenge*, §9.4.4) is a data change. Same bits: 358 352 SIMM numbers of the tests' portfolios (parameters, 400 random sensitivity sets × 4 currency groups, SIMM on every path of five books, the report's SIMM margins) dumped at `%.17g` before and after are identical; `api/tests/test_simm_parameters.py` checks the header is in sync and that the methodology text names the compiled version |
 | S7 | SIMM par chemin sur GPU | 12 × 12 produits par chemin et par date : parallèle par nature ; non fait au lot X7 (voir G5) |
 
 ### Sensibilités par AAD (X8)
@@ -2885,7 +2896,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| P1 | Erreur Monte-Carlo du CVA autonome, incrémental et marginal de chaque transaction, et des profils de marge et d'EAD ; bruit de la régression dans l'erreur du MVA | les ajustements du netting set ont la leur (§14.14) ; la part de chaque transaction est affichée sans ; **in part (2026-11-17)**: the stand-alone, incremental and Euler CVA of each trade carry their error when reduced path by path (`TradeContribution::*_error`, G1); `xva_report` still leaves them NaN |
+| P1 | Erreur Monte-Carlo du CVA autonome, incrémental et marginal de chaque transaction, et des profils de marge et d'EAD ; bruit de la régression dans l'erreur du MVA | les ajustements du netting set ont la leur (§14.14) ; la part de chaque transaction est affichée sans ; **in part (2026-11-17)**: the stand-alone, incremental and Euler CVA of each trade carry their error when reduced path by path (`TradeContribution::*_error`, G1). **Mostly done (2026-12-16)**: `xva_report` gives every trade's stand-alone, incremental (paired difference, path by path) and marginal CVA its error from the CVA of each path, equal to the engine's reduction `simulate_netting_set` to 1e-9 (`ExposureProgram.TheTradesContributionsAreThoseOfTheReport`, the CPU reference the card is held to); the unilateral CVA has its error, `InitialMargin::expected_error` and `CapitalProfile::expected_ead_error` give the margin and EAD profiles theirs (path by path; the internal-model EAD, a function of the whole profile, by batch means). Seed spread over 24 seeds of 2 000 paths (`XvaReport.TheSharesOfEachTradeAndTheProfilesCarryTheirErrorBetweenSeeds`, standard deviation between seeds over the mean reported error; sampling interval [0.56, 1.44]): the nine shares without a CSA 1.04 to 1.10, unilateral CVA 1.04, SA-CCR EAD at 2y 0.99, internal-model EAD 0.97, SIMM-per-path margin at 2y 1.02, the shares under a CSA with initial margin 0.73 to 0.96. In the API response (fields above); the page has no slot for them and is unchanged. **Left**: the regression's noise. The errors of a regression margin (profile, MVA, shares under initial margin) are conditional on the fitted model; at one date of the profile the regression's own noise dominates between seeds (ratio 15.7 at 2y, about 2 at 5y and 8y; the MVA averages it out, 1.13). Including it needs a refit per batch of paths |
 | P2 | Quantiles de la valeur sous la mesure historique | l'éventail et la surface n'existent que sous la mesure de pricing |
 | P3 | Termes du CSA réglables (seuil, MTA, période de marge) | **Done (2026-11-17)**: threshold (both sides), minimum transfer amount, margin period of risk and the flows during it, in the URL like the rest of the view (`CsaTerms.tsx`) |
 | P4 | Scripts de l'utilisateur dans la page (voir K4) | **Done (2026-11-17)**: `custom` is offered when the URL carries a script; see K4 |

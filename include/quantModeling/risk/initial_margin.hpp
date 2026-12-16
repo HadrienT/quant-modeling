@@ -84,6 +84,12 @@ namespace quantModeling
         std::vector<Real> expected;
         /// E[D(t) IM(t)]: what MVA integrates.
         std::vector<Real> discounted_expected;
+        /// Monte-Carlo standard error of `expected`, date by date: that of
+        /// the mean of D(t) IM(t) over the paths, divided by P(0, t)
+        /// (item P1 of blueprint/wp/23-xva.md §20). Conditional on the
+        /// margin model: the noise of the regression that fitted it is not
+        /// in it.
+        std::vector<Real> expected_error;
     };
 
     /**

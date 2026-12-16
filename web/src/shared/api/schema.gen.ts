@@ -1441,6 +1441,11 @@ export interface components {
             cva_rule_of_thumb: number;
             /** Cva Unilateral */
             cva_unilateral: number;
+            /**
+             * Cva Unilateral Error
+             * @description Monte-Carlo standard error of the unilateral CVA, path by path
+             */
+            cva_unilateral_error: number;
             dva: components["schemas"]["Estimate"];
             dva_independent: components["schemas"]["Estimate"];
             /** Fba */
@@ -1776,6 +1781,11 @@ export interface components {
             ead_today: number;
             /** Expected Ead */
             expected_ead: number[];
+            /**
+             * Expected Ead Error
+             * @description Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method
+             */
+            expected_ead_error: number[];
             /** Investment Grade */
             investment_grade: boolean;
             /** Lgd */
@@ -3855,6 +3865,11 @@ export interface components {
         InitialMarginOut: {
             /** Expected */
             expected: number[];
+            /**
+             * Expected Error
+             * @description Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it is conditional on the fitted model: the regression's own noise is not in it
+             */
+            expected_error: number[];
             /**
              * Model
              * @description What the margin of each scenario is computed with
@@ -8362,6 +8377,11 @@ export interface components {
             /** Incremental Cva */
             incremental_cva: number;
             /**
+             * Incremental Cva Error
+             * @description Monte-Carlo standard error of the incremental CVA: that of the paired difference path by path, not of two independent estimates
+             */
+            incremental_cva_error: number;
+            /**
              * Kind
              * @enum {string}
              */
@@ -8371,6 +8391,11 @@ export interface components {
              * @description Euler share of the CVA; none under a CSA
              */
             marginal_cva: number | null;
+            /**
+             * Marginal Cva Error
+             * @description Monte-Carlo standard error of the marginal CVA; none when it is none
+             */
+            marginal_cva_error: number | null;
             /**
              * Maturity
              * @description Years to the trade's last payment
@@ -8392,6 +8417,11 @@ export interface components {
             script: string | null;
             /** Standalone Cva */
             standalone_cva: number;
+            /**
+             * Standalone Cva Error
+             * @description Monte-Carlo standard error of the stand-alone CVA, path by path
+             */
+            standalone_cva_error: number;
             /**
              * Start
              * @description Start of a swap, expiry of a swaption, first exercise date of a Bermudan (then exercisable each year)

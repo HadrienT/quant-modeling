@@ -137,6 +137,11 @@
             "title": "Cva Unilateral",
             "type": "number"
           },
+          "cva_unilateral_error": {
+            "description": "Monte-Carlo standard error of the unilateral CVA, path by path",
+            "title": "Cva Unilateral Error",
+            "type": "number"
+          },
           "dva": {
             "$ref": "#/components/schemas/Estimate"
           },
@@ -192,6 +197,7 @@
           "cva_independent",
           "dva_independent",
           "cva_unilateral",
+          "cva_unilateral_error",
           "fca",
           "fba",
           "colva",
@@ -892,6 +898,14 @@
             "title": "Expected Ead",
             "type": "array"
           },
+          "expected_ead_error": {
+            "description": "Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method",
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Ead Error",
+            "type": "array"
+          },
           "investment_grade": {
             "title": "Investment Grade",
             "type": "boolean"
@@ -958,6 +972,7 @@
           "cva_capital_today",
           "times",
           "expected_ead",
+          "expected_ead_error",
           "discounted_capital",
           "pd",
           "pd_source",
@@ -5720,6 +5735,14 @@
             "title": "Expected",
             "type": "array"
           },
+          "expected_error": {
+            "description": "Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it is conditional on the fitted model: the regression's own noise is not in it",
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Error",
+            "type": "array"
+          },
           "model": {
             "description": "What the margin of each scenario is computed with",
             "enum": [
@@ -5770,6 +5793,7 @@
           "today",
           "times",
           "expected",
+          "expected_error",
           "requested",
           "model",
           "reason",
@@ -16323,6 +16347,11 @@
             "title": "Incremental Cva",
             "type": "number"
           },
+          "incremental_cva_error": {
+            "description": "Monte-Carlo standard error of the incremental CVA: that of the paired difference path by path, not of two independent estimates",
+            "title": "Incremental Cva Error",
+            "type": "number"
+          },
           "kind": {
             "enum": [
               "swap",
@@ -16348,6 +16377,18 @@
             ],
             "description": "Euler share of the CVA; none under a CSA",
             "title": "Marginal Cva"
+          },
+          "marginal_cva_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Monte-Carlo standard error of the marginal CVA; none when it is none",
+            "title": "Marginal Cva Error"
           },
           "maturity": {
             "description": "Years to the trade's last payment",
@@ -16397,6 +16438,11 @@
             "title": "Standalone Cva",
             "type": "number"
           },
+          "standalone_cva_error": {
+            "description": "Monte-Carlo standard error of the stand-alone CVA, path by path",
+            "title": "Standalone Cva Error",
+            "type": "number"
+          },
           "start": {
             "anyOf": [
               {
@@ -16440,7 +16486,10 @@
           "value_today",
           "standalone_cva",
           "incremental_cva",
-          "marginal_cva"
+          "marginal_cva",
+          "standalone_cva_error",
+          "incremental_cva_error",
+          "marginal_cva_error"
         ],
         "title": "XvaTrade",
         "type": "object"
