@@ -112,8 +112,9 @@ _CACHE_SIZE = 16
 # 4: Muguruza's estimator at 1/504 (#432); 5: Tikhonov tau 0.5 (#432 lot 4);
 # 6: the forward Fokker-Planck PDE in place of the particles (#454);
 # 7: the PDE's spot grid concentrated at 0.5 (#662);
-# 8: no target past the last expiry with a market forward (#671)
-METHOD = 8
+# 8: no target past the last expiry with a market forward (#671);
+# 9: the PDE's v grid covering the variance's tail at a large vol of vol (#681)
+METHOD = 9
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
