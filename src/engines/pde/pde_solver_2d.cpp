@@ -1684,6 +1684,42 @@ namespace quantModeling::pde
             }
         }
 
+        if (local_vol != nullptr && st.max_diffusion_number > 0.0)
+        {
+            // #678: a step's leverage is read off the density at its start
+            // and held through it, an explicit coupling (a lower E[v | x]
+            // raises L, which diffuses the high-v mass out of the node
+            // faster, which lowers E[v | x] further) that is stable only
+            // while h sigma_loc^2 / (2 dx^2) stays bounded. Each step past
+            // the bound becomes equal substeps of the same theta, each with
+            // its own leverage: refining x alone then refines t with it.
+            std::vector<PdeStep> refined;
+            refined.reserve(cal.plan.size());
+            for (const PdeStep &step : cal.plan)
+            {
+                const Time tm = 0.5 * (step.t0 + step.t1);
+                const Real F = model.curve.forward(tm);
+                Real rate = 0.0; // max over the nodes of sigma^2 / (2 dx- dx+)
+                for (std::size_t i = 1; i + 1 < nx; ++i)
+                {
+                    const Real sig = local_vol->value(F * std::exp(xg.x[i]), tm);
+                    if (std::isfinite(sig))
+                        rate = std::max(rate, 0.5 * sig * sig / ((xg.x[i] - xg.x[i - 1]) * (xg.x[i + 1] - xg.x[i])));
+                }
+                const Real h = step.t1 - step.t0, z = h * rate;
+                const std::size_t n_sub =
+                    z > st.max_diffusion_number ? static_cast<std::size_t>(std::ceil(z / st.max_diffusion_number)) : 1;
+                for (std::size_t k = 0; k < n_sub; ++k)
+                {
+                    const Time a = step.t0 + h * static_cast<Real>(k) / static_cast<Real>(n_sub);
+                    const Time b = k + 1 == n_sub ? step.t1
+                                                  : step.t0 + h * static_cast<Real>(k + 1) / static_cast<Real>(n_sub);
+                    refined.push_back({a, b, step.theta});
+                }
+            }
+            cal.plan = std::move(refined);
+        }
+
         PdeModel2D frozen = model;
         frozen.leverage = nullptr; // the leverage is set step by step
         SplitOperator A(frozen, xg, vg, T, false, false, false);

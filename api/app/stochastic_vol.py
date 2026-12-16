@@ -93,7 +93,11 @@ SLV_PDE_SPOT_STRIDE = 2
 #: two errors cancelling. At 0.5, z = +0.5 on SPY goes from -17.7 / -19.1 /
 #: -15.5 / -10.7 to -15.0 / -16.1 / -12.8 / -8.6 implied-vol bp
 #: (T = 0.052 / 0.066 / 0.085 / 0.114), the long end and the cost unchanged.
-#: 0.2 must not be used: at 1600 cells the long end breaks (#678).
+#: Finer spot grids (cells or concentration) used to break the long end
+#: (#678); the calibration now splits the steps they make too long for its
+#: explicit leverage (max_diffusion_number), so they stay stable at a cost in
+#: steps growing as 1 / dx^2. On this grid SPY and NVDA stay under the bound
+#: (no split, 2026-12-16); a steeper surface may be split, and slower.
 SLV_PDE_X_CONCENTRATION = 0.5
 #: The step every SLV price runs on (pricing_service, portfolio_models). The
 #: PDE's leverage is a staircase in time that any step reads; the

@@ -21,6 +21,7 @@
 // vmax [5] the v grids' v_max_floor (forward density and backward solve;
 //          the exported leverage keeps the library's)
 // vtail [1e-5] the v grids' tail probability (v_max_tail, #681; 0: off)
+// zcap [library's] the calibration's max_diffusion_number (#678)
 // pde_vc, bwd_vc [0.002] the v grids' concentration
 // heston [0]  1: leverage 1 everywhere (pure Heston), against COS
 
@@ -89,7 +90,7 @@ namespace
 int main(int argc, char **argv)
 {
     std::map<std::string, std::string> kv{
-        {"case", "flat"}, {"vol", "0.55"}, {"r", "0.04"}, {"q", "0.01"}, {"v0", "0.83"}, {"kappa", "4.71"}, {"theta", "0.319"}, {"xi", "4.0"}, {"rho", "-0.57"}, {"mats", "0.25,0.5,1"}, {"moneyness", "0.9,1,1.1"}, {"pde_nx", "400"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "2"}, {"pde_xc", "0.5"}, {"bwd_nx", "400"}, {"bwd_nv", "200"}, {"bwd_nt", "800"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"price_dt", "0.000992063492063492"}, {"scheme", "qe"}, {"lv", "1"}, {"mc", "1"}, {"heston", "0"}, {"vmax", "5"}, {"vtail", "1e-5"}, {"bwd_vc", "0.002"}, {"pde_vc", "0.002"}};
+        {"case", "flat"}, {"vol", "0.55"}, {"r", "0.04"}, {"q", "0.01"}, {"v0", "0.83"}, {"kappa", "4.71"}, {"theta", "0.319"}, {"xi", "4.0"}, {"rho", "-0.57"}, {"mats", "0.25,0.5,1"}, {"moneyness", "0.9,1,1.1"}, {"pde_nx", "400"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "2"}, {"pde_xc", "0.5"}, {"bwd_nx", "400"}, {"bwd_nv", "200"}, {"bwd_nt", "800"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"price_dt", "0.000992063492063492"}, {"scheme", "qe"}, {"lv", "1"}, {"mc", "1"}, {"heston", "0"}, {"vmax", "5"}, {"vtail", "1e-5"}, {"zcap", "-1"}, {"bwd_vc", "0.002"}, {"pde_vc", "0.002"}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -131,6 +132,8 @@ int main(int argc, char **argv)
     cs.time_power = std::stod(kv["pde_power"]);
     cs.x_concentration = std::stod(kv["pde_xc"]);
     cs.v_max_tail = std::stod(kv["vtail"]);
+    if (std::stod(kv["zcap"]) >= 0.0)
+        cs.max_diffusion_number = std::stod(kv["zcap"]);
     PricingSettings ps;
     ps.mc_paths = std::stoi(kv["paths"]);
     ps.mc_seed = std::stoi(kv["seed"]);
@@ -182,6 +185,7 @@ int main(int argc, char **argv)
         st.time_power = cs.time_power;
         st.v_max_floor = std::stod(kv["vmax"]);
         st.v_max_tail = cs.v_max_tail;
+        st.max_diffusion_number = cs.max_diffusion_number;
         st.v_concentration = std::stod(kv["pde_vc"]);
         const pde::SlvPdeCalibration cal = pde::solve_forward_2d(fm, TT, heston_only ? nullptr : &vol, st);
         if (heston_only)

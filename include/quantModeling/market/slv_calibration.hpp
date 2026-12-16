@@ -222,6 +222,9 @@ namespace quantModeling
         /// The v grid's tail probability (pde::SlvPdeSettings::v_max_tail,
         /// #681); 0 keeps the fixed v_max of 5 the calibration had before.
         Real v_max_tail = 1e-5;
+        /// pde::SlvPdeSettings::max_diffusion_number (#678): the steps past
+        /// it are split, so that refining x alone stays stable; 0: no bound.
+        Real max_diffusion_number = 25.0;
     };
 
     /**

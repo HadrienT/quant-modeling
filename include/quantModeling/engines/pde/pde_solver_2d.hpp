@@ -240,6 +240,20 @@ namespace quantModeling::pde
         /// square-root time change of Reisinger & Whitley (2012), dense
         /// where the density is still near its Dirac.
         Real time_power = 1.0;
+        /// The largest h sigma_loc^2 / (2 dx^2) a step may take, over the x
+        /// nodes (dx^2 the product of a node's two spacings, sigma_loc at the
+        /// step's midpoint): longer steps are split into equal substeps
+        /// (#678). The leverage, read at each step's start, couples the
+        /// density to itself explicitly, and that coupling is unstable past
+        /// a bound: measured on SPY 2026-12-04 (4 y, 200 steps a year at
+        /// power 2) stable at 51.5 and broken at 52.2 (0.45 % of the mass on
+        /// the leverage's cap, +900 bp at 3 y once 1600 cells reach 205),
+        /// on NVDA's Heston under a flat 55 % surface (3 m) stable at 236
+        /// and broken near 350. 25 keeps half the lowest; the site's grids
+        /// (400 cells, concentration 0.5) stay under it, 18.2 on SPY and
+        /// 18.7 on NVDA, so their steps do not change. Refining x past it
+        /// costs steps as 1 / dx^2. 0: no bound.
+        Real max_diffusion_number = 25.0;
     };
 
     /**
