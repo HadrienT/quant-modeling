@@ -2511,6 +2511,7 @@ export interface components {
             ticker?: string | null;
             /**
              * Ttm
+             * @description Horizon in years: up to 20 for SABR (where Hagan's expansion fails most, issue 711), 5 for the other models.
              * @default 1
              */
             ttm: number;

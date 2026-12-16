@@ -6,6 +6,12 @@ import type { FanBand, SmileFitSeries } from "@/shared/viz";
  * derives from the engine's output, each a closed form.
  */
 
+/** The distribution route's horizon (DistributionRequest.ttm, issue 711): 20
+ * years for SABR, where Hagan's expansion fails most, 5 for the others. */
+export function maxTtm(model: string): number {
+	return model === "sabr" ? 20 : 5;
+}
+
 /** Forward F(0, t) of the simulated quantity: S0 e^{(r - q) t}, or the
  * forward itself for SABR (a martingale). */
 export function forwardAt(d: DistributionResponse, t: number): number {

@@ -6,6 +6,13 @@ import { scaleLinear } from "@visx/scale";
 import { useChartTheme } from "./theme";
 import { useMeasure } from "./useMeasure";
 
+/** Axis geometry, px: tick length, the gap between the tick labels and
+ * the x-axis title, the font size of both, and room for descenders. */
+const TICK = 8;
+const LABEL_GAP = 4;
+const FONT = 10;
+const DESCENT = 4;
+
 /**
  * Themed, responsive cartesian frame. Charts pass scale factories and a render
  * function; axes, grid and margins are handled once (WP 06 §3 — write the
@@ -13,7 +20,7 @@ import { useMeasure } from "./useMeasure";
  */
 export function Cartesian({
 	height = 280,
-	margin = { top: 12, right: 16, bottom: 28, left: 44 },
+	margin: marginIn = { top: 12, right: 16, bottom: 28, left: 44 },
 	xDomain,
 	yDomain,
 	xFormat,
@@ -44,6 +51,15 @@ export function Cartesian({
 	}) => ReactNode;
 }) {
 	const t = useChartTheme();
+	// visx puts the x-axis title's baseline TICK + LABEL_GAP + 2 * FONT
+	// below the axis (tick, tick label, then the title's own size), 36 px
+	// with its defaults: below most charts' bottom margin (28-34), which
+	// clipped the title (issue 711). The gap is tightened and the margin grown
+	// to hold the title and its descenders, whatever the chart passes.
+	const xTitleBottom = TICK + LABEL_GAP + 2 * FONT + DESCENT;
+	const margin = xLabel
+		? { ...marginIn, bottom: Math.max(marginIn.bottom, xTitleBottom) }
+		: marginIn;
 	const clipId = `plot${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 	const [ref, { width }] = useMeasure<HTMLDivElement>();
 	const w = width || 640;
@@ -58,7 +74,7 @@ export function Cartesian({
 
 	const tickLabel = {
 		fill: t.inkMuted,
-		fontSize: 10,
+		fontSize: FONT,
 		fontFamily: "var(--font-mono)",
 	};
 
@@ -119,8 +135,10 @@ export function Cartesian({
 						tickStroke={t.axis}
 						tickLabelProps={() => tickLabel}
 						tickFormat={xFormat ? (v) => xFormat(Number(v)) : undefined}
+						tickLength={TICK}
 						label={xLabel}
-						labelProps={{ fill: t.inkMuted, fontSize: 10 }}
+						labelOffset={LABEL_GAP}
+						labelProps={{ fill: t.inkMuted, fontSize: FONT }}
 					/>
 					<AxisLeft
 						scale={yScale}

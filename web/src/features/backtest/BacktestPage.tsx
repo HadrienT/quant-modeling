@@ -90,7 +90,7 @@ export default function BacktestPage() {
 					<button
 						key={key}
 						type="button"
-						className={`rounded px-3 py-1 text-sm ${section === key ? "bg-accent text-white" : "text-ink-secondary"}`}
+						className={`rounded px-3 py-1 text-sm ${section === key ? "bg-accent text-accent-ink" : "text-ink-secondary"}`}
 						onClick={() =>
 							navigate({ search: (prev) => ({ ...prev, view: key }) })
 						}

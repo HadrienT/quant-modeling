@@ -73,7 +73,7 @@ export default function SimulationPage() {
 					<button
 						key={key}
 						type="button"
-						className={`rounded px-3 py-1 text-sm ${view === key ? "bg-accent text-white" : "text-ink-secondary"}`}
+						className={`rounded px-3 py-1 text-sm ${view === key ? "bg-accent text-accent-ink" : "text-ink-secondary"}`}
 						onClick={() => setView(key)}
 					>
 						{label}
@@ -113,7 +113,7 @@ export default function SimulationPage() {
 									type="button"
 									className={`rounded px-3 py-1 text-sm ${
 										mode === "manual"
-											? "bg-accent text-white"
+											? "bg-accent text-accent-ink"
 											: "text-ink-secondary"
 									}`}
 									onClick={() => setMode("manual")}
@@ -130,7 +130,7 @@ export default function SimulationPage() {
 									type="button"
 									className={`rounded px-3 py-1 text-sm ${
 										mode === "calibrate"
-											? "bg-accent text-white"
+											? "bg-accent text-accent-ink"
 											: "text-ink-secondary"
 									}`}
 									onClick={() => setMode("calibrate")}

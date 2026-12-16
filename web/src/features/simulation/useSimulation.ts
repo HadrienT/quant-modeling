@@ -44,7 +44,10 @@ export function useSimulation() {
 
 	// SABR params
 	const [forward, setForward] = useState("100");
-	const [alpha, setAlpha] = useState("0.2");
+	// alpha F^(beta - 1) is the lognormal vol at the money to first order:
+	// 2 at beta 0.5 and F 100 is about 20 %, the Black-Scholes default's
+	// (0.2 was 2 %, too low for the paths to price most strikes, issue 711).
+	const [alpha, setAlpha] = useState("2");
 	const [beta, setBeta] = useState("0.5");
 	const [rho, setRho] = useState("-0.4");
 	const [nu, setNu] = useState("0.5");
