@@ -2521,6 +2521,11 @@ export interface components {
             quantile_levels: number[];
             /** Rate */
             rate: number;
+            /**
+             * Sabr Pde Grid
+             * @description SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).
+             */
+            sabr_pde_grid?: number[] | null;
             /** Smiles */
             smiles: components["schemas"]["SmileOut"][];
             /** Spot */
@@ -6879,6 +6884,11 @@ export interface components {
             absorbed: number;
             /** Forward */
             forward: number;
+            /**
+             * Hagan Iv
+             * @description SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.
+             */
+            hagan_iv?: (number | null)[] | null;
             /** Iv Stderr */
             iv_stderr: (number | null)[];
             /**
@@ -6893,6 +6903,11 @@ export interface components {
             model_iv: (number | null)[];
             /** Moneyness */
             moneyness: number[];
+            /**
+             * Pde Iv
+             * @description SABR only, spot smiles: the model's implied vol by its 2D PDE (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null outside the no-arbitrage bounds.
+             */
+            pde_iv?: (number | null)[] | null;
             /** Price Stderr */
             price_stderr: number[];
             /**

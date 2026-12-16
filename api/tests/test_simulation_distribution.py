@@ -88,7 +88,53 @@ def test_black_scholes_typed_is_flat_and_has_no_market():
     assert out.forward_smile.start == pytest.approx(0.5)
     assert all(v == pytest.approx(0.2) for v in out.vols[0][1:])
     assert out.barrier.price < out.barrier.vanilla_price
+    # the SABR reference smile is SABR's alone
+    assert out.sabr_pde_grid is None
+    assert all(s.pde_iv is None and s.hagan_iv is None for s in out.smiles)
     out.model_dump_json()  # no NaN left
+
+
+def _sabr(**sabr):
+    return simulation._distribution(
+        DistributionRequest(model="sabr", spot=100.0, rate=0.0, ttm=1.0, sabr=sabr)
+    )
+
+
+def test_sabr_reference_smile_the_pde_meets_the_paths_and_hagan_drifts_away():
+    """Issue #632: the 2D PDE has no expansion, so the Monte Carlo meets it
+    within its noise at every strike; Hagan's expansion in nu^2 T parts from
+    it as the maturity grows."""
+    out = _sabr(alpha=2.0, beta=0.5, rho=-0.3, nu=0.6)  # about 20 % of vol
+    assert out.sabr_pde_grid == [300, 120, 80]
+    assert out.forward_smile.pde_iv is None and out.forward_smile.hagan_iv is None
+    zs, gaps = [], []
+    for s in out.smiles:
+        pairs = [
+            (mc, se, pde)
+            for mc, se, pde in zip(s.model_iv, s.iv_stderr, s.pde_iv)
+            if None not in (mc, se, pde)
+        ]
+        assert len(pairs) == len(s.moneyness)
+        zs += [(mc - pde) / se for mc, se, pde in pairs]
+        gaps.append(max(abs(h - p) for h, p in zip(s.hagan_iv, s.pde_iv)))
+    # 39 strikes: measured |z| <= 2.1 on seeds 1 and 7; 4 standard errors
+    # leave room for the strikes' correlation (the same paths price them all).
+    assert max(map(abs, zs)) < 4
+    # measured 6.6, then 36.6 bp at 0.25 and 1 year: Hagan's error grows with T
+    assert gaps[0] < 1e-3 and gaps[-1] > 3 * gaps[0]
+
+
+def test_sabr_reference_smile_leaves_out_prices_below_its_floor():
+    """The page's default SABR (about 2 % of vol): at 0.25 year most strikes
+    are many standard deviations out, their prices below 1e-6 of the forward,
+    and no PDE vol is shown there; Hagan's closed form still is."""
+    out = _sabr(alpha=0.2, beta=0.5, rho=-0.4, nu=0.5)
+    first = out.smiles[0]
+    assert first.pde_iv[0] is None and first.pde_iv[-1] is None
+    assert all(h is not None for h in first.hagan_iv)
+    atm = first.moneyness.index(1.0)
+    assert first.pde_iv[atm] == pytest.approx(first.hagan_iv[atm], abs=1e-4)
+    out.model_dump_json()
 
 
 @pytest.mark.parametrize(

@@ -2548,6 +2548,21 @@
             "title": "Rate",
             "type": "number"
           },
+          "sabr_pde_grid": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).",
+            "title": "Sabr Pde Grid"
+          },
           "smiles": {
             "items": {
               "$ref": "#/components/schemas/SmileOut"
@@ -12429,6 +12444,28 @@
             "title": "Forward",
             "type": "number"
           },
+          "hagan_iv": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.",
+            "title": "Hagan Iv"
+          },
           "iv_stderr": {
             "items": {
               "anyOf": [
@@ -12486,6 +12523,28 @@
             },
             "title": "Moneyness",
             "type": "array"
+          },
+          "pde_iv": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SABR only, spot smiles: the model's implied vol by its 2D PDE (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null outside the no-arbitrage bounds.",
+            "title": "Pde Iv"
           },
           "price_stderr": {
             "items": {
