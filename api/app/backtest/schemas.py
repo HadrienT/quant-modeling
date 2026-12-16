@@ -10,7 +10,7 @@ backtest, shown on the page and recorded with the run.
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -174,6 +174,9 @@ class UniverseResponse(BaseModel):
     first: date
     last: date
     engine: EngineBuild
+    #: Whether the installed wheel has `strategy_report()` (quant-backtest
+    #: B14): an older pin has not, and the page then hides the report.
+    report_available: bool = False
 
 
 # ── Strategy ─────────────────────────────────────────────────────────────────
@@ -352,6 +355,86 @@ class ValidationResponse(BaseModel):
     purged_cv: PurgedCv
     deflated_sharpe: DeflatedSharpe
     overfitting: Overfitting
+    data: DataRead
+    engine: EngineBuild
+    compute_ms: float
+
+
+# ── Strategy report (quant-backtest B14, ADR-016) ────────────────────────────
+
+#: A cell or an abscissa: a date as "YYYY-MM-DD", a number, or None for NaN /
+#: NaT (an empty cell, never filled).
+Cell = Union[float, str, None]
+
+
+class ReportChart(BaseModel):
+    """A chart as data: the page draws it (ADR-016). `x` holds dates when
+    `x_unit` is "date"; `lower` and `upper` are its band, when it has one."""
+
+    x: list[Cell]
+    y: list[Optional[float]]
+    lower: Optional[list[Optional[float]]] = None
+    upper: Optional[list[Optional[float]]] = None
+    x_unit: str
+    unit: str
+    convention: str
+
+
+class ReportTable(BaseModel):
+    convention: str
+    #: Unit of each column ("date", "return", "count", ...).
+    units: dict[str, str]
+    #: The table by column, every column the same length.
+    values: dict[str, list[Cell]]
+
+
+class ReportSection(BaseModel):
+    name: str
+    figures: dict[str, Metric]
+    charts: dict[str, ReportChart]
+    tables: dict[str, ReportTable]
+    #: A metric this section does not give, with the reason: never blank.
+    omitted: dict[str, str]
+
+
+class UndefinedDays(BaseModel):
+    """The days without a portfolio, and the rule the run applied to them."""
+
+    rule: str
+    count: int
+    dates: list[date]
+    messages: list[str]
+
+
+class ReportIdentity(BaseModel):
+    #: The strategy script and its read-back, when the run came from one
+    #: (quant-backtest B11); the allocations of this page have none.
+    script: Optional[Any] = None
+    data_fingerprint: Optional[str]
+    conventions: dict[str, str]
+    undefined_days: UndefinedDays
+    build_info: dict[str, str]
+    #: Every parameter the report used, its defaults included.
+    settings: dict[str, Any]
+
+
+class StrategyReportResponse(BaseModel):
+    """`strategy_report()` of the wheel, reshaped only: dates into strings,
+    NaN into null, the sections into a list in the engine's order."""
+
+    tickers: list[str]
+    benchmark_ticker: str
+    sections: list[ReportSection]
+    identity: ReportIdentity
+    quality: list[QualityFlag]
+    #: Every omission of the report, as "section.name" → reason.
+    omitted: dict[str, str]
+    #: Trials of the research family handed to the report: 1 until the trial
+    #: ledger exists (issue #623), so the validation section is omitted.
+    trials: int
+    #: SHA-256 of the fingerprints of every table read: the identity of the
+    #: data, in the report and in its `backtest.run` event.
+    data_fingerprint: str
     data: DataRead
     engine: EngineBuild
     compute_ms: float

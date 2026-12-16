@@ -97,6 +97,12 @@ export type BacktestHedgeResult = Schemas["HedgeResult"];
 export type BacktestTask = Schemas["TaskStatus"];
 export type BacktestRiskModelRequest = Schemas["RiskModelRequest"];
 export type BacktestRiskModel = Schemas["RiskModelResponse"];
+/** The strategy report of quant-backtest B14 (ADR-016): every figure with its
+ * interval, every chart as series, every omission with its reason. */
+export type BacktestStrategyReport = Schemas["StrategyReportResponse"];
+export type BacktestReportSection = Schemas["ReportSection"];
+export type BacktestReportChart = Schemas["ReportChart"];
+export type BacktestReportTable = Schemas["ReportTable"];
 
 export type AuthResponse = Schemas["AuthResponse"];
 

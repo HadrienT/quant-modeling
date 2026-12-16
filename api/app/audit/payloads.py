@@ -192,10 +192,14 @@ class BacktestRunPayload(BaseModel):
     These events are also the journal of the configurations tried on a
     universe and a period, which the deflated Sharpe ratio counts."""
 
-    kind: str  # "strategy" | "validation" | "hedging" | "risk_model"
+    kind: str  # "strategy" | "validation" | "hedging" | "risk_model" | "report"
     request: dict[str, Any]
     request_hash: str
     fingerprints: dict[str, str]
+    #: A strategy report's data fingerprint (SHA-256 of `fingerprints`, keys
+    #: sorted), the one its identity section and its HTML export show: what
+    #: matches an exported report to this event. None for the other kinds.
+    data_fingerprint: str | None = None
     engine: BacktestEngine
     headline: dict[str, float | None]
     timing: ValuationTiming

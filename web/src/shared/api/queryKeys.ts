@@ -106,6 +106,7 @@ export const queryKeys = {
 		all: () => ["backtest"] as const,
 		universe: () => ["backtest", "universe"] as const,
 		strategy: (request: unknown) => ["backtest", "strategy", request] as const,
+		report: (request: unknown) => ["backtest", "report", request] as const,
 		task: (id: string | null) => ["backtest", "task", id] as const,
 		validation: (request: unknown) =>
 			["backtest", "validation", request] as const,

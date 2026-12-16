@@ -9631,6 +9631,247 @@
         "title": "Report",
         "type": "object"
       },
+      "ReportChart": {
+        "description": "A chart as data: the page draws it (ADR-016). `x` holds dates when\n`x_unit` is \"date\"; `lower` and `upper` are its band, when it has one.",
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "string"
+          },
+          "lower": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lower"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "upper": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper"
+          },
+          "x": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "X",
+            "type": "array"
+          },
+          "x_unit": {
+            "title": "X Unit",
+            "type": "string"
+          },
+          "y": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Y",
+            "type": "array"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "x_unit",
+          "unit",
+          "convention"
+        ],
+        "title": "ReportChart",
+        "type": "object"
+      },
+      "ReportIdentity": {
+        "properties": {
+          "build_info": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Build Info",
+            "type": "object"
+          },
+          "conventions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Conventions",
+            "type": "object"
+          },
+          "data_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Fingerprint"
+          },
+          "script": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          },
+          "undefined_days": {
+            "$ref": "#/components/schemas/UndefinedDays"
+          }
+        },
+        "required": [
+          "data_fingerprint",
+          "conventions",
+          "undefined_days",
+          "build_info",
+          "settings"
+        ],
+        "title": "ReportIdentity",
+        "type": "object"
+      },
+      "ReportSection": {
+        "properties": {
+          "charts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReportChart"
+            },
+            "title": "Charts",
+            "type": "object"
+          },
+          "figures": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Metric"
+            },
+            "title": "Figures",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "omitted": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Omitted",
+            "type": "object"
+          },
+          "tables": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReportTable"
+            },
+            "title": "Tables",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "figures",
+          "charts",
+          "tables",
+          "omitted"
+        ],
+        "title": "ReportSection",
+        "type": "object"
+      },
+      "ReportTable": {
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "string"
+          },
+          "units": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Units",
+            "type": "object"
+          },
+          "values": {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "convention",
+          "units",
+          "values"
+        ],
+        "title": "ReportTable",
+        "type": "object"
+      },
       "RhoSpotRateRisk": {
         "description": "model='heston_hull_white': the price's sensitivity to the equity-rates\ncorrelation, which no traded instrument implies (Bouzoubaa and Osseiran\n2010, \u00a720.1.1: \"risk-related margins will need to be taken\").",
         "properties": {
@@ -12817,6 +13058,79 @@
         "title": "StatementRow",
         "type": "object"
       },
+      "StrategyReportResponse": {
+        "description": "`strategy_report()` of the wheel, reshaped only: dates into strings,\nNaN into null, the sections into a list in the engine's order.",
+        "properties": {
+          "benchmark_ticker": {
+            "title": "Benchmark Ticker",
+            "type": "string"
+          },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DataRead"
+          },
+          "data_fingerprint": {
+            "title": "Data Fingerprint",
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineBuild"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/ReportIdentity"
+          },
+          "omitted": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Omitted",
+            "type": "object"
+          },
+          "quality": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFlag"
+            },
+            "title": "Quality",
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ReportSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tickers",
+            "type": "array"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tickers",
+          "benchmark_ticker",
+          "sections",
+          "identity",
+          "quality",
+          "omitted",
+          "trials",
+          "data_fingerprint",
+          "data",
+          "engine",
+          "compute_ms"
+        ],
+        "title": "StrategyReportResponse",
+        "type": "object"
+      },
       "StrategyRequest": {
         "properties": {
           "bootstrap_replications": {
@@ -14755,6 +15069,42 @@
         "title": "TrafficLight",
         "type": "object"
       },
+      "UndefinedDays": {
+        "description": "The days without a portfolio, and the rule the run applied to them.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "count",
+          "dates",
+          "messages"
+        ],
+        "title": "UndefinedDays",
+        "type": "object"
+      },
       "UnderlyingUsed": {
         "description": "What one underlying of a multi-asset script was priced with.",
         "properties": {
@@ -14866,6 +15216,11 @@
             "format": "date",
             "title": "Last",
             "type": "string"
+          },
+          "report_available": {
+            "default": false,
+            "title": "Report Available",
+            "type": "boolean"
           },
           "stocks": {
             "items": {
@@ -17123,6 +17478,46 @@
           }
         },
         "summary": "Backtest Hedging",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/report": {
+      "post": {
+        "operationId": "backtest_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "A datum is missing, or the engine refuses the request."
+          },
+          "501": {
+            "description": "The installed engine has no strategy report."
+          },
+          "503": {
+            "description": "The market data store is unreachable."
+          }
+        },
+        "summary": "Backtest Report",
         "tags": [
           "backtest"
         ]

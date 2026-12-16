@@ -3,6 +3,9 @@
 GET  /api/backtest/universe     what can be backtested, and on which engine
 POST /api/backtest/strategy     an allocation strategy, with its comparison
                                 points, its metrics and their intervals
+POST /api/backtest/report       the strategy report of quant-backtest B14:
+                                every figure with its interval, every chart
+                                as series (501 on a wheel without it)
 POST /api/backtest/validation   a grid of configurations against overfitting
 POST /api/backtest/hedging      an option delta-hedged in a simulated world:
                                 a task (minutes in a Heston world), whose id
@@ -28,10 +31,11 @@ from starlette.concurrency import run_in_threadpool
 
 from ..audit import emit
 from .. import tasks
-from ..backtest import engine, market, record, universe
+from ..backtest import engine, market, record, report, universe
 from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
 from ..backtest.risk_model import RiskModelRequest, RiskModelResponse, run_risk_model
 from ..backtest.schemas import (
+    StrategyReportResponse,
     StrategyRequest,
     StrategyResponse,
     UniverseResponse,
@@ -65,6 +69,32 @@ async def backtest_universe() -> UniverseResponse:
 async def backtest_strategy(req: StrategyRequest) -> StrategyResponse:
     response = await _guarded(engine.run_strategy, req)
     emit(record.EVENT_TYPE, record.payload("strategy", req, response))
+    return response
+
+
+class ReportUnavailable(HTTPException):
+    """A 501 the page can tell apart: `code` replaces the generic `error`
+    in the error body (main.py)."""
+
+    code = "report_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__(status_code=501, detail=report.unavailable_reason())
+
+
+@router.post(
+    "/report",
+    response_model=StrategyReportResponse,
+    responses={
+        **_ERRORS,
+        501: {"description": "The installed engine has no strategy report."},
+    },
+)
+async def backtest_report(req: StrategyRequest) -> StrategyReportResponse:
+    if not report.available():
+        raise ReportUnavailable()
+    response = await _guarded(report.run_report, req)
+    emit(record.EVENT_TYPE, record.payload("report", req, response))
     return response
 
 
