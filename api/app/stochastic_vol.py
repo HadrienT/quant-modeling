@@ -14,10 +14,15 @@ option chain and the Dupire grid derived from them.
    Maturities under MIN_TTM are left out: five parameters cannot follow the
    steepest short-dated skew, and the leverage below reprices it anyway.
    Under chain_iv, so are the slices past the last expiry with a market
-   forward (forward_horizon, issue #671): SPY's surface is ^SPX's quotes
-   carried onto SPY's forwards, and ^SPX lists expiries (3 and 4 years) past
-   SPY's last listed one (2.1 years), where SPY's forward is only its last
-   carry held flat. The response says so (horizon_warning).
+   forward (forward_horizon, issue #671), where the forward would be the
+   last carry held flat. The response says so (horizon_warning). SPY's
+   surface is ^SPX's quotes carried onto SPY's forwards, and ^SPX lists
+   expiries (3 and 4 years) past SPY's last listed one (2.1 years): SPY's
+   curve is continued on ^SPX's forwards (market_snapshot.market_expiries,
+   #684), so its horizon is ^SPX's last expiry and those slices are fitted.
+   The fit itself does not read the forward (the targets are in ln(K/F) on
+   the flat carry, and the carried quotes keep their k): #684 measured the
+   same Heston to four digits on the flat and the extended curve.
 2. The SLV leverage L(K, T) is calibrated by the forward Fokker-Planck PDE
    so that the Heston dynamics times L reproduce the Dupire grid's marginals
    (C++ market/slv_calibration.hpp, calibrate_slv_leverage_pde; WP 33 P4).
