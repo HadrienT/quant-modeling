@@ -528,6 +528,7 @@ if(QM_BUILD_TESTS)
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
     tests/testSLVPDE.cpp
+    tests/testSLVStepLeverage.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp

@@ -150,6 +150,10 @@ namespace quantModeling::scripting::ir
         GridLev,      ///< the leverage at spot a and time b (mc::leverage_staircase)
         GridLevSlope, ///< its slope in the spot
         GridLevAccum, ///< a statement: adjoint a of the leverage at (spot b, time c), added to its two corners
+        /// a statement: adjoint a of the leverage's slope at (spot b, time
+        /// c), added to its two corners (-a/dK, +a/dK): the step's leverage
+        /// reads the slope (mc::slv_step_leverage, #672)
+        GridLevSlopeAccum,
         // ── the forward curve's pillars (WP 32): parameters Theta[x + slot] ─
         /// b times pillar shift a (a slot index, -1 for none; x the first
         /// pillar's parameter): 0 at the shifts' value, read only for its
@@ -210,7 +214,7 @@ namespace quantModeling::scripting::ir
     /// adjoints: it defines no number.
     constexpr bool is_statement(Op op)
     {
-        return op == Op::GridAccum || op == Op::GridLevAccum || op == Op::GridAccumDir ||
+        return op == Op::GridAccum || op == Op::GridLevAccum || op == Op::GridLevSlopeAccum || op == Op::GridAccumDir ||
                op == Op::GridSlopeAccumDir || op == Op::CurveAccum;
     }
 
@@ -257,6 +261,7 @@ namespace quantModeling::scripting::ir
             case Op::Select:
             case Op::GridAccum:
             case Op::GridLevAccum:
+            case Op::GridLevSlopeAccum:
             case Op::GridAccumDir:
             case Op::GridSlopeAccumDir:
             case Op::CurveAccum:
@@ -785,6 +790,9 @@ namespace quantModeling::scripting::ir
                     break;
                 case Op::GridLevAccum:
                     leverage_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint, f.theta_stride, f.grid0);
+                    continue;
+                case Op::GridLevSlopeAccum:
+                    leverage_slope_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint, f.theta_stride, f.grid0);
                     continue;
                 case Op::CurveShift: // a pillar shift, at zero
                     r = 0.0;
