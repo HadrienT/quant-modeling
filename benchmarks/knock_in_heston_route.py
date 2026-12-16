@@ -85,12 +85,14 @@ def read_fixture():
         n_maturities=0,
         feller=2 * kappa * theta > xi * xi,
         leverage_flat=(),
+        leverage_K_grid=(),
         leverage_T_grid=(),
         leverage_min=1.0,
         leverage_max=1.0,
         leverage_clamped_share=0.0,
         leverage_clamped_mass=0.0,
-        n_particles=0,
+        leverage_method="pde",
+        leverage_steps_per_year=0,
         seconds=0.0,
     )
     return m, sv
