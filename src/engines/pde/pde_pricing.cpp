@@ -106,6 +106,7 @@ namespace quantModeling::pde
             // The floor scales with the rest: the three solves then measure
             // the time error of the dated intervals too.
             c.min_steps_per_event_interval = std::max<std::size_t>(1, settings.min_steps_per_event_interval / f);
+            c.min_steps_per_exercise_interval = std::max<std::size_t>(1, settings.min_steps_per_exercise_interval / f);
             return solve_legs(legs, model, c).value;
         };
         const Real half = coarser(2);

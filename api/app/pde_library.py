@@ -72,6 +72,10 @@ PDE_MODELS = method_coverage.MODELS["pde"]
 #: at 16 steps a date on the old grid. Since #603 that floor also grows with
 #: the cells (0.08 a cell), so that a finer grid refines the steps after each
 #: date too: 64 a date at DATED_SPACE_STEPS, whatever STEPS_PER_DATE asks.
+#: After an exercise date that is nothing else (an American's, a Bermudan's)
+#: the floor is half that since #686, 0.04 a cell, 32 a date here: the
+#: projection leaves a kink, not a barrier's jump, and on the daily American
+#: put and call on SPY 32 a date add at most a quarter of the space error.
 SPACE_STEPS = 400
 TIME_STEPS = 400
 DATED_SPACE_STEPS = 800

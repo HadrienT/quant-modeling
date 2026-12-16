@@ -10,6 +10,28 @@ namespace quantModeling::pde
     {
     }
 
+    std::vector<std::pair<Time, Time>> LocalVolPdeModel1D::time_jumps() const
+    {
+        // A flat vol does not read S: the forward's jumps leave it alone.
+        std::vector<std::pair<Time, Time>> jumps;
+        if (flat_)
+            return jumps;
+        // Two pillars closer than this are one jump (kJumpSegment, about
+        // five minutes, in pde_solver_1d.hpp).
+        constexpr Time kJump = 1e-5;
+        const auto add = [&](const std::vector<Time> &t)
+        {
+            for (std::size_t j = 0; j + 1 < t.size(); ++j)
+                if (t[j] > 0.0 && t[j + 1] - t[j] < kJump)
+                    jumps.push_back({t[j], t[j + 1]});
+        };
+        if (grid_ != nullptr)
+            add(grid_->T_grid());
+        add(curve_.pillar_times());
+        std::sort(jumps.begin(), jumps.end());
+        return jumps;
+    }
+
     Real LocalVolPdeModel1D::coefficients_adjoint(Time t, const std::vector<Real> &x, const Coefficients1D &coef_bar,
                                                   PdeSensitivities1D &sens) const
     {
