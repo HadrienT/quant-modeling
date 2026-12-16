@@ -29,9 +29,12 @@ import math
 from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
-from typing import Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
 from . import db, market_snapshot
+
+if TYPE_CHECKING:
+    from . import chain_iv
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,12 @@ class Smile:
     K_grid: tuple
     T_grid: tuple
     sigma_loc_flat: tuple
+    #: chain_iv only: the market's accepted expiries and forward curve, as
+    #: market_snapshot.local_vol_market built them (WP 32 F5). The SLV
+    #: leverage is calibrated on that curve and the scripts priced on it,
+    #: as on the Pricing page (#679); empty / None under legacy.
+    expiries: tuple = ()
+    curve: Optional["chain_iv.MarketCurve"] = None
 
     @property
     def ttms(self) -> List[float]:
@@ -92,7 +101,24 @@ class Smile:
             sigma_loc_flat=list(self.sigma_loc_flat),
             svi_slices=[dict(s) for s in self.slices],
             rate=self.rate,
+            expiries=self.expiries,
+            curve=self.curve,
         )
+
+    def curve_kwargs(self, spot: float) -> Dict[str, List[float]]:
+        """price_script's forward_times / forwards / forward_dfs for a
+        script priced from `spot`: the market's curve with every forward
+        moved in proportion to the spot (F(t) / S held, the carry of the
+        snapshot), so that a mark on a later close, or a bumped spot, moves
+        its forwards with it. price_script reads ln F(t) / S against the
+        spot it is given: the snapshot's forwards passed unscaled would pin
+        the forward and give a zero delta. Empty under legacy."""
+        if self.curve is None:
+            return {}
+        kw = self.curve.kwargs()
+        scale = spot / self.spot
+        kw["forwards"] = [f * scale for f in kw["forwards"]]
+        return kw
 
     def fit_quality(self) -> Dict[str, float]:
         rmses = [s.get("rmse", float("nan")) for s in self.slices]
@@ -122,6 +148,8 @@ def _calibrated(ticker: str, snapshot: date, rate: float) -> Optional[Smile]:
         K_grid=tuple(m.K_grid),
         T_grid=tuple(m.T_grid),
         sigma_loc_flat=tuple(m.sigma_loc_flat),
+        expiries=tuple(m.expiries),
+        curve=m.curve,
     )
 
 
