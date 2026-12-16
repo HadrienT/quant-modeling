@@ -9,9 +9,10 @@
 //   Richardson extrapolations, 2 V(2n) - V(n) and (8 V(4n) - 6 V(2n) + V(n)) / 3.
 //
 //     build/qm_lsm_dual_bench [paths=100000] [outer=2000] [inner=500] [threads=8] [rows=20]
-//                             [inner_control=0]
+//                             [inner_control=1]
 //
-// inner_control = 1 turns on the dual's control variates (issue #638).
+// inner_control = 0 turns off the dual's control variates (issue #638; on by
+// default).
 //
 // Every figure in the issue's report comes from this program.
 
@@ -79,7 +80,7 @@ int main(int argc, char **argv)
     ds.inner_paths = argc > 3 ? std::atoi(argv[3]) : 500;
     const int threads = argc > 4 ? std::atoi(argv[4]) : 8;
     const int n_rows = argc > 5 ? std::atoi(argv[5]) : 20;
-    ds.inner_control = argc > 6 && std::atoi(argv[6]) != 0;
+    ds.inner_control = argc > 6 ? std::atoi(argv[6]) != 0 : true;
     ThreadPool pool;
     if (threads > 1)
         pool.start(static_cast<std::size_t>(threads - 1));

@@ -81,6 +81,7 @@ namespace quantModeling
                 ds.outer_paths = outer;
                 ds.inner_paths = inner;
                 ds.skip_unchanged = skip;
+                ds.inner_control = false; // the plain mean these tests measure
                 return lsm_dual_bound(product, *model, ds, 1, pool);
             }
         };
@@ -337,6 +338,7 @@ namespace quantModeling
             LsmDualSettings ds;
             ds.outer_paths = 300;
             ds.inner_paths = 500;
+            ds.inner_control = false;
             const LsmDualBound plain = lsm_dual_bound(f.product, *f.model, ds, 1, &workers.pool);
             ds.inner_control = true;
             const LsmDualBound controlled = lsm_dual_bound(f.product, *f.model, ds, 1, &workers.pool);
@@ -443,10 +445,19 @@ namespace quantModeling
         EXPECT_GE(*bounded.dual_bound, bounded.npv);
         EXPECT_GT(*bounded.dual_bound_std_error, bounded.mc_std_error);
         EXPECT_NE(bounded.diagnostics.find("dual bound"), std::string::npos) << bounded.diagnostics;
-        // The weekly Bermudan's value lies in the bracket.
+        // The bound's control variates are on by default (#638); off, the
+        // same price and another bound, still above it.
+        settings.lsm_dual_inner_control = false;
+        const PricingResult uncontrolled = price_by_script(route, settings, false);
+        EXPECT_EQ(uncontrolled.npv, plain.npv);
+        ASSERT_TRUE(uncontrolled.dual_bound.has_value());
+        EXPECT_NE(*uncontrolled.dual_bound, *bounded.dual_bound);
+        EXPECT_GE(*uncontrolled.dual_bound, uncontrolled.npv);
+        // The daily Bermudan's value lies in the bracket.
         std::vector<double> times = library_test::event_times(sheet.script, sheet.valuation);
-        times.erase(times.begin());   // today: the strike's fixing, not an exercise date
-        ASSERT_EQ(times.size(), 52u); // 51 weeks, and the maturity
+        times.erase(times.begin()); // today: the strike's fixing, not an exercise date
+        // every business day to four days before the maturity, and the maturity
+        ASSERT_EQ(times.size(), 250u);
         const double berm = test_support::bermudan_put_value(36.0, K, r, 0.2, times);
         std::cout << "[dual] american-put on the route: " << bounded.npv << " +- " << bounded.mc_std_error
                   << ", upper " << *bounded.dual_bound << " +- " << *bounded.dual_bound_std_error << ", Bermudan "

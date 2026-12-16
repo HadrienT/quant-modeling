@@ -198,6 +198,7 @@ namespace quantModeling
                     LsmDualSettings ds;
                     ds.outer_paths = settings.lsm_dual_paths;
                     ds.inner_paths = settings.lsm_dual_inner_paths;
+                    ds.inner_control = settings.lsm_dual_inner_control;
                     dual = lsm_dual_bound(probe, *model,
                                           ds, static_cast<std::uint64_t>(settings.mc_seed > 0 ? settings.mc_seed : 1),
                                           workers);

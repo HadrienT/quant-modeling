@@ -36,9 +36,11 @@ namespace quantModeling
         /// Control variates in the sub-simulations (issue #638; see
         /// lsm_dual_bound): the squares of the sub-path's fresh Brownian
         /// increments, of mean exactly 0 for any model, their coefficients
-        /// cross-fitted on the two halves of the antithetic pairs. Off keeps
-        /// the plain mean, to the bit.
-        bool inner_control = false;
+        /// cross-fitted on the two halves of the antithetic pairs. On by
+        /// default (maintainer, 2026-12-16): the worst gap on the 20 puts of
+        /// qm_lsm_dual_bench drops from 0.096 to 0.019 for 1.7 % more time.
+        /// Off keeps the plain mean, to the bit.
+        bool inner_control = true;
     };
 
     /// The two bounds of an early-exercise script under its fitted rule, on
