@@ -672,7 +672,7 @@ namespace quantModeling
             std::vector<std::int32_t> log_events;
             std::vector<double> log_regressors;
             std::vector<typename scripting::Evaluator<T>::State> at_start;
-            std::vector<typename scripting::Evaluator<T>::ExerciseObservation> seen;
+            typename scripting::Evaluator<T>::ExerciseLog seen;
         };
 
         /// What one thread of the pilot needs (fit_exercise_policy on a
@@ -1188,9 +1188,11 @@ namespace quantModeling
             out.never = static_cast<double>(ev.payoff());
             ev.record_exercises(nullptr);
             const std::size_t n_vars = ev.variables().size();
-            out.n_regressors = w.seen.empty() ? 0 : w.seen.front().regressors.size();
+            // The log's rows are the opportunities' regressors, in order
+            // (ExerciseLog::add checked their count).
+            out.n_regressors = w.seen.width;
             out.opportunities.reserve(w.seen.size());
-            out.regressors.reserve(w.seen.size() * out.n_regressors);
+            out.regressors.assign(w.seen.regressors.begin(), w.seen.regressors.end());
             // The compiled pilot's shortcuts (#685), on the evaluator's
             // state: past the exercised event, exercise() answers false in
             // every branch and in the never-exercised run, and only `pays`
@@ -1210,11 +1212,8 @@ namespace quantModeling
             }
             const auto same = [n_vars](const T *x, const T *y)
             { return n_vars == 0 || std::memcmp(x, y, n_vars * sizeof(T)) == 0; };
-            for (const auto &obs : w.seen)
+            for (const std::size_t event : w.seen.events)
             {
-                if (obs.regressors.size() != out.n_regressors)
-                    throw InvalidInput("exercise(): the number of regressors changed between two dates");
-                const std::size_t event = obs.event;
                 ev.set_exercise_at(event);
                 ev.restore(at_start[event]);
                 std::size_t stop = n_events;
@@ -1254,7 +1253,6 @@ namespace quantModeling
                             w.tail_ok[i] = 1;
                         }
                 out.opportunities.push_back({event, as_never ? out.never : static_cast<double>(ev.payoff())});
-                out.regressors.insert(out.regressors.end(), obs.regressors.begin(), obs.regressors.end());
             }
             ev.set_exercise_policy(policy_.empty() ? nullptr : &policy_);
             return out;

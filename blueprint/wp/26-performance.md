@@ -4055,3 +4055,38 @@ Reference: delta -0.251827 +- 0.002160 (0.858 %), vega -316.9008 +- 0.3752 (0.11
 - *QMC*: the correction's integrand along Sobol points was not measured (pseudo-random throughout); smoothing and conditioning gain from Sobol (§5's tables are Sobol), which would move the equal-cost ratios.
 
 **What remains** (for #656): nothing, unless the maintainer takes one of the two narrow uses; local vol was not measured (it needs the surface's own direction, the same code with the local-vol step) and would be the first step of either.
+
+## § #716. The tree evaluator's exercise() without a heap vector (2026-12-17)
+
+After #692 the tree pilot (`ScriptedProduct::exercise_pilot_tree`, used when
+the bytecode refuses a script or `ScriptSettings::bytecode` is off) still made
+about 980 heap allocations a path on the daily American put:
+`Evaluator::exercise()` built a `std::vector<double>` of regressors on every
+call, and each observation the pilot recorded copied it into a vector of its
+own.
+
+Now `exercise()` fills a buffer the evaluator keeps (the arguments are
+evaluated onto the value stack, then read off it in order: the same values,
+cast the same way), and the pilot's observations are one flat log
+(`Evaluator::ExerciseLog`: events, and regressors row after row), which the
+pilot copies into `ExercisePilotPath::regressors` at once. The
+`FuzzyEvaluator` and the tape evaluator (`Evaluator<Number>`) are the same
+template and get it too. No arithmetic changed: the policy's decision reads
+the same doubles (`ExercisePolicy::decide` on a pointer and a count).
+
+`benchmarks/lsm_pilot.cpp` (`qm_lsm_pilot_bench`, release preset, one core of a
+loaded server, load average ~45 on 56 cores, so the times are noisy: the
+unchanged bytecode rows moved by up to 20 % between runs), 20 000 pilot paths,
+six runs each:
+
+| product, pilot | allocations / path before | after | pilot s before (min / median) | after (min / median) |
+|---|---|---|---|---|
+| American put, tree | 981.9 | 2.01 | 3.90 / 5.61 | 3.10 / 3.69 |
+| American call, tree | 749.2 | 2.01 | 3.78 / 4.66 | 3.44 / 3.87 |
+| American put, bytecode | 2.00 | 2.00 | 0.94 / 0.97 | 1.12 / 1.38 (unchanged code: noise) |
+
+The two allocations left per path are the `ExercisePilotPath`'s own two
+vectors, as on the bytecode. `qm_lsm_pilot_bench prices` (every early-exercise
+script of the library, three models, bytecode and tree, seeds 1 to 3: price,
+standard error and the fitted rule's hash at 17 digits) prints the same 114
+lines before and after.
