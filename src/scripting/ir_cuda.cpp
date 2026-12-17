@@ -100,6 +100,9 @@ struct QmFrame
 extern "C" __device__ double qm_grid_vol(const QmFrame *f, double spot, double t);
 extern "C" __device__ double qm_grid_slope(const QmFrame *f, double spot, double t);
 extern "C" __device__ void qm_grid_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ double qm_grid_curvature(const QmFrame *f, double spot, double t);
+extern "C" __device__ void qm_grid_slope_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ void qm_grid_and_slope_accumulate(const QmFrame *f, double spot, double t, double adjoint);
 extern "C" __device__ double qm_grid_vol_of(const QmFrame *f, int asset, double spot, double t);
 extern "C" __device__ double qm_grid_slope_of(const QmFrame *f, int asset, double spot, double t);
 extern "C" __device__ void qm_grid_accumulate_of(const QmFrame *f, int asset, double spot, double t, double adjoint);
@@ -169,6 +172,32 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
             if (declared > 0)
                 o << ";\n";
             std::string pad = indent;
+            // A block that holds a slope's adjoint (a Milstein step's
+            // backward sweep, #725) writes it with the vol's: its GridAccum
+            // calls the fused accumulation, every other block the plain one.
+            const bool slope_adjoint = std::any_of(b.code.begin(), b.code.end(), [](const ir::Inst &i)
+                                                   { return i.op == Op::GridSlopeAccum; });
+            if (slope_adjoint)
+            {
+                // The held adjoint is written by the vol's accumulation that
+                // follows it: check that one does, on the same cell.
+                std::int32_t held = -1;
+                for (std::int32_t k = 0; k < n; ++k)
+                {
+                    const ir::Inst &in = b.code[static_cast<std::size_t>(k)];
+                    if (in.op == Op::GridSlopeAccum)
+                        held = k;
+                    else if (in.op == Op::GridAccum && held >= 0)
+                    {
+                        const ir::Inst &h = b.code[static_cast<std::size_t>(held)];
+                        if (h.b != in.b || h.c != in.c)
+                            throw InvalidInput("script IR: a slope's adjoint on another cell than its vol's");
+                        held = -1;
+                    }
+                }
+                if (held >= 0)
+                    throw InvalidInput("script IR: a slope's adjoint with no vol accumulation after it");
+            }
             for (std::int32_t k = 0; k < n; ++k)
             {
                 const ir::Inst &in = b.code[static_cast<std::size_t>(k)];
@@ -296,14 +325,26 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                         break;
                     case Op::GridAccum:
                         if (in.x == 0.0)
-                            o << "qm_grid_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                            o << (slope_adjoint ? "qm_grid_and_slope_accumulate(f, " : "qm_grid_accumulate(f, ") << c
+                              << ", " << x(in.c) << ", " << a << ");";
                         else
                             o << "qm_grid_accumulate_of(f, " << static_cast<int>(in.x) << ", " << c << ", " << x(in.c)
                               << ", " << a << ");";
                         break;
-                    case Op::GridCurv:
+                    case Op::GridCurv: // a Milstein step's (#725): local vol on one asset
+                        if (in.x != 0.0)
+                            throw InvalidInput("script IR: Milstein before the dates is local vol's on one asset");
+                        o << x(k) << " = qm_grid_curvature(f, " << a << ", " << c << ");";
+                        break;
+                    case Op::GridSlopeAccum: // held, written by the vol's GridAccum (above)
+                        if (in.x != 0.0)
+                            throw InvalidInput("script IR: Milstein before the dates is local vol's on one asset");
+                        o << "qm_grid_slope_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                        break;
+                    case Op::GridThird:
                     case Op::GridAccumDir:
                     case Op::GridSlopeAccumDir:
+                    case Op::GridCurvAccumDir:
                         throw InvalidInput("script IR: the second order through the local-vol grid runs on the "
                                            "host only (no device code)");
                     case Op::GridLev:
@@ -478,9 +519,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
             out.why = "the coarse path's conditioning on the fine one runs under local vol, without Vibrato";
             return out;
         }
-        if (milstein && (kind != DeviceModel::Kind::LocalVol || n_assets != 1 || kernel != PathKernel::Price))
+        if (milstein && (kind != DeviceModel::Kind::LocalVol || n_assets != 1))
         {
-            out.why = "Milstein before the dates prices on the GPU under local vol; its risks run on the CPU's tape";
+            out.why = "Milstein before the dates is local vol's, on one underlying";
             return out;
         }
         if (curve && kind == DeviceModel::Kind::LocalVol && n_assets != 1)

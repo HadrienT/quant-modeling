@@ -44,7 +44,8 @@ namespace quantModeling::scripting
         std::string why;    ///< then: the reason, in words a user can read
         /// Adjoint: the most (parameter, adjoint) pairs one run of a block
         /// can add to the path's sparse gradient trail -- 8 per GridAccum,
-        /// 2 per GridLevAccum or GridLevSlopeAccum, 1 per grid parameter's adjoint written as an
+        /// 2 per GridLevAccum (a GridLevSlopeAccum's, or a GridSlopeAccum's,
+        /// go with their GridLevAccum's or GridAccum's), 1 per grid parameter's adjoint written as an
         /// output. Every statement runs at most once a run (a block has no
         /// loop), so the trail's length is bounded by construction.
         int grid_writes_init = 0;
@@ -88,7 +89,8 @@ namespace quantModeling::scripting
     /// `qe`: a Heston or SLV price kernel steps the variance by QE (#317).
     /// `half`: multilevel's coarse path conditioned on the fine one
     /// (ir::PathLayout::half, WP 26 §26.2), local vol only.
-    /// `milstein`: local vol, Milstein before the dates (#371); price only.
+    /// `milstein`: local vol, Milstein before the dates (#371); every kernel
+    /// since #725 (the adjoint differentiates the vol's slope).
     CudaSource cuda_path_source(const ir::Script &script, int model_kind, int n_assets, PathKernel kernel,
                                 bool qe = false, bool half = false, bool milstein = false,
                                 /// WP 32 F4: a model on a forward curve (PathLayout::curve).

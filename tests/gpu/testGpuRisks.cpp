@@ -37,6 +37,7 @@
 #include "quantModeling/utils/accumulators.hpp"
 
 #include "../ir_fixtures.hpp"
+#include "../support/cpu_gpu_tolerance.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -702,6 +703,7 @@ namespace quantModeling
                 expect_same_risks(*gpu, cpu, 1e-8, what);
                 ++compared;
             }
+        std::printf("SLV adjoints capped at 128 registers (no knock-out): %d:%s\n", capped, capped_names.c_str());
         EXPECT_GT(compared, 40);
         EXPECT_LE(capped, 21) << "a library script without a knock-out passes 128 registers:" << capped_names;
     }
@@ -1231,6 +1233,196 @@ namespace quantModeling
         const SimulationMCResult r = simulate_script(product, m, set);
         EXPECT_EQ(r.device, "cpu");
         EXPECT_NE(r.diagnostics.find("QM_SCRIPT_JIT=0"), std::string::npos) << r.diagnostics;
+    }
+
+    // ── #725 (M2): the risk kernels through a Milstein step ────────────────
+    namespace
+    {
+        /// ir_test::milstein_local_vol with its spot moved by ds.
+        template <class T>
+        std::unique_ptr<ISimulationModel<T>> milstein_lv(double ds = 0.0)
+        {
+            std::vector<T> sig;
+            for (Real k : kK)
+                for (Real t : kT)
+                {
+                    const double m = (k - 100.0) / 100.0;
+                    sig.emplace_back(0.22 + 0.3 * (100.0 - k) / 100.0 + 0.005 * t + 0.6 * m * m);
+                }
+            auto model =
+                std::make_unique<LocalVolSimModel<T>>(T(100.0 + ds), T(0.03), T(0.01), kK, kT, sig, 1.0 / 24.0);
+            model->set_milstein_before_dates(true);
+            return model;
+        }
+    } // namespace
+
+    // The adjoint kernel through Milstein before the dates (#371): the slope's
+    // reverse rule (GridCurv on the device, the slope's adjoint held and
+    // written with the vol's) gives the tape's price and risks, every grid
+    // node included, within cpu_gpu_tolerance.hpp -- on every one-asset
+    // library script, crisp and fuzzy, on a smile curved in the strike.
+    TEST_F(GpuRisksTest, MilsteinBeforeTheDatesRisksMatchTheTape)
+    {
+        int compared = 0;
+        double worst_price = 0.0, worst_risk = 0.0;
+        for (const bool fuzzy : {false, true})
+            for (const auto &s : library())
+            {
+                ScriptSettings ss;
+                ss.fuzzy = fuzzy;
+                const ScriptedProduct<Real> product(s.source, kCtx, ss);
+                if (product.n_underlyings() > 1)
+                    continue;
+                auto model = milstein_lv<Real>();
+                std::string why;
+                const auto gpu = simulate_script_aad_gpu(product, *model, kPaths, kSeed, why);
+                ASSERT_TRUE(gpu.has_value()) << s.name << ": " << why;
+                EXPECT_NE(gpu->diagnostics.find("adjoint kernel"), std::string::npos) << gpu->diagnostics;
+                const ScriptedProduct<aad::Number> tape_product(s.source, kCtx, ss);
+                auto tape_model = milstein_lv<aad::Number>();
+                const AADSimulResults cpu =
+                    simulate_aad(tape_product, *tape_model, kPaths, kSeed, first_aad_payoff, RngKind::Philox);
+                const std::string what = s.name + (fuzzy ? " fuzzy" : " hard");
+                ASSERT_EQ(gpu->risks.size(), cpu.risks.size()) << what;
+                EXPECT_NEAR(gpu->price, cpu.price, test_support::price_tolerance(cpu.price)) << what;
+                worst_price =
+                    std::max(worst_price, std::abs(gpu->price - cpu.price) / std::max(1.0, std::abs(cpu.price)));
+                double largest = 0.0;
+                for (Real r : cpu.risks)
+                    largest = std::max(largest, std::abs(r));
+                for (std::size_t i = 0; i < cpu.risks.size(); ++i)
+                {
+                    EXPECT_NEAR(gpu->risks[i], cpu.risks[i], test_support::risk_tolerance(largest))
+                        << what << " " << cpu.risk_labels[i];
+                    worst_risk = std::max(worst_risk, std::abs(gpu->risks[i] - cpu.risks[i]) / std::max(largest, 1e-12));
+                }
+                ++compared;
+            }
+        std::printf("Milstein before the dates, GPU adjoint against the tape: %d scripts, worst price gap %.3g "
+                    "(relative), worst risk gap %.3g of the largest risk\n",
+                    compared, worst_price, worst_risk);
+        EXPECT_GT(compared, 40);
+    }
+
+    // On the page's grid (12 900 nodes, daily steps), the phoenix autocall:
+    // the trail's pairs stay eight a step (the slope's adjoint is written
+    // with the vol's), the fold gives the tape's gradient.
+    TEST_F(GpuRisksTest, PageGridMilsteinAdjointMatchesTheTape)
+    {
+        const std::string src = library_source("phoenix-autocall");
+        ASSERT_FALSE(src.empty());
+        const ScriptedProduct<Real> product(src, kCtx);
+        auto model = page_model<Real>(false);
+        dynamic_cast<LocalVolSimModel<Real> &>(*model).set_milstein_before_dates(true);
+        std::string why;
+        const auto gpu = simulate_script_aad_gpu(product, *model, kPaths, kSeed, why);
+        ASSERT_TRUE(gpu.has_value()) << why;
+        const ScriptedProduct<aad::Number> tape_product(src, kCtx);
+        auto tape_model = page_model<aad::Number>(false);
+        dynamic_cast<LocalVolSimModel<aad::Number> &>(*tape_model).set_milstein_before_dates(true);
+        const AADSimulResults cpu =
+            simulate_aad(tape_product, *tape_model, kPaths, kSeed, first_aad_payoff, RngKind::Philox);
+        ASSERT_GT(cpu.risks.size(), 12900u);
+        EXPECT_NEAR(gpu->price, cpu.price, test_support::price_tolerance(cpu.price));
+        double largest = 0.0;
+        for (Real r : cpu.risks)
+            largest = std::max(largest, std::abs(r));
+        for (std::size_t i = 0; i < cpu.risks.size(); ++i)
+            EXPECT_NEAR(gpu->risks[i], cpu.risks[i], test_support::risk_tolerance(largest)) << cpu.risk_labels[i];
+    }
+
+    // The page's second order through Milstein steps: the bump on the GPU's
+    // adjoint (§14.10) differences two adjoint runs, so its spot row is the
+    // tape's at the spot +-h on the same Sobol points, differenced -- within
+    // kCpuGpuRiskRel of the largest risk over h (no tolerance of its own,
+    // as GpuMultiAssetLocalVolTest.SecondOrderRowsAreTheTapesBumps). Gamma,
+    // the vanna per node and the volga stay on the page.
+    TEST_F(GpuRisksTest, MilsteinSecondOrderRowIsTheTapesBump)
+    {
+        for (const std::string source : {std::string("2026-12-01\n    a = spot()\n2027-06-01\n    pays lastStepCall(100)\n"),
+                                         std::string("2026-09-01 2026-12-01 2027-03-01\n    acc = acc + spot()\n"
+                                                     "2027-06-01\n    pays max((acc + spot()) / 4 - 100, 0)\n")})
+        {
+            const ScriptedProduct<Real> product(source, kCtx);
+            auto model = milstein_lv<Real>();
+            std::string why;
+            const auto so = simulate_script_second_order_gpu(product, *model, kPaths, kSeed, why);
+            ASSERT_TRUE(so.has_value()) << why;
+            ASSERT_TRUE(so->vanna.has_value() && so->volga.has_value());
+            EXPECT_GT(so->gamma, 0.0) << source;
+            const double h = so->spot_bumps.at(0);
+            const ScriptedProduct<aad::Number> tape_product(source, kCtx);
+            auto up_model = milstein_lv<aad::Number>(h), down_model = milstein_lv<aad::Number>(-h);
+            const AADSimulResults up = simulate_aad(tape_product, *up_model, kPaths, kSeed, first_aad_payoff,
+                                                    RngKind::Philox, SamplerKind::Sobol);
+            const AADSimulResults down = simulate_aad(tape_product, *down_model, kPaths, kSeed, first_aad_payoff,
+                                                      RngKind::Philox, SamplerKind::Sobol);
+            double largest = 0.0, worst = 0.0;
+            for (std::size_t k = 0; k < up.risks.size(); ++k)
+                largest = std::max({largest, std::abs(up.risks[k]), std::abs(down.risks[k])});
+            ASSERT_EQ(so->spot_row.size(), up.risks.size());
+            for (std::size_t k = 0; k < up.risks.size(); ++k)
+            {
+                const double tape = (up.risks[k] - down.risks[k]) / (2.0 * h);
+                worst = std::max(worst, std::abs(so->spot_row[k] - tape) * h / std::max(largest, 1e-300));
+                EXPECT_NEAR(so->spot_row[k], tape, test_support::risk_tolerance(largest) / h) << so->labels[k];
+            }
+            std::printf("Milstein second order: gamma %.6f +- %.6f, vanna %.5f, volga %.4f; worst |gpu - tape| * h / "
+                        "largest risk = %.3g\n",
+                        so->gamma, so->gamma_std_error, *so->vanna, *so->volga, worst);
+        }
+    }
+
+    // Vibrato (WP 27 §14.11) under Milstein before the dates: the step into
+    // the date stays log-Euler, so its likelihood ratio is the same; the
+    // kernel is the host's ir::run_path_vibrato on the same paths.
+    TEST_F(GpuRisksTest, MilsteinVibratoKernelIsTheHostsVibrato)
+    {
+        namespace ir = scripting::ir;
+        const std::string source = "2026-12-01\n    a = spot()\n2027-06-01\n    if spot() > 100 then pays 1 endIf\n";
+        const ScriptedProduct<Real> product(source, kCtx);
+        const std::size_t paths = 8192;
+        auto m = milstein_lv<Real>();
+        std::string why;
+        const auto gpu = simulate_script_aad_gpu(product, *m, paths, kSeed, why, SamplerKind::PseudoRandom, 0, true);
+        ASSERT_TRUE(gpu.has_value()) << why;
+        EXPECT_NE(gpu->diagnostics.find("Vibrato kernel"), std::string::npos) << gpu->diagnostics;
+        m->init(product.timeline(), product.defline());
+        DeviceModel dm;
+        ASSERT_TRUE(m->describe_device(dm));
+        ASSERT_TRUE(dm.milstein_before_dates);
+        const ir::PathProgram primal = ir::path_program(product.ir(), dm.kind, 1, true, true, false, false, true);
+        const int K = primal.layout.n_risks;
+        std::vector<std::int32_t> dirs(static_cast<std::size_t>(K));
+        for (int k = 0; k < K; ++k)
+            dirs[static_cast<std::size_t>(k)] = k;
+        const ir::PathProgram tan = ir::tangent(primal, dirs);
+        std::vector<std::vector<Time>> mats;
+        for (const SampleDef &def : product.defline())
+            mats.push_back(def.discount_mats);
+        const ir::PathData data = ir::path_data(primal.layout, dm, product.ir(), mats, product.baseline());
+        std::vector<WelfordAccumulator> host(static_cast<std::size_t>(K));
+        std::vector<double> d(static_cast<std::size_t>(K));
+        ir::DerivativeScratch w;
+        mc::PathDraws draws;
+        draws.seed = kSeed;
+        draws.stride = dm.stride;
+        WelfordAccumulator price;
+        for (std::size_t p = 0; p < paths; ++p)
+        {
+            draws.begin(p);
+            price.add(ir::run_path_vibrato(tan, K, data, dm, product.ir(), draws, w, d.data()));
+            for (int k = 0; k < K; ++k)
+                host[static_cast<std::size_t>(k)].add(d[static_cast<std::size_t>(k)]);
+        }
+        EXPECT_NEAR(gpu->price, price.mean, test_support::price_tolerance(price.mean));
+        double largest = 0.0;
+        for (const auto &h : host)
+            largest = std::max(largest, std::abs(h.mean));
+        for (int k = 0; k < K; ++k)
+            EXPECT_NEAR(gpu->risks[static_cast<std::size_t>(k)], host[static_cast<std::size_t>(k)].mean,
+                        test_support::risk_tolerance(largest))
+                << gpu->risk_labels[static_cast<std::size_t>(k)];
     }
 
 } // namespace quantModeling

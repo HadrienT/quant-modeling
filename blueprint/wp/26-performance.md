@@ -3529,7 +3529,7 @@ The conditioned digital and knock-out reach Giles's 1.5. With β > γ = 1, the a
 - `DeviceModel::milstein_before_dates`, and `PathLayout::milstein` with a step-row column, 1 on a step that reaches no date.
 - The local-vol step adds Milstein's term inside a region on that column, as `mc::local_vol_milstein_step`: `GridSlope` is the lookup's slope, the same bits.
 - The GPU's prices are the CPU's to 1e-9, and its multilevel with the conditioned coarse path is the CPU's within error.
-- The risk kernels refuse (`path_layout`, `cuda_path_source`), so the risks stay on the CPU's tape. Their lot (M2) needs the slope differentiated in the IR: its derivative in the spot (`GridCurv`, host-only today) and its accumulation into the grid's nodes, both on the device.
+- ~~The risk kernels refuse~~ Since M2 (#725, 2026-12-17, WP 27 § #725) the risk kernels take the step too: the slope's reverse rule (`GridCurv` on the device, `GridSlopeAccum` written with the vol's trail pairs) and its second order on the host (`GridThird`, `GridCurvAccumDir`). The GPU's adjoint is the tape's within `cpu_gpu_tolerance.hpp` on the 80 one-asset library scripts (risks 1.4e-14 of the largest).
 
 Measured on one V100 (`qm_gpu_mlqmc_conditional_bench 4096 5`, `QM_BENCH_SCHEME=before`, `QM_BENCH_GRID` for SPY): multilevel QMC with the coarse path conditioned, levels 0..5, 32 replicates. The table gives the time at unit variance, log-Euler against Milstein before the dates:
 
@@ -3592,7 +3592,7 @@ On one V100 (`qm_gpu_mlqmc_conditional_bench 4096 5`, `QM_BENCH_SCHEME=before`, 
 | daily up-and-out, `knockOutAbove` | 635 / 289 / 306 | 0.65 / 1.49 / 1.34 |
 
 **Proposed for the maintainer, not switched.** The Pricing page prices local vol by multilevel (`_multilevel`, `mlmc="auto"`) with log-Euler. Milstein before the dates with the jump steps divides the multilevel cost on SPY by 1.9 to 8.7 on the GPU above, against log-Euler (digital ÷8.7, survival ÷5.2, vanilla ÷4.2, knock-outs ÷2.1 and ÷1.9) and lifts β to the theory. Two things stop the switch:
-1. **The risks.** The GPU's risk kernels refuse the Milstein step (M2: the slope differentiated in the IR), so a page request with greeks would fall back to the CPU tape. Switch the price-only route first, or do M2 first.
+1. ~~**The risks.**~~ Done (M2, #725, 2026-12-17): the GPU's risk kernels take the step, its cost (15 to 46 % more per adjoint path) is in WP 27 § #725.
 2. **The default's numbers move** within their error: another scheme on another step grid.
 
 The other way out is the surface itself: a C¹ interpolation of θ, ψ and ρψ in T would remove the jumps (the equally spaced variant gives 1.86 with no extra step). It moves every local-vol price, so it is the maintainer's call too.

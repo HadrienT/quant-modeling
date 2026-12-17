@@ -1351,3 +1351,90 @@ bump costs 0.3-0.7 s on the page's three-asset requests under local vol
 - A payoff that compares the spots (himalaya, altiplano, the worst-of
   autocall and reverse convertible) still needs its comparison smoothed:
   Vibrato covers one underlying; fuzzy on, the bump gives their matrix.
+
+### § #725 The vol's slope differentiated: risks through Milstein before the dates (lot M2, 2026-12-17)
+
+Decided by the maintainer (option A of #725): the GPU's risk kernels take
+the Milstein step before the dates (#371, WP 26 §26.5), by rules per
+operation, not a hand-written Milstein adjoint. The step adds
+½ σ (S ∂σ/∂S) dt (z² − 1), so the primal reads `GridSlope`, which no
+transformation differentiated: a pathwise derivative through a Milstein
+step needs the derivatives of σ′ itself (Glasserman 2004 §7.2.3, the
+pathwise recursion of a general diffusion; Gerstner, Harrach & Roth 2019,
+arxiv-1906.11002 §2.2, the Milstein step's sensitivities through ∂σ′/∂Θ;
+Burgos & Giles 2011, arxiv-1102.1348, the scheme the multilevel Greeks run
+on before the last step).
+
+- **Reverse rule of a primal `GridSlope`:** to the spot, `ā · GridCurv`
+  (∂²σ/∂S², the Hermite's weight curvatures; it now has device code, from
+  the backward cell's nodes, `qm_grid_curvature`); to the eight nodes,
+  a new statement `GridSlopeAccum` (`ā` times each node's weight slope
+  in the spot). On the GPU the backward cell holds the slope's adjoint and
+  the vol's `GridAccum` on the same cell writes both
+  (`qm_grid_and_slope_accumulate`, chosen by the generator only for a block
+  that holds one, so every other kernel keeps its code and its bits): still
+  eight trail pairs a step, as the SLV leverage's slope (#672). The
+  generator checks that a held adjoint is followed by its vol's
+  accumulation on the same (spot, time).
+- **Second order (host):** `GridCurv`'s tangent is the Hermite's third
+  derivative, `GridThird` (constant in a cell: 12, 6, −12, 6 over h³ on the
+  basis); `GridSlopeAccum`'s tangent adds `ā̇ w_n′ + ā w_n″(S) Ṡ`
+  (`GridSlopeAccumDir`, which existed, and a new `GridCurvAccumDir`).
+- **Routes:** `path_layout` and `cuda_path_source` no longer refuse
+  Milstein with risks (adjoint, tangent, Vibrato). Two CPU routes built a
+  log-Euler program on a Milstein model, silently: the IR's CPU adjoint
+  (`simulate_script_aad_ir`) and the CPU Vibrato; they now pass the model's
+  flag, as the GPU's adjoint layout does.
+
+Checked:
+
+| Check | Result |
+|---|---|
+| host adjoint against the tape, 68 one-asset library cases (crisp, fuzzy), curved smile (`ScriptIrAdjoint.MilsteinBeforeTheDatesIsTheTapesGradient`) | worst 6.7e-15 of the largest risk; the tangent the same within 1e-11; 60 of 68 move off log-Euler (the 8 others are daily products: no step without a date) |
+| FD check, path by path, spot / rate / dividend / every node reached (`ScriptIrAdjoint.MilsteinGradientIsThePayoffsDifference`) | within 1e-6 of the path's largest gradient entry |
+| host Hessian, Milstein steps (`ScriptIrSecondOrder.MilsteinHessianThroughTheGridIsTheGradientsDerivative`) | every row, the nodes included, the central difference of the gradient (2e-5); symmetric to 1e-10; gamma the payoff's second difference (1e-4) |
+| ablations (each rule removed in turn: `GridThird`, `GridCurvAccumDir`, the slope's rule to the spot, to the nodes) | each fails at least one of the three tests above |
+| GPU adjoint against the tape, 80 one-asset library scripts (`GpuRisksTest.MilsteinBeforeTheDatesRisksMatchTheTape`) | price 1.7e-15 relative, risks 1.4e-14 of the largest: inside `cpu_gpu_tolerance.hpp` (1e-12, 1e-10) |
+| page's grid, phoenix, 12 900 nodes (`PageGridMilsteinAdjointMatchesTheTape`) | within `risk_tolerance` |
+| second order on the GPU (the bump on the adjoint) against the tape's bumps on the same Sobol points (`MilsteinSecondOrderRowIsTheTapesBump`) | spot row within 2.7e-16 × largest / h; gamma, vanna, volga given |
+| Vibrato kernel against the host's Vibrato (`MilsteinVibratoKernelIsTheHostsVibrato`) | within `cpu_gpu_tolerance.hpp` |
+| multilevel risks on the GPU, conditioned coarse path (`GpuMlqmcTest.MilsteinMultilevelRisksAreTheMultilevelPricesSlope`) | delta = the bumped multilevel prices' slope within error |
+
+**Where the exact route stops.** The Hermite is C¹, not C²: its curvature
+jumps at every strike node, and a Milstein step reads it. A path that
+starts on a node (a spot equal to a grid strike) has no pathwise second
+derivative there: measured, at a spot of 100 on the fixture's grid, the
+T = 0.25 nodes' spot row is off by up to 0.6 against a difference that
+straddles the node. The page's second order is the bump on the GPU's
+adjoint, which does not need it; the host's exact route, a test oracle,
+is checked off the nodes.
+
+**Cost** (`QM_BENCH_SCHEME=before qm_gpu_risk_bench 262144 gpu <case>`
+against the same binary without it, interleaved, one V100, 2026-12-17;
+the other GPU and part of this one were busy with other benches, so the
+ratios hold, not the absolute times):
+
+| Case | log-Euler ms | Milstein before the dates ms | ratio |
+|---|---|---|---|
+| european-call / local_vol | 59.7 (quiet) / 143 (loaded) | 75.5 / 178 | 1.25 |
+| up-and-out-call / local_vol | 154 | 180 | 1.17 |
+| phoenix-autocall / local_vol | 121 | 177 | 1.46 |
+| variance-swap / local_vol | 97 | 112 | 1.15 |
+| european-call / lv_page | 81 | 95 | 1.17 |
+| phoenix-autocall / lv_page | 142 | 200 | 1.41 |
+
+The capping is unchanged: the same three kernels (up-and-out and phoenix
+on `local_vol`, phoenix on `lv_page`) are capped at 128 registers under both
+schemes. The extra cost is the slope's lookup forward and its curvature
+and fused trail write backward: 15 to 46 % more per path. Per unit of
+variance the multilevel's gain measured in WP 26 §26.5 (÷1.9 to ÷8.7)
+dominates it.
+
+**What switching the page would change (not switched: the maintainer's
+call).** The Pricing page's local-vol requests would take the multilevel
+with Milstein before the dates and the jump steps, price and greeks on the
+GPU: the multilevel cost on SPY divided by 1.9 to 8.7 (WP 26), each
+adjoint 15 to 46 % slower per path, the default's prices and greeks moved
+within their error (another scheme on another step grid). `page_budget.py`
+stays within the budget today (all 12 products, 2026-12-17, the page on
+log-Euler); a switch must rerun it.

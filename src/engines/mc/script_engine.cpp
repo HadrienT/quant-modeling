@@ -1123,8 +1123,10 @@ namespace quantModeling
 
         // On a forward curve, its pillar shifts too (WP 32), as the tape's.
         const int P = dm.n_assets == 1 ? pillar_count(dm) : 0;
+        // Milstein before the dates (#371) steps as the model does (#725):
+        // without it the program stepped log-Euler on a Milstein model.
         const ir::PathProgram primal = ir::path_program(product.ir(), dm.kind, dm.n_assets, true, false, false, false,
-                                                        false, dm.curve.has_value(), P);
+                                                        dm.milstein_before_dates, dm.curve.has_value(), P);
         const ir::PathProgram adjoint = ir::adjoint(primal);
         const ir::PathData data =
             ir::path_data(primal.layout, dm, product.ir(), discount_lists(product), product.baseline());
@@ -1555,7 +1557,8 @@ namespace quantModeling
             return std::nullopt;
 
         const ir::PathProgram primal =
-            ir::path_program(product.ir(), dm.kind, 1, true, true, false, false, false, dm.curve.has_value());
+            ir::path_program(product.ir(), dm.kind, 1, true, true, false, false, dm.milstein_before_dates,
+                             dm.curve.has_value());
         const ir::PathLayout &l = primal.layout;
         const int K = l.n_risks;
         std::vector<std::int32_t> dirs(static_cast<std::size_t>(K));

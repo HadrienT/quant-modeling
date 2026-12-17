@@ -191,9 +191,6 @@ namespace quantModeling::scripting::ir
         {
             if (kind != DeviceModel::Kind::LocalVol || n_assets != 1)
                 throw InvalidInput("script IR: Milstein before the dates is local vol's");
-            if (risk)
-                throw InvalidInput("script IR: Milstein's risks run on the CPU's tape (the IR does not differentiate "
-                                   "the vol's slope yet)");
             l.milstein = true;
             l.mil_col = l.step_cols++;
         }
@@ -773,7 +770,11 @@ namespace quantModeling::scripting::ir
                         const std::int32_t k = theta(h + 1), th = theta(h + 2), xi = theta(h + 3), rho = theta(h + 4);
                         const std::int32_t one = b.constant(1.0), two = b.constant(2.0), half = b.constant(0.5);
                         const std::int32_t zero = b.constant(0.0);
-                        const std::int32_t ekt = exp(b.mul(b.neg(k), dt));
+                        // SLV: e^{-kappa dt} from the step's row, the host's
+                        // value (the same expression as the leverage's above,
+                        // so one value), not an exp per path (#695). Heston's
+                        // row has no such column.
+                        const std::int32_t ekt = slv ? invariant(4, k) : exp(b.mul(b.neg(k), dt));
                         const std::int32_t one_m = b.sub(one, ekt);
                         const std::int32_t m = b.add(th, b.mul(b.sub(V, th), ekt));
                         const std::int32_t s2 =

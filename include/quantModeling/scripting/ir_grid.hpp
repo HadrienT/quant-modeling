@@ -102,22 +102,83 @@ namespace quantModeling::scripting::ir::detail
         }
     }
 
-    /// d² sigma_loc / d S²: 0 outside the strikes and where the floor binds.
-    /// The interpolation is C¹ in the spot inside the strikes, so this
-    /// exists except at the nodes; the slope still jumps at the two end
-    /// strikes (flat outside) and where the floor starts to bind.
+    /// grid_accumulate_to and grid_slope_accumulate on the same cell in one
+    /// set of writes (#725): `a` the vol's adjoint, `as` its slope's (a
+    /// Milstein step reads the slope at the vol's spot). The GPU's adjoint
+    /// holds the slope's adjoint until the vol's accumulation, so a step adds
+    /// eight trail pairs, not sixteen -- as the SLV leverage does (#672).
+    /// The code generator calls it only for a step that reads the slope: the
+    /// others keep grid_accumulate_to's arithmetic, so their bits.
+    template <class Add>
+    QM_HOST_DEVICE inline void grid_and_slope_accumulate_to(const GridCell &c, long nT, double a, double as, int grid0,
+                                                            Add &&add)
+    {
+        if (!c.free) // outside the strikes dw is 0: the slope's share is too
+            return;
+        for (int k = 0; k < 4; ++k)
+        {
+            const double v = a * c.w[k] + as * c.dw[k];
+            add(grid0 + c.idx[k] * nT + c.j0, v * (1.0 - c.wT));
+            add(grid0 + c.idx[k] * nT + c.j1, v * c.wT);
+        }
+    }
+
+    /// d² sigma_loc / d S² in a cell already found, at its spot S: 0
+    /// outside the strikes and where the floor binds. The interpolation is
+    /// C¹ in the spot inside the strikes, so this exists except at the
+    /// nodes; the slope still jumps at the two end strikes (flat outside)
+    /// and where the floor starts to bind.
+    QM_HOST_DEVICE inline double grid_curvature(const mc::GridView<Real> &g, const GridCell &c, double S)
+    {
+        if (!c.free || !c.inside)
+            return 0.0;
+        double d2w[4];
+        g.strike_hermite_curvature_in(c.idx[1], c.idx[2], S, d2w);
+        double curvature = 0.0;
+        for (int k = 0; k < 4; ++k)
+            curvature += d2w[k] * ((1.0 - c.wT) * g.at(c.idx[k], c.j0) + c.wT * g.at(c.idx[k], c.j1));
+        return curvature;
+    }
+
+    /// d² sigma_loc / d S² at (S, t).
     QM_HOST_DEVICE inline double grid_curvature(const mc::GridView<Real> &g, double S, double t)
+    {
+        return grid_curvature(g, grid_cell(g, S, t), S);
+    }
+
+    /// d³ sigma_loc / d S³ at (S, t): constant in a cell (the Hermite is
+    /// cubic in the spot), 0 outside the strikes and where the floor binds.
+    /// The curvature's tangent: second order through a Milstein step (#725).
+    QM_HOST_DEVICE inline double grid_third(const mc::GridView<Real> &g, double S, double t)
     {
         const GridCell c = grid_cell(g, S, t);
         if (!c.free || !c.inside)
             return 0.0;
         int idx[4];
-        double d2w[4];
-        g.strike_hermite_curvature(S, idx, d2w);
-        double curvature = 0.0;
+        double d3w[4];
+        g.strike_hermite_third(S, idx, d3w);
+        double third = 0.0;
         for (int k = 0; k < 4; ++k)
-            curvature += d2w[k] * ((1.0 - c.wT) * g.at(idx[k], c.j0) + c.wT * g.at(idx[k], c.j1));
-        return curvature;
+            third += d3w[k] * ((1.0 - c.wT) * g.at(idx[k], c.j0) + c.wT * g.at(idx[k], c.j1));
+        return third;
+    }
+
+    /// `a` times each node's weight curvature in the spot, added to the
+    /// nodes' adjoints: the part of the tangent of grid_slope_accumulate that
+    /// comes from the spot moving (0 outside the strikes and where the floor
+    /// binds).
+    QM_HOST_DEVICE inline void grid_curvature_accumulate(const mc::GridView<Real> &g, const GridCell &c, double S,
+                                                         double a, double *base, long stride, int grid0)
+    {
+        if (!c.free || !c.inside)
+            return;
+        double d2w[4];
+        g.strike_hermite_curvature_in(c.idx[1], c.idx[2], S, d2w);
+        for (int k = 0; k < 4; ++k)
+        {
+            base[(grid0 + c.idx[k] * g.nT + c.j0) * stride] += a * (d2w[k] * (1.0 - c.wT));
+            base[(grid0 + c.idx[k] * g.nT + c.j1) * stride] += a * (d2w[k] * c.wT);
+        }
     }
 
     /// d sigma_loc / d S: 0 outside the strikes and where the floor binds.
