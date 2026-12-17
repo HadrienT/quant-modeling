@@ -12,6 +12,14 @@ const TICK = 8;
 const LABEL_GAP = 4;
 const FONT = 10;
 const DESCENT = 4;
+/** The y-axis title, rotated: its ascenders reach left of the baseline
+ * (Arial's ascent, 0.905 em, rounded up), and the gap from the tick labels
+ * holds its descenders (0.212 em) plus the x title's 4 px. Tick labels are
+ * IBM Plex Mono, 600/1000 em a glyph, ending at the tick (visx's Text
+ * drops the dx below). */
+const ASCENT = 10;
+const Y_GAP = 6;
+const MONO_ADVANCE = 0.6 * FONT;
 
 /**
  * Themed, responsive cartesian frame. Charts pass scale factories and a render
@@ -57,9 +65,26 @@ export function Cartesian({
 	// clipped the title (issue 711). The gap is tightened and the margin grown
 	// to hold the title and its descenders, whatever the chart passes.
 	const xTitleBottom = TICK + LABEL_GAP + 2 * FONT + DESCENT;
-	const margin = xLabel
+	const xMargin = xLabel
 		? { ...marginIn, bottom: Math.max(marginIn.bottom, xTitleBottom) }
 		: marginIn;
+	// visx sets the y title's baseline 36 px left of the axis by default:
+	// over tick labels wider than 26 px and past a 44 px left margin, which
+	// clipped it (issue 717). The offset follows the widest tick label, and
+	// the margin grows to hold the title's ascenders.
+	const yTicks = scaleLinear({ domain: yDomain }).ticks(numYTicks ?? 10);
+	const yTickFormat =
+		yFormat ?? scaleLinear({ domain: yDomain }).tickFormat(numYTicks ?? 10);
+	const yTickWidth =
+		Math.max(0, ...yTicks.map((v) => String(yTickFormat(v)).length)) *
+		MONO_ADVANCE;
+	const yLabelOffset = yTickWidth + Y_GAP;
+	const margin = yLabel
+		? {
+				...xMargin,
+				left: Math.max(xMargin.left, TICK + yLabelOffset + ASCENT),
+			}
+		: xMargin;
 	const clipId = `plot${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 	const [ref, { width }] = useMeasure<HTMLDivElement>();
 	const w = width || 640;
@@ -145,10 +170,16 @@ export function Cartesian({
 						numTicks={numYTicks}
 						stroke={t.axis}
 						tickStroke={t.axis}
-						tickLabelProps={() => ({ ...tickLabel, textAnchor: "end", dx: -2 })}
+						tickLabelProps={() => ({
+							...tickLabel,
+							textAnchor: "end",
+							dx: -2,
+						})}
 						tickFormat={yFormat ? (v) => yFormat(Number(v)) : undefined}
+						tickLength={TICK}
 						label={yLabel}
-						labelProps={{ fill: t.inkMuted, fontSize: 10 }}
+						labelOffset={yLabelOffset}
+						labelProps={{ fill: t.inkMuted, fontSize: FONT }}
 					/>
 				</Group>
 			</svg>
