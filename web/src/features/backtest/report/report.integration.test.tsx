@@ -8,6 +8,7 @@ import {
 } from "@/shared/api";
 import { queryKeys } from "@/shared/api/queryKeys";
 import fixture from "@/shared/test/backtest-report.fixture.json";
+import { SessionProvider } from "@/shared/session";
 import { TooltipProvider } from "@/shared/ui";
 import { OUTSIDE_FAMILY } from "../family/useResearchFamily";
 import { reportHtml } from "./exportHtml";
@@ -48,9 +49,11 @@ function renderView(shown: BacktestStrategyReport = report) {
 	client.setQueryData(queryKeys.backtest.report(request), shown);
 	return render(
 		<QueryClientProvider client={client}>
-			<TooltipProvider delayDuration={0}>
-				<ReportView request={request} family={OUTSIDE_FAMILY} />
-			</TooltipProvider>
+			<SessionProvider>
+				<TooltipProvider delayDuration={0}>
+					<ReportView request={request} family={OUTSIDE_FAMILY} />
+				</TooltipProvider>
+			</SessionProvider>
 		</QueryClientProvider>,
 	);
 }
