@@ -17,6 +17,11 @@ export function FamilyCounts({ report }: { report: BacktestStrategyReport }) {
 			f.not_aligned,
 			"a window that does not cover this run's periods",
 		],
+		[
+			"Other windows",
+			f.other_trials,
+			"distinct trials among them: in N, not in V (issue 739)",
+		],
 		["Duplicates", f.duplicates, "equal to the bit to another column"],
 		["Columns", f.columns, "distinct trials the corrections use"],
 	];

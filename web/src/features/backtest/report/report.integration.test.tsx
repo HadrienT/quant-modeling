@@ -120,6 +120,7 @@ describe("strategy report view", () => {
 				columns: 1,
 				chosen_trial: 0,
 				not_aligned: 2,
+				other_trials: 1,
 				duplicates: 3,
 				up_to: 7,
 				note: "Research family “Default family”: 7 run(s) recorded.",
@@ -135,6 +136,7 @@ describe("strategy report view", () => {
 			Recorded: "7",
 			Failed: "1",
 			"Not aligned": "2",
+			"Other windows": "1",
 			Duplicates: "3",
 			Columns: "1",
 		});
