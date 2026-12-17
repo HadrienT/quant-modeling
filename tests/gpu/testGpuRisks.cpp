@@ -703,6 +703,7 @@ namespace quantModeling
                 expect_same_risks(*gpu, cpu, 1e-8, what);
                 ++compared;
             }
+        std::printf("SLV adjoints capped at 128 registers (no knock-out): %d:%s\n", capped, capped_names.c_str());
         EXPECT_GT(compared, 40);
         EXPECT_LE(capped, 21) << "a library script without a knock-out passes 128 registers:" << capped_names;
     }

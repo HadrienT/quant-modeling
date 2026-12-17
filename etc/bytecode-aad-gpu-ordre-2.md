@@ -1082,6 +1082,31 @@ oracle of the tests; the API's second order under local vol stays the bump
 on the GPU's adjoint, checked against it. The SLV leverage (linear by pieces
 in the strike) has no exact route.
 
+**Update (2026-12-17, #725, WP 27 § #725): through a Milstein step.** Local
+vol's Milstein step before the dates (#371) adds ½ σ (S ∂σ/∂S) dt (z² − 1),
+so the step itself reads the vol's slope, and a derivative of the path now
+needs the slope's own derivatives (Glasserman 2004 §7.2.3: the pathwise
+recursion differentiates the diffusion coefficient; Gerstner, Harrach &
+Roth 2019 §2.2 write the Milstein step's sensitivities through ∂σ′/∂Θ).
+Rules per operation, not a hand-written Milstein adjoint:
+
+- first order: a primal `GridSlope` sends its adjoint to the spot through
+  the curvature (`GridCurv`, now on the device too) and to the grid's nodes
+  through their weights' slopes (`GridSlopeAccum`). On the GPU the backward
+  cell holds that adjoint and the vol's `GridAccum` on the same cell writes
+  both, eight trail pairs a step as before (the SLV leverage's slope does
+  the same, #672);
+- second order (host): the curvature's tangent is the Hermite's third
+  derivative (`GridThird`, constant in a cell), and `GridSlopeAccum`'s
+  tangent adds `ā̇ w_n′ + ā w_n″(S) Ṡ` (`GridSlopeAccumDir`,
+  `GridCurvAccumDir`).
+
+One more place where the pathwise second derivative does not exist: the
+curvature jumps at every strike node (the Hermite is C¹, not C²), and a
+Milstein step now reads it. A path that starts on a node -- a spot equal to
+a grid strike -- has no exact node rows there; the bump on the GPU's adjoint,
+which the page uses, does not care.
+
 ## III.4 Laquelle utiliser
 
 | | Bump sur AAD (livre) | Adjoint sur tangent |

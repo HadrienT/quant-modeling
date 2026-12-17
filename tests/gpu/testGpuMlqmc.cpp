@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -151,7 +152,7 @@ namespace quantModeling
 
     // #371 M1: Milstein before the dates on the GPU's multilevel levels,
     // the coarse path conditioned on the fine one: the CPU's price within
-    // error, and the risks left to the CPU's tape, which says why.
+    // error (its risks: MilsteinMultilevelRisksAreTheMultilevelPricesSlope).
     TEST_F(GpuMlqmcTest, MilsteinBeforeTheDatesIsTheCpusWithinError)
     {
         const std::string digital = "2027-01-01\n    pays 100 * lastStepDigital(100)\n";
@@ -261,6 +262,46 @@ namespace quantModeling
             << r->diagnostics;
         EXPECT_GT(r->risk_std_errors[0], 0.0);
         EXPECT_LT(r->risk_std_errors[0], 0.01); // a delta near 0.7, resolved
+    }
+
+    // #725 (M2): the same under Milstein before the dates -- the adjoint
+    // kernels take its step (the coarse path conditioned on the fine one for
+    // the digital) -- against the bumped multilevel prices on the same
+    // points.
+    TEST_F(GpuMlqmcTest, MilsteinMultilevelRisksAreTheMultilevelPricesSlope)
+    {
+        for (const std::string source : {std::string(kCall), std::string("2027-01-01\n    pays 100 * lastStepDigital(100)\n")})
+        {
+            ScriptedProduct<Real> product(source, kCtx);
+            const double eps = 0.005, h = 0.5;
+            std::string why;
+            const auto spec_at = [&](double spot)
+            {
+                ScriptModelSpec spec = local_vol(false);
+                spec.spot = spot;
+                spec.milstein_before_dates = true;
+                return spec;
+            };
+            auto price = [&](double spot)
+            {
+                auto m = make_script_model<Real>(spec_at(spot));
+                return simulate_script(product, *m, multilevel(eps, ComputeDevice::Gpu));
+            };
+            auto m = make_script_model<Real>(spec_at(100.0));
+            const auto r = simulate_script_aad_mlqmc_gpu(product, *m, eps, 0.0, 37, why);
+            ASSERT_TRUE(r.has_value()) << why;
+            const SimulationMCResult mid = price(100.0);
+            EXPECT_EQ(mid.device, "gpu") << mid.diagnostics;
+            EXPECT_NEAR(r->price, mid.npv(), 1e-9 * std::max(1.0, std::abs(mid.npv()))) << r->diagnostics << '\n'
+                                                                                        << mid.diagnostics;
+            const SimulationMCResult up = price(100.0 + h), dn = price(100.0 - h);
+            const double bump = (up.npv() - dn.npv()) / (2.0 * h);
+            EXPECT_NEAR(r->risks[0], bump, 4.0 * (r->risk_std_errors[0] + std::sqrt(2.0) * eps / (2.0 * h)))
+                << source << r->diagnostics;
+            EXPECT_GT(r->risk_std_errors[0], 0.0);
+            std::printf("Milstein multilevel delta %.5f +- %.5f, bumped prices %.5f\n", r->risks[0],
+                        r->risk_std_errors[0], bump);
+        }
     }
 
     TEST_F(GpuMlqmcTest, MultilevelRisksSayWhyTheyCannotRun)

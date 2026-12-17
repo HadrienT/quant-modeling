@@ -242,15 +242,14 @@ extern "C" __device__ double qm_grid_leverage(const QmFrame *f, double spot, dou
     }
     return mc::leverage_staircase<Real>(grid_of(f), spot, t, hint_of(f));
 }
-// Forward, the slope's cell from the path's hints: the leverage's lookup just
-// before it left them on the same cell, so the same cell (and bits) in fewer
-// loads than two binary searches (#695).
+// Forward, the slope's two binary searches stay: reading the path's hints
+// instead (#695) gives the same bits but raises the SLV adjoints' register
+// count, so 56 of them are capped at 128 registers instead of 21 (2026-12-17).
 extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spot, double t)
 {
     if (f->cell)
         return grid::leverage_slope(grid_of(f), static_cast<const BackwardCell *>(f->cell)->cell.leverage);
-    const mc::GridView<Real> g = grid_of(f);
-    return grid::leverage_slope(g, grid::leverage_cell(g, spot, t, hint_of(f)));
+    return grid::leverage_slope(grid_of(f), spot, t);
 }
 extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double spot, double t, double adjoint)
 {
