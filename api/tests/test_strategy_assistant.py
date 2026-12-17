@@ -137,16 +137,65 @@ def test_a_quote_ignores_case_and_spacing():
 
 def test_a_table_the_page_does_not_read_is_an_error_at_its_line():
     script = (
+        'strategy "Value within sectors"\n'
+        'universe all  # user: universe="my stocks"\n'
+        "schedule rebalance monthly\n"
+        'signal bm = value(price_lag=0d)  # user: price_lag="today"\n'
+        "score s = rank(bm) within sector\n"
+        "portfolio long_short(s, long=top 10%)\n"
+    )
+    result = check_strategy(script, "Value within sectors on my stocks, priced today")
+    assert not result.ok
+    (error,) = result.errors
+    assert error["line"] == 5 and "groups such as sectors" in error["message"]
+
+
+def test_fundamentals_and_factors_are_read_and_an_unknown_name_is_located():
+    """Issue #734: the page hands the engine factors and fundamentals; a name
+    it does not hold is refused at the line that names it."""
+    value = (
         'strategy "Value"\n'
         'universe all  # user: universe="my stocks"\n'
         "schedule rebalance monthly\n"
         'signal bm = value(price_lag=0d)  # user: price_lag="today"\n'
         "portfolio long_short(bm, long=top 10%)\n"
     )
-    result = check_strategy(script, "Value on my stocks, priced today")
-    assert not result.ok
+    assert check_strategy(value, "Value on my stocks, priced today").ok
+    unknown = (
+        'strategy "Low beta"\n'
+        'universe all  # user: universe="my stocks"\n'
+        "schedule rebalance monthly\n"
+        'signal b = beta(to=factor("vix"), window=252d)\n'
+        "portfolio long_short(b, long=bottom 10%)\n"
+    )
+    result = check_strategy(unknown, "Low beta on my stocks")
     (error,) = result.errors
-    assert error["line"] == 4 and "fundamentals" in error["message"]
+    assert error["line"] == 4 and "not a factor this page reads" in error["message"]
+
+
+def test_the_prompt_s_page_paragraph_is_what_page_support_checks():
+    """The list of what the page refuses is written from `script.NEEDS` and
+    `script.GROUPS`, and names every factor and fundamental the page reads:
+    the prompt cannot promise a table the run refuses, nor hide one it reads."""
+    from api.app.backtest import market as mkt
+    from api.app.backtest import script as page
+
+    prompt = build_system_prompt(current_script=None)
+    paragraph = prompt[prompt.index("- What this page runs") :]
+    refused = paragraph[paragraph.index("It does NOT read") :]
+    for operator, table in page.NEEDS.items():
+        assert f"{table} (" in refused and f"{operator}()" in refused, operator
+    assert page.GROUPS in refused
+    readable = paragraph[: paragraph.index("It does NOT read")]
+    for name in (*mkt.SCRIPT_FACTORS, *mkt.SCRIPT_FUNDAMENTALS):
+        assert name in readable, name
+    for operator in (
+        "factor",
+        "value",
+        "profitability",
+        "low_idiosyncratic_volatility",
+    ):
+        assert operator not in page.NEEDS
 
 
 # --- the loop ---------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors and the filings' fundamentals handed to scripts (§ #734; sectors, futures curves and short selling still refused). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -243,8 +243,8 @@ référencée des deux côtés.
 
 ## § #622 — The strategy assistant and the script runs
 
-**Status: done** (issue #622). What remains is issue #734 (tables a script may
-read that this page does not hand over yet) and the trial ledger (#623).
+**Status: done** (issue #622). Factors and fundamentals are handed to scripts
+since § #734; groups, futures curves and short selling remain refused (#734).
 
 A researcher describes a strategy in a sentence, in the **Script** section of
 `/backtest`; the assistant writes it in quant-backtest's strategy language
@@ -256,7 +256,7 @@ text, never weights, and never runs anything.
 | Piece | Where |
 |---|---|
 | Loop: draft, check, repair (three drafts at most), or ask | `api/app/assistant/strategy/agent.py` |
-| Prompt: the grammar and the catalogue read from `strategy_grammar()`, the rules, nine examples | `api/app/assistant/strategy/prompt.py` |
+| Prompt: the grammar and the catalogue read from `strategy_grammar()`, the rules, eleven examples | `api/app/assistant/strategy/prompt.py` |
 | Route `POST /api/assistant/strategy/chat` (SSE), sharing the scripting assistant's model, configuration, status, slots and visitors' daily allowance | `api/app/routers/assistant.py` |
 | Run `POST /api/backtest/script`: the strategy route's response plus the script, its fingerprint, canonical form, read-back and warm-up; a `backtest.run` event of kind `script`, replayed like the others | `api/app/backtest/script.py` |
 | Page: chat, question options, script with the engine's read-back, a confirmation box before **Run**, then the Performance, Costs, Significance and Data tabs | `web/src/features/backtest/assistant/` |
@@ -266,8 +266,7 @@ after (1) `validate_strategy` with this page's account (no short selling, no
 borrowing), every error located by line and column and fed back to the model;
 (2) `script.page_support`: a universe this page reads (`sp500_members`, the
 S&P 500 membership at each date, or `all`, the Strategy section's tickers) and
-no table it does not read yet (factors, fundamentals, groups, futures:
-#734); (3) **provenance**, ADR-013 made checkable: the `universe` line and
+no table it does not read (groups, futures curves, named universes: § #734); (3) **provenance**, ADR-013 made checkable: the `universe` line and
 every call of an operator with a parameter that has no default and a `paper`
 in the registry (`momentum`'s lookback and skip, `reversal`'s horizon, ...)
 carry a `# user: name="..."` comment quoting the user's own words, found in what
@@ -292,3 +291,67 @@ sent back to ask; the shared visitor allowance; metadata-only audit event.
 nothing runs before the read-back is confirmed. The Anthropic API is never
 called in tests.
 
+
+## § #734 — The tables a script may read
+
+**Status: in progress** (issue #734). Delivered: factor returns and
+fundamentals. Still refused, each for a reason the refusal states: groups such
+as sectors (data-ingest has no sector classification, data-ingest#89; the
+engine takes one group per asset for a whole run, quant-backtest#69), futures
+curves for `carry()` (settlements exist, margins do not: data-ingest#64), and
+short selling and borrowing (the borrow rate is a maintainer's choice, kept in
+#734).
+
+| Table | Read from | Point in time | Names in a script |
+|---|---|---|---|
+| Factor returns | `factors.french_daily`, first vintage of each day, percent → decimal (`market.factor_series`) | a return is read on its own day (the engine's contract); the run ends on the last factor day | `mkt_rf`, `smb`, `hml`, `rf` (three-factor), `umd`, `smb_ff5`, `hml_ff5`, `rmw`, `cma` (five-factor) |
+| Fundamentals | `fundamentals.items`, filings made by the run's end (`market.fundamentals`) | each value from its `filed` date, as `(asset, filing date, value)` triplets; the engine reads the latest filing on or before the day | `book_equity`, `shares_outstanding` (every 10-K and 10-Q), `gross_profit`, `total_assets` (annual reports) — B12 §3 |
+
+Only the tables a script names are read (`script.named_tables`, from the
+canonical form, so a comment cannot hide a call); each gets a fingerprint in
+`data.fingerprints` (`script_factors`, `fundamentals`), so the `backtest.run`
+replay names a revised table, and a convention in the response.
+
+**The factors' publication lag.** French rebuilds his library about once a
+month, one to two months behind: in `factors.french_daily` the values through
+2026-09-30 were first stored on 2026-10-31, those through 2026-10-30 on
+2026-12-12 (weekly ingestion: upper bounds of the publication date). A
+regression window through a day without a factor value is undefined, and the
+engine stops on it (`on_undefined: fail`): a script that reads factors runs
+until the last factor day, and `conventions.factors` says so when that is
+before the end asked (measured: a run asked until 2026-12-15 ends on
+2026-10-30). The engine reads the return of day `d` on day `d`, as a close; a
+decision reading only the values public on its date needs an availability date
+per value, which its input contract does not take yet (quant-backtest#68). The
+convention states it rather than hide it. A trading day French has no value for
+is named as missing data, not left to stop the run.
+
+**Which figure a filing gives** (`market.filing_values`, selection only): the
+row of its latest period end (a filing reports comparatives); for
+`gross_profit` and `total_assets`, annual reports only and, for the flow, a
+fiscal year (350 to 380 days; Novy-Marx 2013, gross profits over assets,
+`novymarx-2013-other-side-value-gross`); a later filing of an older period (a
+10-K/A restating an earlier year after the next 10-Q) is passed over; two
+filings of one day keep the later period (Apple filed a 10-Q and a 10-K/A on
+2010-01-25, which the engine refused as two values of one day before this
+rule). The filings start in 2009 and cover today's S&P 500 members only
+(data-ingest#60), and `gross_profit` exists for about 63% of them
+(data-ingest#90; Exxon has none): both are stated in `conventions.fundamentals`.
+
+**Measured** (live database, 10 large caps, 2012 to 2026): low beta to
+`mkt_rf` 0.9 s, low idiosyncratic volatility to the three factors 0.6 s,
+profitability 1.0 s; on the S&P 500 universe since 2015, reading the two
+profitability tables takes 3.5 s of a 23 s run (12-1 momentum on the same
+universe: 25 s).
+
+**Tests** (`api/tests/test_backtest_script.py`, fake stores): the run ends on
+the last factor day and says so; a factor value after a decision date cannot
+move that decision, and does move a later one; a day without a factor is
+named; a fundamental script holds the most profitable stock of the latest
+10-K; a filing cannot move a decision before its filing date, and does after;
+the selection rules of a filing; unknown factor and fundamental names refused;
+an optional run against data-ingest, skipped without `PGHOST`.
+`api/tests/test_strategy_assistant.py`: the prompt's paragraph on what the page
+runs is written from `script.NEEDS`, `script.GROUPS` and the `market.SCRIPT_*`
+tables, and two new examples (low idiosyncratic volatility to the three
+factors, gross profitability) validate and run here.

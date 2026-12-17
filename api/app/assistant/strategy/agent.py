@@ -163,7 +163,12 @@ def _subject(reason: str) -> list[str]:
     """The words of the script a reason of `page_support` is about."""
     if reason.startswith("the universe"):
         return ["universe"]
-    head = reason.split(" needs ")[0] if " needs " in reason else reason.split()[0]
+    for joint in (" needs ", " is not a "):
+        if joint in reason:
+            head = reason.split(joint)[0]
+            break
+    else:
+        head = reason.split()[0]
     return [w.strip("() ") for w in head.split(",")]
 
 
