@@ -189,6 +189,47 @@ namespace quantModeling
         EXPECT_NEAR(forward_price, u0[sol.grid.anchor], 1e-12 * K);
     }
 
+    // Issue #708: a proportional dividend makes S = F(t) e^x jump at a fixed
+    // x, so a local vol that depends on the strike jumps there in time.
+    // LocalVolPdeModel1D::time_jumps lists the forward's jumps beside the
+    // grid's expiries and the plan lands on them (#693): second order, as
+    // in 't Hout & Wyns' smooth-coefficient case (arxiv-1508.04296) on
+    // either side. A dividend of 3 % at 0.3713, where no step count below
+    // lands by itself.
+    TEST(PDEForward, AProportionalDividendKeepsSecondOrder)
+    {
+        const Real T = 1.0, t_div = 0.3713, K = 102.0;
+        const Real eps = 1.0 / (365.0 * 86400.0);
+        std::vector<Time> pt = {t_div, t_div + eps, 1.0, 2.0};
+        std::vector<Real> pf, pd;
+        for (Time u : pt)
+        {
+            pf.push_back(100.0 * std::exp(0.03 * u) * (u > t_div ? 0.97 : 1.0));
+            pd.push_back(std::exp(-0.04 * u));
+        }
+        const ForwardCurve curve = ForwardCurve::from_pillars(100.0, pt, pf, pd);
+        const GridLocalVol vol = skewed();
+        const pde::LocalVolPdeModel1D model(curve, vol);
+        ASSERT_EQ(model.time_jumps().size(), 1u);
+        const auto call = [&](std::size_t steps)
+        {
+            pde::PdeForwardSettings s;
+            s.space_intervals = 800;
+            s.time_steps = steps;
+            return pde::forward_calls(pde::solve_forward_1d(model, {T}, s), model, 0, {K})[0];
+        };
+        const Real fine = call(6400);
+        std::vector<Real> err;
+        for (std::size_t steps : {50, 100, 200, 400})
+            err.push_back(std::abs(call(steps) - fine));
+        const Real order = std::log2(err[1] / err[3]) / 2.0;
+        std::printf("errors %.3e %.3e %.3e %.3e, order %.2f\n", err[0], err[1], err[2], err[3], order);
+        // Measured (2026-12-17): 7.2e-4, 1.9e-4, 4.9e-5, 1.2e-5, order 2.00
+        // (already so since #693: this pins it).
+        EXPECT_GT(order, 1.8) << "errors " << err[0] << " " << err[1] << " " << err[2] << " " << err[3];
+        EXPECT_LT(order, 2.3);
+    }
+
     // land_on_jumps keeps the step count and moves the nearer node onto each
     // jump; two jumps in one step insert a node.
     TEST(PDEForward, LandOnJumpsMovesTheNearerNode)

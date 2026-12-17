@@ -613,6 +613,57 @@ namespace quantModeling
         EXPECT_NEAR(fine, exact, 1e-4 * exact);
     }
 
+    // Issue #708: a proportional dividend makes S = F(t) e^x jump at a fixed
+    // x, so a local vol that depends on the strike jumps there in time.
+    // LocalVolPdeModel1D::time_jumps lists the forward's jumps and the grid
+    // lands on each (#686): second order on either side (Crank-Nicolson
+    // after Rannacher, Giles & Carter 2006). A dividend of 3 % at 0.3713,
+    // where no step count below lands by itself, under a skew of -0.3 per
+    // unit of K / 100.
+    TEST(PDE1D, AProportionalDividendKeepsSecondOrder)
+    {
+        const Real S = 100.0, T = 1.0, t_div = 0.3713, K = 102.0;
+        const Real eps = 1.0 / (365.0 * 86400.0);
+        std::vector<Time> pt = {t_div, t_div + eps, 1.0, 2.0};
+        std::vector<Real> pf, pd;
+        for (Time u : pt)
+        {
+            pf.push_back(S * std::exp(0.03 * u) * (u > t_div ? 0.97 : 1.0));
+            pd.push_back(std::exp(-0.04 * u));
+        }
+        const ForwardCurve curve = ForwardCurve::from_pillars(S, pt, pf, pd);
+        const std::vector<Real> Ks = {40, 60, 80, 90, 100, 110, 120, 140, 180, 250}, Ts = {0.05, 2.0};
+        std::vector<Real> v;
+        for (Real k : Ks)
+            for (std::size_t j = 0; j < Ts.size(); ++j)
+                v.push_back(0.18 + 0.3 * (100.0 - k) / 100.0);
+        const GridLocalVol vol(Ks, Ts, v);
+        const pde::LocalVolPdeModel1D model(curve, vol);
+        ASSERT_EQ(model.time_jumps().size(), 1u);
+        pde::PdeProblem1D problem;
+        problem.maturity = T;
+        problem.payoff = [=](Real s)
+        { return std::max(s - K, Real(0.0)); };
+        problem.kinks = {K};
+        const auto solve = [&](std::size_t steps)
+        {
+            pde::PdeSettings1D s;
+            s.space_intervals = 800;
+            s.time_steps = steps;
+            return pde::solve_pde_1d(problem, model, s).value;
+        };
+        const Real fine = solve(6400);
+        std::vector<Real> err;
+        for (std::size_t steps : {50, 100, 200, 400})
+            err.push_back(std::abs(solve(steps) - fine));
+        const Real order = std::log2(err[1] / err[3]) / 2.0;
+        std::printf("errors %.3e %.3e %.3e %.3e, order %.2f\n", err[0], err[1], err[2], err[3], order);
+        // Measured (2026-12-17): 2.1e-4, 5.0e-5, 1.3e-5, 3.2e-6, order 2.00
+        // (already so since #686: this pins it).
+        EXPECT_GT(order, 1.8) << "errors " << err[0] << " " << err[1] << " " << err[2] << " " << err[3];
+        EXPECT_LT(order, 2.3);
+    }
+
     // Issue #686: after an exercise date that is nothing else the floor of
     // steps is the exercise's own (32 at 800 cells), not the barrier's (64):
     // the projection leaves a kink, and the time error after it is second
