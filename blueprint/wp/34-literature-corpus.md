@@ -840,7 +840,7 @@ iterations (SPY H1-HW 6 -> 12) but each is one start's, not eight's.
 #746 item 1 inside #714's acceptance (1 paired s.e. + 5 bp at T = 10) and is the route to
 port to C++. The port and the removal of the `feller_rates_approximation` warning it allows
 are #746 item 1's remaining work. Prototypes, raw outputs and the method's details:
-`research_notes/746-hhw-feller/` (README).
+`benchmarks/research/746-hhw-feller/` (README).
 
 **Why an exact route exists.** Under the T-forward measure the short rate drops out of the
 forward: only s(t) = sigma_r B(t, T) is left (Grzelak & Oosterlee 2012, kbase
