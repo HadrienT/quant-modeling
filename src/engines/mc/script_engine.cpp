@@ -589,8 +589,7 @@ namespace quantModeling
 
         /// Why the GPU cannot take this plain run, if it cannot (empty: it
         /// can); `dm` and `mats` filled for run_on_gpu when it can.
-        std::string gpu_refusal(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model,
-                                const PricingSettings &settings, DeviceModel &dm,
+        std::string gpu_refusal(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model, DeviceModel &dm,
                                 std::vector<std::vector<Time>> &mats)
         {
             model.init(product.timeline(), product.defline());
@@ -648,8 +647,8 @@ namespace quantModeling
                 return false;
             DeviceModel dm;
             std::vector<std::vector<Time>> mats;
-            return gpu_refusal(product, fine, settings, dm, mats).empty() &&
-                   gpu_refusal(product, coarse, settings, dm, mats).empty();
+            return gpu_refusal(product, fine, dm, mats).empty() &&
+                   gpu_refusal(product, coarse, dm, mats).empty();
         }
 
         /// A plain run with its discretisation bias (WP 26 §9.4): a model
@@ -775,7 +774,7 @@ namespace quantModeling
 
         DeviceModel dm;
         std::vector<std::vector<Time>> mats;
-        const std::string why = gpu_refusal(product, model, settings, dm, mats);
+        const std::string why = gpu_refusal(product, model, dm, mats);
         if (!why.empty())
         {
             if (explicit_gpu)

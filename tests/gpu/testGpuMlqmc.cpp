@@ -270,7 +270,7 @@ namespace quantModeling
     // points.
     TEST_F(GpuMlqmcTest, MilsteinMultilevelRisksAreTheMultilevelPricesSlope)
     {
-        for (const std::string source : {std::string(kCall), std::string("2027-01-01\n    pays 100 * lastStepDigital(100)\n")})
+        for (const std::string &source : {std::string(kCall), std::string("2027-01-01\n    pays 100 * lastStepDigital(100)\n")})
         {
             ScriptedProduct<Real> product(source, kCtx);
             const double eps = 0.005, h = 0.5;

@@ -1339,9 +1339,9 @@ namespace quantModeling
     // the vanna per node and the volga stay on the page.
     TEST_F(GpuRisksTest, MilsteinSecondOrderRowIsTheTapesBump)
     {
-        for (const std::string source : {std::string("2026-12-01\n    a = spot()\n2027-06-01\n    pays lastStepCall(100)\n"),
-                                         std::string("2026-09-01 2026-12-01 2027-03-01\n    acc = acc + spot()\n"
-                                                     "2027-06-01\n    pays max((acc + spot()) / 4 - 100, 0)\n")})
+        for (const std::string &source : {std::string("2026-12-01\n    a = spot()\n2027-06-01\n    pays lastStepCall(100)\n"),
+                                          std::string("2026-09-01 2026-12-01 2027-03-01\n    acc = acc + spot()\n"
+                                                      "2027-06-01\n    pays max((acc + spot()) / 4 - 100, 0)\n")})
         {
             const ScriptedProduct<Real> product(source, kCtx);
             auto model = milstein_lv<Real>();
