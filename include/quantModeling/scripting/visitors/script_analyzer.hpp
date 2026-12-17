@@ -79,20 +79,27 @@ namespace quantModeling::scripting
         /// not known today (a forward start; ScriptedProduct, #369 L2).
         bool knock_outs_on_thresholds = false;
 
-        /// Variable slots of the flags a smoothed (fuzzy) run tests in the
-        /// condition of an `if` whose branches -- directly or in a nested
-        /// `if` -- assign them (#752, WP 26 § #743): `if alive = 1 and
-        /// spot() >= b then ... alive = 0`. A flag is a variable only ever
-        /// set to a number; smoothed, a discrete test of it interpolates to
-        /// its value (DomainProcessor::discrete_band) and the `if` blends
-        /// what its branches assign with the condition's degree, `and` being
-        /// a min: the reset removes min(alive, d) * alive instead of
-        /// d * alive, a price bias of the order of the width, not of its
-        /// square. Left out: a flag that stays crisp in fuzzy mode -- every
-        /// assignment under conditions that never take an interior degree,
-        /// such as call() / exercise() (FuzzyEvaluator::push_condition) --
-        /// whose test blends nothing. Sorted, without repeats; the hard
-        /// price is not affected.
+        /// Variable slots of the variables a smoothed (fuzzy) run tests, by
+        /// an interpolated discrete comparison, in the condition of an `if`
+        /// whose branches -- directly or in a nested `if` -- assign them
+        /// (#752, #755, WP 26 § #743): a flag, `if alive = 1 and spot() >= b
+        /// then ... alive = 0`, or a counter, `if n < 3 and spot() >= b then
+        /// n = n + 1`. Smoothed, a discrete test of such a variable
+        /// interpolates between its domain's neighbours
+        /// (DomainProcessor::discrete_band) and the `if` blends what its
+        /// branches assign with the condition's degree, `and` being a min:
+        /// the reset removes min(alive, d) * alive instead of d * alive, the
+        /// counter steps by min(degree of n < 3, d) -- a price bias of the
+        /// order of the width, not of its square (measured on both, WP 26
+        /// § #743 and § #755). Left out: a variable that stays crisp in
+        /// fuzzy mode -- every assignment under conditions that never take
+        /// an interior degree, such as call() / exercise()
+        /// (FuzzyEvaluator::push_condition) -- whose test blends nothing,
+        /// and a comparison that is not discrete (a running maximum's
+        /// `spot() > best` is smoothed as any spot test). Sorted, without
+        /// repeats; the hard price is not affected. The name is kept from
+        /// #752, when only flags (variables only ever set to a number) were
+        /// reported.
         std::vector<std::size_t> fuzzy_self_referencing_flags;
     };
 
@@ -231,63 +238,21 @@ namespace quantModeling::scripting
                         inspect(*n.arguments[k], event, assign && k == 0);
             }
         };
-        /// The flags a fuzzy `if` resets inside its own test (#752): see
-        /// ScriptAnalysis::fuzzy_self_referencing_flags.
+        /// The variables a fuzzy `if` assigns inside its own discrete test
+        /// (#752, #755): see ScriptAnalysis::fuzzy_self_referencing_flags.
         struct FuzzyFlagScan
         {
-            std::vector<char> not_flag; // assigned something else than a number
-            std::vector<char> blurred;  // may hold a value between its domain's
+            std::vector<char> blurred; // may hold a value between its domain's
             std::vector<char> found;
             bool changed = false;
 
             void grow(std::size_t idx)
             {
-                if (idx >= not_flag.size())
+                if (idx >= blurred.size())
                 {
-                    not_flag.resize(idx + 1, 0);
                     blurred.resize(idx + 1, 0);
                     found.resize(idx + 1, 0);
                 }
-            }
-
-            static bool is_number(const Node &n)
-            {
-                if (dynamic_cast<const NodeConst *>(&n))
-                    return true;
-                if (dynamic_cast<const NodeUminus *>(&n) || dynamic_cast<const NodeUplus *>(&n))
-                    return n.arguments[0] && is_number(*n.arguments[0]);
-                return false;
-            }
-
-            static bool interpolated(const NodeComparison &c)
-            {
-                return !c.alwaysTrue && !c.alwaysFalse && c.discrete && c.discrete_eps > 0.0;
-            }
-
-            // Which variables are only ever set to a number (every event,
-            // the historical ones too: a flag is a flag on every path).
-            void flags(const Node &n)
-            {
-                if (dynamic_cast<const NodeAssign *>(&n))
-                {
-                    const auto &var = static_cast<const NodeVar &>(*n.arguments[0]);
-                    grow(var.index);
-                    if (!is_number(*n.arguments[1]))
-                        not_flag[var.index] = 1;
-                    return;
-                }
-                if (dynamic_cast<const NodeControlPays *>(&n))
-                {
-                    const auto &var = static_cast<const NodeVar &>(*n.arguments[0]);
-                    grow(var.index);
-                    not_flag[var.index] = 1;
-                    return;
-                }
-                if (const auto *v = dynamic_cast<const NodeVar *>(&n))
-                    grow(v->index);
-                for (const ExprTree &c : n.arguments)
-                    if (c)
-                        flags(*c);
             }
 
             bool reads_blurred(const Node &n) const
@@ -361,7 +326,8 @@ namespace quantModeling::scripting
                         assigned(*c, out);
             }
 
-            // The flags read by an interpolated comparison of the condition.
+            // The variables read by an interpolated comparison of the
+            // condition.
             void tested(const Node &n, std::vector<std::size_t> &out) const
             {
                 if (const auto *c = dynamic_cast<const NodeComparison *>(&n))
@@ -394,7 +360,7 @@ namespace quantModeling::scripting
                         if (n.arguments[k])
                             assigned(*n.arguments[k], written);
                     for (std::size_t v : in_test)
-                        if (v < found.size() && !not_flag[v] && blurred[v] &&
+                        if (v < found.size() && blurred[v] &&
                             std::find(written.begin(), written.end(), v) != written.end())
                             found[v] = 1;
                 }
@@ -434,13 +400,9 @@ namespace quantModeling::scripting
                 if (s)
                     a.inspect(*s, e);
 
-        // A historical event is replayed by the hard evaluator: it can set a
-        // flag to nothing but one of its numbers, and its tests blend nothing.
+        // A historical event is replayed by the hard evaluator: it sets a
+        // variable to a hard value, and its tests blend nothing.
         detail::FuzzyFlagScan f;
-        for (const Event &event : events)
-            for (const ExprTree &s : event.statements)
-                if (s)
-                    f.flags(*s);
         do
         {
             f.changed = false;

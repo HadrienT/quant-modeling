@@ -403,6 +403,11 @@ Semantics you must respect:
   alone, never inside an `if alive = 1` that also resets it. The price is the
   same, and the fuzzy option stays unbiased (a flag tested in the `if` that
   resets it is a price bias of the order of the smoothing width).
+- A counter (`n = n + 1`, "the third time above the level"): step it under
+  the level's test alone (`if spot() >= b then n = n + 1 ...`) and read it
+  in an `if` that does not assign it (a nested `if n = 3 then pays 100
+  endIf`), never `if n < 3 and spot() >= b then n = n + 1`: smoothed, that
+  is a bias of the order of the width too.
 """
 
 _BEHAVIOUR = """\

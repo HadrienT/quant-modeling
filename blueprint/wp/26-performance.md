@@ -4384,13 +4384,10 @@ existing warning list (`ModelWarnings`). Prices are not changed: the hard
 run has nothing to smooth, and the fuzzy run is priced as asked.
 
 **Scope.** A counter (`n = n + 1`) tested in the `if` that increments it is
-blended the same way but is no flag by the definition above, as in #743's
-lint; it is left out. The C++ fact can replace #743's
-`product_templates.self_referencing_flags`: `parse` would call
-`qm.validate_script` on the rendered template and refuse a non-empty list
-(the one parser instead of a token scan); tests:
-`tests/testScriptAnalysis.cpp` (`ScriptAnalysis.*Flag*`),
-`api/tests/test_fuzzy_self_referencing_flag.py`.
+blended the same way; first left out, it is reported since § #755, which
+measured its bias (first order) and dropped the "only ever set to a number"
+rule. Tests: `tests/testScriptAnalysis.cpp` (`ScriptAnalysis.*Flag*`,
+`ScriptAnalysis.ACounter*`), `api/tests/test_fuzzy_self_referencing_flag.py`.
 
 ## § #721 The multi-asset library products' smoothed greeks (2026-12-17)
 
@@ -4596,12 +4593,13 @@ the risk factor; error of one run in brackets):
 The deltas move by 6 to 17 %, one to two of their former errors, and their
 errors fall four- to twentyfold (the wider width).
 
-**The library swept.** `product_templates.self_referencing_flags` finds, in
-a script, a flag (a variable only ever set to a number) tested in the
-condition of an `if` that assigns it, nested `if`s included. Over the 57
+**The library swept.** A token lint, `product_templates.self_referencing_flags`,
+found in a script a flag (a variable only ever set to a number) tested in
+the condition of an `if` that assigns it, nested `if`s included. Over the 57
 library scripts and their parts it found the athena only (the worst-of
-autocall was rewritten in § #721); `parse` now refuses a template that has
-it, so it cannot come back. The scripting assistant's memory-coupon autocall
+autocall was rewritten in § #721); `parse` refuses a template that has it,
+so it cannot come back. Since § #755 that check is the C++ analyzer's fact
+(§ #752), the lint is gone. The scripting assistant's memory-coupon autocall
 example had it too: rewritten the same way, and its prompt says to pay a
 flag's flows times the flag. (Its issuer-callable note keeps `if called = 0`:
 `called` is set under `call()`, a crisp decision in fuzzy mode, so it never
@@ -4613,3 +4611,70 @@ convertible -1.48, worst-of autocall at 5 % +1.33; their prices are the
 unsmoothed run's), so k would have to be about 8, a weak guard where the
 syntactic check is exact. The Scripting page's own scripts are not checked
 (the fuzzy switch on a user's script): #752.
+
+## § #755 One check for self-referencing flags; a counter's smoothed bias (2026-12-17)
+
+**One check.** `product_templates.parse` refused a library template through
+#743's token lint, and the Scripting page warned through #752's C++ fact
+(`ScriptAnalysis::fuzzy_self_referencing_flags`): two checks of one pattern,
+which disagreed on the issuer-callable note's `called` (set under `call()`
+alone, crisp in fuzzy mode: the lint reported it and its test whitelisted it
+by hand). `parse` now renders each template and each part at its default
+terms, dated from its own first date, and refuses a non-empty
+`qm.validate_script(...)["analysis"]["fuzzy_self_referencing_flags"]`
+(`product_templates.fuzzy_self_referencing_flags`); the lint and the
+whitelist are deleted. Over the 63 rendered library scripts and parts and
+the 19 assistant examples both checks agreed before the switch (none, but
+the lint's `called`), so no template is newly refused. Loading the library
+calls the parser 63 times: 0.6 s once (`templates()` is cached).
+
+**The counter, measured.** "Pays 100 once, the third time the spot is at or
+above 105", eleven monthly dates, Black-Scholes, spot 100, vol 25 %, rate 3 %,
+dividend 1 %; 8 seeds of 50,000 Sobol paths, the smoothed and the hard run on
+the same draws (one page error 0.063 on a price of 51.77). Two writings of
+the same product, the hard prices equal to the bit on every seed:
+
+- *A*: `if n < 3 and spot() >= 105 then n = n + 1; if n = 3 then pays 100
+  endIf endIf`: the counter tested (`n < 3`, discrete, interpolated over
+  n in [2, 3] by `DomainProcessor::discrete_band`) in the `if` that
+  increments it;
+- *B*: `if spot() >= 105 then n = n + 1; if n = 3 then pays 100 endIf
+  endIf`: the increment under the spot's test alone, the count read by an
+  inner `if` that does not assign it.
+
+Smoothed minus hard price (+- one standard error of the paired mean):
+
+| width (% of spot) | 0.1 | 0.3 | 1 | 3 |
+|---|---|---|---|---|
+| A (counter tested where incremented) | -0.302 +- 0.006 | -0.865 +- 0.006 | -2.336 +- 0.011 | -3.965 +- 0.008 |
+| B (increment under the spot alone) | +0.004 +- 0.002 | +0.009 +- 0.004 | +0.093 +- 0.008 | +0.711 +- 0.011 |
+
+Log-log slopes: A 0.97 (0.1 to 0.3 %), 0.83 (0.3 to 1 %), 0.48 (1 to 3 %,
+saturating); B 1.97 (0.3 to 1 %) and 1.85 (1 to 3 %). Writing A is **first
+order** in the width, 14 page errors at 0.3 %, 37 at 1 %; B is second order,
+as a correct blend is (Savine, *Modern Computational Finance*, 2018, §6.3:
+the smoothed barrier's alive * payoff, a call spread of half-width s around
+the level; the book defers the systematic treatment to its scripting volume
+and to Bergomi's note on smoothing, neither of which is in the kbase corpus,
+so the order is our measurement). The mechanism is § #743's: with n interior
+the `and` is min(degree of n < 3, d), so an increment near the cap is cut
+by the counter's own degree (a decomposition of the bias between that cut
+and the inner `n = 3` tent was not measured).
+
+The adjoint delta at the same widths (8 seeds, against the hard price's
+central difference at spot +- 1, 2.444 +- 0.011) shows no bias beyond its
+noise in either writing: A 2.426 / 2.470 / 2.412 (+- 0.03), B 2.479 / 2.467
+/ 2.473 (+- 0.02) at 0.3 / 1 / 3 %. The price bias is nearly flat in the
+spot here; the price is still off, and a product whose greeks come from the
+smoothed run carries the price bias's derivative wherever it is not flat.
+
+**So the fact is widened** (`detail::FuzzyFlagScan`): any variable read by
+an interpolated discrete comparison in the condition of an `if` whose
+branches assign it, and that can hold an interior value in a fuzzy run, is
+reported, whatever it is assigned; the "only ever set to a number" rule is
+dropped. The API keeps the name `fuzzy_self_referencing_flags` and its
+warning. A running maximum is still not reported: `spot() > best` is no
+discrete comparison. A token scan of the library and the examples with that
+rule found only the crisp `called`, so nothing in the library becomes
+refused. Test: `ScriptAnalysis.ACounterIncrementedInTheIfThatTestsItIsFound`
+(writing A reported, B and a counter stepped under `call()` alone not).
