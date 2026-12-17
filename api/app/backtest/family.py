@@ -157,6 +157,52 @@ def forget_owner(username: str) -> bool:
         return get_storage().delete(_owner_path(username))
 
 
+#: The family a signed-in account's runs land in when no other is picked
+#: (issue #736): the page asks for it on sign-in, so that every signed-in run
+#: is counted in the ledger.
+DEFAULT_NAME = "Default family"
+DEFAULT_QUESTION = (
+    "Every backtest run from this account's page while no other research "
+    "family is picked."
+)
+
+
+def default_family_id(username: str) -> Optional[str]:
+    """The id of the account's default family, if it has one (open or
+    closed); None before the page first asked for it."""
+    with _OWNER_LOCK:
+        stored = get_storage().read_json(_owner_path(username)) or {}
+    value = stored.get("default_family")
+    return str(value) if value else None
+
+
+def default_family(username: str, ledger: lg.TrialLedger) -> lg.Family:
+    """The account's default research family, opened on first call and
+    again after the user closed it; the same family on every other call.
+
+    Which family is the default is a pointer kept beside the owner key in the
+    account's store, not a row of the ledger: the pointer moves when a closed
+    default is replaced, and the ledger takes no update (ADR-014). The lock
+    makes the check-then-open atomic, so two pages opening at once get one
+    family; deleting the account deletes the pointer with the key."""
+    key = owner_key(username)
+    assert key is not None
+    with _OWNER_LOCK:
+        path = _owner_path(username)
+        stored = get_storage().read_json(path) or {}
+        current = stored.get("default_family")
+        if current:
+            try:
+                found = ledger.owned_family(str(current), key)
+            except lg.UnknownFamily:
+                found = None
+            if found is not None and not found.closed:
+                return found
+        opened = ledger.open_family(key, DEFAULT_NAME, DEFAULT_QUESTION)
+        get_storage().write_json(path, {**stored, "default_family": opened.id})
+        return opened
+
+
 # ── The table handed to the report ───────────────────────────────────────────
 
 
@@ -571,9 +617,10 @@ def replay_trials(family_id: str, trial_id: int) -> TrialsHook:
 # ── The ledger's rows as the API shows them ──────────────────────────────────
 
 
-def family_out(f: lg.Family) -> s.ResearchFamily:
+def family_out(f: lg.Family, default_id: Optional[str] = None) -> s.ResearchFamily:
     return s.ResearchFamily(
         id=f.id,
+        default=f.id == default_id,
         name=f.name,
         question=f.question,
         created_at=f.created_at,

@@ -106,8 +106,8 @@ Tout le reste est là-bas, et y est canonique :
 
 ## § #623 — The trial ledger
 
-**Status:** Done on the API side (issue #623, quant-backtest ADR-014); the
-page's family selector is left to issue #736.
+**Status:** Done (issue #623, quant-backtest ADR-014, on the API side; the
+page's family selector and default family in issue #736, below).
 
 - **Where.** This repository's state lives on its data volume
   (`QM_DATA_DIR`, JSON files through `storage.py`), which cannot refuse an
@@ -157,11 +157,29 @@ page's family selector is left to issue #736.
   and no event: the platform-side check that rows and events agree is
   HadrienT/quant-platform#24.
 
+- **The page's family (issue #736).** A signed-in account always runs in a
+  family: `POST /api/backtest/families/default` returns the account's
+  default family, opening it on the first call and again after the user
+  closed it, the same one otherwise. It is a POST because it may open a
+  family; the listing never opens one (a GET stays safe, and listing still
+  creates no owner key). Which family is the default is a pointer kept
+  beside the owner key in the account's store (`backtest/ledger_owners/`),
+  not a ledger column: the pointer moves when a closed default is replaced,
+  and the ledger takes no update (ADR-014); deleting the account deletes it
+  with the key. A per-process lock makes the check-then-open atomic. Every
+  family the API returns says whether it is the default (`default`). The
+  `/backtest` page's "Research family" panel (signed-in only, strategy and
+  script sections) picks an open family, opens a new one, closes the
+  current one with a reason, and lists a family's rows; the runs wait for
+  the family before they start, so that no signed-in run is made outside
+  the ledger. The Full report's validation section shows the `family`
+  counts. A visitor's runs stay outside any family.
+
 ## § #737 — The validation's deflated Sharpe ratio counts the family
 
 **Status:** Done (issue #737). The audit-trail journal stays for a
-validation run outside a family; dropping it waits for the page to always run
-in a family (issue #736).
+validation run outside a family: since issue #736 a signed-in page always
+runs in one, but a visitor's run still has no family.
 
 - **What is counted.** Bailey and López de Prado (2014, eq. 2; kbase
   `bailey-lopezdeprado-2014-deflated-sharpe-ratio`) deflate the best Sharpe

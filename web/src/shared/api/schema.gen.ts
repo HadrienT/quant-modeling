@@ -219,6 +219,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/families/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Default Family
+         * @description The family a signed-in account's runs are recorded in when no other
+         *     is picked: opened on the first call, again after the user closed it, the
+         *     same one otherwise (issue 736). A POST, since it may open a family; the
+         *     listing below never does.
+         */
+        post: operations["backtest_default_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/families/{family_id}": {
         parameters: {
             query?: never;
@@ -5933,6 +5956,11 @@ export interface components {
             closed_at: string | null;
             /** Created At */
             created_at: string;
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
             /** Failed */
             failed: number;
             /** Id */
@@ -9529,6 +9557,37 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_default_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

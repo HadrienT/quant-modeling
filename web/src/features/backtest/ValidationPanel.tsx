@@ -5,6 +5,7 @@ import { DistributionChart, GrowthChart } from "@/shared/viz";
 import { Explained, Figure } from "@/shared/xva";
 import { percent, ratio } from "./format";
 import { INITIAL_CAPITAL, VALIDATION } from "./state";
+import type { RunFamily } from "./family/useResearchFamily";
 import { SOURCES, TEX } from "./texts";
 
 const r = (v: number | null | undefined) => (v == null ? "n/a" : ratio(v));
@@ -17,10 +18,15 @@ const r = (v: number | null | undefined) => (v == null ? "n/a" : ratio(v));
  */
 export function ValidationPanel({
 	request,
+	family,
 }: {
 	request: BacktestValidationRequest | null;
+	family: RunFamily;
 }) {
-	const result = useBacktestValidation(request);
+	const result = useBacktestValidation(
+		family.ready ? request : null,
+		family.id,
+	);
 	if (request == null)
 		return (
 			<p className="text-sm text-ink-secondary">

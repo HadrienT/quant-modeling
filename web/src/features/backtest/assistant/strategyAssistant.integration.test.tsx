@@ -9,6 +9,7 @@ import fixtures from "@/shared/test/backtest.fixtures.json";
 import { server } from "@/shared/test/msw-server";
 import { TooltipProvider } from "@/shared/ui";
 import { DEFAULT_VIEW } from "../state";
+import { OUTSIDE_FAMILY } from "../family/useResearchFamily";
 import { ScriptSection } from "./ScriptSection";
 
 /**
@@ -36,7 +37,11 @@ function wrap() {
 		<QueryClientProvider client={makeQueryClient()}>
 			<SessionProvider>
 				<TooltipProvider delayDuration={0}>
-					<ScriptSection view={DEFAULT_VIEW} last="2026-12-15" />
+					<ScriptSection
+						view={DEFAULT_VIEW}
+						last="2026-12-15"
+						family={OUTSIDE_FAMILY}
+					/>
 				</TooltipProvider>
 			</SessionProvider>
 		</QueryClientProvider>,
