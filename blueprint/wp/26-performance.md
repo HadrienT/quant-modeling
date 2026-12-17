@@ -1788,7 +1788,9 @@ replicate and doubles on the level with the largest V_l / (C_l N_l) until
 sum V_l <= eps² / 2; the bias test is P4's. A level that needs more draws
 than the 21 201 Sobol dimensions is refused (`InvalidInput`), and the
 script engine's opt-in then falls back to MLMC and says so: the padding with
-pseudo-random dimensions of the design is not done.
+pseudo-random dimensions of the design is not done. **Done since 2026-12-17 (§ #707): past
+21 201 coordinates the points are padded with Philox, and no level is
+refused for its dimension.**
 
 The opt-in of P4c (`mc_mlmc_eps`) now runs multilevel QMC when the sampler
 is Sobol (the default) and MLMC when it is pseudo-random.
@@ -2359,8 +2361,8 @@ end of each lot, not only its own bench.
   and AAD risks 25.4 → 13.3 s (it was over the API's 20 s); the exercise
   rule's fit stays on one thread. The bytecode, the batched interpreter and
   the GPU still have no exercise(). **Since 2026-11-17 it compiles (§15)**: the scalar and the batched interpreter, the pilot included; the GPU is what remains.
-- **Sobol dimension.** The finest MLQMC level is capped by 21 201 dimensions
-  (§9).
+- **Sobol dimension.** ~~The finest MLQMC level is capped by 21 201 dimensions
+  (§9).~~ Padded past them since § #707.
 - **GPU memory.** The LLM of the scripting assistant shares both cards
   (13 to 14 GB of 16 when loaded): the benchmarks note what was free, and the
   GPU tests that fail with `out of memory` while it is loaded are an
