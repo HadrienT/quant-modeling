@@ -1,0 +1,686 @@
+### bias ko 20000
+Smoothing's own error, local vol, up-and-out daily, level 0, 20000 paths; reference: 64 nodes, Newton 1e-13
+  reference price 5.419538 +- 0.011625; hard on the same paths 5.396024 +- 0.054892
+  nodes 2, tol 1e-10     mean error -3.739e-03 +- 3.9e-05   max-free rms 6.655e-03   path evals/sample 11.1
+  nodes 4, tol 1e-10     mean error -9.581e-05 +- 2.9e-06   max-free rms 4.242e-04   path evals/sample 13.1
+  nodes 8, tol 1e-10     mean error +3.050e-06 +- 4.5e-07   max-free rms 6.412e-05   path evals/sample 17.1
+  nodes 16, tol 1e-10    mean error +2.599e-07 +- 1.1e-07   max-free rms 1.494e-05   path evals/sample 25.0
+  nodes 8, tol 0.000100  mean error +3.049e-06 +- 4.5e-07   max-free rms 6.412e-05   path evals/sample 14.9
+  nodes 8, tol 0.000001  mean error +3.050e-06 +- 4.5e-07   max-free rms 6.412e-05   path evals/sample 15.6
+  nodes 8, tol 0.000000  mean error +3.050e-06 +- 4.5e-07   max-free rms 6.412e-05   path evals/sample 17.1
+  nodes 8 adaptive       mean error +3.050e-06 +- 4.5e-07   max-free rms 6.412e-05   path evals/sample 19.1
+
+### bias phoenix 20000
+Smoothing's own error, local vol, phoenix, level 0, 20000 paths; reference: 64 nodes, Newton 1e-13
+  reference price 978.187382 +- 0.213923; hard on the same paths 978.667816 +- 1.389777
+  nodes 2, tol 1e-10     mean error +1.304e-01 +- 1.4e-03   max-free rms 2.422e-01   path evals/sample 43.7
+  nodes 4, tol 1e-10     mean error +1.769e-02 +- 2.9e-04   max-free rms 4.522e-02   path evals/sample 61.7
+  nodes 8, tol 1e-10     mean error +2.836e-03 +- 7.1e-05   max-free rms 1.040e-02   path evals/sample 97.7
+  nodes 16, tol 1e-10    mean error +4.312e-04 +- 1.7e-05   max-free rms 2.476e-03   path evals/sample 169.7
+  nodes 8, tol 0.000100  mean error +2.836e-03 +- 7.1e-05   max-free rms 1.040e-02   path evals/sample 91.5
+  nodes 8, tol 0.000001  mean error +2.836e-03 +- 7.1e-05   max-free rms 1.040e-02   path evals/sample 94.4
+  nodes 8, tol 0.000000  mean error +2.836e-03 +- 7.1e-05   max-free rms 1.040e-02   path evals/sample 97.7
+  nodes 8 adaptive       mean error +2.836e-03 +- 7.1e-05   max-free rms 1.040e-02   path evals/sample 66.6
+
+### mlmc ko euler 100000 4
+MLMC, local vol (skewed 5x3), up-and-out call K=100 B=130 daily closes 1y, log-Euler, 100000 i.i.d. paths a level, GL nodes 8, Newton tol 1e-10
+
+hard
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       6.1404e+01   5.4668e+00        3.1          21.54
+  1       1.9152e+00   1.0087e-02      319.5          63.12
+  2       1.3895e+00   3.6643e-03      437.2         118.88
+  3       8.8124e-01   1.3186e-03      727.2         288.65
+  4       6.7653e-01   4.3443e-04      919.6         529.12
+  value 5.48232 +- 0.02574   beta 0.52   alpha 1.51   MLMC cost (sum sqrt(V C))^2 = 9.0410e-03 s
+
+conditioned (#369 / #370 L3)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       5.3725e+01   5.4577e+00        2.9          59.62
+  1       2.4303e-01   6.5329e-03       66.9         141.96
+  2       1.7416e-01   3.2497e-03      124.1         212.93
+  3       1.1236e-01   1.5798e-03      163.4         427.43
+  4       8.4387e-02   1.3357e-03      286.3         678.35
+  value 5.47036 +- 0.02331   beta 0.52   alpha 0.79   MLMC cost (sum sqrt(V C))^2 = 6.8979e-03 s
+
+smoothed (numerical smoothing)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       2.6767e+00   5.4387e+00        4.5         425.70
+  1       6.2534e-03   7.6404e-03        4.1        1216.47
+  2       3.1416e-03   4.3339e-03        4.0        2305.24
+  3       1.5656e-03   1.8186e-03        4.0        5706.68
+  4       7.9180e-04   8.9992e-04        4.0       10370.27
+  value 5.45339 +- 0.00519   beta 0.99   alpha 1.05   MLMC cost (sum sqrt(V C))^2 = 2.0304e-03 s
+
+steps per sample (all estimators, plain / with tangent):  L0 2507 / 2305  L1 7521 / 6914  L2 15044 / 13833  L3 30082 / 27661  L4 60179 / 55325
+
+### mlmc ko before 100000 4
+MLMC, local vol (skewed 5x3), up-and-out call K=100 B=130 daily closes 1y, Milstein before dates, 100000 i.i.d. paths a level, GL nodes 8, Newton tol 1e-10
+
+hard
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       6.1404e+01   5.4668e+00        3.1          33.61
+  1       2.3494e+00   9.8712e-03      255.7          79.06
+  2       1.0762e+00   1.8054e-03      579.4         139.55
+  3       6.5972e-01   3.6037e-03      936.7         350.59
+  4       2.7831e-01   1.8586e-03     2156.5         683.42
+  value 5.47313 +- 0.02565   beta 0.99   alpha 0.62   MLMC cost (sum sqrt(V C))^2 = 1.0063e-02 s
+
+conditioned (#369 / #370 L3)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       5.3725e+01   5.4577e+00        2.9          94.03
+  1       3.6209e-01   1.0902e-02       65.9         176.35
+  2       1.2391e-01   1.2481e-03      175.4         234.33
+  3       4.7114e-02   4.5955e-04      199.0         510.64
+  4       1.5899e-02   6.5578e-04      310.9         898.73
+  value 5.47093 +- 0.02330   beta 1.49   alpha 1.36   MLMC cost (sum sqrt(V C))^2 = 8.6753e-03 s
+
+smoothed (numerical smoothing)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       2.6767e+00   5.4387e+00        4.5         638.91
+  1       9.3673e-03   1.1922e-02        4.6        1606.88
+  2       2.3459e-03   3.1221e-03        4.0        2768.96
+  3       5.9266e-04   5.8675e-04        4.1        7000.85
+  4       1.4646e-04   1.9298e-04        4.1       13361.59
+  value 5.45452 +- 0.00519   beta 2.00   alpha 2.03   MLMC cost (sum sqrt(V C))^2 = 2.6233e-03 s
+
+steps per sample (all estimators, plain / with tangent):  L0 2507 / 2305  L1 7521 / 8043  L2 15044 / 17082  L3 30083 / 33631  L4 60181 / 65965
+
+### mlmc phoenix euler 50000 6
+MLMC, local vol (skewed 5x3), phoenix autocall 2y semi-annual, log-Euler, 50000 i.i.d. paths a level, GL nodes 8, Newton tol 1e-10
+
+hard
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       3.8931e+04   9.7726e+02       10.7           2.13
+  1       2.9231e+03   3.0709e-01       84.3           6.04
+  2       2.0040e+03   1.5159e-01      111.6          11.99
+  3       1.3608e+03   1.0414e-01      168.1          23.61
+  4       1.0471e+03   2.4766e-02      225.9          48.28
+  5       6.0758e+02   1.3402e-01      323.4          91.56
+  6       4.6544e+02   2.6209e-02      562.5         207.36
+  value 977.69234 +- 0.97303   beta 0.54   alpha 0.58   MLMC cost (sum sqrt(V C))^2 = 2.3309e+00 s
+
+conditioned (#369 / #370 L3)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       3.1847e+04   9.7728e+02       12.0           3.32
+  1       1.0171e+03   4.2623e-01       48.5           8.35
+  2       7.2624e+02   1.4557e-01       61.8          13.56
+  3       4.6634e+02   2.6050e-02       84.1          23.00
+  4       3.0590e+02   2.4686e-02      110.2          40.21
+  5       2.0521e+02   4.8259e-02      139.4          69.94
+  6       1.3899e+02   1.4410e-02      199.4         142.28
+  value 977.92054 +- 0.83315   beta 0.58   alpha 0.84   MLMC cost (sum sqrt(V C))^2 = 9.8300e-01 s
+
+smoothed (numerical smoothing)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       9.1923e+02   9.7800e+02        2.7         146.13
+  1       1.0737e+02   2.6156e-01        4.8         433.38
+  2       5.8718e+01   1.6301e-01        4.9         879.67
+  3       3.0772e+01   1.2486e-01        4.8        1803.67
+  4       1.5993e+01   5.9856e-02        5.0        3567.76
+  5       8.2182e+00   3.0480e-02        5.0        6859.06
+  6       4.1027e+00   1.3730e-02        5.0       15453.10
+  value 978.65195 +- 0.15129   beta 0.94   alpha 0.85   MLMC cost (sum sqrt(V C))^2 = 3.1441e+00 s
+
+steps per sample (all estimators, plain / with tangent):  L0 1033 / 616  L1 3093 / 1858  L2 6172 / 3734  L3 12349 / 7492  L4 24669 / 15018  L5 49326 / 30080  L6 98593 / 60240
+
+### mlmc phoenix before 50000 6
+MLMC, local vol (skewed 5x3), phoenix autocall 2y semi-annual, Milstein before dates, 50000 i.i.d. paths a level, GL nodes 8, Newton tol 1e-10
+
+hard
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       3.7840e+04   9.7982e+02       11.4           3.56
+  1       1.2790e+03   5.5993e-01      181.7          14.30
+  2       6.4240e+02   5.3774e-01      355.8          19.33
+  3       2.2799e+02   2.1617e-01      717.4          34.86
+  4       1.9634e+02   1.0463e-01     1799.3          58.26
+  5       7.2850e+01   1.1675e-01     2167.7         108.09
+  6       4.5043e+01   3.8898e-02     3472.8         219.69
+  value 978.24241 +- 0.89782   beta 0.96   alpha 0.77   MLMC cost (sum sqrt(V C))^2 = 9.9609e-01 s
+
+conditioned (#369 / #370 L3)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       3.1007e+04   9.7964e+02       12.9           5.91
+  1       2.5511e+02   6.8719e-01       84.6          19.33
+  2       9.5612e+01   4.8417e-01      132.0          23.47
+  3       3.5987e+01   2.9763e-01      193.4          33.93
+  4       1.4740e+01   1.4152e-01      491.9          50.20
+  5       4.4782e+00   7.4849e-02      590.8          82.73
+  6       2.4980e+00   4.6438e-02     2034.2         155.71
+  value 977.90667 +- 0.79266   beta 1.37   alpha 0.82   MLMC cost (sum sqrt(V C))^2 = 4.1833e-01 s
+
+smoothed (numerical smoothing)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       8.6053e+02   9.8037e+02        4.0         299.02
+  1       2.5120e+01   6.8279e-01        8.7        1066.55
+  2       7.1540e+00   4.6410e-01       10.2        1585.19
+  3       1.9920e+00   2.6846e-01       12.1        2771.74
+  4       5.3688e-01   1.4834e-01       10.5        4557.09
+  5       1.3820e-01   7.4364e-02        8.9        8296.34
+  6       3.7161e-02   3.8127e-02        8.9       16836.42
+  value 978.69532 +- 0.13383   beta 1.89   alpha 0.85   MLMC cost (sum sqrt(V C))^2 = 9.2175e-01 s
+
+steps per sample (all estimators, plain / with tangent):  L0 1032 / 965  L1 3091 / 2852  L2 6174 / 5544  L3 12346 / 10723  L4 24669 / 20764  L5 49322 / 40304  L6 98587 / 78390
+
+### rqmc bs ko 0 13
+RQMC, bs, up-and-out daily, level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              1.5523e+01       1.5428e+01       2.0966e+00
+  2              7.2086e+00       7.2128e+00       6.5018e-01
+  4              1.5133e+00       1.2601e+00       3.4047e-01
+  8              1.4008e+00       1.1046e+00       8.3108e-02
+  16             6.7935e-01       4.6971e-01       3.2841e-02
+  32             3.2332e-01       1.6050e-01       1.7973e-02
+  64             1.2578e-01       6.5803e-02       4.2326e-03
+  128            6.8220e-02       3.2349e-02       2.3516e-03
+  256            3.4636e-02       1.8614e-02       6.0842e-04
+  512            2.5528e-02       1.3210e-02       1.8177e-04
+  1024           6.1276e-03       2.4557e-03       1.1185e-04
+  2048           1.9184e-03       1.1858e-03       3.8241e-05
+  4096           1.3743e-03       8.7162e-04       1.9593e-05
+  8192           5.0398e-04       2.7147e-04       8.7434e-06
+  hard                           mean 3.348966 +- 0.003969   variance slope in N (N >= 16) -1.15   time/sample 2.34 us   time x Var at N=8192: 9.676e-06
+  conditioned (#369 / #370 L3)   mean 3.350649 +- 0.002913   variance slope in N (N >= 16) -1.15   time/sample 29.10 us   time x Var at N=8192: 6.471e-05
+  smoothed (numerical smoothing) mean 3.345550 +- 0.000523   variance slope in N (N >= 16) -1.36   time/sample 2.46 us   time x Var at N=8192: 1.764e-07
+
+### rqmc lv ko 0 13
+RQMC, lv, up-and-out daily, level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              3.9474e+01       3.4252e+01       2.9550e+00
+  2              1.3143e+01       1.1244e+01       8.4937e-01
+  4              2.5397e+00       1.9494e+00       4.0379e-01
+  8              2.1878e+00       1.4790e+00       1.1570e-01
+  16             9.9254e-01       6.5030e-01       4.5839e-02
+  32             4.4114e-01       2.2800e-01       1.5048e-02
+  64             2.1986e-01       1.0512e-01       5.4696e-03
+  128            8.5305e-02       4.4833e-02       2.2116e-03
+  256            5.1498e-02       2.1693e-02       6.7581e-04
+  512            3.2489e-02       1.6574e-02       2.7605e-04
+  1024           7.3479e-03       3.0999e-03       1.5132e-04
+  2048           1.8974e-03       1.0343e-03       6.6688e-05
+  4096           1.5108e-03       1.0077e-03       3.1909e-05
+  8192           8.8374e-04       3.3865e-04       1.7730e-05
+  hard                           mean 5.437684 +- 0.005255   variance slope in N (N >= 16) -1.18   time/sample 18.91 us   time x Var at N=8192: 1.369e-04
+  conditioned (#369 / #370 L3)   mean 5.440227 +- 0.003253   variance slope in N (N >= 16) -1.20   time/sample 52.80 us   time x Var at N=8192: 1.465e-04
+  smoothed (numerical smoothing) mean 5.435803 +- 0.000744   variance slope in N (N >= 16) -1.27   time/sample 370.35 us   time x Var at N=8192: 5.379e-05
+
+### rqmc heston ko 0 13
+RQMC, heston, up-and-out daily, level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              5.1881e+01       5.1616e+01       2.2810e+01
+  2              2.2971e+01       2.2905e+01       7.6507e+00
+  4              1.0078e+01       1.0175e+01       5.9120e+00
+  8              3.4723e+00       3.3855e+00       2.3819e+00
+  16             1.4228e+00       1.3549e+00       1.0273e+00
+  32             6.5518e-01       6.7112e-01       4.9284e-01
+  64             1.6064e-01       1.6120e-01       1.4667e-01
+  128            1.3282e-01       1.2945e-01       7.3469e-02
+  256            5.9347e-02       5.8441e-02       3.3660e-02
+  512            3.2451e-02       3.4171e-02       1.6841e-02
+  1024           1.5440e-02       1.6064e-02       8.2953e-03
+  2048           8.5213e-03       7.6696e-03       2.9856e-03
+  4096           4.7315e-03       4.3018e-03       1.0616e-03
+  8192           1.7666e-03       1.7828e-03       5.6952e-04
+  hard                           mean 6.891579 +- 0.007430   variance slope in N (N >= 16) -1.02   time/sample 4.42 us   time x Var at N=8192: 6.397e-05
+  conditioned (#369 / #370 L3)   mean 6.893220 +- 0.007464   variance slope in N (N >= 16) -1.02   time/sample 27.76 us   time x Var at N=8192: 4.055e-04
+  smoothed (numerical smoothing) mean 6.883718 +- 0.004219   variance slope in N (N >= 16) -1.20   time/sample 4.63 us   time x Var at N=8192: 2.160e-05
+
+### rqmc bs phoenix 0 14
+RQMC, bs, phoenix, level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              1.0762e+03       5.3149e+02       2.5023e+02
+  2              2.8358e+02       1.8340e+02       8.5614e+01
+  4              6.6235e+02       2.8459e+02       3.3560e+01
+  8              4.2078e+02       2.3021e+02       1.2750e+01
+  16             2.0955e+02       1.0432e+02       4.6397e+00
+  32             2.3765e+01       3.6260e+01       2.5480e-01
+  64             1.2342e+01       1.2690e+01       6.1786e-02
+  128            5.6365e+00       6.3967e+00       1.1120e-02
+  256            2.3640e+00       2.2023e+00       3.6950e-03
+  512            7.0184e-01       1.3291e+00       1.1907e-03
+  1024           2.6980e-01       1.8030e-01       3.8591e-04
+  2048           1.9542e-01       5.0479e-02       7.8142e-05
+  4096           4.7843e-02       2.0669e-02       1.6351e-05
+  8192           2.0916e-02       1.5525e-02       6.0759e-06
+  16384          1.0991e-02       5.4709e-03       1.9331e-06
+  hard                           mean 1032.749940 +- 0.018533   variance slope in N (N >= 16) -1.35   time/sample 0.55 us   time x Var at N=16384: 9.828e-05
+  conditioned (#369 / #370 L3)   mean 1032.744153 +- 0.013075   variance slope in N (N >= 16) -1.47   time/sample 1.41 us   time x Var at N=16384: 1.261e-04
+  smoothed (numerical smoothing) mean 1032.740063 +- 0.000246   variance slope in N (N >= 16) -2.01   time/sample 4.14 us   time x Var at N=16384: 1.312e-07
+
+### rqmc lv phoenix 0 14
+RQMC, lv, phoenix, level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              2.6863e+04       2.5358e+04       8.6608e+02
+  2              8.5772e+03       8.3810e+03       3.0777e+02
+  4              4.7678e+03       3.2517e+03       1.4864e+02
+  8              1.6958e+03       1.1008e+03       3.0794e+01
+  16             6.5595e+02       5.9324e+02       9.3777e+00
+  32             2.2415e+02       1.3412e+02       5.0917e+00
+  64             8.0462e+01       9.4242e+01       1.5392e+00
+  128            4.0490e+01       3.9200e+01       2.8344e-01
+  256            1.6154e+01       1.3517e+01       7.7743e-02
+  512            5.6504e+00       5.3703e+00       1.9111e-02
+  1024           2.5775e+00       1.0943e+00       1.5764e-02
+  2048           1.5942e+00       4.1251e-01       5.4514e-03
+  4096           6.8006e-01       2.4404e-01       2.2907e-03
+  8192           1.3979e-01       9.4609e-02       1.2684e-03
+  16384          7.4632e-02       4.0571e-02       5.3494e-04
+  hard                           mean 978.230646 +- 0.048294   variance slope in N (N >= 16) -1.28   time/sample 2.37 us   time x Var at N=16384: 2.899e-03
+  conditioned (#369 / #370 L3)   mean 978.236312 +- 0.035607   variance slope in N (N >= 16) -1.40   time/sample 3.53 us   time x Var at N=16384: 2.344e-03
+  smoothed (numerical smoothing) mean 978.246724 +- 0.004089   variance slope in N (N >= 16) -1.46   time/sample 161.65 us   time x Var at N=16384: 1.417e-03
+
+### rqmc heston phoenix 0 14
+RQMC, heston, phoenix, level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              4.0696e+02       3.0409e+02       1.8055e+03
+  2              7.0086e+03       5.4873e+03       5.5690e+03
+  4              3.1032e+03       2.6384e+03       1.7051e+03
+  8              1.1262e+03       1.0072e+03       5.5054e+02
+  16             6.7791e+02       6.1114e+02       4.0456e+02
+  32             3.7114e+02       3.3439e+02       2.1325e+02
+  64             1.8564e+02       1.5676e+02       6.8890e+01
+  128            7.7093e+01       7.2074e+01       2.7450e+01
+  256            2.4631e+01       2.0507e+01       9.5605e+00
+  512            9.4119e+00       8.6813e+00       5.9103e+00
+  1024           5.1583e+00       3.2083e+00       2.3513e+00
+  2048           2.2358e+00       1.6272e+00       1.1937e+00
+  4096           9.8524e-01       8.0053e-01       4.6210e-01
+  8192           5.4667e-01       4.7163e-01       1.9440e-01
+  16384          2.8305e-01       2.6119e-01       1.0768e-01
+  hard                           mean 1010.545965 +- 0.094050   variance slope in N (N >= 16) -1.17   time/sample 0.49 us   time x Var at N=16384: 2.266e-03
+  conditioned (#369 / #370 L3)   mean 1010.647447 +- 0.090344   variance slope in N (N >= 16) -1.18   time/sample 0.73 us   time x Var at N=16384: 3.104e-03
+  smoothed (numerical smoothing) mean 1010.808237 +- 0.058010   variance slope in N (N >= 16) -1.20   time/sample 2.18 us   time x Var at N=16384: 3.854e-03
+
+### rqmc lv ko 2 12
+RQMC, lv, up-and-out daily, level 2, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              3.3451e-02       6.8735e-02       3.2242e-03
+  2              1.3396e-02       3.8734e-02       1.3376e-03
+  4              5.2326e-03       1.6361e-02       6.6375e-04
+  8              2.8056e-01       1.6056e-02       1.8586e-04
+  16             1.3795e-01       9.4737e-03       1.2453e-04
+  32             8.3797e-02       5.3541e-03       6.8117e-05
+  64             2.2407e-02       3.2439e-03       2.4538e-05
+  128            8.8868e-03       1.3154e-03       1.8355e-05
+  256            4.4862e-03       5.0374e-04       8.5010e-06
+  512            2.3171e-03       4.9577e-04       4.4131e-06
+  1024           1.2202e-03       1.9530e-04       1.1939e-06
+  2048           4.1275e-04       8.2007e-05       7.0022e-07
+  4096           2.5730e-04       2.1821e-05       2.9690e-07
+  hard                           mean 0.009666 +- 0.002836   variance slope in N (N >= 16) -1.16   time/sample 137.05 us   time x Var at N=4096: 1.444e-04
+  conditioned (#369 / #370 L3)   mean 0.004678 +- 0.000826   variance slope in N (N >= 16) -1.04   time/sample 271.40 us   time x Var at N=4096: 2.426e-05
+  smoothed (numerical smoothing) mean 0.003792 +- 0.000096   variance slope in N (N >= 16) -1.09   time/sample 2728.43 us   time x Var at N=4096: 3.318e-06
+
+### rqmc lv phoenix 3 12
+RQMC, lv, phoenix, level 3, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              5.8016e+02       8.3760e+02       2.0434e+01
+  2              2.4103e+02       2.6904e+02       6.0466e+00
+  4              3.3689e+02       1.0271e+02       3.5853e+00
+  8              3.3421e+02       4.7301e+01       1.9477e+00
+  16             1.1149e+02       2.4861e+01       7.3936e-01
+  32             9.6278e+01       1.6360e+01       4.1591e-01
+  64             2.7304e+01       6.3851e+00       2.9842e-01
+  128            7.8981e+00       3.0827e+00       1.0137e-01
+  256            4.7978e+00       1.4179e+00       5.8111e-02
+  512            2.3135e+00       5.4004e-01       1.4670e-02
+  1024           1.3585e+00       4.3513e-01       9.0489e-03
+  2048           6.3207e-01       2.1192e-01       4.9548e-03
+  4096           2.3767e-01       5.5194e-02       1.9908e-03
+  hard                           mean 0.151985 +- 0.086181   variance slope in N (N >= 16) -1.13   time/sample 23.86 us   time x Var at N=4096: 2.323e-02
+  conditioned (#369 / #370 L3)   mean 0.100404 +- 0.041531   variance slope in N (N >= 16) -1.07   time/sample 22.60 us   time x Var at N=4096: 5.110e-03
+  smoothed (numerical smoothing) mean 0.107156 +- 0.007888   variance slope in N (N >= 16) -1.10   time/sample 1786.61 us   time x Var at N=4096: 1.457e-02
+
+### mlqmc ko euler 12 4
+MLQMC, local vol (skewed 5x3), up-and-out daily, log-Euler, 32 replicates x 4096 points a level
+
+hard
+  level        N Var      |E Y_l| time/sample us
+  0       6.1882e+00   5.4354e+00          20.74
+  1       1.8150e+00   7.3302e-03          60.00
+  2       1.0539e+00   9.6664e-03         111.59
+  3       7.9154e-01   8.5438e-04         235.70
+  4       6.0776e-01   7.3878e-04         424.30
+  value 5.45399   beta (QMC) 0.51   cost (sum sqrt(N Var C))^2 = 3.8846e-03 s
+
+conditioned (#369 / #370 L3)
+  level        N Var      |E Y_l| time/sample us
+  0       4.1277e+00   5.4400e+00          56.46
+  1       1.1996e-01   6.4911e-03         139.14
+  2       8.9377e-02   4.6782e-03         201.61
+  3       8.1056e-02   1.3213e-03         339.76
+  4       9.2941e-02   3.2284e-04         534.47
+  value 5.45286   beta (QMC) 0.12   cost (sum sqrt(N Var C))^2 = 1.2883e-03 s
+
+smoothed (numerical smoothing)
+  level        N Var      |E Y_l| time/sample us
+  0       1.3070e-01   5.4353e+00         395.77
+  1       2.3440e-03   7.7294e-03        1171.29
+  2       1.2161e-03   3.7923e-03        2171.68
+  3       5.5328e-04   1.9939e-03        4570.97
+  4       3.7184e-04   9.6435e-04        8206.17
+  value 5.44976   beta (QMC) 0.91   cost (sum sqrt(N Var C))^2 = 1.9075e-04 s
+
+### mlqmc ko before 12 4
+MLQMC, local vol (skewed 5x3), up-and-out daily, Milstein before dates, 32 replicates x 4096 points a level
+
+hard
+  level        N Var      |E Y_l| time/sample us
+  0       6.1882e+00   5.4354e+00          19.24
+  1       3.3333e+00   9.4319e-03          78.89
+  2       8.8281e-01   3.5350e-03         178.95
+  3       5.2842e-01   2.1576e-03         205.63
+  4       3.4409e-01   5.2691e-04         432.74
+  value 5.44674   beta (QMC) 1.06   cost (sum sqrt(N Var C))^2 = 3.8843e-03 s
+
+conditioned (#369 / #370 L3)
+  level        N Var      |E Y_l| time/sample us
+  0       4.1277e+00   5.4400e+00          53.28
+  1       2.4803e-01   9.6062e-03         172.75
+  2       1.2801e-01   3.6737e-03         311.15
+  3       3.9199e-02   9.3337e-04         285.18
+  4       1.7777e-02   1.9088e-04         550.77
+  value 5.45407   beta (QMC) 1.31   cost (sum sqrt(N Var C))^2 = 1.1669e-03 s
+
+smoothed (numerical smoothing)
+  level        N Var      |E Y_l| time/sample us
+  0       1.3070e-01   5.4353e+00         377.53
+  1       1.9181e-03   1.1813e-02        1577.74
+  2       7.1908e-04   2.8445e-03        3646.70
+  3       2.1415e-04   6.7595e-04        4007.73
+  4       6.2474e-05   1.4484e-04        8324.38
+  value 5.45076   beta (QMC) 1.66   cost (sum sqrt(N Var C))^2 = 1.4475e-04 s
+
+### mlqmc phoenix euler 12 6
+MLQMC, local vol (skewed 5x3), phoenix, log-Euler, 32 replicates x 4096 points a level
+
+hard
+  level        N Var      |E Y_l| time/sample us
+  0       2.7855e+03   9.7824e+02           1.57
+  1       9.4158e+02   7.1502e-02           4.22
+  2       1.4552e+03   1.4283e-02           8.01
+  3       9.7350e+02   1.5198e-01          16.04
+  4       7.8697e+02   9.3950e-03          40.20
+  5       9.0616e+02   9.1164e-02          62.25
+  6       4.1746e+02   8.5674e-02         147.88
+  value 978.49644   beta (QMC) 0.23   cost (sum sqrt(N Var C))^2 = 1.0527e+00 s
+
+conditioned (#369 / #370 L3)
+  level        N Var      |E Y_l| time/sample us
+  0       9.9958e+02   9.7832e+02           2.29
+  1       4.8363e+02   2.7472e-01           5.41
+  2       3.3561e+02   1.4269e-01           8.43
+  3       2.2608e+02   1.0040e-01          14.10
+  4       2.6812e+02   4.7099e-02          33.39
+  5       1.7247e+02   6.9561e-02          41.92
+  6       1.3484e+02   3.3952e-02          96.77
+  value 978.99164   beta (QMC) 0.34   cost (sum sqrt(N Var C))^2 = 2.5258e-01 s
+
+smoothed (numerical smoothing)
+  level        N Var      |E Y_l| time/sample us
+  0       9.3827e+00   9.7825e+02         106.80
+  1       8.9688e+00   2.4112e-01         293.65
+  2       1.6731e+01   1.7902e-01         570.14
+  3       8.1545e+00   1.0716e-01        1153.50
+  4       3.7267e+00   5.5846e-02        3048.30
+  5       1.1970e+00   3.0350e-02        4507.70
+  6       1.7852e+00   1.4528e-02       10877.52
+  value 978.87763   beta (QMC) 0.69   cost (sum sqrt(N Var C))^2 = 3.5643e-01 s
+
+### mlqmc phoenix before 12 6
+MLQMC, local vol (skewed 5x3), phoenix, Milstein before dates, 32 replicates x 4096 points a level
+
+hard
+  level        N Var      |E Y_l| time/sample us
+  0       1.4211e+03   9.8041e+02           2.02
+  1       1.2338e+03   6.0878e-01           5.29
+  2       6.0785e+02   3.6579e-01           9.55
+  3       2.0580e+02   2.5246e-01          18.49
+  4       1.0591e+02   1.5472e-01          36.25
+  5       5.0255e+01   3.3065e-02          71.42
+  6       4.2456e+01   3.4461e-02         141.18
+  value 978.95927   beta (QMC) 1.03   cost (sum sqrt(N Var C))^2 = 2.2233e-01 s
+
+conditioned (#369 / #370 L3)
+  level        N Var      |E Y_l| time/sample us
+  0       8.3752e+02   9.8062e+02           3.01
+  1       3.3464e+02   6.5072e-01           7.07
+  2       7.7778e+01   4.2497e-01          10.64
+  3       2.8422e+01   2.4816e-01          17.34
+  4       1.2525e+01   1.4053e-01          29.50
+  5       3.7151e+00   6.6360e-02          52.22
+  6       2.4574e+00   3.5068e-02          95.21
+  value 979.04953   beta (QMC) 1.42   cost (sum sqrt(N Var C))^2 = 3.9301e-02 s
+
+smoothed (numerical smoothing)
+  level        N Var      |E Y_l| time/sample us
+  0       6.2418e+00   9.8059e+02         153.41
+  1       6.8093e+00   6.8086e-01         407.72
+  2       2.7698e+00   4.6454e-01         738.53
+  3       1.8184e+00   2.7635e-01        1412.54
+  4       2.0871e-01   1.4633e-01        2732.47
+  5       7.4525e-02   7.5965e-02        5310.99
+  6       2.4784e-02   3.8631e-02       10363.86
+  value 978.91171   beta (QMC) 1.69   cost (sum sqrt(N Var C))^2 = 5.7287e-02 s
+
+### delta bs ko 200000
+Delta by a common-random-number bump of S0 (1e-04 relative), bs, up-and-out daily, level 0 (252 steps), 200000 paths
+  hard                           delta 0.05878 +- 0.03976   variance 3.1617e+02   kurtosis 4486.5   largest d^2 / sum d^2 0.032
+  conditioned (#369 / #370 L3)   delta 0.06077 +- 0.00238   variance 1.1355e+00   kurtosis 17.3   largest d^2 / sum d^2 0.000
+  smoothed (numerical smoothing) delta 0.05935 +- 0.00028   variance 1.5675e-02   kurtosis 12.8   largest d^2 / sum d^2 0.001
+
+### delta bs phoenix 200000
+Delta by a common-random-number bump of S0 (1e-04 relative), bs, phoenix, level 0 (24 steps), 200000 paths
+  hard                           delta -0.03842 +- 0.33026   variance 2.1815e+04   kurtosis 12362.8   largest d^2 / sum d^2 0.096
+  conditioned (#369 / #370 L3)   delta -0.01018 +- 0.04288   variance 3.6774e+02   kurtosis 11836.0   largest d^2 / sum d^2 0.081
+  smoothed (numerical smoothing) delta -0.00980 +- 0.00258   variance 1.3333e+00   kurtosis 3.3   largest d^2 / sum d^2 0.000
+
+### delta heston ko 200000
+Delta by a common-random-number bump of S0 (1e-04 relative), heston, up-and-out daily, level 0 (252 steps), 200000 paths
+  hard                           delta 0.51652 +- 0.03331   variance 2.2195e+02   kurtosis 7859.3   largest d^2 / sum d^2 0.046
+  conditioned (#369 / #370 L3)   delta 0.53922 +- 0.00892   variance 1.5922e+01   kurtosis 80236.1   largest d^2 / sum d^2 0.615
+  smoothed (numerical smoothing) delta 0.54912 +- 0.00095   variance 1.7940e-01   kurtosis 3.4   largest d^2 / sum d^2 0.000
+
+### delta heston phoenix 200000
+Delta by a common-random-number bump of S0 (1e-04 relative), heston, phoenix, level 0 (24 steps), 200000 paths
+  hard                           delta 0.17360 +- 0.37390   variance 2.7960e+04   kurtosis 16103.1   largest d^2 / sum d^2 0.169
+  conditioned (#369 / #370 L3)   delta 0.18735 +- 0.18618   variance 6.9327e+03   kurtosis 29227.0   largest d^2 / sum d^2 0.236
+  smoothed (numerical smoothing) delta 0.02883 +- 0.01317   variance 3.4702e+01   kurtosis 181.3   largest d^2 / sum d^2 0.011
+
+finished
+### bias digital 20000
+Smoothing's own error, local vol, digital K=100 (pays 100), level 0, 20000 paths; reference: 64 nodes, Newton 1e-13
+  reference price 58.855367 +- 0.012747; hard on the same paths 58.843052 +- 0.326721
+  nodes 2, tol 1e-10     mean error +1.689e-14 +- 4.4e-16   max-free rms 6.389e-14   path evals/sample 9.0
+  nodes 4, tol 1e-10     mean error +2.570e-14 +- 4.4e-16   max-free rms 6.674e-14   path evals/sample 13.0
+  nodes 8, tol 1e-10     mean error +4.329e-14 +- 4.4e-16   max-free rms 7.529e-14   path evals/sample 21.0
+  nodes 16, tol 1e-10    mean error +8.141e-15 +- 4.4e-16   max-free rms 6.214e-14   path evals/sample 37.0
+  nodes 8, tol 0.000100  mean error +3.905e-09 +- 9.8e-10   max-free rms 1.379e-07   path evals/sample 19.9
+  nodes 8, tol 0.000001  mean error +9.760e-14 +- 6.8e-15   max-free rms 9.622e-13   path evals/sample 20.0
+  nodes 8, tol 0.000000  mean error +4.329e-14 +- 4.4e-16   max-free rms 7.529e-14   path evals/sample 21.0
+  nodes 8 adaptive       mean error +8.141e-15 +- 4.4e-16   max-free rms 6.214e-14   path evals/sample 9.0
+
+### mlmc digital euler 100000 4
+MLMC, local vol (skewed 5x3), digital K=100 (pays 100), log-Euler, 100000 i.i.d. paths a level, GL nodes 8, Newton tol 1e-10
+
+hard
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       2.1336e+03   5.8896e+01        1.2          12.70
+  1       5.6553e+01   1.9976e-02      160.0          38.03
+  2       3.6646e+01   4.7561e-03      246.9          75.49
+  3       2.5969e+01   4.7561e-03      348.4         149.55
+  4       1.8368e+01   2.8537e-03      492.6         297.99
+  value 58.91344 +- 0.15070   beta 0.54   alpha 0.84   MLMC cost (sum sqrt(V C))^2 = 1.5991e-01 s
+
+conditioned (#369 / #370 L3)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       2.0171e+03   5.8868e+01        1.3          13.43
+  1       9.0667e+00   1.9390e-02       71.9          40.37
+  2       6.6926e+00   8.8147e-03      100.5          80.00
+  3       4.5716e+00   1.0899e-02      156.7         158.21
+  4       3.0907e+00   2.8624e-03      223.8         315.26
+  value 58.88246 +- 0.14285   beta 0.52   alpha 0.80   MLMC cost (sum sqrt(V C))^2 = 7.0201e-02 s
+
+smoothed (numerical smoothing)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       3.1866e+00   5.8863e+01        8.0         127.25
+  1       5.4110e-01   1.7544e-02        3.2         381.56
+  2       2.7005e-01   1.3979e-02        3.2         758.81
+  3       1.3475e-01   3.4212e-03        3.2        1502.92
+  4       6.7922e-02   1.4073e-03        3.2        2998.91
+  value 58.89888 +- 0.00648   beta 1.00   alpha 1.30   MLMC cost (sum sqrt(V C))^2 = 5.9789e-03 s
+
+steps per sample (all estimators, plain / with tangent):  L0 1512 / 1258  L1 4536 / 3775  L2 9072 / 7551  L3 18144 / 15101  L4 36288 / 30206
+
+### mlmc digital before 100000 4
+MLMC, local vol (skewed 5x3), digital K=100 (pays 100), Milstein before dates, 100000 i.i.d. paths a level, GL nodes 8, Newton tol 1e-10
+
+hard
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       2.1325e+03   5.8947e+01        1.2          15.69
+  1       4.7956e+00   8.5611e-03     1886.7          46.39
+  2       2.5336e+00   0.0000e+00     3571.4          92.66
+  3       1.6287e+00   2.8422e-19     5555.6         183.00
+  4       3.6194e-01   0.0000e+00    25000.0         367.62
+  value 58.95530 +- 0.14635   beta 1.18   alpha 27.37   MLMC cost (sum sqrt(V C))^2 = 5.8531e-02 s
+
+conditioned (#369 / #370 L3)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       2.0165e+03   5.8909e+01        1.3          18.38
+  1       5.9562e-02   3.3752e-03      148.8          54.66
+  2       2.1359e-02   2.0349e-03      171.2         108.97
+  3       8.0820e-03   1.1952e-03      175.8         215.19
+  4       2.5155e-03   6.5028e-04      237.5         432.24
+  value 58.91637 +- 0.14201   beta 1.51   alpha 0.79   MLMC cost (sum sqrt(V C))^2 = 3.9281e-02 s
+
+smoothed (numerical smoothing)
+  level          V_l      |E Y_l|   kurtosis time/sample us
+  0       2.2243e+00   5.8894e+01       14.7         164.16
+  1       4.2286e-03   3.8095e-03        7.4         478.67
+  2       1.0526e-03   1.9880e-03        6.8         938.26
+  3       2.6378e-04   1.0240e-03        6.6        1826.00
+  4       6.6393e-05   5.2393e-04        6.8        3627.16
+  value 58.90146 +- 0.00472   beta 2.00   alpha 0.95   MLMC cost (sum sqrt(V C))^2 = 5.1572e-04 s
+
+steps per sample (all estimators, plain / with tangent):  L0 1512 / 1627  L1 4536 / 4772  L2 9072 / 9256  L3 18144 / 18070  L4 36288 / 35427
+
+### rqmc bs digital 0 14
+RQMC, bs, digital K=100 (pays 100), level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              2.3259e+03       2.1084e+03       4.0927e-25
+  2              2.5540e+02       1.2809e+02       2.7554e-25
+  4              8.8933e+01       4.2139e+01       1.2998e-25
+  8              2.9502e+01       2.0185e+01       6.2552e-26
+  16             9.0857e+00       6.6104e+00       4.6326e-26
+  32             1.7103e+00       2.9932e+00       2.4019e-26
+  64             5.6118e-01       5.4828e-01       9.4883e-27
+  128            1.2248e-01       1.8287e-01       4.9901e-27
+  256            8.3508e-03       3.9629e-02       1.6644e-27
+  512            4.6973e-03       1.9734e-02       1.2915e-27
+  1024           2.0877e-03       9.1376e-03       6.5438e-27
+  2048           3.8057e-04       5.9569e-03       2.6237e-27
+  4096           1.3864e-04       3.6735e-04       8.2245e-28
+  8192           2.3786e-05       8.5187e-05       5.4396e-28
+  16384          7.0338e-06       3.4670e-05       1.9055e-28
+  hard                           mean 49.458349 +- 0.000469   variance slope in N (N >= 16) -2.01   time/sample 1.25 us   time x Var at N=16384: 1.438e-07
+  conditioned (#369 / #370 L3)   mean 49.457278 +- 0.001041   variance slope in N (N >= 16) -1.74   time/sample 1.70 us   time x Var at N=16384: 9.660e-07
+  smoothed (numerical smoothing) mean 49.458109 +- 0.000000   variance slope in N (N >= 16) -0.65   time/sample 1.33 us   time x Var at N=16384: 4.148e-30
+
+### rqmc lv digital 0 14
+RQMC, lv, digital K=100 (pays 100), level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              1.8881e+03       1.8171e+03       1.5718e+00
+  2              5.7464e+02       4.7191e+02       1.4264e+00
+  4              1.1801e+02       9.7994e+01       6.1037e-01
+  8              2.1521e+01       1.0786e+01       1.6383e-01
+  16             1.1402e+01       5.2364e+00       6.5884e-02
+  32             5.1931e+00       1.9108e+00       1.8779e-02
+  64             1.7726e+00       1.1349e+00       6.0846e-03
+  128            4.5429e-01       3.3114e-01       1.3713e-03
+  256            2.3368e-01       1.2792e-01       6.1951e-04
+  512            1.2248e-01       6.7081e-02       1.7621e-04
+  1024           6.8442e-02       1.7821e-02       6.4087e-05
+  2048           2.1136e-02       6.8977e-03       2.1857e-05
+  4096           1.3153e-02       2.8594e-03       5.3133e-06
+  8192           9.0705e-03       1.4813e-03       1.5314e-06
+  16384          2.4867e-03       5.7337e-04       5.4363e-07
+  hard                           mean 58.853656 +- 0.008815   variance slope in N (N >= 16) -1.18   time/sample 12.75 us   time x Var at N=16384: 5.193e-04
+  conditioned (#369 / #370 L3)   mean 58.865167 +- 0.004233   variance slope in N (N >= 16) -1.34   time/sample 13.49 us   time x Var at N=16384: 1.267e-04
+  smoothed (numerical smoothing) mean 58.862682 +- 0.000130   variance slope in N (N >= 16) -1.68   time/sample 127.54 us   time x Var at N=16384: 1.136e-06
+
+### rqmc heston digital 0 14
+RQMC, heston, digital K=100 (pays 100), level 0, 32 digitally shifted Sobol replicates (Brownian bridge)
+  Var[replicate mean] against the points N per replicate
+  N                    hard      conditioned         smoothed
+  1              1.5962e+03       1.3349e+03       7.4952e+02
+  2              7.2743e+02       6.9227e+02       3.3577e+02
+  4              3.0785e+02       3.2122e+02       2.2899e+02
+  8              1.8642e+02       1.6108e+02       7.5861e+01
+  16             8.7650e+01       8.1998e+01       2.8753e+01
+  32             2.4514e+01       2.1329e+01       1.1867e+01
+  64             9.9408e+00       1.0982e+01       4.9013e+00
+  128            5.7760e+00       6.1271e+00       1.9304e+00
+  256            2.5474e+00       2.7154e+00       1.1524e+00
+  512            1.5477e+00       1.4705e+00       4.4673e-01
+  1024           6.1337e-01       5.1249e-01       2.1534e-01
+  2048           2.0967e-01       1.5082e-01       9.2678e-02
+  4096           1.2521e-01       1.1406e-01       4.2754e-02
+  8192           5.6850e-02       4.3272e-02       2.1408e-02
+  16384          2.8447e-02       2.4808e-02       1.1938e-02
+  hard                           mean 65.037061 +- 0.029816   variance slope in N (N >= 16) -1.12   time/sample 3.50 us   time x Var at N=16384: 1.631e-03
+  conditioned (#369 / #370 L3)   mean 65.028802 +- 0.027843   variance slope in N (N >= 16) -1.16   time/sample 3.76 us   time x Var at N=16384: 1.530e-03
+  smoothed (numerical smoothing) mean 65.014560 +- 0.019315   variance slope in N (N >= 16) -1.13   time/sample 3.62 us   time x Var at N=16384: 7.080e-04
+
+### mlqmc digital euler 12 4
+MLQMC, local vol (skewed 5x3), digital K=100 (pays 100), log-Euler, 32 replicates x 4096 points a level
+
+hard
+  level        N Var      |E Y_l| time/sample us
+  0       5.3873e+01   5.8854e+01          12.59
+  1       6.6905e+01   3.0481e-02          37.79
+  2       4.6852e+01   5.0801e-03          75.14
+  3       2.2231e+01   1.2337e-02         149.59
+  4       1.5953e+01   1.0160e-02         297.30
+  value 58.88722   beta (QMC) 0.73   cost (sum sqrt(N Var C))^2 = 6.8747e-02 s
+
+conditioned (#369 / #370 L3)
+  level        N Var      |E Y_l| time/sample us
+  0       1.1712e+01   5.8864e+01          13.30
+  1       5.5609e+00   3.1685e-02          40.10
+  2       6.7801e+00   4.8344e-03          79.61
+  3       4.0826e+00   2.3002e-04         158.26
+  4       4.5730e+00   1.7197e-03         314.38
+  value 58.89887   beta (QMC) 0.16   cost (sum sqrt(N Var C))^2 = 1.2992e-02 s
+
+smoothed (numerical smoothing)
+  level        N Var      |E Y_l| time/sample us
+  0       2.1763e-02   5.8863e+01         126.09
+  1       4.6136e-02   1.9636e-02         379.20
+  2       2.4830e-02   1.0046e-02         755.19
+  3       2.6878e-02   5.4048e-03        1503.99
+  4       1.3723e-02   2.2454e-03        2991.06
+  value 58.90044   beta (QMC) 0.51   cost (sum sqrt(N Var C))^2 = 5.2598e-04 s
+
+### delta bs digital 200000
+Delta by a common-random-number bump of S0 (1e-04 relative), bs, digital K=100 (pays 100), level 0 (252 steps), 200000 paths
+  hard                           delta 1.92624 +- 0.21398   variance 9.1578e+03   kurtosis 2467.1   largest d^2 / sum d^2 0.012
+  conditioned (#369 / #370 L3)   delta 1.89380 +- 0.01357   variance 3.6831e+01   kurtosis 14.2   largest d^2 / sum d^2 0.000
+  smoothed (numerical smoothing) delta 1.89506 +- 0.00000   variance 1.4540e-12   kurtosis 18499962010939.9   largest d^2 / sum d^2 0.000
+
+### delta heston digital 200000
+Delta by a common-random-number bump of S0 (1e-04 relative), heston, digital K=100 (pays 100), level 0 (252 steps), 200000 paths
+  hard                           delta 1.99758 +- 0.21791   variance 9.4969e+03   kurtosis 2379.0   largest d^2 / sum d^2 0.012
+  conditioned (#369 / #370 L3)   delta 2.10306 +- 0.12121   variance 2.9383e+03   kurtosis 7144.0   largest d^2 / sum d^2 0.038
+  smoothed (numerical smoothing) delta 1.98931 +- 0.00432   variance 3.7273e+00   kurtosis 5.2   largest d^2 / sum d^2 0.000
+
+finished

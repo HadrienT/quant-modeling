@@ -392,6 +392,10 @@ if(QM_BUILD_CLI)
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
   target_link_libraries(qm_mlmc_conditional_bench PRIVATE quantModeling)
+  # Issue #374 lead 1: numerical smoothing (Bayer, Ben Hammouda & Tempone)
+  # against the hard payoff and the conditioned knock-outs, a study (WP 26).
+  add_executable(qm_numerical_smoothing_study benchmarks/numerical_smoothing_study.cpp)
+  target_link_libraries(qm_numerical_smoothing_study PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
