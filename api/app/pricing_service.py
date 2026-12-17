@@ -232,15 +232,17 @@ def _hard_threshold_greeks(
 def _fuzzy_self_referencing_flags(
     req: ScriptRequest, valuation_date, script: str, fixings: Dict
 ) -> List[Dict]:
-    """A warning when a fuzzy run tests a flag in the condition of an `if`
-    that resets it (#752, WP 26 § #743): `if alive = 1 and spot() >= b then
-    ... alive = 0`. Smoothed, the discrete test interpolates to the flag's
-    value and `and` is a min, so the reset removes min(alive, d) * alive
-    instead of d * alive: a redeemed path stays partly alive and keeps
-    paying, a bias of the order of the smoothing width rather than of its
-    square. The fact is the C++ analyzer's
-    (ScriptAnalysis::fuzzy_self_referencing_flags); a flag decided by call()
-    or exercise() alone stays crisp and is not reported."""
+    """A warning when a fuzzy run tests a variable, by a discrete
+    comparison, in the condition of an `if` that assigns it (#752, #755,
+    WP 26 § #743 and § #755): a flag, `if alive = 1 and spot() >= b then ...
+    alive = 0`, or a counter, `if n < 3 and spot() >= b then n = n + 1`.
+    Smoothed, the discrete test interpolates to the variable's value and
+    `and` is a min, so the `if` blends its assignment with the variable's
+    own degree: a redeemed path stays partly alive and keeps paying, a
+    counter steps short of its cap -- a bias of the order of the smoothing
+    width rather than of its square. The fact is the C++ analyzer's
+    (ScriptAnalysis::fuzzy_self_referencing_flags); a variable decided by
+    call() or exercise() alone stays crisp and is not reported."""
     if not req.fuzzy:
         return []
     flags = qm.validate_script(
@@ -250,18 +252,19 @@ def _fuzzy_self_referencing_flags(
         return []
     names = ", ".join(f"'{f}'" for f in flags)
     one = len(flags) == 1
-    which = f"the flag {names} is" if one else f"the flags {names} are"
+    which = f"the variable {names} is" if one else f"the variables {names} are"
     return [
         {
             "code": "fuzzy_self_referencing_flag",
             "severity": "warning",
             "message": (
                 f"Fuzzy smoothing is biased here: {which} tested in the "
-                f"condition of an if that also resets {'it' if one else 'them'}, "
-                "so the smoothed "
-                "price is off by an amount of the order of the smoothing width "
-                "(not of its square). Pay the flows times the flag (pays alive "
-                "* amount) and reset it under the spot's test alone; the "
+                f"condition of an if that also assigns {'it' if one else 'them'}, "
+                "so the smoothed price is off by an amount of the order of the "
+                "smoothing width (not of its square). For a flag, pay the flows "
+                "times the flag (pays alive * amount) and reset it under the "
+                "spot's test alone; for a counter, step it under the spot's test "
+                "alone and read it in an if that does not assign it. The "
                 "unsmoothed price is not affected."
             ),
         }

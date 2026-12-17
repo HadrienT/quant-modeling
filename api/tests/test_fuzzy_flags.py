@@ -6,7 +6,10 @@ redeemed path stays alive and goes on paying, a price bias of the order of
 the smoothing width rather than of its square. The library pays its flows
 times the flag instead (Savine, Modern Computational Finance, 2018, §6.3:
 payoff = alive * payoff), and product_templates refuses a template that
-writes the pattern (self_referencing_flags).
+writes the pattern: the C++ analyzer's fact
+(ScriptAnalysis::fuzzy_self_referencing_flags, through
+product_templates.fuzzy_self_referencing_flags), the one check the Scripting
+page's warning uses too (#752, #755).
 
 Why a static check rather than a measured |fuzzy - hard| < k se over the
 whole library: at their measured widths the second-order smoothing bias of
@@ -82,38 +85,49 @@ def _price(script, fuzzy=False, eps=1.0, seed=1, model="black_scholes", **kw):
     )
 
 
+def _flags(script):
+    return pt.fuzzy_self_referencing_flags(script, V)
+
+
 def test_no_library_script_tests_a_flag_in_the_if_that_resets_it():
-    for slug, t in pt.templates().items():
-        for code in (t.script, *(part for _, part in t.parts)):
-            assert pt.self_referencing_flags(code) == [], slug
+    for slug in pt.templates():
+        scripts = [pt.render(slug, {}, V)]
+        scripts += [part for _, part in pt.render_parts(slug, {}, V)]
+        for script in scripts:
+            assert _flags(script) == [], slug
 
 
-def test_the_lint_finds_the_pattern_and_nothing_else():
-    lint = pt.self_referencing_flags
+def test_the_check_finds_the_pattern_and_nothing_else():
     script = pt.render("athena-autocall", {}, V)
-    assert [f for f, _ in lint(_athena_before(script))] == ["alive"]
+    assert _flags(_athena_before(script)) == ["alive"]
     # nested: the flag tested by an outer `if`, reset by an inner one
-    assert [
-        f
-        for f, _ in lint(
-            "    ki = 0\n    if ki = 0 then\n        if spot() < 70 then ki = 1 endIf\n    endIf\n"
-        )
-    ] == ["ki"]
-    # keywords and names in any case; comments ignored
-    assert [f for f, _ in lint("    a = 1\n    IF A = 1 THEN a = 0 ENDIF\n")] == ["a"]
+    assert _flags(
+        "2026-07-01\n    ki = 0\n"
+        "2026-12-01\n    if ki = 0 then\n        if spot() < 70 then ki = 1 endIf\n"
+        "    endIf\n"
+        "2027-06-01\n    if ki = 1 then pays spot() endIf\n"
+    ) == ["ki"]
+    # comments ignored
     assert (
-        lint(
-            "    a = 1\n    # if a = 1 then a = 0 endIf\n    if a = 1 then pays 1 endIf\n"
+        _flags(
+            "2026-07-01\n    a = 1\n    # if a = 1 then a = 0 endIf\n"
+            "2026-12-01\n    if spot() > 100 then a = 0 endIf\n"
+            "2027-06-01\n    if a = 1 then pays 1 endIf\n"
         )
         == []
     )
     # a running maximum is no flag: smoothed, it is a smoothed max, whose
     # bias is of the width's square
     assert (
-        lint("    best = spot()\n    if spot() > best then best = spot() endIf\n") == []
+        _flags(
+            "2026-07-01\n    best = spot()\n"
+            "2026-12-01\n    if spot() > best then best = spot() endIf\n"
+            "2027-06-01\n    pays best\n"
+        )
+        == []
     )
     # the flag reset under the spot's test alone, tested elsewhere: fine
-    assert lint(script) == []
+    assert _flags(script) == []
 
 
 def test_a_template_with_the_pattern_is_refused():
@@ -127,10 +141,10 @@ def test_a_template_with_the_pattern_is_refused():
 def test_the_assistants_examples_reset_no_flag_inside_its_own_test():
     # The issuer-callable note's `called` is set under call(), a crisp
     # decision in fuzzy mode too (FuzzyEvaluator::push_condition): it never
-    # takes an interior value, so its `if called = 0` blends nothing.
+    # takes an interior value, so its `if called = 0` blends nothing, and
+    # the analyzer does not report it.
     for title, script in EXAMPLES.items():
-        flags = {f for f, _ in pt.self_referencing_flags(script)}
-        assert flags <= {"called"}, title
+        assert _flags(script) == [], title
 
 
 @pytest.mark.parametrize(
