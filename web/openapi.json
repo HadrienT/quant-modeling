@@ -13536,6 +13536,37 @@
         "title": "StatementRow",
         "type": "object"
       },
+      "StrategyChatRequest": {
+        "description": "One turn of the strategy assistant. The conversation lives in the\nbrowser: the client sends the whole history each time, plus the script it\nholds, so a follow-up (\"make it quarterly\") changes that script.",
+        "properties": {
+          "current_script": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Script"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "StrategyChatRequest",
+        "type": "object"
+      },
       "StrategyReportResponse": {
         "description": "`strategy_report()` of the wheel, reshaped only: dates into strings,\nNaN into null, the sections into a list in the engine's order.",
         "properties": {
@@ -13744,17 +13775,17 @@
           }
         },
         "required": [
+          "bootstrap_replications",
+          "mean_block_length",
+          "seed",
+          "newey_west_lags",
           "method",
           "lookback",
           "rebalance",
           "start",
           "end",
           "initial_capital",
-          "proportional_cost_bps",
-          "bootstrap_replications",
-          "mean_block_length",
-          "seed",
-          "newey_west_lags"
+          "proportional_cost_bps"
         ],
         "title": "StrategyRequest",
         "type": "object"
@@ -13873,6 +13904,244 @@
           "compute_ms"
         ],
         "title": "StrategyResponse",
+        "type": "object"
+      },
+      "StrategyScriptRequest": {
+        "description": "A script and the data it runs on. The script declares everything a\nstrategy request's method fields say, its costs and execution included.",
+        "properties": {
+          "bootstrap_replications": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Bootstrap Replications",
+            "type": "integer"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "factor_dataset": {
+            "default": "ff3",
+            "enum": [
+              "ff3",
+              "ff5"
+            ],
+            "title": "Factor Dataset",
+            "type": "string"
+          },
+          "initial_capital": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000000.0,
+            "title": "Initial Capital",
+            "type": "number"
+          },
+          "mean_block_length": {
+            "maximum": 250.0,
+            "minimum": 1.0,
+            "title": "Mean Block Length",
+            "type": "number"
+          },
+          "newey_west_lags": {
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Newey West Lags",
+            "type": "integer"
+          },
+          "script": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "title": "Script",
+            "type": "string"
+          },
+          "seed": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "start": {
+            "description": "First day the strategy is invested",
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "tickers": {
+            "description": "2 to 30 tickers for a script on 'universe all'; empty for 'universe sp500_members'.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Tickers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bootstrap_replications",
+          "mean_block_length",
+          "seed",
+          "newey_west_lags",
+          "script",
+          "start",
+          "end",
+          "initial_capital"
+        ],
+        "title": "StrategyScriptRequest",
+        "type": "object"
+      },
+      "StrategyScriptResponse": {
+        "properties": {
+          "allocations": {
+            "$ref": "#/components/schemas/Allocations"
+          },
+          "benchmark": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "benchmark_ticker": {
+            "title": "Benchmark Ticker",
+            "type": "string"
+          },
+          "buy_and_hold": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "canonical": {
+            "title": "Canonical",
+            "type": "string"
+          },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          },
+          "conventions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Conventions",
+            "type": "object"
+          },
+          "cost_summary": {
+            "$ref": "#/components/schemas/CostSummary"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DataRead"
+          },
+          "dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineBuild"
+          },
+          "equal_weight": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "factor_regression": {
+            "$ref": "#/components/schemas/FactorRegression"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamilyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fingerprint": {
+            "description": "SHA-256 of the canonical form, the title left out.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "first_decision": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Decision"
+          },
+          "gross": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Run"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFlag"
+            },
+            "title": "Quality",
+            "type": "array"
+          },
+          "read_back": {
+            "description": "Generated by the engine from the script, never by an LLM.",
+            "title": "Read Back",
+            "type": "string"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          },
+          "sharpe_difference": {
+            "$ref": "#/components/schemas/SharpeDifference"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tickers",
+            "type": "array"
+          },
+          "warm_up": {
+            "title": "Warm Up",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tickers",
+          "dates",
+          "strategy",
+          "gross",
+          "equal_weight",
+          "buy_and_hold",
+          "benchmark",
+          "benchmark_ticker",
+          "allocations",
+          "cost_summary",
+          "sharpe_difference",
+          "factor_regression",
+          "conventions",
+          "quality",
+          "rules",
+          "data",
+          "engine",
+          "compute_ms",
+          "script",
+          "fingerprint",
+          "canonical",
+          "read_back",
+          "warm_up",
+          "first_decision"
+        ],
+        "title": "StrategyScriptResponse",
         "type": "object"
       },
       "StressRequest": {
@@ -17750,6 +18019,69 @@
         ]
       }
     },
+    "/api/assistant/strategy/chat": {
+      "post": {
+        "description": "A sentence becomes a quant-backtest strategy script, checked by the\nengine and read back by it; or a question, when the sentence leaves a\nchoice open (issue 622). The model never runs anything.",
+        "operationId": "strategy_chat",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "text/event-stream of StrategyChatEvent payloads (api/app/assistant/strategy/schemas.py)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "`rate_limited`: the assistant slots are busy, retry. `anonymous_quota_exhausted`: a visitor who is not signed in has used the day's free questions, sign in."
+          }
+        },
+        "summary": "Strategy Chat Endpoint",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "operationId": "api_login",
@@ -18489,6 +18821,43 @@
           }
         },
         "summary": "Backtest Risk Model",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/script": {
+      "post": {
+        "operationId": "backtest_script",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyScriptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "A datum is missing, or the engine refuses the request."
+          },
+          "503": {
+            "description": "The market data store is unreachable."
+          }
+        },
+        "summary": "Backtest Script",
         "tags": [
           "backtest"
         ]

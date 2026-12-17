@@ -122,19 +122,26 @@ def _window(start: date, lookback: int) -> date:
 
 
 def _read(req: s._Window, lookback: int) -> _Inputs:
-    first = _window(req.start, lookback)
+    return read_from(
+        _window(req.start, lookback), req.start, req.end, req.universe, req.tickers
+    )
+
+
+def read_from(
+    first: date, start: date, end: date, universe_name: str, chosen: list[str]
+) -> _Inputs:
+    """Read from `first` (the warm-up before `start`) to `end`: the chosen
+    tickers, or every S&P 500 member of the window with its membership."""
     universe = None
-    if req.universe == "sp500":
-        tickers, spells = mkt.sp500_members(first, req.end)
-        market = mkt.market(tickers, first, req.end)
+    if universe_name == "sp500":
+        tickers, spells = mkt.sp500_members(first, end)
+        market = mkt.market(tickers, first, end)
         universe = mkt.membership(market, spells)
     else:
-        market = mkt.market(req.tickers, first, req.end)
-    start_index = int(np.searchsorted(market.dates, np.datetime64(req.start)))
+        market = mkt.market(chosen, first, end)
+    start_index = int(np.searchsorted(market.dates, np.datetime64(start)))
     if len(market.dates) - start_index < 60:
-        raise mkt.MissingData(
-            f"Fewer than 60 trading days between {req.start} and {req.end}."
-        )
+        raise mkt.MissingData(f"Fewer than 60 trading days between {start} and {end}.")
     annual = mkt.annual_cash_rate(market.dates)
     return _Inputs(
         market=market,
@@ -216,7 +223,7 @@ def _quality(flags: list[dict], tickers: tuple[str, ...]) -> list[s.QualityFlag]
 
 
 def _factor_regression(
-    req: s.StrategyRequest, dates: np.ndarray, returns: np.ndarray
+    req: s.Inference, dates: np.ndarray, returns: np.ndarray
 ) -> tuple[s.FactorRegression, str]:
     """On the days the factors exist for: French's library is published with
     a lag, so the regression window ends before the run does. The excess
@@ -276,6 +283,20 @@ def allocate(req: s.StrategyRequest) -> tuple[_Inputs, np.ndarray, str, dict]:
 def run_strategy(req: s.StrategyRequest) -> s.StrategyResponse:
     began = time.perf_counter()
     inputs, benchmark, benchmark_print, result = allocate(req)
+    return respond(req, inputs, benchmark, benchmark_print, result, began)
+
+
+def respond(
+    req: s.Inference,
+    inputs: _Inputs,
+    benchmark: np.ndarray,
+    benchmark_print: str,
+    result: dict,
+    began: float,
+) -> s.StrategyResponse:
+    """The strategy response of an allocation run, whether its method came
+    from the request's fields (`run_strategy`) or from a strategy script
+    (`script.py`): the comparison points, the metrics and their intervals."""
     market = inputs.market
 
     # Returns are on the days after the book opens.

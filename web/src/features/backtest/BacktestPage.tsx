@@ -9,6 +9,7 @@ import {
 	TabsTrigger,
 } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
+import { ScriptSection } from "./assistant/ScriptSection";
 import { BacktestControls } from "./BacktestControls";
 import { CostPanel } from "./CostPanel";
 import { DataPanel } from "./DataPanel";
@@ -36,10 +37,11 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number];
 
-/** The page's sections (WP 24): a strategy on history, a hedge in a
- * simulated world. */
+/** The page's sections (WP 24): a strategy on history, the same from a
+ * sentence (the strategy assistant, issue 622), a hedge in a simulated world. */
 const VIEWS = [
 	["strategy", "Strategy"],
+	["script", "Script"],
 	["hedging", "Hedging"],
 	["risk", "Risk model"],
 ] as const;
@@ -100,6 +102,12 @@ export default function BacktestPage() {
 				<HedgingSection />
 			) : section === "risk" ? (
 				<RiskModelSection />
+			) : section === "script" ? (
+				universe.data ? (
+					<ScriptSection view={view} last={last} />
+				) : (
+					<ChartSkeleton />
+				)
 			) : (
 				<>
 					{universe.error ? (

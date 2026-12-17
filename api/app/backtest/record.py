@@ -24,6 +24,7 @@ from ..audit.payloads import (
 from ..request_context import current_ip_hash
 from ..valuation import value_hash
 from . import engine, market  # noqa: F401 — market: re-exported for the router
+from . import script
 from . import schemas as s
 
 EVENT_TYPE = "backtest.run"
@@ -138,6 +139,9 @@ KINDS: dict[str, tuple[type[BaseModel], Callable, Callable]] = {
     "hedging": (_hedging_request(), _run_hedging, _hedging_headline),
     "risk_model": (_risk_model_request(), _run_risk_model, _risk_model_headline),
     "report": (s.StrategyRequest, _run_report, _report_headline),
+    # A strategy script (issue #622): the request holds the script itself,
+    # whose fingerprint is the strategy's identity.
+    "script": (script.StrategyScriptRequest, script.run_script, _strategy_headline),
 }
 
 

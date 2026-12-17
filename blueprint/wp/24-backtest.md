@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -192,3 +192,55 @@ sont déjà derrière des options éteintes par défaut ; le lot B0 de l'autre d
 vérifie que cela suffit. Si la lib ne se configure pas hors de la racine, ou
 n'expose pas de cible utilisable, la correction se fait ici, par une issue
 référencée des deux côtés.
+
+## § #622 — The strategy assistant and the script runs
+
+**Status: done** (issue #622). What remains is issue #734 (tables a script may
+read that this page does not hand over yet) and the trial ledger (#623).
+
+A researcher describes a strategy in a sentence, in the **Script** section of
+`/backtest`; the assistant writes it in quant-backtest's strategy language
+(B11, `~/quant-backtest/blueprint/wp/B11-strategy-language.md`), the engine
+checks it and reads it back, and the user runs it once they agree with the
+read-back. The model is outside the deterministic boundary (B11 §2): it writes
+text, never weights, and never runs anything.
+
+| Piece | Where |
+|---|---|
+| Loop: draft, check, repair (three drafts at most), or ask | `api/app/assistant/strategy/agent.py` |
+| Prompt: the grammar and the catalogue read from `strategy_grammar()`, the rules, nine examples | `api/app/assistant/strategy/prompt.py` |
+| Route `POST /api/assistant/strategy/chat` (SSE), sharing the scripting assistant's model, configuration, status, slots and visitors' daily allowance | `api/app/routers/assistant.py` |
+| Run `POST /api/backtest/script`: the strategy route's response plus the script, its fingerprint, canonical form, read-back and warm-up; a `backtest.run` event of kind `script`, replayed like the others | `api/app/backtest/script.py` |
+| Page: chat, question options, script with the engine's read-back, a confirmation box before **Run**, then the Performance, Costs, Significance and Data tabs | `web/src/features/backtest/assistant/` |
+
+**The checks, all deterministic.** A script the model writes is shown only
+after (1) `validate_strategy` with this page's account (no short selling, no
+borrowing), every error located by line and column and fed back to the model;
+(2) `script.page_support`: a universe this page reads (`sp500_members`, the
+S&P 500 membership at each date, or `all`, the Strategy section's tickers) and
+no table it does not read yet (factors, fundamentals, groups, futures:
+#734); (3) **provenance**, ADR-013 made checkable: the `universe` line and
+every call of an operator with a parameter that has no default and a `paper`
+in the registry (`momentum`'s lookback and skip, `reversal`'s horizon, ...)
+carry a `# user: name="..."` comment quoting the user's own words, found in what
+they wrote. A value the model cannot quote is one it chose: the repair message
+tells it to ask instead. Comments do not move the fingerprint (B11 §5).
+
+**Ambiguity is a question**, a `question` event with up to four options (the
+paper's choices for a named signal), answered with one tap. The read-back
+shown under the script is `describe_strategy`'s, never the model's.
+
+**Equivalence measured.** The Strategy section's default-shaped request
+(minimum variance, 120 days, monthly, cap 50%, 5 bp) written as a script gives
+the same book, comparison points and weights to the bit
+(`api/tests/test_backtest_script.py`), as B11 §7 promises.
+
+**Tests.** `api/tests/test_strategy_assistant.py` (fake model, the real
+engine): every prompt example validates, is runnable here and quotes its
+sentence; the catalogue in the prompt is the engine's; happy path; retry with
+located errors; bounded retries; question on ambiguity; a defaulted paper value
+sent back to ask; the shared visitor allowance; metadata-only audit event.
+`web/src/features/backtest/assistant/strategyAssistant.integration.test.tsx`:
+nothing runs before the read-back is confirmed. The Anthropic API is never
+called in tests.
+

@@ -11,7 +11,7 @@ asks for.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -192,7 +192,7 @@ class BacktestRunPayload(BaseModel):
     These events are also the journal of the configurations tried on a
     universe and a period, which the deflated Sharpe ratio counts."""
 
-    kind: str  # "strategy" | "validation" | "hedging" | "risk_model" | "report"
+    kind: str  # "strategy" | "validation" | "hedging" | "risk_model" | "report" | "script"
     request: dict[str, Any]
     request_hash: str
     fingerprints: dict[str, str]
@@ -231,6 +231,9 @@ class AssistantChatPayload(BaseModel):
     duration_ms: float
     scripts_proposed: int
     scripts_valid: int
+    #: Which assistant answered: the payoff-scripting one, or the backtest
+    #: strategy one (issue #622). Added with a default: version 1 still reads.
+    assistant: Literal["scripting", "strategy"] = "scripting"
 
 
 # ── admin.site_pages ─────────────────────────────────────────────────────────
