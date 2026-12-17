@@ -6395,6 +6395,11 @@ export interface components {
          *     its price depends on -- never a numerical estimate.
          */
         ScriptAnalysis: {
+            /**
+             * Fuzzy Self Referencing Flags
+             * @description Flags (variables only ever set to a number) that a fuzzy run tests in the condition of an `if` which also assigns them: smoothed, the reset blends with the flag's own degree, a bias of the order of the width. A flag decided by call() / exercise() alone stays crisp and is not listed.
+             */
+            fuzzy_self_referencing_flags?: string[];
             /** N Underlyings */
             n_underlyings: number;
             /** Nonlinear In Spot */

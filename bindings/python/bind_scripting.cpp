@@ -863,6 +863,12 @@ static py::dict validate_script(const std::string &script,
     analysis["knock_out"] = a.knock_out;
     analysis["knock_outs_on_thresholds"] = a.knock_outs_on_thresholds;
     analysis["path_dependent"] = a.path_dependent;
+    // The flags a fuzzy run tests in the `if` that resets them, by name
+    // (#752): the API warns when the request runs fuzzy.
+    py::list self_referencing;
+    for (const std::size_t slot : a.fuzzy_self_referencing_flags)
+        self_referencing.append(product.variable_names().at(slot));
+    analysis["fuzzy_self_referencing_flags"] = self_referencing;
 
     // The flows the past events paid (undiscounted, at their dates): an
     // expired product's settlement (WP 36).
