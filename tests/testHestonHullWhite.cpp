@@ -450,11 +450,11 @@ namespace quantModeling
         }
     }
 
-    TEST(HestonHullWhite, TimeStepErrorIsFirstOrder)
+    TEST(HestonHullWhite, TimeStepErrorConvergesFasterThanFirstOrder)
     {
         // The equity-variance step's error against the exact price (the Lewis
         // oracle, rho_{S,r} = rho_{v,r} = 0), Feller satisfied: halving the
-        // step at least halves it. Measured 2026-12-13 by simulation (2^22
+        // step more than halves it. Measured 2026-12-13 by simulation (2^22
         // paths, standard error 0.0034): -0.039, -0.032, -0.015, -0.0083 at
         // 1, 1/2, 1/4, 1/8 years, read as a slope of 1. Rao-Blackwellised
         // (conditional_price, issue 733; standard errors 0.0002 to 0.0007)
@@ -462,10 +462,14 @@ namespace quantModeling
         // -0.0003 from 1 to 1/32 years: from 1/2 on they fall faster than
         // first order (slope 1.50 on 1/2 to 1/8 at 2^20 paths, 1.57 on
         // another seed), the yearly step being before the asymptotic
-        // regime. Hence the bounds: at least first order, below the second
-        // order of QE's own one-step variance error (dt^3 a step, WP 34
-        // §10). Engine runs at 2^25 Sobol paths agree (-0.0068 +- 0.0017 and
-        // -0.0017 +- 0.0021 at 1/8 on two seeds).
+        // regime. Engine runs at 2^25 Sobol paths agree (-0.0068 +- 0.0017
+        // and -0.0017 +- 0.0021 at 1/8 on two seeds). The bounds come from
+        // the slope's spread over 16 seeds of this test (101 to 116,
+        // 2026-12-17): 1.41 to 1.76, mean 1.54, standard deviation 0.12;
+        // [1.25, 1.85] is about 2.5 standard deviations either side
+        // (maintainer's choice, issue 722), above first order and below
+        // the second order of QE's own one-step variance error (dt^3 a
+        // step, WP 34 §10).
         const Date T = kToday + 3650;
         const orc::HestonHullWhiteOracle oracle{100.0 * std::exp(-0.01 * 10.0), 10.0, std::exp(-0.045 * 10.0),
                                                 0.04, 1.5, 0.04, 0.3, -0.5, 0.05, 0.03};
@@ -484,8 +488,8 @@ namespace quantModeling
         }
         const double slope = log_log_slope(dts, errs);
         std::cout << "[hhw] log-log slope " << slope << "\n";
-        EXPECT_GT(slope, 0.75);
-        EXPECT_LT(slope, 2.0);
+        EXPECT_GT(slope, 1.25);
+        EXPECT_LT(slope, 1.85);
     }
 
     TEST(HestonHullWhite, CorrelatedTimeStepErrorIsFirstOrderWithFellerViolated)
