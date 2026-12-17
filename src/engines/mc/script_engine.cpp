@@ -1295,14 +1295,14 @@ namespace quantModeling
                                                                              std::size_t n_paths, std::uint64_t seed,
                                                                              std::string &why, double rel_spot_bump,
                                                                              double vol_bump, int max_gpus,
-                                                                             bool vibrato)
+                                                                             bool vibrato, bool jumps_measured)
     {
         if (!(rel_spot_bump > 0.0) || !(vol_bump > 0.0))
             throw InvalidInput("second-order risks: the bumps must be positive");
         // A payoff that jumps has a pathwise delta of 0 on every path, and so
         // a bumped one: the second order would read 0 +- 0, a wrong number
         // shown as an exact one.
-        if (!vibrato && product.analysis().spot_comparison && !product.program().fuzzy)
+        if (!vibrato && !jumps_measured && product.analysis().spot_comparison && !product.program().fuzzy)
         {
             why = "the payoff jumps where the script compares the spot to a level, and a pathwise delta (so its "
                   "bump) sees none of the jump: tick fuzzy, or write the digital with lastStepDigital";
@@ -1642,10 +1642,19 @@ namespace quantModeling
     std::optional<ScriptSecondOrderResults> simulate_script_second_order(const ScriptedProduct<Real> &product,
                                                                          const ISimulationModel<Real> &model,
                                                                          std::size_t n_paths, std::uint64_t seed,
-                                                                         std::string &why)
+                                                                         std::string &why, bool jumps_measured)
     {
         if (!(product.analysis().spot_comparison && !product.program().fuzzy))
             return simulate_script_second_order_gpu(product, model, n_paths, seed, why);
+        if (jumps_measured)
+        {
+            std::optional<ScriptSecondOrderResults> so =
+                simulate_script_second_order_gpu(product, model, n_paths, seed, why, 1e-2, 2.5e-3, 0, false, true);
+            if (so)
+                so->method += "; the payoff jumps where it compares the spot, and the bump differentiates the "
+                              "hard adjoint, whose share of the jumps was measured to be below its error";
+            return so;
+        }
         // A payoff that jumps: Vibrato, on the GPU when it can take it (the
         // same checks first), else on the CPU.
         {

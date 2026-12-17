@@ -377,7 +377,10 @@ def _fix_past(
 
 
 def _price_multi_asset(
-    req: ScriptRequest, library: bool = False, start_today: bool = False
+    req: ScriptRequest,
+    library: bool = False,
+    start_today: bool = False,
+    jumps_measured: bool = False,
 ) -> PricingResponse:
     """A script reading spot(0), spot(1)...: each asset on the Dupire surface
     of its stored chain when every one has one (local vol, drivers
@@ -550,6 +553,7 @@ def _price_multi_asset(
             importance_sampling=req.importance_sampling,
             milstein=req.milstein,
             second_order=req.second_order and req.greeks_method == "aad",
+            second_order_jumps_measured=jumps_measured,
             terms_as_parameters=library,
             historical_fixings=fixings,
             # a seasoned product: a past exercise date is a right not used
@@ -1712,12 +1716,16 @@ def _price_library_script(
             return _last_step_fallback(req, template, script, fields, start_today)
         eps = None  # lastStepDigital's own greeks
     if eps is None or req.greeks_method != "aad" or asked:
+        measured = (
+            template.greeks == "unsmoothed" and req.greeks_method == "aad" and not asked
+        )
         r = price_script(
             ScriptRequest(script=script, **fields),
             library=True,
             start_today=start_today,
+            jumps_measured=measured,
         )
-        if template.greeks == "unsmoothed" and req.greeks_method == "aad" and not asked:
+        if measured:
             return _unsmoothed_measured(r)
         return r
     width = _smoothing_width(req, template, script, fields, start_today)
@@ -2283,6 +2291,7 @@ def price_script(
     library: bool = False,
     start_today: bool = False,
     greeks_only: bool = False,
+    jumps_measured: bool = False,
 ) -> PricingResponse:
     """Choose the model (req.model, or the one the script needs for 'auto'),
     calibrate what it needs from the database, then price.
@@ -2300,19 +2309,28 @@ def price_script(
     price run _qe_price_euler_risks would add: its price and discretisation
     bias, a run at halved steps and one at the steps, were discarded (issue
     #419). The response's price is then the adjoint run's, with no
-    discretisation bias."""
+    discretisation bias.
+
+    `jumps_measured`: a library product whose jumps were measured to cost
+    its hard adjoint less than its error (`# greeks: unsmoothed`): its
+    second order bumps that adjoint rather than being refused (WP 26
+    § #744)."""
     from . import market_snapshot, stochastic_vol
 
     if req.precision is not None:
         return precision.price_to_precision(
             req,
             lambda r: price_script(
-                r, library=library, start_today=start_today, greeks_only=greeks_only
+                r,
+                library=library,
+                start_today=start_today,
+                greeks_only=greeks_only,
+                jumps_measured=jumps_measured,
             ),
             _market_quotes(req),
         )
     if req.underlyings is not None:
-        return _price_multi_asset(req, library, start_today)
+        return _price_multi_asset(req, library, start_today, jumps_measured)
 
     market_warnings: List[Dict] = []
     valuation_date = req.valuation_date
@@ -2577,6 +2595,7 @@ def price_script(
                 curve_factor_sigma=factor_sigma,
                 milstein=req.milstein,
                 second_order=second_order,
+                second_order_jumps_measured=jumps_measured,
                 terms_as_parameters=library,
                 historical_fixings=fixings,
                 past_rights_unexercised=getattr(req, "historical_fixings", None)
