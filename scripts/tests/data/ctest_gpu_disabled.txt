@@ -1,0 +1,24 @@
+Test project /repo/build-cuda
+ 96/155 Test #2270: GpuMultiAssetLocalVolTest.SecondOrderGammaMatrixIsMargrabes ........................   Passed    0.67 sec
+        Start 2271: GpuMultiAssetLocalVolTest.SecondOrderRowsAreTheTapesBumps
+ 97/155 Test #2271: GpuMultiAssetLocalVolTest.SecondOrderRowsAreTheTapesBumps ..........................   Passed    8.35 sec
+        Start 2272: GpuMultiAssetLocalVolTest.SecondOrderOfOneAssetIsTheGamma
+ 98/155 Test #2272: GpuMultiAssetLocalVolTest.SecondOrderOfOneAssetIsTheGamma ..........................   Passed    0.73 sec
+        Start 2273: GpuMultiAssetLocalVolTest.SecondOrderBumpSizeOnMargrabe
+ 99/155 Test #2273: GpuMultiAssetLocalVolTest.SecondOrderBumpSizeOnMargrabe ............................***Not Run (Disabled)   0.00 sec
+        Start 2274: GpuSobolIsTest.SobolLibraryUnderBlackScholes
+100/155 Test #2274: GpuSobolIsTest.SobolLibraryUnderBlackScholes .......................................   Passed    4.85 sec
+        Start 2275: GpuSobolIsTest.SobolLibraryUnderLocalVol
+101/155 Test #2275: GpuSobolIsTest.SobolLibraryUnderLocalVol ...........................................   Passed    7.17 sec
+        Start 2276: GpuSobolIsTest.SobolLibraryUnderHeston
+102/155 Test #2276: GpuSobolIsTest.SobolLibraryUnderHeston .............................................   Passed   10.49 sec
+
+100% tests passed out of 6
+
+Label Time Summary:
+gpu    = 566.50 sec*proc (7 tests)
+
+Total Test time (real) = 566.76 sec
+
+The following tests did not run:
+	2273 - GpuMultiAssetLocalVolTest.SecondOrderBumpSizeOnMargrabe (Disabled)
