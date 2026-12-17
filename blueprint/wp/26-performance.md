@@ -4215,3 +4215,58 @@ Under Black-Scholes the smoothed digital is the closed form (zero variance).
 **Caveats.** The prototype is the CPU, one surface (the skewed 5 × 3, not SPY's grid), one Heston parameter set, equal time steps; its times are not the library's kernels'. The Newton route's GPU cost (a Newton loop of varying length per path, 17 path replays regenerated from the Sobol index) is the open question of #748, measured there before any switch. The quadrature's bias (6e-7 relative for the up-and-out at 8 nodes) is the only approximation: #748 makes it unbiased with a correction on a fraction of the paths (64 nodes against 8), so the precision rule holds.
 
 Run (CPU, 5 threads by default, `QM_NS_THREADS`): `qm_numerical_smoothing_study mlmc ko euler 100000 4`, `... mlqmc phoenix before 12 6`, `... rqmc heston digital 0 14`, `... delta heston ko 200000`, `... bias phoenix 20000`, `... check lv phoenix 200000` (each prints its table; `QM_NS_NODES`, `QM_NS_TOL`, `QM_NS_ADAPTIVE`). The equal-error extrapolation: `benchmarks/numerical_smoothing_equal_error.py <output> "<### header>" 0.002 0.0001`. Output of the runs of 2026-12-17: `benchmarks/results/2026-12-17-374-numerical-smoothing.txt`.
+
+## § #752. A user's script warned when a fuzzy run resets a flag inside its own test (2026-12-17)
+
+WP 26 § #743 (branch `batch16/743-athena-fuzzy-flag`) measured the bias of
+`if alive = 1 and spot() >= b then ... alive = 0` under the fuzzy evaluator:
+the discrete test `alive = 1` interpolates to `alive`
+(`DomainProcessor::discrete_band`), `and` is a min, and the `if` blends what
+its branches assign with the condition's degree, so the reset removes
+`min(alive, d) * alive` instead of `d * alive`: a bias of the order of the
+width (athena, Black-Scholes: +0.86 / +2.81 / +8.90 at 0.3 / 1 / 3 %), where
+the writing as Savine's smoothed barrier (Modern Computational Finance, 2018,
+§6.3: the flows paid times the flag) is of the width's square. #743 checks
+the library's templates with a Python token lint; a script typed on the
+Scripting page had no check.
+
+**The fact.** `ScriptAnalysis::fuzzy_self_referencing_flags`
+(`scripting/visitors/script_analyzer.hpp`, `detail::FuzzyFlagScan`), read
+off the parsed script after `DomainProcessor`, lists the flags such that:
+
+- the variable is only ever set to a number (every event, the historical
+  ones too);
+- an `if`'s condition holds an *interpolated* discrete comparison reading it
+  (`discrete` with `discrete_eps > 0`, not folded) -- exactly the
+  comparisons `FuzzyEvaluator::comparison` ramps;
+- that `if`'s branches assign it, directly or in a nested `if`;
+- the variable can hold an interior value in a fuzzy run: some future
+  assignment sits under a condition whose degree can be interior, or reads
+  such a variable (a greatest fixpoint, so a flag that guards its own
+  crisp reset stays crisp). A condition is crisp when `FuzzyEvaluator`
+  pushes 0 or 1: `exercise()` / `call()` (`push_condition`), a folded
+  comparison, a discrete one on crisp variables, and `and` / `or` / `not`
+  of crisp ones; any other comparison is smoothed. Historical events are
+  replayed by the hard evaluator and blur nothing.
+
+So the issuer-callable note's `called` (set under `call()` alone) is not
+reported, a running maximum (`best = spot()`, no flag, no discrete test) is
+not, and `if done = 0 then if spot() < 90 and exercise(...) then done = 1`
+is (the `and` with a smoothed test makes `done` interior).
+
+**Where it shows.** The binding's `validate_script` analysis carries it by
+name (`fuzzy_self_referencing_flags`, also in the `/script/validate`
+schema); `pricing_service._fuzzy_self_referencing_flags` adds the warning
+`fuzzy_self_referencing_flag` to a scripting pricing response whose request
+runs fuzzy (single- and multi-asset routes), shown by the Scripting page's
+existing warning list (`ModelWarnings`). Prices are not changed: the hard
+run has nothing to smooth, and the fuzzy run is priced as asked.
+
+**Scope.** A counter (`n = n + 1`) tested in the `if` that increments it is
+blended the same way but is no flag by the definition above, as in #743's
+lint; it is left out. The C++ fact can replace #743's
+`product_templates.self_referencing_flags`: `parse` would call
+`qm.validate_script` on the rendered template and refuse a non-empty list
+(the one parser instead of a token scan); tests:
+`tests/testScriptAnalysis.cpp` (`ScriptAnalysis.*Flag*`),
+`api/tests/test_fuzzy_self_referencing_flag.py`.

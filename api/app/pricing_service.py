@@ -211,6 +211,45 @@ def _hard_threshold_greeks(
     ]
 
 
+def _fuzzy_self_referencing_flags(
+    req: ScriptRequest, valuation_date, script: str, fixings: Dict
+) -> List[Dict]:
+    """A warning when a fuzzy run tests a flag in the condition of an `if`
+    that resets it (#752, WP 26 § #743): `if alive = 1 and spot() >= b then
+    ... alive = 0`. Smoothed, the discrete test interpolates to the flag's
+    value and `and` is a min, so the reset removes min(alive, d) * alive
+    instead of d * alive: a redeemed path stays partly alive and keeps
+    paying, a bias of the order of the smoothing width rather than of its
+    square. The fact is the C++ analyzer's
+    (ScriptAnalysis::fuzzy_self_referencing_flags); a flag decided by call()
+    or exercise() alone stays crisp and is not reported."""
+    if not req.fuzzy:
+        return []
+    flags = qm.validate_script(
+        script, valuation_date.isoformat(), req.day_count, historical_fixings=fixings
+    )["analysis"]["fuzzy_self_referencing_flags"]
+    if not flags:
+        return []
+    names = ", ".join(f"'{f}'" for f in flags)
+    one = len(flags) == 1
+    which = f"the flag {names} is" if one else f"the flags {names} are"
+    return [
+        {
+            "code": "fuzzy_self_referencing_flag",
+            "severity": "warning",
+            "message": (
+                f"Fuzzy smoothing is biased here: {which} tested in the "
+                f"condition of an if that also resets {'it' if one else 'them'}, "
+                "so the smoothed "
+                "price is off by an amount of the order of the smoothing width "
+                "(not of its square). Pay the flows times the flag (pays alive "
+                "* amount) and reset it under the spot's test alone; the "
+                "unsmoothed price is not affected."
+            ),
+        }
+    ]
+
+
 def _user_choice(model: str) -> Dict:
     return {
         "requested": model,
@@ -505,6 +544,7 @@ def _price_multi_asset(
         )
     result["warnings"] = (
         _hard_threshold_greeks(req, valuation_date, model, script, fixings)
+        + _fuzzy_self_referencing_flags(req, valuation_date, script, fixings)
         + warnings
         + list(result.get("warnings", []))
     )
@@ -2493,6 +2533,7 @@ def price_script(
             )
     result["warnings"] = (
         _hard_threshold_greeks(req, valuation_date, model, script, fixings)
+        + _fuzzy_self_referencing_flags(req, valuation_date, script, fixings)
         + market_warnings
         + list(result.get("warnings", []))
     )

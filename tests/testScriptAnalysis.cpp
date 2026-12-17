@@ -172,6 +172,167 @@ namespace quantModeling
                   2u);
     }
 
+    // ── a flag a fuzzy `if` resets inside its own test (#752) ───────────────
+
+    namespace
+    {
+        /// The names of ScriptAnalysis::fuzzy_self_referencing_flags.
+        std::vector<std::string> self_referencing(const std::string &src)
+        {
+            const ValuationContext ctx{Date::from_iso("2024-06-03")};
+            const ScriptedProduct<Real> product(src, ctx);
+            std::vector<std::string> names;
+            for (std::size_t slot : product.analysis().fuzzy_self_referencing_flags)
+                names.push_back(product.variable_names().at(slot));
+            return names;
+        }
+
+        using Names = std::vector<std::string>;
+    } // namespace
+
+    TEST(ScriptAnalysis, AFlagResetInTheIfThatTestsItIsFound)
+    {
+        // The athena's writing before #743: smoothed, `alive = 1` reads
+        // alive, the `and` takes min(alive, d) and the reset removes
+        // min(alive, d) * alive instead of d * alive -- a first-order bias.
+        EXPECT_EQ(self_referencing("2024-07-01\n    alive = 1\n"
+                                   "2024-12-03  2025-06-03\n"
+                                   "    if alive = 1 and spot() >= 100 then\n"
+                                   "        pays 105\n"
+                                   "        alive = 0\n"
+                                   "    endIf\n"
+                                   "2025-12-03\n"
+                                   "    if alive = 1 then pays spot() endIf\n"),
+                  Names{"alive"});
+    }
+
+    TEST(ScriptAnalysis, AFlagResetByANestedIfIsFound)
+    {
+        // Tested by the outer `if`, reset by an inner one: the outer blend
+        // carries the inner assignment all the same.
+        EXPECT_EQ(self_referencing("2024-07-01\n    ki = 0\n"
+                                   "2024-12-03  2025-06-03\n"
+                                   "    if ki = 0 then\n"
+                                   "        if spot() < 70 then ki = 1 endIf\n"
+                                   "    endIf\n"
+                                   "2025-12-03\n"
+                                   "    if ki = 1 then pays max(100 - spot(), 0) endIf\n"),
+                  Names{"ki"});
+        // and in the else branch of a nested test
+        EXPECT_EQ(self_referencing("2024-07-01\n    alive = 1\n"
+                                   "2024-12-03  2025-06-03\n"
+                                   "    if alive = 1 then\n"
+                                   "        if spot() < 120 then pays 1 else alive = 0 endIf\n"
+                                   "    endIf\n"),
+                  Names{"alive"});
+    }
+
+    TEST(ScriptAnalysis, TheSmoothedBarrierWritingHasNoSelfReferencingFlag)
+    {
+        // Savine's smoothed barrier (Modern Computational Finance, 2018,
+        // 6.3): the flows paid times the flag, the flag reset under the
+        // spot's test alone -- the rewritten athena (#743).
+        EXPECT_TRUE(self_referencing("2024-07-01\n    alive = 1\n"
+                                     "2024-12-03  2025-06-03\n"
+                                     "    if spot() >= 100 then\n"
+                                     "        pays alive * 105\n"
+                                     "        alive = 0\n"
+                                     "    endIf\n"
+                                     "2025-12-03\n"
+                                     "    pays alive * spot()\n")
+                        .empty());
+        // a flag tested elsewhere than where it is reset (an up-and-out on
+        // dates, a knock-in read at maturity)
+        EXPECT_TRUE(self_referencing("2024-07-01\n    alive = 1\n"
+                                     "2024-12-03  2025-06-03\n"
+                                     "    if spot() >= 130 then alive = 0 endIf\n"
+                                     "2025-12-03\n"
+                                     "    if alive = 1 then pays max(spot() - 100, 0) endIf\n")
+                        .empty());
+        EXPECT_TRUE(self_referencing(knock_in).empty());
+    }
+
+    TEST(ScriptAnalysis, ARunningMaximumIsNoFlag)
+    {
+        // Smoothed, `if spot() > best then best = spot()` is a smoothed max,
+        // whose bias is of the width's square: `best` takes a continuum of
+        // values, it is no flag, and its test is no discrete one.
+        EXPECT_TRUE(self_referencing("2024-07-01\n    best = spot()\n"
+                                     "2024-12-03  2025-06-03\n"
+                                     "    if spot() > best then best = spot() endIf\n"
+                                     "2025-12-03\n"
+                                     "    pays max(best - 100, 0)\n")
+                        .empty());
+    }
+
+    TEST(ScriptAnalysis, AFlagDecidedByCallOrExerciseStaysCrisp)
+    {
+        // call() / exercise() are crisp decisions in fuzzy mode too
+        // (FuzzyEvaluator::push_condition): a flag set under them alone is
+        // always 0 or 1, and its `if called = 0` blends nothing -- the
+        // scripting assistant's issuer-callable note.
+        EXPECT_TRUE(self_referencing("2024-07-01\n    s0 = spot()\n    called = 0\n"
+                                     "2024-12-03  2025-06-03\n"
+                                     "    if called = 0 then\n"
+                                     "        pays 60\n"
+                                     "        if call(spot() / s0) then\n"
+                                     "            pays 1000\n"
+                                     "            called = 1\n"
+                                     "        endIf\n"
+                                     "    endIf\n"
+                                     "2025-12-03\n"
+                                     "    if called = 0 then pays 1000 * spot() / s0 endIf\n")
+                        .empty());
+        EXPECT_TRUE(self_referencing("2024-07-01\n    done = 0\n"
+                                     "2024-12-03  2025-06-03\n"
+                                     "    if done = 0 then\n"
+                                     "        if exercise(max(100 - spot(), 0), spot()) then\n"
+                                     "            pays max(100 - spot(), 0)\n"
+                                     "            done = 1\n"
+                                     "        endIf\n"
+                                     "    endIf\n")
+                        .empty());
+        // ...but not once a smoothed condition decides it too: `and` is a
+        // min, and the spot's degree can be interior.
+        EXPECT_EQ(self_referencing("2024-07-01\n    done = 0\n"
+                                   "2024-12-03  2025-06-03\n"
+                                   "    if done = 0 then\n"
+                                   "        if spot() < 90 and exercise(max(100 - spot(), 0)) then\n"
+                                   "            pays max(100 - spot(), 0)\n"
+                                   "            done = 1\n"
+                                   "        endIf\n"
+                                   "    endIf\n"),
+                  Names{"done"});
+    }
+
+    TEST(ScriptAnalysis, AFlagSetOnlyInThePastIsCrisp)
+    {
+        // A historical event is replayed by the hard evaluator: a flag it
+        // set holds one of its numbers. Here the only blurring assignment is
+        // in the past, so the future test-and-reset is crisp.
+        const ValuationContext ctx{Date::from_iso("2024-06-03")};
+        const ScriptedProduct<Real> product("2024-01-02\n    if spot() > 100 then alive = 1 endIf\n"
+                                            "2024-12-03  2025-06-03\n"
+                                            "    if alive = 1 then\n"
+                                            "        if call(spot()) then\n"
+                                            "            pays 100\n"
+                                            "            alive = 0\n"
+                                            "        endIf\n"
+                                            "    endIf\n",
+                                            ctx, {}, {{Date::from_iso("2024-01-02"), {105.0}}});
+        EXPECT_TRUE(product.analysis().fuzzy_self_referencing_flags.empty());
+        // the same flag set by a future smoothed test is blurred
+        EXPECT_EQ(self_referencing("2024-07-01\n    if spot() > 100 then alive = 1 endIf\n"
+                                   "2024-12-03  2025-06-03\n"
+                                   "    if alive = 1 then\n"
+                                   "        if call(spot()) then\n"
+                                   "            pays 100\n"
+                                   "            alive = 0\n"
+                                   "        endIf\n"
+                                   "    endIf\n"),
+                  Names{"alive"});
+    }
+
     // ── what to tell the user, given the model they chose ───────────────────
 
     TEST(ModelAdvice, FlatVolWarnsAboutAThresholdTestAndNamesTheFix)

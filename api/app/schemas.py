@@ -808,6 +808,14 @@ class ScriptAnalysis(BaseModel):
         "set by the bridge survivals or lastStepDigital, whose values are smooth.",
     )
     path_dependent: bool
+    fuzzy_self_referencing_flags: List[str] = Field(
+        default_factory=list,
+        description="Flags (variables only ever set to a number) that a fuzzy "
+        "run tests in the condition of an `if` which also assigns them: "
+        "smoothed, the reset blends with the flag's own degree, a bias of the "
+        "order of the width. A flag decided by call() / exercise() alone stays "
+        "crisp and is not listed.",
+    )
 
 
 class ModelRecommendation(BaseModel):
