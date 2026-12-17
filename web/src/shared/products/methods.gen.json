@@ -179,7 +179,7 @@
   {
    "slug": "athena-autocall",
    "market": "SPY",
-   "eps": 0.01,
+   "eps": 0.05,
    "greeks_smoothing": "separate",
    "early_exercise": false,
    "model": "slv",
