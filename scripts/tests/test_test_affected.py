@@ -81,6 +81,58 @@ def test_a_clean_ctest_run_is_one_line():
     assert out.failures == []
 
 
+def test_a_disabled_test_is_said_and_not_taken_for_an_unread_result():
+    # #731: ctest leaves a "Not Run (Disabled)" test out of its "out of N"
+    # total, unlike a skipped one; the sample is a GPU run cut to 7 tests.
+    out = ta.parse_ctest(sample("ctest_gpu_disabled.txt"), 0)
+    assert out.counts == "6 passed, 0 failed, 1 disabled"
+    assert out.failures == []
+
+
+def test_a_missing_result_beside_a_disabled_test_is_still_said():
+    lines = [
+        l
+        for l in sample("ctest_gpu_disabled.txt")
+        if "Test #2274:" not in l  # one result line lost
+    ]
+    out = ta.parse_ctest(lines, 0)
+    assert out.counts == (
+        "5 passed, 0 failed, 1 disabled "
+        "(ctest counted 6: 1 result(s) unread, see the log)"
+    )
+
+
+CTEST_MIXED = """\
+Test project /repo/build
+1/5 Test #1: A.One ..........   Passed    0.01 sec
+2/5 Test #2: B.Two ..........***Skipped   0.01 sec
+3/5 Test #3: C.Three ........***Not Run (Disabled)   0.00 sec
+4/5 Test #4: D.Four .........***Failed    0.02 sec
+boom
+5/5 Test #5: E.Five .........   Passed    0.02 sec
+
+75% tests passed, 1 tests failed out of 4
+
+Total Test time (real) =   0.05 sec
+
+The following tests did not run:
+\t  2 - B.Two (Skipped)
+\t  3 - C.Three (Disabled)
+
+The following tests FAILED:
+\t  4 - D.Four (Failed)
+Errors while running CTest
+"""
+
+
+def test_skipped_disabled_and_failed_tests_are_counted_apart():
+    out = ta.parse_ctest(CTEST_MIXED.splitlines(), 8)
+    assert out.counts == "2 passed, 1 failed, 1 skipped, 1 disabled"
+    [failure] = out.failures
+    assert failure.title == "FAILED D.Four (Failed)"
+    assert failure.output == ["boom"]
+
+
 def test_a_crash_and_a_timeout_are_failures_with_their_output():
     text = """\
 1/3 Test  #1: A.One ..........***Exception: SegFault  0.10 sec

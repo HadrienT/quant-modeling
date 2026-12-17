@@ -497,8 +497,14 @@ def ctest_passed(status: str) -> bool:
     return status == "Passed"
 
 
+def ctest_disabled(status: str) -> bool:
+    # A DISABLED_ gtest or a test with the DISABLED property: ctest leaves it
+    # out of its "out of N" total, unlike a skipped test (#731).
+    return status.startswith("Not Run (Disabled)")
+
+
 def ctest_skipped(status: str) -> bool:
-    return status.startswith("Skipped") or status.startswith("Not Run (Disabled)")
+    return status.startswith("Skipped") or ctest_disabled(status)
 
 
 def parse_ctest(lines: list[str], rc: int) -> Outcome:
@@ -540,17 +546,22 @@ def parse_ctest(lines: list[str], rc: int) -> Outcome:
         if n not in seen and not ctest_passed(st) and not ctest_skipped(st)
     ]
     passed = sum(ctest_passed(st) for st in status.values())
-    skipped = sum(ctest_skipped(st) for st in status.values())
+    disabled = sum(ctest_disabled(st) for st in status.values())
+    skipped = sum(ctest_skipped(st) for st in status.values()) - disabled
     if no_tests:
         counts = "no test matched the selection"
     else:
         counts = f"{passed} passed, {len(failed)} failed"
         if skipped:
             counts += f", {skipped} skipped"
-        if total is not None and total != passed + len(failed) + skipped:
+        if disabled:
+            counts += f", {disabled} disabled"
+        # ctest's total counts the skipped tests but not the disabled ones.
+        read = passed + len(failed) + skipped
+        if total is not None and total != read:
             counts += (
                 f" (ctest counted {total}: "
-                f"{total - passed - len(failed) - skipped} result(s) unread, see the log)"
+                f"{total - read} result(s) unread, see the log)"
             )
     failures = [
         Failure(f"FAILED {n} ({why})", trim(output.get(n, []))) for n, why in failed
