@@ -255,6 +255,12 @@ namespace quantModeling::scripting
                 }
             }
 
+            /// A discrete comparison the fuzzy evaluator interpolates.
+            static bool interpolated(const NodeComparison &c)
+            {
+                return !c.alwaysTrue && !c.alwaysFalse && c.discrete && c.discrete_eps > 0.0;
+            }
+
             bool reads_blurred(const Node &n) const
             {
                 if (const auto *v = dynamic_cast<const NodeVar *>(&n))
