@@ -302,8 +302,8 @@ class Adjustments(BaseModel):
     )
     colva_error: float
     mva_error: float = Field(
-        description="Standard error of the MVA given the margin model: without "
-        "the noise of the regression that fitted it"
+        description="Standard error of the MVA, with the noise of the regression "
+        "that fitted the margin model"
     )
     kva_error: float = Field(
         description="Standard error of the KVA, by batch means: the capital is "
@@ -329,8 +329,8 @@ class InitialMarginOut(BaseModel):
     expected: List[float]
     expected_error: List[float] = Field(
         description="Monte-Carlo standard error of E[IM(t)] at each date. Under "
-        "the regression model it is conditional on the fitted model: the "
-        "regression's own noise is not in it"
+        "the regression model it holds the regression's own noise (the delta "
+        "method on the fitted coefficients)"
     )
     requested: Literal["auto", "simm", "regression"]
     model: Literal["simm", "regression"] = Field(

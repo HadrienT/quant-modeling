@@ -1498,7 +1498,7 @@ export interface components {
             mva: number;
             /**
              * Mva Error
-             * @description Standard error of the MVA given the margin model: without the noise of the regression that fitted it
+             * @description Standard error of the MVA, with the noise of the regression that fitted the margin model
              */
             mva_error: number;
         };
@@ -3890,7 +3890,7 @@ export interface components {
             expected: number[];
             /**
              * Expected Error
-             * @description Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it is conditional on the fitted model: the regression's own noise is not in it
+             * @description Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it holds the regression's own noise (the delta method on the fitted coefficients)
              */
             expected_error: number[];
             /**
