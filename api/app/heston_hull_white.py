@@ -4,29 +4,34 @@ rates and the two rates correlations, the script then priced by the C++
 model models/hybrid/heston_hull_white_sim_model.hpp (CPU, QE variance).
 
 The fit is calibrate_heston's (the same SVI targets as stochastic_vol.py,
-Levenberg-Marquardt on COS prices) with each quote priced by Grzelak and
-Oosterlee's H1-HW approximation (SIAM J. Financial Math. 2, 2011, §3.2): under
-Hull-White a call is P(0, T) E^T[(F_T - K)^+], the bond's own variance and
-its covariance with the stock enter the forward's law, so the Heston
-variance fitted with stochastic rates is lower than the deterministic-rate
-fit's at long maturities. H1-HW replaces sqrt(v) by its mean in the
-equity-rates and variance-rates cross terms: exact with both correlations
-at zero, an approximation otherwise (testHestonHullWhite.cpp measures it
-against the Monte-Carlo model: within 0.4 % in price; the rho_{v,r}
-coupling is the weak point, 90 % of the Monte-Carlo's effect at xi = 0.5,
-the gap reaching 75 % at xi = 1). Grzelak and Oosterlee's §4.3 finds the
-deterministic approximation biased at high strikes when rho_{S,r} is high,
-and their stochastic H2-HW essentially bias-free; H2-HW was measured in #664
-(blueprint/wp/34-literature-corpus.md §9) and not adopted: its function
-exceeds 1 in modulus, leaving no price, on SPY's fit at xi = 1 and T = 10 and
-whenever Var[sqrt(v)] stops growing; it misses BENCHOP-SLV 3 by more than
-H1-HW; and a calibration costs over 200 times more.
-H1-HW serves the calibration only; the Monte-Carlo model prices.
+Levenberg-Marquardt on COS prices) with each quote priced by an affine
+approximation of Heston-Hull-White: under Hull-White a call is
+P(0, T) E^T[(F_T - K)^+], the bond's own variance and its covariance with the
+stock enter the forward's law, so the Heston variance fitted with stochastic
+rates is lower than the deterministic-rate fit's at long maturities.
+Grzelak and Oosterlee's H1-HW (SIAM J. Financial Math. 2, 2011, §3.2)
+replaces sqrt(v) by its mean in the equity-rates and variance-rates cross
+terms; since #714 the fit replaces it by its regression on v, a(t) + b(t) v
+(the L2 projection on {1, v} where H1-HW projects on the constants;
+engines/analytic/heston_hull_white_h1.hpp). Both are exact with both
+correlations at zero. Against the Monte-Carlo model (WP 34 "§ #714") the
+linear stand-in is within about 2 bp of implied vol on SPY-like fits where
+H1-HW misses by up to 23 bp, and captures 95 % of the rho_{v,r} coupling at
+xi = 0.5 (H1-HW 90 %); it stays off where the Feller condition is badly
+violated under a high rate vol (BENCHOP-SLV problem 3: 15 to 31 bp, H1-HW 84
+to 152 bp), which the `feller_rates_approximation` warning flags. H2-HW was
+measured in #664 (WP 34 §9) and not adopted: its function exceeds 1 in
+modulus, leaving no price, on SPY's fit at xi = 1 and T = 10; it misses
+BENCHOP-SLV 3 by more than H1-HW; and a calibration costs over 200 times
+more. The approximation serves the calibration only; the Monte-Carlo model
+prices.
 
 The warning (`rho_variance_approximation`, decided 2026-12-15): whenever
-rho_{v,r} != 0, since H1-HW is exact only at 0; worded as a strong warning
-when the fitted xi exceeds XI_STRONG_WARNING = 0.5, past which the
-measured coupling gap grows from about 10 % to 75 % at xi = 1.
+rho_{v,r} != 0, since the approximation is exact only with both
+correlations at 0 and the variance-rate coupling is its weak point; worded as a
+strong warning when the fitted xi exceeds XI_STRONG_WARNING = 0.5, past
+which the measured gap grows (at xi = 1, sigma_r 3 %, T = 10: up to 7 bp of
+implied vol, against 2-4 bp at xi = 0.5).
 
 The correlations, each with its source:
 - rho_{S,r} (`hull_white.rho`): by default the historical estimate
@@ -48,7 +53,9 @@ The correlations, each with its source:
   trailing 2-year estimate that forecasts the next year better than 0, but
   against the short rate (DTB3, DFF) no estimate beats 0, and at SPY's
   fitted xi (1.13) a nonzero value moves prices by under 0.1 vol point while
-  H1-HW, exact only at 0, misses most of the coupling. So 0 stays, and the
+  the fit's approximation is exact only with both correlations at 0 (H1-HW
+  missed most of the coupling at that xi; its linear extension, #714, much
+  less). So 0 stays, and the
   maintainer decides. VIX is the S&P 500's variance: a proxy for an index,
   not for a single stock. The literature does the same: de Graaf, Kandhai and Reisinger
   (2016, §5.5): "it is unclear how to estimate the correlations between
@@ -87,6 +94,15 @@ _CACHE_SIZE = 16
 CORRELATION_YEARS = 2
 #: Above this fitted xi, a nonzero rho_{v,r} gets the strong warning.
 XI_STRONG_WARNING = 0.5
+#: The fit's approximation is flagged (`feller_rates_approximation`, #714)
+#: when the fitted Feller ratio 2 kappa theta / xi^2 is below this while
+#: sigma_r is at least SIGMA_R_WARNING: the only region where the linear
+#: stand-in was measured off the Monte Carlo by more than 4 bp of implied vol
+#: (WP 34 "§ #714": up to 7 bp at sigma_r 3 % and ratio 0.12, 31 bp at
+#: sigma_r 9 % and ratio 0.04, T = 10; within 2.2 bp at ratio 0.25 and
+#: sigma_r 1 %, or ratio 0.58 and sigma_r 5 %).
+FELLER_RATIO_WARNING = 0.25
+SIGMA_R_WARNING = 0.03
 _cache: KeyedCache["HestonHullWhiteFit"] = KeyedCache(_CACHE_SIZE)
 
 
@@ -149,23 +165,28 @@ def historical_spot_rate_correlation(ticker: str, as_of: date) -> RatesCorrelati
 
 
 def rho_variance_warning(rho_vr: float, xi: float) -> Optional[Dict[str, str]]:
-    """The warning a nonzero rho_{v,r} gets: H1-HW is exact only at 0."""
+    """The warning a nonzero rho_{v,r} gets: the fit's approximation is exact
+    only with both rates correlations at 0, and the variance-rate coupling is
+    its weak point."""
     if rho_vr == 0.0:
         return None
     if xi > XI_STRONG_WARNING:
         message = (
             f"rho_v,r = {rho_vr:.2f} with a fitted xi of {xi:.2f}: the Heston fit "
-            "uses Grzelak and Oosterlee's H1-HW approximation, exact only at "
-            "rho_v,r = 0. At this vol of vol it misses up to 75 % of the variance-rate "
-            "coupling's effect (measured against the Monte-Carlo model at xi = 1), "
-            "so the fitted parameters, not the pricing, are approximate."
+            "prices the surface with an affine approximation (H1-HW, linear in "
+            "v), exact only with both rate correlations at 0. With this rho_v,r "
+            "at this vol of vol it misses the Monte-Carlo "
+            "model by up to 7 bp of implied vol (measured at xi = 1, a rate vol of "
+            "3 % and T = 10), so the fitted parameters, not the pricing, are "
+            "approximate."
         )
         severity = "warning"
     else:
         message = (
-            f"rho_v,r = {rho_vr:.2f}: the Heston fit uses Grzelak and Oosterlee's "
-            "H1-HW approximation, exact only at rho_v,r = 0; at xi = 0.5 it "
-            "captures about 90 % of the variance-rate coupling's effect. The "
+            f"rho_v,r = {rho_vr:.2f}: the Heston fit prices the surface with an "
+            "affine approximation (H1-HW, linear in v), exact only with both rate "
+            "correlations at 0; at "
+            "xi = 0.5 it captures 95 % of the variance-rate coupling's effect. The "
             "Monte-Carlo model prices with the full coupling."
         )
         severity = "info"
@@ -173,6 +194,33 @@ def rho_variance_warning(rho_vr: float, xi: float) -> Optional[Dict[str, str]]:
         "code": "rho_variance_approximation",
         "severity": severity,
         "message": message,
+    }
+
+
+def approximation_warning(
+    heston: Dict[str, float], sigma: float
+) -> Optional[Dict[str, str]]:
+    """The warning a fit gets where its approximation of the Monte-Carlo
+    model was measured off by more than a few basis points of implied vol
+    (#714): the Feller condition badly violated and a high rate vol. The
+    prices are the Monte Carlo's; the fitted parameters then reprice the
+    surface only up to that gap."""
+    kappa, theta, xi = heston["kappa"], heston["theta"], heston["xi"]
+    ratio = 2.0 * kappa * theta / (xi * xi) if xi > 0.0 else math.inf
+    if ratio >= FELLER_RATIO_WARNING or sigma < SIGMA_R_WARNING:
+        return None
+    return {
+        "code": "feller_rates_approximation",
+        "severity": "warning",
+        "message": (
+            f"The fitted Feller ratio 2 kappa theta / xi^2 is {ratio:.2f} with a "
+            f"rate vol of {sigma * 100:.1f} %: there the approximation the Heston fit "
+            "prices the surface with misses the Monte-Carlo model it stands for, "
+            "measured at T = 10 by up to 7 bp of implied vol (ratio 0.12, rate vol "
+            "3 %) and up to 31 bp (ratio 0.04, rate vol 9 %). The Monte Carlo "
+            "prices with the fitted parameters, so it may reprice the surface "
+            "only to that gap."
+        ),
     }
 
 
@@ -321,4 +369,5 @@ __all__ = [
     "calibrate",
     "historical_spot_rate_correlation",
     "rho_variance_warning",
+    "approximation_warning",
 ]

@@ -54,6 +54,20 @@ namespace quantModeling
      */
     Real heston_expected_sqrt_variance(Real v, Real kappa, Real theta, Real xi, Real t);
 
+    /// E[sqrt(v_t)] and E[v_t^{3/2}] given v_0 = v (issue 714: the linear
+    /// stand-in of heston_hull_white_h1.hpp regresses sqrt(v_t) on v_t, which
+    /// takes Cov(sqrt(v_t), v_t) = E[v^{3/2}] - E[sqrt(v)] E[v]). The same
+    /// Poisson mixture as heston_expected_sqrt_variance, with
+    ///   E[X^{3/2}] = 2 sqrt(2) sum_k w_k (d/2 + k + 1/2) Gamma((1 + d)/2 + k) / Gamma(d/2 + k),
+    /// X = v_t / c ~ chi'^2_d(lambda) (central chi^2_n moments: 2^p Gamma(n/2 + p) / Gamma(n/2)),
+    /// and the same expansion around the mean past lambda / 2 = 2e4.
+    struct HestonSqrtVarianceMoments
+    {
+        Real sqrt_mean = 0.0;    ///< E[sqrt(v_t)]
+        Real three_halves = 0.0; ///< E[v_t^{3/2}]
+    };
+    HestonSqrtVarianceMoments heston_sqrt_variance_moments(Real v, Real kappa, Real theta, Real xi, Real t);
+
     /**
      * Characteristic function of the log forward return, ln(F_T/F_0), under
      * Heston -- i.e. E[exp(iu * ln(F_T/F_0))]. Excludes any log(F_0) or

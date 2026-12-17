@@ -684,3 +684,105 @@ alpha 2, beta 0.5, rho -0.4, nu 0.5, T = 1, 60 steps, 10,000 paths, seed 1) the 
 to 40 bp of vol against standard errors of 22 to 158 bp; on 3e6 paths the old and new laws agree
 within 1.1 standard errors at the five strikes 70 to 130 (absorbed mass 5e-5, so the fix itself
 moves nothing there).
+
+## 11. Heston-Hull-White: H1-HW linear in v (§ #714, 2026-12-17)
+
+**Status:** *Done*, with one case left off and flagged: `calibrate_heston_hull_white`
+now prices each quote with H1-HW's linear extension (`HestonHullWhiteApproximation::H1Linear`,
+the new default of `HullWhiteRatesForEquity::approximation`). It meets #714's
+acceptance on every case measured except BENCHOP-SLV problem 3, whose gap
+shrinks five-fold but stays 7 to 31 bp; the API warns there
+(`feller_rates_approximation`). What remains is #714's follow-up issue.
+
+**Method.** Grzelak & Oosterlee 2011 (kbase
+`grzelak-oosterlee-2011-heston-model-stochastic-interest`, §3) make the model
+affine by projecting its non-affine terms on their first moments: H1-HW
+replaces sqrt(v_t) in the cross terms rho_{S,r} sigma_r B sqrt(v) and
+rho_{v,r} xi sigma_r B sqrt(v) by E[sqrt(v_t)], its L2 projection on the
+constants. The linear stand-in projects on {1, v_t} instead:
+sqrt(v_t) ~ a(t) + b(t) v_t, b = Cov(sqrt v, v) / Var v,
+a = E sqrt v - b E v. The model stays affine in v with time-dependent
+coefficients, so the characteristic function still solves Riccati equations;
+the v-coefficient's equation gains b(t) terms. The moments are exact for CIR:
+E[sqrt v] (as for H1-HW) and E[v^{3/2}] from the noncentral chi-square's
+Poisson mixture (`heston_sqrt_variance_moments`, `models/equity/heston.hpp`;
+40-digit mpmath references to 1e-13). Where rho_{S,r} < 0, b is capped at
+1 / (2 |rho_{S,r}| sigma_r B) so the forward's instantaneous variance stays
+increasing in v (a refitted to keep the mean). At t = 0 the projection is the
+tangent of sqrt at v_0. Hybrid search in the kbase (both strategies, after the
+embedder came back) finds no paper with this projection: the corpus holds
+H1-HW and H2-HW (§9) and Grzelak-Oosterlee's cross-currency paper (2012),
+which uses the same "first moments" device. It is our extension, held by the
+Monte-Carlo model, not by a published table.
+
+**Numerics.** The Riccati equation is stepped exactly on each interval with
+frozen coefficients (Bernoulli form about the root nearer the current value,
+cancellation-free roots), on a mesh graded at both ends; Richardson in
+log phi from 12 and 24 intervals is within 0.025 bp of implied vol of 1024
+plain intervals on every test case (`MeshConvergesAtSecondOrderAndPutCallParityHolds`:
+second order, parity to 1e-10 F). With both correlations at 0 it is
+Heston's function on the forward (BENCHOP's published 2e-8). Unlike H2-HW
+it stays a characteristic function: |phi(u)| <= 1 + 1e-12 up to u = 400
+on the cases where H2-HW's exceeds 1.
+
+**Accuracy** against the Monte-Carlo model, implied-vol error in bp, the same
+recorded Monte Carlo as §9 (raw output in
+`benchmarks/results/2026-12-17-714-h1-linear.txt`):
+
+| Case (T = 10 unless stated) | MC s.e. | H1-HW | linear in v |
+|---|---|---|---|
+| Table 4.1, rho_{x,r} = 0.2, K = 40 to 260 | 0.3-0.5 | -5.7 to +7.2 | -0.3 to +0.5 |
+| Table 4.1, rho_{x,r} = 0.8, K = 40 to 260 | 0.3-1.2 | -18.9 to +24.5 | -2.1 to +1.2 |
+| BENCHOP-SLV 3, rho_{S,r} -0.5, rho_{v,r} +0.5 | 0.7-1.2 | -152 to -117 | -30.6 to -23.4 |
+| BENCHOP-SLV 3, rho_{S,r} +0.5, rho_{v,r} -0.5 | 0.7-2.2 | +84 to +115 | +7.2 to +21.6 |
+| #616's case (sigma_r 3 %), xi 0.5, rho_{v,r} -0.5 or +0.5 | 0.3-0.6 | -4.5 to +33.8 | -3.7 to +3.1 |
+| same, xi 1, rho_{v,r} -0.5 or +0.5 | 0.5-1.2 | +5.3 to +44.4 | -1.7 to +7.4 |
+| SPY-like (sigma_r 1 %), xi 0.5 and 1, T = 2 and 10, rho_{v,r} -0.5, 0, +0.5 | 0.2-1.7 | -10.0 to +23.3 | -1.7 to +2.1 |
+
+The rho_{v,r} coupling (`H1HwApproximatesTheVarianceRatesCoupling`, xi 0.5,
+rho_{v,r} -0.5 to +0.5): the Monte Carlo's price move -0.992, H1-HW's -0.890
+(90 %), the linear stand-in's -0.944 (95 %). `TracksTheMonteCarloWhereH1HwDoesNot`
+holds every cell above to 2 s.e. + 1 bp + its own bound and to a quarter of
+H1-HW's error.
+
+**Against #714's acceptance.** (1) BENCHOP-SLV 3 within 1 paired s.e. + 5 bp
+at T = 10: not met (7 to 31 bp, Feller ratio 0.04, sigma_r 9 %); #616's xi = 1
+case (ratio 0.12, sigma_r 3 %) misses it too, by up to 7.4 bp. A linear
+stand-in cannot follow sqrt(v) where v sits near 0 most of the time; this is
+the regime §9's H2-HW also failed. The fallback is the warning: the API adds
+`feller_rates_approximation` (severity warning) when the fitted
+2 kappa theta / xi^2 < 0.25 and sigma_r >= 3 %, with the measured gaps
+(`api/app/heston_hull_white.py`, `approximation_warning`). Every measured
+case off by more than 4 bp lies in that region; SPY's fits (ratio 0.25 to
+0.28, sigma_r 1 %) do not. (2) SPY's 1-year at-the-money call moving under 1
+paired s.e. between the fits at rho_{v,r} = 0 and -0.29: not met by either
+approximation, and not an approximation gap. Refitted on SPY's stored
+surface of 2026-12-16 (104 quotes, 2^18 paths x 4 seeds), the call moves by
++0.113 (8.3 s.e.) with H1-HW fits and +0.100 (7.7 s.e.) with linear fits,
+on 69.7; the move, about 3.7 bp of implied vol, is the fit's own residual
+moving at that quote (-37.2 to -33.9 bp: Heston fits SPY to 52 bp RMSE),
+while the approximation's error against the Monte Carlo there is 0.3 bp. The
+criterion measures the fit, not the approximation.
+
+**What the site sees** (rho_{v,r} = 0 by default, #665; sigma_r ~1 %): on
+SPY's stored surface the fit's approximation error against the Monte Carlo,
+at T ~ 1 and 2, drops from 12.8 bp (H1-HW) to 2.2 bp, AAPL's from 6.8 to 1.4
+bp; the fitted parameters move little (SPY kappa 3.049 -> 3.109, xi 1.132 ->
+1.136, v0, theta and rho by under 0.2 %) and the fit's RMSE improves from 52.3
+to 51.9 bp (AAPL 77.1 -> 76.9). Displayed prices move: SPY's 1-year
+at-the-money call, Monte Carlo of each fit on the same paths, +0.080 (paired
+s.e. 0.0014) on 69.72, +0.11 % or about 3 bp of vol. No warning appears on
+the site's defaults.
+
+**Cost.** Per u, 8 to 14 us against H1-HW's 4.6 to 6.8 (one thread); a
+30-quote surface 21 ms against 1.8 ms at rho_{v,r} = 0, 19 ms against 8.9 at
++0.5. To keep the calibration within a few seconds, the multi-start search
+runs on H1-HW and Levenberg-Marquardt polishes its winner on the linear
+stand-in, the Jacobian's five columns on separate threads
+(`LevenbergMarquardtSettings::jacobian_threads`, bit-identical fits); the
+polished parameters equal the full multi-start's on the stand-in to the
+printed digit, SPY and AAPL. SPY's calibration, on the loaded shared server:
+0.8 s -> 2.3 s on 56 CPUs, 3.1 s -> 5.7 s on 2 (the API container's), at
+rho_{v,r} = 0; 4.0 -> 5.5 s and 14.4 -> 17.2 s at -0.29 (H1-HW's own
+numerical integral dominates there). The fit is cached per surface and
+correlations.

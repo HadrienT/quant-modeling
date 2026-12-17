@@ -6,19 +6,22 @@
 #include "quantModeling/models/equity/heston.hpp"
 
 #include <complex>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
 {
 
-    /// Which of Grzelak & Oosterlee's affine approximations of
-    /// Heston-Hull-White prices a quote: H1-HW (sqrt(v) replaced by its mean,
-    /// section 3) or H2-HW (by a Gaussian process with its two moments,
-    /// section 4).
+    /// Which affine approximation of Heston-Hull-White prices a quote:
+    /// Grzelak & Oosterlee's H1-HW (sqrt(v) replaced by its mean, section 3)
+    /// or H2-HW (by a Gaussian process with its two moments, section 4), or
+    /// H1-HW's linear extension (sqrt(v) replaced by its regression on v,
+    /// H1LinearHWCharacteristicFunction, issue 714).
     enum class HestonHullWhiteApproximation
     {
         H1,
-        H2
+        H2,
+        H1Linear
     };
 
     /// The Hull-White short rate and its two correlations, as the H1-HW
@@ -30,8 +33,9 @@ namespace quantModeling
         Real sigma = 0.01;          ///< sigma_r
         Real rho_spot = 0.0;        ///< rho_{S,r}
         Real rho_variance = 0.0;    ///< rho_{v,r}
-        /// The approximation calibrate_heston_hull_white prices with.
-        HestonHullWhiteApproximation approximation = HestonHullWhiteApproximation::H1;
+        /// The approximation calibrate_heston_hull_white prices with: the
+        /// linear stand-in since issue 714 (WP 34 "§ #714").
+        HestonHullWhiteApproximation approximation = HestonHullWhiteApproximation::H1Linear;
     };
 
     /**
@@ -139,6 +143,94 @@ namespace quantModeling
         std::vector<Real> phi_; ///< E[sqrt(v_{T - tau})]
         std::vector<Real> psi_; ///< psi(T - tau)
     };
+
+    /**
+     * H1-HW with sqrt(v_t) replaced not by its mean but by its least-squares
+     * regression on v_t (issue 714):
+     *
+     *   sqrt(v_t) ~ a(t) + b(t) v_t,  b = Cov(sqrt(v_t), v_t) / Var(v_t),
+     *   a = E[sqrt(v_t)] - b E[v_t],
+     *
+     * the L2 projection of sqrt(v_t) on span{1, v_t} under the risk-neutral
+     * law of v (heston_sqrt_variance_moments), where H1-HW projects on the
+     * constants only (Grzelak & Oosterlee 2011, §3: "project the non-affine
+     * terms on their first moments"; b = 0 is H1-HW). The three sqrt(v)
+     * terms of H1HWCharacteristicFunction's dynamics stay affine, now with a
+     * v part: with s = sigma_r B(tau),
+     *
+     *   dC/dtau = 1/2 iu (iu - 1) (1 + 2 rho_{S,r} s b)
+     *             - (kappa + rho_{v,r} xi s b - iu xi (rho_{S,v} + rho_{v,r} s b)) C + 1/2 xi^2 C^2,
+     *   dA/dtau = 1/2 iu (iu - 1) (s^2 + 2 rho_{S,r} s a)
+     *             + (kappa theta + (iu - 1) rho_{v,r} xi s a) C,
+     *   phi(u) = exp(A(T) + C(T) v_0),  a, b at t = T - tau.
+     *
+     * The Riccati equation in C has time-dependent coefficients: it is
+     * stepped exactly with its coefficients frozen at each interval's
+     * midpoint (the Bernoulli form of the constant-coefficient Riccati
+     * solution, stable at any u), on a mesh graded towards both ends,
+     * tau = T (s - sin(2 pi s) / (2 pi)); the C part of A is integrated
+     * exactly on each interval, the rest by Gauss-Legendre. That is second
+     * order in the mesh; ln phi is extrapolated from n and 2n intervals
+     * (Richardson), ln phi_{2n} + (ln phi_{2n} - ln phi_n) / 3. The default
+     * n = 12 (36 intervals in all) is within 0.025 bp of implied vol of
+     * 1024 plain intervals on every case of WP 34 "§ #714" (measured
+     * 2026-12-17; 64 plain intervals: 0.12 bp, at 0.35 us per interval and
+     * u, which sets the calibration's cost).
+     *
+     * Where rho_{S,r} < 0, b is capped at 1 / (2 |rho_{S,r}| s), which keeps
+     * the coefficient of v in the forward's instantaneous variance,
+     * 1 + 2 rho_{S,r} s b, non-negative (the exact one, v + 2 rho_{S,r} s
+     * sqrt(v) + s^2, grows with v for v > (rho_{S,r} s)^2; an uncapped
+     * regression near t = 0 at small v_0 can make it decrease). b = 0 at
+     * rho_{S,r} = rho_{v,r} = 0 changes nothing: the function is then exact,
+     * as H1-HW's.
+     *
+     * Measured against the Monte-Carlo model (WP 34 "§ #714"): within
+     * 2.1 bp of implied vol on SPY-like cases where H1-HW misses by up to
+     * 23 bp, within 2.2 bp on Grzelak-Oosterlee's Table 4.1 (H1-HW 25 bp),
+     * within 7.4 bp at xi = 1 (#616, H1-HW 44 bp). It does not close
+     * BENCHOP-SLV 3, whose Feller ratio is 0.04: -31 to -23 bp at
+     * (rho_{S,r}, rho_{v,r}) = (-0.5, 0.5), where H1-HW misses by -152 to
+     * -117 bp, and +7 to +22 bp at (0.5, -0.5) (H1-HW +84 to +115 bp); the
+     * API warns there (`approximation_warning`).
+     */
+    class H1LinearHWCharacteristicFunction
+    {
+      public:
+        /// `intervals`: n, the coarser of the two meshes; `extrapolate`
+        /// false prices on n plain intervals (the tests' reference).
+        H1LinearHWCharacteristicFunction(const HestonParams &heston, const HullWhiteRatesForEquity &rates, Real ttm,
+                                         std::size_t intervals = 12, bool extrapolate = true);
+
+        std::complex<Real> operator()(Real u) const;
+
+        /// (a, b) of the regression of sqrt(v_t) on v_t, uncapped, exposed
+        /// for the tests; at t = 0 the tangent of sqrt at v_0.
+        static std::pair<Real, Real> sqrt_variance_regression(const HestonParams &heston, Real t);
+
+      private:
+        struct Mesh
+        {
+            std::vector<Real> h; ///< interval lengths, from tau = 0
+            std::vector<Real> s; ///< sigma_r B at the midpoints
+            std::vector<Real> a; ///< a at the midpoints
+            std::vector<Real> b; ///< b at the midpoints, capped
+        };
+        Mesh mesh(std::size_t intervals) const;
+        std::complex<Real> log_phi(Real u, const Mesh &m) const; ///< without the smooth part
+
+        HestonParams heston_;
+        HullWhiteRatesForEquity rates_;
+        Real ttm_;
+        Real int_smooth_ = 0.0; ///< int_0^T (s^2 + 2 rho_{S,r} s a) dtau
+        Mesh coarse_, fine_;    ///< n and 2n intervals (fine_ empty without extrapolation)
+    };
+
+    /// European prices under the linear stand-in by the COS method, as h1hw_cos_prices.
+    std::vector<Real> h1linear_hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
+                                             Real discount_factor, const HestonParams &heston,
+                                             const HullWhiteRatesForEquity &rates, bool is_call,
+                                             const HestonCOSSettings &settings = {});
 
     /// European prices under H2-HW by the COS method, as h1hw_cos_prices.
     std::vector<Real> h2hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
