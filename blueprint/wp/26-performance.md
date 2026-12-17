@@ -815,6 +815,9 @@ P0, since a displayed figure must be defensible.
       (Lakshtanov 2026, arXiv 2609.06137: pathwise term plus a jump term at
       each discontinuity, greeks within 0.1-4 % of references under GBM,
       Heston, Hull-White).
+      The second was measured in §31 (#656): unbiased where the conditioned
+      writings already are, biased by 16 to 88 % under Heston below Feller,
+      where the widths run; the widths stay.
   - **Chosen** (before -> after, relative):
     - unchanged: accumulator, barrier reverse convertible, corridor
       variance swap, ladder call 0.3 % joint; athena autocall, one-touch,
@@ -3815,3 +3818,186 @@ halving at each doubling) puts the effect at 3-5 % on the ratio, coverage
 93.4-93.9 %; deciding on half the replicates and reporting the other half's
 error removes it (ratio 1.00) but covers 93.1 % (15 degrees of freedom): not
 worth a change of the displayed number. Nothing was changed.
+
+## 31. Unbiased greeks by a boundary correction instead of smoothing widths (#656, 2026-12-17)
+
+**Status: studied, not adopted** (decision for the maintainer below). Nothing of the production estimators changed; the bench `qm_boundary_correction_bench` (`benchmarks/boundary_correction.cpp`, CPU) stays to measure it again.
+
+**The question.** The discontinuous products get their AAD greeks either from a conditioned writing (`lastStepDigital`, `knockOutAbove`: §26.4, §26.6, WP 27 §14.18) or, where that is not possible, from an indicator smoothed over ± eps s0 (`# eps:`, §5's table). The widths leave a bias of order eps and must be tuned per product and per greek (§5, #642). Lakshtanov 2026 claims unbiased greeks with no width at all. Does it beat the widths, and the conditioned writings, at equal cost?
+
+**The estimator** (Lakshtanov 2026, *Unbiased Monte Carlo Greeks for Discontinuous Payoffs*, arXiv 2609.06137, Theorems 1-2, §3-4, in kbase). V(θ) = E[F(Z, θ)], Z ~ N(0, I_d), F piecewise smooth with jumps on the surfaces g_i(Z, θ) = 0. For each indicator i:
+- a fixed unit direction v_i = ∇_Z g_i(0) / |∇_Z g_i(0)| (one reverse pass at Z = 0, once);
+- per path, u = v_i · Z and w = Z − u v_i (independent, since v_i is fixed and unit); the root u_i* of g_i(w + u v_i) = 0 by Newton;
+- ∂V/∂θ = E[∂F/∂θ] (ordinary pathwise AAD, the jump ignored) + Σ_i E[ΔF_i φ(u_i*) ∂_θ g_i / ∂_u g_i at Z_i* = w + u_i* v_i], with ΔF_i = F(Z_i* + ε v_i) − F(Z_i* − ε v_i) from two forward replays of the whole path;
+- an indicator is skipped when |g_i| / |∇g_i| > σ_skip = 20 (§3).
+
+The proof is the Leibniz rule on the one-dimensional integral along v_i: the boundary term is φ(u*) times the root's speed −∂_θ g / ∂_u g. It holds at every crossing of the line, with the signed ∂_u g; the paper's statement assumes one crossing with ∂_u g > 0 (transversality, ∇_Z g ≠ 0 on the surface).
+
+Fries 2018 (*Stochastic AD of discontinuous functions*, arXiv 1811.05741, §2-3) writes the same jump term as E[A ∂X/∂θ | X = 0] φ_X(0) and estimates it across paths: the δ becomes 1{|X| < w} / E[1{|X| < w}] times a density φ_X(0) fitted by regression over the paths. A width w remains (the regression's bias, his Tables 1-3), and it needs every path's X before any path's adjoint: a second pass, which our per-path adjoints (CPU tape, GPU per-path adjoint) do not have. Not prototyped.
+
+**On paper, against what we have.**
+- `lastStepDigital` and the Glasserman-Staum knock-out (§26.4) *are* this correction with v = e_k, the step's own normal, done in closed form: the conditional expectation over the last coordinate. Their boundary weight is φ / ∂_{z_k} g = φ / (σ √dt) (1 / (L √v √dt) under Heston), the failure #372 and §26.4 withhold the greeks for. Lakshtanov's v spreads over every normal up to the date, so the weight is φ / (σ √t_i): for a European digital under Black-Scholes the correction *is* the closed-form delta, path by path.
+- The conditioned writings cost one Φ and one Φ⁻¹ a date and remove the jump from the payoff, so they also lower the price's variance (§26.4); the correction leaves the price as it is and costs, per path and per indicator not screened, a Newton (each step a forward-mode replay to the date) and two full replays: O(K n) model steps a path for K indicators on n steps, against O(n).
+- Signed parts (#380, §26.4 L2b) exist because the conditioned paths cannot pay where the barrier is touched; the correction needs no such split (it differentiates the hard knock-in as written). The `# eps:` widths serve what conditioning cannot: comparisons that are not knock-outs (the phoenix's coupon), multi-asset triggers, and Heston / SLV below Feller.
+
+**The bench.** `qm_boundary_correction_bench 65536 16` with `QM_BENCH_CORR_DIV=4` (the corrections on 262,144 paths, the root scan on 65,536). The three library products with fixed levels (started on a past fixing of 100: the site's delta), daily steps, r = 3 %, q = 1 %, σ = 20 %:
+- Black-Scholes (exact steps);
+- Heston v0 = θ = σ², κ 1.5, ξ 0.8, ρ −0.7: **Feller broken** (0.19), as SPY's, the model where the widths actually run; log-Euler with full truncation;
+- the same with ξ 0.3: Feller holds (1.33).
+
+Products: digital call (100 if S_T > 100, 1 year), up-and-out call (K 100, B 130, every close, 252 indicators), phoenix autocall (8 indicators, 2 years, 504 steps). Estimators on the same draws: the hard pathwise derivative; every indicator a ramp of half-width 0.1 to 3 % (what the site runs under Heston / SLV); the conditioned writing (production under Black-Scholes and local vol; for the phoenix the knock-out conditioned and the coupon smoothed at 1 %, `knock-out-separate`); the correction with Newton (the paper's algorithm); under Heston the correction with every root (a scan of [−8, 8] on a 0.5 grid, each sign change refined, signed ∂_u g). Pseudo-random draws (mt19937_64). The pathwise greeks run in forward-mode duals (`utils/dual.hpp`); the tape check (CPU tape against duals, 50 paths) agrees to 4e-12. References: the Black-Scholes digital in closed form; the others a central difference of the conditioned price (hard coupon) on common draws, spot ± 1 %, σ ± 0.5 point, 2^22 to 2^25 paths (their error printed: 0.05 to 0.9 %). Vega is ∂/∂σ (Heston: √v0 = √θ moved together).
+
+What each column means (the metric of `qm_gpu_fuzzy_eps_bench`): the bias in % of the reference, ± its error (the run's and the reference's); se, the standard error of one 2^16-path run in %; µs a path on one thread, given the draws (5.6 to 28 µs a path, the same for all, not counted). **W** compares the work to a given noise with the production estimator's: (se_prod² µs_prod) / (se² µs), above 1 when the estimator reaches the same standard error in less time; shown only where the bias is within twice its error (or under 1 %). Bold: a bias beyond twice its error and above 1 %.
+
+**bs, digital** (252 steps, 252 dims, 1 indicators).
+
+Reference: delta 1.935759 +- 0.000000 (0.000 %), vega -38.7152 +- 0.0000 (0.000 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **-100.00 ± 0.00** | 0.00 | **+100.00 ± 0.00** | 0.00 | 3.0 | - | - |
+| eps 0.1 % | -0.79 ± 1.54 | 6.15 | +0.83 ± 1.54 | 6.15 | 3.1 | 0.049 | 0.049 |
+| eps 0.3 % | -1.28 ± 0.88 | 3.53 | +1.35 ± 0.88 | 3.53 | 3.1 | 0.15 | 0.15 |
+| eps 1.0 % | +0.30 ± 0.48 | 1.92 | -0.29 ± 0.48 | 1.94 | 3.1 | 0.5 | 0.49 |
+| eps 3.0 % | -0.50 ± 0.26 | 1.06 | +0.04 ± 0.29 | 1.16 | 3.1 | 1.6 | 1.4 |
+| conditioned (production) | +0.04 ± 0.31 | 1.25 | -0.04 ± 0.31 | 1.25 | 3.6 | 1 | 1 |
+| corr Newton | -0.00 ± 0.00 | 0.00 | +0.00 ± 0.00 | 0.00 | 11.9 | exact | exact |
+
+**bs, upout** (252 steps, 252 dims, 252 indicators).
+
+Reference: delta 0.066172 +- 0.000247 (0.373 %), vega -21.7578 +- 0.0262 (0.121 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **+428.31 ± 0.83** | 2.98 | **+149.41 ± 0.17** | 0.48 | 4.0 | - | - |
+| eps 0.1 % | +9.98 ± 9.39 | 37.52 | +3.36 ± 3.25 | 12.99 | 7.6 | 0.13 | 0.1 |
+| eps 0.3 % | -2.66 ± 5.64 | 22.49 | -0.75 ± 1.94 | 7.73 | 7.6 | 0.36 | 0.3 |
+| eps 1.0 % | -4.75 ± 3.40 | 13.51 | +0.61 ± 1.14 | 4.52 | 7.6 | 0.99 | 0.87 |
+| eps 3.0 % | **-24.49 ± 2.38** | 9.39 | **+5.18 ± 0.73** | 2.89 | 7.6 | - | - |
+| conditioned (production) | -1.19 ± 1.62 | 6.30 | -0.46 ± 0.51 | 1.97 | 34.6 | 1 | 1 |
+| corr Newton | +2.42 ± 1.78 | 3.48 | +0.69 ± 0.40 | 0.76 | 1863.3 | 0.061 | 0.12 |
+
+**bs, phoenix** (504 steps, 504 dims, 8 indicators).
+
+Reference: delta -0.504303 +- 0.002053 (0.407 %), vega -395.9687 +- 0.4371 (0.110 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **+131.58 ± 0.44** | 0.69 | **+85.97 ± 0.13** | 0.30 | 9.4 | - | - |
+| eps 0.1 % | +1.92 ± 9.33 | 37.29 | +0.48 ± 2.37 | 9.45 | 9.6 | 0.051 | 0.063 |
+| eps 0.3 % | +4.80 ± 5.51 | 21.98 | -0.86 ± 1.39 | 5.54 | 9.7 | 0.15 | 0.18 |
+| eps 1.0 % | +2.11 ± 3.10 | 12.30 | -0.48 ± 0.79 | 3.11 | 9.7 | 0.46 | 0.58 |
+| eps 3.0 % | +2.26 ± 1.91 | 7.46 | **+1.37 ± 0.49** | 1.90 | 9.7 | 1.3 | - |
+| conditioned (production) | -1.70 ± 2.42 | 9.55 | +0.30 ± 0.68 | 2.69 | 7.5 | 1 | 1 |
+| corr Newton | -0.53 ± 1.05 | 1.93 | -0.22 ± 0.21 | 0.36 | 169.0 | 1.1 | 2.5 |
+
+**heston, digital** (252 steps, 504 dims, 1 indicators).
+
+Reference: delta 2.224398 +- 0.004106 (0.185 %), vega -89.6320 +- 0.8476 (0.946 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **-100.00 ± 0.18** | 0.00 | **+100.00 ± 0.95** | 0.00 | 8.1 | - | - |
+| eps 0.1 % | -1.41 ± 1.44 | 5.72 | diverges | diverges | 8.1 | 0.029 | - |
+| eps 0.3 % | -0.26 ± 0.85 | 3.30 | diverges | diverges | 8.1 | 0.089 | - |
+| eps 1.0 % | -0.37 ± 0.48 | 1.78 | diverges | diverges | 8.1 | 0.3 | - |
+| eps 3.0 % (production) | +0.81 ± 0.31 | 0.98 | diverges | diverges | 8.1 | 1 | - |
+| conditioned | **-23.59 ± 0.60** | 2.29 | diverges | diverges | 8.5 | - | - |
+| corr Newton | **-90.10 ± 0.19** | 0.13 | **+58.56 ± 1.32** | 1.84 | 42.6 | - | - |
+| corr roots | **-73.60 ± 0.27** | 0.20 | **-444.15 ± 7.99** | 7.93 | 260.9 | - | - |
+
+**heston, upout** (252 steps, 504 dims, 252 indicators).
+
+Reference: delta 0.556815 +- 0.000272 (0.049 %), vega 15.4701 +- 0.0631 (0.408 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **+21.63 ± 0.10** | 0.36 | diverges | diverges | 9.4 | - | - |
+| eps 0.1 % | -0.67 ± 0.97 | 3.88 | diverges | diverges | 12.8 | 0.21 | - |
+| eps 0.3 % | -0.87 ± 0.65 | 2.61 | diverges | diverges | 12.8 | 0.46 | - |
+| eps 1.0 % (production) | **-1.39 ± 0.44** | 1.76 | diverges | diverges | 12.8 | - | - |
+| eps 3.0 % | **-7.41 ± 0.36** | 1.42 | diverges | diverges | 12.8 | - | - |
+| conditioned | -33.90 ± 187.59 | 750.37 | diverges | diverges | 34.0 | 2.1e-06 | - |
+| corr Newton | **+18.07 ± 0.20** | 0.39 | diverges | diverges | 3225.8 | - | - |
+| corr roots | **+15.83 ± 0.41** | 0.40 | diverges | diverges | 19777.5 | - | - |
+
+**heston, phoenix** (504 steps, 1008 dims, 8 indicators).
+
+Reference: delta -0.827328 +- 0.002511 (0.304 %), vega -241.5526 +- 0.6428 (0.266 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **+119.44 ± 0.32** | 0.39 | diverges | diverges | 20.5 | - | - |
+| eps 0.1 % | +7.26 ± 6.39 | 25.53 | diverges | diverges | 20.6 | 0.11 | - |
+| eps 0.3 % | +4.00 ± 3.77 | 15.04 | diverges | diverges | 20.6 | 0.31 | - |
+| eps 1.0 % (production) | -0.02 ± 2.10 | 8.31 | diverges | diverges | 20.7 | 1 | - |
+| eps 3.0 % | -0.75 ± 1.29 | 5.00 | diverges | diverges | 20.7 | 2.8 | - |
+| conditioned | +809.40 ± 14710.38 | diverges | diverges | diverges | 11.5 | 3.6e-08 | - |
+| corr Newton | **+104.68 ± 0.64** | 1.12 | diverges | diverges | 428.6 | - | - |
+| corr roots | **+87.69 ± 1.42** | 1.38 | diverges | diverges | 2903.8 | - | - |
+
+**heston-feller, digital** (252 steps, 504 dims, 1 indicators).
+
+Reference: delta 1.927406 +- 0.003094 (0.161 %), vega -71.2940 +- 0.1561 (0.219 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **-100.00 ± 0.16** | 0.00 | **+100.00 ± 0.22** | 0.00 | 10.0 | - | - |
+| eps 0.1 % | -0.20 ± 1.55 | 6.18 | +0.42 ± 1.95 | 7.75 | 10.0 | 0.062 | 0.058 |
+| eps 0.3 % | -0.17 ± 0.90 | 3.55 | +0.29 ± 1.14 | 4.45 | 10.0 | 0.19 | 0.18 |
+| eps 1.0 % | -0.31 ± 0.51 | 1.92 | +0.46 ± 0.64 | 2.42 | 10.0 | 0.64 | 0.59 |
+| eps 3.0 % | -0.68 ± 0.31 | 1.06 | **+1.62 ± 0.41** | 1.39 | 10.0 | 2.1 | - |
+| conditioned (production) | -0.37 ± 0.40 | 1.47 | +0.05 ± 0.50 | 1.78 | 11.0 | 1 | 1 |
+| corr Newton | +0.08 ± 0.17 | 0.09 | -0.22 ± 0.26 | 0.29 | 70.9 | 42 | 5.9 |
+| corr roots | +0.11 ± 0.18 | 0.09 | -0.23 ± 0.37 | 0.29 | 203.9 | 14 | 2 |
+
+**heston-feller, upout** (252 steps, 504 dims, 252 indicators).
+
+Reference: delta 0.159214 +- 0.000385 (0.242 %), vega -31.6888 +- 0.0599 (0.189 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **+224.01 ± 0.41** | 1.34 | **+166.66 ± 0.25** | 0.64 | 9.0 | - | - |
+| eps 0.1 % | +2.89 ± 4.80 | 19.17 | +3.49 ± 3.69 | 14.74 | 12.1 | 0.21 | 0.23 |
+| eps 0.3 % | +1.62 ± 2.97 | 11.82 | +2.00 ± 2.31 | 9.19 | 12.1 | 0.55 | 0.6 |
+| eps 1.0 % | **-6.92 ± 1.96** | 7.78 | -1.85 ± 1.51 | 5.99 | 12.2 | - | 1.4 |
+| eps 3.0 % | **-32.42 ± 1.48** | 5.83 | **-6.38 ± 1.06** | 4.16 | 12.1 | - | - |
+| conditioned (production) | +0.46 ± 1.25 | 4.91 | -0.09 ± 1.02 | 3.99 | 38.2 | 1 | 1 |
+| corr Newton | +0.82 ± 0.89 | 1.71 | -0.06 ± 0.53 | 0.98 | 8627.8 | 0.036 | 0.073 |
+| corr roots | +1.15 ± 1.73 | 1.71 | +0.13 ± 1.00 | 0.98 | 23274.5 | 0.014 | 0.027 |
+
+**heston-feller, phoenix** (504 steps, 1008 dims, 8 indicators).
+
+Reference: delta -0.251827 +- 0.002160 (0.858 %), vega -316.9008 +- 0.3752 (0.118 %)
+
+| estimator | delta bias % | delta se % | vega bias % | vega se % | us/path | delta W vs prod | vega W vs prod |
+|---|---|---|---|---|---|---|---|
+| hard pathwise | **+183.58 ± 0.94** | 1.51 | **+77.12 ± 0.16** | 0.41 | 15.4 | - | - |
+| eps 0.1 % | -34.85 ± 20.26 | 80.96 | +4.06 ± 2.59 | 10.36 | 15.6 | 0.046 | 0.057 |
+| eps 0.3 % | -10.75 ± 12.02 | 47.96 | +2.73 ± 1.52 | 6.07 | 15.6 | 0.13 | 0.17 |
+| eps 1.0 % | -0.78 ± 6.75 | 26.78 | +0.96 ± 0.87 | 3.45 | 15.6 | 0.42 | 0.51 |
+| eps 3.0 % | +1.62 ± 4.14 | 16.20 | +0.52 ± 0.55 | 2.14 | 15.6 | 1.2 | 1.3 |
+| conditioned (production) | +2.31 ± 5.31 | 20.97 | -0.16 ± 0.76 | 2.99 | 10.7 | 1 | 1 |
+| corr Newton | -3.11 ± 2.92 | 5.57 | -0.01 ± 0.29 | 0.52 | 540.2 | 0.28 | 0.65 |
+| corr roots | -5.12 ± 5.64 | 5.57 | +0.17 ± 0.54 | 0.52 | 1796.9 | 0.084 | 0.2 |
+
+**What it says.**
+1. **Where the widths actually run (Heston, Feller broken), the correction fails.** Its delta is off by −74 % (digital), +16 % (up-and-out), +88 % (phoenix) even with every root, while the widths the site uses are within 1.4 % (digital 3 %: +0.8 ± 0.3; up-and-out 1 %: −1.4 ± 0.4; phoenix 1 %: 0.0 ± 2.1). The reason, measured line by line (`QM_BENCH_DEBUG_LINES`): along v, g(u) = ln S_T − ln K is not a smooth monotone function. Pushing every spot normal up drains the variance (ρ < 0), full truncation holds it at 0, and ln S_T levels off near the drift's value, here within a few 0.01 of the boundary: lines cross it up to nine times at a 0.05 grid, with ∂_u g near 0 over whole intervals. Even the line integral's own derivative does not settle (its central difference moves from 4.0 to 12.6 when the bump falls from 0.5 % to 0.05 %). The paper's assumption ∇_Z g ≠ 0 on the surface fails on a set of positive probability: the zero-variance paths. That is the same degeneracy as the conditioned writings' 1/(L √v √dt) (their delta here: −24 % for `lastStepDigital`, a standard error of 750 % for the knock-out), seen from the whole path instead of the last step. No pathwise vega is usable there either: the smoothed and conditioned vegas diverge through √v at 0. So the correction cannot remove the `# eps:` headers, nor #642, under Heston / SLV below Feller.
+2. **Where it works, it is unbiased and quieter, and the paper's numbers hold.** Black-Scholes and Heston with Feller holding: every correction bias is within twice its error (largest −3.1 ± 2.9 %, the phoenix above Feller), with 3 to 270 times less variance than the conditioned writing (the Black-Scholes digital: none at all) and 15 to 450 times less than the 1 % width.
+3. **At equal cost it wins only with few indicators per path.**
+   - Digital: exact under Black-Scholes (zero variance, the closed form); under Heston with Feller holding, 41 times less work than `lastStepDigital` for the delta, 6 times for the vega.
+   - Phoenix (8 indicators): 1.1 (delta) and 2.5 (vega) times less work than `knock-out-separate` under Black-Scholes; under Heston with Feller holding it loses (3.6 and 1.5 times more work: 50 times the cost a path, Newton taking 5.5 Heston replays a root).
+   - Up-and-out (252 indicators, 249 not screened at σ_skip 20: the root u* of a close is the same for every path under Black-Scholes, below 6 (φ above 6e-9) from the twelfth close on, so no screening can skip more than the first dozen): 54 times the conditioned writing's cost a path under Black-Scholes, 226 times under Heston, for 3 to 16 times less variance: 8 to 27 times more work for the same error.
+4. **The production rows of §5 hold up.** Black-Scholes: the conditioned writings are unbiased (digital +0.04 ± 0.31, up-and-out −1.2 ± 1.6, phoenix −1.7 ± 2.4), and the phoenix coupon's 1 % smoothing leaves no visible bias. The 3 % width of the up-and-out is biased (−24 %) as §5's table says; 1 % is not, within its 3.4 %.
+
+**Decision for the maintainer.** Recommendation: **do not replace the widths or the conditioned writings with the correction.** It does not work where the widths are needed (Heston / SLV below Feller: the zero-variance paths break it as they break conditioning), and where it works the conditioned writings are cheaper for daily barriers. Two narrow uses stay open, neither needed now:
+- the digitals and last-step payoffs under local vol and Heston above Feller (41 times less work than `lastStepDigital` measured under Heston above Feller; not measured under local vol);
+- the phoenix's coupon comparison under local vol, the one place a width runs under a model that conditions (2.5 times less work for the vega under Black-Scholes, 1.5 times more under Heston above Feller; the 1 % width shows no bias in either, so the gain would be variance only).
+
+**What an implementation in the IR / GPU would cost** (if one of those is taken):
+- *The IR*: every comparison and knock-out site at every date becomes an indicator with its g (the compared difference, already the fuzzy lowering's operand). Its direction v_i (length up to d, the date's normals) from one adjoint at Z = 0 on the host, K × d doubles (up-and-out 252 × 252, 0.5 MB; phoenix under Heston 8 × 1008).
+- *The kernel*: per path and indicator not screened, a Newton of 2 to 7 forward-mode replays to the date (measured: 2 to 3 under Black-Scholes, 4 to 7 under Heston) in duals of one more direction than the greeks, then two full forward replays at Z* ± ε v. The replays need the path's normals again: regenerated from the Sobol index and the bridge, then shifted along v (the shift lives in the bridge's input space, so the bridge runs again too). Cost a path: (1 + Σ_i (N_Newton n_i / n + 2)) path evaluations; measured on the CPU 4 (digital), 18 (phoenix) and 460 (daily up-and-out) times the hard pathwise run under Black-Scholes. The screening varies by path, so warps diverge; the duals of 3 directions over a Heston step add registers.
+- *Not covered*: under Heston / SLV below Feller it would need every root of a rough function along the line, with weights that are not bounded; none of the variants measured here is unbiased there.
+- *QMC*: the correction's integrand along Sobol points was not measured (pseudo-random throughout); smoothing and conditioning gain from Sobol (§5's tables are Sobol), which would move the equal-cost ratios.
+
+**What remains** (for #656): nothing, unless the maintainer takes one of the two narrow uses; local vol was not measured (it needs the surface's own direction, the same code with the local-vol step) and would be the first step of either.
