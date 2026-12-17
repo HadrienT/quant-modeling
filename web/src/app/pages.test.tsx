@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -169,7 +170,7 @@ describe("pages hidden by an administrator", () => {
 		);
 		renderAt("/price");
 		expect(await screen.findByText("content of /price")).toBeInTheDocument();
-		await new Promise((r) => setTimeout(r, 300));
+		await act(() => new Promise((r) => setTimeout(r, 300)));
 		expect(screen.getByText("content of /price")).toBeInTheDocument();
 		expect(calls).toBeLessThanOrEqual(2);
 		// The dead token is dropped: the visitor is simply signed out.

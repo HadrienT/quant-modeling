@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { Box, Camera, Grid3x3, Table2 } from "lucide-react";
-import { Button, cn } from "@/shared/ui";
+import { Button, Segmented } from "@/shared/ui";
 import { ChartSkeleton } from "@/shared/ui/states";
 import { SurfaceHeatmap } from "../charts/SurfaceHeatmap";
 import {
@@ -107,27 +107,23 @@ export function SurfaceView({
 					)}
 				</figcaption>
 				{/* Views and icons need 420 px: on a phone the row scrolls rather
-				    than widening the page (issue 720). */}
-				<div className="flex max-w-full min-w-0 items-center gap-1 overflow-x-auto">
-					{(
-						[
-							["three-quarter", "3/4"],
-							["front", viewLabels.front],
-							["profile", viewLabels.profile],
-							["top", "Top"],
-						] as [PresetView, string][]
-					).map(([v, label]) => (
-						<Button
-							key={v}
-							size="sm"
-							variant="ghost"
-							aria-pressed={view === v}
-							className={cn("text-2xs", view === v && "text-ink")}
-							onClick={() => setView(v)}
-						>
-							{label}
-						</Button>
-					))}
+				    than widening the page (issue 720). The views are one
+				    exclusive group, the shared Segmented (40 px segments on a
+				    phone, issue 723); the icons are independent switches. */}
+				<div className="flex max-w-full min-w-0 items-center gap-1 overflow-x-auto max-sm:gap-2">
+					<div className="shrink-0">
+						<Segmented
+							label="Camera view"
+							options={[
+								{ value: "three-quarter" as PresetView, label: "3/4" },
+								{ value: "front" as PresetView, label: viewLabels.front },
+								{ value: "profile" as PresetView, label: viewLabels.profile },
+								{ value: "top" as PresetView, label: "Top" },
+							]}
+							value={view}
+							onChange={setView}
+						/>
+					</div>
 					<Button
 						size="icon"
 						variant="ghost"
@@ -194,6 +190,10 @@ export function SurfaceView({
 
 function hasWebGL2(): boolean {
 	if (typeof document === "undefined") return false;
+	// A browser without the WebGL2 API has no constructor for its context:
+	// answer without creating a canvas (jsdom is one, and its getContext
+	// reports "not implemented" on every call, issue 735).
+	if (typeof WebGL2RenderingContext === "undefined") return false;
 	try {
 		const canvas = document.createElement("canvas");
 		return !!canvas.getContext("webgl2");
