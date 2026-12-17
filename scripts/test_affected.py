@@ -63,6 +63,7 @@ The exit status is the first failing step's, 0 when everything passed.
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import re
 import signal
@@ -846,7 +847,7 @@ class Console:
                 os.close(fd)
             except (OSError, ValueError):
                 pass
-        self.out = open(os.devnull, "w")
+        self.out = _NullTerminal()
         self.live = False
 
     def say(self, line: str = "") -> None:
@@ -869,6 +870,17 @@ class Console:
     def done(self) -> None:
         if self.live:
             self.show("\r\x1b[K", end="")
+
+
+class _NullTerminal(io.TextIOBase):
+    """Where the terminal's lines go once it is gone: nowhere, with no file
+    left open (an unclosed /dev/null was a ResourceWarning, #724)."""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        return len(text)
 
 
 def stop(proc: subprocess.Popen) -> None:
@@ -937,6 +949,8 @@ def run_step(step: Step, console: Console) -> tuple[int, list[str], float]:
         stop(proc)
         console.done()
         raise
+    finally:
+        proc.stdout.close()
     console.current = None
     console.done()
     return rc, lines, time.monotonic() - start
