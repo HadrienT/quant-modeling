@@ -450,12 +450,12 @@ threshold:
   flag's effect shows), the bracket of the daily Bermudan on one 100 x 200 bound instead of two 300 x 200
   ones: same inner count, so the same upward bias, gap 0.055 +- 0.0075 (0.049 +- 0.0040 before).
 
-| Test | CI before | Server before | Server after |
-|---|---|---|---|
-| `LsmDual.ScriptRouteIsOptIn` | 195 s | 212 s | 25 s |
-| `LsmDual.InnerControlStaysAboveTheBermudanWithASmallerGap` | 96 s | 61 to 87 s | 31 s |
-| `HestonEngines.ScriptedMonteCarloAsTheSitePricesIt` | 108 s | 132 s | 41 s |
-| `HestonEngines.ScriptedEulerBiasAsTheGreeksRunsStepIt` | 82 s | 92 s | 31 s |
-| `VolDerivativesEngines.HestonVarianceSwapScriptedOnBroadieJain` | 143 s | 263 s | 44 s |
+| Test | CI before | Server before | Server after (loaded) | Server after (quiet) |
+|---|---|---|---|---|
+| `LsmDual.ScriptRouteIsOptIn` | 195 s | 212 s | 25 s | 29 s |
+| `LsmDual.InnerControlStaysAboveTheBermudanWithASmallerGap` | 96 s | 61 to 87 s | 31 s | 28 s |
+| `HestonEngines.ScriptedMonteCarloAsTheSitePricesIt` | 108 s | 132 s | 41 s | 41 s |
+| `HestonEngines.ScriptedEulerBiasAsTheGreeksRunsStepIt` | 82 s | 92 s | 31 s | 23 s |
+| `VolDerivativesEngines.HestonVarianceSwapScriptedOnBroadieJain` | 143 s | 263 s | 44 s | 37 s |
 
-(Server: load 35 to 57 on 56 cores, "before" five at once, "after" one at a time.)
+(Server: "before" five at once under a load of 35 to 57 on 56 cores; "after" one at a time, loaded at 35 to 50, quiet at 3.)
