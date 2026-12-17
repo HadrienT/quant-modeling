@@ -15,7 +15,7 @@ import type { ScriptedProduct } from "./types";
  */
 
 /** A library product's smoothing half-width, a fraction of its initial
- * level; on several underlyings, of each one's, on its performance (#721). */
+ * level; on several underlyings, of each one's, on its performance (issue 721). */
 const smoothingWidth = (eps: number | null, underlyings = 1) =>
 	eps == null
 		? ""
