@@ -1958,6 +1958,11 @@
             "title": "Not Aligned",
             "type": "integer"
           },
+          "other_trials": {
+            "default": 0,
+            "title": "Other Trials",
+            "type": "integer"
+          },
           "recorded": {
             "title": "Recorded",
             "type": "integer"
@@ -2047,6 +2052,11 @@
               }
             ]
           },
+          "other_trials": {
+            "default": 0,
+            "title": "Other Trials",
+            "type": "integer"
+          },
           "sharpe": {
             "anyOf": [
               {
@@ -2080,6 +2090,11 @@
           },
           "trials": {
             "title": "Trials",
+            "type": "integer"
+          },
+          "variance_trials": {
+            "default": 0,
+            "title": "Variance Trials",
             "type": "integer"
           }
         },
@@ -10199,6 +10214,11 @@
           "note": {
             "title": "Note",
             "type": "string"
+          },
+          "other_trials": {
+            "default": 0,
+            "title": "Other Trials",
+            "type": "integer"
           },
           "recorded": {
             "title": "Recorded",

@@ -162,7 +162,7 @@ def test_the_schema_is_migrated_once(book, tmp_path):
 
 def test_a_series_is_stored_once_and_read_back_to_the_bit(book):
     lg, f = book
-    (t, _) = lg.trials(f.id)
+    t, _ = lg.trials(f.id)
     stored = lg.series([t.series_digest])[t.series_digest]
     again = lg.record(
         f.id, "alice", [_trial(dates=stored.dates, returns=stored.returns)]
@@ -325,12 +325,15 @@ def test_the_table_is_each_trial_on_the_run_s_periods():
         1,
         5,
     )
+    # The run on another window: not a column, one trial for N (issue #739).
+    assert t.other_trials == 1
     # The ledger as it was: up to the fourth row, the fifth is not read.
     earlier = family.table(lg, f.id, ids[3], ids[3], run_dates)
     assert earlier.recorded == 4 and earlier.duplicates == 0
     words = family.note(t, lg.family(f.id))
     assert "5 run(s) recorded" in words and "2 distinct trial(s)" in words
     assert "1 failed run(s)" in words and "equal to the bit" in words
+    assert "1 distinct trial(s), counted in N" in words and "not in V" in words
 
 
 # ── The strategy's identity ──────────────────────────────────────────────────
@@ -471,7 +474,7 @@ def test_the_report_receives_every_trial_of_the_family(store, client, sink):
 
     # The event carries the family and its row; the table entered the data
     # fingerprint, and the replay reads the ledger as it was.
-    (*_, event) = [e for e in sink.events if e.type == "backtest.run"]
+    *_, event = [e for e in sink.events if e.type == "backtest.run"]
     payload = event.payload
     assert payload["family_id"] == fid and payload["trial_ids"] == trials["trial_ids"]
     assert "trials" in payload["fingerprints"]

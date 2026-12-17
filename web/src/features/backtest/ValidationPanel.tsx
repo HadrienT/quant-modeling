@@ -114,6 +114,9 @@ export function ValidationPanel({
 					: d.journal_trials > 0
 						? ` and ${d.journal_trials} tried before on these assets and this period`
 						: ""}
+				{d.other_trials > 0
+					? `, plus ${d.other_trials} run on another window: counted in N, while V is estimated on the ${d.variance_trials} trials on this grid's dates only`
+					: ""}
 				. {d.journal} The best: {d.best_description}.
 			</Explained>
 
