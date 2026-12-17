@@ -3489,7 +3489,7 @@ Tests: `tests/testKnockOut.cpp`:
 **The step.** `LocalVolSimModel::set_milstein_before_dates` (`ScriptModelSpec::milstein_before_dates`): Milstein on every step, except the steps that reach a product date, which stay log-Euler.
 - The closed forms, the knock-outs' conditioned draw and multilevel's coarse conditioning still apply. They only read the step into a date.
 - With a bridge survival, which is computed on every step, the coarse path is not conditioned.
-- CPU only, as Milstein: the device steps log-Euler.
+- CPU only at first, as Milstein; on the device since M1 (below).
 
 **The antithetic estimator (Giles & Szpruch 2014)** is not for local vol. In one dimension, the leading term of the fine-coarse gap, σσ′ ΔW₁ΔW₂, is symmetric in swapping the two fine increments, so the swap does not cancel it. The estimator replaces the Lévy area of a *truncated* Milstein in two or more dimensions: Heston and SLV, once they have a Milstein step.
 
@@ -3539,11 +3539,65 @@ Measured on one V100 (`qm_gpu_mlqmc_conditional_bench 4096 5`, `QM_BENCH_SCHEME=
 | daily up-and-out, hard | 1.8e-6 → 1.3e-6 s (÷1.3) | 1.9e-6 → 2.3e-6 s (×0.85) |
 | daily up-and-out, `knockOutAbove` | 3.5e-7 → 2.4e-7 s (÷1.5) | 6.5e-7 → 5.0e-7 s (÷1.3) |
 
-The scheme does what Giles promises on a smooth grid, and SPY's grid holds it back. So the default route is unchanged until that grid is understood: its edges, where the flat extrapolation cuts ∂σ/∂S, and its linear interpolation in maturity. M2 waits for that too.
+The scheme does what Giles promises on a smooth grid, and SPY's grid held it back: the grid's maturity jumps, found and fixed below (2026-12-17).
 
 Tests:
 - `Mlmc.MilsteinBeforeTheDatesKeepsTheClosedFormsAndLiftsBeta`: the conditioned digital's β above 1.2, against below 0.8 for log-Euler; the same price; the coarse conditioning declined with a bridge survival; the device declines.
 - The bench's runs above.
+
+**SPY's grid: the maturity jumps (#371 b, 2026-12-17).** Why SPY's β stayed below the theory.
+
+*The cause.* The eSSVI surface interpolates θ, ψ and ρψ linearly in T between its slices (`market/essvi.hpp`), so ∂w/∂T is piecewise constant and σ_loc jumps in T at every slice. `build_local_vol_grid` keeps the jump: one column at T_i, the next at T_i (1 + 1e-9) (`maturities_t`). On SPY's grid of 2026-12-16, at the 0.093 slice, σ_loc goes from 0.295 to 0.143 at 120 % of the spot, and from 0.606 to 0.464 at 80 %. A step reads σ_loc at its end. A jump in a coarse step's first half is therefore read by the coarse step and only by the fine path's second half: a gap of order Δσ √h between the fine and coarse spots, whatever the scheme, so V_l ∝ h and β ≤ 1 asymptotically. The skewed 5 × 3 surface has no jump, hence its β of 2.
+
+*The hypotheses, measured.* `qm_mlmc_conditional_bench 200000 6 before`, PCG32, seed 11, on SPY's production grid (QM_OPTION_DATA=chain_iv, eSSVI, snapshot 2026-12-16, 100 × 50, strikes scaled to a spot of 100) and on variants rebuilt from its 15 eSSVI pillars by `build_local_vol_grid` with flat forwards. The rebuilt grid gives the production grid's β to 0.01. Columns: β of the hard vanilla, of the conditioned `lastStepDigital`, of the conditioned daily `knockOutAbove` (levels 0..4).
+
+| Grid | vanilla | digital | daily knock-out |
+|---|---|---|---|
+| production | 1.44 | 0.81 | 1.52 |
+| rebuilt | 1.44 | 0.82 | 1.50 |
+| edges at k = ±1.5 instead of the quoted band (254 strikes) | 1.44 | 0.82 | 1.50 |
+| 400 strikes | 1.44 | 0.82 | 1.50 |
+| 400 maturities, jumps kept | 1.44 | 0.82 | 1.50 |
+| 400 equally spaced maturities: each jump spread over 0.01 y | 1.86 | 1.27 | 1.53 |
+| σ_loc frozen at T = 0.5: no dependence on T | **2.09** | 1.39 | 1.52 |
+| slices moved onto level 0's steps (multiples of 366/365/13) | **2.01** | 1.40 | |
+| the same slices 0.37 of a step off | 0.59 | 0.00 | |
+| production, a step ending at each jump (below) | **2.03** | **1.42** | 1.50 |
+
+Neither the edges nor the strike or maturity resolution moves β. The jumps in T explain all of the gap: with the grid's time dependence removed, or the jumps on step ends, the vanilla reaches 2 and the conditioned digital Giles's 1.5 (1.45 on the skewed surface). With the same slices put off the steps, V_l halves per level (0.30, 0.15, 0.075 on levels 4 to 6). The daily knock-out is not affected: its level-0 steps already end at every close.
+
+*The fix, behind the same switch.* With `set_milstein_before_dates`, `LocalVolSimModel::init` adds the left column of each jump strictly inside the product's life to the step grid, before the levels split it (`with_maturity_jumps`). The step ending at T_i reads the left column and the next one the right one, on every level alike. A jump within an hour (`TIMELINE_EPS`) of an existing point is not added, so no date moves. Log-Euler, the default, is unchanged: no displayed number moves. The device reads the model's timeline, so the GPU follows with no kernel change (the embedded script kernel is not touched: the GPU kernel cache stays warm).
+
+Cost on SPY's grid, same bench, (Σ √(V_l C_l))² over levels 0..6, then over the corrections 1..6 alone:
+
+| Product | log-Euler | before | before + jump steps |
+|---|---|---|---|
+| vanilla (hard): β, total, corrections | 0.99, 9.10e3, 3.14e3 | 1.44, 3.45e3, 458 | **2.03**, 4.22e3, **202** |
+| digital, conditioned | 0.43, 5.33e5, 3.40e5 | 0.81, 1.09e5, 3.41e4 | **1.42**, **9.09e4**, **1.09e4** |
+| daily knock-out, conditioned (levels 0..4) | 0.54, 4.33e4, 7.61e3 | 1.52, 3.48e4, 4.33e3 | 1.50, 3.40e4, 3.90e3 |
+
+- On a one-year product, 11 slices fall before the date: level 0 goes from 13 to 24 steps. The vanilla's total over fixed levels 0..6 is 22 % higher, because level 0 dominates it. Its corrections are 2.3 times cheaper. With β > γ = 1, the adaptive cost is O(ε⁻²), so the gain grows as the target tightens.
+- The prices agree within error: vanilla 9.4385 ± 0.0232 (log-Euler 9.4783 ± 0.0248), digital 60.94 ± 0.09 (61.06 ± 0.10).
+
+On one V100 (`qm_gpu_mlqmc_conditional_bench 4096 5`, `QM_BENCH_SCHEME=before`, SPY's grid, coarse path conditioned, 32 replicates). The bench's optimal cost, then β, with log-Euler / before / before + jump steps. QMC's β over 32 replicates is noisy:
+
+| Product | Optimal cost | β |
+|---|---|---|
+| digital `lastStepDigital` | 2885 / 379 / **330** | 0.40 / 0.95 / **1.19** |
+| vanilla `lastStepCall` | 13.5 / 3.22 / 3.20 | 0.74 / 1.11 / **1.76** |
+| continuous up-and-out `survivalBelow` | 243 / 63.6 / **46.9** | 0.67 / 0.97 / **1.51** |
+| daily up-and-out, hard | 3769 / 2479 / 2012 | 0.75 / 1.00 / 1.00 |
+| daily up-and-out, `knockOutAbove` | 635 / 289 / 306 | 0.65 / 1.49 / 1.34 |
+
+**Proposed for the maintainer, not switched.** The Pricing page prices local vol by multilevel (`_multilevel`, `mlmc="auto"`) with log-Euler. Milstein before the dates with the jump steps divides the multilevel cost on SPY by 1.9 to 8.7 on the GPU above, against log-Euler (digital ÷8.7, survival ÷5.2, vanilla ÷4.2, knock-outs ÷2.1 and ÷1.9) and lifts β to the theory. Two things stop the switch:
+1. **The risks.** The GPU's risk kernels refuse the Milstein step (M2: the slope differentiated in the IR), so a page request with greeks would fall back to the CPU tape. Switch the price-only route first, or do M2 first.
+2. **The default's numbers move** within their error: another scheme on another step grid.
+
+The other way out is the surface itself: a C¹ interpolation of θ, ψ and ρψ in T would remove the jumps (the equally spaced variant gives 1.86 with no extra step). It moves every local-vol price, so it is the maintainer's call too.
+
+Tests:
+- `Mlmc.MilsteinBeforeTheDatesStepsOnTheMaturityJumps`: on a grid flat in S with three jumps in T, the fine and coarse paths agree to rounding on every level (V_l < 1e-20; measured 1.6e-27 to 1.3e-26), against up to 24 for log-Euler on the same draws; a step ends at each jump's left column.
+- `GpuScriptsTest.MilsteinBeforeTheDatesStepsOnTheGridsMaturityJumps`: the GPU's price on such a grid is the CPU's within `cpu_gpu_tolerance.hpp`. `GpuScriptsTest.MilsteinBeforeTheDatesGivesTheCpuNumbers` uses that tolerance too, instead of 1e-9: measured gaps 0, 1.5e-16 and 0.
 
 ### 26.6 Autocall triggers: the redemption as a knock-out's rebate, no path splitting (#370, L1 to L3, 2026-12-03)
 

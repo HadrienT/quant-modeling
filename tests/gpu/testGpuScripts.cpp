@@ -22,6 +22,7 @@
 #include "quantModeling/models/equity/slv_sim_model.hpp"
 
 #include "library_scripts.hpp"
+#include "../support/cpu_gpu_tolerance.hpp"
 
 // Lot G2 of blueprint/wp/19-gpu.md: the 42 library scripts priced on the GPU
 // give the CPU's price -- same units, same Philox draws, same reduction tree
@@ -255,12 +256,46 @@ namespace quantModeling
             const SimulationMCResult gpu = simulate_script(product, *gpu_model, settings(ComputeDevice::Gpu));
             ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
             EXPECT_GT(cpu.npv(), 0.0) << source;
-            const double scale = std::max(1.0, std::abs(cpu.npv()));
-            EXPECT_NEAR(gpu.npv(), cpu.npv(), 1e-9 * scale) << source;
+            // The CPU/GPU tolerance of the same draws (cpu_gpu_tolerance.hpp),
+            // not the file's older 1e-9: measured on a V100, 2026-12-17, the
+            // three scripts' relative gaps are 0, 1.5e-16 and 0.
+            EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source;
             // and Milstein moved the price off log-Euler's (the step matters)
             auto euler = model(Dyn::LocalVol, 1);
             const SimulationMCResult e = simulate_script(product, *euler, settings(ComputeDevice::Cpu));
             EXPECT_NE(e.npv(), cpu.npv()) << source;
+        }
+    }
+
+    // #371 (b): on a grid whose sigma_loc jumps in T (build_local_vol_grid's
+    // two columns at a slice, T and T (1 + 1e-9)), Milstein before the dates
+    // ends a step at the jump; the device steps on the model's timeline,
+    // so it prices the same numbers.
+    TEST_F(GpuScriptsTest, MilsteinBeforeTheDatesStepsOnTheGridsMaturityJumps)
+    {
+        const Real jump = 0.5 * (1.0 + 1e-9);
+        const std::vector<Real> T{0.25, 0.5, jump, 1.0, 2.0, 5.0};
+        std::vector<Real> grid;
+        for (Real k : kK)
+            for (Real t : T)
+                grid.push_back(0.22 + 0.3 * (100.0 - k) / 100.0 + (t >= jump ? 0.08 : 0.0));
+        const std::vector<std::string> scripts = {
+            "2027-06-01\n    pays max(spot() - 100, 0)\n",
+            "2026-12-01\n    a = spot()\n2027-06-01\n    pays 100 * lastStepDigital(105) + a / 100\n",
+        };
+        for (const std::string &source : scripts)
+        {
+            const ScriptedProduct<Real> product(source, kCtx);
+            LocalVolSimModel<Real> cpu_model(100.0, 0.03, 0.01, kK, T, grid), gpu_model = cpu_model;
+            cpu_model.set_milstein_before_dates(true);
+            gpu_model.set_milstein_before_dates(true);
+            const SimulationMCResult cpu = simulate_script(product, cpu_model, settings(ComputeDevice::Cpu));
+            const SimulationMCResult gpu = simulate_script(product, gpu_model, settings(ComputeDevice::Gpu));
+            ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
+            EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source;
+            cpu_model.init(product.timeline(), product.defline());
+            const TimeLine &t = cpu_model.sim_timeline();
+            EXPECT_TRUE(std::find(t.begin(), t.end(), 0.5) != t.end()) << source;
         }
     }
 

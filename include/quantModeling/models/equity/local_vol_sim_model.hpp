@@ -101,7 +101,10 @@ namespace quantModeling
                   const std::vector<SampleDef> &defline) override
         {
             timeline_ = canonical_timeline(product_timeline);
-            sim_timeline_ = refine_steps(add_monitoring_steps(timeline_, max_dt_), refinement_);
+            sim_timeline_ = add_monitoring_steps(timeline_, max_dt_);
+            if (milstein_before_dates_)
+                sim_timeline_ = with_maturity_jumps(sim_timeline_);
+            sim_timeline_ = refine_steps(sim_timeline_, refinement_);
             defline_ = defline;
             check_barrier_assets(defline_, 1, "LocalVolSimModel");
             has_last_step_ = mc::asks_last_step(defline_);
@@ -156,8 +159,19 @@ namespace quantModeling
         /// date -- lastStep*(), a knock-out's conditioned draw, multilevel's
         /// coarse path conditioned on the fine one -- need it lognormal given
         /// its start; the steps between dates may then take the strong order
-        /// one. CPU only, like set_milstein. A bridge survival is computed on
+        /// one. Priced on the GPU too (#371 M1); its risks stay on the CPU's
+        /// tape. A bridge survival is computed on
         /// every step: with one, the coarse path is not conditioned.
+        ///
+        /// The steps also end at the grid's maturity jumps (#371 b):
+        /// build_local_vol_grid puts a column on each side of every slice
+        /// (T_i and T_i (1 + 1e-9), maturities_t), since eSSVI's dw/dT is
+        /// piecewise constant, so sigma_loc jumps in T there. A step reads
+        /// sigma_loc at its end: a jump inside a coarse step is read by the
+        /// coarse step and only by the fine path's second half, an
+        /// O(dsigma sqrt h) gap whatever the scheme, which caps beta at 1
+        /// (with_maturity_jumps). Measured on SPY's grid, WP 26 §26.5. One
+        /// more step per slice before the last date.
         void set_milstein_before_dates(bool on) { milstein_before_dates_ = on; }
 
         /// On the CPU tape, record every step operation by operation
@@ -420,6 +434,31 @@ namespace quantModeling
         const std::vector<Real> &T_grid() const { return T_grid_; }
 
       private:
+        /// `grid` plus the left column of each of the grid's maturity jumps
+        /// (two columns closer than 1e-6 T: build_local_vol_grid's T_i and
+        /// T_i (1 + 1e-9)) strictly inside the product's life, for
+        /// set_milstein_before_dates. A step reads sigma_loc at its end, so
+        /// the step ending at T_i reads the left column and the next one
+        /// the right: on every level alike. A jump within TIMELINE_EPS of a
+        /// point already there is not added (no date moves): a point just
+        /// before the jump still ends on the left column; one just after it
+        /// leaves that one jump inside a step (a residual for that slice).
+        TimeLine with_maturity_jumps(const TimeLine &grid) const
+        {
+            TimeLine out = grid;
+            const Time last = timeline_.empty() ? 0.0 : timeline_.back();
+            for (std::size_t j = 0; j + 1 < T_grid_.size(); ++j)
+            {
+                const Time left = T_grid_[j];
+                if (T_grid_[j + 1] - left > 1e-6 * T_grid_[j + 1] || left <= TIMELINE_EPS || left >= last)
+                    continue;
+                const auto near = std::lower_bound(grid.begin(), grid.end(), left - TIMELINE_EPS);
+                if (near == grid.end() || *near > left + TIMELINE_EPS)
+                    out.push_back(left);
+            }
+            return canonical_timeline(std::move(out));
+        }
+
         /// The grid as the shared step functors take it (path_steps.hpp).
         mc::GridView<T> grid() const
         {
