@@ -25,7 +25,10 @@ Desk practice, within what the stored market data allows:
 - **Daily P&L** = V(d) − V(d−1) + cash flows of d, where V is the market value
   of the holdings at the end of d and a flow is −(quantity × price + fees)
   of each trade of d: what was paid out. Summed over a portfolio's life it is
-  its total P&L (realised + unrealised, test_portfolio_valuation.py).
+  its total P&L (realised + unrealised, test_portfolio_valuation.py). A day
+  that cannot be marked has no P&L: the next marked day d carries
+  V(d) − V(a) + the flows of every calendar day in (a, d], a its last mark,
+  and says so (`pnl_since` / `day_pnl_since` = a), #173.
 - **EOD marks are computed once**: a past date's mark of an instrument is
   stored (MarkStore) and reused, as a desk keeps its official end-of-day
   marks instead of recomputing the past each time.

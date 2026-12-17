@@ -120,6 +120,11 @@ export function HoldingsTable({
 									</td>
 									<td className="p-2 text-right">
 										<DeltaBadge value={p.day_pnl_base} className="text-xs" />
+										{p.day_pnl_since && (
+											<div className="font-mono text-2xs text-ink-muted">
+												since {p.day_pnl_since}
+											</div>
+										)}
 									</td>
 									<td className="p-2 text-right">
 										{p.note && p.mark == null ? (
