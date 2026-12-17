@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -304,23 +305,17 @@ namespace quantModeling
     // d theta -- is the central difference of the gradient; the Hessian is
     // symmetric on the scalars; and a node's entries are also the difference
     // of the scalars' gradient when the node itself is bumped.
-    TEST(ScriptIrSecondOrder, LocalVolHessianThroughTheGridIsTheGradientsDerivative)
+    namespace
     {
-        for (const char *source : kSmooth)
+        /// The checks of LocalVolHessianThroughTheGridIsTheGradientsDerivative
+        /// on one case at `theta` (the grid's nodes included), path by path.
+        void hessian_through_the_grid(const SecondOrderCase &sc, const std::vector<double> &theta,
+                                      const std::string &source)
         {
-            const SecondOrderCase sc(source, Dyn::LocalVol);
             const auto K = static_cast<std::size_t>(sc.K);
             const auto grid0 = static_cast<std::size_t>(sc.primal.layout.th_grid);
-            std::vector<double> theta =
-                scripting::ir::path_data(sc.primal.layout, sc.c.dm, sc.c.product.ir(), sc.c.mats, sc.c.base).theta;
             const std::size_t n = theta.size();
             ASSERT_EQ(n, grid0 + kK.size() * kT.size());
-            for (std::size_t i = 0; i < kK.size(); ++i)
-                for (std::size_t j = 0; j < kT.size(); ++j)
-                {
-                    const double m = (kK[i] - 100.0) / 100.0;
-                    theta[grid0 + i * kT.size() + j] += 0.6 * m * m;
-                }
             long long node_entries = 0;
             for (int path = 0; path < 6; ++path)
             {
@@ -379,6 +374,239 @@ namespace quantModeling
                 }
             }
             EXPECT_GT(node_entries, 20);
+        }
+    } // namespace
+
+    TEST(ScriptIrSecondOrder, LocalVolHessianThroughTheGridIsTheGradientsDerivative)
+    {
+        for (const char *source : kSmooth)
+        {
+            const SecondOrderCase sc(source, Dyn::LocalVol);
+            const auto grid0 = static_cast<std::size_t>(sc.primal.layout.th_grid);
+            std::vector<double> theta =
+                scripting::ir::path_data(sc.primal.layout, sc.c.dm, sc.c.product.ir(), sc.c.mats, sc.c.base).theta;
+            ASSERT_EQ(theta.size(), grid0 + kK.size() * kT.size());
+            for (std::size_t i = 0; i < kK.size(); ++i)
+                for (std::size_t j = 0; j < kT.size(); ++j)
+                {
+                    const double m = (kK[i] - 100.0) / 100.0;
+                    theta[grid0 + i * kT.size() + j] += 0.6 * m * m;
+                }
+            hessian_through_the_grid(sc, theta, source);
+        }
+    }
+
+    // #725: the same through a Milstein step (every step that reaches no
+    // date, #371). Its correction reads the vol's slope, so the adjoint takes
+    // the slope's reverse rule (the curvature to the spot, GridSlopeAccum to
+    // the nodes) and the tangent over it the Hermite's third derivative
+    // (GridThird) and the nodes' weight curvatures (GridCurvAccumDir).
+    // Removing any of the four (tried: GridCurv's tangent, GridCurvAccumDir,
+    // the slope's reverse rule to the spot, to the nodes) fails a check.
+    TEST(ScriptIrSecondOrder, MilsteinHessianThroughTheGridIsTheGradientsDerivative)
+    {
+        for (const char *source : kSmooth)
+        {
+            // The spot off the strike nodes: a Milstein step reads the slope's
+            // derivative, the curvature, at the path's start, and the C¹
+            // Hermite's curvature jumps at a node (100 is one), where the
+            // pathwise second derivative does not exist -- measured, at
+            // 100: the T = 0.25 nodes' spot row off by up to 0.6 against a
+            // central difference that straddles the node.
+            const SecondOrderCase sc(source, ScriptSettings{}, [](std::size_t)
+                                     { return milstein_local_vol<Real>(101.0); });
+            ASSERT_TRUE(sc.primal.layout.milstein);
+            const std::string adjoint_step = scripting::ir::to_string(scripting::ir::adjoint(sc.primal).step);
+            EXPECT_NE(adjoint_step.find("grid_slope_accumulate"), std::string::npos) << adjoint_step;
+            const std::string second = scripting::ir::to_string(sc.backward.step);
+            EXPECT_NE(second.find("grid_third"), std::string::npos);
+            EXPECT_NE(second.find("grid_curvature_accumulate_direction"), std::string::npos);
+            const std::vector<double> theta =
+                scripting::ir::path_data(sc.primal.layout, sc.c.dm, sc.c.product.ir(), sc.c.mats, sc.c.base).theta;
+            hessian_through_the_grid(sc, theta, source);
+        }
+    }
+
+    // The derivatives the rules read, against differences of the one below:
+    // the Hermite's third derivative is the curvature's slope, the curvature
+    // the slope's, and the cell's curvature is the lookup's to the bit.
+    TEST(ScriptIrSecondOrder, TheGridsThirdDerivativeIsTheCurvaturesSlope)
+    {
+        namespace grid = scripting::ir::detail;
+        std::vector<Real> v;
+        for (Real k : kK)
+            for (Real t : kT)
+            {
+                const double m = (k - 100.0) / 100.0;
+                v.push_back(0.22 - 0.3 * m + 0.6 * m * m + 0.4 * m * m * m + 0.005 * t);
+            }
+        const mc::GridView<Real> g{kK.data(), static_cast<int>(kK.size()), kT.data(), static_cast<int>(kT.size()),
+                                   v.data()};
+        int checked = 0;
+        for (double S = 61.3; S < 150.0; S += 2.9)
+            for (double t : {0.1, 0.7, 3.0})
+            {
+                bool near_node = false;
+                for (Real k : kK)
+                    near_node = near_node || std::abs(S - k) < 1e-2;
+                if (near_node)
+                    continue;
+                const double h = 1e-4;
+                const double third = grid::grid_third(g, S, t), curv = grid::grid_curvature(g, S, t);
+                EXPECT_NEAR(third, (grid::grid_curvature(g, S + h, t) - grid::grid_curvature(g, S - h, t)) / (2 * h),
+                            1e-7 * std::max(1.0, std::abs(third)))
+                    << S << " " << t;
+                EXPECT_NEAR(curv, (grid::grid_slope(g, S + h, t) - grid::grid_slope(g, S - h, t)) / (2 * h),
+                            1e-7 * std::max(1.0, std::abs(curv)))
+                    << S << " " << t;
+                EXPECT_TRUE(same_bits(curv, grid::grid_curvature(g, grid::grid_cell(g, S, t), S)));
+                EXPECT_NE(third, 0.0) << S;
+                ++checked;
+            }
+        EXPECT_GT(checked, 60);
+        // Flat outside the strikes: no slope, no curvature, no third derivative.
+        EXPECT_EQ(grid::grid_third(g, 55.0, 1.0), 0.0);
+        EXPECT_EQ(grid::grid_curvature(g, 160.0, 1.0), 0.0);
+    }
+
+    // ── #725: first order through a Milstein step ─────────────────────────
+
+    // The adjoint through Milstein before the dates (the slope's reverse
+    // rule) against the CPU tape -- the oracle, which differentiates
+    // mc::local_vol_milstein_step through its own lookup -- and against the
+    // tangent, on every one-asset library script, crisp and fuzzy, on a
+    // smile curved in the strike.
+    TEST(ScriptIrAdjoint, MilsteinBeforeTheDatesIsTheTapesGradient)
+    {
+        constexpr std::size_t paths = 256; // a multiple of simulate_aad's batch of 64
+        int cases = 0, moved = 0;
+        double worst = 0.0;
+        for (const LibraryScript &script : library())
+            for (bool fuzzy : {false, true})
+            {
+                ScriptSettings ss;
+                ss.fuzzy = fuzzy;
+                if (skip(script.source, ss, Dyn::LocalVol))
+                    continue;
+                const Case c(script.source, ss, [](std::size_t)
+                             { return milstein_local_vol<Real>(); });
+                ASSERT_TRUE(c.dm.milstein_before_dates);
+                const ir::PathProgram primal =
+                    ir::path_program(c.product.ir(), c.dm.kind, 1, true, false, false, false, true);
+                const ir::PathProgram adj = ir::adjoint(primal);
+                const ir::PathProgram tan = ir::tangent(primal, all_risks(primal.layout));
+                const ir::PathData data = ir::path_data(primal.layout, c.dm, c.product.ir(), c.mats, c.base);
+                const auto K = static_cast<std::size_t>(primal.layout.n_risks);
+                ir::DerivativeScratch w;
+                mc::PathDraws draws;
+                draws.seed = kSeed;
+                draws.stride = c.host->view.stride;
+                const std::string what = script.name + (fuzzy ? ", fuzzy" : "");
+                std::vector<double> gradient(data.theta.size(), 0.0);
+                double price = 0.0;
+                for (std::size_t p = 0; p < paths; ++p)
+                {
+                    std::vector<double> one(data.theta.size(), 0.0), forward(K);
+                    draws.begin(p);
+                    const double x = ir::run_path_adjoint(primal, adj, data, c.dm, c.product.ir(), draws, 1.0, 1.0, w,
+                                                          one.data());
+                    price += x / static_cast<double>(paths);
+                    for (std::size_t i = 0; i < one.size(); ++i)
+                        gradient[i] += one[i] / static_cast<double>(paths);
+                    if (p < 16)
+                    {
+                        draws.begin(p);
+                        const double y = ir::run_path_tangent(tan, static_cast<int>(K), data, c.dm, c.product.ir(),
+                                                              draws, 1.0, w, forward.data());
+                        ASSERT_TRUE(same_bits(x, y)) << what << ", path " << p;
+                        one.resize(K);
+                        expect_rows_near(one, forward, 1e-11, what + ", tangent, path " + std::to_string(p));
+                    }
+                }
+                const ScriptedProduct<aad::Number> tape_product(script.source, kCtx, ss);
+                auto tape_model = milstein_local_vol<aad::Number>();
+                const AADSimulResults cpu =
+                    simulate_aad(tape_product, *tape_model, paths, kSeed, first_aad_payoff, RngKind::Philox);
+                EXPECT_NEAR(price, cpu.price, 1e-10 * std::max(1.0, std::abs(cpu.price))) << what;
+                std::vector<double> got(cpu.risks.size(), 0.0);
+                for (std::size_t i = 0; i < got.size(); ++i)
+                    got[i] = gradient[i < K ? i : static_cast<std::size_t>(primal.layout.th_grid) + (i - K)];
+                double scale = 1e-12;
+                for (double r : cpu.risks)
+                    scale = std::max(scale, std::abs(r));
+                for (std::size_t i = 0; i < got.size(); ++i)
+                    worst = std::max(worst, std::abs(got[i] - cpu.risks[i]) / scale);
+                expect_rows_near(got, cpu.risks, 1e-9, what);
+                // and the step matters: log-Euler's tape is another number
+                auto euler = milstein_local_vol<aad::Number>();
+                dynamic_cast<LocalVolSimModel<aad::Number> &>(*euler).set_milstein_before_dates(false);
+                const AADSimulResults e =
+                    simulate_aad(tape_product, *euler, paths, kSeed, first_aad_payoff, RngKind::Philox);
+                moved += e.price != cpu.price || e.risks[0] != cpu.risks[0] ? 1 : 0;
+                ++cases;
+            }
+        std::printf("Milstein before the dates, host adjoint against the tape: %d cases, worst |ir - tape| / largest "
+                    "risk = %.3g; %d moved off log-Euler\n",
+                    cases, worst, moved);
+        EXPECT_GT(cases, 10);
+        // A daily product has a date at every step's end: no step for
+        // Milstein, the same numbers as log-Euler (measured: 60 of 68 move).
+        EXPECT_GT(moved, cases * 3 / 4);
+    }
+
+    // The FD check of the first order (#725): path by path, the adjoint's
+    // gradient through Milstein steps is the central difference of the
+    // path's payoff -- the spot, the rate, the dividend and every grid node
+    // the path went through. No derivative code on the right-hand side.
+    TEST(ScriptIrAdjoint, MilsteinGradientIsThePayoffsDifference)
+    {
+        for (const char *source : kSmooth)
+        {
+            const Case c(source, ScriptSettings{}, [](std::size_t)
+                         { return milstein_local_vol<Real>(); });
+            const ir::PathProgram primal = ir::path_program(c.product.ir(), c.dm.kind, 1, true, false, false, false, true);
+            const ir::PathProgram adj = ir::adjoint(primal);
+            const ir::PathData base = ir::path_data(primal.layout, c.dm, c.product.ir(), c.mats, c.base);
+            const auto K = static_cast<std::size_t>(primal.layout.n_risks);
+            const auto grid0 = static_cast<std::size_t>(primal.layout.th_grid);
+            ir::DerivativeScratch w;
+            mc::PathDraws draws;
+            draws.seed = kSeed;
+            draws.stride = c.host->view.stride;
+            const auto payoff = [&](const std::vector<double> &theta, int path, std::vector<double> *gradient)
+            {
+                ir::PathData d = base;
+                d.theta = theta;
+                std::vector<double> g(theta.size(), 0.0);
+                draws.begin(static_cast<uint64_t>(path));
+                const double x = ir::run_path_adjoint(primal, adj, d, c.dm, c.product.ir(), draws, 1.0, 1.0, w, g.data());
+                if (gradient)
+                    *gradient = g;
+                return x;
+            };
+            int nodes = 0;
+            for (int path = 0; path < 8; ++path)
+            {
+                std::vector<double> gradient;
+                payoff(base.theta, path, &gradient);
+                double scale = 1e-9;
+                for (double x : gradient)
+                    scale = std::max(scale, std::abs(x));
+                for (std::size_t p = 0; p < base.theta.size(); ++p)
+                {
+                    if (p >= K && gradient[p] == 0.0)
+                        continue; // a node the path did not reach
+                    nodes += p >= grid0 ? 1 : 0;
+                    const double h = (p < K ? 1e-6 : 1e-7) * std::max(1.0, std::abs(base.theta[p]));
+                    std::vector<double> up = base.theta, down = base.theta;
+                    up[p] += h;
+                    down[p] -= h;
+                    const double fd = (payoff(up, path, nullptr) - payoff(down, path, nullptr)) / (2.0 * h);
+                    ASSERT_NEAR(gradient[p], fd, 1e-6 * scale) << "path " << path << ", theta_" << p << "\n"
+                                                               << source;
+                }
+            }
+            EXPECT_GT(nodes, 20) << source;
         }
     }
 

@@ -1101,8 +1101,8 @@ namespace quantModeling::gpu
                                ")");
         const scripting::ir::PathLayout layout =
             scripting::ir::path_layout(req.model->kind, req.model->n_assets, *req.ir, true, false,
-                                       !req.model->half_share.empty(), false, req.model->curve.has_value(),
-                                       req.model->curve_pillars);
+                                       !req.model->half_share.empty(), req.model->milstein_before_dates,
+                                       req.model->curve.has_value(), req.model->curve_pillars);
         // The risks: the model's scalar parameters, then its grid's points.
         const int n_params =
             layout.n_risks + (layout.th_grid >= 0 ? static_cast<int>(req.model->grid.size()) : 0);

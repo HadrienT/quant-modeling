@@ -147,10 +147,12 @@ namespace quantModeling::scripting::ir
                 id = b.raw(in.op, m(in.a), m(in.b), m(in.c));
                 break;
             case Op::GridAccum: // x: the asset whose grid (#644)
+            case Op::GridSlopeAccum:
                 id = b.raw(in.op, m(in.a), m(in.b), m(in.c), in.x);
                 break;
             case Op::GridAccumDir:
             case Op::GridSlopeAccumDir:
+            case Op::GridCurvAccumDir:
             case Op::CurveAccum:
                 id = b.raw(in.op, m(in.a), m(in.b), m(in.c), in.x);
                 break;
@@ -998,6 +1000,12 @@ namespace quantModeling::scripting::ir
                     return "grid_accumulate";
                 case Op::GridCurv:
                     return "grid_curvature";
+                case Op::GridSlopeAccum:
+                    return "grid_slope_accumulate";
+                case Op::GridThird:
+                    return "grid_third";
+                case Op::GridCurvAccumDir:
+                    return "grid_curvature_accumulate_direction";
                 case Op::GridAccumDir:
                     return "grid_accumulate_direction";
                 case Op::GridSlopeAccumDir:

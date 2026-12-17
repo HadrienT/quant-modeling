@@ -155,7 +155,9 @@ struct BackwardCell
     /// own accumulate writes both into the cell's two corners: one trail pair
     /// a step instead of two. The sweep emits the slope's accumulate before
     /// the leverage's (the slope is read after the leverage in the primal),
-    /// and the leverage's lookup resets it.
+    /// and the leverage's lookup resets it. The local vol's slope adjoint
+    /// the same way (a Milstein step, #725): held until the vol's
+    /// accumulation on the same cell, which writes both and resets it.
     double slope_adjoint;
 };
 
@@ -181,7 +183,18 @@ extern "C" __device__ double qm_grid_slope(const QmFrame *f, double spot, double
 {
     if (f->cell)
         return grid::grid_slope(grid_of(f), static_cast<const BackwardCell *>(f->cell)->cell.vol);
-    return grid::grid_slope(grid_of(f), spot, t);
+    const mc::GridView<Real> g = grid_of(f); // the vol's lookup left the hints on this cell
+    return grid::grid_slope(g, grid::grid_cell(g, spot, t, hint_of(f)));
+}
+// The slope's own slope (#725): the reverse rule of the slope a Milstein step
+// reads (to the spot), and its tangent (the tangent kernel). Backward, from
+// the vol's cell; forward, a lookup of its own.
+extern "C" __device__ double qm_grid_curvature(const QmFrame *f, double spot, double t)
+{
+    if (f->cell)
+        return grid::grid_curvature(grid_of(f), static_cast<const BackwardCell *>(f->cell)->cell.vol, spot);
+    const mc::GridView<Real> g = grid_of(f);
+    return grid::grid_curvature(g, grid::grid_cell(g, spot, t, hint_of(f)), spot);
 }
 // The accumulations run in the adjoint's backward sweep alone (f->cell set).
 // The local vol's eight nodes go straight to the trail, as the leverage's
@@ -198,6 +211,22 @@ extern "C" __device__ void qm_grid_accumulate(const QmFrame *f, double spot, dou
     grid::grid_accumulate_to(b.cell.vol, f->nT, adjoint, f->grid0, [&](long p, double v)
                              { b.trail.add(p, v); });
 }
+// A Milstein step's slope adjoint (#725, to the nodes): held in the cell, and
+// written with the vol's by qm_grid_and_slope_accumulate, which the code
+// generator calls in place of qm_grid_accumulate in a block that reads the
+// slope -- eight trail pairs a step, not sixteen, as the SLV leverage's
+// (#672). The others keep qm_grid_accumulate, so their bits.
+extern "C" __device__ void qm_grid_slope_accumulate(const QmFrame *f, double, double, double adjoint)
+{
+    static_cast<BackwardCell *>(f->cell)->slope_adjoint += adjoint;
+}
+extern "C" __device__ void qm_grid_and_slope_accumulate(const QmFrame *f, double, double, double adjoint)
+{
+    BackwardCell &b = *static_cast<BackwardCell *>(f->cell);
+    grid::grid_and_slope_accumulate_to(b.cell.vol, f->nT, adjoint, b.slope_adjoint, f->grid0, [&](long p, double v)
+                                       { b.trail.add(p, v); });
+    b.slope_adjoint = 0.0;
+}
 // The SLV leverage the same way: on the backward sweep its cell is looked up
 // once, by the leverage, and kept for its slope and its corners' shares
 // (WP 27 §14.6 left SLV with three lookups a step). The leverage is then the
@@ -213,11 +242,15 @@ extern "C" __device__ double qm_grid_leverage(const QmFrame *f, double spot, dou
     }
     return mc::leverage_staircase<Real>(grid_of(f), spot, t, hint_of(f));
 }
+// Forward, the slope's cell from the path's hints: the leverage's lookup just
+// before it left them on the same cell, so the same cell (and bits) in fewer
+// loads than two binary searches (#695).
 extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spot, double t)
 {
     if (f->cell)
         return grid::leverage_slope(grid_of(f), static_cast<const BackwardCell *>(f->cell)->cell.leverage);
-    return grid::leverage_slope(grid_of(f), spot, t);
+    const mc::GridView<Real> g = grid_of(f);
+    return grid::leverage_slope(g, grid::leverage_cell(g, spot, t, hint_of(f)));
 }
 extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double spot, double t, double adjoint)
 {

@@ -130,7 +130,7 @@ namespace quantModeling::scripting::ir
         /// `mil_col` is 1 on a step that reaches no product date, which then
         /// adds Milstein's term 1/2 sigma (S dsigma/dS) dt (z^2 - 1), as
         /// mc::local_vol_milstein_step; the steps into a date stay log-Euler.
-        /// Price programs only.
+        /// Risk programs too since #725 (a primal GridSlope's reverse rule).
         bool milstein = false;
         int mil_col = -1;
         /// WP 32 F4: the model steps on a forward curve; the step row's

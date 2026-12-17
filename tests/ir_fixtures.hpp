@@ -136,6 +136,26 @@ namespace quantModeling::ir_test
         }
     }
 
+    /// Local vol with Milstein before the dates (#371, #725) on a smile
+    /// curved in the strike (skewed() plus 0.6 m^2, m the moneyness): the
+    /// slope and the curvature of sigma_loc both nonzero, which the Milstein
+    /// step's derivatives read (the Hermite reproduces skewed()'s straight
+    /// line, where the curvature is 0).
+    template <class T>
+    std::unique_ptr<ISimulationModel<T>> milstein_local_vol(double s0 = 100.0)
+    {
+        std::vector<T> sig;
+        for (Real k : kK)
+            for (Real t : kT)
+            {
+                const double m = (k - 100.0) / 100.0;
+                sig.emplace_back(0.22 + 0.3 * (100.0 - k) / 100.0 + 0.005 * t + 0.6 * m * m);
+            }
+        auto model = std::make_unique<LocalVolSimModel<T>>(T(s0), T(0.03), T(0.01), kK, kT, sig, 1.0 / 24.0);
+        model->set_milstein_before_dates(true);
+        return model;
+    }
+
     inline std::vector<std::vector<Time>> discount_mats(const ScriptedProduct<Real> &p)
     {
         std::vector<std::vector<Time>> out;
@@ -156,7 +176,15 @@ namespace quantModeling::ir_test
         std::unique_ptr<mc::ScriptPathHost> host;
 
         Case(const std::string &source, Dyn dyn, const ScriptSettings &settings)
-            : product(source, kCtx, settings), model(make_model<Real>(dyn, product.n_underlyings()))
+            : Case(source, settings, [dyn](std::size_t n)
+                   { return make_model<Real>(dyn, n); })
+        {
+        }
+
+        /// The model `make(n)` makes for the script's n underlyings.
+        template <class Make>
+        Case(const std::string &source, const ScriptSettings &settings, Make &&make)
+            : product(source, kCtx, settings), model(make(product.n_underlyings()))
         {
             model->init(product.timeline(), product.defline());
             if (!model->describe_device(dm))
@@ -193,8 +221,19 @@ namespace quantModeling::ir_test
         std::uint64_t seed;
         SecondOrderCase(const std::string &source, Dyn dyn, const ScriptSettings &settings = {},
                         std::uint64_t seed_ = 19)
-            : c(source, dyn, settings),
-              primal(scripting::ir::path_program(c.product.ir(), c.dm.kind, c.dm.n_assets, true)),
+            : SecondOrderCase(source, settings, [dyn](std::size_t n)
+                              { return make_model<Real>(dyn, n); }, seed_)
+        {
+        }
+
+        /// On the model `make(n)` makes, stepped as it is set: Milstein before
+        /// the dates (#725) too.
+        template <class Make>
+        SecondOrderCase(const std::string &source, const ScriptSettings &settings, Make &&make,
+                        std::uint64_t seed_ = 19)
+            : c(source, settings, make),
+              primal(scripting::ir::path_program(c.product.ir(), c.dm.kind, c.dm.n_assets, true, false, false, false,
+                                                 c.dm.milstein_before_dates)),
               forward(scripting::ir::tangent(primal, all_risks(primal.layout))),
               backward(scripting::ir::tangent(scripting::ir::adjoint(primal), all_risks(primal.layout))),
               K(primal.layout.n_risks),
