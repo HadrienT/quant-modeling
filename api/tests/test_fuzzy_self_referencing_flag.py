@@ -48,17 +48,6 @@ TIMES_THE_FLAG = (
 )
 CODE = "fuzzy_self_referencing_flag"
 
-#: Library products and assistant examples that #721 (worst-of autocall,
-#: branch batch16/721-multi-asset-smoothed-greeks) and #743 (athena and the
-#: memory-coupon example, branch batch16/743-athena-fuzzy-flag) rewrite:
-#: until they are merged they still have the pattern. On #743's tree the
-#: analysis finds none in the 63 library scripts and 19 examples. Empty both
-#: sets once they are merged.
-_REWRITTEN_BY_743 = {"athena-autocall", "worst-of-autocall"}
-_EXAMPLES_REWRITTEN_BY_743 = {
-    "Autocall, 5% memory coupon, notional 1000, knock-in at 60%"
-}
-
 
 def _flags(script, fixings=None):
     return qm.validate_script(
@@ -126,8 +115,6 @@ def test_the_multi_asset_route_warns_too():
 
 def test_the_library_scripts_have_no_self_referencing_flag():
     for slug, t in pt.templates().items():
-        if slug in _REWRITTEN_BY_743:
-            continue
         # dated a week ahead, as the library prices them: no past date
         scripts = [pt.render(slug, {}, V)]
         scripts += [part for _, part in pt.render_parts(slug, {}, V)]
@@ -140,8 +127,6 @@ def test_the_assistants_examples_have_none_call_decided_flag_included():
     # decision in fuzzy mode (FuzzyEvaluator::push_condition): its
     # `if called = 0` blends nothing, and it is not reported.
     for title, script in EXAMPLES.items():
-        if title in _EXAMPLES_REWRITTEN_BY_743:
-            continue
         assert _flags(script) == [], title
     assert (
         "called = 1"
