@@ -311,7 +311,7 @@ def strategy_chat_endpoint(
 ) -> StreamingResponse:
     """A sentence becomes a quant-backtest strategy script, checked by the
     engine and read back by it; or a question, when the sentence leaves a
-    choice open (issue #622). The model never runs anything."""
+    choice open (issue 622). The model never runs anything."""
 
     def run() -> Iterator[dict]:
         return run_strategy_assistant(

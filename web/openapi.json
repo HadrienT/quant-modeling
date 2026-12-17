@@ -17658,7 +17658,7 @@
     },
     "/api/assistant/strategy/chat": {
       "post": {
-        "description": "A sentence becomes a quant-backtest strategy script, checked by the\nengine and read back by it; or a question, when the sentence leaves a\nchoice open (issue #622). The model never runs anything.",
+        "description": "A sentence becomes a quant-backtest strategy script, checked by the\nengine and read back by it; or a question, when the sentence leaves a\nchoice open (issue 622). The model never runs anything.",
         "operationId": "strategy_chat",
         "parameters": [
           {

@@ -103,6 +103,9 @@ export type BacktestStrategyReport = Schemas["StrategyReportResponse"];
 export type BacktestReportSection = Schemas["ReportSection"];
 export type BacktestReportChart = Schemas["ReportChart"];
 export type BacktestReportTable = Schemas["ReportTable"];
+/** A strategy script of quant-backtest B11 and the data it runs on (issue 622). */
+export type BacktestScriptRequest = Schemas["StrategyScriptRequest"];
+export type BacktestScript = Schemas["StrategyScriptResponse"];
 
 export type AuthResponse = Schemas["AuthResponse"];
 
