@@ -36,6 +36,11 @@ namespace quantModeling::calibration
             return std::vector<Real>(num_residuals(), 1.0);
         }
 
+        /// Jacobian d residuals()[i] / d params[j] at `params`, row-major
+        /// (num_residuals() x num_params()), unweighted; empty (the default)
+        /// lets the optimiser take finite differences. Levenberg-Marquardt
+        /// evaluates it once per iteration.
+        virtual std::vector<Real> jacobian(const std::vector<Real> & /*params*/) const { return {}; }
         virtual std::vector<Real> lower_bounds() const
         {
             return std::vector<Real>(num_params(), -std::numeric_limits<Real>::infinity());

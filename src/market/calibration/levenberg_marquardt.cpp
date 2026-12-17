@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <future>
+#include <limits>
+#include <numeric>
 
 namespace quantModeling::calibration
 {
@@ -108,8 +111,18 @@ namespace quantModeling::calibration
         {
             ++iterations_done;
 
-            const Eigen::MatrixXd J = numerical_jacobian(objective, params, r, lower, upper, settings.fd_step,
-                                                         settings.central_differences);
+            Eigen::MatrixXd J;
+            if (const std::vector<Real> analytic = objective.jacobian(params); !analytic.empty())
+            {
+                if (analytic.size() != m * n)
+                    throw InvalidInput("levenberg_marquardt: jacobian() must return num_residuals() x num_params() "
+                                       "values");
+                J = Eigen::Map<const Eigen::Matrix<Real, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(
+                    analytic.data(), static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n));
+            }
+            else
+                J = numerical_jacobian(objective, params, r, lower, upper, settings.fd_step,
+                                       settings.central_differences);
 
             Eigen::VectorXd rw(static_cast<Eigen::Index>(m));
             Eigen::MatrixXd Jw = J;
@@ -197,6 +210,85 @@ namespace quantModeling::calibration
         report.wall_time_seconds = std::chrono::duration<double>(end - start).count();
 
         return report;
+    }
+
+    CalibrationReport multi_start_levenberg_marquardt(
+        const ObjectiveFunction &objective,
+        const std::vector<std::vector<Real>> &starts,
+        const LevenbergMarquardtSettings &settings,
+        const MultiStartSettings &multi)
+    {
+        if (starts.empty())
+            throw InvalidInput("multi_start_levenberg_marquardt: no start");
+        const auto t0 = std::chrono::steady_clock::now();
+        const std::size_t threads = std::max<std::size_t>(1, multi.threads);
+
+        // The starts are independent and the objective is read-only: they run
+        // in parallel, at most `threads` at a time.
+        auto run_all = [&](const std::vector<std::vector<Real>> &from,
+                           const std::vector<LevenbergMarquardtSettings> &s)
+        {
+            std::vector<CalibrationReport> out(from.size());
+            for (std::size_t first = 0; first < from.size(); first += threads)
+            {
+                std::vector<std::future<CalibrationReport>> runs;
+                for (std::size_t i = first; i < std::min(from.size(), first + threads); ++i)
+                    runs.push_back(std::async(std::launch::async, [&objective, si = s[i], start = from[i]]
+                                              { return levenberg_marquardt(objective, start, si); }));
+                for (std::size_t i = 0; i < runs.size(); ++i)
+                    out[first + i] = runs[i].get();
+            }
+            return out;
+        };
+
+        LevenbergMarquardtSettings scout = settings;
+        scout.max_iterations = std::min(settings.max_iterations, multi.scout_iterations);
+        std::vector<CalibrationReport> scouted =
+            run_all(starts, std::vector<LevenbergMarquardtSettings>(starts.size(), scout));
+        std::vector<std::size_t> order(scouted.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+                         { return scouted[a].rmse < scouted[b].rmse; });
+
+        // A finalist continues from its scouting's end with the iterations
+        // left of the budget (a fresh lambda: a scouting leg that stopped on
+        // a step it could not take gets another try); one whose scouting
+        // converged or exhausted the budget keeps its report.
+        std::vector<CalibrationReport> finals;
+        std::vector<std::vector<Real>> resume;
+        std::vector<LevenbergMarquardtSettings> resume_settings;
+        std::vector<std::size_t> resumed_from;
+        for (std::size_t k = 0; k < std::min(std::max<std::size_t>(1, multi.finalists), order.size()); ++k)
+        {
+            const CalibrationReport &s = scouted[order[k]];
+            if (s.converged || s.iterations >= settings.max_iterations)
+                finals.push_back(s);
+            else
+            {
+                LevenbergMarquardtSettings rest = settings;
+                rest.max_iterations = settings.max_iterations - s.iterations;
+                resume.push_back(s.params);
+                resume_settings.push_back(rest);
+                resumed_from.push_back(order[k]);
+            }
+        }
+        std::vector<CalibrationReport> continued = run_all(resume, resume_settings);
+        for (std::size_t i = 0; i < continued.size(); ++i)
+        {
+            continued[i].iterations += scouted[resumed_from[i]].iterations;
+            finals.push_back(std::move(continued[i]));
+        }
+
+        CalibrationReport best;
+        Real best_rmse = std::numeric_limits<Real>::infinity();
+        for (auto &report : finals)
+            if (report.rmse < best_rmse || best.params.empty())
+            {
+                best_rmse = report.rmse;
+                best = std::move(report);
+            }
+        best.wall_time_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        return best;
     }
 
 } // namespace quantModeling::calibration
