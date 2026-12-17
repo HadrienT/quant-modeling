@@ -84,6 +84,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/strategy/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Strategy Chat Endpoint
+         * @description A sentence becomes a quant-backtest strategy script, checked by the
+         *     engine and read back by it; or a question, when the sentence leaves a
+         *     choice open (issue 622). The model never runs anything.
+         */
+        post: operations["strategy_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -179,6 +201,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/families": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Families */
+        get: operations["backtest_families"];
+        put?: never;
+        /** Backtest Open Family */
+        post: operations["backtest_open_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Family */
+        get: operations["backtest_family"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Close Family
+         * @description Closed, a family takes no new trial; its trials stay and keep
+         *     counting (ADR-014: a family is closed, never shrunk).
+         */
+        post: operations["backtest_close_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Family Trials */
+        get: operations["backtest_family_trials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/hedging": {
         parameters: {
             query?: never;
@@ -224,6 +319,23 @@ export interface paths {
         put?: never;
         /** Backtest Risk Model */
         post: operations["backtest_risk_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Script */
+        post: operations["backtest_script"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1401,6 +1513,11 @@ export interface components {
             not_included: string[];
             /** Portfolios */
             portfolios: components["schemas"]["Portfolio-Output"][];
+            /**
+             * Research Families
+             * @default []
+             */
+            research_families: components["schemas"]["ExportedFamily"][];
         };
         /**
          * AdjustmentRisks
@@ -2296,6 +2413,25 @@ export interface components {
              */
             last: string;
         };
+        /**
+         * DeflatedLedger
+         * @description The family's trial ledger as the deflated Sharpe ratio read it: the
+         *     counts behind its columns (see blueprint/wp/24-backtest.md).
+         */
+        DeflatedLedger: {
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Recorded */
+            recorded: number;
+            /** Up To */
+            up_to: number;
+        };
         /** DeflatedSharpe */
         DeflatedSharpe: {
             /** Best */
@@ -2307,6 +2443,16 @@ export interface components {
             /** Expected Maximum */
             expected_maximum: number | null;
             /**
+             * Family Trials
+             * @default 0
+             */
+            family_trials: number;
+            /**
+             * Grid Trials
+             * @default 0
+             */
+            grid_trials: number;
+            /**
              * Journal
              * @default
              */
@@ -2316,10 +2462,17 @@ export interface components {
              * @default 0
              */
             journal_trials: number;
+            ledger?: components["schemas"]["DeflatedLedger"] | null;
             /** Sharpe */
             sharpe: number | null;
             /** Sharpe Deviation */
             sharpe_deviation: number | null;
+            /**
+             * Source
+             * @default journal
+             * @enum {string}
+             */
+            source: "family" | "journal";
             /** Trials */
             trials: number;
         };
@@ -2699,6 +2852,12 @@ export interface components {
             /** Value */
             value: number;
         };
+        /** ExportedFamily */
+        ExportedFamily: {
+            family: components["schemas"]["ResearchFamily"];
+            /** Trials */
+            trials: components["schemas"]["LedgerTrial"][];
+        };
         /** ExposureProfileOut */
         ExposureProfileOut: {
             /** Ee */
@@ -2760,6 +2919,44 @@ export interface components {
             r_squared: number | null;
             /** Residual Volatility */
             residual_volatility: number | null;
+        };
+        /** FamilyClose */
+        FamilyClose: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** FamilyCreate */
+        FamilyCreate: {
+            /**
+             * Name
+             * @description e.g. 12-1 momentum on the S&P 500
+             */
+            name: string;
+            /**
+             * Question
+             * @description The research question the family tests.
+             * @default
+             */
+            question: string;
+        };
+        /**
+         * FamilyRun
+         * @description Where a run stands in its research family (`backtest/family.py`).
+         */
+        FamilyRun: {
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Family Name */
+            family_name: string;
+            /** Recorded */
+            recorded: number;
+            /** Trial Ids */
+            trial_ids: number[];
         };
         /** FigureCell */
         FigureCell: {
@@ -4006,6 +4203,45 @@ export interface components {
              * @description Kernels read from the server's disk cache.
              */
             read_from_cache: number;
+        };
+        /**
+         * LedgerTrial
+         * @description One row of the trial ledger, as recorded.
+         */
+        LedgerTrial: {
+            /** Created At */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Request Hash */
+            request_hash: string;
+            /** Row Hash */
+            row_hash: string;
+            /** Script */
+            script: string;
+            /** Series Digest */
+            series_digest: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "failed";
+            /** Strategy Fingerprint */
+            strategy_fingerprint: string;
+            /**
+             * Window End
+             * Format: date
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date
+             */
+            window_start: string;
         };
         /**
          * LeverageFit
@@ -5660,6 +5896,55 @@ export interface components {
             };
         };
         /**
+         * ReportTrials
+         * @description The table of trials the report received, and what stayed out of it.
+         */
+        ReportTrials: {
+            /** Chosen Trial */
+            chosen_trial: number;
+            /** Columns */
+            columns: number;
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Family Name */
+            family_name: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Note */
+            note: string;
+            /** Recorded */
+            recorded: number;
+            /** Trial Ids */
+            trial_ids: number[];
+            /** Up To */
+            up_to: number;
+        };
+        /** ResearchFamily */
+        ResearchFamily: {
+            /** Close Reason */
+            close_reason: string | null;
+            /** Closed */
+            closed: boolean;
+            /** Closed At */
+            closed_at: string | null;
+            /** Created At */
+            created_at: string;
+            /** Failed */
+            failed: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Question */
+            question: string;
+            /** Trials */
+            trials: number;
+        };
+        /**
          * RhoSpotRateRisk
          * @description model='heston_hull_white': the price's sensitivity to the equity-rates
          *     correlation, which no traded instrument implies (Bouzoubaa and Osseiran
@@ -7160,6 +7445,18 @@ export interface components {
             values: (components["schemas"]["FigureCell"] | null)[];
         };
         /**
+         * StrategyChatRequest
+         * @description One turn of the strategy assistant. The conversation lives in the
+         *     browser: the client sends the whole history each time, plus the script it
+         *     holds, so a follow-up ("make it quarterly") changes that script.
+         */
+        StrategyChatRequest: {
+            /** Current Script */
+            current_script?: string | null;
+            /** Messages */
+            messages: components["schemas"]["ChatMessage"][];
+        };
+        /**
          * StrategyReportResponse
          * @description `strategy_report()` of the wheel, reshaped only: dates into strings,
          *     NaN into null, the sections into a list in the engine's order.
@@ -7173,6 +7470,7 @@ export interface components {
             /** Data Fingerprint */
             data_fingerprint: string;
             engine: components["schemas"]["EngineBuild"];
+            family?: components["schemas"]["ReportTrials"] | null;
             identity: components["schemas"]["ReportIdentity"];
             /** Omitted */
             omitted: {
@@ -7279,6 +7577,7 @@ export interface components {
             engine: components["schemas"]["EngineBuild"];
             equal_weight: components["schemas"]["Run"];
             factor_regression: components["schemas"]["FactorRegression"];
+            family?: components["schemas"]["FamilyRun"] | null;
             gross: components["schemas"]["Run"] | null;
             /** Quality */
             quality: components["schemas"]["QualityFlag"][];
@@ -7287,6 +7586,95 @@ export interface components {
             strategy: components["schemas"]["Run"];
             /** Tickers */
             tickers: string[];
+        };
+        /**
+         * StrategyScriptRequest
+         * @description A script and the data it runs on. The script declares everything a
+         *     strategy request's method fields say, its costs and execution included.
+         */
+        StrategyScriptRequest: {
+            /** Bootstrap Replications */
+            bootstrap_replications: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Factor Dataset
+             * @default ff3
+             * @enum {string}
+             */
+            factor_dataset: "ff3" | "ff5";
+            /** Initial Capital */
+            initial_capital: number;
+            /** Mean Block Length */
+            mean_block_length: number;
+            /** Newey West Lags */
+            newey_west_lags: number;
+            /** Script */
+            script: string;
+            /** Seed */
+            seed: number;
+            /**
+             * Start
+             * Format: date
+             * @description First day the strategy is invested
+             */
+            start: string;
+            /**
+             * Tickers
+             * @description 2 to 30 tickers for a script on 'universe all'; empty for 'universe sp500_members'.
+             */
+            tickers?: string[];
+        };
+        /** StrategyScriptResponse */
+        StrategyScriptResponse: {
+            allocations: components["schemas"]["Allocations"];
+            benchmark: components["schemas"]["Run"];
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            buy_and_hold: components["schemas"]["Run"];
+            /** Canonical */
+            canonical: string;
+            /** Compute Ms */
+            compute_ms: number;
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            cost_summary: components["schemas"]["CostSummary"];
+            data: components["schemas"]["DataRead"];
+            /** Dates */
+            dates: string[];
+            engine: components["schemas"]["EngineBuild"];
+            equal_weight: components["schemas"]["Run"];
+            factor_regression: components["schemas"]["FactorRegression"];
+            family?: components["schemas"]["FamilyRun"] | null;
+            /**
+             * Fingerprint
+             * @description SHA-256 of the canonical form, the title left out.
+             */
+            fingerprint: string;
+            /** First Decision */
+            first_decision: string | null;
+            gross: components["schemas"]["Run"] | null;
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /**
+             * Read Back
+             * @description Generated by the engine from the script, never by an LLM.
+             */
+            read_back: string;
+            rules: components["schemas"]["Rules"];
+            /** Script */
+            script: string;
+            sharpe_difference: components["schemas"]["SharpeDifference"];
+            strategy: components["schemas"]["Run"];
+            /** Tickers */
+            tickers: string[];
+            /** Warm Up */
+            warm_up: string;
         };
         /** StressRequest */
         StressRequest: {
@@ -8099,6 +8487,7 @@ export interface components {
             /** Descriptions */
             descriptions: string[];
             engine: components["schemas"]["EngineBuild"];
+            family?: components["schemas"]["FamilyRun"] | null;
             /** Final Values */
             final_values: (number | null)[];
             overfitting: components["schemas"]["Overfitting"];
@@ -8868,6 +9257,48 @@ export interface operations {
             };
         };
     };
+    strategy_chat: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyChatRequest"];
+            };
+        };
+        responses: {
+            /** @description text/event-stream of StrategyChatEvent payloads (api/app/assistant/strategy/schemas.py). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description `rate_limited`: the assistant slots are busy, retry. `anonymous_quota_exhausted`: a visitor who is not signed in has used the day's free questions, sign in. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_login: {
         parameters: {
             query?: never;
@@ -9045,6 +9476,238 @@ export interface operations {
             };
         };
     };
+    backtest_families: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_open_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FamilyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_close_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FamilyClose"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_family_trials: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerTrial"][];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     backtest_hedging: {
         parameters: {
             query?: never;
@@ -9087,8 +9750,13 @@ export interface operations {
     };
     backtest_report: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9106,6 +9774,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StrategyReportResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
@@ -9170,10 +9859,79 @@ export interface operations {
             };
         };
     };
+    backtest_script: {
+        parameters: {
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyScriptResponse"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     backtest_strategy: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9191,6 +9949,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StrategyResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
@@ -9306,8 +10085,13 @@ export interface operations {
     };
     backtest_validation: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9325,6 +10109,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ValidationResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {

@@ -11,7 +11,7 @@ asks for.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -192,7 +192,7 @@ class BacktestRunPayload(BaseModel):
     These events are also the journal of the configurations tried on a
     universe and a period, which the deflated Sharpe ratio counts."""
 
-    kind: str  # "strategy" | "validation" | "hedging" | "risk_model" | "report"
+    kind: str  # "strategy" | "validation" | "hedging" | "risk_model" | "report" | "script"
     request: dict[str, Any]
     request_hash: str
     fingerprints: dict[str, str]
@@ -205,6 +205,12 @@ class BacktestRunPayload(BaseModel):
     timing: ValuationTiming
     code: CodeVersion
     ip_hash: str | None = None
+    #: The research family the run was made in, and the rows of the trial
+    #: ledger it added (issue #623): what ties each ledger row to its event.
+    #: Absent for a run in no family. Optional fields of the producer's
+    #: payload (the contract leaves payloads to the producer), so version 1.
+    family_id: str | None = None
+    trial_ids: list[int] | None = None
 
 
 # ── assistant.chat ───────────────────────────────────────────────────────────
@@ -225,6 +231,9 @@ class AssistantChatPayload(BaseModel):
     duration_ms: float
     scripts_proposed: int
     scripts_valid: int
+    #: Which assistant answered: the payoff-scripting one, or the backtest
+    #: strategy one (issue #622). Added with a default: version 1 still reads.
+    assistant: Literal["scripting", "strategy"] = "scripting"
 
 
 # ── admin.site_pages ─────────────────────────────────────────────────────────

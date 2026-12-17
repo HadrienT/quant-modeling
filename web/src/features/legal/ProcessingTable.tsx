@@ -3,7 +3,9 @@
  * long. Each duration is the one the deployment enforces, not a promise: the
  * user store and portfolios until deletion, the API log file rotated after 30
  * days (`logging_utils.py`), Loki 720 h, Tempo 72 h, the audit database's
- * monthly partitions after 12 months (quant-platform `AUDIT_RETENTION_MONTHS`).
+ * monthly partitions after 12 months (quant-platform `AUDIT_RETENTION_MONTHS`);
+ * the trial ledger is append-only and keyed by a per-account key that the
+ * account's deletion removes (`backtest/ledger.py`).
  */
 const ROWS: { what: string; why: string; basis: string; kept: string }[] = [
 	{
@@ -41,6 +43,12 @@ const ROWS: { what: string; why: string; basis: string; kept: string }[] = [
 		why: "Diagnose slow or failed requests",
 		basis: "Legitimate interest",
 		kept: "3 days",
+	},
+	{
+		what: "Research families you open for backtests, and the trial ledger: each backtest run made in a family, with its settings, its strategy fingerprint and its daily returns, or its error",
+		why: "Count every trial of a research question, so that the corrections for data snooping in the strategy report are honest",
+		basis: "Contract",
+		kept: "This ledger cannot be edited, so its entries are never removed. Deleting your account deletes the key that ties them to you: they stay without your username or any link to your account",
 	},
 	{
 		what: "Audit trail: sign-ins (successful or not), account creation and deletion, and each valuation's inputs and result, with your username and a keyed hash of your IP address (never the address itself)",

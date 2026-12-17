@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -104,6 +104,107 @@ Tout le reste est là-bas, et y est canonique :
   `api/tests/test_quantbacktest_pin.py` échoue si le wheel installé n'est pas
   ce commit.
 
+## § #623 — The trial ledger
+
+**Status:** Done on the API side (issue #623, quant-backtest ADR-014); the
+page's family selector is left to issue #736.
+
+- **Where.** This repository's state lives on its data volume
+  (`QM_DATA_DIR`, JSON files through `storage.py`), which cannot refuse an
+  overwrite. The ledger is a SQLite file beside it,
+  `<QM_DATA_DIR>/backtest/trial_ledger.sqlite3` (`QM_TRIAL_LEDGER` to move
+  it), migrated on open by `PRAGMA user_version` (`backtest/ledger.py`). It
+  never touches the data-ingest Postgres.
+- **Append-only, twice.** The module has no update and no delete; in the
+  storage, triggers refuse every `UPDATE`, `DELETE` and overwriting
+  `INSERT OR REPLACE` on every table, and a trial of a closed family. Each
+  trial row carries the SHA-256 of the row before it and of itself, so an
+  edit made around the triggers (file rewritten, table rebuilt) is found by
+  `TrialLedger.verify()`; series are content-addressed by the engine's
+  `fingerprint()` and checked too.
+- **Families.** `POST /api/backtest/families` (name, question), list, get,
+  `GET …/{id}/trials`, `POST …/{id}/close`: closing is a row of
+  `family_closures`, never a deletion, and a closed family keeps counting its
+  trials. A family belongs to an account through a random owner key kept in
+  the account's store; the ledger never holds a username. Deleting the
+  account deletes the key: the rows stay (ADR-014) and name nobody (GDPR
+  art. 17); the account export carries the families and their rows (art. 15),
+  and the privacy page says so.
+- **One row per run**, failed runs included: `POST /api/backtest/strategy`,
+  `/script` (§ #737), `/report` and `/validation` take `?family=<id>` (sign-in required, checked
+  before the run: 401, 404, 409 when closed). A row holds the kind, the status,
+  the strategy fingerprint, the script it was computed from, the request and
+  its hash, the requested window, the series digest (or the error), the
+  owner key and the time. A validation grid adds one row per configuration.
+- **The strategy fingerprint.** The routes take a configuration, not a
+  script; `family.script()` writes the B11 script of that configuration and
+  the wheel's `validate_strategy()` fingerprints it. A script whose portfolio
+  is a built-in method runs as `run_allocation`, bit for bit (B11 §7): the
+  test checks it on the four methods, both universes
+  (`universe sp500_members` with the membership mask).
+- **The report's table.** `strategy_report(..., trials=, chosen_trial=)`
+  receives every completed trial of the family whose series covers every
+  period of the run, cut to those periods; a trial on a window that does not
+  cover them, a failed run and a column equal to the bit to another (the same
+  request run twice, or through `/strategy` then `/report`) stay out and are
+  counted in the response (`family`: `recorded`, `failed`, `not_aligned`,
+  `duplicates`, `columns`, and a sentence). With one column, the engine omits
+  the validation figures and the page says the run is the only trial. The
+  table's fingerprint enters the data fingerprint; the replay of a report
+  reads the ledger up to the report's own row, so later trials do not move it.
+- **Audit.** `backtest.run` carries `family_id` and `trial_ids` (optional
+  fields of the producer's payload, version 1). A failed run has a ledger row
+  and no event: the platform-side check that rows and events agree is
+  HadrienT/quant-platform#24.
+
+## § #737 — The validation's deflated Sharpe ratio counts the family
+
+**Status:** Done (issue #737). The audit-trail journal stays for a
+validation run outside a family; dropping it waits for the page to always run
+in a family (issue #736).
+
+- **What is counted.** Bailey and López de Prado (2014, eq. 2; kbase
+  `bailey-lopezdeprado-2014-deflated-sharpe-ratio`) deflate the best Sharpe
+  ratio by SR₀ = √V[{SR_n}] ((1 − γ) Z⁻¹[1 − 1/N] + γ Z⁻¹[1 − 1/(Ne)]): N the
+  number of trials, V the variance of their Sharpe ratios, both on the
+  selected strategy's sample. The engine's `deflated_sharpe(table)` takes
+  them from the table, one column per trial (ADR-014: it computes no count).
+  In a family (`POST /api/backtest/validation?family=`), the table is
+  `family.validation_trials()`: the grid's columns, just recorded, and every
+  earlier completed trial of the family whose series covers the grid's dates,
+  cut to them, as the report's table (§ #623). The journal is not read, so
+  the audit database reader is not needed, nothing is run again, and nothing
+  is bounded at 96 configurations.
+- **What is counted apart.** A failed run is a row of the family (ADR-014)
+  without returns: no Sharpe ratio was seen, so none was selected and none
+  spreads V; it has no column and is counted in `deflated_sharpe.ledger`
+  (`failed`). So are runs on a window that does not cover the grid's dates
+  (`not_aligned`: their Sharpe ratios are on another sample) and runs equal
+  to the bit to another column (`duplicates`: the same test twice; a grid run
+  again leaves N unchanged). The engine's `effective_trials` (B15, in the
+  report) goes further, by clustering correlated trials.
+- **The response.** `deflated_sharpe.source` is `family` or `journal`;
+  `grid_trials`, `family_trials` and `journal_trials` add up to `trials`;
+  `journal` says in a sentence what was counted and from where, in both
+  cases. The table's fingerprint enters the data fingerprints (`trials`, in
+  place of `journal`). A best column that is an earlier trial has `best`
+  null and is named by its script's title and its ledger row.
+- **Replay.** The `backtest.run` event carries the grid's `trial_ids`;
+  the replay reads the ledger up to the last of them (append-only, so the
+  same rows), records nothing, and reproduces the figures after later trials
+  and after the family is closed.
+- **Script runs.** `POST /api/backtest/script?family=` (issue #622's route)
+  records one trial, named by the engine's fingerprint of the script
+  (`validate_strategy`); a configuration's script has the same fingerprint,
+  and the same returns to the bit (B11 §7), so the validation counts the two
+  runs once. A script that does not parse names no strategy and is not
+  recorded; a valid script that fails afterwards is a failed trial.
+- **Tests.** `api/tests/test_backtest_validation_family.py`: the ledger's
+  counts against a table rebuilt from the ledger and handed to the engine
+  (equal to the bit), SR₀ against eq. 2 (4.4e-16 relative measured, bound
+  1e-14), failed and misaligned runs, a grid run twice, a closed family, the
+  replay, a script run.
+
 ## 2. Ce que ce dépôt doit faire (lot B8)
 
 Règle de partage : **tout calcul là-bas, toute entrée-sortie ici**.
@@ -139,3 +240,55 @@ sont déjà derrière des options éteintes par défaut ; le lot B0 de l'autre d
 vérifie que cela suffit. Si la lib ne se configure pas hors de la racine, ou
 n'expose pas de cible utilisable, la correction se fait ici, par une issue
 référencée des deux côtés.
+
+## § #622 — The strategy assistant and the script runs
+
+**Status: done** (issue #622). What remains is issue #734 (tables a script may
+read that this page does not hand over yet) and the trial ledger (#623).
+
+A researcher describes a strategy in a sentence, in the **Script** section of
+`/backtest`; the assistant writes it in quant-backtest's strategy language
+(B11, `~/quant-backtest/blueprint/wp/B11-strategy-language.md`), the engine
+checks it and reads it back, and the user runs it once they agree with the
+read-back. The model is outside the deterministic boundary (B11 §2): it writes
+text, never weights, and never runs anything.
+
+| Piece | Where |
+|---|---|
+| Loop: draft, check, repair (three drafts at most), or ask | `api/app/assistant/strategy/agent.py` |
+| Prompt: the grammar and the catalogue read from `strategy_grammar()`, the rules, nine examples | `api/app/assistant/strategy/prompt.py` |
+| Route `POST /api/assistant/strategy/chat` (SSE), sharing the scripting assistant's model, configuration, status, slots and visitors' daily allowance | `api/app/routers/assistant.py` |
+| Run `POST /api/backtest/script`: the strategy route's response plus the script, its fingerprint, canonical form, read-back and warm-up; a `backtest.run` event of kind `script`, replayed like the others | `api/app/backtest/script.py` |
+| Page: chat, question options, script with the engine's read-back, a confirmation box before **Run**, then the Performance, Costs, Significance and Data tabs | `web/src/features/backtest/assistant/` |
+
+**The checks, all deterministic.** A script the model writes is shown only
+after (1) `validate_strategy` with this page's account (no short selling, no
+borrowing), every error located by line and column and fed back to the model;
+(2) `script.page_support`: a universe this page reads (`sp500_members`, the
+S&P 500 membership at each date, or `all`, the Strategy section's tickers) and
+no table it does not read yet (factors, fundamentals, groups, futures:
+#734); (3) **provenance**, ADR-013 made checkable: the `universe` line and
+every call of an operator with a parameter that has no default and a `paper`
+in the registry (`momentum`'s lookback and skip, `reversal`'s horizon, ...)
+carry a `# user: name="..."` comment quoting the user's own words, found in what
+they wrote. A value the model cannot quote is one it chose: the repair message
+tells it to ask instead. Comments do not move the fingerprint (B11 §5).
+
+**Ambiguity is a question**, a `question` event with up to four options (the
+paper's choices for a named signal), answered with one tap. The read-back
+shown under the script is `describe_strategy`'s, never the model's.
+
+**Equivalence measured.** The Strategy section's default-shaped request
+(minimum variance, 120 days, monthly, cap 50%, 5 bp) written as a script gives
+the same book, comparison points and weights to the bit
+(`api/tests/test_backtest_script.py`), as B11 §7 promises.
+
+**Tests.** `api/tests/test_strategy_assistant.py` (fake model, the real
+engine): every prompt example validates, is runnable here and quotes its
+sentence; the catalogue in the prompt is the engine's; happy path; retry with
+located errors; bounded retries; question on ambiguity; a defaulted paper value
+sent back to ask; the shared visitor allowance; metadata-only audit event.
+`web/src/features/backtest/assistant/strategyAssistant.integration.test.tsx`:
+nothing runs before the read-back is confirmed. The Anthropic API is never
+called in tests.
+

@@ -6,6 +6,8 @@ import { queryKeys } from "./queryKeys";
 import type {
 	BacktestHedgingRequest,
 	BacktestRiskModelRequest,
+	BacktestScript,
+	BacktestScriptRequest,
 	BacktestTask,
 	BacktestStrategy,
 	BacktestStrategyReport,
@@ -47,6 +49,24 @@ export function useBacktestStrategy(request: BacktestStrategyRequest | null) {
 			call<BacktestStrategy>(signal, (s) =>
 				api.POST("/api/backtest/strategy", {
 					body: request as BacktestStrategyRequest,
+					signal: s,
+				}),
+			),
+	});
+}
+
+/** A strategy script the user confirmed, run with the strategy route's
+ * comparison points (issue 622; null: not run yet). */
+export function useBacktestScript(request: BacktestScriptRequest | null) {
+	return useQuery<BacktestScript, ApiError>({
+		queryKey: queryKeys.backtest.script(request),
+		enabled: request != null,
+		staleTime: Infinity,
+		retry: false,
+		queryFn: ({ signal }) =>
+			call<BacktestScript>(signal, (s) =>
+				api.POST("/api/backtest/script", {
+					body: request as BacktestScriptRequest,
 					signal: s,
 				}),
 			),

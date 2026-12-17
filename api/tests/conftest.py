@@ -56,3 +56,24 @@ def _isolated_store_and_caches(tmp_path, monkeypatch):
     for _, market_snapshot, stochastic_vol in trees:
         market_snapshot.clear_caches()
         stochastic_vol._cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_trial_ledger(tmp_path):
+    """Each test gets its own trial ledger (issue #623) under tmp_path: none
+    writes the repository's ./data, none reads another test's trials."""
+    import importlib
+
+    modules = []
+    for root in ("app", "api.app"):
+        try:
+            modules.append(importlib.import_module(f"{root}.backtest.ledger"))
+        except ImportError:
+            pass
+    for i, ledger in enumerate(modules):
+        ledger.set_ledger_for_testing(
+            ledger.TrialLedger(tmp_path / f"ledger-{i}" / "trial_ledger.sqlite3")
+        )
+    yield
+    for ledger in modules:
+        ledger.set_ledger_for_testing(None)

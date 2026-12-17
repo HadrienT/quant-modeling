@@ -49,6 +49,15 @@ Universe = Literal["chosen", "sp500"]
 SP500_REFUSED_METHODS = ("risk_parity",)
 
 
+def clean_tickers(value: list[str]) -> list[str]:
+    cleaned = [t.strip().upper() for t in value]
+    if any(not t or len(t) > 12 for t in cleaned):
+        raise ValueError("a ticker is 1 to 12 characters")
+    if len(set(cleaned)) != len(cleaned):
+        raise ValueError("a ticker is listed twice")
+    return cleaned
+
+
 class _Window(BaseModel):
     tickers: list[str] = Field(
         default_factory=list,
@@ -70,12 +79,7 @@ class _Window(BaseModel):
     @field_validator("tickers")
     @classmethod
     def _tickers(cls, value: list[str]) -> list[str]:
-        cleaned = [t.strip().upper() for t in value]
-        if any(not t or len(t) > 12 for t in cleaned):
-            raise ValueError("a ticker is 1 to 12 characters")
-        if len(set(cleaned)) != len(cleaned):
-            raise ValueError("a ticker is listed twice")
-        return cleaned
+        return clean_tickers(value)
 
     @model_validator(mode="after")
     def _dates(self):
@@ -106,12 +110,18 @@ class Configuration(BaseModel):
         return value
 
 
-class StrategyRequest(_Window, Configuration):
+class Inference(BaseModel):
+    """What the intervals and the factor regression of a run take: the
+    bootstrap's three arguments and the Newey-West lags have no default."""
+
     bootstrap_replications: int = Field(..., ge=0, le=10_000)
     mean_block_length: float = Field(..., ge=1, le=250)
     seed: int = Field(..., ge=0, le=2**31 - 1)
     newey_west_lags: int = Field(..., ge=0, le=60)
     factor_dataset: Literal["ff3", "ff5"] = "ff3"
+
+
+class StrategyRequest(_Window, Configuration, Inference):
 
     @model_validator(mode="after")
     def _sp500_method(self):
@@ -270,6 +280,93 @@ class DataRead(BaseModel):
     fingerprints: dict[str, str]
 
 
+# ── Research families and the trial ledger (issue #623, ADR-014) ─────────────
+
+
+class FamilyRun(BaseModel):
+    """Where a run stands in its research family (`backtest/family.py`)."""
+
+    family_id: str
+    family_name: str
+    #: The ledger rows this run added: one per configuration it ran.
+    trial_ids: list[int]
+    #: Every run of the family recorded so far, failed ones included: the
+    #: count never decreases.
+    recorded: int
+    failed: int
+
+
+class ReportTrials(FamilyRun):
+    """The table of trials the report received, and what stayed out of it."""
+
+    #: Columns of the table: the distinct return series on the run's periods.
+    columns: int
+    #: The column of the table that is this run (`chosen_trial`).
+    chosen_trial: int
+    #: Completed runs whose series does not cover every period of this run.
+    not_aligned: int
+    #: Completed runs equal to the bit to another column on these periods.
+    duplicates: int
+    #: The ledger as read: every row up to this one (a replay reads the same).
+    up_to: int
+    #: The counts above in one sentence, as the page shows them.
+    note: str
+
+
+class FamilyCreate(BaseModel):
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=120,
+        description="e.g. 12-1 momentum on the S&P 500",
+    )
+    question: str = Field(
+        "", max_length=2000, description="The research question the family tests."
+    )
+
+    @field_validator("name", "question")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+
+class FamilyClose(BaseModel):
+    reason: str = Field("", max_length=500)
+
+
+class ResearchFamily(BaseModel):
+    id: str
+    name: str
+    question: str
+    created_at: str
+    closed: bool
+    closed_at: Optional[str]
+    close_reason: Optional[str]
+    #: Every run recorded in the family, failed ones included.
+    trials: int
+    failed: int
+
+
+class LedgerTrial(BaseModel):
+    """One row of the trial ledger, as recorded."""
+
+    id: int
+    kind: str
+    status: Literal["completed", "failed"]
+    #: SHA-256 of the strategy's canonical script (`validate_strategy`).
+    strategy_fingerprint: str
+    script: str
+    request_hash: str
+    window_start: date
+    window_end: date
+    #: Content address of the return series (`qb.fingerprint`); None when
+    #: the run failed.
+    series_digest: Optional[str]
+    error: Optional[str]
+    created_at: str
+    row_hash: str
+
+
 class StrategyResponse(BaseModel):
     tickers: list[str]
     dates: list[date]
@@ -289,6 +386,8 @@ class StrategyResponse(BaseModel):
     data: DataRead
     engine: EngineBuild
     compute_ms: float
+    #: Set when the run was made in a research family (`?family=`).
+    family: Optional[FamilyRun] = None
 
 
 # ── Validation ───────────────────────────────────────────────────────────────
@@ -319,21 +418,53 @@ class PurgedCv(BaseModel):
     chosen: list[int]
 
 
+class DeflatedLedger(BaseModel):
+    """The family's trial ledger as the deflated Sharpe ratio read it: the
+    counts behind its columns (see blueprint/wp/24-backtest.md)."""
+
+    family_id: str
+    #: Every row of the family up to `up_to`, failed runs and this grid's
+    #: columns included.
+    recorded: int
+    #: Failed runs: counted in the family, without returns, so without a
+    #: Sharpe ratio to select or to spread (no column).
+    failed: int
+    #: Completed runs whose series does not cover every date of the grid.
+    not_aligned: int
+    #: Completed runs equal to the bit to another column on the grid's dates.
+    duplicates: int
+    #: The last row read (this grid's last column): a replay reads the same.
+    up_to: int
+
+
 class DeflatedSharpe(BaseModel):
-    #: Index into the request's grid; None when the best is a configuration of
-    #: the journal (then `best_description` says which).
+    #: Index into the request's grid; None when the best is a trial counted
+    #: from elsewhere (then `best_description` says which).
     best: Optional[int]
     best_description: str
     sharpe: Optional[float]
     expected_maximum: Optional[float]
     sharpe_deviation: Optional[float]
-    #: Every configuration counted: the request's grid and the journal's.
+    #: N, every column of the table: `grid_trials` + `journal_trials` +
+    #: `family_trials`.
     trials: int
     deflated_sharpe_ratio: Optional[float]
-    #: Configurations tried before on this universe and period (the audit
-    #: trail's backtest.run events), not in the request's grid.
+    #: Where the columns other than the grid's come from: `family` (the
+    #: research family's trial ledger, issue #737) or `journal` (outside a
+    #: family: the configurations tried before on this universe and period,
+    #: read from the audit trail's backtest.run events and run again).
+    source: Literal["family", "journal"] = "journal"
+    #: Columns of this request's grid (in a family, its distinct ones that no
+    #: earlier trial already holds).
+    grid_trials: int = 0
+    #: Columns from the audit-trail journal (0 in a family).
     journal_trials: int = 0
-    #: How the journal was read, in words (or why it could not be).
+    #: Columns from earlier trials of the family (0 outside one).
+    family_trials: int = 0
+    #: In a family: the ledger's counts.
+    ledger: Optional[DeflatedLedger] = None
+    #: What was counted and from where, in words (or why the journal could not
+    #: be read).
     journal: str = ""
 
 
@@ -358,6 +489,8 @@ class ValidationResponse(BaseModel):
     data: DataRead
     engine: EngineBuild
     compute_ms: float
+    #: Set when the grid was run in a research family: one trial per column.
+    family: Optional[FamilyRun] = None
 
 
 # ── Strategy report (quant-backtest B14, ADR-016) ────────────────────────────
@@ -429,8 +562,9 @@ class StrategyReportResponse(BaseModel):
     quality: list[QualityFlag]
     #: Every omission of the report, as "section.name" → reason.
     omitted: dict[str, str]
-    #: Trials of the research family handed to the report: 1 until the trial
-    #: ledger exists (issue #623), so the validation section is omitted.
+    #: Columns of the table of trials handed to the report: those of the
+    #: research family (`family`), or 1 for a run in no family, whose
+    #: validation section the engine then omits.
     trials: int
     #: SHA-256 of the fingerprints of every table read: the identity of the
     #: data, in the report and in its `backtest.run` event.
@@ -438,3 +572,5 @@ class StrategyReportResponse(BaseModel):
     data: DataRead
     engine: EngineBuild
     compute_ms: float
+    #: The research family's trials the report received (issue #623).
+    family: Optional[ReportTrials] = None

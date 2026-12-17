@@ -14,18 +14,19 @@ const SPECIAL = new Set(["identity", "validation", "data_quality"]);
 
 /** Why the validation section is empty with one trial (ADR-016): the
  * corrections need every trial of the research family, which the trial
- * ledger will record. */
-function OneTrial({ trials }: { trials: number }) {
-	if (trials > 1) return null;
+ * ledger records. In a family, the API says what it counted. */
+function OneTrial({ report }: { report: BacktestStrategyReport }) {
+	if (report.trials > 1) return null;
 	return (
 		<p className="rounded-sm border border-hairline bg-surface-raised p-2 text-xs text-ink-secondary">
-			This report counts <span className="font-mono text-ink">1</span> trial:
-			the run alone. The deflated Sharpe ratio, the walk-forward, the purged
-			cross-validation and the overfitting probability correct for every
-			configuration tried in the same research, and a correction computed on one
-			trial would look corrected while it is not, so the engine omits them. They
-			will be filled from the trial ledger, which is not built yet; the
-			Overfitting tab runs them on a grid meanwhile.
+			This report counts <span className="font-mono text-ink">1</span> trial.{" "}
+			{report.family
+				? report.family.note
+				: "The run was made outside a research family, so the trial ledger holds no other trial to compare it with."}{" "}
+			The deflated Sharpe ratio, the reality check and the other corrections
+			for the search need every trial of the same research question, and a
+			correction computed on one trial would look corrected while it is not,
+			so the engine omits them. The Overfitting tab runs them on a grid.
 		</p>
 	);
 }
@@ -104,7 +105,7 @@ export function SectionPanel({
 			</header>
 			<div className="flex flex-col gap-4 p-4">
 				{section.name === "identity" && <IdentityDetails report={report} />}
-				{section.name === "validation" && <OneTrial trials={report.trials} />}
+				{section.name === "validation" && <OneTrial report={report} />}
 				{section.name === "data_quality" && <Quality report={report} />}
 				<FigureTable figures={section.figures} />
 				{charts.length > 0 && (
