@@ -445,6 +445,16 @@ if(QM_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
   find_package(yaml-cpp CONFIG REQUIRED)
 
+  # Issue #505: the QE step's bias on Europeans and on realised variance, by
+  # Monte Carlo and by a deterministic recursion (WP 34 § #505 batch 16;
+  # here, beside the tests, for the template's dates).
+  add_executable(qm_heston_qe_505_b16 benchmarks/heston_qe_505_b16.cpp)
+  target_include_directories(qm_heston_qe_505_b16 PRIVATE tests/support)
+  target_compile_definitions(qm_heston_qe_505_b16 PRIVATE
+    QM_LIBRARY_CASES_DIR="${PROJECT_SOURCE_DIR}/tests/library_cases"
+    QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
+  target_link_libraries(qm_heston_qe_505_b16 PRIVATE quantModeling yaml-cpp::yaml-cpp)
+
   add_executable(quantModeling_tests
     tests/testAADNumber.cpp
     tests/testAADTape.cpp
