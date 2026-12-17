@@ -49,6 +49,15 @@ Universe = Literal["chosen", "sp500"]
 SP500_REFUSED_METHODS = ("risk_parity",)
 
 
+def clean_tickers(value: list[str]) -> list[str]:
+    cleaned = [t.strip().upper() for t in value]
+    if any(not t or len(t) > 12 for t in cleaned):
+        raise ValueError("a ticker is 1 to 12 characters")
+    if len(set(cleaned)) != len(cleaned):
+        raise ValueError("a ticker is listed twice")
+    return cleaned
+
+
 class _Window(BaseModel):
     tickers: list[str] = Field(
         default_factory=list,
@@ -70,12 +79,7 @@ class _Window(BaseModel):
     @field_validator("tickers")
     @classmethod
     def _tickers(cls, value: list[str]) -> list[str]:
-        cleaned = [t.strip().upper() for t in value]
-        if any(not t or len(t) > 12 for t in cleaned):
-            raise ValueError("a ticker is 1 to 12 characters")
-        if len(set(cleaned)) != len(cleaned):
-            raise ValueError("a ticker is listed twice")
-        return cleaned
+        return clean_tickers(value)
 
     @model_validator(mode="after")
     def _dates(self):
@@ -106,12 +110,18 @@ class Configuration(BaseModel):
         return value
 
 
-class StrategyRequest(_Window, Configuration):
+class Inference(BaseModel):
+    """What the intervals and the factor regression of a run take: the
+    bootstrap's three arguments and the Newey-West lags have no default."""
+
     bootstrap_replications: int = Field(..., ge=0, le=10_000)
     mean_block_length: float = Field(..., ge=1, le=250)
     seed: int = Field(..., ge=0, le=2**31 - 1)
     newey_west_lags: int = Field(..., ge=0, le=60)
     factor_dataset: Literal["ff3", "ff5"] = "ff3"
+
+
+class StrategyRequest(_Window, Configuration, Inference):
 
     @model_validator(mode="after")
     def _sp500_method(self):

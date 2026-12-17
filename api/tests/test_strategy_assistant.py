@@ -1,0 +1,316 @@
+"""The strategy assistant of the backtest page (issue #622): the real engine
+(`validate_strategy`, `describe_strategy`) and a fake model. The Anthropic
+API is never called."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+import quantbacktest as qb
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from api.app.assistant import quota
+from api.app.assistant.llm import LLMError
+from api.app.assistant.strategy import agent
+from api.app.assistant.strategy.agent import (
+    MAX_ATTEMPTS,
+    check_strategy,
+    provenance_errors,
+    run_strategy_assistant,
+)
+from api.app.assistant.strategy.prompt import EXAMPLES, build_system_prompt
+from api.app.assistant.strategy.schemas import StrategyChatEvent
+from api.app.audit.sinks import (
+    InMemorySink,
+    reset_sink_for_testing,
+    set_sink_for_testing,
+)
+from api.app.main import app
+from api.app.routers import assistant as route
+from api.tests.test_assistant import FakeModel, _drain, types
+
+SENTENCE = (
+    "Buy the 10% of S&P 500 members with the best 12-month return, skipping "
+    "the last month, rebalanced monthly."
+)
+GOOD = (
+    'strategy "Momentum 12-1"\n'
+    'universe sp500_members  # user: universe="S&P 500 members"\n'
+    "schedule rebalance monthly\n"
+    "signal mom = momentum(lookback=12m, skip=1m)"
+    '  # user: lookback="12-month return", skip="skipping the last month"\n'
+    "portfolio long_short(mom, long=top 10%)\n"
+)
+#: A typo the engine locates: `montly` is not a calendar.
+BAD = GOOD.replace("rebalance monthly", "rebalance montly")
+
+
+def fenced(script: str) -> str:
+    return f"Here it is:\n```strategy\n{script}```\nI kept the defaults."
+
+
+def run(model, sentence=SENTENCE, current_script=None):
+    return list(
+        run_strategy_assistant(
+            model=model,
+            history=[{"role": "user", "content": sentence}],
+            current_script=current_script,
+        )
+    )
+
+
+# --- the prompt must not teach the model a dead idiom -------------------------
+
+
+@pytest.mark.parametrize("sentence", list(EXAMPLES))
+def test_every_prompt_example_is_valid_runnable_and_quotes_its_sentence(sentence):
+    result = check_strategy(EXAMPLES[sentence], sentence)
+    assert result.ok, result.errors
+    assert result.read_back == qb.describe_strategy(EXAMPLES[sentence])
+
+
+def test_the_prompt_s_catalogue_is_the_engine_s():
+    prompt = build_system_prompt(current_script=None)
+    grammar = qb.strategy_grammar()
+    assert grammar["ebnf"].strip() in prompt
+    for o in grammar["operators"]:
+        assert (f"- {o['name']}(" in prompt) == bool(o["available"]), o["name"]
+    # A paper's choice is offered, never presented as a default.
+    assert "skip: days/months (required, the paper: " in prompt
+
+
+def test_the_prompt_carries_the_user_s_current_script():
+    assert GOOD.strip() in build_system_prompt(current_script=GOOD)
+
+
+# --- the checks -------------------------------------------------------------
+
+
+def test_a_valid_script_is_read_back_by_the_engine():
+    result = check_strategy(GOOD, SENTENCE)
+    assert result.ok
+    assert result.read_back == qb.describe_strategy(GOOD)
+    assert result.fingerprint == qb.validate_strategy(GOOD)["fingerprint"]
+    assert result.universe == "sp500_members"
+
+
+def test_the_engine_s_errors_come_with_their_positions():
+    result = check_strategy(BAD, SENTENCE)
+    assert not result.ok
+    assert result.errors[0]["line"] == 3 and result.errors[0]["column"] > 1
+
+
+def test_a_paper_parameter_the_user_did_not_give_is_refused():
+    """ADR-013: momentum's skip has no default. A model that writes the
+    paper's month when the user said nothing about it has defaulted it."""
+    sentence = "Buy the top decile of S&P 500 members by 12-month momentum."
+    script = GOOD.replace('"12-month return"', '"12-month momentum"').replace(
+        'skip="skipping the last month"', 'skip="the last month"'
+    )
+    errors = provenance_errors(script, sentence)
+    assert [e["line"] for e in errors] == [4]
+    assert "momentum's skip" in errors[0]["message"]
+    assert "question" in errors[0]["message"]
+
+
+def test_a_value_without_a_quote_and_a_universe_without_one_are_refused():
+    script = GOOD.replace('  # user: universe="S&P 500 members"', "").replace(
+        ', skip="skipping the last month"', ""
+    )
+    errors = provenance_errors(script, SENTENCE)
+    assert {(e["line"], "universe" in e["message"]) for e in errors} == {
+        (2, True),
+        (4, False),
+    }
+
+
+def test_a_quote_may_come_from_the_script_the_user_holds():
+    follow_up = "Make it quarterly."
+    assert provenance_errors(GOOD, follow_up + "\n" + GOOD) == []
+
+
+def test_a_quote_ignores_case_and_spacing():
+    assert provenance_errors(GOOD, SENTENCE.upper().replace(" ", "  ")) == []
+
+
+def test_a_table_the_page_does_not_read_is_an_error_at_its_line():
+    script = (
+        'strategy "Value"\n'
+        'universe all  # user: universe="my stocks"\n'
+        "schedule rebalance monthly\n"
+        'signal bm = value(price_lag=0d)  # user: price_lag="today"\n'
+        "portfolio long_short(bm, long=top 10%)\n"
+    )
+    result = check_strategy(script, "Value on my stocks, priced today")
+    assert not result.ok
+    (error,) = result.errors
+    assert error["line"] == 4 and "fundamentals" in error["message"]
+
+
+# --- the loop ---------------------------------------------------------------
+
+
+def test_happy_path_streams_then_offers_the_script_with_its_read_back():
+    model = FakeModel(fenced(GOOD))
+    events = run(model)
+    assert types(events)[-2:] == ["script", "done"]
+    script = events[-2]
+    assert script["valid"] and script["errors"] == []
+    assert script["script"] == GOOD.rstrip("\n")
+    assert script["read_back"] == qb.describe_strategy(GOOD)
+    assert script["universe"] == "sp500_members"
+    assert "".join(e["text"] for e in events if e["type"] == "delta") == fenced(GOOD)
+    assert len(model.calls) == 1
+
+
+def test_a_rejected_draft_is_retried_with_its_located_errors():
+    model = FakeModel(fenced(BAD), fenced(GOOD))
+    events = run(model)
+    retry = next(e for e in events if e["type"] == "retry")
+    assert retry["attempt"] == 1 and retry["errors"][0]["line"] == 3
+    assert events[-2]["type"] == "script" and events[-2]["valid"]
+    repair = model.calls[1][-1]
+    assert repair["role"] == "user" and "line 3, column" in repair["content"]
+    assert model.calls[1][-2] == {"role": "assistant", "content": fenced(BAD)}
+
+
+def test_retries_are_bounded_and_the_last_draft_is_shown_with_its_errors():
+    model = FakeModel(*[fenced(BAD)] * MAX_ATTEMPTS)
+    events = run(model)
+    assert types(events).count("retry") == MAX_ATTEMPTS - 1
+    last = events[-2]
+    assert last["type"] == "script" and not last["valid"]
+    assert last["errors"][0]["line"] == 3 and last["read_back"] is None
+    assert len(model.calls) == MAX_ATTEMPTS
+
+
+def test_an_ambiguous_sentence_gets_a_question_not_a_script():
+    reply = (
+        "```question\nWhich universe?\n- The S&P 500 members of each day\n"
+        "- Tickers you choose\n```"
+    )
+    checked: list[str] = []
+
+    def checker(script, user_text):
+        checked.append(script)
+        return check_strategy(script, user_text)
+
+    events = list(
+        run_strategy_assistant(
+            model=FakeModel(reply),
+            history=[{"role": "user", "content": "Buy momentum stocks"}],
+            current_script=None,
+            checker=checker,
+        )
+    )
+    question = next(e for e in events if e["type"] == "question")
+    assert question["question"] == "Which universe?"
+    assert question["options"] == [
+        "The S&P 500 members of each day",
+        "Tickers you choose",
+    ]
+    assert "script" not in types(events) and checked == []
+
+
+def test_a_draft_that_defaults_a_paper_value_is_sent_back_to_ask():
+    sentence = "Buy the top decile of S&P 500 members by momentum, monthly."
+    question = "```question\nWhich formation period and skip?\n- 12-1\n```"
+    model = FakeModel(fenced(GOOD), question)
+    events = run(model, sentence=sentence)
+    assert types(events).count("retry") == 1
+    assert "ask with a ```question block" in model.calls[1][-1]["content"]
+    assert next(e for e in events if e["type"] == "question")["options"] == ["12-1"]
+
+
+def test_model_failure_is_reported_and_the_stream_still_ends():
+    events = run(FakeModel(LLMError("The model provider is unavailable.")))
+    assert types(events) == ["error", "done"]
+
+
+def test_every_event_fits_the_documented_wire_schema():
+    reply = "```question\nWhich one?\n- a\n```"
+    events = run(FakeModel(fenced(BAD), fenced(GOOD))) + run(FakeModel(reply))
+    for e in events:
+        StrategyChatEvent.model_validate(e)
+
+
+# --- the route --------------------------------------------------------------
+
+
+@pytest.fixture
+def anonymous(monkeypatch):
+    monkeypatch.setattr(route.ClaudeClient, "from_env", lambda: FakeModel(fenced(GOOD)))
+    allowance = quota.AnonymousQuota(per_visitor=2, total=100)
+    monkeypatch.setattr(route, "_anonymous_quota", allowance)
+    return allowance
+
+
+@pytest.fixture
+def sink():
+    memory = InMemorySink()
+    set_sink_for_testing(memory)
+    yield memory
+    reset_sink_for_testing()
+
+
+def _ask(user=None):
+    from api.app.assistant.strategy.schemas import StrategyChatRequest
+
+    req = StrategyChatRequest(messages=[{"role": "user", "content": SENTENCE}])
+    return route.strategy_chat_endpoint(req, user=user)
+
+
+def test_route_streams_the_checked_script_and_records_metadata_only(anonymous, sink):
+    events = _drain(_ask(user="alice"))
+    assert types(events)[-2:] == ["script", "done"] and events[-2]["valid"]
+    (chat,) = [e for e in sink.events if e.type == "assistant.chat"]
+    payload = chat.payload
+    assert payload["assistant"] == "strategy"
+    assert payload["scripts_valid"] == 1
+    assert SENTENCE not in json.dumps(payload)
+
+
+def test_visitors_share_one_daily_allowance_across_both_assistants(anonymous):
+    client = TestClient(app)
+    body = {"messages": [{"role": "user", "content": SENTENCE}]}
+    assert client.post("/api/assistant/scripting/chat", json=body).status_code == 200
+    r = client.post("/api/assistant/strategy/chat", json=body)
+    assert r.status_code == 200
+    assert json.loads(r.text.split("\n\n")[0][len("data: ") :]) == {
+        "type": "quota",
+        "remaining": 0,
+    }
+    r = client.post("/api/assistant/strategy/chat", json=body)
+    assert r.status_code == 429
+    assert r.json()["code"] == route.ANONYMOUS_QUOTA_CODE
+    # A signed-in user is not counted.
+    assert types(_drain(_ask(user="alice")))[0] != "quota"
+
+
+def test_route_answers_429_when_every_slot_is_busy():
+    taken = 0
+    try:
+        while route._slots.acquire(blocking=False):
+            taken += 1
+        with pytest.raises(HTTPException) as exc:
+            _ask(user="alice")
+        assert exc.value.status_code == 429
+    finally:
+        for _ in range(taken):
+            route._slots.release()
+
+
+def test_the_request_must_end_with_a_user_message():
+    r = TestClient(app).post(
+        "/api/assistant/strategy/chat",
+        json={"messages": [{"role": "assistant", "content": "hi"}]},
+    )
+    assert r.status_code == 422
+
+
+def test_no_test_reaches_the_anthropic_api(monkeypatch):
+    """The loop only knows the ChatModel protocol: a fake one is enough, and
+    the agent module imports no client of its own."""
+    assert not hasattr(agent, "anthropic")

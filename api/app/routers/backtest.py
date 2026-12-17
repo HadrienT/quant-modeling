@@ -6,6 +6,9 @@ POST /api/backtest/strategy     an allocation strategy, with its comparison
 POST /api/backtest/report       the strategy report of quant-backtest B14:
                                 every figure with its interval, every chart
                                 as series (501 on a wheel without it)
+POST /api/backtest/script       a strategy script of quant-backtest B11,
+                                run with the strategy route's comparison
+                                points (issue #622)
 POST /api/backtest/validation   a grid of configurations against overfitting
 POST /api/backtest/hedging      an option delta-hedged in a simulated world:
                                 a task (minutes in a Heston world), whose id
@@ -31,7 +34,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..audit import emit
 from .. import tasks
-from ..backtest import engine, market, record, report, universe
+from ..backtest import engine, market, record, report, script, universe
 from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
 from ..backtest.risk_model import RiskModelRequest, RiskModelResponse, run_risk_model
 from ..backtest.schemas import (
@@ -69,6 +72,13 @@ async def backtest_universe() -> UniverseResponse:
 async def backtest_strategy(req: StrategyRequest) -> StrategyResponse:
     response = await _guarded(engine.run_strategy, req)
     emit(record.EVENT_TYPE, record.payload("strategy", req, response))
+    return response
+
+
+@router.post("/script", response_model=script.ScriptResponse, responses=_ERRORS)
+async def backtest_script(req: script.ScriptRequest) -> script.ScriptResponse:
+    response = await _guarded(script.run_script, req)
+    emit(record.EVENT_TYPE, record.payload("script", req, response))
     return response
 
 

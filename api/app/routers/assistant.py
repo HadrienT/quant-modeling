@@ -1,7 +1,12 @@
-"""Router — the payoff-scripting assistant (chat with Claude).
+"""Router — the assistants (chat with Claude).
 
-POST /api/assistant/scripting/chat   (Server-Sent Events)
+POST /api/assistant/scripting/chat   payoff scripts (Server-Sent Events)
+POST /api/assistant/strategy/chat    backtest strategy scripts, issue #622 (SSE)
 GET  /api/assistant/status           is the assistant configured and reachable
+
+Both assistants share the model, its configuration, the status, the
+concurrency slots and the visitors' daily allowance: a visitor's free
+questions are counted across the two, as each one is billed alike.
 
 The model is Claude through the Anthropic API (assistant/llm.py, issue #337);
 this route adds what a raw chat lacks: the DSL prompt, and a check of every
@@ -24,7 +29,7 @@ import json
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterator, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -39,6 +44,8 @@ from ..assistant.llm import (
     LLMNotConfigured,
 )
 from ..assistant.schemas import AssistantStatusResponse, ScriptingChatRequest
+from ..assistant.strategy.agent import run_strategy_assistant
+from ..assistant.strategy.schemas import StrategyChatRequest
 from ..audit import emit
 from ..audit.payloads import AssistantChatPayload, AssistantOutcome
 from ..auth import optional_user
@@ -154,7 +161,11 @@ def _once(release: Callable[[], None]) -> Callable[[], None]:
 
 
 def _stream(
-    req: ScriptingChatRequest,
+    assistant: Literal["scripting", "strategy"],
+    run: Callable[[], Iterator[dict]],
+    turns: int,
+    has_script: bool,
+    has_error: bool,
     release: Callable[[], None],
     username: Optional[str],
     remaining: Optional[int] = None,
@@ -165,16 +176,8 @@ def _stream(
     try:
         if remaining is not None:
             yield _sse({"type": "quota", "remaining": remaining})
-        events = run_assistant(
-            model=ClaudeClient.from_env(),
-            history=[m.model_dump() for m in req.messages],
-            valuation_date=req.valuation_date.isoformat(),
-            day_count=req.day_count,
-            current_script=req.current_script,
-            last_error=req.last_error,
-        )
-        for event in events:
-            # A `retry` is a draft the parser rejected; a `script` is the one
+        for event in run():
+            # A `retry` is a draft the checks rejected; a `script` is the one
             # shown to the user, valid or not.
             if event["type"] in ("script", "retry"):
                 proposed += 1
@@ -190,37 +193,21 @@ def _stream(
                 outcome=(
                     AssistantOutcome.FAILED if failed else AssistantOutcome.COMPLETED
                 ),
-                turns=len(req.messages),
-                has_script=bool(req.current_script),
-                has_error=bool(req.last_error),
+                turns=turns,
+                has_script=has_script,
+                has_error=has_error,
                 duration_ms=(time.perf_counter() - start) * 1000,
                 scripts_proposed=proposed,
                 scripts_valid=valid,
+                assistant=assistant,
             ),
             username=username,
         )
 
 
-@router.post(
-    "/scripting/chat",
-    response_class=StreamingResponse,
-    responses={
-        200: {
-            "description": "text/event-stream of ScriptingChatEvent payloads.",
-            "content": {"text/event-stream": {"schema": {"type": "string"}}},
-        },
-        429: {
-            "description": (
-                "`rate_limited`: the assistant slots are busy, retry. "
-                "`anonymous_quota_exhausted`: a visitor who is not signed in "
-                "has used the day's free questions, sign in."
-            )
-        },
-    },
-)
-def scripting_chat_endpoint(
-    req: ScriptingChatRequest, user: Optional[str] = Depends(optional_user)
-) -> StreamingResponse:
+def _admit(user: Optional[str]) -> tuple[Callable[[], None], Optional[int]]:
+    """A slot, and for a visitor one of the day's free questions: the
+    release of the slot (to call exactly once) and the questions left."""
     held = [_slots] if user else [_anonymous_slots, _slots]
     acquired: list[threading.BoundedSemaphore] = []
 
@@ -244,10 +231,105 @@ def scripting_chat_endpoint(
         except quota.QuotaExhausted as exc:
             free()
             raise AnonymousQuotaExhausted(exc.scope) from None
-    release = _once(free)
+    return _once(free), remaining
+
+
+def _respond(stream: Callable[..., Iterator[str]], user: Optional[str]):
+    release, remaining = _admit(user)
     return StreamingResponse(
-        _stream(req, release, user, remaining),
+        stream(release, user, remaining),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         background=BackgroundTask(release),
+    )
+
+
+_RESPONSES = {
+    429: {
+        "description": (
+            "`rate_limited`: the assistant slots are busy, retry. "
+            "`anonymous_quota_exhausted`: a visitor who is not signed in "
+            "has used the day's free questions, sign in."
+        )
+    },
+}
+
+
+@router.post(
+    "/scripting/chat",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "text/event-stream of ScriptingChatEvent payloads.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+        **_RESPONSES,
+    },
+)
+def scripting_chat_endpoint(
+    req: ScriptingChatRequest, user: Optional[str] = Depends(optional_user)
+) -> StreamingResponse:
+    def run() -> Iterator[dict]:
+        return run_assistant(
+            model=ClaudeClient.from_env(),
+            history=[m.model_dump() for m in req.messages],
+            valuation_date=req.valuation_date.isoformat(),
+            day_count=req.day_count,
+            current_script=req.current_script,
+            last_error=req.last_error,
+        )
+
+    return _respond(
+        lambda release, username, remaining: _stream(
+            "scripting",
+            run,
+            len(req.messages),
+            bool(req.current_script),
+            bool(req.last_error),
+            release,
+            username,
+            remaining,
+        ),
+        user,
+    )
+
+
+@router.post(
+    "/strategy/chat",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "text/event-stream of StrategyChatEvent payloads "
+            "(api/app/assistant/strategy/schemas.py).",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+        **_RESPONSES,
+    },
+)
+def strategy_chat_endpoint(
+    req: StrategyChatRequest, user: Optional[str] = Depends(optional_user)
+) -> StreamingResponse:
+    """A sentence becomes a quant-backtest strategy script, checked by the
+    engine and read back by it; or a question, when the sentence leaves a
+    choice open (issue #622). The model never runs anything."""
+
+    def run() -> Iterator[dict]:
+        return run_strategy_assistant(
+            model=ClaudeClient.from_env(),
+            history=[m.model_dump() for m in req.messages],
+            current_script=req.current_script,
+        )
+
+    return _respond(
+        lambda release, username, remaining: _stream(
+            "strategy",
+            run,
+            len(req.messages),
+            bool(req.current_script),
+            False,
+            release,
+            username,
+            remaining,
+        ),
+        user,
     )
