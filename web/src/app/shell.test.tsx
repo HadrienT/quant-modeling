@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { makeQueryClient } from "@/shared/api";
 import { SessionProvider } from "@/shared/session";
+import { expectConsole } from "@/shared/test/console";
 import { TooltipProvider } from "@/shared/ui";
 import { AppLayout } from "./layout/AppLayout";
 import { RouteError } from "./layout/RouteError";
@@ -60,6 +61,13 @@ describe("app shell", () => {
 	});
 
 	it("shows the route error boundary instead of a blank screen", async () => {
+		// React reports the error the boundary catches, and the router the
+		// failed match: both are the point of this test.
+		expectConsole(
+			/simulated page failure/,
+			/The above error occurred in the <component> component/,
+			/Error in route match/,
+		);
 		renderShell("/boom");
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			/simulated page failure/i,

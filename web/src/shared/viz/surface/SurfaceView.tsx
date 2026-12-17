@@ -190,6 +190,10 @@ export function SurfaceView({
 
 function hasWebGL2(): boolean {
 	if (typeof document === "undefined") return false;
+	// A browser without the WebGL2 API has no constructor for its context:
+	// answer without creating a canvas (jsdom is one, and its getContext
+	// reports "not implemented" on every call, issue 735).
+	if (typeof WebGL2RenderingContext === "undefined") return false;
 	try {
 		const canvas = document.createElement("canvas");
 		return !!canvas.getContext("webgl2");

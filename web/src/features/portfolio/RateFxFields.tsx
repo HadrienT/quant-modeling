@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RateFxDraft, RateFxSpec } from "@/shared/api";
 import { useRateFxQuote } from "@/shared/api";
+import { formatNumber } from "@/shared/format";
 import { Input, Label, Select } from "@/shared/ui";
 import { PRODUCTS, type Product, plusYears } from "./rateFxTerms";
 
@@ -178,7 +179,7 @@ export function RateFxFields({
 				{quote.error
 					? quote.error.message
 					: quote.data
-						? `${quote.data.label}. Worth ${quote.data.value.toLocaleString("en-US", { maximumFractionDigits: 0 })} ${quote.data.currency} on the trade date: the default price.`
+						? `${quote.data.label}. Worth ${formatNumber(quote.data.value, "integer")} ${quote.data.currency} on the trade date: the default price.`
 						: "A rate left empty is set at the market of the trade date. Both legs of a swap pay once a year."}{" "}
 				One position is the whole contract: buy 1 to enter it as described, sell
 				1 to take the other side.

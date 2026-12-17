@@ -3,6 +3,10 @@ import { configure } from "@testing-library/react";
 import { toHaveNoViolations } from "jest-axe";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
 import { __resetMarketContext } from "@/shared/session/marketContext";
+import {
+	installConsoleGuard,
+	takeUnexpectedConsole,
+} from "@/shared/test/console";
 import { server } from "@/shared/test/msw-server";
 
 expect.extend(toHaveNoViolations);
@@ -25,11 +29,18 @@ beforeAll(() =>
 		},
 	}),
 );
+// Unexpected console.error / console.warn fails the test too (#735); a test
+// that provokes one on purpose declares it with expectConsole().
+installConsoleGuard();
 afterEach(() => {
 	server.resetHandlers();
+	const logged = takeUnexpectedConsole();
 	if (unhandled.length > 0) {
 		const seen = unhandled.splice(0).join(", ");
 		throw new Error(`request(s) without an MSW handler: ${seen}`);
+	}
+	if (logged.length > 0) {
+		throw new Error(`unexpected console output:\n${logged.join("\n")}`);
 	}
 	// The underlying shared by the pages (WP 28, U4) must not leak between
 	// tests: one that visits ?ticker= would change the next one's default.
