@@ -122,9 +122,12 @@ namespace quantModeling
      * (within a half step, the vol rises as the forward falls at rho < 0),
      * present at beta = 0 as at 0.3 and absent at nu = 0. The exact
      * crossing removes it: on table 10, short by 3.7e-4, 0.9e-4 and 0.0 at
-     * 1/2, 1/5 and 1/12.5, within its standard error at 1/50 (1e7 paths,
-     * GPU prototype of this step, 2026-12-17); at beta = 0 the forward's
-     * mean within its standard error from 1/2 on. At beta = 0 and |rho| = 1
+     * 1/2, 1/5 and 1/12.5 (1e7 paths, GPU prototype of this step,
+     * 2026-12-17); through gpu/sabr.hpp 0.30645 and 0.30635 at 1/5 (1e7
+     * paths, seeds 1 and 1001, standard error 1.5e-4) and 0.30636 at 1/50
+     * (2e7 paths), against 0.30644 +- 7e-5 by the Euler scheme at 1/1000
+     * (4e7 paths); at beta = 0 the forward's mean within its standard error
+     * from 1/2 on. At beta = 0 and |rho| = 1
      * the forward is a function of the vol and the absorbed mass is exact
      * at any step and any nu (SABRSimModel.AbsorbedMassIsExactAtFullCorrelation);
      * at beta = 0 and nu = 0 the three pieces of a step are Brownian
@@ -169,7 +172,12 @@ namespace quantModeling
      * shift's crossing test (#690) two more exponentials, and an erfc and
      * an inverse normal on the steps where the chance is not 0: 24.2 to
      * 24.8 s for 4e6 paths of table 10 at 1/50 on one V100 (+2.5 %, best
-     * of three each).
+     * of three each). The exact crossing (#718) takes two logarithms per
+     * half step where the chance is not out of reach of a double (a cheap
+     * bound skips them elsewhere), and the fourth draw one more gaussian:
+     * 5.8 to 6.2 s for 1e6 paths of table 10 at 1/50 on one V100 (+7 %,
+     * best of five each, the GPU shared with other jobs), 687 to 719 us a
+     * path on one CPU core (+5 %, 20,000 paths).
      *
      * AAD: the quantile is solved in double; its derivatives in u and in
      * the dimension's index come from the implicit function theorem and are
