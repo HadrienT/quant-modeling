@@ -141,7 +141,7 @@ jobs:
       # Each TEST() runs in its own process (gtest_discover_tests), so the
       # tests share no state and run one per core.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j"$(nproc)"
+        run: ctest --test-dir build --output-on-failure -LE long -j"$(nproc)"
 
   # blueprint/wp/18-observability.md, lot 18a — was not run in CI until this
   # lot; its own acceptance criteria assume it blocks a PR.

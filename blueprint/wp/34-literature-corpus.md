@@ -552,6 +552,15 @@ threshold:
 
 (Server: "before" five at once under a load of 35 to 57 on 56 cores; "after" one at a time, loaded at 35 to 50, quiet at 3.)
 
+**The resolution kept, label `long`** (maintainer's decision of 2026-12-17). Two of the cuts lost resolution: the daily
+variance swap's Monte Carlo (standard error 0.0133 → 0.043) and the Bermudan bracket of `LsmDual.ScriptRouteIsOptIn`
+(0.0054 → 0.0083). Their full-resolution twins stay, in suites named `*Long`, which CMake labels `long`. The CI leaves
+them out (`ctest -LE long`), and so does level 1 of `scripts/test_affected.py`; its `--pr` level runs them.
+- `VolDerivativesEnginesLong.HestonDailyVarianceSwapScriptedAtFullResolution`: 200,000 paths at daily steps,
+  −214.909 ± 0.0133 against the recursion's −214.886.
+- `LsmDualLong.ScriptRouteBracketsTheBermudanAtFullResolution`: one 300 × 200 bound, price 4.4821 ± 0.0036, upper
+  4.5313 ± 0.0054, Bermudan 4.4843; 48 s.
+
 ## § #722 Heston-Hull-White at ρ_{S,v} = 0: first order after all; Rao-Blackwellised order tests (2026-12-17)
 
 **Status:** *Done* for item 1 (no defect: the order is 1, now pinned by a test) and for the test times of
@@ -595,12 +604,15 @@ For the record, Mickel and Neuenkirch (kbase `arxiv-2106.10926`) prove weak orde
 0.04) for Euler-type steps when ν ≤ 1: QE's moment matching and the coupling table are what keep this case
 at first order.
 
-**What the tool also showed.** `TimeStepErrorIsFirstOrder` (ρ_{S,r} = ρ_{v,r} = 0, Feller 1.33, against the
+**What the tool also showed.** `TimeStepErrorConvergesFasterThanFirstOrder` (ρ_{S,r} = ρ_{v,r} = 0, Feller 1.33, against the
 Lewis oracle; an independent Python quadrature of the same integral gives 38.866615): the errors are
 −0.0393, −0.0292, −0.0116, −0.0037, −0.0013, −0.0003 (± 0.0002 to 0.0007) from dt = 1 to 1/32, faster than
 first order from 1/2 on (slope 1.50 to 1.57 on 1/2 to 1/8), where the old simulated reading (−0.032, −0.015,
-−0.0083, standard error 0.0034) suggested 1. The test now bounds the slope by [0.75, 2] instead of
-[0.75, 1.25]: at least first order, at most the second order of QE's own variance gap (O(dt³) a step, §10).
+−0.0083, standard error 0.0034) suggested 1. The test, renamed `TimeStepErrorConvergesFasterThanFirstOrder`, now bounds the
+slope by [1.25, 1.85] instead of [0.75, 1.25]: over 16 seeds (101 to 116) the slope ranges from 1.41 to 1.76,
+mean 1.54, standard deviation 0.12, and the bounds sit about 2.5 standard deviations either side
+(maintainer's decision of 2026-12-17; a first proposal of [0.75, 2] was rejected as too loose), above first
+order and below the second order of QE's own variance gap (O(dt³) a step, §10).
 
 **#733, test times** (CI's figures before; after, this server, 8 threads, shared and ~1.3 times slower than
 the CI):
@@ -610,7 +622,7 @@ the CI):
 | `CorrelatedTimeStepErrorIsFirstOrderWithFellerViolated` | 247.6 s | 2.9 s | P(dt) − P(1/32) on coupled draws, Rao-Blackwellised, 2^18 paths; same assertions; errors 0.197, 0.119, 0.052, 0.025, slope 1.02 |
 | `H1HwApproximatesTheVarianceRatesCoupling` | 166.9 s | 3.9 s | the model's price Rao-Blackwellised, 2^17 paths (standard error 0.003 to 0.009, the old 2^20 run's order) |
 | `ReproducesBenchopSlvProblem3` | 153.6 s | 1.7 s | Rao-Blackwellised, 2^17 paths: standard error 0.004 to 0.006, against the 0.014 to 0.030 bound |
-| `TimeStepErrorIsFirstOrder` | 85.7 s | 3.6 s | Rao-Blackwellised, 2^20 paths |
+| `TimeStepErrorConvergesFasterThanFirstOrder` | 85.7 s | 3.6 s | Rao-Blackwellised, 2^20 paths |
 | `FirstOrderWithoutSpotVarianceCorrelation` (new, #722) | | 27.2 s | three successive differences from one fine run at dt = 0.039, 2^21 paths, slope > 0.8 |
 | `ConditionalLawIsTheSimulations` (new) | | 2.9 s | the conditional price against the simulation, four options |
 

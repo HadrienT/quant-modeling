@@ -683,7 +683,11 @@ if(QM_BUILD_TESTS)
   )
 
   include(GoogleTest)
-  gtest_discover_tests(quantModeling_tests)
+  # Suites named *Long keep a slow test's full resolution where the CI runs a
+  # faster, coarser twin (#733): labelled `long`, left out of the CI (ctest
+  # -LE long) and of test_affected.py's level 1, run by its --pr level.
+  gtest_discover_tests(quantModeling_tests TEST_FILTER "-*Long.*")
+  gtest_discover_tests(quantModeling_tests TEST_FILTER "*Long.*" PROPERTIES LABELS long)
 
   # GPU tests: only with the CUDA backend, labelled so that they can be run
   # (or skipped) as a group -- `ctest -L gpu`. The GitHub CI has no GPU and

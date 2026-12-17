@@ -798,6 +798,27 @@ namespace quantModeling
         }
     }
 
+    // HestonVarianceSwapScriptedOnBroadieJain's daily row at the resolution it
+    // had before #733: the script route's Monte Carlo at daily steps on
+    // 200,000 paths (standard error 0.0133, against 0.043 at 65,536 paths on
+    // CI), within 3 standard errors of the scheme's recursion. Label `long`:
+    // not run by the CI, run by scripts/test_affected.py --pr (maintainer,
+    // 2026-12-17).
+    TEST(VolDerivativesEnginesLong, HestonDailyVarianceSwapScriptedAtFullResolution)
+    {
+        const TemplateSwap t = template_swap("variance_swap_1d_1y");
+        const double df = std::exp(-kR * t.T);
+        const TimeLine priced = refine_steps(add_monitoring_steps(t.times, 1.0 / 252.0), 2);
+        const auto o =
+            test_support::qe_sum_squared_returns(kSV, t.times, priced, kR, 0.0, test_support::QeOracleGrid{200, 32, 24});
+        const double scheme = kVarianceNotional * df * (t.scale * o.qe - kVolStrike * kVolStrike);
+        const auto mc = scripted_heston_variance(kSV, t, 252.0, 200000, 31 + static_cast<int>(t.times.size()));
+        std::cout << "[varswap] daily, 200,000 paths: " << mc.npv << " +- " << mc.mc_std_error << ", scheme " << scheme
+                  << "\n";
+        EXPECT_NEAR(mc.npv, scheme, 3.0 * mc.mc_std_error);
+        EXPECT_LT(mc.mc_std_error, 0.02); // the resolution this test keeps
+    }
+
     TEST(VolDerivativesEngines, HestonQeTimeStepBiasOnAMonthlyVarianceSwap)
     {
         // QE's step bias on E[realised variance], monthly schedule (#505).

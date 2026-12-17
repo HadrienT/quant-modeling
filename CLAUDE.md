@@ -106,12 +106,14 @@ build's kernels unused for a week).
 1. **While developing**: `scripts/test_affected.py`: the C++, GPU, API and front-end
    tests the files changed against `origin/main` can affect (selection rules in the
    script's docstring). A build file change runs the whole CPU suite.
-2. **Before opening a PR**: `scripts/test_affected.py --pr`: the whole CPU suite,
+2. **Before opening a PR**: `scripts/test_affected.py --pr`: the whole CPU suite
+   (with the `long` label: suites named `*Long`, full-resolution twins of tests the
+   CI runs coarser, which levels 1 and 3 leave out),
    the whole GPU suite when the change reaches the GPU code -- **the CI has no
    GPU, nothing else will run those tests** --, the whole pytest when the API,
    the bindings or the library changed. ASan (`scripts/make_asan.sh`) when memory
    handling changed.
-3. **The CI**: everything but the GPU, unchanged.
+3. **The CI**: everything but the GPU and the `long` label.
 
 **The output of `test_affected.py` is already compact: do not filter it** (no
 `| tail`, `| grep`, nor a background run read from its end). It prints one line per

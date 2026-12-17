@@ -12,10 +12,12 @@ Three levels (CLAUDE.md, "Tests: three levels"):
       the change reaches them (all of them when it reaches src/gpu/ or the
       compiled-script kernel), the API tests that import a changed module (all of them when none does, as for a
       router), and the front end's typecheck, lint, format and vitest when web/ changed;
-  level 2, before opening a PR (--pr): the whole CPU suite, the whole GPU suite
+  level 2, before opening a PR (--pr): the whole CPU suite, with the `long`
+      label (suites named *Long: full-resolution twins of tests the CI runs
+      coarser, #733; levels 1 and 3 leave them out), the whole GPU suite
       when the change reaches the CUDA code (the CI has no GPU), the whole
       pytest when the API, the bindings or the library changed;
-  level 3, the CI: everything but the GPU, as before.
+  level 3, the CI: everything but the GPU and the `long` label.
 
     scripts/test_affected.py [--pr] [--base origin/main] [--build-dir build-cuda]
                              [--range A..B | --files F...] [--dry-run]
@@ -1105,11 +1107,19 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
                 + ("level 2" if args.pr else "a build file changed")
                 + ")"
             )
+            # The `long` label (suites named *Long, #733): the full-resolution
+            # twins of tests the CI runs coarser, run at level 2 only.
             steps.append(
                 Step(
                     "CPU suite (all)",
                     "ctest",
-                    ctest + ["-LE", "gpu", f"-j{args.jobs}", "--output-on-failure"],
+                    ctest
+                    + [
+                        "-LE",
+                        "gpu" if args.pr else "gpu|long",
+                        f"-j{args.jobs}",
+                        "--output-on-failure",
+                    ],
                 )
             )
         elif cpu_sources:
@@ -1124,7 +1134,7 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
                     ctest
                     + [
                         "-LE",
-                        "gpu",
+                        "gpu|long",
                         "-R",
                         suite_filter(suites),
                         f"-j{args.jobs}",

@@ -510,4 +510,34 @@ namespace quantModeling
         EXPECT_GT(*sized.dual_bound + 3.0 * *sized.dual_bound_std_error, berm);
     }
 
+    // ScriptRouteIsOptIn's bracket at the resolution it had before #733: one
+    // bound of 300 outer x 200 inner paths (measured 2026-12-17: price 4.4821
+    // +- 0.0036, upper 4.5313 +- 0.0054, Bermudan 4.4843). Label `long`: not run
+    // by the CI, run by scripts/test_affected.py --pr (maintainer, 2026-12-17).
+    TEST(LsmDualLong, ScriptRouteBracketsTheBermudanAtFullResolution)
+    {
+        const auto sheet = library_test::rendered("american_put_k40_s36_1y");
+        const auto route = library_test::route(sheet, bs(36.0, 0.2));
+        PricingSettings settings = library_test::paths(50000, 1);
+        settings.mc_device = ComputeDevice::Cpu;
+        settings.mc_threads = 4;
+        settings.lsm_dual_paths = 300;
+        settings.lsm_dual_inner_paths = 200;
+        const PricingResult bounded = price_by_script(route, settings, false);
+        ASSERT_TRUE(bounded.dual_bound.has_value());
+        std::vector<double> times = library_test::event_times(sheet.script, sheet.valuation);
+        times.erase(times.begin()); // today: the strike's fixing, not an exercise date
+        ASSERT_EQ(times.size(), 250u);
+        const double berm = test_support::bermudan_put_value(36.0, K, r, 0.2, times);
+        std::cout << "[dual] american-put on the route, 300 x 200: " << bounded.npv << " +- " << bounded.mc_std_error
+                  << ", upper " << *bounded.dual_bound << " +- " << *bounded.dual_bound_std_error << ", Bermudan "
+                  << berm << "\n";
+        EXPECT_LT(bounded.npv - 3.0 * bounded.mc_std_error, berm);
+        EXPECT_GT(*bounded.dual_bound + 3.0 * *bounded.dual_bound_std_error, berm);
+        // The resolution this test keeps: the bound's error (the price's and
+        // the gap's in quadrature) was 0.0054 measured, against 0.0083 for the
+        // CI's 100 x 200 twin.
+        EXPECT_LT(*bounded.dual_bound_std_error, 0.0065);
+    }
+
 } // namespace quantModeling
