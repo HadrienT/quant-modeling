@@ -274,6 +274,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/families/{family_id}/trials/{trial_id}/promotion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Promotion
+         * @description The `quant-trading.promotion.v1` package of a report of the family
+         *     (quant-trading docs/contract.md §3.5), built only when every criterion
+         *     of ADR-012 and every integrity check passes; otherwise the checks, with
+         *     a refusal that names each one that failed. The report is run again on
+         *     the ledger as it was, recording nothing; nothing is sent to
+         *     quant-trading: the package is returned, to download.
+         */
+        post: operations["backtest_promotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/hedging": {
         parameters: {
             query?: never;
@@ -5389,6 +5414,148 @@ export interface components {
             /** Warnings */
             warnings?: components["schemas"]["ModelWarning"][];
         };
+        /** PromotionAccount */
+        PromotionAccount: {
+            /** Allow Borrowing */
+            allow_borrowing: boolean;
+            /** Allow Short */
+            allow_short: boolean;
+        };
+        /** PromotionBuild */
+        PromotionBuild: {
+            /** Git Sha */
+            git_sha: string;
+            /** Version */
+            version: string;
+        };
+        /** PromotionCheck */
+        PromotionCheck: {
+            /** Detail */
+            detail: string;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "criterion" | "integrity";
+            /** Label */
+            label: string;
+            /** Passed */
+            passed: boolean;
+            /** Source */
+            source?: string | null;
+            /** Threshold */
+            threshold?: number | null;
+            /** Value */
+            value?: number | null;
+        };
+        /** PromotionCriteriaRecord */
+        PromotionCriteriaRecord: {
+            /** Checks */
+            checks: components["schemas"]["PromotionCheck"][];
+            /** Decision */
+            decision: string;
+            /** Thresholds */
+            thresholds: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * PromotionFamily
+         * @description The research family whose trials the report counted. The ledger
+         *     never names the account (`family.owner_key`): neither does this.
+         */
+        PromotionFamily: {
+            /** Closed */
+            closed: boolean;
+            /** Columns */
+            columns: number;
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Question */
+            question: string;
+            /** Recorded */
+            recorded: number;
+            /** Trial Id */
+            trial_id: number;
+        };
+        /**
+         * PromotionPackage
+         * @description `quant-trading.promotion.v1` (quant-trading docs/contract.md §3.5).
+         */
+        PromotionPackage: {
+            account: components["schemas"]["PromotionAccount"];
+            criteria: components["schemas"]["PromotionCriteriaRecord"];
+            data_window: components["schemas"]["PromotionWindow"];
+            /** Fingerprint */
+            fingerprint: string;
+            /**
+             * Format
+             * @constant
+             */
+            format: "quant-trading.promotion.v1";
+            quantbacktest: components["schemas"]["PromotionBuild"];
+            /** Quantmodeling Sha */
+            quantmodeling_sha: string;
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            };
+            /** Report Sha256 */
+            report_sha256: string;
+            /** Script */
+            script: string;
+            trial_family: components["schemas"]["PromotionFamily"];
+        };
+        /** PromotionResponse */
+        PromotionResponse: {
+            /** Checks */
+            checks: components["schemas"]["PromotionCheck"][];
+            /** Filename */
+            filename?: string | null;
+            package?: components["schemas"]["PromotionPackage"] | null;
+            /** Package Sha256 */
+            package_sha256?: string | null;
+            /** Promotable */
+            promotable: boolean;
+            /** Refusal */
+            refusal?: string | null;
+        };
+        /**
+         * PromotionWindow
+         * @description The window of the strategy and the data it read.
+         */
+        PromotionWindow: {
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            /** Days */
+            days: number;
+            /** End */
+            end: string;
+            /** First */
+            first: string;
+            /** Last */
+            last: string;
+            /** Periods */
+            periods: number;
+            /** Start */
+            start: string;
+            /** Tickers */
+            tickers: string[];
+            /** Universe */
+            universe: string;
+            /** Years */
+            years: number;
+        };
         /** Providers */
         Providers: {
             /** Google */
@@ -9710,6 +9877,73 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    backtest_promotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+                trial_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionResponse"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The installed engine has no strategy report. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

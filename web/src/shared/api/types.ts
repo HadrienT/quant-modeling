@@ -106,6 +106,10 @@ export type BacktestReportTable = Schemas["ReportTable"];
 /** A strategy script of quant-backtest B11 and the data it runs on (issue 622). */
 export type BacktestScriptRequest = Schemas["StrategyScriptRequest"];
 export type BacktestScript = Schemas["StrategyScriptResponse"];
+/** A report promoted to quant-trading, or the checks that refuse it
+ * (ADR-012): the package is `quant-trading.promotion.v1`. */
+export type BacktestPromotion = Schemas["PromotionResponse"];
+export type BacktestPromotionCheck = Schemas["PromotionCheck"];
 
 export type AuthResponse = Schemas["AuthResponse"];
 

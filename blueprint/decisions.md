@@ -253,3 +253,89 @@ consigne que ce que l'implémentation côté API a tranché.
 (voir 1) ; *recalculer les `market_inputs` depuis la requête* (une donnée
 révisée en base serait invisible) ; *le transport Kafka par défaut en dev*
 (voir 5).
+
+---
+
+## ADR-012 — The criteria for promoting a strategy to quant-trading (issue #625)
+
+**Status: Proposed** (2026-12-17, written while the maintainer was away: the
+thresholds are a maintainer decision, to accept or change). They live in one
+constant, `CRITERIA` in `api/app/backtest/promotion.py`; changing a
+threshold is changing that line and this ADR.
+
+**Context.** A strategy validated on `/backtest` is handed to quant-trading
+as a frozen package, `quant-trading.promotion.v1` (canonical in
+quant-trading's `docs/contract.md` §3.5, its ADR-029). quant-trading checks
+the package's integrity (same fingerprint from `validate_strategy`, its own
+clean build); whether the strategy *deserves* trading is decided here, from
+the strategy report's validation section, which counts every trial of the
+research family (ADR-014 of quant-backtest, § #623 of WP 24).
+
+**Decision (proposed).** A report of a research family is promoted only when
+all three criteria hold, each read from the report the server runs again:
+
+1. **Deflated Sharpe ratio > 0.95** (`validation.deflated_sharpe_ratio`).
+   Bailey and López de Prado (2014), *The Deflated Sharpe Ratio*
+   (`bailey-lopezdeprado-2014-deflated-sharpe-ratio`, section "The Deflated
+   Sharpe Ratio" and its worked example around Exhibit 2, where the investor
+   allocates only above 0.95); López de Prado and Lewis (2019)
+   (`lopezdeprado-lewis-2019-detection-false-investment-strategies`, §7):
+   "in order to reject the null hypothesis H0: SR = 0 with a 5%
+   significance level, the observed DSR must exceed 0.95". The DSR is a
+   probability, so 0.95 is a significance level, not a tuned number.
+2. **Probability of backtest overfitting ≤ 0.05**
+   (`validation.probability_of_backtest_overfitting`). Bailey, Borwein,
+   López de Prado and Zhu (2017), *The Probability of Backtest Overfitting*
+   (`bailey-borwein-lopezdeprado-zhu-2017-probability-backtest-overfitting`,
+   §3.1): "in accordance with standard applications of the Neyman-Pearson
+   framework, a customary approach would be to reject models for which PBO
+   is estimated to be greater than 0.05". The weaker bound, 0.5, is where
+   the selection becomes "detrimental" (§2.1, Definition 2.2: the in-sample
+   champion ranks below the median out of sample); it was considered and is
+   the maintainer's alternative, but it accepts a selection that overfits
+   with probability up to one half.
+3. **Minimum track record length shorter than the history**
+   (`headline.minimum_track_record_years` < years of the run's periods).
+   Bailey and López de Prado (2012), *The Sharpe Ratio Efficient Frontier*
+   (`bailey-lopezdeprado-2012-sharpe-ratio-efficient-frontier`, §4, eq. 13:
+   "if a track record is shorter than MinTRL, we do not have enough
+   confidence that the observed SR is above the designated threshold").
+   The engine computes it against a zero Sharpe ratio at 95% confidence.
+   Their §6 notes that PSR(0) > 0.95 is the same statement as MinTRL(0)
+   shorter than the sample; since the DSR is the PSR at a threshold of at
+   least zero, criterion 1 implies this one (up to the convention on the
+   sample length, T or T - 1). It is kept
+   as the issue proposed it because it says the margin in years, which the
+   page shows; `max_track_record_share_of_history` (1.0) can make it
+   stricter (0.5: the history twice the minimum).
+
+Besides the criteria, the promotion refuses what quant-trading would refuse
+or what would make the figures stale (integrity checks, not thresholds): a
+run recorded in the family **after** the report (the DSR's N must count
+every trial attempted, Bailey and López de Prado 2014: run the report
+again); a report whose run no longer gives the recorded returns to the bit
+(revised data or another engine); a quantbacktest build whose sha is not 40
+lowercase hexadecimal digits (`-dirty`, `unknown`) or whose version is not
+`x.y.z`; a script over 64 KiB, that the engine does not validate with the
+package's account (no short selling, no borrowing: the page's methods are
+long-only), or whose fingerprint differs from the ledger's.
+
+**The package.** The required fields of §3.5, plus: the criteria (thresholds
+and every check), the trial family (id, name, question, the report's row,
+runs recorded, failed, columns N, duplicates; never the account), the data
+window (request dates, data read, periods, years, data fingerprint, tickers,
+universe), the quantModeling sha of the wheel, and the report itself.
+`report_sha256` is the SHA-256 of the report's canonical JSON (keys sorted,
+no spaces, UTF-8, `compute_ms` left out as a timing of this server), so a
+reader recomputes it from the package. No timestamp: the same report
+promoted twice gives the same package, to the byte.
+
+**Set aside.** *Requiring a closed family*: the report row fixes the count,
+and the "every trial counted" check already refuses a stale one.
+*Minimum backtest length* (Bailey, Borwein, López de Prado and Zhu 2014,
+`bailey-borwein-lopezdeprado-zhu-2014-pseudo-mathematics`): the report
+gives it, but it bounds the in-sample Sharpe ratio expected from N trials
+of no skill, which the DSR already deflates by. *Trusting the page's
+report*: the server runs it again, so a package cannot carry figures the
+engine did not produce. *Sending the package to quant-trading*: it is
+downloaded; registration stays an act on the trading side.

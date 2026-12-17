@@ -64,10 +64,11 @@ describe("strategy report view", () => {
 			.getAllByRole("region")
 			.map((r) => r.getAttribute("aria-label"));
 		expect(ids).toEqual([
+			"Promotion to quant-trading",
 			...report.sections.map((s) => sectionTitle(s.name)),
 			"Omitted metrics",
 		]);
-		expect(ids).toHaveLength(16);
+		expect(ids).toHaveLength(17);
 	});
 
 	it("shows every figure with its interval and its convention", () => {

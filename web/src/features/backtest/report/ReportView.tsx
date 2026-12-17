@@ -10,6 +10,7 @@ import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { chartTheme } from "@/shared/viz";
 import { downloadReport, reportHtml } from "./exportHtml";
 import { humanize, sectionTitle } from "./model";
+import { PromotePanel } from "./PromotePanel";
 import { SectionPanel } from "./SectionPanel";
 
 /** Every omission of the report in one list, by section: what the reader
@@ -94,6 +95,7 @@ export function ReportView({ request }: { request: BacktestStrategyRequest }) {
 					Export HTML
 				</Button>
 			</div>
+			<PromotePanel report={report} />
 			<nav
 				aria-label="Report sections"
 				className="flex gap-1 overflow-x-auto pb-1 whitespace-nowrap md:flex-wrap"

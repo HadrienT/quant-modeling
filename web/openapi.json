@@ -8893,6 +8893,387 @@
         "title": "PricingResponse",
         "type": "object"
       },
+      "PromotionAccount": {
+        "properties": {
+          "allow_borrowing": {
+            "title": "Allow Borrowing",
+            "type": "boolean"
+          },
+          "allow_short": {
+            "title": "Allow Short",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allow_short",
+          "allow_borrowing"
+        ],
+        "title": "PromotionAccount",
+        "type": "object"
+      },
+      "PromotionBuild": {
+        "properties": {
+          "git_sha": {
+            "title": "Git Sha",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "git_sha"
+        ],
+        "title": "PromotionBuild",
+        "type": "object"
+      },
+      "PromotionCheck": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "criterion",
+              "integrity"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "label",
+          "passed",
+          "detail"
+        ],
+        "title": "PromotionCheck",
+        "type": "object"
+      },
+      "PromotionCriteriaRecord": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PromotionCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "thresholds": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Thresholds",
+            "type": "object"
+          }
+        },
+        "required": [
+          "decision",
+          "thresholds",
+          "checks"
+        ],
+        "title": "PromotionCriteriaRecord",
+        "type": "object"
+      },
+      "PromotionFamily": {
+        "description": "The research family whose trials the report counted. The ledger\nnever names the account (`family.owner_key`): neither does this.",
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "not_aligned": {
+            "title": "Not Aligned",
+            "type": "integer"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "trial_id": {
+            "title": "Trial Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "question",
+          "trial_id",
+          "recorded",
+          "failed",
+          "columns",
+          "duplicates",
+          "not_aligned",
+          "closed"
+        ],
+        "title": "PromotionFamily",
+        "type": "object"
+      },
+      "PromotionPackage": {
+        "description": "`quant-trading.promotion.v1` (quant-trading docs/contract.md \u00a73.5).",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/PromotionAccount"
+          },
+          "criteria": {
+            "$ref": "#/components/schemas/PromotionCriteriaRecord"
+          },
+          "data_window": {
+            "$ref": "#/components/schemas/PromotionWindow"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "format": {
+            "const": "quant-trading.promotion.v1",
+            "title": "Format",
+            "type": "string"
+          },
+          "quantbacktest": {
+            "$ref": "#/components/schemas/PromotionBuild"
+          },
+          "quantmodeling_sha": {
+            "title": "Quantmodeling Sha",
+            "type": "string"
+          },
+          "report": {
+            "additionalProperties": true,
+            "title": "Report",
+            "type": "object"
+          },
+          "report_sha256": {
+            "title": "Report Sha256",
+            "type": "string"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          },
+          "trial_family": {
+            "$ref": "#/components/schemas/PromotionFamily"
+          }
+        },
+        "required": [
+          "format",
+          "fingerprint",
+          "script",
+          "account",
+          "quantbacktest",
+          "report_sha256",
+          "quantmodeling_sha",
+          "criteria",
+          "trial_family",
+          "data_window",
+          "report"
+        ],
+        "title": "PromotionPackage",
+        "type": "object"
+      },
+      "PromotionResponse": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PromotionCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromotionPackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "package_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sha256"
+          },
+          "promotable": {
+            "title": "Promotable",
+            "type": "boolean"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          }
+        },
+        "required": [
+          "promotable",
+          "checks"
+        ],
+        "title": "PromotionResponse",
+        "type": "object"
+      },
+      "PromotionWindow": {
+        "description": "The window of the strategy and the data it read.",
+        "properties": {
+          "data_fingerprint": {
+            "title": "Data Fingerprint",
+            "type": "string"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "first": {
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "title": "Last",
+            "type": "string"
+          },
+          "periods": {
+            "title": "Periods",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tickers",
+            "type": "array"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "string"
+          },
+          "years": {
+            "title": "Years",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "first",
+          "last",
+          "days",
+          "periods",
+          "years",
+          "data_fingerprint",
+          "tickers",
+          "universe"
+        ],
+        "title": "PromotionWindow",
+        "type": "object"
+      },
       "Providers": {
         "properties": {
           "google": {
@@ -18723,6 +19104,82 @@
           }
         },
         "summary": "Backtest Family Trials",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/{family_id}/trials/{trial_id}/promotion": {
+      "post": {
+        "description": "The `quant-trading.promotion.v1` package of a report of the family\n(quant-trading docs/contract.md \u00a73.5), built only when every criterion\nof ADR-012 and every integrity check passes; otherwise the checks, with\na refusal that names each one that failed. The report is run again on\nthe ledger as it was, recording nothing; nothing is sent to\nquant-trading: the package is returned, to download.",
+        "operationId": "backtest_promotion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "title": "Trial Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "description": "A datum is missing, or the engine refuses the request."
+          },
+          "501": {
+            "description": "The installed engine has no strategy report."
+          },
+          "503": {
+            "description": "The market data store is unreachable."
+          }
+        },
+        "summary": "Backtest Promotion",
         "tags": [
           "backtest"
         ]
