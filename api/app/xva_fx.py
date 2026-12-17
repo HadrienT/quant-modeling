@@ -170,10 +170,18 @@ def _foreign_rates(as_of: date) -> ForeignRates:
     )
 
 
-def _weekly(series: pd.Series) -> pd.Series:
+def _weekly(series: pd.Series, as_of: date) -> pd.Series:
+    """The last observation of each week ending Friday, on observations up to
+    `as_of` only. The week holding `as_of` is labelled `as_of` rather than
+    its Friday (#715): resample's label is the bin's end, a date the data
+    never reached, which made a window read as ending after the as-of date."""
     s = series.sort_index()
     s.index = pd.to_datetime(s.index)
-    return s.resample("W-FRI").last().dropna()
+    cutoff = pd.Timestamp(as_of)
+    s = s[s.index <= cutoff]
+    weekly = s.resample("W-FRI").last().dropna()
+    weekly.index = weekly.index.map(lambda d: min(d, cutoff))
+    return weekly
 
 
 def _correlation(a: pd.Series, b: pd.Series) -> Estimate:
@@ -209,9 +217,11 @@ def _correlations(as_of: date) -> Tuple[Estimate, Estimate, Estimate, date, date
         )
     eur = pd.Series([v for _, v in eur_rows], index=[d for d, _ in eur_rows])
     # Rates move by differences, the exchange rate by log returns.
-    d_usd = _weekly(usd[usd.index <= pd.Timestamp(as_of)]).diff().dropna()
-    d_eur = _weekly(eur).diff().dropna()
-    d_fx = _weekly(spot).map(math.log).diff().dropna()
+    # Every series is cut at as_of (#715: the EUR rate and the exchange rate
+    # were not, so a past as_of read the weeks after it).
+    d_usd = _weekly(usd, as_of).diff().dropna()
+    d_eur = _weekly(eur, as_of).diff().dropna()
+    d_fx = _weekly(spot, as_of).map(math.log).diff().dropna()
     rates_together = _correlation(d_usd, d_eur)
     common = pd.concat([d_usd, d_eur, d_fx], axis=1, join="inner").dropna()
     return (

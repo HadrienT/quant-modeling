@@ -137,15 +137,27 @@ namespace quantModeling::scripting::ir
         Tent, ///< clamp01(1 - |a| / b): the degree of a = 0, half-width b
         // ── the model's grid (local vol): parameters Theta[grid0 ...] ───────
         // x is the asset whose grid (local vol on several assets, #644; 0
-        // for one), for GridVol, GridSlope, GridAccum and GridCurv.
+        // for one), for GridVol, GridSlope, GridAccum, GridCurv and
+        // GridSlopeAccum.
         GridVol,   ///< the local vol at spot a and time b: bilinear, floored (mc::local_vol_bilinear)
         GridSlope, ///< its slope in the spot (0 outside the strikes and where the floor binds)
         GridAccum, ///< a statement: adjoint a of the vol at (spot b, time c), added to its four corners
+        /// the vol's second derivative in the spot at (spot a, time b): the
+        /// slope's own slope, in an adjoint block (the reverse rule of a
+        /// primal GridSlope, Milstein before the dates, #725) and in the
+        /// tangent of one (second order through the C¹ grid, §14.16)
+        GridCurv,
+        /// a statement: adjoint a of the vol's slope at (spot b, time c),
+        /// added to its eight nodes through their weights' slopes (a primal
+        /// GridSlope's reverse rule, #725). The GPU holds it until the vol's
+        /// GridAccum on the same cell writes both in one set of trail pairs.
+        GridSlopeAccum,
         // Second order through the grid (the tangent of an adjoint block;
         // host only): direction x's row of the Hessian, theta_adjoint_tangent.
-        GridCurv,          ///< the vol's second derivative in the spot at (spot a, time b)
+        GridThird,         ///< the vol's third derivative in the spot at (spot a, time b): GridCurv's tangent
         GridAccumDir,      ///< a statement: a times each node's weight at (spot b, time c), into direction x
         GridSlopeAccumDir, ///< a statement: a times each node's weight slope in the spot, into direction x
+        GridCurvAccumDir,  ///< a statement: a times each node's weight curvature in the spot, into direction x
         // ── the SLV leverage, on the same grid ─────────────────────────────
         GridLev,      ///< the leverage at spot a and time b (mc::leverage_staircase)
         GridLevSlope, ///< its slope in the spot
@@ -214,8 +226,9 @@ namespace quantModeling::scripting::ir
     /// adjoints: it defines no number.
     constexpr bool is_statement(Op op)
     {
-        return op == Op::GridAccum || op == Op::GridLevAccum || op == Op::GridLevSlopeAccum || op == Op::GridAccumDir ||
-               op == Op::GridSlopeAccumDir || op == Op::CurveAccum;
+        return op == Op::GridAccum || op == Op::GridSlopeAccum || op == Op::GridLevAccum ||
+               op == Op::GridLevSlopeAccum || op == Op::GridAccumDir || op == Op::GridSlopeAccumDir ||
+               op == Op::GridCurvAccumDir || op == Op::CurveAccum;
     }
 
     /// Whether `op` defines a number (the region markers and the statements do not).
@@ -260,10 +273,12 @@ namespace quantModeling::scripting::ir
                 return 1u;
             case Op::Select:
             case Op::GridAccum:
+            case Op::GridSlopeAccum:
             case Op::GridLevAccum:
             case Op::GridLevSlopeAccum:
             case Op::GridAccumDir:
             case Op::GridSlopeAccumDir:
+            case Op::GridCurvAccumDir:
             case Op::CurveAccum:
                 return 7u;
             default: // binary operations, the phis, FuzzyIf (degree, payoff before or -1)
@@ -774,6 +789,16 @@ namespace quantModeling::scripting::ir
                 case Op::GridCurv:
                     r = grid_curvature(f.grid(static_cast<int>(in.x)), a, c);
                     break;
+                case Op::GridSlopeAccum: // adjoint a of the slope at (spot b, time c)
+                {
+                    const mc::GridView<Real> g = f.grid(static_cast<int>(in.x));
+                    grid_slope_accumulate(grid_cell(g, c, val[in.c]), g.nT, a, f.theta_adjoint, f.theta_stride,
+                                          f.grid0_of(static_cast<int>(in.x)));
+                    continue;
+                }
+                case Op::GridThird:
+                    r = grid_third(f.grid(), a, c);
+                    break;
                 case Op::GridAccumDir: // into the Hessian's row of direction x
                     grid_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint_tangent + static_cast<int>(in.x),
                                     f.directions, f.grid0);
@@ -781,6 +806,10 @@ namespace quantModeling::scripting::ir
                 case Op::GridSlopeAccumDir:
                     grid_slope_accumulate(grid_cell(f.grid(), c, val[in.c]), f.grid_nT, a,
                                           f.theta_adjoint_tangent + static_cast<int>(in.x), f.directions, f.grid0);
+                    continue;
+                case Op::GridCurvAccumDir:
+                    grid_curvature_accumulate(f.grid(), grid_cell(f.grid(), c, val[in.c]), c, a,
+                                              f.theta_adjoint_tangent + static_cast<int>(in.x), f.directions, f.grid0);
                     continue;
                 case Op::GridLev:
                     r = mc::leverage_staircase<Real>(f.grid(), a, c);

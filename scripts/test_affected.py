@@ -12,10 +12,12 @@ Three levels (CLAUDE.md, "Tests: three levels"):
       the change reaches them (all of them when it reaches src/gpu/ or the
       compiled-script kernel), the API tests that import a changed module (all of them when none does, as for a
       router), and the front end's typecheck, lint, format and vitest when web/ changed;
-  level 2, before opening a PR (--pr): the whole CPU suite, the whole GPU suite
+  level 2, before opening a PR (--pr): the whole CPU suite, with the `long`
+      label (suites named *Long: full-resolution twins of tests the CI runs
+      coarser, #733; levels 1 and 3 leave them out), the whole GPU suite
       when the change reaches the CUDA code (the CI has no GPU), the whole
       pytest when the API, the bindings or the library changed;
-  level 3, the CI: everything but the GPU, as before.
+  level 3, the CI: everything but the GPU and the `long` label.
 
     scripts/test_affected.py [--pr] [--base origin/main] [--build-dir build-cuda]
                              [--range A..B | --files F...] [--dry-run]
@@ -63,6 +65,7 @@ The exit status is the first failing step's, 0 when everything passed.
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import re
 import signal
@@ -497,8 +500,14 @@ def ctest_passed(status: str) -> bool:
     return status == "Passed"
 
 
+def ctest_disabled(status: str) -> bool:
+    # A DISABLED_ gtest or a test with the DISABLED property: ctest leaves it
+    # out of its "out of N" total, unlike a skipped test (#731).
+    return status.startswith("Not Run (Disabled)")
+
+
 def ctest_skipped(status: str) -> bool:
-    return status.startswith("Skipped") or status.startswith("Not Run (Disabled)")
+    return status.startswith("Skipped") or ctest_disabled(status)
 
 
 def parse_ctest(lines: list[str], rc: int) -> Outcome:
@@ -540,17 +549,22 @@ def parse_ctest(lines: list[str], rc: int) -> Outcome:
         if n not in seen and not ctest_passed(st) and not ctest_skipped(st)
     ]
     passed = sum(ctest_passed(st) for st in status.values())
-    skipped = sum(ctest_skipped(st) for st in status.values())
+    disabled = sum(ctest_disabled(st) for st in status.values())
+    skipped = sum(ctest_skipped(st) for st in status.values()) - disabled
     if no_tests:
         counts = "no test matched the selection"
     else:
         counts = f"{passed} passed, {len(failed)} failed"
         if skipped:
             counts += f", {skipped} skipped"
-        if total is not None and total != passed + len(failed) + skipped:
+        if disabled:
+            counts += f", {disabled} disabled"
+        # ctest's total counts the skipped tests but not the disabled ones.
+        read = passed + len(failed) + skipped
+        if total is not None and total != read:
             counts += (
                 f" (ctest counted {total}: "
-                f"{total - passed - len(failed) - skipped} result(s) unread, see the log)"
+                f"{total - read} result(s) unread, see the log)"
             )
     failures = [
         Failure(f"FAILED {n} ({why})", trim(output.get(n, []))) for n, why in failed
@@ -846,7 +860,7 @@ class Console:
                 os.close(fd)
             except (OSError, ValueError):
                 pass
-        self.out = open(os.devnull, "w")
+        self.out = _NullTerminal()
         self.live = False
 
     def say(self, line: str = "") -> None:
@@ -869,6 +883,17 @@ class Console:
     def done(self) -> None:
         if self.live:
             self.show("\r\x1b[K", end="")
+
+
+class _NullTerminal(io.TextIOBase):
+    """Where the terminal's lines go once it is gone: nowhere, with no file
+    left open (an unclosed /dev/null was a ResourceWarning, #724)."""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        return len(text)
 
 
 def stop(proc: subprocess.Popen) -> None:
@@ -937,6 +962,8 @@ def run_step(step: Step, console: Console) -> tuple[int, list[str], float]:
         stop(proc)
         console.done()
         raise
+    finally:
+        proc.stdout.close()
     console.current = None
     console.done()
     return rc, lines, time.monotonic() - start
@@ -1080,11 +1107,19 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
                 + ("level 2" if args.pr else "a build file changed")
                 + ")"
             )
+            # The `long` label (suites named *Long, #733): the full-resolution
+            # twins of tests the CI runs coarser, run at level 2 only.
             steps.append(
                 Step(
                     "CPU suite (all)",
                     "ctest",
-                    ctest + ["-LE", "gpu", f"-j{args.jobs}", "--output-on-failure"],
+                    ctest
+                    + [
+                        "-LE",
+                        "gpu" if args.pr else "gpu|long",
+                        f"-j{args.jobs}",
+                        "--output-on-failure",
+                    ],
                 )
             )
         elif cpu_sources:
@@ -1099,7 +1134,7 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
                     ctest
                     + [
                         "-LE",
-                        "gpu",
+                        "gpu|long",
                         "-R",
                         suite_filter(suites),
                         f"-j{args.jobs}",

@@ -47,7 +47,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
  * The Heston-Hull-White calibration (model='heston_hull_white'): every
  * parameter with its value and where it comes from (fitted to the surface,
  * calibrated to swaptions, typed, historical or a default and why), then
- * the fit error of the H1-HW approximation the surface was fitted with.
+ * the fit error of the approximation the surface was fitted with (H1-HW,
+ * linear in v).
  */
 export function HestonHullWhiteRows({
 	fit,
@@ -77,7 +78,7 @@ export function HestonHullWhiteRows({
 					{formatNumber(fit.iv_worst, "vol")}
 				</span>{" "}
 				of implied vol, over {fit.n_quotes} points on {fit.n_maturities}{" "}
-				maturities, each priced by the H1-HW approximation
+				maturities, each priced by the H1-HW approximation, linear in v
 			</Row>
 			<Row label="ρ spot / vol allowed">
 				<span className="font-mono">

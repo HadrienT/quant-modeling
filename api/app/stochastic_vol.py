@@ -135,8 +135,9 @@ _CACHE_SIZE = 16
 # 8: no target past the last expiry with a market forward (#671);
 # 9: the PDE's v grid covering the variance's tail at a large vol of vol (#681);
 # 10: the PDE leverage's corrector pass (#694);
-# 11: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684)
-METHOD = 11
+# 11: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684);
+# 12: the PDE's steps land on the local vol's jumps in time (#693)
+METHOD = 12
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.
@@ -437,9 +438,22 @@ def store_key(market: LocalVolMarket) -> str:
             "ticker": market.ticker,
             "snapshot": market.valuation_date.isoformat(),
             "spot": market.spot,
-            # On the market's curve the leverage reads it, and Heston only
-            # the slices: not the flat fit at the product's horizon, so one
-            # calibration serves every horizon (WP 32 F5).
+            # On the market's curve the leverage reads the curve alone, not
+            # the flat (rate, dividend) at the product's horizon. Heston
+            # reads the slices and that flat (r, q) (heston_targets,
+            # qm.calibrate_heston), but only through the forward its
+            # targets' strikes sit at, F e^k, and the discount: its
+            # residuals, (model - market) / vega, are homogeneous of degree
+            # one in (F, K) and in the discount, so its implied vols are a
+            # function of the forward moneyness K / F alone (the SVI
+            # slices' own coordinate, Bossu 2014, §2-4.1) and the fit does
+            # not depend on (r, q) but for the optimiser's rounding: 4e-7
+            # on kappa, 5e-8 on xi, below 2e-9 on v0, theta and rho between
+            # the flat rate of the old interpolated zero curve and the
+            # curve's own, AAPL and SPY 2026-12-16 at 1 to 5 years (#719).
+            # The key leaves them out on purpose: one calibration serves
+            # every horizon (WP 32 F5); test_stochastic_vol checks the
+            # invariance.
             **(
                 {"curve": market.curve.key()}
                 if market.curve is not None

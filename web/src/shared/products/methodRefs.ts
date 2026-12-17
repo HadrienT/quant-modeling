@@ -202,6 +202,11 @@ export const METHOD_REFS = {
 		label: "Glasserman (2004b)",
 		cite: "Monte Carlo Methods in Financial Engineering, Springer, ch. 4 (antithetic variates, control variates, stratification).",
 	},
+	glassermanGreeks: {
+		kind: "book",
+		label: "Glasserman (2004d)",
+		cite: "Monte Carlo Methods in Financial Engineering, Springer, ch. 7.2 (pathwise derivative estimates: unbiased only for a payoff continuous in the parameter; smoothing a discontinuity trades a bias for a variance).",
+	},
 	glassermanAmerican: {
 		kind: "book",
 		label: "Glasserman (2004c)",

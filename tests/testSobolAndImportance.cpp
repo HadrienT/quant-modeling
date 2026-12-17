@@ -68,10 +68,17 @@ namespace quantModeling
             std::vector<Time> times;
             std::size_t factors, stride;
         };
+        // Past the 21 201 Sobol dimensions (issue #707): SLV-like, two
+        // factors over 10 700 steps, its last 199 coordinates padded.
+        std::vector<Time> long_grid;
+        for (int i = 1; i <= 10700; ++i)
+            long_grid.push_back(15.0 * i / 10700.0);
         const Case cases[] = {{{0.1, 0.2, 0.35, 0.5, 0.8, 1.0, 1.4}, 1, 1}, // one factor
-                              {{0.25, 0.5, 0.75, 1.0}, 2, 4}};              // Bates-like: 2 factors, 2 extra draws
+                              {{0.25, 0.5, 0.75, 1.0}, 2, 4},               // Bates-like: 2 factors, 2 extra draws
+                              {long_grid, 2, 2}};
         for (const Case &c : cases)
         {
+            const uint32_t n_points = c.times.size() > 1000 ? 8 : 200;
             const std::size_t dim = c.times.size() * c.stride;
             BrownianLayout layout{c.times, c.factors, c.stride};
             const mc::SobolTables t = mc::sobol_tables(dim, 42, 3, layout, true);
@@ -82,7 +89,7 @@ namespace quantModeling
             {
                 SobolSequence seq(static_cast<int>(dim), (static_cast<uint64_t>(42u) << 32) | static_cast<uint64_t>(b));
                 BridgedGaussians bridge(c.times, c.factors, c.stride);
-                for (uint32_t p = 0; p < 200; ++p)
+                for (uint32_t p = 0; p < n_points; ++p)
                 {
                     seq.next_gaussian(point);
                     bridge.map(point, ref);

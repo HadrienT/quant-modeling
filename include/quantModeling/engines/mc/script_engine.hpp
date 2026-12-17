@@ -124,6 +124,23 @@ namespace quantModeling
         /// for a model without one vol (Heston, SLV).
         std::optional<Real> vanna, vanna_std_error, volga, volga_std_error;
         Real spot_bump = 0.0, vol_bump = 0.0;
+
+        /// Per underlying (issue #696), for one asset as for several: the
+        /// spots' labels ("spot", or "spot[i]"), the n x n gamma matrix
+        /// d2 price / d S_i d S_j row-major (symmetric: a cross term is the
+        /// mean of its two estimates, bump i read on delta j and bump j read
+        /// on delta i, replicate by replicate), and each asset's vanna
+        /// d vega_i / d S_i and volga d vega_i / d vol_i against its own vol
+        /// (Black-Scholes's vol[i]) or a parallel shift of its own grid
+        /// (lvol[i:...]); empty for a model without them (Heston, SLV). One
+        /// asset: a 1 x 1 matrix equal to gamma, and vanna / volga again.
+        std::vector<std::string> spot_labels;
+        std::vector<Real> gamma_matrix, gamma_matrix_std_errors;
+        std::vector<Real> vannas, vanna_std_errors, volgas, volga_std_errors;
+        std::vector<Real> spot_bumps; ///< each asset's absolute bump
+        /// The spot rows: row i holds d2 price / d S_i d theta_k for every
+        /// risk k (labels' order), unsymmetrized; spot_row is row 0.
+        std::vector<std::vector<Real>> spot_rows;
         std::string method;      ///< how they were computed, in words a user can read
         std::string diagnostics; ///< the first-order runs' diagnostics
     };
@@ -144,6 +161,11 @@ namespace quantModeling
      * GPU cannot take the first-order runs, or when the payoff jumps (a crisp
      * comparison of the spot, not fuzzy): its pathwise delta is 0 on every
      * path, and so would its bump be.
+     *
+     * Several underlyings (issue #696): each spot[i] is bumped by
+     * +-rel_spot_bump of itself, a pair of runs per asset, which gives the
+     * n x n gamma matrix and each asset's vanna; each asset's vol (or grid)
+     * by +-vol_bump, another pair per asset, its volga. 4 n adjoint runs.
      */
     std::optional<ScriptSecondOrderResults> simulate_script_second_order_gpu(
         const ScriptedProduct<Real> &product, const ISimulationModel<Real> &model, std::size_t n_paths,

@@ -24,7 +24,7 @@ namespace quantModeling
             settings.im_today.reset();
             return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings)
                 .scaled(scaling)
-                .margin(paths);
+                .margin(paths, MarginPaths::Fitted);
         }
 
         /// The cube of one netting set: collateralised when there is a CSA
@@ -260,11 +260,71 @@ namespace quantModeling
             dva = estimate_from_sums(d, d2, N);
         }
 
+        /**
+         * The CVA of each path, -LGD_C Σ_i D max(V, 0) times the
+         * first-to-default weight of the date: the terms whose mean is
+         * pathwise_adjustments()'s CVA, or wrong_way_adjustments()'s when the
+         * counterparty's survival `q` is the path's own. Kept path by path,
+         * the CVA of two netting sets on the same paths gives the error of
+         * their difference (item P1 of blueprint/wp/23-xva.md §20).
+         */
+        std::vector<Real> cva_of_each_path(const ExposurePaths &cube, const XvaInputs &in,
+                                           const PathwiseSurvival *q)
+        {
+            const std::size_t n = cube.dates(), N = cube.paths;
+            std::vector<Real> weight(n), own_before(n);
+            if (q == nullptr)
+                weight = first_to_default_weights(cube.times, in.counterparty, in.own);
+            else
+            {
+                Time previous = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    own_before[i] = in.own.survival(previous);
+                    previous = cube.times[i];
+                }
+            }
+            std::vector<Real> out(N, 0.0);
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                Real loss = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const Real v = cube.discount_weight[p * n + i] * cube.trade_values[0][p * n + i];
+                    loss += q == nullptr
+                                ? std::max(v, 0.0) * weight[i]
+                                : std::max(v, 0.0) * own_before[i] * (q->before(p, i) - q->survival[p * n + i]);
+                }
+                out[p] = -in.lgd_counterparty * loss;
+            }
+            return out;
+        }
+
+        /// The mean of path values and its standard error.
+        Estimate mean_of(const std::vector<Real> &x)
+        {
+            Real sum = 0.0, sum2 = 0.0;
+            for (const Real v : x)
+            {
+                sum += v;
+                sum2 += v * v;
+            }
+            return estimate_from_sums(sum, sum2, x.size());
+        }
+
+        /// A subset's CVA and the CVA of each of its paths.
+        struct SubsetCva
+        {
+            Real value = 0.0;
+            std::vector<Real> paths;
+        };
+
         /// Bilateral CVA of a subset of the trades, under the same CSA and,
         /// when there is one, its own initial margin; under wrong-way risk,
-        /// with the hazard driven by the subset's own value.
-        Real bilateral_cva(const ExposurePaths &paths, const XvaInputs &in,
-                           const std::vector<std::size_t> &trades, Real margin_scaling)
+        /// with the hazard driven by the subset's own value. With the CVA of
+        /// each path, for the Monte-Carlo errors of the trades' shares.
+        SubsetCva bilateral_cva(const ExposurePaths &paths, const XvaInputs &in,
+                                const std::vector<std::size_t> &trades, Real margin_scaling)
         {
             ExposurePaths cube;
             if (in.initial_margin)
@@ -274,18 +334,20 @@ namespace quantModeling
             }
             else
                 cube = netting_set_cube(paths, in, trades);
+            SubsetCva out;
             if (in.wrong_way_b != 0.0)
             {
+                const PathwiseSurvival q =
+                    on_dates_of(wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b), cube);
                 Estimate cva, dva;
-                wrong_way_adjustments(
-                    cube, in,
-                    on_dates_of(wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b),
-                                cube),
-                    cva, dva);
-                return cva.value;
+                wrong_way_adjustments(cube, in, q, cva, dva);
+                out.value = cva.value;
+                out.paths = cva_of_each_path(cube, in, &q);
+                return out;
             }
-            return cva_bilateral(exposure_profile(cube), in.counterparty, in.own,
-                                 in.lgd_counterparty);
+            out.value = cva_bilateral(exposure_profile(cube), in.counterparty, in.own, in.lgd_counterparty);
+            out.paths = cva_of_each_path(cube, in, nullptr);
+            return out;
         }
     } // namespace
 
@@ -376,9 +438,10 @@ namespace quantModeling
             margin_scaling = model.scaling();
             margin = in.margin_model == XvaInputs::MarginModel::SimmPerPath
                          ? simm_initial_margin(paths, in.csa->margin_period_of_risk)
-                         : model.margin(paths);
+                         : model.margin(paths, MarginPaths::Fitted);
             report.initial_margin_today = margin->today;
             report.expected_initial_margin = margin->expected;
+            report.expected_initial_margin_error = margin->expected_error;
             report.mva = mva(margin->times, margin->discounted_expected, in.counterparty, in.own,
                              in.initial_margin_spread);
         }
@@ -389,17 +452,40 @@ namespace quantModeling
         const ExposureProfile profile = report.exposure.profile();
 
         pathwise_adjustments(cube, in, report.cva_independent, report.dva_independent);
+        std::optional<PathwiseSurvival> wrong_way;
         if (in.wrong_way_b != 0.0)
-            wrong_way_adjustments(
-                cube, in,
-                on_dates_of(wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b), cube),
-                report.cva, report.dva);
+        {
+            wrong_way = on_dates_of(wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b), cube);
+            wrong_way_adjustments(cube, in, *wrong_way, report.cva, report.dva);
+        }
         else
         {
             report.cva = report.cva_independent;
             report.dva = report.dva_independent;
         }
         report.cva_unilateral = cva_unilateral(profile, in.counterparty, in.lgd_counterparty);
+        {
+            // Per path: -LGD Σ_i D max(V, 0) (S_C(t_{i-1}) - S_C(t_i)).
+            const std::size_t n = cube.dates();
+            std::vector<Real> pd(n);
+            Time previous = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                pd[i] = in.counterparty.survival(previous) - in.counterparty.survival(cube.times[i]);
+                previous = cube.times[i];
+            }
+            Real sum = 0.0, sum2 = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                Real loss = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                    loss += std::max(cube.discount_weight[p * n + i] * cube.trade_values[0][p * n + i], 0.0) * pd[i];
+                loss *= -in.lgd_counterparty;
+                sum += loss;
+                sum2 += loss * loss;
+            }
+            report.cva_unilateral_error = estimate_from_sums(sum, sum2, N).error;
+        }
         // Segregated initial margin funds nothing: FVA is on the cube
         // without it.
         const ExposureProfile funding =
@@ -423,14 +509,21 @@ namespace quantModeling
         }
         if (margin)
         {
-            // The margin is on the dates of the collateralised cube.
+            // The margin is on the dates of the collateralised cube. A
+            // regression margin adds each path's influence on the fit: the
+            // MVA's error then holds the regression's noise (#154 P1).
             const std::size_t n = cube.dates();
+            const std::vector<Real> &influence = margin->influence;
             report.mva_error = running_cost_errors<1>(
                 cube.times, N, in,
-                [&cube, &margin, &in, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
+                [&cube, &margin, &in, &influence, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
                 {
-                    x[0] = in.initial_margin_spread * cube.discount_weight[p * n + i] *
-                           margin->margin[p * n + i];
+                    x[0] = influence.empty()
+                               ? in.initial_margin_spread * cube.discount_weight[p * n + i] *
+                                     margin->margin[p * n + i]
+                               : in.initial_margin_spread * (cube.discount_weight[p * n + i] *
+                                                                 margin->margin[p * n + i] +
+                                                             influence[p * n + i]);
                 })[0];
         }
         if (in.csa)
@@ -490,6 +583,7 @@ namespace quantModeling
         // Euler allocation of the uncollateralised CVA: the trade's
         // contribution to EE*, integrated against the same default weights.
         std::vector<Real> marginal(trades.size(), std::numeric_limits<Real>::quiet_NaN());
+        std::vector<Real> marginal_error(trades.size(), std::numeric_limits<Real>::quiet_NaN());
         if (!in.csa && in.wrong_way_b == 0.0)
         {
             const ExposureStatistics by_trade = exposure_statistics(paths, trades, in.pfe_confidence);
@@ -501,12 +595,34 @@ namespace quantModeling
                     sum += by_trade.discounted_ee_contributions[j][i] * weights[i];
                 marginal[j] = -in.lgd_counterparty * sum;
             }
+            // Its error from the share of each path, -LGD Σ_i w_i D v_j
+            // 1{V > 0}: the cube without a CSA is the trades summed.
+            const std::size_t n = cube.dates();
+            const std::vector<Real> &netted = cube.trade_values[0];
+            std::vector<Real> share(N);
+            for (std::size_t j = 0; j < trades.size(); ++j)
+            {
+                const std::vector<Real> &values = paths.trade_values[trades[j]];
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    Real sum = 0.0;
+                    for (std::size_t i = 0; i < n; ++i)
+                        if (netted[p * n + i] > 0.0)
+                            sum += weights[i] * (paths.discount_weight[p * n + i] * values[p * n + i]);
+                    share[p] = -in.lgd_counterparty * sum;
+                }
+                marginal_error[j] = mean_of(share).error;
+            }
         }
 
         // 2K independent netting sets: task 2j is trade j alone, task 2j + 1
         // the netting set without it. Each writes its own slot.
+        // The incremental CVA's error is that of the paired difference,
+        // path by path, against the netting set's own CVA of each path.
+        const std::vector<Real> all = cva_of_each_path(cube, in, wrong_way ? &*wrong_way : nullptr);
         const std::size_t K = trades.size();
-        std::vector<Real> standalone(K, 0.0), without(K, 0.0);
+        std::vector<Real> standalone(K, 0.0), without(K, 0.0), standalone_error(K, 0.0),
+            incremental_error(K, 0.0);
         run_in_chunks(pool, 2 * K, 1,
                       [&](std::size_t begin, std::size_t end)
                       {
@@ -515,13 +631,23 @@ namespace quantModeling
                               const std::size_t j = task / 2;
                               if (task % 2 == 0)
                               {
-                                  standalone[j] = bilateral_cva(paths, in, {trades[j]}, margin_scaling);
+                                  const SubsetCva alone = bilateral_cva(paths, in, {trades[j]}, margin_scaling);
+                                  standalone[j] = alone.value;
+                                  standalone_error[j] = mean_of(alone.paths).error;
                                   continue;
                               }
                               std::vector<std::size_t> others = trades;
                               others.erase(others.begin() + static_cast<std::ptrdiff_t>(j));
-                              if (!others.empty())
-                                  without[j] = bilateral_cva(paths, in, others, margin_scaling);
+                              if (others.empty())
+                              {
+                                  incremental_error[j] = mean_of(all).error;
+                                  continue;
+                              }
+                              SubsetCva rest = bilateral_cva(paths, in, others, margin_scaling);
+                              without[j] = rest.value;
+                              for (std::size_t p = 0; p < N; ++p)
+                                  rest.paths[p] = all[p] - rest.paths[p];
+                              incremental_error[j] = mean_of(rest.paths).error;
                           }
                       });
         for (std::size_t j = 0; j < K; ++j)
@@ -531,6 +657,9 @@ namespace quantModeling
             c.standalone_cva = standalone[j];
             c.incremental_cva = report.cva.value - without[j];
             c.marginal_cva = marginal[j];
+            c.standalone_cva_error = standalone_error[j];
+            c.incremental_cva_error = incremental_error[j];
+            c.marginal_cva_error = marginal_error[j];
             report.contributions.push_back(c);
         }
         return report;

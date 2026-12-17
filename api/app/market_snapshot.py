@@ -589,11 +589,14 @@ def _local_vol_market(
             years = float(horizon)
         else:
             years = DEFAULT_HORIZON_YEARS
-        carry = chain_iv.MarketCarry.at(expiries, spot, max(years, 1.0 / 365.0), rate)
         # The projected discrete dividends the forwards were built with:
         # jumps of the forward at their ex-dates (WP 33 §4.6).
         dividends = read_store(db.options_chain_iv_dividends, ticker, snap) or []
         curve = chain_iv.MarketCurve.of(expiries, spot, typed_rate, dividends)
+        # The flat carry is the curve's forward at the horizon (#709).
+        carry = chain_iv.MarketCarry.at(
+            expiries, spot, max(years, 1.0 / 365.0), rate, curve
+        )
         rate, dividend = carry.rate, carry.dividend
         div_row = None
     else:

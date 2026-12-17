@@ -324,8 +324,16 @@ target_compile_options(quantModeling PRIVATE
 )
 
 if(QM_NATIVE_ARCH)
+  # -ffp-contract=off (#741): the host's FMA would let the compiler fuse
+  # a * b + c wherever it sees one, and differently in each inlining
+  # context, so the IR, whose operations round one by one, would stop
+  # giving the bytecode's and the hand-written paths' bits (11 ScriptIr*
+  # tests failed: mc::last_step_black's d1 = log(F/K)/sd + 0.5 sd, the
+  # local-vol grid's Hermite weights, the model steps). Without contraction
+  # every operation rounds as on the baseline ISA, so this build computes
+  # the production's numbers (blueprint/wp/26-performance.md, section #741).
   target_compile_options(quantModeling PUBLIC
-    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-march=native>
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-march=native -ffp-contract=off>
   )
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
   # The baseline ISA, said rather than left to the compiler's default: some
@@ -362,6 +370,14 @@ if(QM_BUILD_CLI)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
+  # Issue #664: Grzelak-Oosterlee's H1-HW and H2-HW against the Monte-Carlo
+  # Heston-Hull-White, and what each costs a calibration.
+  add_executable(qm_heston_hull_white_h2 benchmarks/heston_hull_white_h2.cpp)
+  target_link_libraries(qm_heston_hull_white_h2 PRIVATE quantModeling)
+  # Issue #722: the Heston-Hull-White step's weak order by coupled levels,
+  # Rao-Blackwellised given the variance's draws.
+  add_executable(qm_heston_hull_white_order benchmarks/heston_hull_white_order.cpp)
+  target_link_libraries(qm_heston_hull_white_order PRIVATE quantModeling)
   # Issue #494: the scripted Monte Carlo's RQMC standard error over many
   # seeds, against Lewis's exact Heston prices (benchmarks/rqmc_se_study.py).
   add_executable(qm_rqmc_se_study benchmarks/rqmc_se_study.cpp)
@@ -388,11 +404,24 @@ if(QM_BUILD_CLI)
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
   target_link_libraries(qm_mlmc_conditional_bench PRIVATE quantModeling)
+  # Issue #374 lead 1: numerical smoothing (Bayer, Ben Hammouda & Tempone)
+  # against the hard payoff and the conditioned knock-outs, a study (WP 26).
+  add_executable(qm_numerical_smoothing_study benchmarks/numerical_smoothing_study.cpp)
+  target_link_libraries(qm_numerical_smoothing_study PRIVATE quantModeling)
+  # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
+  # correction (Lakshtanov 2026) against the smoothing widths, CPU.
+  add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
+  target_link_libraries(qm_boundary_correction_bench PRIVATE quantModeling)
   # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
   # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
   target_link_libraries(qm_lsm_dual_bench PRIVATE quantModeling)
   target_include_directories(qm_lsm_dual_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #692: the LSM pilot's time and heap allocations, compiled and on
+  # the tree evaluator, and the library's early-exercise prices to the bit.
+  add_executable(qm_lsm_pilot_bench benchmarks/lsm_pilot.cpp)
+  target_link_libraries(qm_lsm_pilot_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_lsm_pilot_bench PRIVATE QM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
   # Issue #686: a daily Bermudan's time error against the floor of steps
   # after each exercise date.
   add_executable(qm_pde_exercise_floor benchmarks/pde_exercise_floor.cpp)
@@ -431,6 +460,16 @@ if(QM_BUILD_TESTS)
 
   find_package(GTest CONFIG REQUIRED)
   find_package(yaml-cpp CONFIG REQUIRED)
+
+  # Issue #505: the QE step's bias on Europeans and on realised variance, by
+  # Monte Carlo and by a deterministic recursion (WP 34 § #505 batch 16;
+  # here, beside the tests, for the template's dates).
+  add_executable(qm_heston_qe_505_b16 benchmarks/heston_qe_505_b16.cpp)
+  target_include_directories(qm_heston_qe_505_b16 PRIVATE tests/support)
+  target_compile_definitions(qm_heston_qe_505_b16 PRIVATE
+    QM_LIBRARY_CASES_DIR="${PROJECT_SOURCE_DIR}/tests/library_cases"
+    QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
+  target_link_libraries(qm_heston_qe_505_b16 PRIVATE quantModeling yaml-cpp::yaml-cpp)
 
   add_executable(quantModeling_tests
     tests/testAADNumber.cpp
@@ -644,7 +683,11 @@ if(QM_BUILD_TESTS)
   )
 
   include(GoogleTest)
-  gtest_discover_tests(quantModeling_tests)
+  # Suites named *Long keep a slow test's full resolution where the CI runs a
+  # faster, coarser twin (#733): labelled `long`, left out of the CI (ctest
+  # -LE long) and of test_affected.py's level 1, run by its --pr level.
+  gtest_discover_tests(quantModeling_tests TEST_FILTER "-*Long.*")
+  gtest_discover_tests(quantModeling_tests TEST_FILTER "*Long.*" PROPERTIES LABELS long)
 
   # GPU tests: only with the CUDA backend, labelled so that they can be run
   # (or skipped) as a group -- `ctest -L gpu`. The GitHub CI has no GPU and

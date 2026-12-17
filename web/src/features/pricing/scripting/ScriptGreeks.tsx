@@ -4,6 +4,7 @@ import { Badge } from "@/shared/ui";
 import { Uncertainty } from "@/shared/ui/density";
 import type { SmileDynamics } from "../deltaDynamics";
 import { CurveRisks, PILLAR } from "./CurveRisks";
+import { GammaMatrix, type SecondOrderBlock } from "./GammaMatrix";
 import { ModelParameterRisks, type Risk, RiskRow } from "./RiskRow";
 import { SecondOrderNote, SecondOrderRows } from "./SecondOrderGreeks";
 import { describe, MODEL_PARAMETER } from "./scriptRiskNames";
@@ -56,8 +57,13 @@ export function ScriptGreeks({
 	names?: string[];
 	/** why a delta can be exactly zero here, said when it is */
 	zeroDeltaNote?: string;
-	/** gamma, vanna and volga when the request asked for them, and how */
-	secondOrder?: { greeks: PricingResult["greeks"]; method: string };
+	/** gamma, vanna and volga when the request asked for them, and how;
+	 * `block`: per underlying, the gamma matrix (issue 696) */
+	secondOrder?: {
+		greeks: PricingResult["greeks"];
+		method: string;
+		block?: SecondOrderBlock | null;
+	};
 	/** what the table leaves out and how to get it (the Pricing page's) */
 	footer?: ReactNode;
 	/** the smile dynamics delta and gamma assume (issue 559) */
@@ -78,6 +84,7 @@ export function ScriptGreeks({
 	const nonzero = scalars.filter((r) => !zero.includes(r));
 	const rows = nonzero.filter((r) => !MODEL_PARAMETER.has(r.label));
 	const modelRows = nonzero.filter((r) => MODEL_PARAMETER.has(r.label));
+	const several = (secondOrder?.block?.labels.length ?? 0) > 1;
 	return (
 		<section
 			aria-label="Greeks"
@@ -122,10 +129,11 @@ export function ScriptGreeks({
 						</tr>
 					))}
 				</tbody>
-				{secondOrder && (
+				{secondOrder && !several && (
 					<SecondOrderRows greeks={secondOrder.greeks} dynamics={dynamics} />
 				)}
 			</table>
+			{several && <GammaMatrix block={secondOrder!.block!} names={names} />}
 			{secondOrder && <SecondOrderNote {...secondOrder} />}
 			{intervalNote && (
 				<p className="text-2xs text-ink-muted">{intervalNote}</p>

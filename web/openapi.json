@@ -23,6 +23,14 @@
             },
             "title": "Portfolios",
             "type": "array"
+          },
+          "research_families": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ExportedFamily"
+            },
+            "title": "Research Families",
+            "type": "array"
           }
         },
         "required": [
@@ -137,6 +145,11 @@
             "title": "Cva Unilateral",
             "type": "number"
           },
+          "cva_unilateral_error": {
+            "description": "Monte-Carlo standard error of the unilateral CVA, path by path",
+            "title": "Cva Unilateral Error",
+            "type": "number"
+          },
           "dva": {
             "$ref": "#/components/schemas/Estimate"
           },
@@ -181,7 +194,7 @@
             "type": "number"
           },
           "mva_error": {
-            "description": "Standard error of the MVA given the margin model: without the noise of the regression that fitted it",
+            "description": "Standard error of the MVA, with the noise of the regression that fitted the margin model",
             "title": "Mva Error",
             "type": "number"
           }
@@ -192,6 +205,7 @@
           "cva_independent",
           "dva_independent",
           "cva_unilateral",
+          "cva_unilateral_error",
           "fca",
           "fba",
           "colva",
@@ -892,6 +906,14 @@
             "title": "Expected Ead",
             "type": "array"
           },
+          "expected_ead_error": {
+            "description": "Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method",
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Ead Error",
+            "type": "array"
+          },
           "investment_grade": {
             "title": "Investment Grade",
             "type": "boolean"
@@ -958,6 +980,7 @@
           "cva_capital_today",
           "times",
           "expected_ead",
+          "expected_ead_error",
           "discounted_capital",
           "pd",
           "pd_source",
@@ -1916,6 +1939,45 @@
         "title": "DataRead",
         "type": "object"
       },
+      "DeflatedLedger": {
+        "description": "The family's trial ledger as the deflated Sharpe ratio read it: the\ncounts behind its columns (see blueprint/wp/24-backtest.md).",
+        "properties": {
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "family_id": {
+            "title": "Family Id",
+            "type": "string"
+          },
+          "not_aligned": {
+            "title": "Not Aligned",
+            "type": "integer"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "up_to": {
+            "title": "Up To",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "family_id",
+          "recorded",
+          "failed",
+          "not_aligned",
+          "duplicates",
+          "up_to"
+        ],
+        "title": "DeflatedLedger",
+        "type": "object"
+      },
       "DeflatedSharpe": {
         "properties": {
           "best": {
@@ -1955,6 +2017,16 @@
             ],
             "title": "Expected Maximum"
           },
+          "family_trials": {
+            "default": 0,
+            "title": "Family Trials",
+            "type": "integer"
+          },
+          "grid_trials": {
+            "default": 0,
+            "title": "Grid Trials",
+            "type": "integer"
+          },
           "journal": {
             "default": "",
             "title": "Journal",
@@ -1964,6 +2036,16 @@
             "default": 0,
             "title": "Journal Trials",
             "type": "integer"
+          },
+          "ledger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeflatedLedger"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sharpe": {
             "anyOf": [
@@ -1986,6 +2068,15 @@
               }
             ],
             "title": "Sharpe Deviation"
+          },
+          "source": {
+            "default": "journal",
+            "enum": [
+              "family",
+              "journal"
+            ],
+            "title": "Source",
+            "type": "string"
           },
           "trials": {
             "title": "Trials",
@@ -2419,8 +2510,9 @@
           },
           "ttm": {
             "default": 1.0,
+            "description": "Horizon in years: up to 20 for SABR (where Hagan's expansion fails most, issue 711), 5 for the other models.",
             "exclusiveMinimum": 0.0,
-            "maximum": 5.0,
+            "maximum": 20.0,
             "title": "Ttm",
             "type": "number"
           },
@@ -2547,6 +2639,21 @@
           "rate": {
             "title": "Rate",
             "type": "number"
+          },
+          "sabr_pde_grid": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).",
+            "title": "Sabr Pde Grid"
           },
           "smiles": {
             "items": {
@@ -2941,6 +3048,26 @@
         "title": "EstimateView",
         "type": "object"
       },
+      "ExportedFamily": {
+        "properties": {
+          "family": {
+            "$ref": "#/components/schemas/ResearchFamily"
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerTrial"
+            },
+            "title": "Trials",
+            "type": "array"
+          }
+        },
+        "required": [
+          "family",
+          "trials"
+        ],
+        "title": "ExportedFamily",
+        "type": "object"
+      },
       "ExposureProfileOut": {
         "properties": {
           "ee": {
@@ -3116,6 +3243,78 @@
           "newey_west_lags"
         ],
         "title": "FactorRegression",
+        "type": "object"
+      },
+      "FamilyClose": {
+        "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "FamilyClose",
+        "type": "object"
+      },
+      "FamilyCreate": {
+        "properties": {
+          "name": {
+            "description": "e.g. 12-1 momentum on the S&P 500",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "question": {
+            "default": "",
+            "description": "The research question the family tests.",
+            "maxLength": 2000,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "FamilyCreate",
+        "type": "object"
+      },
+      "FamilyRun": {
+        "description": "Where a run stands in its research family (`backtest/family.py`).",
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "family_id": {
+            "title": "Family Id",
+            "type": "string"
+          },
+          "family_name": {
+            "title": "Family Name",
+            "type": "string"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "trial_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "family_id",
+          "family_name",
+          "trial_ids",
+          "recorded",
+          "failed"
+        ],
+        "title": "FamilyRun",
         "type": "object"
       },
       "FigureCell": {
@@ -4696,7 +4895,7 @@
         "type": "object"
       },
       "HestonHullWhiteFit": {
-        "description": "model='heston_hull_white': Heston fitted to the stored surface under\nthe Hull-White rates and the two rates correlations, each quote priced\nby Grzelak-Oosterlee's H1-HW approximation (C++\nmarket/heston_calibration.hpp, calibrate_heston_hull_white).\niv_rmse / iv_worst: exact implied-vol errors of that approximation over\nthe fitted points, in vol (0.01 = one vol point).",
+        "description": "model='heston_hull_white': Heston fitted to the stored surface under\nthe Hull-White rates and the two rates correlations, each quote priced\nby Grzelak-Oosterlee's H1-HW approximation, linear in v (C++\nmarket/heston_calibration.hpp, calibrate_heston_hull_white).\niv_rmse / iv_worst: exact implied-vol errors of that approximation over\nthe fitted points, in vol (0.01 = one vol point).",
         "properties": {
           "feller": {
             "description": "2 kappa theta > xi^2.",
@@ -5421,7 +5620,7 @@
           },
           "rho_variance": {
             "default": 0.0,
-            "description": "model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: no stored series gives the variance's history to estimate it from (de Graaf, Kandhai and Reisinger 2016, \u00a75.5, assume it zero for the same reason), and at 0 the H1-HW approximation the Heston fit uses is exact. Any other value gets a warning: H1-HW then approximates the coupling (Grzelak and Oosterlee 2011, \u00a73.2).",
+            "description": "model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: weekly VIX^2 changes against the 5-year yield give about -0.3 on two years, but against the short rate no historical estimate beats 0 (issue 665; de Graaf, Kandhai and Reisinger 2016, \u00a75.5, also assume it zero), and at 0 the approximation the Heston fit uses (H1-HW, linear in v) stays within about 2 bp of implied vol of the Monte-Carlo model on SPY. Any other value gets a warning: the variance-rate coupling is that approximation's weak point (Grzelak and Oosterlee 2011, \u00a73.2).",
             "exclusiveMaximum": 1.0,
             "exclusiveMinimum": -1.0,
             "title": "Rho Variance",
@@ -5720,6 +5919,14 @@
             "title": "Expected",
             "type": "array"
           },
+          "expected_error": {
+            "description": "Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it holds the regression's own noise (the delta method on the fitted coefficients)",
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Error",
+            "type": "array"
+          },
           "model": {
             "description": "What the margin of each scenario is computed with",
             "enum": [
@@ -5770,6 +5977,7 @@
           "today",
           "times",
           "expected",
+          "expected_error",
           "requested",
           "model",
           "reason",
@@ -6008,6 +6216,95 @@
           "compile_ms"
         ],
         "title": "KernelReport",
+        "type": "object"
+      },
+      "LedgerTrial": {
+        "description": "One row of the trial ledger, as recorded.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "request_hash": {
+            "title": "Request Hash",
+            "type": "string"
+          },
+          "row_hash": {
+            "title": "Row Hash",
+            "type": "string"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          },
+          "series_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Digest"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_fingerprint": {
+            "title": "Strategy Fingerprint",
+            "type": "string"
+          },
+          "window_end": {
+            "format": "date",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "strategy_fingerprint",
+          "script",
+          "request_hash",
+          "window_start",
+          "window_end",
+          "series_digest",
+          "error",
+          "created_at",
+          "row_hash"
+        ],
+        "title": "LedgerTrial",
         "type": "object"
       },
       "LeverageFit": {
@@ -8534,6 +8831,17 @@
             "description": "Scripted library products only: the script priced.",
             "title": "Script"
           },
+          "second_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecondOrderRisks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not."
+          },
           "second_order_method": {
             "anyOf": [
               {
@@ -9616,6 +9924,381 @@
         "title": "Report",
         "type": "object"
       },
+      "ReportChart": {
+        "description": "A chart as data: the page draws it (ADR-016). `x` holds dates when\n`x_unit` is \"date\"; `lower` and `upper` are its band, when it has one.",
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "string"
+          },
+          "lower": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lower"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "upper": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper"
+          },
+          "x": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "X",
+            "type": "array"
+          },
+          "x_unit": {
+            "title": "X Unit",
+            "type": "string"
+          },
+          "y": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Y",
+            "type": "array"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "x_unit",
+          "unit",
+          "convention"
+        ],
+        "title": "ReportChart",
+        "type": "object"
+      },
+      "ReportIdentity": {
+        "properties": {
+          "build_info": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Build Info",
+            "type": "object"
+          },
+          "conventions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Conventions",
+            "type": "object"
+          },
+          "data_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Fingerprint"
+          },
+          "script": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          },
+          "undefined_days": {
+            "$ref": "#/components/schemas/UndefinedDays"
+          }
+        },
+        "required": [
+          "data_fingerprint",
+          "conventions",
+          "undefined_days",
+          "build_info",
+          "settings"
+        ],
+        "title": "ReportIdentity",
+        "type": "object"
+      },
+      "ReportSection": {
+        "properties": {
+          "charts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReportChart"
+            },
+            "title": "Charts",
+            "type": "object"
+          },
+          "figures": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Metric"
+            },
+            "title": "Figures",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "omitted": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Omitted",
+            "type": "object"
+          },
+          "tables": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReportTable"
+            },
+            "title": "Tables",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "figures",
+          "charts",
+          "tables",
+          "omitted"
+        ],
+        "title": "ReportSection",
+        "type": "object"
+      },
+      "ReportTable": {
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "string"
+          },
+          "units": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Units",
+            "type": "object"
+          },
+          "values": {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "convention",
+          "units",
+          "values"
+        ],
+        "title": "ReportTable",
+        "type": "object"
+      },
+      "ReportTrials": {
+        "description": "The table of trials the report received, and what stayed out of it.",
+        "properties": {
+          "chosen_trial": {
+            "title": "Chosen Trial",
+            "type": "integer"
+          },
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "family_id": {
+            "title": "Family Id",
+            "type": "string"
+          },
+          "family_name": {
+            "title": "Family Name",
+            "type": "string"
+          },
+          "not_aligned": {
+            "title": "Not Aligned",
+            "type": "integer"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "trial_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          },
+          "up_to": {
+            "title": "Up To",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "family_id",
+          "family_name",
+          "trial_ids",
+          "recorded",
+          "failed",
+          "columns",
+          "chosen_trial",
+          "not_aligned",
+          "duplicates",
+          "up_to",
+          "note"
+        ],
+        "title": "ReportTrials",
+        "type": "object"
+      },
+      "ResearchFamily": {
+        "properties": {
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "question",
+          "created_at",
+          "closed",
+          "closed_at",
+          "close_reason",
+          "trials",
+          "failed"
+        ],
+        "title": "ResearchFamily",
+        "type": "object"
+      },
       "RhoSpotRateRisk": {
         "description": "model='heston_hull_white': the price's sensitivity to the equity-rates\ncorrelation, which no traded instrument implies (Bouzoubaa and Osseiran\n2010, \u00a720.1.1: \"risk-related margins will need to be taken\").",
         "properties": {
@@ -9629,7 +10312,7 @@
             "type": "number"
           },
           "method": {
-            "description": "How the scenarios are priced: common random numbers, the Heston re-fitted by H1-HW at each correlation.",
+            "description": "How the scenarios are priced: common random numbers, the Heston re-fitted (H1-HW, linear in v) at each correlation.",
             "title": "Method",
             "type": "string"
           },
@@ -10578,6 +11261,14 @@
       "ScriptAnalysis": {
         "description": "Structural facts read off the script that decide which model dynamics\nits price depends on -- never a numerical estimate.",
         "properties": {
+          "fuzzy_self_referencing_flags": {
+            "description": "Flags (variables only ever set to a number) that a fuzzy run tests in the condition of an `if` which also assigns them: smoothed, the reset blends with the flag's own degree, a bias of the order of the width. A flag decided by call() / exercise() alone stays crisp and is not listed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fuzzy Self Referencing Flags",
+            "type": "array"
+          },
           "n_underlyings": {
             "title": "N Underlyings",
             "type": "integer"
@@ -10895,7 +11586,7 @@
           },
           "milstein": {
             "default": false,
-            "description": "model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 \u00a79.2).",
+            "description": "model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 \u00a726.5); the plain engine stays log-Euler.",
             "title": "Milstein",
             "type": "boolean"
           },
@@ -10927,7 +11618,7 @@
           },
           "model": {
             "default": "auto",
-            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).",
+            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).",
             "enum": [
               "auto",
               "black_scholes",
@@ -11550,7 +12241,7 @@
           },
           "milstein": {
             "default": false,
-            "description": "model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 \u00a79.2).",
+            "description": "model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 \u00a726.5); the plain engine stays log-Euler.",
             "title": "Milstein",
             "type": "boolean"
           },
@@ -11582,7 +12273,7 @@
           },
           "model": {
             "default": "auto",
-            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).",
+            "description": "'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).",
             "enum": [
               "auto",
               "black_scholes",
@@ -11862,6 +12553,125 @@
           "messages"
         ],
         "title": "ScriptingChatRequest",
+        "type": "object"
+      },
+      "SecondOrderRisks": {
+        "description": "A script's second order per underlying (issue 696): the gamma matrix\nand each asset's vanna and volga, central differences of the GPU's\nfirst-order risks (the method in `second_order_method`). For one\nunderlying the 1 x 1 matrix is `greeks.gamma`.",
+        "properties": {
+          "gamma": {
+            "description": "d2 price / d S_i d S_j, n x n and symmetric: a cross term is the mean of its two estimates (bump i read on delta j, bump j read on delta i).",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Gamma",
+            "type": "array"
+          },
+          "gamma_std_error": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Gamma Std Error",
+            "type": "array"
+          },
+          "labels": {
+            "description": "The underlyings' spot labels, in the matrix's order: 'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "spot_bumps": {
+            "description": "Each spot's bump, in its own units (1 % of the spot).",
+            "items": {
+              "type": "number"
+            },
+            "title": "Spot Bumps",
+            "type": "array"
+          },
+          "vanna": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "d vega_i / d S_i per asset, against its own vol (Black-Scholes) or a parallel shift of its own local-vol grid. Null for a model without one (Heston, SLV).",
+            "title": "Vanna"
+          },
+          "vanna_std_error": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vanna Std Error"
+          },
+          "vol_bump": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Bump"
+          },
+          "volga": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "d vega_i / d vol_i per asset, the same vol direction.",
+            "title": "Volga"
+          },
+          "volga_std_error": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volga Std Error"
+          }
+        },
+        "required": [
+          "labels",
+          "gamma",
+          "gamma_std_error",
+          "spot_bumps"
+        ],
+        "title": "SecondOrderRisks",
         "type": "object"
       },
       "SensitivityAdjustments": {
@@ -12429,6 +13239,28 @@
             "title": "Forward",
             "type": "number"
           },
+          "hagan_iv": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.",
+            "title": "Hagan Iv"
+          },
           "iv_stderr": {
             "items": {
               "anyOf": [
@@ -12486,6 +13318,28 @@
             },
             "title": "Moneyness",
             "type": "array"
+          },
+          "pde_iv": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SABR only, spot smiles: the model's implied vol by its 2D PDE (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null outside the no-arbitrage bounds.",
+            "title": "Pde Iv"
           },
           "price_stderr": {
             "items": {
@@ -12758,6 +13612,120 @@
         "title": "StatementRow",
         "type": "object"
       },
+      "StrategyChatRequest": {
+        "description": "One turn of the strategy assistant. The conversation lives in the\nbrowser: the client sends the whole history each time, plus the script it\nholds, so a follow-up (\"make it quarterly\") changes that script.",
+        "properties": {
+          "current_script": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Script"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "StrategyChatRequest",
+        "type": "object"
+      },
+      "StrategyReportResponse": {
+        "description": "`strategy_report()` of the wheel, reshaped only: dates into strings,\nNaN into null, the sections into a list in the engine's order.",
+        "properties": {
+          "benchmark_ticker": {
+            "title": "Benchmark Ticker",
+            "type": "string"
+          },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DataRead"
+          },
+          "data_fingerprint": {
+            "title": "Data Fingerprint",
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineBuild"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportTrials"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identity": {
+            "$ref": "#/components/schemas/ReportIdentity"
+          },
+          "omitted": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Omitted",
+            "type": "object"
+          },
+          "quality": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFlag"
+            },
+            "title": "Quality",
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ReportSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tickers",
+            "type": "array"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tickers",
+          "benchmark_ticker",
+          "sections",
+          "identity",
+          "quality",
+          "omitted",
+          "trials",
+          "data_fingerprint",
+          "data",
+          "engine",
+          "compute_ms"
+        ],
+        "title": "StrategyReportResponse",
+        "type": "object"
+      },
       "StrategyRequest": {
         "properties": {
           "bootstrap_replications": {
@@ -12883,17 +13851,17 @@
           }
         },
         "required": [
+          "bootstrap_replications",
+          "mean_block_length",
+          "seed",
+          "newey_west_lags",
           "method",
           "lookback",
           "rebalance",
           "start",
           "end",
           "initial_capital",
-          "proportional_cost_bps",
-          "bootstrap_replications",
-          "mean_block_length",
-          "seed",
-          "newey_west_lags"
+          "proportional_cost_bps"
         ],
         "title": "StrategyRequest",
         "type": "object"
@@ -12946,6 +13914,16 @@
           },
           "factor_regression": {
             "$ref": "#/components/schemas/FactorRegression"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamilyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "gross": {
             "anyOf": [
@@ -13002,6 +13980,244 @@
           "compute_ms"
         ],
         "title": "StrategyResponse",
+        "type": "object"
+      },
+      "StrategyScriptRequest": {
+        "description": "A script and the data it runs on. The script declares everything a\nstrategy request's method fields say, its costs and execution included.",
+        "properties": {
+          "bootstrap_replications": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Bootstrap Replications",
+            "type": "integer"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "factor_dataset": {
+            "default": "ff3",
+            "enum": [
+              "ff3",
+              "ff5"
+            ],
+            "title": "Factor Dataset",
+            "type": "string"
+          },
+          "initial_capital": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000000.0,
+            "title": "Initial Capital",
+            "type": "number"
+          },
+          "mean_block_length": {
+            "maximum": 250.0,
+            "minimum": 1.0,
+            "title": "Mean Block Length",
+            "type": "number"
+          },
+          "newey_west_lags": {
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Newey West Lags",
+            "type": "integer"
+          },
+          "script": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "title": "Script",
+            "type": "string"
+          },
+          "seed": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "start": {
+            "description": "First day the strategy is invested",
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "tickers": {
+            "description": "2 to 30 tickers for a script on 'universe all'; empty for 'universe sp500_members'.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Tickers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bootstrap_replications",
+          "mean_block_length",
+          "seed",
+          "newey_west_lags",
+          "script",
+          "start",
+          "end",
+          "initial_capital"
+        ],
+        "title": "StrategyScriptRequest",
+        "type": "object"
+      },
+      "StrategyScriptResponse": {
+        "properties": {
+          "allocations": {
+            "$ref": "#/components/schemas/Allocations"
+          },
+          "benchmark": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "benchmark_ticker": {
+            "title": "Benchmark Ticker",
+            "type": "string"
+          },
+          "buy_and_hold": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "canonical": {
+            "title": "Canonical",
+            "type": "string"
+          },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          },
+          "conventions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Conventions",
+            "type": "object"
+          },
+          "cost_summary": {
+            "$ref": "#/components/schemas/CostSummary"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DataRead"
+          },
+          "dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineBuild"
+          },
+          "equal_weight": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "factor_regression": {
+            "$ref": "#/components/schemas/FactorRegression"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamilyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fingerprint": {
+            "description": "SHA-256 of the canonical form, the title left out.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "first_decision": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Decision"
+          },
+          "gross": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Run"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFlag"
+            },
+            "title": "Quality",
+            "type": "array"
+          },
+          "read_back": {
+            "description": "Generated by the engine from the script, never by an LLM.",
+            "title": "Read Back",
+            "type": "string"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          },
+          "sharpe_difference": {
+            "$ref": "#/components/schemas/SharpeDifference"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tickers",
+            "type": "array"
+          },
+          "warm_up": {
+            "title": "Warm Up",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tickers",
+          "dates",
+          "strategy",
+          "gross",
+          "equal_weight",
+          "buy_and_hold",
+          "benchmark",
+          "benchmark_ticker",
+          "allocations",
+          "cost_summary",
+          "sharpe_difference",
+          "factor_regression",
+          "conventions",
+          "quality",
+          "rules",
+          "data",
+          "engine",
+          "compute_ms",
+          "script",
+          "fingerprint",
+          "canonical",
+          "read_back",
+          "warm_up",
+          "first_decision"
+        ],
+        "title": "StrategyScriptResponse",
         "type": "object"
       },
       "StressRequest": {
@@ -13682,6 +14898,17 @@
             "description": "Scripted library products only: the script priced.",
             "title": "Script"
           },
+          "second_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecondOrderRisks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not."
+          },
           "second_order_method": {
             "anyOf": [
               {
@@ -14135,6 +15362,17 @@
             ],
             "description": "Scripted library products only: the script priced.",
             "title": "Script"
+          },
+          "second_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecondOrderRisks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not."
           },
           "second_order_method": {
             "anyOf": [
@@ -14696,6 +15934,42 @@
         "title": "TrafficLight",
         "type": "object"
       },
+      "UndefinedDays": {
+        "description": "The days without a portfolio, and the rule the run applied to them.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "count",
+          "dates",
+          "messages"
+        ],
+        "title": "UndefinedDays",
+        "type": "object"
+      },
       "UnderlyingUsed": {
         "description": "What one underlying of a multi-asset script was priced with.",
         "properties": {
@@ -14807,6 +16081,11 @@
             "format": "date",
             "title": "Last",
             "type": "string"
+          },
+          "report_available": {
+            "default": false,
+            "title": "Report Available",
+            "type": "boolean"
           },
           "stocks": {
             "items": {
@@ -15071,6 +16350,16 @@
           },
           "engine": {
             "$ref": "#/components/schemas/EngineBuild"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamilyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "final_values": {
             "items": {
@@ -16323,6 +17612,11 @@
             "title": "Incremental Cva",
             "type": "number"
           },
+          "incremental_cva_error": {
+            "description": "Monte-Carlo standard error of the incremental CVA: that of the paired difference path by path, not of two independent estimates",
+            "title": "Incremental Cva Error",
+            "type": "number"
+          },
           "kind": {
             "enum": [
               "swap",
@@ -16348,6 +17642,18 @@
             ],
             "description": "Euler share of the CVA; none under a CSA",
             "title": "Marginal Cva"
+          },
+          "marginal_cva_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Monte-Carlo standard error of the marginal CVA; none when it is none",
+            "title": "Marginal Cva Error"
           },
           "maturity": {
             "description": "Years to the trade's last payment",
@@ -16397,6 +17703,11 @@
             "title": "Standalone Cva",
             "type": "number"
           },
+          "standalone_cva_error": {
+            "description": "Monte-Carlo standard error of the stand-alone CVA, path by path",
+            "title": "Standalone Cva Error",
+            "type": "number"
+          },
           "start": {
             "anyOf": [
               {
@@ -16440,7 +17751,10 @@
           "value_today",
           "standalone_cva",
           "incremental_cva",
-          "marginal_cva"
+          "marginal_cva",
+          "standalone_cva_error",
+          "incremental_cva_error",
+          "marginal_cva_error"
         ],
         "title": "XvaTrade",
         "type": "object"
@@ -16781,6 +18095,69 @@
         ]
       }
     },
+    "/api/assistant/strategy/chat": {
+      "post": {
+        "description": "A sentence becomes a quant-backtest strategy script, checked by the\nengine and read back by it; or a question, when the sentence leaves a\nchoice open (issue 622). The model never runs anything.",
+        "operationId": "strategy_chat",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "text/event-stream of StrategyChatEvent payloads (api/app/assistant/strategy/schemas.py)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "`rate_limited`: the assistant slots are busy, retry. `anonymous_quota_exhausted`: a visitor who is not signed in has used the day's free questions, sign in."
+          }
+        },
+        "summary": "Strategy Chat Endpoint",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "operationId": "api_login",
@@ -17025,6 +18402,332 @@
         ]
       }
     },
+    "/api/backtest/families": {
+      "get": {
+        "operationId": "backtest_families",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ResearchFamily"
+                  },
+                  "title": "Response Backtest Families",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Families",
+        "tags": [
+          "backtest"
+        ]
+      },
+      "post": {
+        "operationId": "backtest_open_family",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Open Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/{family_id}": {
+      "get": {
+        "operationId": "backtest_family",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/{family_id}/close": {
+      "post": {
+        "description": "Closed, a family takes no new trial; its trials stay and keep\ncounting (ADR-014: a family is closed, never shrunk).",
+        "operationId": "backtest_close_family",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyClose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Close Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/{family_id}/trials": {
+      "get": {
+        "operationId": "backtest_family_trials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LedgerTrial"
+                  },
+                  "title": "Response Backtest Family Trials",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Family Trials",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
     "/api/backtest/hedging": {
       "post": {
         "operationId": "backtest_hedging",
@@ -17064,6 +18767,92 @@
           }
         },
         "summary": "Backtest Hedging",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/report": {
+      "post": {
+        "operationId": "backtest_report",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "description": "A datum is missing, or the engine refuses the request."
+          },
+          "501": {
+            "description": "The installed engine has no strategy report."
+          },
+          "503": {
+            "description": "The market data store is unreachable."
+          }
+        },
+        "summary": "Backtest Report",
         "tags": [
           "backtest"
         ]
@@ -17113,9 +18902,129 @@
         ]
       }
     },
+    "/api/backtest/script": {
+      "post": {
+        "operationId": "backtest_script",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyScriptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "description": "A datum is missing, or the engine refuses the request."
+          },
+          "503": {
+            "description": "The market data store is unreachable."
+          }
+        },
+        "summary": "Backtest Script",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
     "/api/backtest/strategy": {
       "post": {
         "operationId": "backtest_strategy",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17136,6 +19045,15 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
@@ -17262,6 +19180,43 @@
     "/api/backtest/validation": {
       "post": {
         "operationId": "backtest_validation",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17282,6 +19237,15 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."

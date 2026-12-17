@@ -218,7 +218,7 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                         day_count=req.day_count,
                         fuzzy=fuzzy,
                         default_eps=(
-                            product_templates.width(t.eps, spot)
+                            product_templates.template_width(t, spot)
                             if fuzzy
                             else req.default_eps
                         ),
@@ -237,6 +237,9 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                         terms_as_parameters=True,
                         historical_fixings=fixings,
                         **ps._multilevel(req, model),
+                        # the page's step under local vol (#725): its own
+                        # kernels (the IR's Milstein region)
+                        **(ps._step_scheme(req, model) if n == 1 else {}),
                     )
                     if n > 1:
                         kw.update(

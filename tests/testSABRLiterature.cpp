@@ -521,12 +521,18 @@ namespace quantModeling
         /// 2e6 paths). Implied vol (%) and its standard error (bp, through
         /// the Black vega). benchmarks/sabr_antonov_spector_mc.cpp
         /// (qm_sabr_antonov_spector_mc_bench 2e7 10, then 2e7 20), one V100,
-        /// 2026-12-16. Checked: at rho = 0 the same runs meet the exact
-        /// price within 1.8 standard errors at 10 and 20 years (beta 0.3 and
-        /// 0.9); the step halved (1/100, 1e7 paths) and independent seeds
-        /// (1001 on, tables 1, 4, 10, 12, 18) move them within their errors.
-        /// The seeds are the same in every table, so the tables' errors are
-        /// correlated.
+        /// 2026-12-16; rerun 2026-12-17 after issue #690 (the shift's
+        /// crossings of 0 now absorbed: tables 1, 4, 10 and 13 moved by 0.3
+        /// to 2.1 bp, the others by 0.01 bp at most), and again after issue
+        /// #718 (the crossing exact given the vol path, a fourth draw per
+        /// step: a new stream, so every value moved within its noise, by 2.1
+        /// bp at most, at K = 1.6, where the T = 10 tables all moved down
+        /// together: the seeds are shared). Checked: at rho = 0
+        /// the same runs meet the exact price within 1.8 standard errors at
+        /// 10 and 20 years (beta 0.3 and 0.9); the step halved (1/100, 1e7
+        /// paths) and independent seeds (1001 on, tables 1, 4, 10 to 15, 18)
+        /// move them within their errors. The seeds are the same in every
+        /// table, so the tables' errors are correlated.
         struct OwnMonteCarlo
         {
             int table;
@@ -534,24 +540,24 @@ namespace quantModeling
             double se_bp[3];
         };
         const OwnMonteCarlo kOwnMonteCarlo[] = {
-            {1, {38.2057, 23.0831, 15.3402}, {0.73, 0.77, 1.39}},
-            {2, {34.6527, 22.3002, 16.0780}, {0.67, 0.72, 1.26}},
-            {3, {30.9868, 21.5958, 16.8421}, {0.58, 0.65, 1.15}},
-            {4, {37.5342, 24.1085, 18.8210}, {0.72, 0.76, 1.17}},
-            {5, {34.2629, 23.6204, 19.7450}, {0.65, 0.71, 1.09}},
-            {6, {30.8196, 23.1301, 20.6896}, {0.57, 0.65, 1.00}},
-            {7, {36.6397, 25.0319, 21.5067}, {0.70, 0.75, 1.08}},
-            {8, {33.6163, 24.8482, 22.7437}, {0.63, 0.70, 1.00}},
-            {9, {30.4027, 24.6235, 24.0093}, {0.56, 0.64, 0.93}},
-            {10, {32.1536, 20.3962, 13.9208}, {0.58, 0.63, 0.93}},
-            {11, {29.5846, 19.5852, 14.3296}, {0.54, 0.59, 0.87}},
-            {12, {26.5858, 18.7857, 14.7507}, {0.48, 0.54, 0.81}},
-            {13, {31.9396, 21.5267, 17.1508}, {0.57, 0.63, 0.84}},
-            {14, {29.7072, 21.1436, 17.8769}, {0.53, 0.59, 0.79}},
-            {15, {27.0275, 20.6599, 18.5654}, {0.48, 0.55, 0.74}},
-            {16, {31.6801, 22.6885, 19.7850}, {0.56, 0.62, 0.79}},
-            {17, {29.7511, 22.7206, 20.9378}, {0.53, 0.59, 0.75}},
-            {18, {27.3646, 22.6019, 22.0421}, {0.47, 0.55, 0.71}},
+            {1, {38.2218, 23.0899, 15.3416}, {0.73, 0.77, 1.39}},
+            {2, {34.6443, 22.2904, 16.0569}, {0.67, 0.72, 1.27}},
+            {3, {30.9793, 21.5857, 16.8229}, {0.58, 0.65, 1.15}},
+            {4, {37.5311, 24.1036, 18.8113}, {0.72, 0.76, 1.17}},
+            {5, {34.2580, 23.6136, 19.7318}, {0.65, 0.71, 1.09}},
+            {6, {30.8146, 23.1215, 20.6743}, {0.57, 0.65, 1.00}},
+            {7, {36.6298, 25.0267, 21.4998}, {0.70, 0.75, 1.08}},
+            {8, {33.6085, 24.8437, 22.7346}, {0.63, 0.70, 1.00}},
+            {9, {30.3976, 24.6198, 23.9989}, {0.56, 0.64, 0.93}},
+            {10, {32.1742, 20.4099, 13.9366}, {0.58, 0.63, 0.93}},
+            {11, {29.5891, 19.5863, 14.3313}, {0.54, 0.59, 0.87}},
+            {12, {26.5864, 18.7850, 14.7508}, {0.48, 0.54, 0.81}},
+            {13, {31.9426, 21.5271, 17.1515}, {0.57, 0.63, 0.84}},
+            {14, {29.7092, 21.1437, 17.8784}, {0.53, 0.59, 0.79}},
+            {15, {27.0267, 20.6593, 18.5683}, {0.48, 0.55, 0.74}},
+            {16, {31.6814, 22.6915, 19.7878}, {0.56, 0.62, 0.79}},
+            {17, {29.7532, 22.7226, 20.9407}, {0.53, 0.59, 0.75}},
+            {18, {27.3642, 22.6018, 22.0450}, {0.47, 0.55, 0.71}},
         };
         const AntonovSpectorTable kAntonovSpector[] = {
             {1, 0.3, -0.8, 10, 24.27, {38.14, 23.04, 15.33}},
@@ -595,12 +601,24 @@ namespace quantModeling
                     // Our Monte Carlo: the PDE's own error (0.8 bp at worst
                     // against the exact rho = 0 price on these parameters,
                     // 0.56 bp against 900 x 480 x 240 at rho != 0, under
-                    // 0.15 bp from a wider domain) as 1 bp, plus 3 standard
-                    // errors of the Monte Carlo. Measured: |PDE - MC| at
-                    // most 2.9 bp (table 10, K = 1.6, 3.1 standard errors;
-                    // +1.5 to +2.4 bp on independent seeds too, issue #690),
-                    // 78 % of its bound, the most used.
-                    const double tol = 0.01 + 3.0 * 0.01 * own.se_bp[i];
+                    // 0.15 bp from a wider domain) as 1 bp, plus 2 standard
+                    // errors of the Monte Carlo (issue #690's acceptance).
+                    // Measured: |PDE - MC| at most 1.7 bp (tables 1 and 2,
+                    // K = 1.6), 49 % of its bound the most used (table 3,
+                    // K = 1.6; before #718, 70 % at table 7, K = 0.4). Before #690
+                    // the Monte Carlo missed the shift's crossings of 0 and
+                    // table 10 (beta 0.3, rho -0.8, 20 years) sat 1.6 to 3.0
+                    // bp under the PDE (+1.4 to +2.4 on independent seeds);
+                    // an independent Euler scheme with absorption tested on
+                    // each step's Brownian bridge (4e7 paths, steps 1/250 to
+                    // 1/4000) sided with the PDE: 32.18 / 20.42 / 13.94 to
+                    // 13.95 % against the PDE's 32.17 / 20.41 / 13.95. Now
+                    // 0.2 / 0.2 / 1.3 bp (-0.2 / 0.0 / 0.8 on seeds 1001 on);
+                    // since #718 -0.2 / 0.2 / 1.4, and at the step 1/5 the
+                    // absorbed mass 0.30645 and 0.30635 (seeds 1 and 1001)
+                    // against the Euler scheme's 0.30644 to 0.30648 (0.30579
+                    // and 0.30589 before #718).
+                    const double tol = 0.01 + 2.0 * 0.01 * own.se_bp[i];
                     record_margin("pde2d_own_mc_table" + std::to_string(t.table) + "_K" + std::to_string(i), vol,
                                   own.vol[i], tol, 0.01 * own.se_bp[i]);
                     EXPECT_NEAR(vol, own.vol[i], tol) << "table " << t.table << " K=" << strikes[i];
@@ -621,14 +639,15 @@ namespace quantModeling
     // Whose residual it is (issue #632): our own Monte Carlo, 2e7 paths a
     // table (kOwnMonteCarlo, standard errors 0.5 to 1.4 bp), puts
     // Antonov-Spector's values outside 3 of its standard errors in 13 of
-    // the 54, by up to 7.8 bp: table 1 at K = 0.4 is 6.6 bp below ours
-    // (7.1 on independent seeds), table 18 at K = 1.6 7.8 bp above (6.0 on
-    // independent seeds, 9.3 at the step halved), table 4 at K = 0.4 5.4 bp
-    // below. The PDE is within 2.9 bp of ours everywhere, 1.4 bp and 0.4 bp
-    // at those two points. So the residuals are the reference's, and the
-    // PDE is now held to our Monte Carlo instead (1 bp + 3 standard
-    // errors); Antonov-Spector's tables keep their 10 bp, their Monte
-    // Carlo's measured error.
+    // the 54, by up to 8.7 bp: table 1 at K = 0.4 is 8.7 bp below ours
+    // (6.6 before issue #690's fix of our scheme, 7.1 then on independent
+    // seeds), table 18 at K = 1.6 7.8 bp above (6.0 on independent seeds,
+    // 9.3 at the step halved), table 4 at K = 0.4 5.8 bp below. The PDE is
+    // within 1.7 bp of ours everywhere, 0.7 bp and 0.4 bp at those two
+    // points. So the residuals are the reference's, and the PDE is now held
+    // to our Monte Carlo instead (1 bp + 2 standard errors);
+    // Antonov-Spector's tables keep their 10 bp, their Monte Carlo's
+    // measured error.
 
     TEST(SABRPde2D, MatchesAntonovSpectorMonteCarloTables10Y)
     {

@@ -1,0 +1,376 @@
+"""A strategy script run on this page (quant-backtest B11, issue #622).
+
+The script is the strategy: its universe, calendar, signals, portfolio,
+overlays and costs are declared in it, and the engine parses, checks and runs
+it (`validate_strategy`, `run_strategy`). This module only says what the page
+can hand the engine and reads it, as `engine.py` does for the built-in
+methods; the response is the strategy route's, plus the script's identity
+(fingerprint, read-back, warm-up).
+
+What the page hands the engine: prices as quoted, dividends and splits, the
+cash rate, the S&P 500 membership at each date, and, when the script names
+them (issue #734), Kenneth French's daily factor returns and the figures of
+the 10-K and 10-Q filings (`market.SCRIPT_FACTORS`, `market.SCRIPT_FUNDAMENTALS`).
+Groups such as sectors and futures curves are not read: data-ingest holds no
+sector classification (data-ingest#89) and no margin history for its futures
+(data-ingest#64). A script that needs them is refused before it runs, with
+what it needs, by `page_support`. Short selling and borrowing are not offered
+on this page either (the borrow rate is the maintainer's choice, #734):
+scripts are checked with both off, so the engine refuses a short leg with its
+position.
+
+Factors are published late: French's library is rebuilt about once a month,
+one to two months behind. Every regression window through a day without a
+factor value is undefined, so the run ends on the last day the factors cover
+and the response says so (`conventions["factors"]`). The engine reads a
+factor return on its own day, as it reads a close; reading only the values
+published by the decision date needs a publication date per value, which its
+input contract does not take yet (quant-backtest#68).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+from datetime import date, timedelta
+from typing import Any, Iterator, Optional
+
+import numpy as np
+import quantbacktest as qb
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from . import engine
+from . import market as mkt
+from . import schemas as s
+
+#: What the account may do on this page (`validate_strategy`, `run_strategy`).
+ALLOW_SHORT = False
+ALLOW_BORROWING = False
+
+#: The universes a script may name here, and the page's reading of each.
+UNIVERSES = {"sp500_members": "sp500", "all": "chosen"}
+
+#: Operators that read a table this page does not read, and which table.
+NEEDS = {
+    "carry": "futures curves",
+    "membership": "named universes",
+}
+#: Why a table is not read: the data are missing, not the page.
+WHY = {
+    "futures curves": "the database holds futures settlements but no margin "
+    "history (data-ingest#64)",
+    "named universes": "only sp500_members and all are read",
+}
+#: What groups (`within sector`, `neutral(sector)`, `neutralize(x, by=...)`)
+#: need: no group but the universe is read.
+GROUPS = "groups such as sectors"
+#: How a script names a group, as the assistant's prompt shows them.
+GROUP_FORMS = ("`within sector`", "neutral(sector)", "neutralize(x, by=sector)")
+WHY[GROUPS] = "the database holds no sector classification (data-ingest#89)"
+
+#: Operators that read factor returns, and the argument that names them.
+FACTOR_CALLS = {
+    "factor": "name",
+    "residual_volatility": "factors",
+    "low_idiosyncratic_volatility": "factors",
+}
+#: Operators that read fundamentals: the argument that names a table, or the
+#: tables a named signal of B12 reads.
+FUNDAMENTAL_CALLS: dict[str, Any] = {
+    "fundamental": "name",
+    "market_equity": "shares",
+    "value": ("book_equity", "shares_outstanding"),
+    "profitability": ("gross_profit", "total_assets"),
+}
+
+#: The script's own limit (contract §5: at most 64 KiB).
+MAX_SCRIPT = 65_536
+
+
+def validate(script: str) -> dict:
+    return qb.validate_strategy(
+        script, allow_short=ALLOW_SHORT, allow_borrowing=ALLOW_BORROWING
+    )
+
+
+def _nodes(node: Any) -> Iterator[dict]:
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _nodes(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _nodes(value)
+
+
+def _strings(node: Any) -> list[str]:
+    if isinstance(node, dict):
+        if "string" in node:
+            return [node["string"]]
+        return [s for item in node.get("list", []) for s in _strings(item)]
+    return []
+
+
+def named_tables(canonical: dict) -> tuple[set[str], set[str]]:
+    """The factors and the fundamentals the script reads, by name."""
+    factors: set[str] = set()
+    fundamentals: set[str] = set()
+    for node in _nodes(canonical):
+        call = node.get("call")
+        args = node.get("args", {})
+        if call in FACTOR_CALLS:
+            factors.update(_strings(args.get(FACTOR_CALLS[call])))
+        elif call in FUNDAMENTAL_CALLS:
+            names = FUNDAMENTAL_CALLS[call]
+            if isinstance(names, str):
+                # market_equity's shares default to shares_outstanding.
+                found = _strings(args.get(names)) or ["shares_outstanding"]
+                fundamentals.update(found)
+            else:
+                fundamentals.update(names)
+    return factors, fundamentals
+
+
+def page_support(canonical: dict) -> list[str]:
+    """Why this page cannot run a valid script, one sentence a reason; empty
+    when it can. Read from the canonical form, not the text: comments and
+    layout cannot hide a call."""
+    reasons: list[str] = []
+    universe = canonical.get("universe")
+    if universe not in UNIVERSES:
+        reasons.append(
+            f'the universe "{universe}" is not one this page reads: write '
+            "universe sp500_members (the S&P 500 members of each day) or "
+            "universe all (the tickers chosen on the page)"
+        )
+    missing: dict[str, set[str]] = {}
+    for node in _nodes(canonical):
+        call = node.get("call")
+        if call in NEEDS:
+            missing.setdefault(NEEDS[call], set()).add(f"{call}()")
+        group = node.get("group")
+        if isinstance(group, str) and group != "universe":
+            missing.setdefault(GROUPS, set()).add(group)
+    for table, users in sorted(missing.items()):
+        reasons.append(
+            f"{', '.join(sorted(users))} needs {table}, which this page does not "
+            f"read yet: {WHY[table]}"
+        )
+    factors, fundamentals = named_tables(canonical)
+    unknown = sorted(factors - set(mkt.SCRIPT_FACTORS))
+    if unknown:
+        reasons.append(
+            f"{', '.join(unknown)} is not a factor this page reads: the factors "
+            f"are {', '.join(mkt.SCRIPT_FACTORS)} (Kenneth French's daily library)"
+        )
+    unknown = sorted(fundamentals - set(mkt.SCRIPT_FUNDAMENTALS))
+    if unknown:
+        reasons.append(
+            f"{', '.join(unknown)} is not a fundamental this page reads: the "
+            f"fundamentals are {', '.join(mkt.SCRIPT_FUNDAMENTALS)}"
+        )
+    portfolio = canonical.get("portfolio", {}).get("call")
+    if universe == "sp500_members" and portfolio in s.SP500_REFUSED_METHODS:
+        reasons.append(
+            f"{portfolio} on the S&P 500 takes minutes (some 500 names): choose "
+            "equal_weight, minimum_variance or maximum_sharpe, or universe all"
+        )
+    return reasons
+
+
+# ── The run ──────────────────────────────────────────────────────────────────
+
+
+class StrategyScriptRequest(s.Inference):
+    """A script and the data it runs on. The script declares everything a
+    strategy request's method fields say, its costs and execution included."""
+
+    script: str = Field(..., min_length=1, max_length=MAX_SCRIPT)
+    tickers: list[str] = Field(
+        default_factory=list,
+        max_length=30,
+        description="2 to 30 tickers for a script on 'universe all'; empty "
+        "for 'universe sp500_members'.",
+    )
+    start: date = Field(..., description="First day the strategy is invested")
+    end: date
+    initial_capital: float = Field(..., gt=0, le=1e12)
+
+    @field_validator("tickers")
+    @classmethod
+    def _tickers(cls, value: list[str]) -> list[str]:
+        return s.clean_tickers(value)
+
+    @model_validator(mode="after")
+    def _dates(self):
+        if self.end <= self.start:
+            raise ValueError("end must be after start")
+        return self
+
+
+class StrategyScriptResponse(s.StrategyResponse):
+    script: str
+    fingerprint: str = Field(
+        ..., description="SHA-256 of the canonical form, the title left out."
+    )
+    canonical: str
+    read_back: str = Field(
+        ..., description="Generated by the engine from the script, never by an LLM."
+    )
+    warm_up: str
+    first_decision: Optional[date]
+
+
+def _located(errors: list[dict]) -> str:
+    return "The script is not valid: " + "; ".join(
+        f"line {e['line']}, column {e['column']}: {e['message']}" for e in errors
+    )
+
+
+def _first(start: date, warm_up: dict) -> date:
+    """First day to read: the warm-up ends on the first decision. Calendar
+    months and trading days into calendar days, with room for holidays; more
+    than needed is harmless, `start_index` says where the book opens."""
+    days = int(warm_up["months"]) * 31 + int(int(warm_up["days"]) * 1.6) + 15
+    return start - timedelta(days=days)
+
+
+@dataclasses.dataclass(frozen=True)
+class _ScriptTables:
+    """The tables of #734 a script names, on the run's days, with their
+    fingerprints (named in the `backtest.run` replay when revised) and what
+    the response says of them."""
+
+    factors: dict[str, np.ndarray]
+    fundamentals: dict[str, mkt.Events]
+    fingerprints: dict[str, str]
+    conventions: dict[str, str]
+
+    @staticmethod
+    def read(
+        market: mkt.Market,
+        factors: dict[str, tuple[np.ndarray, np.ndarray]],
+        fundamental_names: set[str],
+        asked_end: date,
+        factor_end: date,
+    ) -> "_ScriptTables":
+        on_days = {
+            name: mkt.on_dates(name, series, market.dates)
+            for name, series in sorted(factors.items())
+        }
+        fingerprints: dict[str, str] = {}
+        conventions: dict[str, str] = {}
+        if on_days:
+            fingerprints["script_factors"] = qb.fingerprint(
+                np.column_stack(list(on_days.values()))
+            )
+            conventions["factors"] = (
+                f"Factor returns ({', '.join(on_days)}) from Kenneth French's daily "
+                "library, first version stored of each day, in decimals. A factor "
+                "return is read on its own day, as a close is; French publishes "
+                "his library about once a month, one to two months behind, so "
+                "these values were made public later (quant-backtest#68)."
+                + (
+                    f" They end on {factor_end}: the run ends there, not on "
+                    f"{asked_end} as asked, since a regression window through a "
+                    "day without a factor value is undefined."
+                    if factor_end < asked_end
+                    else ""
+                )
+            )
+        tables: dict[str, mkt.Events] = {}
+        if fundamental_names:
+            tables = mkt.fundamentals(
+                market.tickers, fundamental_names, market.dates[-1].astype(object)
+            )
+            fingerprints["fundamentals"] = qb.fingerprint(
+                *(array for name in sorted(tables) for array in tables[name])
+            )
+            held = len({int(i) for e in tables.values() for i in e[0]})
+            rules = {
+                "any": "the latest balance sheet or cover page of every 10-K and 10-Q",
+                "annual": "the fiscal year of the annual reports (10-K)",
+            }
+            read = "; ".join(
+                f"{name}: {rules[mkt.SCRIPT_FUNDAMENTALS[name]]}"
+                for name in sorted(tables)
+            )
+            conventions["fundamentals"] = (
+                "Figures of the SEC filings (EDGAR, fundamentals.items), each "
+                "known from its filing date, never from the end of its period "
+                f"(quant-backtest B12 section 3). {read}. {held} of the "
+                f"{len(market.tickers)} tickers have a filing. The filings start "
+                "in 2009 and cover today's S&P 500 members only (data-ingest#60): "
+                "a fundamental signal on them carries a survivorship bias."
+            )
+        return _ScriptTables(on_days, tables, fingerprints, conventions)
+
+
+def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
+    began = time.perf_counter()
+    checked = validate(req.script)
+    if not checked["ok"]:
+        raise engine.Error(_located(checked["errors"]))
+    canonical = json.loads(checked["canonical"])
+    reasons = page_support(canonical)
+    if reasons:
+        raise engine.Error("This page cannot run the script: " + "; ".join(reasons))
+    universe = UNIVERSES[canonical["universe"]]
+    if universe == "chosen" and len(req.tickers) < 2:
+        raise mkt.MissingData(
+            "The script runs on 'universe all': choose at least two tickers."
+        )
+    if universe == "sp500" and req.tickers:
+        raise mkt.MissingData(
+            "The script runs on the S&P 500 members of each day: it takes no "
+            "tickers."
+        )
+    first = _first(req.start, checked["warm_up"])
+    factor_names, fundamental_names = named_tables(canonical)
+    end = req.end
+    factors = mkt.factor_series(sorted(factor_names), first, req.end)
+    if factors:
+        end = min(req.end, min(days[-1] for days, _ in factors.values()).astype(object))
+        if end <= req.start:
+            raise mkt.MissingData(
+                f"The factor returns end on {end}, before the start {req.start}: "
+                "French's library is published one to two months late."
+            )
+    inputs = engine.read_from(first, req.start, end, universe, req.tickers)
+    market = inputs.market
+    extra = _ScriptTables.read(market, factors, fundamental_names, req.end, end)
+    inputs = dataclasses.replace(
+        inputs, fingerprints={**inputs.fingerprints, **extra.fingerprints}
+    )
+    benchmark, benchmark_print = engine._benchmark(inputs)
+    tables = inputs.tables
+    membership = tables.pop("universe", None)
+    result = qb.run_strategy(
+        req.script,
+        market.dates,
+        market.close,
+        initial_capital=req.initial_capital,
+        universes=None if membership is None else {"sp500_members": membership},
+        factors=extra.factors or None,
+        fundamentals=extra.fundamentals or None,
+        allow_short=ALLOW_SHORT,
+        allow_borrowing=ALLOW_BORROWING,
+        **tables,
+    )
+    result["conventions"] = {**result["conventions"], **extra.conventions}
+    response = engine.respond(req, inputs, benchmark, benchmark_print, result, began)
+    first_decision = result.get("first_decision")
+    return StrategyScriptResponse(
+        **response.model_dump(),
+        script=req.script,
+        fingerprint=result["fingerprint"],
+        canonical=result["canonical"],
+        read_back=result["read_back"],
+        warm_up=result["warm_up"]["text"],
+        first_decision=(
+            None
+            if first_decision is None
+            else date.fromisoformat(str(first_decision)[:10])
+        ),
+    )

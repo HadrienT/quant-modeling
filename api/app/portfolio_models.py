@@ -10,7 +10,7 @@ surface fitted to the stored option chain) and says so when it does not:
 
 | Product | With a smile | Without one |
 |---|---|---|
-| European (its strike fixed on its first date) | Black-Scholes at the smile's implied vol for that strike and maturity -- a vanilla is marked, not modelled | same, at the realised-vol proxy |
+| European (its strike fixed on its first date) | Black-Scholes at the smile's implied vol for that strike and maturity -- a vanilla is marked, not modelled -- on the option market's forward F(T) and discount when the chain gives them (Black-76, as the Pricing page's closed forms, #687) | same, at the realised-vol proxy, on the trade's rate and dividend |
 | Digital | Black-Scholes at the strike's implied vol, minus vega × skew: the limit of a tight call spread on the smile, which a flat-vol digital misprices by the whole skew term | flat Black-Scholes |
 | Any other script (Americans, Asians, barriers, autocalls...) | Stochastic-local volatility -- Heston fitted to the surface, times a leverage that makes it reprice every vanilla of it (stochastic_vol.py): the desk standard for barriers, whose price rests on the forward smile that local vol flattens -- by Monte-Carlo on the product's script (Savine), past fixings replayed; Dupire local volatility where Heston cannot be fitted | same script, Black-Scholes at the realised-vol proxy |
 | Forward | cost of carry, no volatility | -- |
@@ -54,6 +54,21 @@ def _rate(params: dict) -> float:
     return float(params.get("rate", params.get("rate_domestic", 0.0)))
 
 
+def _smile(
+    spec: DerivativeSpec, params: dict, d: date, md: "MarketData"
+) -> Optional[vol_smile.Smile]:
+    """The underlying's smile valid on `d`, its forwards discounted at the
+    currency's one-year zero rate on the snapshot date (the trade's rate
+    when the curve has none), or None: no option chain stored."""
+    fallback = _rate(params)
+
+    def one_year(snap: date) -> float:
+        got = md.zero_rate(spec.currency, snap, 1.0)
+        return got[1] if got else fallback
+
+    return vol_smile.smile_for(spec.underlying, d, one_year)
+
+
 def _asset_vol(
     spec: DerivativeSpec, params: dict, d: date, md: "MarketData", K: float, T: float
 ) -> Tuple[float, ModelParam, Input, Optional[vol_smile.Smile]]:
@@ -61,17 +76,12 @@ def _asset_vol(
     A stress scenario (portfolio_risk.py) shifts it in parallel through the
     market it hands in (`vol_shift`, absolute, 0 for a mark)."""
     u = spec.underlying
-    fallback = _rate(params)
     shift = float(getattr(md, "vol_shift", 0.0))
 
     def moved(v: float) -> float:
         return max(v + shift, 0.01) if shift else v
 
-    def one_year(snap: date) -> float:
-        got = md.zero_rate(spec.currency, snap, 1.0)
-        return got[1] if got else fallback
-
-    smile = vol_smile.smile_for(u, d, one_year)
+    smile = _smile(spec, params, d, md)
     if smile is not None:
         s = moved(smile.implied_vol(K, T))
         src = f"SVI surface of the {u} option chain of {smile.snapshot}"
@@ -140,11 +150,24 @@ def _greeks(g) -> Dict[str, Optional[float]]:
     }
 
 
-def _catalog(product: str, params: dict) -> SimpleNamespace:
+def _on_curve(smile: Optional[vol_smile.Smile], spot: float):
+    """The smile's forward curve priced from `spot` (F / S held, as
+    Smile.curve_kwargs moves it), or None: legacy, or no smile."""
+    if smile is None or smile.curve is None:
+        return None
+    scale = spot / smile.spot
+    return replace(smile.curve, forwards=tuple(f * scale for f in smile.curve.forwards))
+
+
+def _catalog(product: str, params: dict, curve=None) -> SimpleNamespace:
     """The closed form of a fixed-strike view (vanilla, cash-or-nothing
     digital, forward): the term sheet's own analytic pricer
-    (`pricing_service._black_scholes`), the strike K in money."""
-    from .pricing_service import _black_scholes
+    (`pricing_service._black_scholes`), the strike K in money. With the
+    market's forward curve (`_on_curve`), Black-76 on its F(T), discounted
+    at its DF(T) or at the trade's rate when the rate is typed, as the
+    Pricing page's closed forms read it (WP 32 F6, #687): the flat (r, q)
+    that reprice F(T) and DF(T) replace the trade's rate and dividend."""
+    from .pricing_service import _black_scholes, _on_the_curve
 
     S, K = float(params["spot"]), float(params["strike"])
     T, r, q = (
@@ -155,6 +178,11 @@ def _catalog(product: str, params: dict) -> SimpleNamespace:
     side = "call" if params.get("is_call", True) else "put"
     if product == "future":
         n = float(params.get("notional", 1.0))
+        if curve is not None and T > 0.0:
+            # the forward's (r, q) on the curve, as the page's equity
+            # forward reads them (#710); the vol does not enter
+            terms = {"strike": K / S, "notional": n}
+            r, q, _ = _on_the_curve("equity-forward", terms, S, r, 0.2, T, curve)
         dq, dr = math.exp(-q * T), math.exp(-r * T)
         greeks = dict(
             delta=n * dq,
@@ -168,7 +196,10 @@ def _catalog(product: str, params: dict) -> SimpleNamespace:
         )
     slug = f"european-{side}" if product == "vanilla" else f"digital-{side}"
     terms = {"strike": K / S, "payout": float(params.get("cash_amount", 1.0))}
-    npv, greeks, _ = _black_scholes(slug, terms, S, r, q, float(params["vol"]), T)
+    sigma = float(params["vol"])
+    if curve is not None:
+        r, q, _ = _on_the_curve(slug, terms, S, r, sigma, T, curve)
+    npv, greeks, _ = _black_scholes(slug, terms, S, r, q, sigma, T)
     return SimpleNamespace(npv=npv, greeks=SimpleNamespace(**greeks))
 
 
@@ -179,7 +210,8 @@ def _vanilla(spec, d, md, params, inputs) -> Mark:
     K, T = float(params["strike"]), float(params["maturity"])
     sigma, vparam, vinput, smile = _asset_vol(spec, params, d, md, K, T)
     params["vol"] = sigma
-    resp = _catalog(spec.product, params)
+    curve = _on_curve(smile, float(params["spot"]))
+    resp = _catalog(spec.product, params, curve)
     engine = "Black-Scholes closed form"
     why = (
         "A vanilla is marked at its implied volatility: Black-Scholes is only the "
@@ -202,16 +234,36 @@ def _vanilla(spec, d, md, params, inputs) -> Mark:
             ),
             engine,
             why,
-            _market_params(params, inputs) + [vparam],
+            _market_params(params, inputs) + [vparam] + _curve_params(smile, spec),
         ),
     )
+
+
+def _curve_params(smile: Optional[vol_smile.Smile], spec) -> List[ModelParam]:
+    """What a mark on the market's forward curve read in place of the
+    trade's rate and dividend (#679, #687)."""
+    if smile is None or smile.curve is None:
+        return []
+    c = smile.curve
+    return [
+        ModelParam(
+            "forward curve",
+            text=f"{c.n_expiries} expiries to {c.times[-1]:.2f}y",
+            status="observed",
+            source=(
+                f"forwards of the {spec.underlying} option chain of {smile.snapshot}, "
+                "moved with the spot: the dividend yield is not read"
+            ),
+        )
+    ]
 
 
 def _digital(spec, d, md, params, inputs) -> Mark:
     K, T = float(params["strike"]), float(params["maturity"])
     sigma, vparam, vinput, smile = _asset_vol(spec, params, d, md, K, T)
     params["vol"] = sigma
-    resp = _catalog("digital", params)
+    curve = _on_curve(smile, float(params["spot"]))
+    resp = _catalog("digital", params, curve)
     value = float(resp.npv)
     extra: List[ModelParam] = []
     if smile is not None:
@@ -231,7 +283,7 @@ def _digital(spec, d, md, params, inputs) -> Mark:
                 "is_call",
             )
         }
-        vega = float(_catalog("vanilla", vanilla).greeks.vega or 0.0)
+        vega = float(_catalog("vanilla", vanilla, curve).greeks.vega or 0.0)
         cash = params.get("payoff_type", "cash-or-nothing") == "cash-or-nothing"
         scale = float(params.get("cash_amount", 1.0)) if cash else K
         sign = -1.0 if params.get("is_call", True) else 1.0
@@ -263,13 +315,30 @@ def _digital(spec, d, md, params, inputs) -> Mark:
             ),
             "closed form",
             why,
-            _market_params(params, inputs) + [vparam] + extra,
+            _market_params(params, inputs)
+            + [vparam]
+            + extra
+            + _curve_params(smile, spec),
         ),
     )
 
 
 def _future(spec, d, md, params, inputs) -> Mark:
-    resp = _catalog("future", params)
+    # On the option market's forward curve when the underlying has a chain,
+    # as the Pricing page's equity forward (WP 32 F6, #710): F(T) is the
+    # curve's, discounted at the trade's rate.
+    smile = _smile(spec, params, d, md) if spec.underlying else None
+    curve = _on_curve(smile, float(params["spot"]))
+    resp = _catalog("future", params, curve)
+    why = (
+        "A future has no optionality: its value is the discounted forward "
+        "minus the strike, F(T) read on the day's option-implied forward "
+        "curve; no volatility enters."
+        if curve is not None
+        else "A future has no optionality: F = S·e^{(r−q)T}, no volatility "
+        "enters. No option chain is stored for this underlying on this date, "
+        "so the forward is carried at the stored dividend yield."
+    )
     return Mark(
         float(resp.npv),
         spec.currency,
@@ -278,8 +347,8 @@ def _future(spec, d, md, params, inputs) -> Mark:
         model=ModelInfo(
             "Cost of carry",
             "closed form",
-            "A future has no optionality: F = S·e^{(r−q)T}, no volatility enters.",
-            _market_params(params, inputs),
+            why,
+            _market_params(params, inputs) + _curve_params(smile, spec),
         ),
     )
 
@@ -490,20 +559,8 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             value=None,
             text=f"{len(smile.K_grid)}×{len(smile.T_grid)} grid from the SVI fit",
         )
-    if smile is not None and smile.curve is not None:
-        # What the run read in place of the trade's rate and dividend (#679).
-        c = smile.curve
-        extra.append(
-            ModelParam(
-                "forward curve",
-                text=f"{c.n_expiries} expiries to {c.times[-1]:.2f}y",
-                status="observed",
-                source=(
-                    f"forwards of the {u} option chain of {smile.snapshot}, moved "
-                    "with the spot: the dividend yield is not read"
-                ),
-            )
-        )
+    # What the run read in place of the trade's rate and dividend (#679).
+    extra += _curve_params(smile, spec)
     if smile is None:
         model = "Black-Scholes, flat volatility"
         why = (

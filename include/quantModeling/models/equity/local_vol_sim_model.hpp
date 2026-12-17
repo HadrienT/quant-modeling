@@ -101,7 +101,10 @@ namespace quantModeling
                   const std::vector<SampleDef> &defline) override
         {
             timeline_ = canonical_timeline(product_timeline);
-            sim_timeline_ = refine_steps(add_monitoring_steps(timeline_, max_dt_), refinement_);
+            sim_timeline_ = add_monitoring_steps(timeline_, max_dt_);
+            if (milstein_before_dates_)
+                sim_timeline_ = with_maturity_jumps(sim_timeline_);
+            sim_timeline_ = refine_steps(sim_timeline_, refinement_);
             defline_ = defline;
             check_barrier_assets(defline_, 1, "LocalVolSimModel");
             has_last_step_ = mc::asks_last_step(defline_);
@@ -156,8 +159,19 @@ namespace quantModeling
         /// date -- lastStep*(), a knock-out's conditioned draw, multilevel's
         /// coarse path conditioned on the fine one -- need it lognormal given
         /// its start; the steps between dates may then take the strong order
-        /// one. CPU only, like set_milstein. A bridge survival is computed on
+        /// one. Priced on the GPU too (#371 M1); its risks stay on the CPU's
+        /// tape. A bridge survival is computed on
         /// every step: with one, the coarse path is not conditioned.
+        ///
+        /// The steps also end at the grid's maturity jumps (#371 b):
+        /// build_local_vol_grid puts a column on each side of every slice
+        /// (T_i and T_i (1 + 1e-9), maturities_t), since eSSVI's dw/dT is
+        /// piecewise constant, so sigma_loc jumps in T there. A step reads
+        /// sigma_loc at its end: a jump inside a coarse step is read by the
+        /// coarse step and only by the fine path's second half, an
+        /// O(dsigma sqrt h) gap whatever the scheme, which caps beta at 1
+        /// (with_maturity_jumps). Measured on SPY's grid, WP 26 §26.5. One
+        /// more step per slice before the last date.
         void set_milstein_before_dates(bool on) { milstein_before_dates_ = on; }
 
         /// On the CPU tape, record every step operation by operation
@@ -420,6 +434,43 @@ namespace quantModeling
         const std::vector<Real> &T_grid() const { return T_grid_; }
 
       private:
+        /// `grid` plus the left column of each of the grid's maturity jumps
+        /// (two columns closer than 1e-6 T: build_local_vol_grid's T_i and
+        /// T_i (1 + 1e-9)) inside the product's life, for
+        /// set_milstein_before_dates. A step reads sigma_loc at its end, so
+        /// the step ending at T_i reads the left column and the next one
+        /// the right: on every level alike.
+        ///
+        /// A jump is added even within TIMELINE_EPS of a point already there
+        /// (#725 item 3): canonical_timeline would merge the two, so the
+        /// points are merged here by hand and only a point on the jump to
+        /// rounding (kOnTheJump) stands for it. Before #725 such a jump was
+        /// left out, and a point up to an hour after it (a date or a step
+        /// point) ended a step that read the right column over its whole
+        /// length while the fine path's sub-steps before the jump read the
+        /// left one: an O(dsigma sqrt h) gap on every level for that slice.
+        /// The extra step is shorter than an hour; event_indices takes the
+        /// closest point, so no date moves.
+        TimeLine with_maturity_jumps(const TimeLine &grid) const
+        {
+            // Years: 3e-5 s, far below any step and above the rounding of a
+            // date's or a slice's year fraction (~1e-16).
+            constexpr Time kOnTheJump = 1e-12;
+            TimeLine out = grid;
+            const Time last = timeline_.empty() ? 0.0 : timeline_.back();
+            for (std::size_t j = 0; j + 1 < T_grid_.size(); ++j)
+            {
+                const Time left = T_grid_[j];
+                if (T_grid_[j + 1] - left > 1e-6 * T_grid_[j + 1] || left <= kOnTheJump || left >= last - kOnTheJump)
+                    continue;
+                const auto near = std::lower_bound(grid.begin(), grid.end(), left - kOnTheJump);
+                if (near == grid.end() || *near > left + kOnTheJump)
+                    out.push_back(left);
+            }
+            std::sort(out.begin(), out.end());
+            return out;
+        }
+
         /// The grid as the shared step functors take it (path_steps.hpp).
         mc::GridView<T> grid() const
         {

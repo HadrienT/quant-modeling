@@ -88,12 +88,14 @@ class HullWhiteInputs(BaseModel):
         gt=-1.0,
         lt=1.0,
         description="model='heston_hull_white': the correlation rho_{v,r} of "
-        "the Heston variance with the short rate. 0 by default: no stored "
-        "series gives the variance's history to estimate it from (de Graaf, "
-        "Kandhai and Reisinger 2016, §5.5, assume it zero for the same reason), "
-        "and at 0 the H1-HW approximation the Heston fit uses is exact. Any "
-        "other value gets a warning: H1-HW then approximates the coupling "
-        "(Grzelak and Oosterlee 2011, §3.2).",
+        "the Heston variance with the short rate. 0 by default: weekly VIX^2 "
+        "changes against the 5-year yield give about -0.3 on two years, but "
+        "against the short rate no historical estimate beats 0 (issue 665; de "
+        "Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero), and at "
+        "0 the approximation the Heston fit uses (H1-HW, linear in v) stays "
+        "within about 2 bp of implied vol of the Monte-Carlo model on SPY. "
+        "Any other value gets a warning: the variance-rate coupling is that "
+        "approximation's weak point (Grzelak and Oosterlee 2011, §3.2).",
     )
     currency: Literal["USD", "EUR", "GBP", "CHF", "JPY"] = "USD"
     curve: Literal["government", "sofr", "flat"] = Field(
@@ -286,7 +288,8 @@ class ScriptPricingInputs(BaseModel):
             "'heston_hull_white': Heston under those Hull-White rates, its five "
             "parameters fitted to the ticker's surface given the rates and the "
             "correlations hull_white.rho and hull_white.rho_variance "
-            "(Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with "
+            "(Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, "
+            "prices with "
             "greeks_method='none' (no adjoint of its QE variance step)."
         ),
     )
@@ -481,12 +484,13 @@ class ScriptPricingInputs(BaseModel):
     )
     milstein: bool = Field(
         False,
-        description="model='local_vol': the Milstein step instead of "
-        "log-Euler (strong order 1; with mlmc_eps, the levels' variance "
-        "decays as h^2 on a smooth surface). CPU only. Not advised on a "
-        "calibrated market grid: where the local vol's slope is steep at the "
-        "edge of the quoted strikes, it makes the levels' coupling worse "
-        "(blueprint WP 26 §9.2).",
+        description="model='local_vol': the Milstein step on every step, "
+        "the steps into a date included, instead of log-Euler. CPU only, and "
+        "it refuses the closed forms over the step into a date (lastStep*, "
+        "knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') "
+        "already takes Milstein on the steps that reach no date, with a step "
+        "ending at each maturity jump of the surface (blueprint WP 26 §26.5); "
+        "the plain engine stays log-Euler.",
     )
     greeks_method: Literal["none", "aad"] = Field(
         "none",
@@ -807,6 +811,14 @@ class ScriptAnalysis(BaseModel):
         "set by the bridge survivals or lastStepDigital, whose values are smooth.",
     )
     path_dependent: bool
+    fuzzy_self_referencing_flags: List[str] = Field(
+        default_factory=list,
+        description="Flags (variables only ever set to a number) that a fuzzy "
+        "run tests in the condition of an `if` which also assigns them: "
+        "smoothed, the reset blends with the flag's own degree, a bias of the "
+        "order of the width. A flag decided by call() / exercise() alone stays "
+        "crisp and is not listed.",
+    )
 
 
 class ModelRecommendation(BaseModel):
@@ -849,6 +861,39 @@ class Greeks(BaseModel):
     volga: Optional[float] = None
     vanna_std_error: Optional[float] = None
     volga_std_error: Optional[float] = None
+
+
+class SecondOrderRisks(BaseModel):
+    """A script's second order per underlying (issue 696): the gamma matrix
+    and each asset's vanna and volga, central differences of the GPU's
+    first-order risks (the method in `second_order_method`). For one
+    underlying the 1 x 1 matrix is `greeks.gamma`."""
+
+    labels: List[str] = Field(
+        description="The underlyings' spot labels, in the matrix's order: "
+        "'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script)."
+    )
+    gamma: List[List[float]] = Field(
+        description="d2 price / d S_i d S_j, n x n and symmetric: a cross term "
+        "is the mean of its two estimates (bump i read on delta j, bump j read "
+        "on delta i)."
+    )
+    gamma_std_error: List[List[float]]
+    spot_bumps: List[float] = Field(
+        description="Each spot's bump, in its own units (1 % of the spot)."
+    )
+    vanna: Optional[List[float]] = Field(
+        None,
+        description="d vega_i / d S_i per asset, against its own vol "
+        "(Black-Scholes) or a parallel shift of its own local-vol grid. Null "
+        "for a model without one (Heston, SLV).",
+    )
+    vanna_std_error: Optional[List[float]] = None
+    volga: Optional[List[float]] = Field(
+        None, description="d vega_i / d vol_i per asset, the same vol direction."
+    )
+    volga_std_error: Optional[List[float]] = None
+    vol_bump: Optional[float] = None
 
 
 class BondAnalytics(BaseModel):
@@ -992,7 +1037,7 @@ class RhoSpotRateRisk(BaseModel):
     method: str = Field(
         ...,
         description="How the scenarios are priced: common random numbers, "
-        "the Heston re-fitted by H1-HW at each correlation.",
+        "the Heston re-fitted (H1-HW, linear in v) at each correlation.",
     )
     replicates: int = Field(
         ..., description="Paired runs the standard errors are estimated from."
@@ -1009,7 +1054,7 @@ class RhoSpotRateRisk(BaseModel):
 class HestonHullWhiteFit(BaseModel):
     """model='heston_hull_white': Heston fitted to the stored surface under
     the Hull-White rates and the two rates correlations, each quote priced
-    by Grzelak-Oosterlee's H1-HW approximation (C++
+    by Grzelak-Oosterlee's H1-HW approximation, linear in v (C++
     market/heston_calibration.hpp, calibrate_heston_hull_white).
     iv_rmse / iv_worst: exact implied-vol errors of that approximation over
     the fitted points, in vol (0.01 = one vol point)."""
@@ -1429,6 +1474,11 @@ class PricingResponse(BaseModel):
         "and volga were computed (the bump on the GPU's adjoint, its bumps and "
         "pairing). Null when they were not.",
     )
+    second_order: Optional[SecondOrderRisks] = Field(
+        None,
+        description="Scripts priced with second_order=True: the gamma matrix "
+        "and the vanna and volga of each underlying. Null when they were not.",
+    )
     precision: Optional[PrecisionOutcome] = Field(
         None, description="Set when priced to a precision (the request's `precision`)."
     )
@@ -1805,6 +1855,14 @@ class SABRParamsIn(BaseModel):
     nu: float = Field(..., ge=0)
 
 
+#: The distribution's horizon: 20 y for SABR, whose long maturities are
+#: where Hagan's expansion fails and the 2D PDE smile matters (issue 711; route
+#: time measured there), 5 y for the other models as before (a ticker's
+#: surface beyond its listed maturities is extrapolated).
+DISTRIBUTION_MAX_TTM = 5.0
+DISTRIBUTION_MAX_TTM_SABR = 20.0
+
+
 class DistributionRequest(BaseModel):
     """The law of a model's paths (engines/mc/path_distribution.hpp, WP 29).
 
@@ -1822,7 +1880,14 @@ class DistributionRequest(BaseModel):
     sabr: Optional[SABRParamsIn] = None
     heston: Optional[HestonParams] = None
     rate: float = 0.05
-    ttm: float = Field(1.0, gt=0, le=5)
+    ttm: float = Field(
+        1.0,
+        gt=0,
+        le=DISTRIBUTION_MAX_TTM_SABR,
+        description=f"Horizon in years: up to {DISTRIBUTION_MAX_TTM_SABR:g} for "
+        f"SABR (where Hagan's expansion fails most, issue 711), "
+        f"{DISTRIBUTION_MAX_TTM:g} for the other models.",
+    )
     n_steps: int = Field(60, ge=4, le=250)
     n_paths: int = Field(10_000, ge=1_000, le=20_000)
     n_display: int = Field(30, ge=0, le=100)
@@ -1865,6 +1930,11 @@ class DistributionRequest(BaseModel):
                 raise ValueError(
                     f"{self.model.value} needs its parameters and a spot, or a ticker"
                 )
+        if self.model != SimulationModel.sabr and self.ttm > DISTRIBUTION_MAX_TTM:
+            raise ValueError(
+                f"ttm is at most {DISTRIBUTION_MAX_TTM:g} years for "
+                f"{self.model.value} ({DISTRIBUTION_MAX_TTM_SABR:g} for SABR)"
+            )
         if self.barrier <= self.barrier_strike:
             raise ValueError("the barrier must be above the strike")
         if any(m <= 0 for m in self.moneyness):
@@ -1899,6 +1969,18 @@ class SmileOut(BaseModel):
     market_iv: Optional[List[Optional[float]]] = Field(
         None,
         description="The stored SVI surface at the same moneyness; null where not quoted.",
+    )
+    hagan_iv: Optional[List[Optional[float]]] = Field(
+        None,
+        description="SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.",
+    )
+    pde_iv: Optional[List[Optional[float]]] = Field(
+        None,
+        description=(
+            "SABR only, spot smiles: the model's implied vol by its 2D PDE"
+            " (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null"
+            " outside the no-arbitrage bounds."
+        ),
     )
 
 
@@ -1974,6 +2056,10 @@ class DistributionResponse(BaseModel):
         "cpu",
         description="Where the paths were simulated: 'cpu', or 'gpu (<card>)' "
         "for SABR when the server has a GPU (the same scheme and draws as the CPU).",
+    )
+    sabr_pde_grid: Optional[List[int]] = Field(
+        None,
+        description="SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).",
     )
 
 

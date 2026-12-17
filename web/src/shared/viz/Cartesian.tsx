@@ -3,8 +3,26 @@ import { AxisBottom, AxisLeft } from "@visx/axis";
 import { GridColumns, GridRows } from "@visx/grid";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
+import { tickStep } from "./format";
 import { useChartTheme } from "./theme";
 import { useMeasure } from "./useMeasure";
+
+/** Axis geometry, px: tick length, the gap between the tick labels and
+ * the x-axis title, the font size of both, and room for descenders. */
+const TICK = 8;
+const LABEL_GAP = 4;
+const FONT = 10;
+const DESCENT = 4;
+/** The y-axis title, rotated: its ascenders reach left of the baseline
+ * (Arial's ascent, 0.905 em, rounded up), and the gap from the tick labels
+ * holds its descenders (0.212 em) plus the x title's 4 px. Tick labels are
+ * IBM Plex Mono, 600/1000 em a glyph, ending Y_DX px left of the tick
+ * (visx's Text applies its dx as its nested svg's x: measured in Chromium,
+ * issue 720). */
+const ASCENT = 10;
+const Y_GAP = 6;
+const Y_DX = 2;
+const MONO_ADVANCE = 0.6 * FONT;
 
 /**
  * Themed, responsive cartesian frame. Charts pass scale factories and a render
@@ -13,7 +31,7 @@ import { useMeasure } from "./useMeasure";
  */
 export function Cartesian({
 	height = 280,
-	margin = { top: 12, right: 16, bottom: 28, left: 44 },
+	margin: marginIn = { top: 12, right: 16, bottom: 28, left: 44 },
 	xDomain,
 	yDomain,
 	xFormat,
@@ -30,7 +48,9 @@ export function Cartesian({
 	xDomain: [number, number];
 	yDomain: [number, number];
 	xFormat?: (v: number) => string;
-	yFormat?: (v: number) => string;
+	/** A y tick label; `step` is the step between ticks, for formatters
+	 * that take their precision from it (`percentTick`). */
+	yFormat?: (v: number, step: number) => string;
 	xLabel?: string;
 	yLabel?: string;
 	numXTicks?: number;
@@ -44,8 +64,51 @@ export function Cartesian({
 	}) => ReactNode;
 }) {
 	const t = useChartTheme();
+	// visx puts the x-axis title's baseline TICK + LABEL_GAP + 2 * FONT
+	// below the axis (tick, tick label, then the title's own size), 36 px
+	// with its defaults: below most charts' bottom margin (28-34), which
+	// clipped the title (issue 711). The gap is tightened and the margin grown
+	// to hold the title and its descenders, whatever the chart passes.
+	const xTitleBottom = TICK + LABEL_GAP + 2 * FONT + DESCENT;
+	const xMargin = xLabel
+		? { ...marginIn, bottom: Math.max(marginIn.bottom, xTitleBottom) }
+		: marginIn;
+	// visx sets the y title's baseline 36 px left of the axis by default:
+	// over tick labels wider than 26 px and past a 44 px left margin, which
+	// clipped it (issue 717). The offset follows the widest tick label, and
+	// the margin grows to hold the title's ascenders.
+	const yTicks = scaleLinear({ domain: yDomain }).ticks(numYTicks);
+	const yStep = tickStep(yDomain, numYTicks);
+	const yTickFormat = yFormat
+		? (v: number) => yFormat(v, yStep)
+		: scaleLinear({ domain: yDomain }).tickFormat(numYTicks);
+	const yTickWidth =
+		Math.max(0, ...yTicks.map((v) => String(yTickFormat(v)).length)) *
+		MONO_ADVANCE;
+	const yLabelOffset = Y_DX + yTickWidth + Y_GAP;
+	const yMargin = yLabel
+		? {
+				...xMargin,
+				left: Math.max(xMargin.left, TICK + yLabelOffset + ASCENT),
+			}
+		: xMargin;
+	// x tick labels are centred on their tick: the first and last can sit on
+	// the plot's edges, so the side margins hold half of each (issue 720: the
+	// last label, "10y", was cut).
+	const xTicks = scaleLinear({ domain: xDomain }).ticks(numXTicks);
+	const xTickFormat =
+		xFormat ?? scaleLinear({ domain: xDomain }).tickFormat(numXTicks);
+	const halfLabel = (v: number | undefined) =>
+		v === undefined
+			? 0
+			: Math.ceil((String(xTickFormat(v)).length * MONO_ADVANCE) / 2);
+	const margin = {
+		...yMargin,
+		left: Math.max(yMargin.left, halfLabel(xTicks[0])),
+		right: Math.max(yMargin.right, halfLabel(xTicks[xTicks.length - 1])),
+	};
 	const clipId = `plot${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-	const [ref, { width }] = useMeasure<HTMLDivElement>();
+	const [ref, { width, measured }] = useMeasure<HTMLDivElement>();
 	const w = width || 640;
 	const innerWidth = Math.max(0, w - margin.left - margin.right);
 	const innerHeight = Math.max(0, height - margin.top - margin.bottom);
@@ -58,9 +121,12 @@ export function Cartesian({
 
 	const tickLabel = {
 		fill: t.inkMuted,
-		fontSize: 10,
+		fontSize: FONT,
 		fontFamily: "var(--font-mono)",
 	};
+
+	// Hidden (measured at zero width): keep the box measured, draw nothing.
+	if (measured && width === 0) return <div ref={ref} className="w-full" />;
 
 	return (
 		<div ref={ref} className="w-full">
@@ -117,20 +183,33 @@ export function Cartesian({
 						numTicks={numXTicks}
 						stroke={t.axis}
 						tickStroke={t.axis}
-						tickLabelProps={() => tickLabel}
+						// A function's props replace visx's defaults, its centring
+						// among them (issue 720: labels began at their tick).
+						tickLabelProps={() => ({
+							...tickLabel,
+							textAnchor: "middle",
+						})}
 						tickFormat={xFormat ? (v) => xFormat(Number(v)) : undefined}
+						tickLength={TICK}
 						label={xLabel}
-						labelProps={{ fill: t.inkMuted, fontSize: 10 }}
+						labelOffset={LABEL_GAP}
+						labelProps={{ fill: t.inkMuted, fontSize: FONT }}
 					/>
 					<AxisLeft
 						scale={yScale}
 						numTicks={numYTicks}
 						stroke={t.axis}
 						tickStroke={t.axis}
-						tickLabelProps={() => ({ ...tickLabel, textAnchor: "end", dx: -2 })}
-						tickFormat={yFormat ? (v) => yFormat(Number(v)) : undefined}
+						tickLabelProps={() => ({
+							...tickLabel,
+							textAnchor: "end",
+							dx: -Y_DX,
+						})}
+						tickFormat={yFormat ? (v) => yFormat(Number(v), yStep) : undefined}
+						tickLength={TICK}
 						label={yLabel}
-						labelProps={{ fill: t.inkMuted, fontSize: 10 }}
+						labelOffset={yLabelOffset}
+						labelProps={{ fill: t.inkMuted, fontSize: FONT }}
 					/>
 				</Group>
 			</svg>

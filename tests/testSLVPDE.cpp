@@ -13,6 +13,7 @@
 #include "quantModeling/models/volatility.hpp"
 #include "support/heston_dupire.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -340,6 +341,157 @@ namespace quantModeling
         // Against the lag's first order (ConvergesAtFirstOrderInTime: -0.45 %
         // at 100 steps), at 100 steps.
         EXPECT_LT(std::abs(e[1]), 0.05e-2);
+    }
+
+    TEST(SLVPDE, ALocalVolJumpInTimeKeepsSecondOrder)
+    {
+        // #693: dupire_from_svi's local vol jumps in time at every expiry
+        // (two columns 1e-9 apart). The step's leverage reads the vol at the
+        // step's midpoint, so a step across the jump took one side's vol for
+        // the whole step: an error of the order of the step, set by where
+        // the jump fell in it. The plan now ends a step on each jump. A vol
+        // flat in the strike, 15 % then 35 % from t = 0.3713; the site's
+        // plan (power 2, one corrector pass), no split (#678's split makes
+        // the coarse plans uneven), on a coarse grid (100 x 25 cells) whose
+        // space error the steps do not move.
+        const Real T = 1.0, t_jump = 0.3713, lo = 0.15, hi = 0.35, K = 102.0;
+        const GridLocalVol lv({50.0, 200.0}, {0.2, t_jump, t_jump * (1.0 + 1e-9), 0.8},
+                              {lo, lo, hi, hi, lo, lo, hi, hi});
+        pde::PdeModel2D m;
+        m.curve = ForwardCurve::flat(kS0, 0.03, 0.01);
+        m.heston = HestonParams{0.04, 2.0, 0.04, 0.4, -0.6};
+        const Real F = m.curve.forward(T);
+        const auto call = [&](std::size_t n)
+        {
+            pde::SlvPdeSettings st;
+            st.x_intervals = 100;
+            st.v_intervals = 25;
+            st.x_concentration = 0.5;
+            st.time_steps = n;
+            st.time_power = 2.0;
+            st.corrector_iterations = 1;
+            st.max_diffusion_number = 0.0;
+            const pde::SlvPdeCalibration cal = pde::solve_forward_2d(m, T, &lv, st);
+            EXPECT_TRUE(std::any_of(cal.plan.begin(), cal.plan.end(), [&](const pde::PdeStep &s)
+                                    { return s.t1 == t_jump; }))
+                << n;
+            const auto g = [&](Real x)
+            { return std::max(F * std::exp(x) - K, 0.0); };
+            const std::vector<Real> line = pde::cell_average_payoff(cal.xgrid, g, {std::log(K / F)});
+            const std::size_t nx = cal.xgrid.size();
+            Real price = 0.0;
+            for (std::size_t k = 0; k < cal.p.size(); ++k)
+                price += cal.p[k] * line[k % nx];
+            return price;
+        };
+        const Real fine = call(1600);
+        std::vector<Real> err;
+        for (std::size_t n : {50, 100, 200, 400})
+            err.push_back(std::abs(call(n) - fine));
+        const Real order = std::log2(err[1] / err[3]) / 2.0;
+        std::printf("errors %.3e %.3e %.3e %.3e, order %.2f\n", err[0], err[1], err[2], err[3], order);
+        // Measured (2026-12-16): 4.5e-3, 1.2e-3, 3.2e-4, 8.0e-5, order 1.97;
+        // before #693 8.2e-2, 4.0e-3, 4.9e-3, 5.2e-3, stuck at 0.04 % of the
+        // price (order -0.18).
+        EXPECT_GT(order, 1.7);
+        EXPECT_LT(order, 2.3);
+        // SLV reprices its local vol: Black on the integrated variance
+        // (11.85856), here within the 100 cells' error (measured -5.5e-3).
+        const Real sd = std::sqrt(lo * lo * t_jump + hi * hi * (T - t_jump));
+        EXPECT_NEAR(fine, black76_call_price(F, K, T, sd / std::sqrt(T), 1.0), 1e-2);
+    }
+
+    TEST(SLVPDE, AProportionalDividendKeepsSecondOrderInTime)
+    {
+        // #708: solve_pde_2d marches x = ln(S / F(t)), and a leverage that
+        // depends on the strike reads S = F(t) e^x: at a proportional
+        // dividend (the forward's jump, two pillars a second apart, as
+        // testPDEForward's curve_with_dividend) the leverage on a fixed x
+        // jumps with F. The step reads it at its midpoint, so a step across
+        // the ex-date took one side's leverage for the whole step: an error
+        // of the order of the step. The time grid now ends a step on each
+        // jump of the forward (as on the leverage's breaks), the second
+        // order of modified Craig-Sneyd (in 't Hout & Foulon 2010,
+        // arxiv-0811.3427; in 't Hout & Wyns' proof, arxiv-1508.04296,
+        // assumes coefficients smooth in time) is back on either side of it.
+        // A dividend of 3 % at 0.3713 (no step count below lands on it by
+        // itself), a skewed leverage of slope -0.8 in ln S; coarse 100 x 25
+        // cells, whose space error the steps do not move.
+        const Real T = 1.0, t_div = 0.3713, K = 102.0;
+        const Real eps = 1.0 / (365.0 * 86400.0);
+        std::vector<Time> pt = {t_div, t_div + eps, 1.0, 2.0};
+        std::vector<Real> pf, pd;
+        for (Time u : pt)
+        {
+            pf.push_back(kS0 * std::exp(0.03 * u) * (u > t_div ? 0.97 : 1.0));
+            pd.push_back(std::exp(-0.04 * u));
+        }
+        pde::PdeModel2D m;
+        m.curve = ForwardCurve::from_pillars(kS0, pt, pf, pd);
+        m.heston = HestonParams{0.04, 2.0, 0.04, 0.4, -0.6};
+        m.leverage = [](Time, const std::vector<Real> &S, std::vector<Real> &out)
+        {
+            for (std::size_t i = 0; i < S.size(); ++i)
+                out[i] = 1.0 - 0.8 * std::tanh(std::log(S[i] / kS0));
+        };
+        const auto price = [&](std::size_t n)
+        {
+            pde::PdeSettings2D s;
+            s.x_intervals = 100;
+            s.v_intervals = 25;
+            s.time_steps = n;
+            return pde::solve_pde_2d(call(K, T), m, s).value;
+        };
+        const Real fine = price(3200);
+        std::vector<Real> err;
+        for (std::size_t n : {25, 50, 100, 200, 400})
+            err.push_back(std::abs(price(n) - fine));
+        const Real order = std::log2(err[1] / err[4]) / 3.0;
+        std::printf("errors %.3e %.3e %.3e %.3e %.3e, order %.2f\n", err[0], err[1], err[2], err[3], err[4],
+                    order);
+        // Measured (2026-12-17): 2.4e-4, 6.5e-5, 1.4e-5, 3.4e-6, 8.1e-7,
+        // order 2.11; before #708 1.6e-3, 1.5e-3, 1.9e-4, 2.1e-4, 2.1e-4
+        // (order 0.95, stuck from 100 steps on).
+        EXPECT_GT(order, 1.8) << err[0] << " " << err[1] << " " << err[2] << " " << err[3] << " " << err[4];
+        EXPECT_LT(order, 2.3);
+
+        // The forward solve with this fixed leverage (no local vol) lands on
+        // the jump too: second order, and still the backward's exact
+        // adjoint on its plan.
+        const auto forward_call = [&](std::size_t n)
+        {
+            pde::SlvPdeSettings st;
+            st.x_intervals = 100;
+            st.v_intervals = 25;
+            st.time_steps = n;
+            const pde::SlvPdeCalibration cal = pde::solve_forward_2d(m, T, nullptr, st);
+            const Real F = m.curve.forward(T);
+            const auto g = [&](Real x)
+            { return std::max(F * std::exp(x) - K, 0.0); };
+            const std::vector<Real> line = pde::cell_average_payoff(cal.xgrid, g, {std::log(K / F)});
+            const std::size_t nx = cal.xgrid.size();
+            Real fwd = 0.0;
+            for (std::size_t k = 0; k < cal.p.size(); ++k)
+                fwd += cal.p[k] * line[k % nx];
+            std::vector<Real> uT(cal.p.size());
+            for (std::size_t k = 0; k < uT.size(); ++k)
+                uT[k] = line[k % nx];
+            const std::vector<Real> u0 = pde::backward_on_plan_2d(m, cal, T, uT);
+            EXPECT_NEAR(fwd, u0[cal.anchor_x + nx * cal.anchor_v], 1e-12 * K) << n;
+            return fwd;
+        };
+        const Real fwd_fine = forward_call(3200);
+        std::vector<Real> fe;
+        for (std::size_t n : {25, 50, 100, 200, 400})
+            fe.push_back(std::abs(forward_call(n) - fwd_fine));
+        const Real fwd_order = std::log2(fe[1] / fe[4]) / 3.0;
+        std::printf("forward: errors %.3e %.3e %.3e %.3e %.3e, order %.2f\n", fe[0], fe[1], fe[2], fe[3], fe[4],
+                    fwd_order);
+        // Measured (2026-12-17): 1.9e-3, 4.8e-4, 1.2e-4, 2.9e-5, 7.1e-6,
+        // order 2.02; before #708 an erratic 2.9e-5, 2.0e-3, 1.0e-4,
+        // 1.9e-4, 2.2e-4 (order 1.05).
+        EXPECT_GT(fwd_order, 1.8) << fe[0] << " " << fe[1] << " " << fe[2] << " " << fe[3] << " " << fe[4];
+        EXPECT_LT(fwd_order, 2.3);
     }
 
 } // namespace quantModeling

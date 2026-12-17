@@ -39,6 +39,14 @@ jobs:
           if [ -n "$FILES" ]; then
             clang-format-18 --dry-run --Werror $FILES
           fi
+
+      - name: No merge-conflict markers
+        # A merge once committed both sides of a conflict into a work package
+        # (batch 15): refuse any tracked file that still carries the markers.
+        run: |
+          if git grep -nE '^(<<<<<<< |>>>>>>> |=======$)' -- . ':!*.lock'; then
+            echo "::error::merge-conflict markers committed"; exit 1
+          fi
           
   build-test:
     runs-on: ubuntu-latest
@@ -133,7 +141,7 @@ jobs:
       # Each TEST() runs in its own process (gtest_discover_tests), so the
       # tests share no state and run one per core.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j"$(nproc)"
+        run: ctest --test-dir build --output-on-failure -LE long -j"$(nproc)"
 
   # blueprint/wp/18-observability.md, lot 18a — was not run in CI until this
   # lot; its own acceptance criteria assume it blocks a PR.

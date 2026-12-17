@@ -1,5 +1,5 @@
 import { type FxCurrency, useFxHistory, useFxOverview } from "@/shared/api";
-import { Metric, MetricRow, NumberCell } from "@/shared/ui";
+import { Metric, MetricRow, NumberCell, Segmented } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { PriceSeriesChart } from "@/shared/viz";
 import { FxCorrelationPanel } from "./FxCorrelationPanel";
@@ -21,25 +21,16 @@ function CcyToggle({
 	return (
 		<div className="flex items-center gap-2 text-xs text-ink-secondary">
 			<span>{label}</span>
-			<div role="group" aria-label={label} className="flex gap-1">
-				{CCYS.map((c) => (
-					<button
-						key={c}
-						type="button"
-						disabled={c === disabled}
-						aria-pressed={c === value}
-						onClick={() => onChange(c)}
-						className={
-							"h-control-sm rounded-sm border px-2.5 text-xs whitespace-nowrap disabled:opacity-30 max-sm:h-control-lg " +
-							(c === value
-								? "border-accent bg-accent-soft font-semibold text-accent"
-								: "border-control-border text-ink-secondary hover:text-ink")
-						}
-					>
-						{c}
-					</button>
-				))}
-			</div>
+			<Segmented
+				label={label}
+				options={CCYS.map((c) => ({
+					value: c,
+					label: c,
+					disabled: c === disabled,
+				}))}
+				value={value}
+				onChange={onChange}
+			/>
 		</div>
 	);
 }

@@ -94,10 +94,16 @@ namespace quantModeling
         struct Opportunity
         {
             std::size_t event;
-            std::vector<double> regressors;
             double exercised;
         };
         std::vector<Opportunity> opportunities;
+        /// Every opportunity's regressors, one row of n_regressors per
+        /// opportunity in their order (#692: one array per path, not one
+        /// heap vector per opportunity).
+        std::size_t n_regressors = 0;
+        std::vector<double> regressors;
+
+        const double *regressors_of(std::size_t k) const { return regressors.data() + k * n_regressors; }
     };
 
     struct ScriptSettings
@@ -579,7 +585,7 @@ namespace quantModeling
         {
             if (compiled_)
                 return exercise_pilot_compiled(path, buffers_, pilot_);
-            return exercise_pilot_tree(path, *evaluator_);
+            return exercise_pilot_tree(path, *evaluator_, pilot_);
         }
 
         /// The compiled script (empty when ScriptSettings::bytecode is off).
@@ -651,19 +657,22 @@ namespace quantModeling
             std::vector<int> if_mode;
         };
 
-        /// The compiled pilot's scratch: the variables and the payoff at the
-        /// start of each event, and the decisions the never-exercised run
-        /// reached.
+        /// The pilot's scratch: the variables and the payoff at the start of
+        /// each event, and the decisions the never-exercised run reached
+        /// (compiled); the evaluator's states there (tree).
         struct PilotScratch
         {
             std::vector<T> vars, payoffs;
-            // The exercised branches' tails (#685): the variables at the
-            // start of event i of a branch already run that paid nothing
-            // from there on (tail_ok[i]), and the branch being run.
+            // The exercised branches' tails (#685, #692 on the tree): the
+            // variables at the start of event i of a branch already run that
+            // paid nothing from there on (tail_ok[i]), and the branch being
+            // run.
             std::vector<T> tail_vars, run_vars, run_payoffs;
             std::vector<char> tail_ok;
             std::vector<std::int32_t> log_events;
             std::vector<double> log_regressors;
+            std::vector<typename scripting::Evaluator<T>::State> at_start;
+            typename scripting::Evaluator<T>::ExerciseLog seen;
         };
 
         /// What one thread of the pilot needs (fit_exercise_policy on a
@@ -693,7 +702,18 @@ namespace quantModeling
         {
             if (compiled_)
                 return exercise_pilot_compiled(path, state.buffers, state.scratch);
-            return exercise_pilot_tree(path, *state.evaluator);
+            return exercise_pilot_tree(path, *state.evaluator, state.scratch);
+        }
+
+        /// The tree evaluator's pilot without its shortcuts: every exercised
+        /// branch run to the end. The oracle of the shortcuts (tests); a
+        /// product on the tree evaluator only (ScriptSettings::bytecode off,
+        /// or a script the bytecode refuses).
+        ExercisePilotPath exercise_pilot_every_branch(const Scenario<T> &path, PilotState &state) const
+        {
+            if (!state.evaluator)
+                throw InvalidInput("exercise_pilot_every_branch: the product runs the bytecode");
+            return exercise_pilot_tree(path, *state.evaluator, state.scratch, nullptr, false);
         }
 
         /**
@@ -724,7 +744,7 @@ namespace quantModeling
         ExercisePilotPath dual_outer(const Scenario<T> &path, DualState &s) const
         {
             ExercisePilotPath out = compiled_ ? exercise_pilot_compiled(path, s.pilot->buffers, s.pilot->scratch)
-                                              : exercise_pilot_tree(path, *s.pilot->evaluator, &s.at_start);
+                                              : exercise_pilot_tree(path, *s.pilot->evaluator, s.pilot->scratch, &s.at_start);
             s.never = out.never;
             return out;
         }
@@ -1046,6 +1066,8 @@ namespace quantModeling
             m.exercise_log = nullptr;
             m.exercise_mode = scripting::ExerciseMode::AtEvent;
             out.opportunities.reserve(static_cast<std::size_t>(log.count));
+            out.n_regressors = exercise_regressors_;
+            out.regressors.resize(static_cast<std::size_t>(log.count) * exercise_regressors_);
             // A branch exercised at event e runs e and the events after it,
             // but past e what an event does is a function of the variables
             // and the payoff at its start and of the path alone: exercise()
@@ -1126,8 +1148,10 @@ namespace quantModeling
                 }
                 const double *r = w.log_regressors.data() +
                                   static_cast<std::size_t>(k) * static_cast<std::size_t>(scripting::kMaxExerciseRegressors);
-                out.opportunities.push_back(
-                    {event, std::vector<double>(r, r + exercise_regressors_), static_cast<double>(m.payoff)});
+                std::copy_n(r, exercise_regressors_,
+                            out.regressors.begin() + static_cast<std::ptrdiff_t>(k) *
+                                                         static_cast<std::ptrdiff_t>(exercise_regressors_));
+                out.opportunities.push_back({event, static_cast<double>(m.payoff)});
             }
             return out;
         }
@@ -1138,35 +1162,97 @@ namespace quantModeling
         /// restarts there), then once per decision reached. Leaves `ev`
         /// under the product's rule.
         /// `keep`: where the states at the start of every event go (the
-        /// dual bound restarts its sub-simulations there); null: a local.
-        ExercisePilotPath exercise_pilot_tree(const Scenario<T> &path, scripting::Evaluator<T> &ev,
-                                              std::vector<typename scripting::Evaluator<T>::State> *keep = nullptr) const
+        /// dual bound restarts its sub-simulations there); null: `w`'s.
+        /// `shortcuts`: a branch stops where exercise_pilot_compiled's does
+        /// (#692, the same values to the bit); off, every branch runs to the
+        /// end (the oracle, exercise_pilot_every_branch).
+        ExercisePilotPath exercise_pilot_tree(const Scenario<T> &path, scripting::Evaluator<T> &ev, PilotScratch &w,
+                                              std::vector<typename scripting::Evaluator<T>::State> *keep = nullptr,
+                                              bool shortcuts = true) const
         {
-            using Eval = scripting::Evaluator<T>;
             ExercisePilotPath out;
-            std::vector<typename Eval::ExerciseObservation> seen;
-            std::vector<typename Eval::State> local;
-            std::vector<typename Eval::State> &at_start = keep != nullptr ? *keep : local;
-            at_start.clear();
-            at_start.reserve(events_.size());
+            const std::size_t n_events = events_.size();
+            auto &at_start = keep != nullptr ? *keep : w.at_start;
+            // Assigned in place: a path reuses the previous one's vectors.
+            at_start.resize(n_events);
+            w.seen.clear();
             ev.set_exercise_never();
-            ev.record_exercises(&seen);
+            ev.record_exercises(&w.seen);
             ev.initialize();
-            for (std::size_t i = 0; i < events_.size(); ++i)
+            for (std::size_t i = 0; i < n_events; ++i)
             {
-                at_start.push_back(ev.state());
+                at_start[i].variables = ev.variables();
+                at_start[i].payoff = ev.payoff();
                 run_event(path, i, ev);
             }
             out.never = static_cast<double>(ev.payoff());
             ev.record_exercises(nullptr);
-            for (auto &obs : seen)
+            const std::size_t n_vars = ev.variables().size();
+            // The log's rows are the opportunities' regressors, in order
+            // (ExerciseLog::add checked their count).
+            out.n_regressors = w.seen.width;
+            out.opportunities.reserve(w.seen.size());
+            out.regressors.assign(w.seen.regressors.begin(), w.seen.regressors.end());
+            // The compiled pilot's shortcuts (#685), on the evaluator's
+            // state: past the exercised event, exercise() answers false in
+            // every branch and in the never-exercised run, and only `pays`
+            // touches the payoff, so the variables and the payoff at an
+            // event's start decide the rest of the branch. It stops at the
+            // first later event where they are the never-exercised run's
+            // (its value is that run's), or where its variables are those of
+            // an earlier branch whose payoff did not move from there to the
+            // end (it pays nothing more). See exercise_pilot_compiled.
+            const bool memo = std::is_same_v<T, double> && shortcuts;
+            if (memo)
             {
-                ev.set_exercise_at(obs.event);
-                ev.restore(at_start[obs.event]);
-                for (std::size_t i = obs.event; i < events_.size(); ++i)
+                w.tail_vars.resize(n_events * n_vars);
+                w.run_vars.resize(n_events * n_vars);
+                w.run_payoffs.resize(n_events);
+                w.tail_ok.assign(n_events, 0);
+            }
+            const auto same = [n_vars](const T *x, const T *y)
+            { return n_vars == 0 || std::memcmp(x, y, n_vars * sizeof(T)) == 0; };
+            for (const std::size_t event : w.seen.events)
+            {
+                ev.set_exercise_at(event);
+                ev.restore(at_start[event]);
+                std::size_t stop = n_events;
+                bool as_never = false;
+                for (std::size_t i = event; i < n_events; ++i)
+                {
+                    if constexpr (std::is_same_v<T, double>)
+                        if (memo && i > event)
+                        {
+                            const T *v = ev.variables().data();
+                            if (std::memcmp(&ev.payoff(), &at_start[i].payoff, sizeof(T)) == 0 &&
+                                same(v, at_start[i].variables.data()))
+                            {
+                                as_never = true;
+                                stop = i;
+                                break;
+                            }
+                            if (w.tail_ok[i] && same(v, w.tail_vars.data() + i * n_vars))
+                            {
+                                stop = i;
+                                break;
+                            }
+                            std::copy_n(v, n_vars, w.run_vars.data() + i * n_vars);
+                            w.run_payoffs[i] = ev.payoff();
+                        }
                     run_event(path, i, ev);
-                out.opportunities.push_back(
-                    {obs.event, std::move(obs.regressors), static_cast<double>(ev.payoff())});
+                }
+                if constexpr (std::is_same_v<T, double>)
+                    if (memo && !as_never)
+                        // This branch's own tails that paid nothing: from
+                        // where it stopped back while its payoff stood still.
+                        for (std::size_t i = stop; i-- > event + 1;)
+                        {
+                            if (std::memcmp(&w.run_payoffs[i], &ev.payoff(), sizeof(T)) != 0)
+                                break;
+                            std::copy_n(w.run_vars.data() + i * n_vars, n_vars, w.tail_vars.data() + i * n_vars);
+                            w.tail_ok[i] = 1;
+                        }
+                out.opportunities.push_back({event, as_never ? out.never : static_cast<double>(ev.payoff())});
             }
             ev.set_exercise_policy(policy_.empty() ? nullptr : &policy_);
             return out;

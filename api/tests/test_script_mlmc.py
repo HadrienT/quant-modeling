@@ -25,6 +25,25 @@ def test_multilevel_is_the_default_under_local_vol_and_returns_its_bias(store):
     assert 0.0 <= resp.discretisation_bias <= eps / 2**0.5 * 1.0001
 
 
+def test_the_multilevel_route_steps_milstein_before_the_dates(store):
+    # #725 (WP 26 §26.5): the multilevel route under local vol takes Milstein
+    # on the steps that reach no date; the plain engine, and a request for
+    # Milstein on every step, do not.
+    ml = pricing_service.price_script(
+        _req(VANILLA, ticker="TEST", model="local_vol", n_paths=50_000)
+    )
+    assert "Milstein before the dates" in ml.diagnostics
+    off = pricing_service.price_script(
+        _req(VANILLA, ticker="TEST", model="local_vol", mlmc="off")
+    )
+    assert "Milstein" not in off.diagnostics
+    every = pricing_service.price_script(
+        _req(VANILLA, ticker="TEST", model="local_vol", milstein=True)
+    )
+    assert "Milstein before the dates" not in every.diagnostics
+    assert "Milstein)" in every.diagnostics
+
+
 def test_an_absolute_target_overrides_the_relative_one(store):
     resp = pricing_service.price_script(
         _req(VANILLA, ticker="TEST", model="local_vol", mlmc_eps=0.05, milstein=True)

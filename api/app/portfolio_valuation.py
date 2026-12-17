@@ -25,7 +25,10 @@ Desk practice, within what the stored market data allows:
 - **Daily P&L** = V(d) − V(d−1) + cash flows of d, where V is the market value
   of the holdings at the end of d and a flow is −(quantity × price + fees)
   of each trade of d: what was paid out. Summed over a portfolio's life it is
-  its total P&L (realised + unrealised, test_portfolio_valuation.py).
+  its total P&L (realised + unrealised, test_portfolio_valuation.py). A day
+  that cannot be marked has no P&L: the next marked day d carries
+  V(d) − V(a) + the flows of every calendar day in (a, d], a its last mark,
+  and says so (`pnl_since` / `day_pnl_since` = a), #173.
 - **EOD marks are computed once**: a past date's mark of an instrument is
   stored (MarkStore) and reused, as a desk keeps its official end-of-day
   marks instead of recomputing the past each time.
@@ -318,8 +321,10 @@ class MarkStore:
     #: stochastic-local vol; v4: its leverage from the floored variance; v5:
     #: the library's puts and put digitals by their closed form, WP 36 lot 4;
     #: v6: path-dependent products on the option market's forward curve, the
-    #: leverage calibrated on it, #679).
-    METHOD = 6
+    #: leverage calibrated on it, #679; v7: vanillas, digitals and futures
+    #: on that curve too, and the smile's moneyness measured at its
+    #: forwards, #687, #710).
+    METHOD = 7
 
     def __init__(self) -> None:
         self._mem: Dict[str, Dict[str, dict]] = {}
@@ -832,8 +837,10 @@ METHODOLOGY = [
             "barriers and lookbacks run on stochastic-local volatility: Heston fitted to "
             "the same surface, times a leverage that makes it reprice every vanilla of "
             "the day (Dupire local volatility where Heston cannot be fitted). Where the "
-            "chain gives the market's forwards, they step on that forward curve, as on "
-            "the Price page, not on the stored dividend yield.",
+            "chain gives the market's forwards, every one of these products reads that "
+            "forward curve, as on the Price page, not the stored dividend yield: the "
+            "vanillas, digitals and futures take their forward at expiry from it, the "
+            "others step on it, and the smile measures moneyness against it.",
             "Without a stored chain there is no smile to fit: the volatility is the "
             "underlying's realised volatility over the last 63 business days — a proxy, "
             "shown as such. It is measured over elapsed time (squared log returns "

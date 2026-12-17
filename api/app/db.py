@@ -20,6 +20,9 @@ Tables it reads:
                                 fiscal_period, form, filed, accession, frame)
   fundamentals.sec_filings    (cik, tickers, accession, form, filed, report_date,
                                 url, entity_name, sic, sic_description)
+  fundamentals.items          (cik, tickers, item, period_start, period_end,
+                                duration_days, value, concept, form, filed, accession)
+  factors.french_daily        (dataset, factor, date, value, observed_at)  K. French's library
   rates.dtcc_swap_rates       (date, product, currency, tenor_years, rate,
                                 rate_p25, rate_p75, trades)  par swap rates of the day's trades
   rates.dtcc_swaptions        (dissemination_id, report_date, action_type, event_type,
@@ -1137,6 +1140,29 @@ def french_first_vintage(
             (dataset, start, end),
         )
         return [(d, f, float(v)) for d, f, v in cur.fetchall()]
+
+
+def filing_items(
+    tickers: Sequence[str], items: Sequence[str], end: date
+) -> List[Tuple[str, str, date, int, float, str, date, str]]:
+    """Every figure of these items in a filing made on or before `end` by a
+    company one of `tickers` names, as `fundamentals.items` holds it:
+    (company tickers space-separated, item, period end, duration in days,
+    value, form, filing date, accession). A filing reports several periods
+    (the comparatives): one row each."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT tickers, item, period_end, duration_days, value, form, filed, "
+            "accession FROM fundamentals.items "
+            "WHERE string_to_array(tickers, ' ') && %s::text[] "
+            "AND item = ANY(%s) AND filed <= %s "
+            "ORDER BY filed, accession, item, period_end",
+            (list(tickers), list(items), end),
+        )
+        return [
+            (t, i, p, int(d), float(v), f, fd, a)
+            for t, i, p, d, v, f, fd, a in cur.fetchall()
+        ]
 
 
 # ── The Infrastructure page's aggregates (issue #404) ───────────────────────

@@ -6,8 +6,11 @@ import { queryKeys } from "./queryKeys";
 import type {
 	BacktestHedgingRequest,
 	BacktestRiskModelRequest,
+	BacktestScript,
+	BacktestScriptRequest,
 	BacktestTask,
 	BacktestStrategy,
+	BacktestStrategyReport,
 	BacktestStrategyRequest,
 	BacktestUniverse,
 	BacktestValidation,
@@ -45,6 +48,43 @@ export function useBacktestStrategy(request: BacktestStrategyRequest | null) {
 		queryFn: ({ signal }) =>
 			call<BacktestStrategy>(signal, (s) =>
 				api.POST("/api/backtest/strategy", {
+					body: request as BacktestStrategyRequest,
+					signal: s,
+				}),
+			),
+	});
+}
+
+/** A strategy script the user confirmed, run with the strategy route's
+ * comparison points (issue 622; null: not run yet). */
+export function useBacktestScript(request: BacktestScriptRequest | null) {
+	return useQuery<BacktestScript, ApiError>({
+		queryKey: queryKeys.backtest.script(request),
+		enabled: request != null,
+		staleTime: Infinity,
+		retry: false,
+		queryFn: ({ signal }) =>
+			call<BacktestScript>(signal, (s) =>
+				api.POST("/api/backtest/script", {
+					body: request as BacktestScriptRequest,
+					signal: s,
+				}),
+			),
+	});
+}
+
+/** The strategy report of the same request (quant-backtest B14; null: not
+ * asked for). An engine without it answers 501, `report_unavailable`. */
+export function useBacktestReport(request: BacktestStrategyRequest | null) {
+	return useQuery<BacktestStrategyReport, ApiError>({
+		queryKey: queryKeys.backtest.report(request),
+		enabled: request != null,
+		staleTime: Infinity,
+		retry: false,
+		placeholderData: keepPreviousData,
+		queryFn: ({ signal }) =>
+			call<BacktestStrategyReport>(signal, (s) =>
+				api.POST("/api/backtest/report", {
 					body: request as BacktestStrategyRequest,
 					signal: s,
 				}),

@@ -398,10 +398,6 @@ namespace quantModeling
                     throw InvalidInput("multilevel risks run under local vol (the GPU's per-path adjoint)");
                 if (risks_) // the risks per pillar of a forward curve (WP 32)
                     dm.curve_pillars = pillar_count(dm);
-                if (m->sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-                    throw LevelBeyondCapacity("multilevel QMC: level " + std::to_string(level) + " needs " +
-                                              std::to_string(m->sim_dim()) + " draws per path, more than the " +
-                                              std::to_string(sobol_detail::kMaxDimension) + " Sobol dimensions");
                 const std::string why = gpu::script_gpu_unsupported(product_.program(), dm, mats_);
                 if (!why.empty())
                     throw InvalidInput(why);
@@ -593,8 +589,7 @@ namespace quantModeling
 
         /// Why the GPU cannot take this plain run, if it cannot (empty: it
         /// can); `dm` and `mats` filled for run_on_gpu when it can.
-        std::string gpu_refusal(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model,
-                                const PricingSettings &settings, DeviceModel &dm,
+        std::string gpu_refusal(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model, DeviceModel &dm,
                                 std::vector<std::vector<Time>> &mats)
         {
             model.init(product.timeline(), product.defline());
@@ -603,10 +598,9 @@ namespace quantModeling
             if (!model.describe_device(dm))
                 return "this model runs on the CPU only (the GPU simulates Black-Scholes with a flat rate, "
                        "local vol, Heston and SLV)";
-            if (settings.mc_sampler == SamplerKind::Sobol &&
-                model.sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-                return "more draws per path than the " + std::to_string(sobol_detail::kMaxDimension) +
-                       " Sobol dimensions";
+            // No limit on the draws per path: past the Joe-Kuo table's 21 201
+            // dimensions the Sobol points are padded with Philox, on the
+            // device as on the CPU (issue #707).
             mats = discount_lists(product);
             return gpu::script_gpu_unsupported(product.program(), dm, mats);
         }
@@ -653,8 +647,8 @@ namespace quantModeling
                 return false;
             DeviceModel dm;
             std::vector<std::vector<Time>> mats;
-            return gpu_refusal(product, fine, settings, dm, mats).empty() &&
-                   gpu_refusal(product, coarse, settings, dm, mats).empty();
+            return gpu_refusal(product, fine, dm, mats).empty() &&
+                   gpu_refusal(product, coarse, dm, mats).empty();
         }
 
         /// A plain run with its discretisation bias (WP 26 §9.4): a model
@@ -780,7 +774,7 @@ namespace quantModeling
 
         DeviceModel dm;
         std::vector<std::vector<Time>> mats;
-        const std::string why = gpu_refusal(product, model, settings, dm, mats);
+        const std::string why = gpu_refusal(product, model, dm, mats);
         if (!why.empty())
         {
             if (explicit_gpu)
@@ -891,11 +885,6 @@ namespace quantModeling
             return std::nullopt;
         }
         const bool sobol = sampler == SamplerKind::Sobol;
-        if (sobol && model.sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-        {
-            why = "more draws per path than the Sobol dimensions";
-            return std::nullopt;
-        }
 
         gpu::ScriptGpuRequest req;
         req.program = &product.program();
@@ -1133,8 +1122,10 @@ namespace quantModeling
 
         // On a forward curve, its pillar shifts too (WP 32), as the tape's.
         const int P = dm.n_assets == 1 ? pillar_count(dm) : 0;
+        // Milstein before the dates (#371) steps as the model does (#725):
+        // without it the program stepped log-Euler on a Milstein model.
         const ir::PathProgram primal = ir::path_program(product.ir(), dm.kind, dm.n_assets, true, false, false, false,
-                                                        false, dm.curve.has_value(), P);
+                                                        dm.milstein_before_dates, dm.curve.has_value(), P);
         const ir::PathProgram adjoint = ir::adjoint(primal);
         const ir::PathData data =
             ir::path_data(primal.layout, dm, product.ir(), discount_lists(product), product.baseline());
@@ -1217,6 +1208,88 @@ namespace quantModeling
         }
     } // namespace
 
+    namespace
+    {
+        /// The asset index of a label `prefix` + digits + `end` ("spot[2]",
+        /// "lvol[1:"), or nullopt.
+        std::optional<std::size_t> indexed_label(const std::string &label, const std::string &prefix, char end)
+        {
+            if (label.rfind(prefix, 0) != 0)
+                return std::nullopt;
+            std::size_t at = prefix.size(), value = 0;
+            const std::size_t first = at;
+            while (at < label.size() && label[at] >= '0' && label[at] <= '9')
+                value = value * 10 + static_cast<std::size_t>(label[at++] - '0');
+            if (at == first || at >= label.size() || label[at] != end)
+                return std::nullopt;
+            return value;
+        }
+
+        /// One underlying's directions in the model's risks: its spot, and
+        /// its vol (Black-Scholes) or every point of its local-vol grid.
+        struct SecondOrderAsset
+        {
+            std::size_t spot = 0;
+            bool has_spot = false;
+            std::vector<std::size_t> vol;
+        };
+
+        /// The model's underlyings, from its labels: "spot" first (one
+        /// asset; "vol" or "lvol[i,j]"), or "spot[i]" ("vol[i]" or
+        /// "lvol[i:a,b]", issue #696). Empty when the labels have no spot.
+        /// (Vibrato differentiates the scalar risks only: no grid vega.)
+        std::vector<SecondOrderAsset> second_order_assets(const std::vector<std::string> &labels, bool vibrato)
+        {
+            std::vector<SecondOrderAsset> assets;
+            if (!labels.empty() && labels.front() == "spot")
+            {
+                SecondOrderAsset a;
+                a.has_spot = true;
+                for (std::size_t i = 0; i < labels.size(); ++i)
+                    if (labels[i] == "vol" || (!vibrato && labels[i].rfind("lvol[", 0) == 0))
+                        a.vol.push_back(i);
+                assets.push_back(std::move(a));
+                return assets;
+            }
+            const auto at = [&](std::size_t k) -> SecondOrderAsset &
+            {
+                if (assets.size() <= k)
+                    assets.resize(k + 1);
+                return assets[k];
+            };
+            for (std::size_t i = 0; i < labels.size(); ++i)
+                if (const auto k = indexed_label(labels[i], "spot[", ']'))
+                {
+                    at(*k).spot = i;
+                    at(*k).has_spot = true;
+                }
+            if (assets.empty())
+                return assets;
+            for (std::size_t i = 0; i < labels.size(); ++i)
+            {
+                std::optional<std::size_t> k = indexed_label(labels[i], "vol[", ']');
+                if (!k && !vibrato)
+                    k = indexed_label(labels[i], "lvol[", ':');
+                if (k && *k < assets.size())
+                    assets[*k].vol.push_back(i);
+            }
+            for (const SecondOrderAsset &a : assets)
+                if (!a.has_spot)
+                    return {};
+            return assets;
+        }
+
+        /// The replicates' mean and error of f(r), r over the replicates.
+        template <class F>
+        WelfordAccumulator over_replicates(std::size_t replicates, F f)
+        {
+            WelfordAccumulator acc;
+            for (std::size_t r = 0; r < replicates; ++r)
+                acc.add(f(r));
+            return acc;
+        }
+    } // namespace
+
     std::optional<ScriptSecondOrderResults> simulate_script_second_order_gpu(const ScriptedProduct<Real> &product,
                                                                              const ISimulationModel<Real> &model,
                                                                              std::size_t n_paths, std::uint64_t seed,
@@ -1236,17 +1309,18 @@ namespace quantModeling
             return std::nullopt;
         }
         const std::vector<std::string> &labels = model.parameter_labels();
-        if (labels.empty() || labels.front() != "spot")
+        const std::vector<SecondOrderAsset> assets = second_order_assets(labels, vibrato);
+        if (assets.empty())
         {
-            why = "second-order risks need a model whose first parameter is the spot";
+            why = "second-order risks need a model whose parameters include the spot of each underlying";
             return std::nullopt;
         }
-        // The vol direction: Black-Scholes's vol, or every point of a local-vol grid.
-        std::vector<std::size_t> vol_index;
-        // (Vibrato differentiates the scalar risks only: no grid vega.)
-        for (std::size_t i = 0; i < labels.size(); ++i)
-            if (labels[i] == "vol" || (!vibrato && labels[i].rfind("lvol[", 0) == 0))
-                vol_index.push_back(i);
+        const std::size_t n_assets = assets.size();
+        // Vanna and volga when every underlying has its vol direction:
+        // Black-Scholes's vol, or every point of a local-vol grid.
+        bool with_vol = true;
+        for (const SecondOrderAsset &a : assets)
+            with_vol = with_vol && !a.vol.empty();
         const auto run_bumped = [&](const std::vector<std::size_t> &which, double h) -> std::optional<AADSimulResults>
         {
             std::unique_ptr<ISimulationModel<Real>> m = model.clone();
@@ -1254,57 +1328,133 @@ namespace quantModeling
                 *m->parameters()[i] += h;
             return simulate_script_aad_gpu(product, *m, n_paths, seed, why, SamplerKind::Sobol, max_gpus, vibrato);
         };
-        const double S = *model.parameters().front();
-        const double hs = rel_spot_bump * std::abs(S);
-        const auto up = run_bumped({0}, hs);
-        if (!up)
-            return std::nullopt;
-        const auto down = run_bumped({0}, -hs);
-        if (!down)
-            return std::nullopt;
+        std::vector<double> hs(n_assets);
+        std::vector<AADSimulResults> ups, downs;
+        for (std::size_t a = 0; a < n_assets; ++a)
+        {
+            hs[a] = rel_spot_bump * std::abs(*model.parameters()[assets[a].spot]);
+            auto up = run_bumped({assets[a].spot}, hs[a]);
+            if (!up)
+                return std::nullopt;
+            auto down = run_bumped({assets[a].spot}, -hs[a]);
+            if (!down)
+                return std::nullopt;
+            ups.push_back(std::move(*up));
+            downs.push_back(std::move(*down));
+        }
 
         ScriptSecondOrderResults res;
         res.labels = labels;
-        res.spot_bump = hs;
         const std::size_t n = labels.size();
-        res.spot_row.assign(n, 0.0);
-        res.spot_row_std_errors.assign(n, 0.0);
-        for (std::size_t i = 0; i < n; ++i)
+        const char *no_replicates = "second-order risks need the first-order runs' Sobol replicates";
+        for (std::size_t a = 0; a < n_assets; ++a)
         {
-            const auto d = paired_difference(*up, *down, hs, [i](const Real *row)
-                                             { return row[i]; });
-            if (!d)
+            std::vector<Real> row(n, 0.0), row_errors(n, 0.0);
+            for (std::size_t i = 0; i < n; ++i)
             {
-                why = "second-order risks need the first-order runs' Sobol replicates";
+                const auto d = paired_difference(ups[a], downs[a], hs[a], [i](const Real *r)
+                                                 { return r[i]; });
+                if (!d)
+                {
+                    why = no_replicates;
+                    return std::nullopt;
+                }
+                row[i] = d->mean;
+                row_errors[i] = d->std_error();
+            }
+            res.spot_rows.push_back(row);
+            if (a == 0)
+            {
+                res.spot_row = std::move(row);
+                res.spot_row_std_errors = std::move(row_errors);
+            }
+        }
+        // Every run on the same replicates: their count is the first's.
+        const std::size_t replicates = ups.front().replicate_risks.size() / n;
+        for (std::size_t a = 0; a < n_assets; ++a)
+            if (ups[a].replicate_risks.size() != replicates * n || downs[a].replicate_risks.size() != replicates * n)
+            {
+                why = no_replicates;
                 return std::nullopt;
             }
-            res.spot_row[i] = d->mean;
-            res.spot_row_std_errors[i] = d->std_error();
-        }
-        res.gamma = res.spot_row[0];
-        res.gamma_std_error = res.spot_row_std_errors[0];
-        const auto vega = [&](const Real *row)
+        // The cross term of a and b: bump a read on delta b, bump b read on
+        // delta a -- the same quantity, so their mean, replicate by
+        // replicate on the same Sobol points (its error the replicates').
+        const auto bumped_on = [&](std::size_t a, std::size_t k, std::size_t r)
         {
-            double v = 0.0;
-            for (std::size_t i : vol_index)
-                v += row[i];
-            return v;
+            return (ups[a].replicate_risks[r * n + k] - downs[a].replicate_risks[r * n + k]) / (2.0 * hs[a]);
         };
-        if (!vol_index.empty())
+        res.gamma_matrix.assign(n_assets * n_assets, 0.0);
+        res.gamma_matrix_std_errors.assign(n_assets * n_assets, 0.0);
+        for (std::size_t a = 0; a < n_assets; ++a)
+            for (std::size_t b = 0; b < n_assets; ++b)
+            {
+                double value, error;
+                if (a == b)
+                {
+                    value = res.spot_rows[a][assets[a].spot];
+                    const auto d = paired_difference(ups[a], downs[a], hs[a],
+                                                     [&](const Real *r)
+                                                     { return r[assets[a].spot]; });
+                    error = d->std_error();
+                }
+                else
+                {
+                    const WelfordAccumulator c = over_replicates(
+                        replicates, [&](std::size_t r)
+                        { return 0.5 * (bumped_on(a, assets[b].spot, r) + bumped_on(b, assets[a].spot, r)); });
+                    value = c.mean;
+                    error = c.std_error();
+                }
+                res.gamma_matrix[a * n_assets + b] = value;
+                res.gamma_matrix_std_errors[a * n_assets + b] = error;
+            }
+        res.gamma = res.spot_row[assets[0].spot];
+        res.gamma_std_error = res.spot_row_std_errors[assets[0].spot];
+        for (const SecondOrderAsset &a : assets)
+            res.spot_labels.push_back(labels[a.spot]);
+        res.spot_bump = hs[0];
+        res.spot_bumps = hs;
+        if (with_vol)
         {
-            const auto vanna = paired_difference(*up, *down, hs, vega);
-            res.vanna = vanna->mean;
-            res.vanna_std_error = vanna->std_error();
-            const auto vup = run_bumped(vol_index, vol_bump);
-            const auto vdown = vup ? run_bumped(vol_index, -vol_bump) : std::nullopt;
-            if (!vup || !vdown)
-                return std::nullopt;
-            const auto volga = paired_difference(*vup, *vdown, vol_bump, vega);
-            res.volga = volga->mean;
-            res.volga_std_error = volga->std_error();
+            for (std::size_t a = 0; a < n_assets; ++a)
+            {
+                const std::vector<std::size_t> &vol_index = assets[a].vol;
+                const auto vega = [&](const Real *row)
+                {
+                    double v = 0.0;
+                    for (std::size_t i : vol_index)
+                        v += row[i];
+                    return v;
+                };
+                const auto vanna = paired_difference(ups[a], downs[a], hs[a], vega);
+                const auto vup = run_bumped(vol_index, vol_bump);
+                const auto vdown = vup ? run_bumped(vol_index, -vol_bump) : std::nullopt;
+                if (!vup || !vdown)
+                    return std::nullopt;
+                const auto volga = paired_difference(*vup, *vdown, vol_bump, vega);
+                if (!volga)
+                {
+                    why = no_replicates;
+                    return std::nullopt;
+                }
+                res.vannas.push_back(vanna->mean);
+                res.vanna_std_errors.push_back(vanna->std_error());
+                res.volgas.push_back(volga->mean);
+                res.volga_std_errors.push_back(volga->std_error());
+            }
             res.vol_bump = vol_bump;
+            // The scalars: one underlying's only (several have a vanna each).
+            if (n_assets == 1)
+            {
+                res.vanna = res.vannas[0];
+                res.vanna_std_error = res.vanna_std_errors[0];
+                res.volga = res.volgas[0];
+                res.volga_std_error = res.volga_std_errors[0];
+            }
         }
-        const bool grid = vol_index.size() > 1;
+        const bool grid = assets[0].vol.size() > 1;
+        const std::string each = n_assets > 1 ? " each underlying's" : "";
         std::ostringstream method;
         if (vibrato)
             method << "Vibrato on the GPU: each path pathwise up to the last step and a likelihood ratio over it, "
@@ -1312,14 +1462,20 @@ namespace quantModeling
                       "risks, spot +-"
                    << rel_spot_bump * 100.0 << " %";
         else
-            method << "bump on the adjoint: central differences of the GPU's first-order risks, spot +-"
+            method << "bump on the adjoint: central differences of the GPU's first-order risks," << each << " spot +-"
                    << rel_spot_bump * 100.0 << " %";
-        if (!vol_index.empty())
-            method << ", vol +-" << vol_bump * 1e4 << " bp" << (grid ? " (a parallel shift of the local-vol grid)" : "");
+        if (with_vol)
+            method << "," << each << " vol +-" << vol_bump * 1e4 << " bp"
+                   << (grid ? (n_assets > 1 ? " (a parallel shift of its local-vol grid)"
+                                            : " (a parallel shift of the local-vol grid)")
+                            : "");
+        if (n_assets > 1)
+            method << ", " << 4 * n_assets / (with_vol ? 1 : 2)
+                   << " runs; a cross gamma is the mean of its two estimates (bump i on delta j, bump j on delta i)";
         method << ", each pair on the same Sobol points (the error is the " << kAadRqmcReplicates
                << " replicates' spread)";
         res.method = method.str();
-        res.diagnostics = up->diagnostics;
+        res.diagnostics = ups.front().diagnostics;
         return res;
     }
 
@@ -1343,8 +1499,12 @@ namespace quantModeling
             // step's bridge factor is the step's, which it would not move.
             if (ir.has_bridge)
                 return "survivalAbove() / survivalBelow() are not covered by Vibrato: tick fuzzy";
+            // Several underlyings (issue #696): the bump on the adjoint takes
+            // them once the comparison is smoothed.
             if (dm.n_assets != 1)
-                return "Vibrato covers one underlying";
+                return "the payoff jumps where the script compares the spots, and Vibrato (which takes such a jump) "
+                       "covers one underlying: with the comparison smoothed (fuzzy, on the Scripting page) the bump on the "
+                       "adjoint gives the gamma matrix";
             // Vibrato's weight is Z / s, s the last step's standard deviation.
             // Under Heston and SLV, s = sqrt(v dt) with a variance that comes
             // near 0 (always so when Feller's condition fails): E[1 / s]
@@ -1396,7 +1556,8 @@ namespace quantModeling
             return std::nullopt;
 
         const ir::PathProgram primal =
-            ir::path_program(product.ir(), dm.kind, 1, true, true, false, false, false, dm.curve.has_value());
+            ir::path_program(product.ir(), dm.kind, 1, true, true, false, false, dm.milstein_before_dates,
+                             dm.curve.has_value());
         const ir::PathLayout &l = primal.layout;
         const int K = l.n_risks;
         std::vector<std::int32_t> dirs(static_cast<std::size_t>(K));

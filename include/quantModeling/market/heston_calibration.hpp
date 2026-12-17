@@ -100,7 +100,7 @@ namespace quantModeling
     struct HestonCalibration
     {
         HestonParams params;
-        calibration::CalibrationReport report; ///< the winning start's LM report (vega-scaled residuals)
+        calibration::CalibrationReport report; ///< the winning start's LM report (vega-scaled residuals; iterations over scouting + continuation)
         Real iv_rmse = 0.0;                    ///< exact implied-vol RMSE, vol points
         Real iv_worst = 0.0;                   ///< exact worst |implied-vol error|, vol points
         std::size_t n_quotes = 0;
@@ -148,6 +148,10 @@ namespace quantModeling
      * whatever the curve, so the curve only enters through them. The same
      * starts, settings and report as calibrate_heston; rho_{S,v} stays in
      * the interval spot_variance_correlation_interval allows (less 1e-3).
+     * With rates.approximation = H1Linear (the default), the multi-start
+     * search runs on H1-HW and Levenberg-Marquardt then polishes its
+     * winner on the linear stand-in, which prices every quote of the
+     * result; the report's iterations and wall time cover both stages.
      */
     HestonCalibration calibrate_heston_hull_white(
         std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,

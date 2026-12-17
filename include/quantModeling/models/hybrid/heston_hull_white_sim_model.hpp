@@ -55,11 +55,28 @@ namespace quantModeling
          *    quadratic branch and (1 - p) sqrt(pi / beta) / 2 on the
          *    exponential one.
          *
-         * Both are tabulated on log(1 + s), s = sqrt(V) / (xi sqrt(dt)), 256
-         * cells up to s = 100, linearly interpolated. Past s = 100 (V far
-         * above xi^2 dt, where v moves by its drift and its noise is a 1/s^2
-         * correction) both come in closed form from the mean path m(u) =
-         * theta + (V - theta) e^{-kappa u} instead:
+         * Both are tabulated on log(1 + s / s0), s = sqrt(V) / (xi sqrt(dt)),
+         * s0 = 0.03, 256 cells up to s = 100, linearly interpolated, except
+         * across QE's switch of branch: where psi = s2 / m^2 crosses psi_c
+         * (once, psi falling in V; only when xi^2 / (2 kappa theta) > psi_c)
+         * the law of V' changes with its first two moments kept, so E[V' z_v]
+         * and E sqrt(V') jump: the table keeps both branches' factors at the
+         * switch, and the cell that holds it interpolates between a node and
+         * the limit on s's side. Both choices measured 2026-12-17 against
+         * the step itself (QE's map integrated by quadrature, in
+         * testHestonHullWhite's CouplingTableMatchesTheOneStepMomentsOfQe):
+         * on log(1 + s) with the switch interpolated, the factors erred by
+         * up to 1.7 % (copula, at the switch) and 5.3 % (trapezoid, s < 0.02,
+         * where it falls from 1.9 to 1.2) on BENCHOP-SLV problem 3, 4.4 % at
+         * xi = 0.5, kappa = 1.5 and 38 % at xi = 2; now 0.023 %, 0.014 %,
+         * 0.006 % and 0.27 %, for the same build time. Prices hardly felt
+         * it: on the same paths a 10-year put near 32 (xi = 1 and 2) moved by
+         * 0.001 at most at dt <= 0.3125, 0.005 at dt = 2.5, the states near 0
+         * weighing little.
+         *
+         * Past s = 100 (V far above xi^2 dt, where v moves by its drift and
+         * its noise is a 1/s^2 correction) both come in closed form from the
+         * mean path m(u) = theta + (V - theta) e^{-kappa u} instead:
          *   int_0^dt sqrt(m(u)) du = sqrt(theta) dt + (2/kappa) (sqrt(V) - sqrt(m(dt))
          *                            + sqrt(theta) ln((sqrt(m(dt)) + sqrt(theta)) / (sqrt(V) + sqrt(theta)))),
          * E sqrt(V') ~ sqrt(m(dt)), and E[V' z_v] ~ sqrt(s2 dt) (QE's
@@ -71,8 +88,20 @@ namespace quantModeling
         {
             static constexpr std::size_t kPoints = 256;
             static constexpr double kSMax = 100.0;
+            static constexpr double kS0 = 0.03; ///< the grid's scale in s: cells graded towards 0
+            static constexpr std::size_t kNoJump = static_cast<std::size_t>(-1);
             double inv_scale = 0.0; ///< 1 / (xi sqrt(dt))
             double kappa = 0.0, theta = 0.0, dt = 0.0, ekt = 0.0;
+            double jump_s = -1.0;                             ///< s at QE's switch of branch, or -1 (none on the table)
+            double jump_pos = 0.0;                            ///< its position on the grid
+            std::size_t jump_cell = kNoJump;                  ///< the cell that holds it
+            std::array<double, 2> jump_below{}, jump_above{}; ///< (copula, trapezoid)'s limits at it
+
+            /// A point's position on the grid, log(1 + s / s0) in cell widths.
+            static double grid_pos(double s)
+            {
+                return std::log1p(s / kS0) / std::log1p(kSMax / kS0) * static_cast<double>(kPoints);
+            }
             std::array<double, kPoints + 1> copula{}, trapezoid{};
 
             /// The two factors past the table, from the mean path (see above).
@@ -94,8 +123,25 @@ namespace quantModeling
                 const double s = std::sqrt(v) * inv_scale;
                 if (!(s <= kSMax))
                     return drift_factors(v, copula_out, trapezoid_out);
-                const double pos = std::log1p(s) / std::log1p(kSMax) * static_cast<double>(kPoints);
+                const double pos = grid_pos(s);
                 const std::size_t i = std::min(static_cast<std::size_t>(pos), kPoints - 1);
+                if (i == jump_cell) // never across the switch: to its limit on s's side
+                {
+                    const double x0 = static_cast<double>(i), x1 = x0 + 1.0;
+                    const auto line = [](double xa, double ya, double xb, double yb, double x)
+                    { return xb > xa ? ya + (x - xa) / (xb - xa) * (yb - ya) : ya; };
+                    if (pos < jump_pos)
+                    {
+                        copula_out = line(x0, copula[i], jump_pos, jump_below[0], pos);
+                        trapezoid_out = line(x0, trapezoid[i], jump_pos, jump_below[1], pos);
+                    }
+                    else
+                    {
+                        copula_out = line(jump_pos, jump_above[0], x1, copula[i + 1], pos);
+                        trapezoid_out = line(jump_pos, jump_above[1], x1, trapezoid[i + 1], pos);
+                    }
+                    return;
+                }
                 const double f = pos - static_cast<double>(i);
                 copula_out = copula[i] + f * (copula[i + 1] - copula[i]);
                 trapezoid_out = trapezoid[i] + f * (trapezoid[i + 1] - trapezoid[i]);
@@ -128,11 +174,44 @@ namespace quantModeling
                 tab.theta = th;
                 tab.dt = dt;
                 tab.ekt = ekt;
-                constexpr double inv_sqrt2pi = 0.39894228040143267794;
-                for (std::size_t j = 0; j <= kPoints; ++j)
+                // QE's switch of branch: psi(V) = s2 / m^2 falls in V (its
+                // derivative is -xi^2 ekt^2 (1 - ekt) V / (kappa m^3)), from
+                // xi^2 / (2 kappa theta) at V = 0, so it crosses psi_c once at
+                // most; found by bisection.
+                const auto psi_of = [&](double V)
                 {
-                    const double sv = // sqrt(V), log(1 + s) on a uniform grid
-                        scale * std::expm1(std::log1p(kSMax) * static_cast<double>(j) / static_cast<double>(kPoints));
+                    const double m = th + (V - th) * ekt;
+                    return (V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k)) / (m * m);
+                };
+                if (psi_of(0.0) > mc::qe_psi_c())
+                {
+                    double lo = 0.0, hi = th;
+                    while (psi_of(hi) > mc::qe_psi_c())
+                        hi *= 2.0;
+                    for (int it = 0; it < 200 && hi - lo > 1e-15 * hi; ++it)
+                    {
+                        const double mid = 0.5 * (lo + hi);
+                        (psi_of(mid) > mc::qe_psi_c() ? lo : hi) = mid;
+                    }
+                    const double s_c = std::sqrt(hi) / scale;
+                    if (s_c < kSMax)
+                    {
+                        tab.jump_s = s_c;
+                        tab.jump_pos = grid_pos(s_c);
+                        tab.jump_cell = std::min(static_cast<std::size_t>(tab.jump_pos), kPoints - 1);
+                    }
+                }
+                constexpr double inv_sqrt2pi = 0.39894228040143267794;
+                // The two factors at sqrt(V) = sv, on QE's branch at V, or on
+                // the one asked for (the limits at the switch).
+                enum class Branch
+                {
+                    Auto,
+                    Quadratic,
+                    Exponential
+                };
+                const auto factors = [&](double sv, Branch branch, double &copula_out, double &trapezoid_out)
+                {
                     const double V = sv * sv;
                     // M dt = int_0^dt E sqrt(v_u) du, u = dt w^2.
                     const double M = gl([&](double w)
@@ -143,7 +222,7 @@ namespace quantModeling
                     const double s2 = V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k);
                     const double psi = s2 / (m * m);
                     double cov_z = 0.0, mean_sqrt = 0.0;
-                    if (psi <= mc::qe_psi_c())
+                    if (branch == Branch::Quadratic || (branch == Branch::Auto && psi <= mc::qe_psi_c()))
                     {
                         const double inv = 1.0 / psi;
                         const double b2 = 2.0 * inv - 1.0 + std::sqrt(2.0 * inv) * std::sqrt(2.0 * inv - 1.0);
@@ -167,9 +246,22 @@ namespace quantModeling
                         cov_z = hp / beta;
                         mean_sqrt = (1.0 - p) * 0.5 * std::sqrt(3.14159265358979323846 / beta);
                     }
-                    tab.copula[j] = cov_z > 0.0 ? xi * M * std::sqrt(dt) / ((1.0 + 0.5 * k * dt) * cov_z) : 1.0;
+                    copula_out = cov_z > 0.0 ? xi * M * std::sqrt(dt) / ((1.0 + 0.5 * k * dt) * cov_z) : 1.0;
                     const double trap = 0.5 * (sv + mean_sqrt);
-                    tab.trapezoid[j] = trap > 0.0 ? M / trap : 1.0;
+                    trapezoid_out = trap > 0.0 ? M / trap : 1.0;
+                };
+                for (std::size_t j = 0; j <= kPoints; ++j)
+                {
+                    const double sv = // sqrt(V), log(1 + s / s0) on a uniform grid
+                        scale * kS0 *
+                        std::expm1(std::log1p(kSMax / kS0) * static_cast<double>(j) / static_cast<double>(kPoints));
+                    factors(sv, Branch::Auto, tab.copula[j], tab.trapezoid[j]);
+                }
+                if (tab.jump_cell != kNoJump)
+                {
+                    const double sv = tab.jump_s * scale; // below it psi > psi_c: the exponential branch
+                    factors(sv, Branch::Exponential, tab.jump_below[0], tab.jump_below[1]);
+                    factors(sv, Branch::Quadratic, tab.jump_above[0], tab.jump_above[1]);
                 }
                 return tab;
             }
@@ -286,13 +378,21 @@ namespace quantModeling
      *    (√V + √V')/2 scaled to the exact mean of ∫√v / dt given V (the
      *    trapezoid alone is biased low by up to 30 % near 0, √ being concave
      *    there). L² is capped at (1 − ρ_{S,v}²) m₂, which keeps the total
-     *    variance, hence the martingale correction.
+     *    variance, hence the martingale correction. A guard: the plain
+     *    trapezoids satisfy m₁² ≤ m₂ (Cauchy-Schwarz), and the factor (up
+     *    to 1.9 near 0) breaks it only where V and V' are both near 0; on
+     *    BENCHOP-SLV problem 3 at ρ_{S,v} = 0, ρ_{S,r} = −0.5, ρ_{v,r} = 0.5
+     *    (β = −0.58, the case it would weigh most on) it bound on none of
+     *    8e9 steps (issue 722).
      * The ratio also carries the (1 + κ dt / 2) through which the spot reads
      * ∫√v dW_v from (V' − V) / ξ. With the corrections the error of the
      * at-the-money put against dt = 1/32 is 0.209, 0.125, 0.060, 0.027 at
      * dt = 2.5, 1.25, 0.625, 0.3125 (2^22 paths): a log-log slope of 0.99,
      * first order (testHestonHullWhite.cpp); at dt = 0.625 the error fell
-     * from ~0.28 to 0.06. With ρ_{S,r} = ρ_{v,r} = 0
+     * from ~0.28 to 0.06. At ρ_{S,v} = 0 (issue 722) the successive level
+     * differences are 0.0179, 0.0117, 0.0061, 0.0021 from dt = 0.3125 to
+     * 0.039 (Rao-Blackwellised coupled levels, conditional_terminal_law):
+     * first order too. With ρ_{S,r} = ρ_{v,r} = 0
      * there is no cross term, no table, and only QE's own error remains
      * (BENCHOP-SLV problem 3, reproduced within the noise).
      *
@@ -455,33 +555,12 @@ namespace quantModeling
                 const Step &st = steps_[k];
                 const double *z = gaussians.data() + kDraws * k;
                 const double z_v = z[0], z_rp = z[1], z_o = z[2], z_x = z[3], z_i = z[4];
-                // ΔW_r / √dt = c z_v + s z_r⊥, c = ρ_{v,r} × the copula's
-                // correction at V (a function of the past: ΔW_r stays an exact
-                // standard normal, independent of the past).
-                double copula = 1.0, trapezoid = 1.0;
-                if (st.table != kNoTable)
-                    tables_[st.table]->lookup(v, copula, trapezoid);
-                const double c = std::clamp(rho_vr_ * copula, -1.0, 1.0);
-                const double s_r = std::sqrt(std::max(0.0, 1.0 - c * c));
-                const double z_w = c * z_v + s_r * z_rp;
+                const VarianceStep vs = variance_step(st, v, z_v);
+                const double z_w = vs.c * z_v + vs.s_r * z_rp;
                 const double I_step = x * st.G_step + st.mean_I + st.i_w * z_w + st.i_x * z_x + st.i_i * z_i;
                 x = x * st.decay + st.mean_x + st.x_w * z_w + st.x_x * z_x;
                 I += I_step;
-                const double v_start = v;
-                double mean = 0.0, sd = 0.0; // sd² = (1 − ρ_{S,v}²) dt m2, rebuilt below
-                mc::qe_variance_step(heston_, 1.0, 0.0, q_, v, st.dt, z_v, mean, sd);
-                // The spot's part independent of v, β ∫√v dW_r⊥ + γ ∫√v dW_⊥, given
-                // (V, V'): Gaussian of variance (β² + γ²) m2 dt = sd², m2 = Andersen's
-                // trapezoid of ∫v / dt, and of covariance β s_vr ∫√v du with ΔW_r,
-                // m1 ≈ ∫√v / dt the trapezoid scaled to its exact mean given V.
-                const double m2 = 0.5 * (v_start + v);
-                const double m1 = trapezoid * 0.5 * (std::sqrt(v_start) + std::sqrt(v));
-                const double total = (1.0 - heston_.rho * heston_.rho) * m2;
-                double load = s_r > 0.0 ? beta_ * s_vr_ * m1 / s_r : 0.0; // on z_r⊥
-                if (load * load > total)
-                    load = std::copysign(std::sqrt(total), load);
-                const double own = std::sqrt(std::max(0.0, total - load * load));
-                log_s += (log_p_prev - st.log_p) + I_step + mean + st.sqdt * (load * z_rp + own * z_o);
+                log_s += (log_p_prev - st.log_p) + I_step + vs.mean + st.sqdt * (vs.load * z_rp + vs.own * z_o);
                 log_p_prev = st.log_p;
                 if (carry_) // −∫_s^t q_c: deterministic, exact on the grid
                     log_s += st.log_c - log_c_prev;
@@ -492,6 +571,101 @@ namespace quantModeling
                     write_event(static_cast<std::size_t>(e), sim_timeline_[k], s0_ * std::exp(log_s), v, x, I,
                                 st.log_p, st.y, path);
             }
+        }
+
+        /**
+         * The law at the grid's last date given the variance's draws only
+         * (issue 722). Given z_v on every step, the scheme's other draws
+         * enter linearly: Y = ln(S_T / (S0 B_T)) and Z = −∫_0^T r are jointly
+         * Gaussian, with the moments below (exact for the scheme, by a
+         * 3 × 3 covariance recursion on (Y, Z, x)), and 1 / B_T = P(0, T) e^Z.
+         * An option on S_T paid at T is then a Margrabe exchange of
+         * lognormals given the variance path: a Rao-Blackwellised estimator
+         * of the scheme's own price (see conditional_option), whose noise is
+         * the variance path's alone, and whose coupled levels (the coarse
+         * draw the normalised sum of two fine ones) measure the weak order
+         * at a fraction of the paths a full simulation needs. For tests
+         * and benchmarks; pricing goes through generate_path.
+         */
+        struct ConditionalLaw
+        {
+            double mean_y = 0.0, var_y = 0.0, mean_z = 0.0, var_z = 0.0, cov_yz = 0.0;
+            double discount = 1.0; ///< P(0, T)
+            /// The variance path's own: V_T and Andersen's trapezoid of ∫_0^T v,
+            /// whose expectations are known (QE matches E[V'] exactly), as
+            /// control variates.
+            double variance = 0.0, integrated_variance = 0.0;
+        };
+
+        /// variance_draws: one z_v per step of sim_timeline() (after init).
+        ConditionalLaw conditional_terminal_law(std::span<const double> variance_draws) const
+        {
+            if (variance_draws.size() != steps_.size())
+                throw InvalidInput("heston_hull_white: conditional_terminal_law needs one draw per step");
+            double x = 0.0, v = heston_.v0;
+            ConditionalLaw law;
+            double C[3][3] = {}; // covariance of the Gaussian parts of (Y, Z, x)
+            double log_c_prev = 0.0;
+            for (std::size_t k = 0; k < steps_.size(); ++k)
+            {
+                const Step &st = steps_[k];
+                const double z_v = variance_draws[k];
+                const double v_start = v;
+                const VarianceStep vs = variance_step(st, v, z_v);
+                law.integrated_variance += 0.5 * (v_start + v) * st.dt;
+                // The means: z_v's parts of ΔW_r, x's past mean.
+                law.mean_z -= x * st.G_step + st.mean_I + st.i_w * vs.c * z_v;
+                x = x * st.decay + st.mean_x + st.x_w * vs.c * z_v;
+                law.mean_y += vs.mean + (st.log_c - log_c_prev);
+                log_c_prev = st.log_c;
+                // (Y, Z, x) <- A (Y, Z, x) + B (z_r⊥, z_x, z_I, z_⊥).
+                const double A[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, -st.G_step}, {0.0, 0.0, st.decay}};
+                const double B[3][4] = {{st.sqdt * vs.load, 0.0, 0.0, st.sqdt * vs.own},
+                                        {-st.i_w * vs.s_r, -st.i_x, -st.i_i, 0.0},
+                                        {st.x_w * vs.s_r, st.x_x, 0.0, 0.0}};
+                double next[3][3];
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        double acc = 0.0;
+                        for (int a = 0; a < 3; ++a)
+                            for (int b = 0; b < 3; ++b)
+                                acc += A[i][a] * C[a][b] * A[j][b];
+                        for (int e = 0; e < 4; ++e)
+                            acc += B[i][e] * B[j][e];
+                        next[i][j] = acc;
+                    }
+                std::copy(&next[0][0], &next[0][0] + 9, &C[0][0]);
+            }
+            law.var_y = C[0][0];
+            law.var_z = C[1][1];
+            law.cov_yz = C[0][1];
+            law.discount = steps_.empty() ? 1.0 : std::exp(steps_.back().log_p);
+            law.variance = v;
+            return law;
+        }
+
+        /// E[(φ (S_T − K))^+ / B_T | variance draws], φ = +1 call, −1 put:
+        /// Margrabe on (S0 e^Y, K P e^Z).
+        Real conditional_option(std::span<const double> variance_draws, Real strike, bool call) const
+        {
+            return conditional_option(conditional_terminal_law(variance_draws), strike, call);
+        }
+
+        /// The same from a law conditional_terminal_law returned.
+        Real conditional_option(const ConditionalLaw &law, Real strike, bool call) const
+        {
+            const double fs = std::log(s0_) + law.mean_y + 0.5 * law.var_y; // ln E[S_T / B_T | ·]
+            const double fk = std::log(strike * law.discount) + law.mean_z + 0.5 * law.var_z;
+            const double s2 = std::max(law.var_y + law.var_z - 2.0 * law.cov_yz, 0.0);
+            const double phi = call ? 1.0 : -1.0;
+            if (s2 <= 0.0)
+                return std::max(phi * (std::exp(fs) - std::exp(fk)), 0.0);
+            const double sd = std::sqrt(s2);
+            const double d1 = (fs - fk + 0.5 * s2) / sd, d2 = d1 - sd;
+            const auto N = [](double z)
+            { return 0.5 * std::erfc(-z * 0.70710678118654752440); };
+            return phi * (std::exp(fs) * N(phi * d1) - std::exp(fk) * N(phi * d2));
         }
 
         std::unique_ptr<ISimulationModel<Real>> clone() const override
@@ -514,6 +688,48 @@ namespace quantModeling
       private:
         static constexpr std::size_t kDraws = 5;
         static constexpr std::size_t kNoTable = static_cast<std::size_t>(-1);
+
+        struct Step;
+        /// What a step's variance draw decides (variance_step).
+        struct VarianceStep
+        {
+            double c = 0.0, s_r = 1.0; ///< ΔW_r / √dt = c z_v + s_r z_r⊥
+            double mean = 0.0;         ///< the log-spot's drift over the step, ∫ r aside
+            double load = 0.0;         ///< the spot's loading on z_r⊥, times √dt
+            double own = 0.0;          ///< and on z_⊥
+        };
+
+        /// One step of the variance from v (updated to V') on the draw z_v,
+        /// and what it fixes of the other draws' coefficients: shared by
+        /// generate_path and conditional_terminal_law.
+        VarianceStep variance_step(const Step &st, double &v, double z_v) const
+        {
+            VarianceStep out;
+            // ΔW_r / √dt = c z_v + s z_r⊥, c = ρ_{v,r} × the copula's
+            // correction at V (a function of the past: ΔW_r stays an exact
+            // standard normal, independent of the past).
+            double copula = 1.0, trapezoid = 1.0;
+            if (st.table != kNoTable)
+                tables_[st.table]->lookup(v, copula, trapezoid);
+            out.c = std::clamp(rho_vr_ * copula, -1.0, 1.0);
+            out.s_r = std::sqrt(std::max(0.0, 1.0 - out.c * out.c));
+            const double v_start = v;
+            double sd = 0.0; // sd² = (1 − ρ_{S,v}²) dt m2, rebuilt below
+            mc::qe_variance_step(heston_, 1.0, 0.0, q_, v, st.dt, z_v, out.mean, sd);
+            // The spot's part independent of v, β ∫√v dW_r⊥ + γ ∫√v dW_⊥, given
+            // (V, V'): Gaussian of variance (β² + γ²) m2 dt = sd², m2 = Andersen's
+            // trapezoid of ∫v / dt, and of covariance β s_vr ∫√v du with ΔW_r,
+            // m1 ≈ ∫√v / dt the trapezoid scaled to its exact mean given V.
+            const double m2 = 0.5 * (v_start + v);
+            const double m1 = trapezoid * 0.5 * (std::sqrt(v_start) + std::sqrt(v));
+            const double total = (1.0 - heston_.rho * heston_.rho) * m2;
+            double load = out.s_r > 0.0 ? beta_ * s_vr_ * m1 / out.s_r : 0.0; // on z_r⊥
+            if (load * load > total)
+                load = std::copysign(std::sqrt(total), load);
+            out.load = load;
+            out.own = std::sqrt(std::max(0.0, total - load * load));
+            return out;
+        }
 
         struct Step
         {

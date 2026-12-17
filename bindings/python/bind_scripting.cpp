@@ -252,7 +252,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              const std::vector<double> &forward_times, const std::vector<double> &forwards,
                              const std::vector<double> &forward_dfs,
                              const std::vector<double> &carry_times,
-                             const std::vector<double> &carry_dfs)
+                             const std::vector<double> &carry_dfs, bool milstein_before_dates)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -312,6 +312,17 @@ static py::dict price_script(const std::string &script, double spot, double rate
     spec.max_dt = max_dt;
     // WP 26 P4b: the Milstein step under local vol (CPU only).
     spec.milstein = milstein;
+    // WP 26 §26.5, #725: Milstein on the steps that reach no date, a step
+    // ending at each of the grid's maturity jumps. One underlying, and not
+    // with the Milstein step everywhere; the route sets it, see below for
+    // early exercise.
+    if (milstein_before_dates && (model != "local_vol" || spots.size() > 1 || milstein))
+        throw InvalidInput("price_script: milstein_before_dates is for model 'local_vol' on one underlying, "
+                           "without milstein");
+    // Early exercise has no multilevel (each level would need its own rule):
+    // it keeps the plain engine's log-Euler, as before #725.
+    spec.milstein_before_dates =
+        milstein_before_dates && !ScriptedProduct<Real>(script, ctx, script_settings, fixings).has_exercise();
     if (variance_scheme != "euler" && variance_scheme != "qe")
         throw InvalidInput("variance_scheme must be 'euler' or 'qe'");
     spec.variance_scheme = variance_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
@@ -375,7 +386,10 @@ static py::dict price_script(const std::string &script, double spot, double rate
     else if (model == "local_vol")
     {
         kind = scripting::ModelKind::LocalVolSurface;
-        model_note = " | model local_vol (" + grid + " surface, " + steps + ")";
+        model_note = " | model local_vol (" + grid + " surface, " + steps +
+                     (spec.milstein_before_dates ? ", Milstein before the dates" : spec.milstein ? ", Milstein"
+                                                                                                 : "") +
+                     ")";
     }
     else if (model == "rough_bergomi")
     {
@@ -660,15 +674,45 @@ static py::dict price_script(const std::string &script, double spot, double rate
             py::dict greeks = out["greeks"].cast<py::dict>();
             if (so)
             {
-                greeks["gamma"] = so->gamma;
-                greeks["gamma_std_error"] = so->gamma_std_error;
-                if (so->vanna)
+                const std::size_t n_assets = so->spot_labels.size();
+                // One underlying: the greeks' gamma, vanna and volga, as
+                // before. Several (issue #696): no single gamma -- the
+                // second-order block below carries the matrix.
+                if (n_assets <= 1)
                 {
-                    greeks["vanna"] = *so->vanna;
-                    greeks["vanna_std_error"] = *so->vanna_std_error;
-                    greeks["volga"] = *so->volga;
-                    greeks["volga_std_error"] = *so->volga_std_error;
+                    greeks["gamma"] = so->gamma;
+                    greeks["gamma_std_error"] = so->gamma_std_error;
+                    if (so->vanna)
+                    {
+                        greeks["vanna"] = *so->vanna;
+                        greeks["vanna_std_error"] = *so->vanna_std_error;
+                        greeks["volga"] = *so->volga;
+                        greeks["volga_std_error"] = *so->volga_std_error;
+                    }
                 }
+                const auto matrix = [n_assets](const std::vector<Real> &flat)
+                {
+                    py::list rows;
+                    for (std::size_t a = 0; a < n_assets; ++a)
+                        rows.append(py::cast(std::vector<Real>(flat.begin() + static_cast<std::ptrdiff_t>(a * n_assets),
+                                                               flat.begin() +
+                                                                   static_cast<std::ptrdiff_t>((a + 1) * n_assets))));
+                    return rows;
+                };
+                py::dict block;
+                block["labels"] = so->spot_labels;
+                block["gamma"] = matrix(so->gamma_matrix);
+                block["gamma_std_error"] = matrix(so->gamma_matrix_std_errors);
+                block["spot_bumps"] = so->spot_bumps;
+                if (!so->vannas.empty())
+                {
+                    block["vanna"] = so->vannas;
+                    block["vanna_std_error"] = so->vanna_std_errors;
+                    block["volga"] = so->volgas;
+                    block["volga_std_error"] = so->volga_std_errors;
+                    block["vol_bump"] = so->vol_bump;
+                }
+                out["second_order"] = block;
                 out["second_order_method"] = so->method;
             }
             else
@@ -833,6 +877,12 @@ static py::dict validate_script(const std::string &script,
     analysis["knock_out"] = a.knock_out;
     analysis["knock_outs_on_thresholds"] = a.knock_outs_on_thresholds;
     analysis["path_dependent"] = a.path_dependent;
+    // The flags a fuzzy run tests in the `if` that resets them, by name
+    // (#752): the API warns when the request runs fuzzy.
+    py::list self_referencing;
+    for (const std::size_t slot : a.fuzzy_self_referencing_flags)
+        self_referencing.append(product.variable_names().at(slot));
+    analysis["fuzzy_self_referencing_flags"] = self_referencing;
 
     // The flows the past events paid (undiscounted, at their dates): an
     // expired product's settlement (WP 36).
@@ -911,6 +961,7 @@ void register_scripting(py::module_ &m)
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
           py::arg("forward_dfs") = std::vector<double>{},
           py::arg("carry_times") = std::vector<double>{}, py::arg("carry_dfs") = std::vector<double>{},
+          py::arg("milstein_before_dates") = false,
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. terms_as_parameters: the script's numbers "
           "are a product's terms (a library product), read as data by the GPU's "

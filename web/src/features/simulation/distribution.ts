@@ -6,6 +6,12 @@ import type { FanBand, SmileFitSeries } from "@/shared/viz";
  * derives from the engine's output, each a closed form.
  */
 
+/** The distribution route's horizon (DistributionRequest.ttm, issue 711): 20
+ * years for SABR, where Hagan's expansion fails most, 5 for the others. */
+export function maxTtm(model: string): number {
+	return model === "sabr" ? 20 : 5;
+}
+
 /** Forward F(0, t) of the simulated quantity: S0 e^{(r - q) t}, or the
  * forward itself for SABR (a martingale). */
 export function forwardAt(d: DistributionResponse, t: number): number {
@@ -119,4 +125,36 @@ export function smileSeries(
 			dashed: true,
 		});
 	return out;
+}
+
+/** SABR's reference smiles at the Monte Carlo's strikes (issue 632): the
+ * model's 2D PDE (no expansion) and Hagan 2002's expansion, after the
+ * model's and the market's series so that their colours stay put. */
+export function sabrReferenceSeries(smile: SmileOut): SmileFitSeries[] {
+	const out: SmileFitSeries[] = [];
+	if (smile.pde_iv)
+		out.push({ label: "SABR 2D PDE", x: smile.moneyness, iv: smile.pde_iv });
+	if (smile.hagan_iv)
+		out.push({
+			label: "Hagan 2002",
+			x: smile.moneyness,
+			iv: smile.hagan_iv,
+			dashed: true,
+		});
+	return out;
+}
+
+/** The largest |Hagan - PDE| over the strikes both define, in vol, and its
+ * moneyness: how far the expansion is off at this maturity. */
+export function haganGap(smile: SmileOut) {
+	let worst: { gap: number; moneyness: number } | null = null;
+	smile.moneyness.forEach((m, j) => {
+		const h = smile.hagan_iv?.[j],
+			p = smile.pde_iv?.[j];
+		if (h == null || p == null) return;
+		const gap = h - p;
+		if (!worst || Math.abs(gap) > Math.abs(worst.gap))
+			worst = { gap, moneyness: m };
+	});
+	return worst as { gap: number; moneyness: number } | null;
 }

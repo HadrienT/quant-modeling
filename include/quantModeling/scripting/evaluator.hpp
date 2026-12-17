@@ -72,12 +72,35 @@ namespace quantModeling::scripting
         /// numeraire, 1 in the replay: undiscounted).
         const T &suppressed_payoff() const { return suppressed_; }
 
-        /// One exercise() / call() the path reached before exercising: the
-        /// event and the regressors there (LSMC pilot, see ExerciseMode).
-        struct ExerciseObservation
+        /// The exercise() / call() a path reached before exercising: their
+        /// events and, row after row, their regressors (LSMC pilot, see
+        /// ExerciseMode). Flat, so a pilot path that reuses the log
+        /// allocates nothing once it has grown (#716).
+        struct ExerciseLog
         {
-            std::size_t event;
+            std::vector<std::size_t> events;
+            /// Row k is regressors[k * width, (k + 1) * width).
             std::vector<double> regressors;
+            std::size_t width = 0;
+
+            std::size_t size() const { return events.size(); }
+            bool empty() const { return events.empty(); }
+            const double *row(std::size_t k) const { return regressors.data() + k * width; }
+            void clear()
+            {
+                events.clear();
+                regressors.clear();
+                width = 0;
+            }
+            void add(std::size_t event, const double *r, std::size_t n)
+            {
+                if (events.empty())
+                    width = n;
+                else if (n != width)
+                    throw InvalidInput("exercise(): the number of regressors changed between two dates");
+                events.push_back(event);
+                regressors.insert(regressors.end(), r, r + n);
+            }
         };
 
         /// How exercise() / call() decides (blueprint/wp/16-scripting.md §14):
@@ -105,7 +128,7 @@ namespace quantModeling::scripting
             policy_ = policy;
         }
         /// Where the observations of the next path go (nullptr: nowhere).
-        void record_exercises(std::vector<ExerciseObservation> *out) { observations_ = out; }
+        void record_exercises(ExerciseLog *out) { observations_ = out; }
 
         /// The variables and the payoff so far: what a path's run carries
         /// from one event to the next (the LSMC pilot restarts branches here).
@@ -425,23 +448,35 @@ namespace quantModeling::scripting
         /// after that, every exercise() on the path is false.
         bool exercise(const NodeExercise &n)
         {
-            std::vector<double> regressors;
+            // The regressors go to a buffer the evaluator keeps, so a call
+            // allocates nothing once it has grown (#716). The arguments are
+            // evaluated onto the value stack first and read off it after,
+            // the same values in the same order: an argument's evaluation
+            // never sees the buffer half filled.
+            std::vector<double> &regressors = regressors_;
             if (n.arguments.empty())
+            {
+                regressors.clear();
                 for (const T &s : (*scenario_)[event_index_].spots)
                     regressors.push_back(static_cast<double>(s));
+            }
             else
+            {
                 for (const ExprTree &arg : n.arguments)
-                {
                     arg->accept(*this);
-                    regressors.push_back(static_cast<double>(pop()));
-                }
+                const std::size_t k = n.arguments.size();
+                regressors.clear();
+                for (std::size_t i = stack_.size() - k; i < stack_.size(); ++i)
+                    regressors.push_back(static_cast<double>(stack_[i]));
+                stack_.erase(stack_.end() - static_cast<std::ptrdiff_t>(k), stack_.end());
+            }
             if (last_exercise_event_ == event_index_)
                 throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
             last_exercise_event_ = event_index_;
             if (exercised_)
                 return false;
             if (observations_)
-                observations_->push_back({event_index_, regressors});
+                observations_->add(event_index_, regressors.data(), regressors.size());
             bool now = false;
             switch (exercise_mode_)
             {
@@ -545,7 +580,8 @@ namespace quantModeling::scripting
         ExerciseMode exercise_mode_ = ExerciseMode::Refuse;
         std::size_t exercise_event_ = 0;
         const ExercisePolicy *policy_ = nullptr;
-        std::vector<ExerciseObservation> *observations_ = nullptr;
+        ExerciseLog *observations_ = nullptr;
+        std::vector<double> regressors_; ///< exercise()'s buffer (#716)
         bool exercised_ = false;
         std::size_t last_exercise_event_ = static_cast<std::size_t>(-1);
     };

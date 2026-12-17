@@ -446,6 +446,60 @@ def test_a_day_without_a_mark_does_not_break_the_daily_pnl_chain(monkeypatch):
     assert any("2026-07-03" in w and "2026-07-06" in w for w in warnings)
 
 
+@pytest.mark.parametrize("seed", range(6))
+def test_bridged_pnl_adds_up_to_the_value_change_plus_flows(monkeypatch, seed):
+    """Property: whatever days lack a mark, the P&L between two marked days a
+    and b (the sum of the daily P&L after a, up to b) is the value change
+    V(b) - V(a) plus every trade's cash flow dated in (a, b], each bridged
+    day carrying the P&L of the unmarked days before it."""
+    import random
+
+    pf = _equity_pf()
+    full, _ = pv.history(pf, START, END)
+    days = [p.date for p in full]
+    rng = random.Random(seed)
+    # Unmarked runs of 1 to 3 business days; the window's first day stays
+    # marked (an unmarked opening restarts the chain, tested below), and the
+    # Monday sale of 2026-07-06 sometimes falls inside one.
+    gap = set()
+    for start_index in rng.sample(range(1, len(days) - 4), 5):
+        gap.update(days[start_index : start_index + rng.randint(1, 3)])
+    _without_marks(monkeypatch, "EQ:AAA", gap)
+    gapped, _ = pv.history(pf, START, END)
+    marked = [p for p in gapped if p.market_value is not None]
+    assert any(p.pnl_since is not None for p in marked)  # something is bridged
+    md = pv.MarketData(START)
+    by_id = {i.id: i for i in pf.instruments}
+
+    def flows(a, b):
+        return sum(
+            pv._flows_base(
+                pf, t.instrument_id, d, md, pv._ccy(by_id[t.instrument_id], md)
+            )
+            for t in {t.instrument_id: t for t in pf.transactions}.values()
+            for d in pv._days_between(a, b)
+        )
+
+    for a, b in zip(marked, marked[1:]):
+        # consecutive marks: the bridged day's own P&L, and what it spans
+        assert b.daily_pnl == pytest.approx(
+            b.market_value - a.market_value + flows(a.date, b.date), abs=1e-8
+        )
+        expected_since = None if pv.previous_business_day(b.date) == a.date else a.date
+        assert b.pnl_since == expected_since
+    a, b = marked[0], marked[-1]
+    window = sum(
+        p.daily_pnl
+        for p in gapped
+        if a.date < p.date <= b.date and p.daily_pnl is not None
+    )
+    assert window == pytest.approx(
+        b.market_value - a.market_value + flows(a.date, b.date), abs=1e-7
+    )
+    # the chain still ends on the full history's and the snapshot's total
+    assert gapped[-1].cumulative_pnl == pytest.approx(full[-1].cumulative_pnl, abs=1e-7)
+
+
 def test_a_window_opening_on_an_unmarked_day_restarts_from_the_total_pnl(
     monkeypatch,
 ):

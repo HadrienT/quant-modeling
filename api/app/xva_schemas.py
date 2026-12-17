@@ -223,6 +223,17 @@ class XvaTrade(BaseModel):
     marginal_cva: Optional[float] = Field(
         description="Euler share of the CVA; none under a CSA"
     )
+    standalone_cva_error: float = Field(
+        description="Monte-Carlo standard error of the stand-alone CVA, path by path"
+    )
+    incremental_cva_error: float = Field(
+        description="Monte-Carlo standard error of the incremental CVA: that of "
+        "the paired difference path by path, not of two independent estimates"
+    )
+    marginal_cva_error: Optional[float] = Field(
+        description="Monte-Carlo standard error of the marginal CVA; none when "
+        "it is none"
+    )
 
 
 class Estimate(BaseModel):
@@ -273,6 +284,9 @@ class Adjustments(BaseModel):
     )
     dva_independent: Estimate
     cva_unilateral: float
+    cva_unilateral_error: float = Field(
+        description="Monte-Carlo standard error of the unilateral CVA, path by path"
+    )
     fca: float
     fba: float
     colva: float = Field(description="Rate paid on the collateral; 0 without a CSA")
@@ -288,8 +302,8 @@ class Adjustments(BaseModel):
     )
     colva_error: float
     mva_error: float = Field(
-        description="Standard error of the MVA given the margin model: without "
-        "the noise of the regression that fitted it"
+        description="Standard error of the MVA, with the noise of the regression "
+        "that fitted the margin model"
     )
     kva_error: float = Field(
         description="Standard error of the KVA, by batch means: the capital is "
@@ -313,6 +327,11 @@ class InitialMarginOut(BaseModel):
     today: float
     times: List[float]
     expected: List[float]
+    expected_error: List[float] = Field(
+        description="Monte-Carlo standard error of E[IM(t)] at each date. Under "
+        "the regression model it holds the regression's own noise (the delta "
+        "method on the fitted coefficients)"
+    )
     requested: Literal["auto", "simm", "regression"]
     model: Literal["simm", "regression"] = Field(
         description="What the margin of each scenario is computed with"
@@ -335,6 +354,10 @@ class CapitalOut(BaseModel):
     cva_capital_today: float = Field(description="BA-CVA capital on that EAD")
     times: List[float]
     expected_ead: List[float]
+    expected_ead_error: List[float] = Field(
+        description="Monte-Carlo standard error of E[EAD(t)] at each date: path "
+        "by path under SA-CCR, by batch means under the internal models method"
+    )
     discounted_capital: List[float] = Field(
         description="E[D(t) K(t)], both charges: what KVA integrates"
     )

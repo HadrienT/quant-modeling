@@ -60,6 +60,12 @@ class Smile:
         return [s["ttm"] for s in self.slices]
 
     def forward(self, T: float) -> float:
+        """The snapshot's forward at T, where the slices measure k = ln K / F:
+        the market's forward curve when there is one (chain_iv, the forwards
+        calibrate_vol_surface fitted the slices at, #687), else the flat
+        carry S e^{(r - q) T}."""
+        if self.curve is not None:
+            return self.curve.forward(self.spot, T)
         return self.spot * math.exp((self.rate - self.dividend) * T)
 
     @staticmethod

@@ -1256,7 +1256,7 @@ Tests: parsing and writing back a computed strike; a computed constant equals th
 - *A user script* (scripting page) on `lastStepDigital` under Heston or SLV below Feller gets no greeks: every risk is withheld, with the warning `last_step_digital_greeks_withheld` (`scripting::withhold_last_step_digital_greeks`, `ScriptAnalysis::last_step_digital`). The price is unaffected. Under rough Bergomi, the existing `greeks_hard_threshold` warning says the delta reads zero. That warning now reads `spot_comparison`, so it no longer flags `lastStepDigital` under the models that do compute it.
 - *The library's digitals* carry `# eps: 3` and `# greeks: last-step`. Under Heston, SLV and rough Bergomi, the price comes from `lastStepDigital` and the greeks from a second run where each `lastStepDigital(K)` is written as `smooth(spot() − (K), 3)`: the fuzzy threshold the library used before #365 (`product_templates.smoothed_last_step`). Under the other models, nothing changes.
 
-**What should replace it.** Numerical smoothing along the path's *global* Brownian direction (#374, lead 1; Bayer, Ben Hammouda & Tempone). The conditional variance there is the integrated variance over the whole horizon, which stays away from zero, so both the infinite variance and rough Bergomi's zero go away. Smoothing along the last step's increment, the direction #374 measures first, is `lastStepDigital` itself and fails the same way.
+**What should replace it.** Numerical smoothing along the path's *global* Brownian direction (#374, lead 1; Bayer, Ben Hammouda & Tempone). The conditional variance there is the integrated variance over the whole horizon, which stays away from zero, so both the infinite variance and rough Bergomi's zero go away. Smoothing along the last step's increment, the direction #374 measures first, is `lastStepDigital` itself and fails the same way. Measured since (WP 26 "§ #374 lead 1"): along the spot's Brownian motion orthogonal to the variance's, ln S is affine in the smoothing coordinate, and under Heston below Feller the delta's variance falls 800 times (digital) and 90 times (up-and-out) against the conditioned writings, kurtosis 5 and 3 against thousands. The replacement is #747.
 
 ### 14.19 The generated adjoint's register pressure (issue #361, 2026-12-03)
 
@@ -1324,3 +1324,115 @@ risk, far less of the largest); the flat-rate bench cases unchanged.
   Feller (2kθ < ξ²) the variance parameters' risks differ from the tape by
   up to 1.3e-8 of the largest risk; one ulp on θ moves the GPU's own risks
   by 2.1e-8, and with Feller held the gap is 3.9e-15 (issue #311).
+
+### 14.20 Second order on several underlyings (issue #696, 2026-12-17)
+
+The bump on the adjoint (§14.10) now takes a model whose spots are labelled
+per asset (`spot[i]`): each spot bumped by ±1 % in turn and each asset's vol
+(`vol[i]`) or local-vol grid (`lvol[i:...]`, a parallel shift) by ±25 bp,
+4 n adjoint runs on the same Sobol replicates. They give the n × n gamma
+matrix (a cross term the mean of its two estimates, bump i read on delta j
+and bump j on delta i, replicate by replicate) and each asset's vanna and
+volga against its own vol. The IR route (the tangent of `GridAccum` /
+`GridSlope` for asset > 0, then forward over reverse) was not needed: the
+bump costs 0.3-0.7 s on the page's three-asset requests under local vol
+(everest 4.1 s, its three years of daily steps), within the route's 15 s.
+
+- **Oracle:** the CPU tape at the same bumped spots, on the same Sobol
+  points: the GPU's rows agree within 2.7e-15 of the largest risk over h,
+  far inside `kCpuGpuRiskRel` (the second order needs no tolerance of its own).
+- **Closed form:** Margrabe's exchange option (two correlated Black-Scholes
+  assets), gamma matrix within 1.3 standard errors at 2^18 points.
+- **Bump size**, measured on Margrabe (2^18 points, hard payoff): the
+  relative error of Γ11 is 1.25 / 0.47 / 0.37 / 0.22 / 0.07 % at a bump of
+  0.25 / 0.5 / 1 / 2 / 5 %, the bias below the error up to 2 % and 3-6
+  errors at 5 % (−0.2 to +0.4 %). 1 % kept: the one-asset default, so the
+  one-asset numbers do not move.
+- A payoff that compares the spots (himalaya, altiplano, the worst-of
+  autocall and reverse convertible) still needs its comparison smoothed:
+  Vibrato covers one underlying; fuzzy on, the bump gives their matrix.
+
+### § #725 The vol's slope differentiated: risks through Milstein before the dates (lot M2, 2026-12-17)
+
+Decided by the maintainer (option A of #725): the GPU's risk kernels take
+the Milstein step before the dates (#371, WP 26 §26.5), by rules per
+operation, not a hand-written Milstein adjoint. The step adds
+½ σ (S ∂σ/∂S) dt (z² − 1), so the primal reads `GridSlope`, which no
+transformation differentiated: a pathwise derivative through a Milstein
+step needs the derivatives of σ′ itself (Glasserman 2004 §7.2.3, the
+pathwise recursion of a general diffusion; Gerstner, Harrach & Roth 2019,
+arxiv-1906.11002 §2.2, the Milstein step's sensitivities through ∂σ′/∂Θ;
+Burgos & Giles 2011, arxiv-1102.1348, the scheme the multilevel Greeks run
+on before the last step).
+
+- **Reverse rule of a primal `GridSlope`:** to the spot, `ā · GridCurv`
+  (∂²σ/∂S², the Hermite's weight curvatures; it now has device code, from
+  the backward cell's nodes, `qm_grid_curvature`); to the eight nodes,
+  a new statement `GridSlopeAccum` (`ā` times each node's weight slope
+  in the spot). On the GPU the backward cell holds the slope's adjoint and
+  the vol's `GridAccum` on the same cell writes both
+  (`qm_grid_and_slope_accumulate`, chosen by the generator only for a block
+  that holds one, so every other kernel keeps its code and its bits): still
+  eight trail pairs a step, as the SLV leverage's slope (#672). The
+  generator checks that a held adjoint is followed by its vol's
+  accumulation on the same (spot, time).
+- **Second order (host):** `GridCurv`'s tangent is the Hermite's third
+  derivative, `GridThird` (constant in a cell: 12, 6, −12, 6 over h³ on the
+  basis); `GridSlopeAccum`'s tangent adds `ā̇ w_n′ + ā w_n″(S) Ṡ`
+  (`GridSlopeAccumDir`, which existed, and a new `GridCurvAccumDir`).
+- **Routes:** `path_layout` and `cuda_path_source` no longer refuse
+  Milstein with risks (adjoint, tangent, Vibrato). Two CPU routes built a
+  log-Euler program on a Milstein model, silently: the IR's CPU adjoint
+  (`simulate_script_aad_ir`) and the CPU Vibrato; they now pass the model's
+  flag, as the GPU's adjoint layout does.
+
+Checked:
+
+| Check | Result |
+|---|---|
+| host adjoint against the tape, 68 one-asset library cases (crisp, fuzzy), curved smile (`ScriptIrAdjoint.MilsteinBeforeTheDatesIsTheTapesGradient`) | worst 6.7e-15 of the largest risk; the tangent the same within 1e-11; 60 of 68 move off log-Euler (the 8 others are daily products: no step without a date) |
+| FD check, path by path, spot / rate / dividend / every node reached (`ScriptIrAdjoint.MilsteinGradientIsThePayoffsDifference`) | within 1e-6 of the path's largest gradient entry |
+| host Hessian, Milstein steps (`ScriptIrSecondOrder.MilsteinHessianThroughTheGridIsTheGradientsDerivative`) | every row, the nodes included, the central difference of the gradient (2e-5); symmetric to 1e-10; gamma the payoff's second difference (1e-4) |
+| ablations (each rule removed in turn: `GridThird`, `GridCurvAccumDir`, the slope's rule to the spot, to the nodes) | each fails at least one of the three tests above |
+| GPU adjoint against the tape, 80 one-asset library scripts (`GpuRisksTest.MilsteinBeforeTheDatesRisksMatchTheTape`) | price 1.7e-15 relative, risks 1.4e-14 of the largest: inside `cpu_gpu_tolerance.hpp` (1e-12, 1e-10) |
+| page's grid, phoenix, 12 900 nodes (`PageGridMilsteinAdjointMatchesTheTape`) | within `risk_tolerance` |
+| second order on the GPU (the bump on the adjoint) against the tape's bumps on the same Sobol points (`MilsteinSecondOrderRowIsTheTapesBump`) | spot row within 2.7e-16 × largest / h; gamma, vanna, volga given |
+| Vibrato kernel against the host's Vibrato (`MilsteinVibratoKernelIsTheHostsVibrato`) | within `cpu_gpu_tolerance.hpp` |
+| multilevel risks on the GPU, conditioned coarse path (`GpuMlqmcTest.MilsteinMultilevelRisksAreTheMultilevelPricesSlope`) | delta = the bumped multilevel prices' slope within error |
+
+**Where the exact route stops.** The Hermite is C¹, not C²: its curvature
+jumps at every strike node, and a Milstein step reads it. A path that
+starts on a node (a spot equal to a grid strike) has no pathwise second
+derivative there: measured, at a spot of 100 on the fixture's grid, the
+T = 0.25 nodes' spot row is off by up to 0.6 against a difference that
+straddles the node. The page's second order is the bump on the GPU's
+adjoint, which does not need it; the host's exact route, a test oracle,
+is checked off the nodes.
+
+**Cost** (`QM_BENCH_SCHEME=before qm_gpu_risk_bench 262144 gpu <case>`
+against the same binary without it, interleaved, one V100, 2026-12-17;
+the other GPU and part of this one were busy with other benches, so the
+ratios hold, not the absolute times):
+
+| Case | log-Euler ms | Milstein before the dates ms | ratio |
+|---|---|---|---|
+| european-call / local_vol | 59.7 (quiet) / 143 (loaded) | 75.5 / 178 | 1.25 |
+| up-and-out-call / local_vol | 154 | 180 | 1.17 |
+| phoenix-autocall / local_vol | 121 | 177 | 1.46 |
+| variance-swap / local_vol | 97 | 112 | 1.15 |
+| european-call / lv_page | 81 | 95 | 1.17 |
+| phoenix-autocall / lv_page | 142 | 200 | 1.41 |
+
+The capping is unchanged: the same three kernels (up-and-out and phoenix
+on `local_vol`, phoenix on `lv_page`) are capped at 128 registers under both
+schemes. The extra cost is the slope's lookup forward and its curvature
+and fused trail write backward: 15 to 46 % more per path. Per unit of
+variance the multilevel's gain measured in WP 26 §26.5 (÷1.9 to ÷8.7)
+dominates it.
+
+**The page switched (#725, 2026-12-17, the maintainer's option A).** The
+Pricing page's local-vol multilevel route now takes Milstein before the
+dates and the jump steps, price, risks and second order on the GPU: what it
+moved and what it costs, measured on SPY's and AAPL's page requests, is in
+WP 26 §26.5 (§ #725). `page_budget.py` was rerun after the switch: all 12
+products within budget.

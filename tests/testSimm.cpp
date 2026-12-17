@@ -15,6 +15,11 @@ namespace quantModeling
 
     TEST(Simm, ParametersAreThoseOfVersion2_8_2512)
     {
+        // The tables come from the data file of this version
+        // (src/risk/simm_parameters/, item S6 of blueprint/wp/23-xva.md §20).
+        EXPECT_STREQ(version, "2.8+2512");
+        EXPECT_STREQ(effective_date, "2026-07-11");
+
         // Table 1 (§33) and the thresholds of §74 and §81.
         const CurrencyParameters usd = regular_well_traded();
         const std::array<Real, vertices> table1 = {107, 101, 90, 69, 68, 69, 66, 61, 60, 58, 58, 66};

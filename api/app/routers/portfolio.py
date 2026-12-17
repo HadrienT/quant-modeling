@@ -6,7 +6,6 @@ over the hand-written payoff routes were retired with those routes (WP 36 lot 5)
 """
 
 import uuid
-from datetime import datetime
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,6 +20,7 @@ from ..portfolio_storage import (
     list_portfolios,
     save_portfolio,
 )
+from ..timestamps import utc_now_iso
 
 router = APIRouter(prefix="/api/portfolios", tags=["portfolios"])
 
@@ -64,7 +64,7 @@ async def api_update_portfolio(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     body.id = portfolio_id
     body.owner = user
-    body.updated_at = datetime.utcnow().isoformat()
+    body.updated_at = utc_now_iso()
     await run_in_threadpool(save_portfolio, body)
     return body
 

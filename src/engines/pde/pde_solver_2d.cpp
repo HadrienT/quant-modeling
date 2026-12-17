@@ -692,6 +692,20 @@ namespace quantModeling::pde
             std::vector<Real> line_in_, line_out_;
         };
 
+        /// The forward's jumps (proportional dividends: two pillars less
+        /// than kJumpSegment apart, WP 33 §4.6), each as its left time.
+        /// A leverage reads S = F(t) e^x, so on a fixed x it jumps with F
+        /// there: the time grids end a step on each (#708).
+        std::vector<Time> forward_jumps(const ForwardCurve &curve)
+        {
+            std::vector<Time> out;
+            const std::vector<Time> &t = curve.pillar_times();
+            for (std::size_t j = 0; j + 1 < t.size(); ++j)
+                if (t[j] > 0.0 && t[j + 1] - t[j] < kJumpSegment)
+                    out.push_back(t[j]);
+            return out;
+        }
+
         /// The largest leverage on the body of the distribution, F(t)
         /// e^{-sd}, F(t), F(t) e^{+sd} at t = 0, T/2 and T, floored at 1
         /// (#497): the factor the x domain widens by.
@@ -910,6 +924,20 @@ namespace quantModeling::pde
         for (Time b : model.breaks)
             if (b > 0.0 && b < T)
                 cuts.push_back({T - b});
+        // In the forward's frame a leverage reads S = F(t) e^x, which jumps
+        // at each proportional dividend: a step across the ex-date read one
+        // side's leverage, taken at its midpoint, for the whole step: the
+        // error stuck near 2e-4 on a call from 100 to 400 steps, set by
+        // where the date fell in its step (#708, SLVPDE.AProportional-
+        // DividendKeepsSecondOrderInTime: order 2.11 once cut). The
+        // operator after the cut (t above the jump's left time) reads F
+        // past the jump from its first midpoint on. The values themselves
+        // do not jump in this frame: no damping restart (Rannacher's
+        // half steps answer a non-smooth payoff, Giles & Carter 2006).
+        if (model.leverage && !spot_frame)
+            for (Time d : forward_jumps(curve))
+                if (d < T)
+                    cuts.push_back({T - d});
         cuts.push_back({T});
         std::sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b)
                   { return a.tau < b.tau; });
@@ -1661,18 +1689,33 @@ namespace quantModeling::pde
         const std::size_t nx = xg.size(), nv = vg.size(), N = nx * nv;
         cal.anchor_x = xg.anchor;
         cal.anchor_v = vg.anchor;
+        // The local vol's jumps in time (a GridLocalVol's expiries, two
+        // columns 1e-9 apart from dupire_from_svi, and the forward's jumps
+        // it reads S through): a step ends on each, so that the vol a step
+        // reads at its midpoint is one side's. A step across a jump read
+        // one side's vol for the whole step: first order in time, an
+        // erratic 0.1 % on a call (#693).
+        std::vector<Time> jumps;
+        if (local_vol != nullptr)
+            for (const auto &jump : LocalVolPdeModel1D(model.curve, *local_vol).time_jumps())
+                jumps.push_back(jump.first);
+        else if (model.leverage)
+            jumps = forward_jumps(model.curve); // a fixed leverage reads S too (#708)
         if (st.time_power == 1.0)
-            cal.plan = forward_plan({T}, st.time_steps, st.rannacher_steps);
+            cal.plan = forward_plan({T}, st.time_steps, st.rannacher_steps, jumps);
         else
         {
             // t_k = T (k/N)^power, the first and last `rannacher` steps
             // split into two implicit half steps each.
-            const std::size_t n = std::max<std::size_t>(st.time_steps, 2 * st.rannacher_steps + 1);
+            const std::size_t n0 = std::max<std::size_t>(st.time_steps, 2 * st.rannacher_steps + 1);
+            std::vector<Time> nodes(n0 + 1);
+            for (std::size_t k = 0; k <= n0; ++k)
+                nodes[k] = k == n0 ? T : T * std::pow(static_cast<Real>(k) / static_cast<Real>(n0), st.time_power);
+            land_on_jumps(nodes, jumps);
+            const std::size_t n = nodes.size() - 1;
             for (std::size_t k = 0; k < n; ++k)
             {
-                const Time t0 = T * std::pow(static_cast<Real>(k) / static_cast<Real>(n), st.time_power);
-                const Time t1 =
-                    k + 1 == n ? T : T * std::pow(static_cast<Real>(k + 1) / static_cast<Real>(n), st.time_power);
+                const Time t0 = nodes[k], t1 = nodes[k + 1];
                 if (k < st.rannacher_steps || k + st.rannacher_steps >= n)
                 {
                     const Time mid = 0.5 * (t0 + t1);

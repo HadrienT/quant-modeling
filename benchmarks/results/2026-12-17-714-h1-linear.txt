@@ -1,0 +1,248 @@
+# H1-HW linear in v (issue #714), 2026-12-17, branch batch16/715-714-hhw-calibration (uncommitted tree on d3bba4b6 + 8845804c)
+# Shared server under load (load average 60-75 on 56 cores): timings are indicative, ratios more than absolutes.
+
+== 1. Implied-vol error against the recorded Monte Carlo of 2026-12-17-664-h2-hw.txt (QE, dt 1/48, 2^21-2^22 paths)
+#   approximation iv minus MC iv, bp; se = MC standard error; feller = 2 kappa theta / xi^2
+#   default mesh (Richardson on 12 and 24 intervals); the same cells with 64 plain intervals differ by <= 0.05 bp
+Table_4.1,_rho_xr_0.2          T=10.00 K=  40.000 se  0.26 bp  H1    -5.67 bp  linear    -0.33 bp  feller 0.576
+Table_4.1,_rho_xr_0.2          T=10.00 K= 100.000 se  0.33 bp  H1    +2.07 bp  linear    +0.02 bp  feller 0.576
+Table_4.1,_rho_xr_0.2          T=10.00 K= 160.000 se  0.49 bp  H1    +5.75 bp  linear    +0.25 bp  feller 0.576
+Table_4.1,_rho_xr_0.2          T=10.00 K= 260.000 se  0.42 bp  H1    +7.22 bp  linear    +0.49 bp  feller 0.576
+Table_4.1,_rho_xr_0.8          T=10.00 K=  40.000 se  0.33 bp  H1   -18.89 bp  linear    -2.14 bp  feller 0.576
+Table_4.1,_rho_xr_0.8          T=10.00 K= 100.000 se  0.33 bp  H1    +8.67 bp  linear    -0.21 bp  feller 0.576
+Table_4.1,_rho_xr_0.8          T=10.00 K= 160.000 se  1.20 bp  H1   +19.87 bp  linear    +0.65 bp  feller 0.576
+Table_4.1,_rho_xr_0.8          T=10.00 K= 260.000 se  0.93 bp  H1   +24.46 bp  linear    +1.15 bp  feller 0.576
+P3_rho_sr_-0.5_rho_vr_+0.5     T=10.00 K=  75.297 se  1.16 bp  H1  -151.56 bp  linear   -30.59 bp  feller 0.040
+P3_rho_sr_-0.5_rho_vr_+0.5     T=10.00 K= 125.496 se  0.87 bp  H1  -133.65 bp  linear   -28.49 bp  feller 0.040
+P3_rho_sr_-0.5_rho_vr_+0.5     T=10.00 K= 200.793 se  0.72 bp  H1  -116.64 bp  linear   -23.43 bp  feller 0.040
+P3_rho_sr_+0.5_rho_vr_-0.5     T=10.00 K=  75.297 se  2.20 bp  H1   +83.73 bp  linear    +7.29 bp  feller 0.040
+P3_rho_sr_+0.5_rho_vr_-0.5     T=10.00 K= 125.496 se  0.89 bp  H1  +101.98 bp  linear   +14.88 bp  feller 0.040
+P3_rho_sr_+0.5_rho_vr_-0.5     T=10.00 K= 200.793 se  0.72 bp  H1  +114.62 bp  linear   +21.64 bp  feller 0.040
+#616_xi_0.5_rho_vr_-0.5        T=10.00 K=  80.992 se  0.41 bp  H1    -4.52 bp  linear    -3.73 bp  feller 0.480
+#616_xi_0.5_rho_vr_-0.5        T=10.00 K= 134.986 se  0.52 bp  H1   +18.69 bp  linear    +0.08 bp  feller 0.480
+#616_xi_0.5_rho_vr_-0.5        T=10.00 K= 215.977 se  0.45 bp  H1   +33.75 bp  linear    +3.10 bp  feller 0.480
+#616_xi_0.5_rho_vr_+0.5        T=10.00 K=  80.992 se  0.28 bp  H1   +11.06 bp  linear    +1.77 bp  feller 0.480
+#616_xi_0.5_rho_vr_+0.5        T=10.00 K= 134.986 se  0.60 bp  H1   +20.38 bp  linear    +1.79 bp  feller 0.480
+#616_xi_0.5_rho_vr_+0.5        T=10.00 K= 215.977 se  0.51 bp  H1   +23.97 bp  linear    +1.24 bp  feller 0.480
+#616_xi_1.0_rho_vr_-0.5        T=10.00 K=  80.992 se  0.70 bp  H1   +16.65 bp  linear    -1.69 bp  feller 0.120
+#616_xi_1.0_rho_vr_-0.5        T=10.00 K= 134.986 se  0.77 bp  H1   +40.40 bp  linear    +5.02 bp  feller 0.120
+#616_xi_1.0_rho_vr_-0.5        T=10.00 K= 215.977 se  0.70 bp  H1   +44.36 bp  linear    +7.41 bp  feller 0.120
+#616_xi_1.0_rho_vr_+0.5        T=10.00 K=  80.992 se  0.54 bp  H1    +5.28 bp  linear    +1.07 bp  feller 0.120
+#616_xi_1.0_rho_vr_+0.5        T=10.00 K= 134.986 se  1.22 bp  H1   +31.63 bp  linear    +5.12 bp  feller 0.120
+#616_xi_1.0_rho_vr_+0.5        T=10.00 K= 215.977 se  1.16 bp  H1   +41.82 bp  linear    +5.46 bp  feller 0.120
+SPY_xi_0.5_rho_vr_-0.5         T= 2.00 K=  69.193 se  0.19 bp  H1    -2.70 bp  linear    +0.19 bp  feller 0.990
+SPY_xi_0.5_rho_vr_-0.5         T= 2.00 K= 105.760 se  0.23 bp  H1    +2.85 bp  linear    +0.43 bp  feller 0.990
+SPY_xi_0.5_rho_vr_-0.5         T= 2.00 K= 161.650 se  0.63 bp  H1    +1.19 bp  linear    -0.28 bp  feller 0.990
+SPY_xi_0.5_rho_vr_-0.5         T=10.00 K=  51.238 se  0.38 bp  H1    -8.79 bp  linear    -0.14 bp  feller 0.990
+SPY_xi_0.5_rho_vr_-0.5         T=10.00 K= 132.313 se  0.49 bp  H1    +3.87 bp  linear    -0.56 bp  feller 0.990
+SPY_xi_0.5_rho_vr_-0.5         T=10.00 K= 341.673 se  0.94 bp  H1   +14.38 bp  linear    +0.24 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.0         T= 2.00 K=  69.193 se  0.22 bp  H1    -2.76 bp  linear    +0.00 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.0         T= 2.00 K= 105.760 se  0.27 bp  H1    +1.37 bp  linear    +0.22 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.0         T= 2.00 K= 161.650 se  0.56 bp  H1    +6.39 bp  linear    +0.61 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.0         T=10.00 K=  51.238 se  0.36 bp  H1    -6.38 bp  linear    -0.11 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.0         T=10.00 K= 132.313 se  0.59 bp  H1    +3.64 bp  linear    +0.30 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.0         T=10.00 K= 341.673 se  1.01 bp  H1   +13.67 bp  linear    -0.23 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.5         T= 2.00 K=  69.193 se  0.29 bp  H1    -2.16 bp  linear    +0.56 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.5         T= 2.00 K= 105.760 se  0.34 bp  H1    -0.35 bp  linear    -0.40 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.5         T= 2.00 K= 161.650 se  0.84 bp  H1   +10.92 bp  linear    +2.12 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.5         T=10.00 K=  51.238 se  0.33 bp  H1    -4.44 bp  linear    +0.17 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.5         T=10.00 K= 132.313 se  0.60 bp  H1    +3.58 bp  linear    +0.80 bp  feller 0.990
+SPY_xi_0.5_rho_vr_+0.5         T=10.00 K= 341.673 se  1.37 bp  H1   +13.72 bp  linear    +0.59 bp  feller 0.990
+SPY_xi_1.0_rho_vr_-0.5         T= 2.00 K=  69.193 se  0.45 bp  H1    -2.19 bp  linear    -0.21 bp  feller 0.248
+SPY_xi_1.0_rho_vr_-0.5         T= 2.00 K= 105.760 se  0.45 bp  H1    +7.46 bp  linear    +1.88 bp  feller 0.248
+SPY_xi_1.0_rho_vr_-0.5         T= 2.00 K= 161.650 se  1.06 bp  H1    -5.87 bp  linear    -1.66 bp  feller 0.248
+SPY_xi_1.0_rho_vr_-0.5         T=10.00 K=  51.238 se  0.60 bp  H1   -10.02 bp  linear    -0.68 bp  feller 0.248
+SPY_xi_1.0_rho_vr_-0.5         T=10.00 K= 132.313 se  1.18 bp  H1   +10.21 bp  linear    +0.14 bp  feller 0.248
+SPY_xi_1.0_rho_vr_-0.5         T=10.00 K= 341.673 se  1.43 bp  H1   +13.73 bp  linear    +0.79 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.0         T= 2.00 K=  69.193 se  0.42 bp  H1    -3.07 bp  linear    -0.06 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.0         T= 2.00 K= 105.760 se  0.47 bp  H1    +3.21 bp  linear    +0.51 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.0         T= 2.00 K= 161.650 se  1.23 bp  H1    +1.22 bp  linear    -0.47 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.0         T=10.00 K=  51.238 se  0.50 bp  H1    -7.19 bp  linear    +0.69 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.0         T=10.00 K= 132.313 se  1.31 bp  H1    +6.62 bp  linear    +0.26 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.0         T=10.00 K= 341.673 se  1.50 bp  H1   +21.25 bp  linear    +0.64 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.5         T= 2.00 K=  69.193 se  0.60 bp  H1    -4.03 bp  linear    +0.16 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.5         T= 2.00 K= 105.760 se  0.78 bp  H1    -0.67 bp  linear    -1.11 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.5         T= 2.00 K= 161.650 se  1.18 bp  H1    +5.75 bp  linear    -0.57 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.5         T=10.00 K=  51.238 se  0.49 bp  H1    -7.41 bp  linear    +0.51 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.5         T=10.00 K= 132.313 se  1.10 bp  H1    +4.46 bp  linear    +0.26 bp  feller 0.248
+SPY_xi_1.0_rho_vr_+0.5         T=10.00 K= 341.673 se  1.69 bp  H1   +23.33 bp  linear    +0.20 bp  feller 0.248
+
+== 2. Cost: build/qm_heston_hull_white_h2 cost 18 1
+paths 2^18, threads 1
+== cost (min of 5 trials, one thread)
+  T= 0.25 linear stand-in: per u 8.038 us, set-up 48.3 us
+  T= 0.25 per u: Heston 0.244 us, H1-HW 4.579 us, H2-HW 24.300 us (x5.3 H1); set-up: H1 36.2 us, H2 343.5 us
+  T= 2.00 linear stand-in: per u 13.504 us, set-up 67.9 us
+  T= 2.00 per u: Heston 0.425 us, H1-HW 6.233 us, H2-HW 21.949 us (x3.5 H1); set-up: H1 32.6 us, H2 269.5 us
+  T=10.00 linear stand-in: per u 13.662 us, set-up 63.3 us
+  T=10.00 per u: Heston 0.458 us, H1-HW 6.787 us, H2-HW 21.589 us (x3.2 H1); set-up: H1 29.9 us, H2 203.8 us
+  rho_vr +0.0: the 30-quote surface priced once: H1-HW 1.79 ms, H2-HW 41.03 ms (x22.9)
+  rho_vr +0.0: the same surface by the linear stand-in: 20.74 ms (x11.6 H1-HW)
+  calibration rho_vr +0.0 by H1-HW: 0.153 s (min of 3, 8 starts, 8 LM iterations of the winner), iv rmse 4.33 bp, xi 0.4843 rho -0.5013 theta 0.04036
+  calibration rho_vr +0.0 by H1-HW linear: 0.761 s (min of 3, 8 starts, 12 LM iterations of the winner), iv rmse 1.61 bp, xi 0.4994 rho -0.4988 theta 0.04014
+  calibration rho_vr +0.0 by H2-HW: 40.137 s (min of 3, 8 starts, 5 LM iterations of the winner), iv rmse 0.00 bp, xi 0.5000 rho -0.5000 theta 0.04000
+  rho_vr +0.5: H2-HW gives no implied vol at T 10 K 52.2734 (price 2.01864e+41, intrinsic 55.4439)
+  rho_vr +0.5: H2-HW gives no implied vol at T 10 K 84.001 (price 34.1762, intrinsic 34.1762)
+  rho_vr +0.5: H2-HW gives no implied vol at T 10 K 134.986 (price 0, intrinsic 0)
+  rho_vr +0.5: H2-HW gives no implied vol at T 10 K 216.916 (price 0, intrinsic 0)
+  rho_vr +0.5: H2-HW gives no implied vol at T 10 K 348.575 (price 1.51237e+48, intrinsic 0)
+  rho_vr +0.5: the 30-quote surface priced once: H1-HW 8.89 ms, H2-HW 138.46 ms (x15.6)
+  rho_vr +0.5: the same surface by the linear stand-in: 18.69 ms (x2.1 H1-HW)
+
+== 3. Site calibration on the stored surfaces (chain_iv + eSSVI, as-of 2026-12-16), a = 0.03, sigma_r = 1 %
+#   build/qm_heston_hull_white_h2 site 18 5 <dump>; the linear fit here is a full multi-start on the stand-in,
+#   the shipped two-stage fit (H1-HW search, linear polish) lands on the same parameters (section 4)
+#   (this run predates the Richardson mesh: 64 plain intervals, hence its 10 s linear fits; prices within 0.05 bp)
+paths 2^18, threads 5
+== site surface <dump>/SPY.txt: spot 696.15 rate 0.0497 dividend 0.0107 rho_sr 0.2797, 104 quotes
+  rho_vr +0.00 H1-HW : 0.571 s, 7 LM iterations, iv rmse 52.34 bp worst 129.80 bp; v0 0.04839 kappa 3.0486 theta 0.05791 xi 1.1318 rho -0.7457 feller 0
+    T=0.925 K/F=0.684: MC iv - market   -6.17 bp (MC se 0.81 bp), approximation - MC   -1.22 bp
+    T=0.925 K/F=0.752: MC iv - market  -18.16 bp (MC se 0.65 bp), approximation - MC   -1.34 bp
+    T=0.925 K/F=0.827: MC iv - market  -28.69 bp (MC se 0.56 bp), approximation - MC   -1.49 bp
+    T=0.925 K/F=0.909: MC iv - market  -36.86 bp (MC se 0.51 bp), approximation - MC   -1.01 bp
+    T=0.925 K/F=1.000: MC iv - market  -40.96 bp (MC se 0.58 bp), approximation - MC   +1.56 bp
+    T=0.925 K/F=1.100: MC iv - market  -33.86 bp (MC se 0.50 bp), approximation - MC   +6.63 bp
+    T=0.925 K/F=1.209: MC iv - market   -2.66 bp (MC se 0.55 bp), approximation - MC   +6.81 bp
+    T=0.925 K/F=1.330: MC iv - market  +36.93 bp (MC se 1.22 bp), approximation - MC   +3.04 bp
+    T=1.999 K/F=0.577: MC iv - market  +25.35 bp (MC se 1.08 bp), approximation - MC   -3.01 bp
+    T=1.999 K/F=0.662: MC iv - market  +33.85 bp (MC se 1.00 bp), approximation - MC   -2.96 bp
+    T=1.999 K/F=0.760: MC iv - market  +47.23 bp (MC se 0.90 bp), approximation - MC   -2.52 bp
+    T=1.999 K/F=0.872: MC iv - market  +66.29 bp (MC se 0.93 bp), approximation - MC   -0.80 bp
+    T=1.999 K/F=1.000: MC iv - market  +90.09 bp (MC se 0.90 bp), approximation - MC   +3.26 bp
+    T=1.999 K/F=1.147: MC iv - market +108.09 bp (MC se 0.66 bp), approximation - MC   +8.86 bp
+    T=1.999 K/F=1.316: MC iv - market  +89.09 bp (MC se 0.86 bp), approximation - MC  +12.81 bp
+    T=1.999 K/F=1.510: MC iv - market  +43.19 bp (MC se 1.49 bp), approximation - MC   +8.26 bp
+  rho_vr +0.00 linear: 10.398 s, 7 LM iterations, iv rmse 51.92 bp worst 128.91 bp; v0 0.04837 kappa 3.1091 theta 0.05780 xi 1.1363 rho -0.7451 feller 0
+    T=0.925 K/F=0.684: MC iv - market   -9.06 bp (MC se 0.82 bp), approximation - MC   +0.36 bp
+    T=0.925 K/F=0.752: MC iv - market  -19.84 bp (MC se 0.66 bp), approximation - MC   +0.08 bp
+    T=0.925 K/F=0.827: MC iv - market  -28.85 bp (MC se 0.58 bp), approximation - MC   -0.43 bp
+    T=0.925 K/F=0.909: MC iv - market  -35.20 bp (MC se 0.53 bp), approximation - MC   -0.66 bp
+    T=0.925 K/F=1.000: MC iv - market  -37.23 bp (MC se 0.60 bp), approximation - MC   +0.30 bp
+    T=0.925 K/F=1.100: MC iv - market  -28.40 bp (MC se 0.50 bp), approximation - MC   +1.91 bp
+    T=0.925 K/F=1.209: MC iv - market   +1.65 bp (MC se 0.55 bp), approximation - MC   +1.94 bp
+    T=0.925 K/F=1.330: MC iv - market  +38.60 bp (MC se 1.21 bp), approximation - MC   +2.17 bp
+    T=1.999 K/F=0.577: MC iv - market  +21.51 bp (MC se 1.07 bp), approximation - MC   +0.06 bp
+    T=1.999 K/F=0.662: MC iv - market  +31.62 bp (MC se 1.00 bp), approximation - MC   -0.38 bp
+    T=1.999 K/F=0.760: MC iv - market  +46.86 bp (MC se 0.90 bp), approximation - MC   -0.79 bp
+    T=1.999 K/F=0.872: MC iv - market  +68.00 bp (MC se 0.93 bp), approximation - MC   -0.49 bp
+    T=1.999 K/F=1.000: MC iv - market  +94.17 bp (MC se 0.90 bp), approximation - MC   +0.77 bp
+    T=1.999 K/F=1.147: MC iv - market +114.09 bp (MC se 0.66 bp), approximation - MC   +1.80 bp
+    T=1.999 K/F=1.316: MC iv - market  +95.41 bp (MC se 0.85 bp), approximation - MC   +2.16 bp
+    T=1.999 K/F=1.510: MC iv - market  +47.40 bp (MC se 1.45 bp), approximation - MC   +0.75 bp
+  rho_vr -0.29 H1-HW : 3.819 s, 6 LM iterations, iv rmse 51.39 bp worst 126.71 bp; v0 0.04837 kappa 3.1661 theta 0.05763 xi 1.1482 rho -0.7401 feller 0
+    T=0.925 K/F=0.684: MC iv - market   -8.52 bp (MC se 0.77 bp), approximation - MC   -1.34 bp
+    T=0.925 K/F=0.752: MC iv - market  -19.24 bp (MC se 0.62 bp), approximation - MC   -0.80 bp
+    T=0.925 K/F=0.827: MC iv - market  -27.94 bp (MC se 0.48 bp), approximation - MC   -0.48 bp
+    T=0.925 K/F=0.909: MC iv - market  -34.16 bp (MC se 0.51 bp), approximation - MC   +0.60 bp
+    T=0.925 K/F=1.000: MC iv - market  -36.81 bp (MC se 0.58 bp), approximation - MC   +3.57 bp
+    T=0.925 K/F=1.100: MC iv - market  -29.54 bp (MC se 0.43 bp), approximation - MC   +5.37 bp
+    T=0.925 K/F=1.209: MC iv - market   -1.66 bp (MC se 0.62 bp), approximation - MC   +1.53 bp
+    T=0.925 K/F=1.330: MC iv - market  +35.88 bp (MC se 1.12 bp), approximation - MC   +0.46 bp
+    T=1.999 K/F=0.577: MC iv - market  +24.48 bp (MC se 1.01 bp), approximation - MC   -2.82 bp
+    T=1.999 K/F=0.662: MC iv - market  +34.84 bp (MC se 0.98 bp), approximation - MC   -1.96 bp
+    T=1.999 K/F=0.760: MC iv - market  +50.19 bp (MC se 0.92 bp), approximation - MC   -0.69 bp
+    T=1.999 K/F=0.872: MC iv - market  +70.91 bp (MC se 0.85 bp), approximation - MC   +1.88 bp
+    T=1.999 K/F=1.000: MC iv - market  +95.70 bp (MC se 0.78 bp), approximation - MC   +5.78 bp
+    T=1.999 K/F=1.147: MC iv - market +112.35 bp (MC se 0.48 bp), approximation - MC   +8.04 bp
+    T=1.999 K/F=1.316: MC iv - market  +86.73 bp (MC se 0.63 bp), approximation - MC   +6.08 bp
+    T=1.999 K/F=1.510: MC iv - market  +33.23 bp (MC se 1.21 bp), approximation - MC   +0.92 bp
+  rho_vr -0.29 linear: 12.679 s, 6 LM iterations, iv rmse 51.15 bp worst 126.43 bp; v0 0.04836 kappa 3.2056 theta 0.05757 xi 1.1495 rho -0.7405 feller 0
+    T=0.925 K/F=0.684: MC iv - market  -10.22 bp (MC se 0.77 bp), approximation - MC   -0.07 bp
+    T=0.925 K/F=0.752: MC iv - market  -19.99 bp (MC se 0.62 bp), approximation - MC   -0.08 bp
+    T=0.925 K/F=0.827: MC iv - market  -27.59 bp (MC se 0.49 bp), approximation - MC   -0.50 bp
+    T=0.925 K/F=0.909: MC iv - market  -32.55 bp (MC se 0.52 bp), approximation - MC   -0.43 bp
+    T=0.925 K/F=1.000: MC iv - market  -33.86 bp (MC se 0.59 bp), approximation - MC   +1.11 bp
+    T=0.925 K/F=1.100: MC iv - market  -25.73 bp (MC se 0.42 bp), approximation - MC   +1.86 bp
+    T=0.925 K/F=1.209: MC iv - market   +0.51 bp (MC se 0.63 bp), approximation - MC   +0.77 bp
+    T=0.925 K/F=1.330: MC iv - market  +35.43 bp (MC se 1.13 bp), approximation - MC   +1.81 bp
+    T=1.999 K/F=0.577: MC iv - market  +22.10 bp (MC se 1.00 bp), approximation - MC   -0.12 bp
+    T=1.999 K/F=0.662: MC iv - market  +33.66 bp (MC se 0.97 bp), approximation - MC   -0.41 bp
+    T=1.999 K/F=0.760: MC iv - market  +50.31 bp (MC se 0.92 bp), approximation - MC   -0.59 bp
+    T=1.999 K/F=0.872: MC iv - market  +72.45 bp (MC se 0.84 bp), approximation - MC   +0.11 bp
+    T=1.999 K/F=1.000: MC iv - market  +98.77 bp (MC se 0.76 bp), approximation - MC   +1.55 bp
+    T=1.999 K/F=1.147: MC iv - market +116.57 bp (MC se 0.47 bp), approximation - MC   +1.55 bp
+    T=1.999 K/F=1.316: MC iv - market  +90.68 bp (MC se 0.62 bp), approximation - MC   +0.63 bp
+    T=1.999 K/F=1.510: MC iv - market  +35.05 bp (MC se 1.21 bp), approximation - MC   +0.05 bp
+  1y ATM call, refit at rho_vr -0.29 minus 0, H1-HW fits: +0.1130 (paired se 0.0136, 8.3 se) on 69.7237
+  1y ATM call, refit at rho_vr -0.29 minus 0, linear fits: +0.0999 (paired se 0.0131, 7.7 se) on 69.8034
+  1y ATM call at rho_vr 0, linear fit minus H1-HW fit: +0.0797 (paired se 0.0014)
+
+paths 2^18, threads 5
+# AAPL: run stopped during its rho_vr -0.29 H1-HW Monte Carlo (the timings were re-measured in section 4)
+== site surface <dump>/AAPL.txt: spot 326.57 rate 0.0497 dividend 0.0032 rho_sr 0.2831, 86 quotes
+  rho_vr +0.00 H1-HW : 0.607 s, 9 LM iterations, iv rmse 77.12 bp worst 166.72 bp; v0 0.08004 kappa 3.5620 theta 0.10196 xi 1.0718 rho -0.5819 feller 0
+    T=1.003 K/F=0.570: MC iv - market  +13.37 bp (MC se 1.01 bp), approximation - MC   -1.61 bp
+    T=1.003 K/F=0.656: MC iv - market  +13.82 bp (MC se 0.74 bp), approximation - MC   -1.94 bp
+    T=1.003 K/F=0.755: MC iv - market  +13.63 bp (MC se 0.62 bp), approximation - MC   -1.15 bp
+    T=1.003 K/F=0.869: MC iv - market  +13.93 bp (MC se 0.50 bp), approximation - MC   -0.28 bp
+    T=1.003 K/F=1.000: MC iv - market  +13.75 bp (MC se 0.89 bp), approximation - MC   +1.03 bp
+    T=1.003 K/F=1.151: MC iv - market  +10.38 bp (MC se 0.93 bp), approximation - MC   +3.56 bp
+    T=1.003 K/F=1.325: MC iv - market   +6.03 bp (MC se 0.98 bp), approximation - MC   +3.65 bp
+    T=1.003 K/F=1.525: MC iv - market   +2.51 bp (MC se 1.07 bp), approximation - MC   +3.01 bp
+    T=2.096 K/F=0.666: MC iv - market  +60.82 bp (MC se 0.70 bp), approximation - MC   -1.57 bp
+    T=2.096 K/F=0.816: MC iv - market  +90.25 bp (MC se 0.75 bp), approximation - MC   +0.40 bp
+    T=2.096 K/F=1.000: MC iv - market +119.39 bp (MC se 1.20 bp), approximation - MC   +2.66 bp
+    T=2.096 K/F=1.225: MC iv - market +138.53 bp (MC se 1.18 bp), approximation - MC   +5.13 bp
+    T=2.096 K/F=1.501: MC iv - market +134.36 bp (MC se 1.34 bp), approximation - MC   +6.79 bp
+  rho_vr +0.00 linear: 9.843 s, 9 LM iterations, iv rmse 76.87 bp worst 166.51 bp; v0 0.07999 kappa 3.5976 theta 0.10190 xi 1.0744 rho -0.5816 feller 0
+    T=1.003 K/F=0.570: MC iv - market  +11.20 bp (MC se 1.01 bp), approximation - MC   +0.08 bp
+    T=1.003 K/F=0.656: MC iv - market  +12.49 bp (MC se 0.74 bp), approximation - MC   -0.58 bp
+    T=1.003 K/F=0.755: MC iv - market  +13.26 bp (MC se 0.61 bp), approximation - MC   -0.28 bp
+    T=1.003 K/F=0.869: MC iv - market  +14.66 bp (MC se 0.50 bp), approximation - MC   -0.19 bp
+    T=1.003 K/F=1.000: MC iv - market  +15.63 bp (MC se 0.89 bp), approximation - MC   -0.09 bp
+    T=1.003 K/F=1.151: MC iv - market  +13.10 bp (MC se 0.93 bp), approximation - MC   +1.05 bp
+    T=1.003 K/F=1.325: MC iv - market   +8.76 bp (MC se 0.99 bp), approximation - MC   +0.78 bp
+    T=1.003 K/F=1.525: MC iv - market   +4.38 bp (MC se 1.08 bp), approximation - MC   +1.41 bp
+    T=2.096 K/F=0.666: MC iv - market  +60.18 bp (MC se 0.70 bp), approximation - MC   -0.21 bp
+    T=2.096 K/F=0.816: MC iv - market  +90.79 bp (MC se 0.76 bp), approximation - MC   +0.35 bp
+    T=2.096 K/F=1.000: MC iv - market +121.11 bp (MC se 1.19 bp), approximation - MC   +0.72 bp
+    T=2.096 K/F=1.225: MC iv - market +141.18 bp (MC se 1.18 bp), approximation - MC   +1.11 bp
+    T=2.096 K/F=1.501: MC iv - market +137.44 bp (MC se 1.35 bp), approximation - MC   +1.36 bp
+  rho_vr -0.29 H1-HW : 2.768 s, 10 LM iterations, iv rmse 77.04 bp worst 165.95 bp; v0 0.08000 kappa 3.6406 theta 0.10165 xi 1.0822 rho -0.5780 feller 0
+    T=1.003 K/F=0.570: MC iv - market  +12.15 bp (MC se 1.09 bp), approximation - MC   -2.30 bp
+    T=1.003 K/F=0.656: MC iv - market  +13.21 bp (MC se 0.74 bp), approximation - MC   -1.95 bp
+    T=1.003 K/F=0.755: MC iv - market  +14.01 bp (MC se 0.67 bp), approximation - MC   -0.77 bp
+    T=1.003 K/F=0.869: MC iv - market  +14.84 bp (MC se 0.61 bp), approximation - MC   +0.80 bp
+    T=1.003 K/F=1.000: MC iv - market  +15.36 bp (MC se 0.72 bp), approximation - MC   +1.85 bp
+    T=1.003 K/F=1.151: MC iv - market  +11.45 bp (MC se 0.75 bp), approximation - MC   +3.44 bp
+    T=1.003 K/F=1.325: MC iv - market   +6.00 bp (MC se 1.06 bp), approximation - MC   +1.56 bp
+    T=1.003 K/F=1.525: MC iv - market   -0.35 bp (MC se 1.15 bp), approximation - MC   +1.85 bp
+    T=2.096 K/F=0.666: MC iv - market  +62.58 bp (MC se 0.76 bp), approximation - MC   -0.47 bp
+    T=2.096 K/F=0.816: MC iv - market  +92.32 bp (MC se 0.82 bp), approximation - MC   +1.94 bp
+    T=2.096 K/F=1.000: 
+== 4. Shipped two-stage calibration wall time (multi-start on H1-HW, polish on the stand-in, Jacobian columns threaded)
+# all host CPUs (56):
+rho_vr +0.00 H1    : 0.770 s, 7 it, rmse 52.34 bp; v0 0.04839 kappa 3.0486 theta 0.05791 xi 1.1318 rho -0.7457
+rho_vr +0.00 H1    : 0.800 s, 7 it, rmse 52.34 bp; v0 0.04839 kappa 3.0486 theta 0.05791 xi 1.1318 rho -0.7457
+rho_vr +0.00 linear: 2.334 s, 12 it, rmse 51.92 bp; v0 0.04837 kappa 3.1091 theta 0.05780 xi 1.1363 rho -0.7451
+rho_vr +0.00 linear: 2.370 s, 12 it, rmse 51.92 bp; v0 0.04837 kappa 3.1091 theta 0.05780 xi 1.1363 rho -0.7451
+rho_vr -0.29 H1    : 4.052 s, 6 it, rmse 51.39 bp; v0 0.04837 kappa 3.1661 theta 0.05763 xi 1.1482 rho -0.7401
+rho_vr -0.29 H1    : 3.998 s, 6 it, rmse 51.39 bp; v0 0.04837 kappa 3.1661 theta 0.05763 xi 1.1482 rho -0.7401
+rho_vr -0.29 linear: 5.687 s, 11 it, rmse 51.15 bp; v0 0.04836 kappa 3.2056 theta 0.05757 xi 1.1495 rho -0.7405
+rho_vr -0.29 linear: 5.338 s, 11 it, rmse 51.15 bp; v0 0.04836 kappa 3.2056 theta 0.05757 xi 1.1495 rho -0.7405
+# two CPUs (taskset), as the API container:
+rho_vr +0.00 H1    : 3.009 s, 7 it, rmse 52.34 bp; v0 0.04839 kappa 3.0486 theta 0.05791 xi 1.1318 rho -0.7457
+rho_vr +0.00 H1    : 3.157 s, 7 it, rmse 52.34 bp; v0 0.04839 kappa 3.0486 theta 0.05791 xi 1.1318 rho -0.7457
+rho_vr +0.00 linear: 5.562 s, 12 it, rmse 51.92 bp; v0 0.04837 kappa 3.1091 theta 0.05780 xi 1.1363 rho -0.7451
+rho_vr +0.00 linear: 5.878 s, 12 it, rmse 51.92 bp; v0 0.04837 kappa 3.1091 theta 0.05780 xi 1.1363 rho -0.7451
+rho_vr -0.29 H1    : 14.265 s, 6 it, rmse 51.39 bp; v0 0.04837 kappa 3.1661 theta 0.05763 xi 1.1482 rho -0.7401
+rho_vr -0.29 H1    : 14.611 s, 6 it, rmse 51.39 bp; v0 0.04837 kappa 3.1661 theta 0.05763 xi 1.1482 rho -0.7401
+rho_vr -0.29 linear: 17.141 s, 11 it, rmse 51.15 bp; v0 0.04836 kappa 3.2056 theta 0.05757 xi 1.1495 rho -0.7405
+rho_vr -0.29 linear: 17.249 s, 11 it, rmse 51.15 bp; v0 0.04836 kappa 3.2056 theta 0.05757 xi 1.1495 rho -0.7405
+# AAPL, before the polish's Jacobian was threaded (56 CPUs, then 2):
+rho_vr +0.00 H1    : 0.595 s, 9 it, rmse 77.12 bp; v0 0.08004 kappa 3.5620 theta 0.10196 xi 1.0718 rho -0.5819
+rho_vr +0.00 H1    : 0.588 s, 9 it, rmse 77.12 bp; v0 0.08004 kappa 3.5620 theta 0.10196 xi 1.0718 rho -0.5819
+rho_vr +0.00 linear: 3.605 s, 15 it, rmse 76.87 bp; v0 0.07999 kappa 3.5976 theta 0.10190 xi 1.0744 rho -0.5816
+rho_vr +0.00 linear: 3.719 s, 15 it, rmse 76.87 bp; v0 0.07999 kappa 3.5976 theta 0.10190 xi 1.0744 rho -0.5816
+rho_vr -0.29 H1    : 2.816 s, 10 it, rmse 77.04 bp; v0 0.08000 kappa 3.6406 theta 0.10165 xi 1.0822 rho -0.5780
+rho_vr -0.29 H1    : 2.877 s, 10 it, rmse 77.04 bp; v0 0.08000 kappa 3.6406 theta 0.10165 xi 1.0822 rho -0.5780
+rho_vr -0.29 linear: 5.889 s, 16 it, rmse 76.77 bp; v0 0.07996 kappa 3.6701 theta 0.10162 xi 1.0832 rho -0.5783
+rho_vr -0.29 linear: 5.826 s, 16 it, rmse 76.77 bp; v0 0.07996 kappa 3.6701 theta 0.10162 xi 1.0832 rho -0.5783
+rho_vr +0.00 H1    : 2.640 s, 9 it, rmse 77.12 bp; v0 0.08004 kappa 3.5620 theta 0.10196 xi 1.0718 rho -0.5819
+rho_vr +0.00 H1    : 2.499 s, 9 it, rmse 77.12 bp; v0 0.08004 kappa 3.5620 theta 0.10196 xi 1.0718 rho -0.5819
+rho_vr +0.00 linear: 4.982 s, 15 it, rmse 76.87 bp; v0 0.07999 kappa 3.5976 theta 0.10190 xi 1.0744 rho -0.5816
+rho_vr +0.00 linear: 5.180 s, 15 it, rmse 76.87 bp; v0 0.07999 kappa 3.5976 theta 0.10190 xi 1.0744 rho -0.5816
+rho_vr -0.29 H1    : 9.594 s, 10 it, rmse 77.04 bp; v0 0.08000 kappa 3.6406 theta 0.10165 xi 1.0822 rho -0.5780
+rho_vr -0.29 H1    : 10.678 s, 10 it, rmse 77.04 bp; v0 0.08000 kappa 3.6406 theta 0.10165 xi 1.0822 rho -0.5780
+rho_vr -0.29 linear: 11.945 s, 16 it, rmse 76.77 bp; v0 0.07996 kappa 3.6701 theta 0.10162 xi 1.0832 rho -0.5783
+rho_vr -0.29 linear: 13.134 s, 16 it, rmse 76.77 bp; v0 0.07996 kappa 3.6701 theta 0.10162 xi 1.0832 rho -0.5783

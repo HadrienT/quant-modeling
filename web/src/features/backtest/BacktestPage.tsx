@@ -2,12 +2,14 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useBacktestStrategy, useBacktestUniverse } from "@/shared/api";
 import {
 	Disclaimer,
+	Segmented,
 	Tabs,
 	TabsContent,
 	TabsList,
 	TabsTrigger,
 } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
+import { ScriptSection } from "./assistant/ScriptSection";
 import { BacktestControls } from "./BacktestControls";
 import { CostPanel } from "./CostPanel";
 import { DataPanel } from "./DataPanel";
@@ -15,6 +17,7 @@ import { HedgingSection } from "./HedgingSection";
 import { RiskModelSection } from "./RiskModelSection";
 import { InferencePanel } from "./InferencePanel";
 import { PerformancePanel } from "./PerformancePanel";
+import { ReportView } from "./report/ReportView";
 import { ValidationPanel } from "./ValidationPanel";
 import {
 	type BacktestView,
@@ -29,14 +32,16 @@ const TABS = [
 	"costs",
 	"inference",
 	"validation",
+	"report",
 	"data",
 ] as const;
 type Tab = (typeof TABS)[number];
 
-/** The page's sections (WP 24): a strategy on history, a hedge in a
- * simulated world. */
+/** The page's sections (WP 24): a strategy on history, the same from a
+ * sentence (the strategy assistant, issue 622), a hedge in a simulated world. */
 const VIEWS = [
 	["strategy", "Strategy"],
+	["script", "Script"],
 	["hedging", "Hedging"],
 	["risk", "Risk model"],
 ] as const;
@@ -55,11 +60,14 @@ export default function BacktestPage() {
 	const search = useSearch({ from: "/backtest" });
 	const navigate = useNavigate({ from: "/backtest" });
 	const view = decodeView(search.c);
-	const tab: Tab = TABS.find((t) => t === search.tab) ?? "performance";
+	const universe = useBacktestUniverse();
+	// The report needs quant-backtest B14: an older engine has no tab for it.
+	const reportable = universe.data?.report_available === true;
+	const tab: Tab =
+		TABS.find((t) => t === search.tab && (t !== "report" || reportable)) ??
+		"performance";
 	const section: View =
 		VIEWS.find(([v]) => v === search.view)?.[0] ?? "strategy";
-
-	const universe = useBacktestUniverse();
 	const last = universe.data?.last ?? "";
 	const result = useBacktestStrategy(
 		universe.data && section === "strategy"
@@ -80,24 +88,26 @@ export default function BacktestPage() {
 				</p>
 				<Disclaimer className="mt-1" />
 			</div>
-			<div className="flex gap-1 self-start rounded-md border border-hairline p-0.5">
-				{VIEWS.map(([key, label]) => (
-					<button
-						key={key}
-						type="button"
-						className={`rounded px-3 py-1 text-sm ${section === key ? "bg-accent text-white" : "text-ink-secondary"}`}
-						onClick={() =>
-							navigate({ search: (prev) => ({ ...prev, view: key }) })
-						}
-					>
-						{label}
-					</button>
-				))}
+			<div className="max-w-full self-start">
+				<Segmented
+					label="Section"
+					options={VIEWS.map(([key, label]) => ({ value: key, label }))}
+					value={section}
+					onChange={(key) =>
+						navigate({ search: (prev) => ({ ...prev, view: key }) })
+					}
+				/>
 			</div>
 			{section === "hedging" ? (
 				<HedgingSection />
 			) : section === "risk" ? (
 				<RiskModelSection />
+			) : section === "script" ? (
+				universe.data ? (
+					<ScriptSection view={view} last={last} />
+				) : (
+					<ChartSkeleton />
+				)
 			) : (
 				<>
 					{universe.error ? (
@@ -136,6 +146,9 @@ export default function BacktestPage() {
 								<TabsTrigger value="costs">Costs</TabsTrigger>
 								<TabsTrigger value="inference">Significance</TabsTrigger>
 								<TabsTrigger value="validation">Overfitting</TabsTrigger>
+								{reportable && (
+									<TabsTrigger value="report">Full report</TabsTrigger>
+								)}
 								<TabsTrigger value="data">Data and conventions</TabsTrigger>
 							</TabsList>
 							<TabsContent value="performance">
@@ -150,6 +163,11 @@ export default function BacktestPage() {
 							<TabsContent value="validation">
 								<ValidationPanel request={validationRequest(view, last)} />
 							</TabsContent>
+							{reportable && (
+								<TabsContent value="report">
+									<ReportView request={strategyRequest(view, last)} />
+								</TabsContent>
+							)}
 							<TabsContent value="data">
 								<DataPanel data={data} />
 							</TabsContent>

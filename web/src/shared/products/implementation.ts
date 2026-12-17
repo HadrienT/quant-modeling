@@ -14,11 +14,16 @@ import type { ScriptedProduct } from "./types";
  * changes: the panel then follows.
  */
 
-/** A library product's smoothing half-width, a fraction of its initial level. */
-const smoothingWidth = (eps: number | null) =>
+/** A library product's smoothing half-width, a fraction of its initial
+ * level; on several underlyings, of each one's, on its performance (issue 721). */
+const smoothingWidth = (eps: number | null, underlyings = 1) =>
 	eps == null
 		? ""
-		: `${Number((eps * 100).toPrecision(3))} % of the initial level`;
+		: `${Number((eps * 100).toPrecision(3))} % of ${
+				underlyings > 1
+					? "each underlying's initial level, on its performance"
+					: "the initial level"
+			}`;
 
 export type Measured = {
 	slug: string;
@@ -140,7 +145,9 @@ function pathLines(m: Measured): Line[] {
 			"Exact: the log-normal transition from one event date to the next, no time step [@glassermanPaths].",
 		hull_white:
 			"Exact: the Gaussian transition of $x$ from one event date to the next, discount factors in closed form [@andersenPiterbarg; @glassermanPaths].",
-		local_vol: `Log-Euler at ${steps} steps a year, the local vol read off the grid at the start of each step. Milstein (strong order 1) is available [@gilesMilstein] but off: on a calibrated grid, steep at the edge of the quoted strikes, it couples the multilevel corrections worse.`,
+		local_vol: /Milstein before the dates/.test(diag)
+			? `Milstein (strong order 1) [@gilesMilstein] on every step that reaches no date, log-Euler on the steps into a date, whose closed forms need a lognormal step; ${steps} steps a year on the coarsest level, plus a step ending at each maturity of the surface, where the local vol jumps in time. The local vol is read at the step's starting spot and its end date.`
+			: `Log-Euler at ${steps} steps a year, the local vol read at the step's starting spot and its end date. The multilevel engine takes Milstein (strong order 1) [@gilesMilstein] on the steps between dates; this plain run does not.`,
 		slv: `The variance by Andersen's quadratic-exponential scheme, martingale-corrected [@andersenQE]; the spot by log-Euler with the leverage held over each step; ${steps} steps a year (on SPY's fit, 64 a year put a one-year put 2 % above 504 a year, 252 within its noise).`,
 		heston: `The variance by Andersen's quadratic-exponential scheme [@andersenQE], ${steps} steps a year and at least 32 over the product's life: nearly exact in law over a long step.`,
 	};
@@ -281,11 +288,19 @@ function productLines(m: Measured, p: ScriptedProduct): Line[] {
 		!m.greeks_smoothing?.startsWith("knock-out")
 	)
 		greeks.push(
-			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${smoothingWidth(m.eps)}, measured for this product [@andreasenSavine]; ${
+			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${smoothingWidth(m.eps, p.underlyings)}, measured for this product [@andreasenSavine]; ${
 				m.greeks_smoothing === "joint"
 					? "price and greeks come from one smoothed run (its price moves by less than half an error)"
 					: "the price comes from an unsmoothed run, the greeks from a second, smoothed one (smoothing would move the price by more than half an error)"
-			}. Second order: not covered by Vibrato [@vibrato], which needs the jump at the last date; the page says so in its diagnostics.`,
+			}. ${
+				p.underlyings > 1
+					? "Second order (the gamma matrix, each underlying's vanna and volga): central differences of the smoothed run's first-order risks, each spot bumped by 1 % and each vol by 25 bp, each pair on the same points."
+					: "Second order: not covered by Vibrato [@vibrato], which needs the jump at the last date; the page says so in its diagnostics."
+			}`,
+		);
+	if (m.greeks_smoothing === "unsmoothed")
+		greeks.push(
+			"The payoff jumps where it freezes its best performer, but the jump only swaps two tied performances and averages out: the pathwise greeks of the unsmoothed run miss little of it (a bias measured at up to 4 % on the delta and 5 % on the vega against a bump of the price), while smoothing the choice over any width adds a noise of the order of the jump over the width [@glassermanGreeks], measured larger than that bias, so the greeks are unsmoothed. Second order: not available, Vibrato [@vibrato] covers one underlying.",
 		);
 	lines.push({ label: "Greeks", text: greeks.join(" ") });
 	const gpus = grab(diag, /(\d+ x Tesla[^,)]*|Tesla[^,)]*)/);

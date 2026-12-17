@@ -58,6 +58,24 @@ def _multilevel(req, model: str) -> Dict:
     )
 
 
+def _step_scheme(req, model: str) -> Dict:
+    """price_script's step under local vol on one underlying (#725, WP 26
+    §26.5): on the multilevel route, Milstein on the steps that reach no
+    date, log-Euler on the steps into a date (the closed forms over that
+    step and the coarse path's conditioning need it lognormal), and a step
+    ending at each maturity jump of the Dupire grid. On SPY's eSSVI grid it
+    lifts beta from 0.4-1.0 to 1.2-2.0 and cuts the multilevel cost (the
+    measurements in the work package). The plain engine keeps log-Euler: a
+    request with mlmc='off', or Milstein on every step (req.milstein)."""
+    multilevel = _multilevel(req, model)
+    on = (
+        model == "local_vol"
+        and not req.milstein
+        and (multilevel["mlmc_eps"] > 0.0 or multilevel["mlmc_rel_eps"] > 0.0)
+    )
+    return {"milstein_before_dates": True} if on else {}
+
+
 #: Steps a year by default (ScriptPricingInputs.steps_per_year = None).
 #: Heston prices by QE, nearly exact in law over a long step: 64 a year
 #: (WP 26 §20). SLV keeps 252 although its variance is QE too: its leverage
@@ -134,6 +152,7 @@ def _pricing_response_from_dict(result: Dict) -> PricingResponse:
         discretisation_bias=result.get("discretisation_bias"),
         discretisation_bias_std_error=result.get("discretisation_bias_std_error"),
         second_order_method=result.get("second_order_method"),
+        second_order=result.get("second_order"),
         # Only price_script(greeks_method="aad") populates this today
         # (blueprint/wp/17-aad.md §13.1); every other pricer's dict carries
         # risks=None, same as before this field existed.
@@ -205,6 +224,45 @@ def _hard_threshold_greeks(
                 "smoothing they miss what the jump contributes, and can read "
                 "exactly zero. Turn on Fuzzy to smooth the test and get "
                 "meaningful greeks; the price itself is not affected."
+            ),
+        }
+    ]
+
+
+def _fuzzy_self_referencing_flags(
+    req: ScriptRequest, valuation_date, script: str, fixings: Dict
+) -> List[Dict]:
+    """A warning when a fuzzy run tests a flag in the condition of an `if`
+    that resets it (#752, WP 26 § #743): `if alive = 1 and spot() >= b then
+    ... alive = 0`. Smoothed, the discrete test interpolates to the flag's
+    value and `and` is a min, so the reset removes min(alive, d) * alive
+    instead of d * alive: a redeemed path stays partly alive and keeps
+    paying, a bias of the order of the smoothing width rather than of its
+    square. The fact is the C++ analyzer's
+    (ScriptAnalysis::fuzzy_self_referencing_flags); a flag decided by call()
+    or exercise() alone stays crisp and is not reported."""
+    if not req.fuzzy:
+        return []
+    flags = qm.validate_script(
+        script, valuation_date.isoformat(), req.day_count, historical_fixings=fixings
+    )["analysis"]["fuzzy_self_referencing_flags"]
+    if not flags:
+        return []
+    names = ", ".join(f"'{f}'" for f in flags)
+    one = len(flags) == 1
+    which = f"the flag {names} is" if one else f"the flags {names} are"
+    return [
+        {
+            "code": "fuzzy_self_referencing_flag",
+            "severity": "warning",
+            "message": (
+                f"Fuzzy smoothing is biased here: {which} tested in the "
+                f"condition of an if that also resets {'it' if one else 'them'}, "
+                "so the smoothed "
+                "price is off by an amount of the order of the smoothing width "
+                "(not of its square). Pay the flows times the flag (pays alive "
+                "* amount) and reset it under the spot's test alone; the "
+                "unsmoothed price is not affected."
             ),
         }
     ]
@@ -504,6 +562,7 @@ def _price_multi_asset(
         )
     result["warnings"] = (
         _hard_threshold_greeks(req, valuation_date, model, script, fixings)
+        + _fuzzy_self_referencing_flags(req, valuation_date, script, fixings)
         + warnings
         + list(result.get("warnings", []))
     )
@@ -1090,7 +1149,8 @@ def _on_the_curve(product, terms, S, rate, sigma, T, curve):
         {"label": p["label"], "value": scale * p["value"], "std_error": 0.0}
         for p in v["pillars"]
     ]
-    return r, q, pillars
+    # the dividends' pillars booked on the expiries around them (#719)
+    return r, q, curve.risks_on_expiries(pillars)
 
 
 def _price_rates_on_the_curve(req: ScriptedProductRequest) -> PricingResponse:
@@ -1652,11 +1712,14 @@ def _price_library_script(
             return _last_step_fallback(req, template, script, fields, start_today)
         eps = None  # lastStepDigital's own greeks
     if eps is None or req.greeks_method != "aad" or asked:
-        return price_script(
+        r = price_script(
             ScriptRequest(script=script, **fields),
             library=True,
             start_today=start_today,
         )
+        if template.greeks == "unsmoothed" and req.greeks_method == "aad" and not asked:
+            return _unsmoothed_measured(r)
+        return r
     width = _smoothing_width(req, template, script, fields, start_today)
     smoothed = {**fields, "fuzzy": True, "default_eps": width}
     if template.greeks == "joint":
@@ -1668,7 +1731,7 @@ def _price_library_script(
         return r.model_copy(
             update={
                 "diagnostics": r.diagnostics
-                + f" | price and greeks smoothed at {_width_note(eps, width)}, the "
+                + f" | price and greeks smoothed at {_width_note(eps, width, template.on_performances)}, the "
                 "width measured for this product (its price moves by less than half "
                 "an error)"
             }
@@ -1689,13 +1752,49 @@ def _price_library_script(
             "risks": risks.risks,
             "bumped_greeks": risks.bumped_greeks,
             "second_order_method": risks.second_order_method,
+            "second_order": risks.second_order,
             "compute_ms": (priced.compute_ms or 0.0) + (risks.compute_ms or 0.0),
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
             "diagnostics": priced.diagnostics
-            + f" | greeks from a second run smoothed at {_width_note(eps, width)}, "
+            + f" | greeks from a second run smoothed at {_width_note(eps, width, template.on_performances)}, "
             "the width measured for this product: smoothing would move its price "
             "by more than half an error, so the price is the unsmoothed run's",
+        }
+    )
+
+
+def _unsmoothed_measured(r: PricingResponse) -> PricingResponse:
+    """A library product whose jumps were measured to cost its unsmoothed
+    adjoint greeks less than any smoothing width (`# greeks: unsmoothed`,
+    WP 26 § #721): the himalaya, whose only jump is which of two tied best
+    performers is frozen. Swapping two equal performances moves the payoff
+    by an amount of either sign, so the pathwise greeks miss little (a bias
+    of up to 4.0 % on the delta and 5.2 % on the vega against a bump of the
+    price, the Pricing page's default request, Black-Scholes and local vol),
+    while a
+    ramp of any width adds a noise of the order of that jump over the width
+    (Glasserman 2003 §7.2.3: smoothing trades a bias for a variance). The
+    generic hard-threshold warning, which says they can read zero, is
+    replaced by what was measured."""
+    measured = ModelWarning(
+        code="greeks_unsmoothed_measured",
+        severity="info",
+        message=(
+            "This payoff jumps where it freezes its best performer, but those "
+            "jumps nearly average out: its greeks come from the unsmoothed run, "
+            "whose bias against a bump of the price was measured at up to about "
+            "4 % on the delta and 5 % on the vega; smoothing them would add more "
+            "noise than it removes."
+        ),
+    )
+    return r.model_copy(
+        update={
+            "warnings": [measured]
+            + [w for w in r.warnings if w.code != "greeks_hard_threshold"],
+            "diagnostics": r.diagnostics
+            + " | greeks unsmoothed: measured closer to a bump of the price than "
+            "at any smoothing width (WP 26 § #721)",
         }
     )
 
@@ -1730,17 +1829,26 @@ def _initial_level(req, script: str, fields: dict, start_today: bool) -> float:
 
 
 def _smoothing_width(req, template, script: str, fields: dict, start_today: bool):
-    """A library product's smoothing half-width in units of the spot: its
-    `# eps:`, a fraction of the initial level, times that level (#376)."""
+    """A library product's smoothing half-width in the units its conditions
+    compare: on one underlying its `# eps:`, a fraction of the initial
+    level, times that level (#376); on several, eps itself, its conditions
+    comparing performances spot(i) / s_i (#721)."""
     from . import product_templates
 
-    return product_templates.width(
-        template.eps, _initial_level(req, script, fields, start_today)
+    if template.on_performances:
+        return product_templates.template_width(template, 1.0)
+    return product_templates.template_width(
+        template, _initial_level(req, script, fields, start_today)
     )
 
 
-def _width_note(eps: float, width: float) -> str:
+def _width_note(eps: float, width: float, on_performances: bool = False) -> str:
     """How the diagnostics name a library product's smoothing width."""
+    if on_performances:
+        return (
+            f"+- {eps * 100:.3g} % of each underlying's initial level (on its "
+            "performance)"
+        )
     return f"+- {eps * 100:.3g} % of the initial level ({width:.4g})"
 
 
@@ -1782,6 +1890,7 @@ def _with_greeks_of(priced: PricingResponse, risks: PricingResponse, note: str):
             "risks": risks.risks,
             "bumped_greeks": risks.bumped_greeks,
             "second_order_method": risks.second_order_method,
+            "second_order": risks.second_order,
             "compute_ms": (priced.compute_ms or 0.0) + (risks.compute_ms or 0.0),
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
@@ -1847,7 +1956,7 @@ def _knock_out_library(
     if thresholds or feller:
         note = (
             "greeks from a second run on the thresholds smoothed at "
-            f"{_width_note(template.eps, width)}: "
+            f"{_width_note(template.eps, width, template.on_performances)}: "
             + (
                 "this model cannot condition its step on a knock-out"
                 if thresholds
@@ -1858,7 +1967,7 @@ def _knock_out_library(
     else:
         note = (
             "greeks from a second run with the comparisons smoothed at "
-            f"{_width_note(template.eps, width)}, the knock-outs still conditioned: "
+            f"{_width_note(template.eps, width, template.on_performances)}, the knock-outs still conditioned: "
             "smoothing would "
             "move the price by more than half an error, so the price is the "
             "unsmoothed run's"
@@ -1971,7 +2080,15 @@ def _closed_form_part(
         "spot": c["delta"],
         "rate": c["rho"],
         "div": c["dividend_risk"],
-        **{e["label"]: e["value"] for e in c["pillars"]},
+        # on the expiries, as the Monte Carlo's (#719)
+        **{
+            e["label"]: e["value"]
+            for e in (
+                market.curve.risks_on_expiries(c["pillars"])
+                if market.curve is not None
+                else c["pillars"]
+            )
+        },
         **c["heston"],
         **{name: 0.0 for name in _ZERO_RISKS},
     }
@@ -2001,6 +2118,7 @@ def _closed_form_part(
     return like.model_copy(
         update={
             "npv": c["price"],
+            "script": script,  # the part as priced, not `like`'s (#706)
             "mc_std_error": 0.0,
             "greeks": Greeks(**g),
             "risks": risks,
@@ -2073,6 +2191,7 @@ def _signed_sum(runs, choice) -> PricingResponse:
             "risks": risks,
             "bumped_greeks": [],
             "second_order_method": None,
+            "second_order": None,
             "warnings": warnings,
             "model_choice": model_choice,
             "compute_ms": sum((r.compute_ms or 0.0) for _, _, r in runs),
@@ -2080,7 +2199,11 @@ def _signed_sum(runs, choice) -> PricingResponse:
                 None if any(b is None for b in biases) else sum(abs(b) for b in biases)
             ),
             "discretisation_bias_std_error": None,
-            "script": "\n".join(f"# part: {sign(s)}\n{p}" for s, p, _ in runs),
+            # each part as priced (its dates moved onto the valuation date
+            # by _fix_past), not as rendered LEAD_DAYS ahead (#706)
+            "script": "\n".join(
+                f"# part: {sign(s)}\n{r.script or p}" for s, p, r in runs
+            ),
             "diagnostics": f"signed parts ({len(runs)} runs, one model, the errors in quadrature) || "
             + " || ".join(f"part {sign(s)}: {r.diagnostics}" for s, _, r in runs),
         }
@@ -2118,12 +2241,13 @@ def _last_step_fallback(
             "risks": risks.risks,
             "bumped_greeks": risks.bumped_greeks,
             "second_order_method": risks.second_order_method,
+            "second_order": risks.second_order,
             "compute_ms": (priced.compute_ms or 0.0) + (risks.compute_ms or 0.0),
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
             "diagnostics": priced.diagnostics
             + " | greeks from a second run on the threshold smoothed at "
-            f"{_width_note(eps, width)}: "
+            f"{_width_note(eps, width, template.on_performances)}: "
             "under this model lastStepDigital's own greeks have infinite variance "
             "(Heston, SLV) or read zero (rough Bergomi)",
         }
@@ -2467,6 +2591,7 @@ def price_script(
                     if market is not None and model in CURVE_MODELS
                     else {}
                 ),
+                **_step_scheme(req, model),
                 **{**_multilevel(req, model), **over},
             )
 
@@ -2481,8 +2606,18 @@ def price_script(
                     run, market, hw_params, hhw_fit, hhw_extra, result, req
                 )
             )
+    if (
+        result.get("risks")
+        and market is not None
+        and market.curve is not None
+        and model in CURVE_MODELS
+    ):
+        # The tape's risks on the dividends' pillars, booked on the market
+        # expiries around them (#719).
+        result["risks"] = market.curve.risks_on_expiries(result["risks"])
     result["warnings"] = (
         _hard_threshold_greeks(req, valuation_date, model, script, fixings)
+        + _fuzzy_self_referencing_flags(req, valuation_date, script, fixings)
         + market_warnings
         + list(result.get("warnings", []))
     )
@@ -2607,7 +2742,7 @@ def _qe_price_euler_risks(
     priced = run("none", False, "qe")
     risks = run("aad", second_order, "euler", bias_estimate=False)
     merged = dict(priced)
-    for key in ("greeks", "risks", "second_order_method"):
+    for key in ("greeks", "risks", "second_order_method", "second_order"):
         if key in risks:
             merged[key] = risks[key]
     merged["warnings"] = list(priced.get("warnings", [])) + [
@@ -2810,7 +2945,10 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     rho_vr_source = (
         "typed"
         if "rho_variance" in hw.model_fields_set
-        else "default 0 (no stored history of the variance; H1-HW exact at 0; "
+        else "default 0 (VIX's weekly history against rates gives no estimate "
+        "that beats 0 on every rate series, issue 665; at 0 the fit's "
+        "approximation stays within about 2 bp of implied vol of the "
+        "Monte-Carlo model on SPY; "
         "de Graaf, Kandhai and Reisinger 2016, §5.5)"
     )
     try:
@@ -2823,6 +2961,9 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     approx = heston_hull_white.rho_variance_warning(rho_vr, fit.heston["xi"])
     if approx is not None:
         warnings.append(approx)
+    feller = heston_hull_white.approximation_warning(fit.heston, sigma)
+    if feller is not None:
+        warnings.append(feller)
     if rates_fit is not None and rates_fit.calibrated:
         rates_source = (
             f"calibrated to the traded swaptions ({rates_fit.rmse_bp:.1f}bp rms)"
@@ -2833,7 +2974,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
         )
     surface = (
         f"fitted to the {market.ticker} surface of "
-        f"{market.valuation_date.isoformat()} under these rates (H1-HW)"
+        f"{market.valuation_date.isoformat()} under these rates (H1-HW, linear in v)"
     )
     params = [
         *({"name": k, "value": v, "source": surface} for k, v in fit.heston.items()),
@@ -2870,7 +3011,8 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
 def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict:
     """The price at rho_{S,r} -/+ 0.2 and at the historical estimate's 95 %
     interval bounds (heston_hull_white.rho_scenarios): common random numbers,
-    Heston re-fitted by H1-HW at each correlation. CPU, like the model."""
+    Heston re-fitted (H1-HW, linear in v) at each correlation. CPU, like the
+    model."""
     from . import heston_hull_white
 
     start = time.perf_counter()
@@ -2915,8 +3057,8 @@ def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict
         "base_rho": base_rho,
         "method": (
             f"common random numbers ({heston_hull_white.RHO_REPLICATES} paired "
-            "runs of the same paths at both correlations), Heston re-fitted by "
-            "H1-HW at each correlation"
+            "runs of the same paths at both correlations), Heston re-fitted "
+            "(H1-HW, linear in v) at each correlation"
         ),
         "replicates": heston_hull_white.RHO_REPLICATES,
         "independent_std_error": math.sqrt(2.0) * se,
@@ -3033,6 +3175,8 @@ def _atm_implied_vol(
         K_grid=(),
         T_grid=(),
         sigma_loc_flat=(),
+        # k measured at the forwards the slices were fitted at (#687)
+        curve=getattr(market, "curve", None),
     )
     vol = smile.implied_vol(
         market.spot if strike is None else strike, max(horizon, 1e-4)

@@ -301,8 +301,14 @@ namespace quantModeling
             m.variance_scheme = scheme;
             const auto &c = template_for(K, o.S, call);
             EXPECT_DOUBLE_EQ(library_test::maturity(c), o.T);
+            // 200,000 paths: the scripting page's default (api/app/schemas.py,
+            // n_paths; the Pricing page runs 20,000 to 50,000), and the count
+            // at which WP 34 §7 measured this route's RQMC standard error
+            // over 300 seeds -- the calibration rqmc_z rests on. (400,000
+            // until #733: 108 s of the CI's CPU for the QE test, 82 s for the
+            // Euler one, with no tolerance resting on the count.)
             PricingSettings s;
-            s.mc_paths = 400000;
+            s.mc_paths = 200000;
             s.mc_seed = 7;
             s.mc_device = ComputeDevice::Cpu;
             return price_by_script(library_test::route(c, m), s, false);

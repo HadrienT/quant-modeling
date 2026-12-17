@@ -8,6 +8,7 @@
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -84,6 +85,39 @@ namespace quantModeling
         std::vector<Real> expected;
         /// E[D(t) IM(t)]: what MVA integrates.
         std::vector<Real> discounted_expected;
+        /// Monte-Carlo standard error of `expected`, date by date: that of
+        /// the mean of D(t) IM(t) over the paths, divided by P(0, t)
+        /// (item P1 of blueprint/wp/23-xva.md §20). For a regression margin
+        /// it holds the regression's own noise too (DynamicInitialMargin::
+        /// margin, #154 P1); for SIMM on every path there is none.
+        std::vector<Real> expected_error;
+        /**
+         * @brief influence[p * times.size() + r]: what path p adds, through
+         *        the fitted coefficients, to the estimate of E[D(t_r) IM(t_r)]
+         *        (#154 P1).
+         *
+         * Filled when the margin was evaluated on the very paths the
+         * regression was fitted on (MarginPaths::Fitted), empty otherwise.
+         * D(t_r) IM(t_r) + influence is the estimator's linearisation path
+         * by path (the delta method, Glasserman 2003 §4.1.4 eq. 4.26): its
+         * mean is `discounted_expected`, its dispersion the estimator's
+         * error with the regression's noise -- what an adjustment summing
+         * the margin over the dates (the MVA) takes its error from.
+         */
+        std::vector<Real> influence;
+    };
+
+    /// Whether the paths a regression margin is evaluated on are those it was
+    /// fitted on.
+    enum class MarginPaths
+    {
+        /// Paths drawn apart from the fit (a pilot on another stream, fresh
+        /// paths for a backtest): the fit's noise is independent of theirs
+        /// and adds to it.
+        Independent,
+        /// The fitting paths themselves (xva_report fits and evaluates on one
+        /// cube): each path's share of the fit moves with its own margin.
+        Fitted,
     };
 
     /**
@@ -114,9 +148,41 @@ namespace quantModeling
                                         const std::vector<std::size_t> &trades = {},
                                         const DimSettings &settings = {}, ThreadPool *pool = nullptr);
 
-        /// The margin on the paths of `paths`, which must have the grid the
-        /// model was fitted on.
-        InitialMargin margin(const ExposurePaths &paths) const;
+        /**
+         * @brief The margin on the paths of `paths`, which must have the grid
+         *        the model was fitted on.
+         *
+         * The error of E[IM(t)] holds the regression's own noise (#154 P1):
+         * the coefficients, today's margin and the anchor's scaling are
+         * estimated on the fitting paths, and their noise moves the whole
+         * profile, which the dispersion of D(t) IM(t) over the paths alone
+         * does not see (at one date, 15 times the conditional error). Each
+         * fitting path's influence on the estimate (the stacked least-squares
+         * estimating equations linearised, the delta method: Glasserman
+         * 2003 §4.1.4 eq. 4.26; the sandwich of White 1980, Tsay 2010 eq.
+         * 2.49) is kept at the fit.
+         *
+         * @param sample MarginPaths::Fitted when `paths` is the cube the model
+         *               was fitted on: the error is the dispersion of D IM +
+         *               influence, path by path, and `influence` is filled.
+         *               Independent: the fit's variance is added to the
+         *               dispersion of D IM.
+         * @throws InvalidInput on another grid, or Fitted on another number
+         *         of paths.
+         */
+        InitialMargin margin(const ExposurePaths &paths, MarginPaths sample = MarginPaths::Independent) const;
+
+        /**
+         * @brief The variance the fit's noise adds to Σ_r w_r E[D(t_r) IM(t_r)]
+         *        estimated on paths independent of the fit: Var(Σ_r w_r
+         *        influence_r) over the fitting paths, divided by their
+         *        number. One weight per reporting date (the MVA's, for
+         *        instance); a single 1 at date r gives that date's.
+         * @throws InvalidInput on a weight count other than the dates'.
+         */
+        Real fit_variance(const std::vector<Real> &weights) const;
+        /// fit_variance() of each reporting date alone.
+        std::vector<Real> fit_variance_by_date() const;
 
         Real today() const { return scaling_ * today_; }
         Real scaling() const { return scaling_; }
@@ -158,6 +224,29 @@ namespace quantModeling
         /// Unscaled margin in place today.
         Real today_ = 0.0;
         Real scaling_ = 1.0;
+        /// Whether scaling_ is DimSettings::im_today over today_, an estimate
+        /// (scaled() sets a given factor instead).
+        bool anchored_ = false;
+
+        /// The fit's noise, path by path on the fitting cube (#154 P1).
+        struct Influence
+        {
+            std::size_t paths = 0;
+            /// unit[p * dates + r]: path p's influence on E[D IM] at date r
+            /// through the regressions' coefficients, for a unit scaling.
+            std::vector<Real> unit;
+            /// Path p's influence on log today_, over the longest period that
+            /// starts today; 0 without one.
+            std::vector<Real> today;
+            /// E[D raw IM] at each date on the fitting paths (unit scaling).
+            std::vector<Real> expected;
+        };
+        /// Shared between the copies scaled() makes.
+        std::shared_ptr<const Influence> influence_;
+
+        /// Path p's influence at date r for this model's scaling and anchor,
+        /// with `expected` E[D raw IM(t_r)].
+        Real influence_at(std::size_t p, std::size_t r, Real expected) const;
     };
 
     /**

@@ -97,13 +97,33 @@ export function stepFormat(
 	domain: [number, number],
 	numTicks: number,
 ): (v: number) => string {
+	const step = tickStep(domain, numTicks);
+	return (v) => stepFixed(v, step);
+}
+
+/** The step between a linear scale's ticks, 0 with fewer than two ticks. */
+export function tickStep(domain: [number, number], numTicks: number): number {
 	const ticks = scaleLinear({ domain }).ticks(numTicks);
-	const step = ticks.length > 1 ? Math.abs(ticks[1]! - ticks[0]!) : 0;
+	return ticks.length > 1 ? Math.abs(ticks[1]! - ticks[0]!) : 0;
+}
+
+/** `v` with the decimals a tick step of `step` needs (2 without a step),
+ * and a zero that is never "-0" or "1e-17": a Cartesian `yFormat`. */
+export function stepFixed(v: number, step: number): string {
 	const decimals =
 		step > 0
 			? Math.min(12, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)))
 			: 2;
-	return (v) => (Math.abs(v) < step / 2 ? 0 : v).toFixed(decimals);
+	return (Math.abs(v) < step / 2 ? 0 : v).toFixed(decimals);
+}
+
+/**
+ * A fraction as a percent tick label, with the decimals its tick step needs
+ * (issue 720): a fixed 0 decimals gave "21%, 21%, 20%, 20%" for a 0.25 %
+ * step. Cartesian passes the step as the formatter's second argument.
+ */
+export function percentTick(v: number, step: number): string {
+	return `${stepFixed(v * 100, step * 100)}%`;
 }
 
 /**

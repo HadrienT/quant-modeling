@@ -129,12 +129,15 @@ namespace quantModeling
          */
         Real marginal_cva = 0.0;
         /**
-         * @brief Monte-Carlo standard errors of the three, where they are
-         *        computed path by path (HullWhiteExposureEngine::
-         *        simulate_netting_set with `contributions`): the incremental
+         * @brief Monte-Carlo standard errors of the three, from the CVA of
+         *        each path (item P1 of blueprint/wp/23-xva.md §20), in
+         *        xva_report() as in HullWhiteExposureEngine::
+         *        simulate_netting_set with `contributions`: the incremental
          *        one is the error of the paired difference, path by path,
-         *        not of two independent estimates. NaN where they were not
-         *        computed (xva_report, for now: item P1 of §20).
+         *        not of two independent estimates. Under initial margin they
+         *        are conditional on each subset's margin model, like the
+         *        MVA's. NaN where the value is (the marginal CVA under a CSA
+         *        or wrong-way risk).
          */
         Real standalone_cva_error = std::numeric_limits<Real>::quiet_NaN();
         Real incremental_cva_error = std::numeric_limits<Real>::quiet_NaN();
@@ -155,8 +158,10 @@ namespace quantModeling
         /// is set. cva / cva_independent is the cost of the wrong-way risk.
         Estimate cva_independent;
         Estimate dva_independent;
-        /// CVA ignoring the bank's own default (and any wrong-way risk).
+        /// CVA ignoring the bank's own default (and any wrong-way risk),
+        /// with its Monte-Carlo error, from the CVA of each path.
         Real cva_unilateral = 0.0;
+        Real cva_unilateral_error = 0.0;
         /// Funding cost and benefit; zero with zero spreads. Under initial
         /// margin they are those of the variation margin alone: segregated
         /// margin funds nothing, its cost is the MVA.
@@ -176,9 +181,10 @@ namespace quantModeling
          * FCA, FBA, their sum, ColVA and MVA are averages over the paths of
          * a sum over the dates: the dispersion of the per-path sums gives
          * the error, correlations between dates included (and between FCA
-         * and FBA, for `fva_error`). The MVA's is conditional on the margin
-         * model: it does not carry the noise of the regression that fitted
-         * it. The KVA's is by batch means (error_batches()): the capital of
+         * and FBA, for `fva_error`). The MVA's holds the regression
+         * margin's own noise: each path's influence on the fitted
+         * coefficients is added to its margin (InitialMargin::influence, the
+         * delta method, #154 P1). The KVA's is by batch means (error_batches()): the capital of
          * the internal models method is a function of the whole expected
          * profile, not an average over paths.
          */
@@ -193,6 +199,8 @@ namespace quantModeling
         /// expected profile on the dates of `exposure`.
         Real initial_margin_today = 0.0;
         std::vector<Real> expected_initial_margin;
+        /// Its Monte-Carlo error, date by date (InitialMargin::expected_error).
+        std::vector<Real> expected_initial_margin_error;
         /// The capital projection behind the KVA, on the dates of `exposure`.
         std::optional<CapitalProfile> capital;
         /// Gregory's rule of thumb, -spread × EPE × T with the spread

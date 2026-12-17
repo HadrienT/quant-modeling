@@ -6,11 +6,15 @@
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/collateral.hpp"
+#include "quantModeling/risk/wrong_way_risk.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/philox.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 
 // Lot X7 of blueprint/wp/23-xva.md, the part that needs no GPU: a trade
@@ -60,6 +64,30 @@ namespace quantModeling
             engine.add(swap(m, 1.0, 6.0, false, 0.004, 0.001), 2.0);
             engine.add(Swaption{swap(m, 2.0, 5.0, true, 0.002), 2.0});
             engine.add(Swaption{swap(m, 3.0, 4.0, false, -0.001), 3.0}, -1.5);
+        }
+
+        /// Wrong-way risk with the weights of xva_report(): α_r = -LGD_C
+        /// S_I(t_{r-1}), β_r = -LGD_I (S_I(t_{r-1}) - S_I(t_r)).
+        NettingSetWrongWay wrong_way(Real b, const CreditCurve &counterparty, const CreditCurve &own, Real lgd)
+        {
+            NettingSetWrongWay w;
+            w.b = b;
+            w.counterparty = counterparty;
+            w.weights = [own, lgd](const std::vector<Time> &times, std::vector<Real> &on_positive,
+                                   std::vector<Real> &on_negative)
+            {
+                on_positive.resize(times.size());
+                on_negative.resize(times.size());
+                Time previous = 0.0;
+                for (std::size_t r = 0; r < times.size(); ++r)
+                {
+                    const Real before = own.survival(previous);
+                    on_positive[r] = -lgd * before;
+                    on_negative[r] = -lgd * (before - own.survival(times[r]));
+                    previous = times[r];
+                }
+            };
+            return w;
         }
 
         ExposureSimulationSettings settings(std::size_t paths)
@@ -311,15 +339,26 @@ namespace quantModeling
                 EXPECT_NEAR(got.incremental_cva, want.incremental_cva, 1e-9 * scale) << "trade " << j;
                 EXPECT_GT(got.standalone_cva_error, 0.0);
                 EXPECT_GE(got.incremental_cva_error, 0.0);
+                // The report's errors (item P1 of blueprint/wp/23-xva.md §20)
+                // are the same per-path sums: equal to rounding.
+                EXPECT_NEAR(got.standalone_cva_error, want.standalone_cva_error,
+                            1e-9 * got.standalone_cva_error)
+                    << "trade " << j;
+                EXPECT_NEAR(got.incremental_cva_error, want.incremental_cva_error,
+                            1e-9 * got.incremental_cva_error + 1e-12 * scale)
+                    << "trade " << j;
                 if (collateralised)
                 {
                     EXPECT_TRUE(std::isnan(got.marginal_cva));
                     EXPECT_TRUE(std::isnan(want.marginal_cva));
+                    EXPECT_TRUE(std::isnan(want.marginal_cva_error));
                 }
                 else
                 {
                     EXPECT_NEAR(got.marginal_cva, want.marginal_cva, 1e-9 * scale) << "trade " << j;
                     EXPECT_GT(got.marginal_cva_error, 0.0);
+                    EXPECT_NEAR(got.marginal_cva_error, want.marginal_cva_error, 1e-9 * got.marginal_cva_error)
+                        << "trade " << j;
                     marginal_sum += got.marginal_cva;
                 }
             }
@@ -480,7 +519,52 @@ namespace quantModeling
         }
         EXPECT_NEAR(direct.initial_margin_today, report.initial_margin_today, 1e-9 * report.initial_margin_today);
         EXPECT_NEAR(direct.weighted_margin.value, report.mva, 1e-9 * std::abs(report.mva));
-        EXPECT_NEAR(direct.weighted_margin.error, report.mva_error, 1e-9 * report.mva_error);
+
+        // The errors (#154 P1). The engine takes the model as fitted on a
+        // pilot apart from its paths (fit_initial_margin): the fit's variance
+        // adds to the dispersion over the run's paths. Here the model was
+        // fitted on these very paths, so the engine's reading is the
+        // independent one, computed below from the model; the report knows
+        // its model was fitted on its cube and links both noises path by
+        // path.
+        const InitialMargin on_cube = fitted.margin(cube);
+        const std::size_t dates = on_cube.times.size(), grid_dates = cube.dates();
+        const std::vector<Real> weights = running_cost_weights(on_cube.times, counterparty, own, margin_spread);
+        const std::vector<Real> fit_by_date = fitted.fit_variance_by_date();
+        std::vector<std::size_t> grid(dates);
+        for (std::size_t r = 0; r < dates; ++r)
+            grid[r] = static_cast<std::size_t>(
+                std::lower_bound(cube.times.begin(), cube.times.end(), on_cube.times[r] - 1e-12) - cube.times.begin());
+        Real sum = 0.0, sum2 = 0.0;
+        std::vector<Real> by_date(dates, 0.0), by_date2(dates, 0.0);
+        for (std::size_t p = 0; p < cube.paths; ++p)
+        {
+            Real x = 0.0;
+            for (std::size_t r = 0; r < dates; ++r)
+            {
+                const Real d = cube.discount_weight[p * grid_dates + grid[r]] * on_cube.margin[p * dates + r];
+                by_date[r] += d;
+                by_date2[r] += d * d;
+                x += weights[r] * d;
+            }
+            sum += x;
+            sum2 += x * x;
+        }
+        const Real count = static_cast<Real>(cube.paths);
+        const auto variance_of_mean = [count](Real total, Real squares)
+        { return (squares / count - (total / count) * (total / count)) / (count - 1.0); };
+        for (std::size_t r = 0; r < dates; ++r)
+        {
+            const Real want_error = std::sqrt(variance_of_mean(by_date[r], by_date2[r]) + fit_by_date[r]);
+            EXPECT_NEAR(direct.discounted_expected_initial_margin_error[r], want_error, 1e-6 * want_error) << r;
+        }
+        const Real want_sum = std::sqrt(variance_of_mean(sum, sum2) + fitted.fit_variance(weights));
+        EXPECT_NEAR(direct.weighted_margin.error, want_sum, 1e-6 * want_sum);
+        // The fit's noise is no small part: the conditional error alone is
+        // well below (the profile's dates move together with the fit).
+        EXPECT_GT(direct.weighted_margin.error, 1.5 * std::sqrt(variance_of_mean(sum, sum2)));
+        // Both noises in one, path by path, on the report's side.
+        EXPECT_GT(report.mva_error, 1.5 * std::sqrt(variance_of_mean(sum, sum2)));
         EXPECT_LT(direct.weighted_margin.value, 0.0);
 
         // Margin both ways takes exposure off both sides.
@@ -515,6 +599,178 @@ namespace quantModeling
         EXPECT_NE(from_pilot.weighted_margin.value, direct.weighted_margin.value);
         EXPECT_NEAR(from_pilot.weighted_margin.value, direct.weighted_margin.value,
                     0.1 * std::abs(direct.weighted_margin.value));
+    }
+
+    // #281, end of lot G8 (blueprint/wp/23-xva.md §20): wrong-way risk in the
+    // netting set's reduction. The CPU engine solves a(t) with the report's
+    // own wrong_way_survival() and sums the paths with the survival of each:
+    // xva_report()'s CVA and DVA under wrong-way risk, with their errors,
+    // and the trades' stand-alone and incremental CVA, each subset's hazard
+    // driven by its own value -- the reference the device is held to.
+    TEST(ExposureProgram, TheWrongWayRiskOfTheNettingSetIsThatOfTheReport)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        fill(engine, m);
+        Csa csa;
+        csa.threshold_counterparty = 1e5;
+        csa.threshold_bank = 2e5;
+        csa.minimum_transfer_amount = 2.5e4;
+        csa.rounding = 1e3;
+        const CreditCurve counterparty(0.02), own(0.01);
+        const Real lgd = 0.6;
+        const std::size_t paths = 3000;
+        const std::vector<std::size_t> trades = {0, 2, 3, 1};
+
+        for (const bool collateralised : {false, true})
+            for (const Real b : {2e-6, -1e-6, 0.0})
+            {
+                NettingSetRequest request;
+                request.trades = trades;
+                if (collateralised)
+                {
+                    request.csa = csa;
+                    request.collateral.cashflows = MarginPeriodCashflows::OnlyBankPays;
+                }
+                request.weights = [&](const std::vector<Time> &times, std::vector<Real> &on_positive,
+                                      std::vector<Real> &on_negative)
+                {
+                    on_positive = first_to_default_weights(times, counterparty, own);
+                    on_negative = first_to_default_weights(times, own, counterparty);
+                    for (Real &w : on_positive)
+                        w *= -lgd;
+                    for (Real &w : on_negative)
+                        w *= -lgd;
+                };
+                request.contributions = true;
+                request.wrong_way = wrong_way(b, counterparty, own, lgd);
+                const NettingSetExposure direct = engine.simulate_netting_set(settings(paths), request);
+
+                ExposureSimulationSettings s = settings(paths);
+                if (collateralised)
+                    s.grid.margin_period_of_risk = csa.margin_period_of_risk;
+                const ExposurePaths cube = engine.simulate(s);
+                XvaInputs in;
+                in.trades = trades;
+                if (collateralised)
+                {
+                    in.csa = csa;
+                    in.collateral.cashflows = MarginPeriodCashflows::OnlyBankPays;
+                }
+                in.counterparty = counterparty;
+                in.own = own;
+                in.lgd_counterparty = lgd;
+                in.lgd_own = lgd;
+                in.wrong_way_b = b;
+                const XvaReport report = xva_report(cube, in);
+                const std::string what = (collateralised ? "CSA, b = " : "no CSA, b = ") + std::to_string(b);
+
+                // The same sums, in another order: equal to rounding.
+                const Real scale = std::abs(report.cva.value);
+                EXPECT_NEAR(direct.wrong_way_positive.value, report.cva.value, 1e-9 * scale) << what;
+                EXPECT_NEAR(direct.wrong_way_negative.value, report.dva.value, 1e-9 * std::abs(report.dva.value))
+                    << what;
+                EXPECT_NEAR(direct.wrong_way_positive.error, report.cva.error, 1e-9 * report.cva.error) << what;
+                EXPECT_NEAR(direct.wrong_way_negative.error, report.dva.error, 1e-9 * report.dva.error) << what;
+                EXPECT_NEAR(direct.weighted_positive.value, report.cva_independent.value,
+                            1e-9 * std::abs(report.cva_independent.value))
+                    << what;
+                // a(t): the report's own solve on the same cube, to the bit.
+                EXPECT_EQ(direct.wrong_way_a, wrong_way_survival(cube, trades, counterparty, b).a) << what;
+
+                ASSERT_EQ(direct.contributions.size(), trades.size());
+                for (std::size_t j = 0; j < trades.size(); ++j)
+                {
+                    const TradeContribution &got = direct.contributions[j], &want = report.contributions[j];
+                    EXPECT_NEAR(got.standalone_cva, want.standalone_cva, 1e-9 * scale) << what << ", trade " << j;
+                    EXPECT_NEAR(got.incremental_cva, want.incremental_cva, 1e-9 * scale) << what << ", trade " << j;
+                    EXPECT_NEAR(got.standalone_cva_error, want.standalone_cva_error,
+                                1e-9 * want.standalone_cva_error)
+                        << what << ", trade " << j;
+                    EXPECT_NEAR(got.incremental_cva_error, want.incremental_cva_error,
+                                1e-9 * want.incremental_cva_error + 1e-12 * scale)
+                        << what << ", trade " << j;
+                    // No Euler share once the hazard depends on the whole
+                    // set (and none under a CSA either way).
+                    if (b != 0.0 || collateralised)
+                    {
+                        EXPECT_TRUE(std::isnan(got.marginal_cva)) << what;
+                    }
+                }
+
+                if (b == 0.0)
+                {
+                    // Independence: the market survival on every path, the
+                    // first-to-default sums of the CVA weights.
+                    EXPECT_TRUE(direct.wrong_way_a.empty());
+                    EXPECT_NEAR(direct.wrong_way_positive.value, direct.weighted_positive.value, 1e-12 * scale);
+                    EXPECT_NEAR(direct.wrong_way_negative.value, direct.weighted_negative.value,
+                                1e-12 * std::abs(direct.weighted_negative.value));
+                }
+                else if (!collateralised)
+                {
+                    // Default probability moved towards the paths where the
+                    // counterparty owes the most (b > 0) or the least.
+                    EXPECT_EQ(direct.wrong_way_a.size(), cube.dates());
+                    if (b > 0.0)
+                        EXPECT_LT(direct.wrong_way_positive.value, direct.weighted_positive.value) << what;
+                    else
+                        EXPECT_GT(direct.wrong_way_positive.value, direct.weighted_positive.value) << what;
+                }
+            }
+    }
+
+    // Under a dynamic initial margin the wrong-way sums read the exposure
+    // net of it, as the report's CVA does; and what the report refuses, the
+    // engine refuses before simulating.
+    TEST(ExposureProgram, TheWrongWaySumsUnderInitialMarginAreTheReports)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        fill(engine, m);
+        Csa csa;
+        csa.threshold_counterparty = 1e5;
+        csa.minimum_transfer_amount = 2.5e4;
+        const CreditCurve counterparty(0.02), own(0.01);
+        const std::size_t paths = 2000;
+        const std::vector<std::size_t> trades = {0, 2, 3, 1};
+        const Real b = 2e-6;
+
+        ExposureSimulationSettings s = settings(paths);
+        s.grid.margin_period_of_risk = csa.margin_period_of_risk;
+        const ExposurePaths cube = engine.simulate(s);
+        DimSettings dim;
+        dim.im_today = 4e5;
+        XvaInputs in;
+        in.trades = trades;
+        in.csa = csa;
+        in.counterparty = counterparty;
+        in.own = own;
+        in.initial_margin = dim;
+        in.wrong_way_b = b;
+        const XvaReport report = xva_report(cube, in);
+
+        NettingSetRequest request;
+        request.trades = trades;
+        request.csa = csa;
+        request.margin_model = DynamicInitialMargin::fit(cube, csa.margin_period_of_risk, trades, dim);
+        request.wrong_way = wrong_way(b, counterparty, own, 0.6);
+        const NettingSetExposure direct = engine.simulate_netting_set(settings(paths), request);
+        EXPECT_NEAR(direct.wrong_way_positive.value, report.cva.value, 1e-9 * std::abs(report.cva.value));
+        EXPECT_NEAR(direct.wrong_way_negative.value, report.dva.value, 1e-9 * std::abs(report.dva.value));
+        EXPECT_NEAR(direct.wrong_way_positive.error, report.cva.error, 1e-9 * report.cva.error);
+
+        NettingSetRequest historical = request;
+        historical.margin_model.reset();
+        ExposureSimulationSettings real_world = settings(100);
+        real_world.historical = HistoricalRateDynamics{0.1, 0.03, 0.01};
+        EXPECT_THROW(engine.simulate_netting_set(real_world, historical), InvalidInput);
+        NettingSetRequest infinite = historical;
+        infinite.wrong_way->b = std::numeric_limits<Real>::infinity();
+        EXPECT_THROW(engine.simulate_netting_set(settings(100), infinite), InvalidInput);
+        NettingSetRequest no_weights = historical;
+        no_weights.wrong_way->weights = nullptr;
+        EXPECT_THROW(engine.simulate_netting_set(settings(100), no_weights), InvalidInput);
     }
 
     TEST(ExposureProgram, WhatTheNettingSetCannotDoWithoutTheCubeIsRefused)

@@ -10,7 +10,9 @@
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/volatility.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace quantModeling
@@ -130,6 +132,117 @@ namespace quantModeling
             EXPECT_LE(c[i], c[i - 1]);
             EXPECT_GE(c[i - 1] - 2.0 * c[i] + c[i + 1], -1e-12) << "K=" << strikes[i];
         }
+    }
+
+    // Issue #693 (the forward side of #686): a local vol that jumps in time
+    // (dupire_from_svi puts two columns 1e-9 apart at every expiry) is second
+    // order in time once the plan lands on the jump and each step reads its
+    // own side's vol. A step across it, or one that starts on it (a maturity
+    // on an expiry) and read the vol before it, was first order. Flat in the
+    // strike, the call is Black on the integrated variance.
+    TEST(PDEForward, ALocalVolJumpInTimeKeepsSecondOrder)
+    {
+        const Real S = 100.0, T = 1.0, t_jump = 0.3713, lo = 0.15, hi = 0.35, K = 102.0;
+        const GridLocalVol vol({50.0, 200.0}, {0.2, t_jump, t_jump * (1.0 + 1e-9), 0.8},
+                               {lo, lo, hi, hi, lo, lo, hi, hi});
+        const ForwardCurve curve = ForwardCurve::flat(S, 0.03, 0.01);
+        const pde::LocalVolPdeModel1D model(curve, vol);
+        // A maturity on the jump: the step after it starts there.
+        const std::vector<Time> mats = {t_jump, T};
+        const auto solve = [&](std::size_t steps)
+        {
+            pde::PdeForwardSettings s;
+            s.space_intervals = 800;
+            s.time_steps = steps;
+            return pde::solve_forward_1d(model, mats, s);
+        };
+        const auto call = [&](std::size_t steps)
+        { return pde::forward_calls(solve(steps), model, 1, {K})[0]; };
+        // Steps that never land on t = 0.3713 by themselves.
+        const Real fine = call(6400);
+        std::vector<Real> err;
+        for (std::size_t steps : {50, 100, 200, 400})
+            err.push_back(std::abs(call(steps) - fine));
+        const Real order = std::log2(err[1] / err[3]) / 2.0;
+        std::printf("errors %.3e %.3e %.3e %.3e, order %.2f\n", err[0], err[1], err[2], err[3], order);
+        // Measured (2026-12-16) 2.00 (errors 1.07e-3, 2.6e-4, 6.5e-5,
+        // 1.6e-5); before #693 1.04 (7.0e-2, 3.4e-2, 1.7e-2, 8.1e-3), and
+        // with the maturity at T alone an erratic 8.4e-3 / 2.6e-2 / 8.1e-3 /
+        // 5.3e-4, the error set by where the jump fell inside its step.
+        EXPECT_GT(order, 1.8) << "errors " << err[0] << " " << err[1] << " " << err[2] << " " << err[3];
+        EXPECT_LT(order, 2.3);
+        const Real F = curve.forward(T), sd = std::sqrt(lo * lo * t_jump + hi * hi * (T - t_jump));
+        // 6400 steps: 3e-5 under Black on the integrated variance (11.85856),
+        // the 800 cells' error.
+        EXPECT_NEAR(fine, black_call(F, K, sd), 1e-4);
+
+        // The backward solve on the same plan reads the same sides: the
+        // forward stays its exact adjoint across the jump.
+        const pde::PdeForwardSolution sol = solve(100);
+        const auto g = [&](Real x)
+        { return std::max(F * std::exp(x) - K, 0.0); };
+        const std::vector<Real> uT = pde::cell_average_payoff(sol.grid, g, {std::log(K / F)});
+        Real forward_price = 0.0;
+        for (std::size_t i = 0; i < uT.size(); ++i)
+            forward_price += sol.p[1][i] * uT[i];
+        const std::vector<Real> u0 = pde::solve_backward_on_plan(model, sol.grid, sol.plan, T, uT);
+        EXPECT_NEAR(forward_price, u0[sol.grid.anchor], 1e-12 * K);
+    }
+
+    // Issue #708: a proportional dividend makes S = F(t) e^x jump at a fixed
+    // x, so a local vol that depends on the strike jumps there in time.
+    // LocalVolPdeModel1D::time_jumps lists the forward's jumps beside the
+    // grid's expiries and the plan lands on them (#693): second order, as
+    // in 't Hout & Wyns' smooth-coefficient case (arxiv-1508.04296) on
+    // either side. A dividend of 3 % at 0.3713, where no step count below
+    // lands by itself.
+    TEST(PDEForward, AProportionalDividendKeepsSecondOrder)
+    {
+        const Real T = 1.0, t_div = 0.3713, K = 102.0;
+        const Real eps = 1.0 / (365.0 * 86400.0);
+        std::vector<Time> pt = {t_div, t_div + eps, 1.0, 2.0};
+        std::vector<Real> pf, pd;
+        for (Time u : pt)
+        {
+            pf.push_back(100.0 * std::exp(0.03 * u) * (u > t_div ? 0.97 : 1.0));
+            pd.push_back(std::exp(-0.04 * u));
+        }
+        const ForwardCurve curve = ForwardCurve::from_pillars(100.0, pt, pf, pd);
+        const GridLocalVol vol = skewed();
+        const pde::LocalVolPdeModel1D model(curve, vol);
+        ASSERT_EQ(model.time_jumps().size(), 1u);
+        const auto call = [&](std::size_t steps)
+        {
+            pde::PdeForwardSettings s;
+            s.space_intervals = 800;
+            s.time_steps = steps;
+            return pde::forward_calls(pde::solve_forward_1d(model, {T}, s), model, 0, {K})[0];
+        };
+        const Real fine = call(6400);
+        std::vector<Real> err;
+        for (std::size_t steps : {50, 100, 200, 400})
+            err.push_back(std::abs(call(steps) - fine));
+        const Real order = std::log2(err[1] / err[3]) / 2.0;
+        std::printf("errors %.3e %.3e %.3e %.3e, order %.2f\n", err[0], err[1], err[2], err[3], order);
+        // Measured (2026-12-17): 7.2e-4, 1.9e-4, 4.9e-5, 1.2e-5, order 2.00
+        // (already so since #693: this pins it).
+        EXPECT_GT(order, 1.8) << "errors " << err[0] << " " << err[1] << " " << err[2] << " " << err[3];
+        EXPECT_LT(order, 2.3);
+    }
+
+    // land_on_jumps keeps the step count and moves the nearer node onto each
+    // jump; two jumps in one step insert a node.
+    TEST(PDEForward, LandOnJumpsMovesTheNearerNode)
+    {
+        std::vector<Time> nodes = {0.0, 0.1, 0.2, 0.3, 0.4};
+        pde::land_on_jumps(nodes, {0.13, 0.26, 0.28, 0.4 - 1e-7, 0.5});
+        // 0.13 moves 0.1; 0.26 moves 0.3; 0.28 falls between two moved
+        // nodes and is inserted; 0.4 - 1e-7 is the end's (within
+        // kJumpSegment); 0.5 is outside.
+        const std::vector<Time> expected = {0.0, 0.13, 0.2, 0.26, 0.28, 0.4};
+        ASSERT_EQ(nodes.size(), expected.size());
+        for (std::size_t k = 0; k < nodes.size(); ++k)
+            EXPECT_DOUBLE_EQ(nodes[k], expected[k]) << k;
     }
 
 } // namespace quantModeling

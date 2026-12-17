@@ -3,6 +3,12 @@
 GET  /api/backtest/universe     what can be backtested, and on which engine
 POST /api/backtest/strategy     an allocation strategy, with its comparison
                                 points, its metrics and their intervals
+POST /api/backtest/report       the strategy report of quant-backtest B14:
+                                every figure with its interval, every chart
+                                as series (501 on a wheel without it)
+POST /api/backtest/script       a strategy script of quant-backtest B11,
+                                run with the strategy route's comparison
+                                points (issue #622)
 POST /api/backtest/validation   a grid of configurations against overfitting
 POST /api/backtest/hedging      an option delta-hedged in a simulated world:
                                 a task (minutes in a Heston world), whose id
@@ -11,6 +17,17 @@ POST /api/backtest/risk-model   a portfolio's VaR against its hypothetical
                                 P&L over a year: a task
 GET  /api/backtest/tasks/{id}   a task's progress, then its result
 DELETE /api/backtest/tasks/{id} cancel it
+
+POST /api/backtest/families                 open a research family
+GET  /api/backtest/families                 the account's families
+GET  /api/backtest/families/{id}            one, with its trial count
+GET  /api/backtest/families/{id}/trials     its rows of the trial ledger
+POST /api/backtest/families/{id}/close      close it: no new trial, nothing removed
+
+The strategy, script, report and validation routes take `?family=<id>`: the
+run is then recorded in the trial ledger (issue #623, `backtest/ledger.py`),
+failed or not; the report receives the table of every trial of the family,
+and the validation's deflated Sharpe ratio counts it (issue #737).
 
 It validates, reads, calls the `quantbacktest` wheel and returns: the engine
 lives in the quant-backtest repository and nothing is computed here
@@ -22,16 +39,23 @@ from __future__ import annotations
 
 from typing import Any, Callable, Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from ..audit import emit
 from .. import tasks
-from ..backtest import engine, market, record, universe
+from ..auth import optional_user, require_user
+from ..backtest import engine, family, market, record, report, script, universe
+from ..backtest import ledger as lg
 from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
 from ..backtest.risk_model import RiskModelRequest, RiskModelResponse, run_risk_model
 from ..backtest.schemas import (
+    FamilyClose,
+    FamilyCreate,
+    LedgerTrial,
+    ResearchFamily,
+    StrategyReportResponse,
     StrategyRequest,
     StrategyResponse,
     UniverseResponse,
@@ -47,6 +71,13 @@ _ERRORS = {
 }
 
 
+_FAMILY_ERRORS = {
+    401: {"description": "A research family belongs to an account: sign in."},
+    404: {"description": "No such research family on this account."},
+    409: {"description": "The research family is closed: it takes no new trial."},
+}
+
+
 async def _guarded(call: Callable[..., Any], *args: Any) -> Any:
     try:
         # The engine releases the GIL: off the event loop.
@@ -54,6 +85,41 @@ async def _guarded(call: Callable[..., Any], *args: Any) -> Any:
     except (market.MissingData, engine.Error) as exc:
         # Both carry an English message meant to be shown as it is.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except lg.ClosedFamily as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except lg.UnknownFamily as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+FamilyQuery = Query(
+    None,
+    alias="family",
+    description="A research family of the account: the run is recorded in its "
+    "trial ledger, and a report receives every trial of the family.",
+    max_length=64,
+)
+
+
+def _family(family_id: Optional[str], user: Optional[str]) -> Optional[lg.Family]:
+    """The open family a run is recorded in, checked before anything runs."""
+    if family_id is None:
+        return None
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="A research family belongs to an account: sign in to run in one.",
+        )
+    try:
+        found = lg.get_ledger().owned_family(family_id, family.owner_key(user))
+    except lg.UnknownFamily as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if found.closed:
+        raise HTTPException(
+            status_code=409,
+            detail=f"The research family {found.name!r} is closed: it takes no new "
+            "trial. Open another family for a new question.",
+        )
+    return found
 
 
 @router.get("/universe", response_model=UniverseResponse, responses=_ERRORS)
@@ -61,16 +127,82 @@ async def backtest_universe() -> UniverseResponse:
     return await _guarded(universe.universe)
 
 
-@router.post("/strategy", response_model=StrategyResponse, responses=_ERRORS)
-async def backtest_strategy(req: StrategyRequest) -> StrategyResponse:
-    response = await _guarded(engine.run_strategy, req)
+@router.post(
+    "/strategy",
+    response_model=StrategyResponse,
+    responses={**_ERRORS, **_FAMILY_ERRORS},
+)
+async def backtest_strategy(
+    req: StrategyRequest,
+    family_id: Optional[str] = FamilyQuery,
+    user: Optional[str] = Depends(optional_user),
+) -> StrategyResponse:
+    found = _family(family_id, user)
+    response = await _guarded(family.run_strategy, req, found)
     emit(record.EVENT_TYPE, record.payload("strategy", req, response))
     return response
 
 
-@router.post("/validation", response_model=ValidationResponse, responses=_ERRORS)
-async def backtest_validation(req: ValidationRequest) -> ValidationResponse:
-    response = await _guarded(engine.run_validation, req)
+@router.post(
+    "/script",
+    response_model=script.StrategyScriptResponse,
+    responses={**_ERRORS, **_FAMILY_ERRORS},
+)
+async def backtest_script(
+    req: script.StrategyScriptRequest,
+    family_id: Optional[str] = FamilyQuery,
+    user: Optional[str] = Depends(optional_user),
+) -> script.StrategyScriptResponse:
+    found = _family(family_id, user)
+    response = await _guarded(family.run_script, req, found)
+    emit(record.EVENT_TYPE, record.payload("script", req, response))
+    return response
+
+
+class ReportUnavailable(HTTPException):
+    """A 501 the page can tell apart: `code` replaces the generic `error`
+    in the error body (main.py)."""
+
+    code = "report_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__(status_code=501, detail=report.unavailable_reason())
+
+
+@router.post(
+    "/report",
+    response_model=StrategyReportResponse,
+    responses={
+        **_ERRORS,
+        **_FAMILY_ERRORS,
+        501: {"description": "The installed engine has no strategy report."},
+    },
+)
+async def backtest_report(
+    req: StrategyRequest,
+    family_id: Optional[str] = FamilyQuery,
+    user: Optional[str] = Depends(optional_user),
+) -> StrategyReportResponse:
+    if not report.available():
+        raise ReportUnavailable()
+    found = _family(family_id, user)
+    response = await _guarded(family.run_report, req, found)
+    emit(record.EVENT_TYPE, record.payload("report", req, response))
+    return response
+
+
+@router.post(
+    "/validation",
+    response_model=ValidationResponse,
+    responses={**_ERRORS, **_FAMILY_ERRORS},
+)
+async def backtest_validation(
+    req: ValidationRequest,
+    family_id: Optional[str] = FamilyQuery,
+    user: Optional[str] = Depends(optional_user),
+) -> ValidationResponse:
+    found = _family(family_id, user)
+    response = await _guarded(family.run_validation, req, found)
     emit(record.EVENT_TYPE, record.payload("validation", req, response))
     return response
 
@@ -161,3 +293,77 @@ async def backtest_task(task_id: str) -> TaskStatus:
 async def backtest_cancel(task_id: str) -> TaskStatus:
     _task(task_id)
     return _status(tasks.cancel(task_id))
+
+
+# ── Research families and the trial ledger (issue #623) ──────────────────────
+
+
+async def _ledger(call: Callable[..., Any], *args: Any) -> Any:
+    try:
+        return await run_in_threadpool(call, *args)
+    except lg.UnknownFamily as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except lg.ClosedFamily as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/families", response_model=ResearchFamily, status_code=201)
+async def backtest_open_family(
+    body: FamilyCreate, user: str = Depends(require_user)
+) -> ResearchFamily:
+    f = await _ledger(
+        lg.get_ledger().open_family, family.owner_key(user), body.name, body.question
+    )
+    return family.family_out(f)
+
+
+@router.get("/families", response_model=list[ResearchFamily])
+async def backtest_families(user: str = Depends(require_user)) -> list[ResearchFamily]:
+    owner = family.owner_key(user, create=False)
+    if owner is None:
+        return []
+    return [
+        family.family_out(f) for f in await _ledger(lg.get_ledger().families, owner)
+    ]
+
+
+@router.get(
+    "/families/{family_id}", response_model=ResearchFamily, responses=_FAMILY_ERRORS
+)
+async def backtest_family(
+    family_id: str, user: str = Depends(require_user)
+) -> ResearchFamily:
+    return family.family_out(
+        await _ledger(lg.get_ledger().owned_family, family_id, family.owner_key(user))
+    )
+
+
+@router.get(
+    "/families/{family_id}/trials",
+    response_model=list[LedgerTrial],
+    responses=_FAMILY_ERRORS,
+)
+async def backtest_family_trials(
+    family_id: str, user: str = Depends(require_user)
+) -> list[LedgerTrial]:
+    ledger = lg.get_ledger()
+    await _ledger(ledger.owned_family, family_id, family.owner_key(user))
+    rows = await _ledger(ledger.trials, family_id)
+    return [family.trial_out(t) for t in rows]
+
+
+@router.post(
+    "/families/{family_id}/close",
+    response_model=ResearchFamily,
+    responses=_FAMILY_ERRORS,
+)
+async def backtest_close_family(
+    family_id: str, body: FamilyClose, user: str = Depends(require_user)
+) -> ResearchFamily:
+    """Closed, a family takes no new trial; its trials stay and keep
+    counting (ADR-014: a family is closed, never shrunk)."""
+    return family.family_out(
+        await _ledger(
+            lg.get_ledger().close_family, family_id, family.owner_key(user), body.reason
+        )
+    )

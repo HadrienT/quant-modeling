@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 #include "quantModeling/engines/analytic/swap.hpp"
@@ -145,6 +147,30 @@ namespace quantModeling
                         1e-9 * cpu.weighted_positive.error);
             EXPECT_NEAR(gpu.weighted_negative.error, cpu.weighted_negative.error,
                         1e-9 * cpu.weighted_negative.error);
+        }
+
+        /// Wrong-way risk with xva_report()'s weights (#281, end of G8).
+        NettingSetWrongWay wrong_way(Real b)
+        {
+            NettingSetWrongWay w;
+            w.b = b;
+            w.counterparty = CreditCurve(0.02);
+            w.weights = [](const std::vector<Time> &times, std::vector<Real> &on_positive,
+                           std::vector<Real> &on_negative)
+            {
+                const CreditCurve own(0.01);
+                on_positive.resize(times.size());
+                on_negative.resize(times.size());
+                Time previous = 0.0;
+                for (std::size_t r = 0; r < times.size(); ++r)
+                {
+                    const Real before = own.survival(previous);
+                    on_positive[r] = -0.6 * before;
+                    on_negative[r] = -0.6 * (before - own.survival(times[r]));
+                    previous = times[r];
+                }
+            };
+            return w;
         }
 
         class GpuExposureTest : public ::testing::Test
@@ -663,6 +689,144 @@ namespace quantModeling
         EXPECT_NE(regressed.device_note.find("regression"), std::string::npos);
         EXPECT_THROW(engine.simulate(settings(500, ComputeDevice::Gpu)), InvalidInput);
         EXPECT_THROW(engine.simulate_netting_set(settings(500, ComputeDevice::Gpu), {}), InvalidInput);
+    }
+
+    // #281, end of lot G8: wrong-way risk reduced on the device. a(t) is
+    // solved there on all the paths (Newton inside the CPU's bisection
+    // bracket), then the netting set's launch steps each path's survival
+    // and sums the CVA and DVA under it, and each subset's under its own
+    // hazard. Held to the CPU engine (itself held to xva_report() at 1e-9,
+    // ExposureProgram.TheWrongWayRiskOfTheNettingSetIsThatOfTheReport) at
+    // the price tolerance; the same bits on one launch or several, one card
+    // or two, and from one run to the next.
+    TEST_F(GpuExposureTest, TheWrongWayRiskOnTheDeviceIsTheCpus)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        fill(engine, m);
+        const std::size_t paths = 2 * 2048 + 999;
+        constexpr Real rel = test_support::kCpuGpuPriceRel;
+        struct Case
+        {
+            bool collateralised;
+            MarginPeriodCashflows cashflows;
+            Real b;
+        };
+        for (const Case c : {Case{false, MarginPeriodCashflows::Paid, 2e-6}, Case{false, MarginPeriodCashflows::Paid, -1e-6},
+                             Case{true, MarginPeriodCashflows::Paid, 2e-6},
+                             Case{true, MarginPeriodCashflows::OnlyBankPays, 4e-6},
+                             Case{true, MarginPeriodCashflows::Withheld, 0.0}})
+        {
+            NettingSetRequest r = request(c.collateralised, c.cashflows);
+            r.trades = {0, 2, 3, 1};
+            r.contributions = true;
+            r.wrong_way = wrong_way(c.b);
+            const std::string what = std::string(c.collateralised ? "CSA" : "no CSA") + ", b = " + std::to_string(c.b);
+            const NettingSetExposure cpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), r);
+            ExposureSimulationSettings launches = settings(paths, ComputeDevice::Gpu);
+            launches.gpu_blocks_per_launch = 1; // several launches
+            const NettingSetExposure gpu = engine.simulate_netting_set(launches, r);
+            ASSERT_EQ(gpu.device, "gpu") << gpu.device_note;
+            expect_same_profiles(gpu, cpu);
+
+            const Real scale = std::abs(cpu.wrong_way_positive.value);
+            EXPECT_NEAR(gpu.wrong_way_positive.value, cpu.wrong_way_positive.value, rel * scale) << what;
+            EXPECT_NEAR(gpu.wrong_way_positive.error, cpu.wrong_way_positive.error, rel * scale) << what;
+            const Real dva = std::abs(cpu.wrong_way_negative.value);
+            EXPECT_NEAR(gpu.wrong_way_negative.value, cpu.wrong_way_negative.value, rel * dva) << what;
+            EXPECT_NEAR(gpu.wrong_way_negative.error, cpu.wrong_way_negative.error, rel * dva) << what;
+            ASSERT_EQ(gpu.contributions.size(), r.trades.size());
+            for (std::size_t j = 0; j < r.trades.size(); ++j)
+            {
+                const TradeContribution &g = gpu.contributions[j], &e = cpu.contributions[j];
+                EXPECT_NEAR(g.standalone_cva, e.standalone_cva, rel * scale) << what << ", trade " << j;
+                EXPECT_NEAR(g.incremental_cva, e.incremental_cva, rel * scale) << what << ", trade " << j;
+                EXPECT_NEAR(g.standalone_cva_error, e.standalone_cva_error, rel * scale) << what << ", trade " << j;
+                EXPECT_NEAR(g.incremental_cva_error, e.incremental_cva_error, rel * scale) << what << ", trade " << j;
+                if (c.b != 0.0 || c.collateralised)
+                {
+                    EXPECT_TRUE(std::isnan(g.marginal_cva)) << what;
+                }
+            }
+            // a(t) is no price: the CPU's bisection stops within 1e-13 of the
+            // root of its sum over the paths, Newton on the root of the
+            // device's sum, summed in another order. Their gap is the
+            // rounding of the sums over their slope in c, q λ Δt: 1e-4 to
+            // 1e-3 between a date and its lagged date ten days before.
+            // Measured (2026-12-17, these cases, the CPU's sum compensated):
+            // 3e-13 to 4.6e-12 relative (3.4e-12 to 4.1e-11 with the CPU's
+            // plain running sum); the CVA within 5e-15.
+            ASSERT_EQ(gpu.wrong_way_a.size(), cpu.wrong_way_a.size()) << what;
+            Real worst_a = 0.0;
+            for (std::size_t i = 0; i < cpu.wrong_way_a.size(); ++i)
+                worst_a = std::max(worst_a, std::abs(gpu.wrong_way_a[i] - cpu.wrong_way_a[i]) /
+                                                std::max(1.0, std::abs(cpu.wrong_way_a[i])));
+            EXPECT_LT(worst_a, 2e-11) << what;
+            std::printf("[ wrong-way ] %s: CVA card %.17g, CPU %.17g (relative gap %.1e), worst a(t) gap %.1e\n",
+                        what.c_str(), gpu.wrong_way_positive.value, cpu.wrong_way_positive.value,
+                        std::abs(gpu.wrong_way_positive.value - cpu.wrong_way_positive.value) / scale, worst_a);
+
+            // Asking for it leaves the other sums alone, to the bit.
+            NettingSetRequest plain = r;
+            plain.wrong_way.reset();
+            const NettingSetExposure without = engine.simulate_netting_set(launches, plain);
+            EXPECT_EQ(without.weighted_positive.value, gpu.weighted_positive.value);
+            EXPECT_EQ(without.statistics.discounted_ee, gpu.statistics.discounted_ee);
+
+            // The same bits on one launch or several, one card or two, run
+            // after run.
+            const auto same_bits = [&gpu, &what](const NettingSetExposure &other)
+            {
+                EXPECT_EQ(other.wrong_way_positive.value, gpu.wrong_way_positive.value) << what;
+                EXPECT_EQ(other.wrong_way_positive.error, gpu.wrong_way_positive.error) << what;
+                EXPECT_EQ(other.wrong_way_negative.value, gpu.wrong_way_negative.value) << what;
+                EXPECT_EQ(other.wrong_way_a, gpu.wrong_way_a) << what;
+                ASSERT_EQ(other.contributions.size(), gpu.contributions.size());
+                for (std::size_t j = 0; j < gpu.contributions.size(); ++j)
+                {
+                    EXPECT_EQ(other.contributions[j].standalone_cva, gpu.contributions[j].standalone_cva) << what;
+                    EXPECT_EQ(other.contributions[j].incremental_cva, gpu.contributions[j].incremental_cva) << what;
+                }
+            };
+            same_bits(engine.simulate_netting_set(launches, r));
+            same_bits(engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu), r));
+            if (gpu::device_count() >= 2)
+            {
+                const NettingSetExposure two = engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu, 2), r);
+                EXPECT_EQ(two.gpus, 2);
+                same_bits(two);
+            }
+        }
+    }
+
+    // Under a dynamic initial margin; and a b so large that the default
+    // probability would sit on a handful of paths is refused on the device
+    // as on the CPU.
+    TEST_F(GpuExposureTest, TheWrongWayRiskUnderInitialMarginAndItsLimitsAreTheCpus)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        fill(engine, m);
+        const std::size_t paths = 2 * 2048 + 999;
+        NettingSetRequest r = request(true, MarginPeriodCashflows::OnlyBankPays);
+        r.trades = {0, 2, 3, 1};
+        DimSettings dim;
+        dim.im_today = 4e5;
+        r.margin_model = engine.fit_initial_margin(settings(paths, ComputeDevice::Cpu), *r.csa, r.trades, dim, 3000);
+        r.wrong_way = wrong_way(2e-6);
+        const NettingSetExposure cpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), r);
+        const NettingSetExposure gpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu), r);
+        ASSERT_EQ(gpu.device, "gpu") << gpu.device_note;
+        constexpr Real rel = test_support::kCpuGpuPriceRel;
+        EXPECT_NEAR(gpu.wrong_way_positive.value, cpu.wrong_way_positive.value,
+                    rel * std::abs(cpu.wrong_way_positive.value));
+        EXPECT_NEAR(gpu.wrong_way_negative.value, cpu.wrong_way_negative.value,
+                    rel * std::abs(cpu.wrong_way_negative.value));
+
+        NettingSetRequest extreme = request(false);
+        extreme.wrong_way = wrong_way(1e-2);
+        EXPECT_THROW(engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), extreme), InvalidInput);
+        EXPECT_THROW(engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu), extreme), InvalidInput);
     }
 
 } // namespace quantModeling

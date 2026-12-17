@@ -24,6 +24,7 @@ from ..audit.payloads import (
 from ..request_context import current_ip_hash
 from ..valuation import value_hash
 from . import engine, market  # noqa: F401 — market: re-exported for the router
+from . import script
 from . import schemas as s
 
 EVENT_TYPE = "backtest.run"
@@ -101,27 +102,65 @@ def _risk_model_request() -> type[BaseModel]:
     return risk_model.RiskModelRequest
 
 
+def _report_headline(r: s.StrategyReportResponse) -> dict[str, float | None]:
+    figures = {
+        f"{section.name}.{name}": m
+        for section in r.sections
+        for name, m in section.figures.items()
+    }
+
+    def value(name: str, field: str = "value") -> float | None:
+        m = figures.get(name)
+        return getattr(m, field) if m is not None else None
+
+    return {
+        "sharpe_ratio": value("headline.sharpe_ratio"),
+        "sharpe_ratio_lower": value("headline.sharpe_ratio", "lower"),
+        "annualized_return": value("headline.annualized_return"),
+        "max_drawdown": value("drawdowns.max_drawdown"),
+        "current_drawdown": value("drawdowns.current_drawdown"),
+        "expected_max_drawdown": value("drawdowns.expected_max_drawdown"),
+        "omitted": float(len(r.omitted)),
+    }
+
+
+def _run_report(req: BaseModel) -> Any:
+    from . import report
+
+    if not report.available():
+        raise valuation_replay.NotAValuation(report.unavailable_reason())
+    return report.run_report(req)
+
+
 #: kind → (request model, run, headline)
 KINDS: dict[str, tuple[type[BaseModel], Callable, Callable]] = {
     "strategy": (s.StrategyRequest, engine.run_strategy, _strategy_headline),
     "validation": (s.ValidationRequest, engine.run_validation, _validation_headline),
     "hedging": (_hedging_request(), _run_hedging, _hedging_headline),
     "risk_model": (_risk_model_request(), _run_risk_model, _risk_model_headline),
+    "report": (s.StrategyRequest, _run_report, _report_headline),
+    # A strategy script (issue #622): the request holds the script itself,
+    # whose fingerprint is the strategy's identity.
+    "script": (script.StrategyScriptRequest, script.run_script, _strategy_headline),
 }
 
 
 def payload(kind: str, req: BaseModel, response: Any) -> BacktestRunPayload:
     request = req.model_dump(mode="json")
+    family = getattr(response, "family", None)
     return BacktestRunPayload(
         kind=kind,
         request=request,
         request_hash=value_hash(request),
         fingerprints=response.data.fingerprints,
+        data_fingerprint=getattr(response, "data_fingerprint", None),
         engine=BacktestEngine(**response.engine.model_dump()),
         headline=KINDS[kind][2](response),
         timing=ValuationTiming(duration_ms=response.compute_ms),
         code=CodeVersion.current(),
         ip_hash=current_ip_hash(),
+        family_id=family.family_id if family is not None else None,
+        trial_ids=list(family.trial_ids) if family is not None else None,
     )
 
 
@@ -174,7 +213,27 @@ def replay(event: dict[str, Any]) -> BacktestReplayResponse:
             f"the recorded request is no longer valid for a {kind} backtest: {exc}"
         ) from exc
 
-    response = run(req)
+    if kind == "report" and body.get("family_id") and body.get("trial_ids"):
+        # The report received its family's trials: read the ledger as it was
+        # when the report ran (append-only, so its rows up to the report's
+        # own are unchanged), recording nothing.
+        from . import family, report
+
+        if not report.available():
+            raise valuation_replay.NotAValuation(report.unavailable_reason())
+        response = report.run_report(
+            req, family.replay_trials(body["family_id"], int(body["trial_ids"][0]))
+        )
+    elif kind == "validation" and body.get("family_id") and body.get("trial_ids"):
+        # The deflated Sharpe ratio counted the family's ledger up to the
+        # grid's last row (issue #737): read it as it was, recording nothing.
+        from . import family
+
+        response = engine.run_validation(
+            req, family.replay_validation(body["family_id"], body["trial_ids"])
+        )
+    else:
+        response = run(req)
 
     recorded = dict(body.get("headline", {}))
     replayed = headline(response)

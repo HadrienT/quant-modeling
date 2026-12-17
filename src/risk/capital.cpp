@@ -180,6 +180,7 @@ namespace quantModeling
         CapitalProfile out;
         out.times = cube.times;
         out.expected_ead.assign(n, 0.0);
+        out.expected_ead_error.assign(n, 0.0);
         out.discounted_default_capital.assign(n, 0.0);
         out.discounted_cva_capital.assign(n, 0.0);
         out.discounted_capital.assign(n, 0.0);
@@ -199,6 +200,32 @@ namespace quantModeling
                 }
             for (std::size_t i = 0; i < n; ++i)
                 ee[i] /= static_cast<Real>(N) * cube.discount[i];
+
+            // The same expected exposure on each batch of paths, for the
+            // error of the EAD profile (a function of the whole profile).
+            const std::size_t B = error_batches(N);
+            std::vector<std::vector<Real>> batch_ee(B, std::vector<Real>(n, 0.0));
+            if (B > 0)
+            {
+                const std::size_t size = N / B;
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    std::vector<Real> &into = batch_ee[std::min(p / size, B - 1)];
+                    for (std::size_t i = 0; i < n; ++i)
+                    {
+                        const Real held =
+                            margin_received != nullptr ? margin_received->margin[p * n + i] : 0.0;
+                        into[i] += cube.discount_weight[p * n + i] *
+                                   std::max(cube.trade_values[0][p * n + i] - held, 0.0);
+                    }
+                }
+                for (std::size_t b = 0; b < B; ++b)
+                {
+                    const std::size_t count = b + 1 < B ? size : N - b * size;
+                    for (std::size_t i = 0; i < n; ++i)
+                        batch_ee[b][i] /= static_cast<Real>(count) * cube.discount[i];
+                }
+            }
 
             // Capital per unit of EAD for an effective maturity: the default
             // charge caps it at five years, BA-CVA does not, and an internal
@@ -234,6 +261,15 @@ namespace quantModeling
                 out.discounted_cva_capital[i] = cva_rate * at.ead() * cube.discount[i];
                 out.discounted_capital[i] =
                     out.discounted_default_capital[i] + out.discounted_cva_capital[i];
+                if (B > 0)
+                {
+                    std::vector<Real> batches(B);
+                    for (std::size_t b = 0; b < B; ++b)
+                        batches[b] = internal_model_exposure(cube.times, batch_ee[b], cube.discount,
+                                                             cube.times[i], batch_ee[b][i])
+                                         .ead();
+                    out.expected_ead_error[i] = batch_error(batches);
+                }
             }
             return out;
         }
@@ -247,14 +283,22 @@ namespace quantModeling
         for (std::size_t i = 0; i < n; ++i)
         {
             const DateCharges c = charges(in, cube.times[i]);
-            Real sum = 0.0;
+            Real sum = 0.0, sum2 = 0.0;
             for (std::size_t p = 0; p < N; ++p)
             {
                 const Real held = margin_received != nullptr ? margin_received->margin[p * n + i] : 0.0;
-                sum += cube.discount_weight[p * n + i] * ead(cube.trade_values[0][p * n + i], held, c);
+                const Real discounted =
+                    cube.discount_weight[p * n + i] * ead(cube.trade_values[0][p * n + i], held, c);
+                sum += discounted;
+                sum2 += discounted * discounted;
             }
-            const Real discounted_ead = sum / static_cast<Real>(N);
+            const Real count = static_cast<Real>(N);
+            const Real discounted_ead = sum / count;
             out.expected_ead[i] = discounted_ead / cube.discount[i];
+            if (N > 1)
+                out.expected_ead_error[i] =
+                    std::sqrt(std::max(sum2 / count - discounted_ead * discounted_ead, 0.0) / (count - 1.0)) /
+                    cube.discount[i];
             out.discounted_default_capital[i] = c.default_rate * discounted_ead;
             out.discounted_cva_capital[i] = c.cva_rate * discounted_ead;
             out.discounted_capital[i] =

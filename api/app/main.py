@@ -1,5 +1,6 @@
 import logging
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
@@ -42,10 +43,22 @@ def _operation_id(route: APIRoute) -> str:
     return name
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Startup, then shutdown, in this order (the handlers are defined below;
+    a lifespan replaces the deprecated `on_event` hooks, #724)."""
+    for start in _STARTUP:
+        start()
+    yield
+    for stop in _SHUTDOWN:
+        stop()
+
+
 app = FastAPI(
     title="quantModeling API",
     version="0.1.0",
     generate_unique_id_function=_operation_id,
+    lifespan=_lifespan,
 )
 
 
@@ -138,14 +151,12 @@ def health() -> HealthResponse:
     return HealthResponse(status="ok", version=os.getenv("COMMIT_SHA", "dev"))
 
 
-@app.on_event("startup")
 def _start_audit_sink() -> None:
     # Built at startup rather than on the first event: the Kafka producer's
     # thread starts republishing a spool left by a previous run straight away.
     get_sink()
 
 
-@app.on_event("startup")
 def _warm_up_gpu() -> None:
     # The first CUDA call of a process creates the context and loads the
     # kernels (~0.3 s). Paid here, so that the compute time shown for the first
@@ -162,7 +173,6 @@ def _warm_up_gpu() -> None:
         logging.getLogger(LOGGER_NAME).exception("gpu warm-up failed")
 
 
-@app.on_event("startup")
 def _start_calibration_warmup() -> None:
     # Heston and SLV calibrated for each new snapshot before the first
     # request needs them (issue #90); off unless QM_CALIBRATION_WARMUP=1.
@@ -171,7 +181,6 @@ def _start_calibration_warmup() -> None:
     calibration_warmup.start()
 
 
-@app.on_event("startup")
 def _warm_chain_cache() -> None:
     # The Price page's default ticker read into memory before its first
     # pricing (#332), in the background: a database that is down or a
@@ -192,7 +201,6 @@ def _warm_chain_cache() -> None:
     threading.Thread(target=warm, name="chain-cache-warmup", daemon=True).start()
 
 
-@app.on_event("startup")
 def _start_kernel_warmup() -> None:
     # The GPU kernels of the catalogue's shapes and of the scripts priced
     # before, compiled or read from disk before the first request needs them
@@ -202,7 +210,6 @@ def _start_kernel_warmup() -> None:
     kernel_warmup.start()
 
 
-@app.on_event("startup")
 def _start_gpu_pool_trim() -> None:
     # The GPU pools' memory given back once the API is idle (issue #350).
     from . import gpu_pool
@@ -210,35 +217,30 @@ def _start_gpu_pool_trim() -> None:
     gpu_pool.start()
 
 
-@app.on_event("shutdown")
 def _stop_gpu_pool_trim() -> None:
     from . import gpu_pool
 
     gpu_pool.stop()
 
 
-@app.on_event("shutdown")
 def _stop_kernel_warmup() -> None:
     from . import kernel_warmup
 
     kernel_warmup.stop()
 
 
-@app.on_event("shutdown")
 def _stop_calibration_warmup() -> None:
     from . import calibration_warmup
 
     calibration_warmup.stop()
 
 
-@app.on_event("shutdown")
 def _flush_audit_and_telemetry() -> None:
     # Queued audit events are flushed to Kafka, or spooled (blueprint WP 18b).
     close_sink()
     shutdown_telemetry()
 
 
-@app.on_event("shutdown")
 def _close_db_pool() -> None:
     from .db import close_pool
 
@@ -246,6 +248,23 @@ def _close_db_pool() -> None:
         close_pool()
     except Exception:  # noqa: BLE001
         pass
+
+
+_STARTUP = (
+    _start_audit_sink,
+    _warm_up_gpu,
+    _start_calibration_warmup,
+    _warm_chain_cache,
+    _start_kernel_warmup,
+    _start_gpu_pool_trim,
+)
+_SHUTDOWN = (
+    _stop_gpu_pool_trim,
+    _stop_kernel_warmup,
+    _stop_calibration_warmup,
+    _flush_audit_and_telemetry,
+    _close_db_pool,
+)
 
 
 app.include_router(market_router)

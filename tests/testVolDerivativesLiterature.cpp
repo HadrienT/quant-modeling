@@ -31,8 +31,10 @@
 #include "quantModeling/pricers/adapters/equity_vanilla.hpp"
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/pricers/script_route.hpp"
 #include "support/library_product.hpp"
+#include "support/qe_variance_swap_oracle.hpp"
 #include "support/lewis_fourier.hpp"
 #include "support/variance_swap_oracle.hpp"
 
@@ -719,46 +721,184 @@ namespace quantModeling
 
     TEST(VolDerivativesEngines, HestonVarianceSwapScriptedOnBroadieJain)
     {
-        // Broadie-Jain's SV parameters, monthly, weekly and daily, daily
-        // time steps: within 3 standard errors of the exact discrete strike
-        // (CPU and GPU agree to 1e-15).
-        for (const char *id : {"variance_swap_1m_1y", "variance_swap_1w_1y", "variance_swap_1d_1y"})
+        // Broadie-Jain's SV parameters, monthly, weekly and daily schedules,
+        // in two parts (#733; three 200,000-path runs at daily steps took
+        // 143 s of the CI's CPU until then):
+        //
+        // 1. QE at daily steps prices the exact discrete strike. The scheme's
+        //    expectation comes without noise from the backward recursion of
+        //    support/qe_variance_swap_oracle.hpp (Andersen 2008's QE-M step,
+        //    `andersen-2008-heston-qe`, through the library's
+        //    qe_variance_step, on the grid price_by_script prices: daily
+        //    steps, halved). The test asked the Monte Carlo for this within 3
+        //    of its standard errors at 200,000 paths, 0.972, 0.0799 and
+        //    0.0133 on the three schedules (measured 2026-12-17): the same
+        //    bound now holds without noise, and the scheme is low, as on the
+        //    monthly ladder below. Measured: 0.0177, 0.00455 and 0.00054
+        //    below the exact strike.
+        // 2. The script route runs that scheme on each schedule: its Monte
+        //    Carlo within 3 standard errors of the recursion at the same
+        //    steps. The recursion holds at any step, so the monthly and
+        //    weekly swaps step on their own dates (12 and 52 a year), where a
+        //    path costs about 1 / 21 and 1 / 5 of a daily one; the daily swap
+        //    needs daily steps, on 65,536 paths (16 Sobol batches of 4,096; the
+        //    route rounds a batch up to a power of two, so 200,000 paths
+        //    ran 262,144). Standard errors measured: 0.59 and 0.071 (below
+        //    the daily-step runs' 0.97 and 0.080 at 200,000 paths), 0.043 on
+        //    the daily one (0.037 at 131,072 paths for twice the time, 0.0133
+        //    before: the price of the time;
+        //    BlackScholesVarianceSwapMonteCarloOnItsSchedule holds that
+        //    template at 200,000 paths against its exact value too).
+        struct Row
         {
-            const TemplateSwap t = template_swap(id);
-            const auto mc = scripted_heston_variance(kSV, t, 252.0, 200000, 31 + static_cast<int>(t.times.size()));
+            const char *id;
+            double se_200k; ///< the former runs' standard error, daily steps
+            double engine_steps;
+            int paths;
+        };
+        const test_support::QeOracleGrid coarse{200, 32, 24}, fine{400, 48, 32};
+        for (const Row row : {Row{"variance_swap_1m_1y", 0.972, 12.0, 200000},
+                              Row{"variance_swap_1w_1y", 0.0799, 52.0, 200000},
+                              Row{"variance_swap_1d_1y", 0.0133, 252.0, 65536}})
+        {
+            const TemplateSwap t = template_swap(row.id);
             const double exact = heston_variance_exact(kSV, t);
-            const std::string name = std::string("heston_varswap_script_") + id;
-            record_margin(name, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << name;
+            const double df = std::exp(-kR * t.T);
+            auto scheme_npv = [&](double steps, const test_support::QeOracleGrid &grid)
+            {
+                // the grid price_by_script reads its price on: every step halved
+                const TimeLine priced = refine_steps(add_monitoring_steps(t.times, 1.0 / steps), 2);
+                const auto o = test_support::qe_sum_squared_returns(kSV, t.times, priced, kR, 0.0, grid);
+                EXPECT_NEAR(o.surrogate_grid, o.surrogate_exact, 1e-12 * o.surrogate_exact) << row.id << " " << steps;
+                return kVarianceNotional * df * (t.scale * o.qe - kVolStrike * kVolStrike);
+            };
+            const std::string name = std::string("heston_varswap_script_") + row.id;
+
+            // 1. The scheme at daily steps against the exact strike.
+            const double daily = scheme_npv(252.0, coarse);
+            if (row.engine_steps == 12.0)
+            {
+                // The recursion's own convergence where the swap's variance is
+                // largest: a finer V grid and more quadrature nodes move it by
+                // 5e-11 (measured), far below the bias it measures.
+                const double daily_fine = scheme_npv(252.0, fine);
+                record_margin(name + "_oracle_grid", daily, daily_fine, 1e-12 * std::abs(daily_fine));
+                EXPECT_NEAR(daily, daily_fine, 1e-12 * std::abs(daily_fine)) << row.id;
+            }
+            record_margin(name + "_qe_daily", daily, exact, 3.0 * row.se_200k);
+            EXPECT_GT(exact - daily, 0.0) << row.id << ": QE low on E[realised variance]";
+            EXPECT_LT(exact - daily, 3.0 * row.se_200k) << row.id;
+
+            // 2. The script route's Monte Carlo against the recursion.
+            const double scheme = row.engine_steps == 252.0 ? daily : scheme_npv(row.engine_steps, coarse);
+            const auto mc = scripted_heston_variance(kSV, t, row.engine_steps, row.paths,
+                                                     31 + static_cast<int>(t.times.size()));
+            record_margin(name, mc.npv, scheme, 3.0 * mc.mc_std_error, mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, scheme, 3.0 * mc.mc_std_error) << name;
         }
+    }
+
+    // HestonVarianceSwapScriptedOnBroadieJain's daily row at the resolution it
+    // had before #733: the script route's Monte Carlo at daily steps on
+    // 200,000 paths (standard error 0.0133, against 0.043 at 65,536 paths on
+    // CI), within 3 standard errors of the scheme's recursion. Label `long`:
+    // not run by the CI, run by scripts/test_affected.py --pr (maintainer,
+    // 2026-12-17).
+    TEST(VolDerivativesEnginesLong, HestonDailyVarianceSwapScriptedAtFullResolution)
+    {
+        const TemplateSwap t = template_swap("variance_swap_1d_1y");
+        const double df = std::exp(-kR * t.T);
+        const TimeLine priced = refine_steps(add_monitoring_steps(t.times, 1.0 / 252.0), 2);
+        const auto o =
+            test_support::qe_sum_squared_returns(kSV, t.times, priced, kR, 0.0, test_support::QeOracleGrid{200, 32, 24});
+        const double scheme = kVarianceNotional * df * (t.scale * o.qe - kVolStrike * kVolStrike);
+        const auto mc = scripted_heston_variance(kSV, t, 252.0, 200000, 31 + static_cast<int>(t.times.size()));
+        std::cout << "[varswap] daily, 200,000 paths: " << mc.npv << " +- " << mc.mc_std_error << ", scheme " << scheme
+                  << "\n";
+        EXPECT_NEAR(mc.npv, scheme, 3.0 * mc.mc_std_error);
+        EXPECT_LT(mc.mc_std_error, 0.02); // the resolution this test keeps
     }
 
     TEST(VolDerivativesEngines, HestonQeTimeStepBiasOnAMonthlyVarianceSwap)
     {
-        // QE's step bias on E[realised variance], monthly schedule, 4 million
-        // paths (standard error 2.5e-7 to 5e-7), measured on two seeds
-        // 2026-12-10: -1.03e-5 at 16 steps a year, -4.6e-6 to -4.9e-6 at 32,
-        // -1.3e-6 to -1.4e-6 at 64 (the site's: 8e-5 relative, 4e-5 on the
-        // volatility strike), -2e-7 to -3.4e-7 at 252. It halves with the
-        // step (first order) and is below 3 standard errors at 252 (#505).
-        // (Figures per unit of annualised variance on the measured schedule;
-        // the template's notional of 10,000 scales them all alike.)
+        // QE's step bias on E[realised variance], monthly schedule (#505).
+        // The scheme's own expectation comes without Monte Carlo noise from
+        // the backward recursion of support/qe_variance_swap_oracle.hpp
+        // (Andersen 2008's QE-M step, `andersen-2008-heston-qe`, through the
+        // library's qe_variance_step, on the grid price_by_script prices),
+        // so the whole ladder of steps costs a few seconds where four runs
+        // of 4 million paths took 1023 to 1125 s on the CI's CPU (#726). A
+        // Monte Carlo of the engine itself then checks the recursion within
+        // its standard error, at the step where the bias is largest.
+        //
+        // Measured 2026-12-17 (exact - scheme, in the template's price; per
+        // unit of the sum of squared returns, divide by 10,000 x 21 x the
+        // discount factor, 2.034e5): 1.783 at 16 steps a year, 0.832 at 32,
+        // 0.2335 at 64 (the site's: 8.6e-5 of the price), 0.0664 at 128,
+        // 0.0177 at 252. The 4-million-path runs read 1.03e-5, 4.6e-6 to
+        // 4.9e-6, 1.3e-6 to 1.4e-6 and 2e-7 to 3.4e-7 per unit (#505, on
+        // the GPU tree then). The engine on the CPU today, 4 million paths:
+        // 1.830 +- 0.059 and 1.789 +- 0.052 at 16 (seeds 7 and 8), 0.310 +-
+        // 0.075 at 64 (seed 7), against the recursion's 1.783 and 0.2335. The bias falls by 2.1, 3.6, 3.5 and 3.8
+        // from one step to the next: second order in the end (Var(ln S' |
+        // V) is off by dt^3 a step, WP 34 § 10), not the first order the
+        // Monte Carlo alone suggested.
         const TemplateSwap s = template_swap("variance_swap_1m_1y");
         const double exact = heston_variance_exact(kSV, s);
-        double previous = 1e300;
-        for (const double steps : {16.0, 32.0, 64.0})
+        const double df = std::exp(-kR * s.T);
+        auto scheme_npv = [&](double steps, const test_support::QeOracleGrid &grid)
         {
-            const auto mc = scripted_heston_variance(kSV, s, steps, 4000000, 7);
-            const double bias = exact - mc.npv;
-            record_margin("heston_qe_bias_steps" + std::to_string(int(steps)), mc.npv, exact, 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_GT(bias, 2.0 * mc.mc_std_error) << steps; // low, measurably
-            EXPECT_LT(bias, previous) << steps;
-            previous = bias;
+            // price_by_script prices every step halved (its bias estimate,
+            // WP 26 § 9.4): the grid its price is read on
+            const TimeLine priced = refine_steps(add_monitoring_steps(s.times, 1.0 / steps), 2);
+            const auto o = test_support::qe_sum_squared_returns(kSV, s.times, priced, kR, 0.0, grid);
+            // The machinery on the affine surrogate: its closed form and the
+            // grid agree to rounding (measured 1.7e-13 relative at 504 steps).
+            EXPECT_NEAR(o.surrogate_grid, o.surrogate_exact, 1e-12 * o.surrogate_exact) << steps;
+            return kVarianceNotional * df * (s.scale * o.qe - kVolStrike * kVolStrike);
+        };
+        // The recursion's own convergence, at the site's 64 steps: doubling
+        // the V grid and adding quadrature nodes moves the price by 6e-14
+        // relative (measured), so 1e-11 leaves every bias below exact to
+        // 1e-7 of itself.
+        const test_support::QeOracleGrid coarse{200, 32, 24}, fine{400, 48, 32};
+        const double at64 = scheme_npv(64.0, coarse);
+        const double at64_fine = scheme_npv(64.0, fine);
+        record_margin("heston_qe_oracle_grid_steps64", at64, at64_fine, 1e-11 * std::abs(at64_fine));
+        EXPECT_NEAR(at64, at64_fine, 1e-11 * std::abs(at64_fine));
+
+        std::map<int, double> bias;
+        double previous = 1e300;
+        for (const int steps : {16, 32, 64, 128, 252})
+        {
+            const double scheme = steps == 64 ? at64 : scheme_npv(steps, coarse);
+            bias[steps] = exact - scheme;
+            record_margin("heston_qe_bias_steps" + std::to_string(steps), scheme, exact, std::abs(exact));
+            EXPECT_GT(bias[steps], 0.0) << steps; // low
+            EXPECT_LT(bias[steps], previous) << steps;
+            previous = bias[steps];
         }
-        const auto fine = scripted_heston_variance(kSV, s, 252.0, 4000000, 7);
-        record_margin("heston_qe_bias_steps252", fine.npv, exact, 3.0 * fine.mc_std_error, fine.mc_std_error);
-        EXPECT_NEAR(fine.npv, exact, 3.0 * fine.mc_std_error);
+        // Faster than first order between 64 and 252: a first-order bias
+        // would fall by 252 / 64 = 3.9, a second-order one by 15.5.
+        EXPECT_GT(bias[64] / bias[252], 252.0 / 64.0) << "the bias falls no faster than the step";
+
+        // The engine at 16 steps a year (the largest bias), seed 7: 600,000
+        // paths put its standard error at 0.29 (Sobol), the bias 6 of them
+        // away. About 8 s of the test's 12 (price_by_script runs the halved
+        // and the unhalved grid).
+        constexpr int kPaths = 600000;
+        const auto mc = scripted_heston_variance(kSV, s, 16.0, kPaths, 7);
+        const double scheme16 = exact - bias[16];
+        record_margin("heston_qe_engine_vs_recursion_steps16", mc.npv, scheme16, 3.0 * mc.mc_std_error,
+                      mc.mc_std_error);
+        EXPECT_NEAR(mc.npv, scheme16, 3.0 * mc.mc_std_error) << "the engine against the recursion";
+        EXPECT_GT(exact - mc.npv, 2.0 * mc.mc_std_error) << "the engine's own bias, measurably low";
+        // Zero at 252: below 3 standard errors of the 4-million-path run
+        // that pinned it, 0.052 at the least (measured above, seed 8; the
+        // step barely moves it).
+        constexpr double kSe4m = 0.052;
+        record_margin("heston_qe_bias_steps252_vs_4m_paths", exact - bias[252], exact, 3.0 * kSe4m, kSe4m);
+        EXPECT_LT(bias[252], 3.0 * kSe4m);
     }
 
     // ── the analytic engines off the paper's grid (#506) ───────────────────

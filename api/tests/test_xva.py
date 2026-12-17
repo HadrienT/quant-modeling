@@ -226,6 +226,11 @@ def test_a_swap_at_par_costs_a_cva_and_earns_a_dva():
     assert trade["standalone_cva"] == pytest.approx(adj["cva"]["value"], rel=1e-9)
     assert trade["incremental_cva"] == pytest.approx(adj["cva"]["value"], rel=1e-9)
     assert trade["marginal_cva"] == pytest.approx(adj["cva"]["value"], rel=1e-9)
+    # ...with the same Monte-Carlo error, read off the CVA of each path
+    # (#154 P1); the unilateral CVA has one too.
+    for key in ("standalone_cva_error", "incremental_cva_error", "marginal_cva_error"):
+        assert trade[key] == pytest.approx(adj["cva"]["error"], rel=1e-9)
+    assert 0 < adj["cva_unilateral_error"] < 0.1 * abs(adj["cva_unilateral"])
     # The profile is a hump that ends at zero.
     ee = body["exposure"]["ee"]
     assert ee[-1] == 0.0 and max(ee) > 10 * ee[0] > 0
@@ -705,6 +710,13 @@ def test_initial_margin_turns_the_cva_into_an_mva():
     assert (
         len(margin["expected"]) == len(margin["times"]) == len(im["exposure"]["times"])
     )
+    # Its Monte-Carlo error, date by date (#154 P1; given the margin model).
+    assert len(margin["expected_error"]) == len(margin["expected"])
+    assert all(
+        0 <= e < 0.05 * v
+        for e, v in zip(margin["expected_error"], margin["expected"])
+        if v > 0
+    )
     # A 10-year swap of 10 M: ten days of rate moves at 99 % is a few
     # hundred thousand.
     assert 50_000 < margin["today"] < 1_000_000
@@ -753,6 +765,13 @@ def test_capital_and_its_cost():
     assert k["ead_today"] > 0 and not k["margined"]
     assert k["default_capital_today"] > 0 and k["cva_capital_today"] > 0
     assert k["expected_ead"][-1] == 0.0  # nothing left at maturity
+    # Each date's EAD with its Monte-Carlo error (#154 P1).
+    errors = k["expected_ead_error"]
+    assert len(errors) == len(k["expected_ead"]) and errors[-1] == 0.0
+    assert (
+        all(0 <= e < 0.1 * v for e, v in zip(errors, k["expected_ead"]) if v > 0)
+        and max(errors) > 0
+    )
     assert body["adjustments"]["kva"] < 0
     # No PD given: the historical default rate of the rating, with what it
     # rests on -- far below what the spread implies.

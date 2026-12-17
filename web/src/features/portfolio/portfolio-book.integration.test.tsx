@@ -134,3 +134,33 @@ describe("portfolio book", () => {
 		).toBeInTheDocument();
 	});
 });
+
+describe("portfolio book order", () => {
+	afterEach(() => localStorage.clear());
+
+	it("lists portfolios oldest first by instant, whatever the stamp format (#738)", async () => {
+		// Created within one second; as text the order would be B, C, A.
+		const at = (name: string, created_at: string) => ({
+			...fx.portfolio(name),
+			created_at,
+		});
+		localStorage.setItem(
+			KEY,
+			JSON.stringify([
+				at("C naive", "2026-09-01T10:00:05.400000"),
+				at("A zulu", "2026-09-01T10:00:05Z"),
+				at("B offset", "2026-09-01T10:00:05.2+00:00"),
+			]),
+		);
+		renderPortfolioPage();
+		const nav = await screen.findByRole("complementary", {
+			name: "Portfolios",
+		});
+		const items = within(nav).getAllByRole("button", { name: /positions/ });
+		expect(items.map((b) => b.textContent)).toEqual([
+			expect.stringContaining("A zulu"),
+			expect.stringContaining("B offset"),
+			expect.stringContaining("C naive"),
+		]);
+	});
+});

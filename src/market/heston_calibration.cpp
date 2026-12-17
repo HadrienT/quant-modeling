@@ -4,9 +4,7 @@
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <future>
 #include <limits>
 #include <map>
 
@@ -80,8 +78,12 @@ namespace quantModeling
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
-                rates_ ? h1hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
-                       : heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_);
+                !rates_ ? heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_)
+                : rates_->approximation == HestonHullWhiteApproximation::H2
+                    ? h2hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
+                : rates_->approximation == HestonHullWhiteApproximation::H1Linear
+                    ? h1linear_hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
+                    : h1hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_);
             for (std::size_t j = 0; j < s.index.size(); ++j)
             {
                 const std::size_t i = s.index[j];
@@ -184,7 +186,8 @@ namespace quantModeling
     namespace
     {
         HestonCalibration calibrate(const HestonSurfaceObjective &objective,
-                                    const calibration::LevenbergMarquardtSettings &settings);
+                                    const calibration::LevenbergMarquardtSettings &settings,
+                                    const HestonSurfaceObjective *polish = nullptr);
     } // namespace
 
     HestonCalibration calibrate_heston(
@@ -207,63 +210,55 @@ namespace quantModeling
         if (!(band.hi - band.lo > 2e-3))
             throw InvalidInput("calibrate_heston_hull_white: no rho_{S,v} keeps the correlation matrix positive "
                                "semi-definite");
-        return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, rates), settings);
+        if (rates.approximation != HestonHullWhiteApproximation::H1Linear)
+            return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, rates), settings);
+        // The linear stand-in costs about eight H1-HW evaluations per
+        // characteristic-function call (36 Riccati intervals against a closed
+        // form), and the two fits' optima differ by a few bp of vol at most
+        // (WP 34 "§ #714"): the multi-start search runs on H1-HW, then
+        // Levenberg-Marquardt polishes its winner on the linear stand-in.
+        HullWhiteRatesForEquity h1 = rates;
+        h1.approximation = HestonHullWhiteApproximation::H1;
+        const HestonSurfaceObjective linear(quotes, spot, rate, dividend, cos, rates);
+        return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, h1), settings, &linear);
     }
 
     namespace
     {
-        HestonCalibration calibrate(const HestonSurfaceObjective &objective,
-                                    const calibration::LevenbergMarquardtSettings &settings)
+        HestonCalibration calibrate(const HestonSurfaceObjective &search,
+                                    const calibration::LevenbergMarquardtSettings &settings,
+                                    const HestonSurfaceObjective *polish)
         {
-            const auto candidates = objective.initial_guess_candidates();
+            const HestonSurfaceObjective &objective = polish ? *polish : search;
+            const auto candidates = search.initial_guess_candidates();
 
             HestonCalibration result;
             result.n_quotes = objective.num_residuals();
             result.n_starts = candidates.size();
 
-            const auto t0 = std::chrono::steady_clock::now();
-            // The starts are independent and the objective is read-only: they run
-            // in parallel, at most one per CPU actually available (in the API's
-            // container, 2 -- not the host's 56).
-            const std::size_t threads = std::max<std::size_t>(1, available_cpus());
-            auto run_all = [&](const std::vector<std::vector<Real>> &starts,
-                               const calibration::LevenbergMarquardtSettings &s)
+            // The starts run in parallel, at most one per CPU actually available
+            // (in the API's container, 2 -- not the host's 56); the reported
+            // iterations are the winning start's over both legs (#715).
+            calibration::MultiStartSettings multi;
+            multi.scout_iterations = kScoutIterations;
+            multi.finalists = kFinalists;
+            multi.threads = std::max<std::size_t>(1, available_cpus());
+            result.report = calibration::multi_start_levenberg_marquardt(search, candidates, settings, multi);
+            if (polish)
             {
-                std::vector<calibration::CalibrationReport> out(starts.size());
-                for (std::size_t first = 0; first < starts.size(); first += threads)
-                {
-                    std::vector<std::future<calibration::CalibrationReport>> runs;
-                    for (std::size_t i = first; i < std::min(starts.size(), first + threads); ++i)
-                        runs.push_back(std::async(std::launch::async, [&objective, &s, start = starts[i]]
-                                                  { return calibration::levenberg_marquardt(objective, start, s); }));
-                    for (std::size_t i = 0; i < runs.size(); ++i)
-                        out[first + i] = runs[i].get();
-                }
-                return out;
-            };
-
-            // Scouting: a few iterations from every start (the kappa/xi valley is
-            // flat, so a single start is not reliable)...
-            calibration::LevenbergMarquardtSettings scout = settings;
-            scout.max_iterations = std::min<std::size_t>(settings.max_iterations, kScoutIterations);
-            std::vector<calibration::CalibrationReport> scouted = run_all(candidates, scout);
-            std::stable_sort(scouted.begin(), scouted.end(), [](const auto &a, const auto &b)
-                             { return a.rmse < b.rmse; });
-            // ... then the most promising go on to convergence.
-            std::vector<std::vector<Real>> finalists;
-            for (std::size_t i = 0; i < std::min<std::size_t>(kFinalists, scouted.size()); ++i)
-                finalists.push_back(scouted[i].params);
-            std::vector<calibration::CalibrationReport> finals = run_all(finalists, settings);
-
-            Real best = std::numeric_limits<Real>::infinity();
-            for (auto &report : finals)
-                if (report.rmse < best)
-                {
-                    best = report.rmse;
-                    result.report = std::move(report);
-                }
-            result.report.wall_time_seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                // The report is the polish's, its iterations and wall time
+                // those of both stages.
+                const calibration::CalibrationReport searched = result.report;
+                calibration::LevenbergMarquardtSettings rest = settings;
+                rest.max_iterations = std::max<std::size_t>(
+                    1, settings.max_iterations > searched.iterations ? settings.max_iterations - searched.iterations
+                                                                     : 1);
+                // One start: the CPUs go to the Jacobian's five columns.
+                rest.jacobian_threads = std::min<std::size_t>(objective.num_params(), multi.threads);
+                result.report = calibration::levenberg_marquardt(*polish, searched.params, rest);
+                result.report.iterations += searched.iterations;
+                result.report.wall_time_seconds += searched.wall_time_seconds;
+            }
             result.params = HestonSurfaceObjective::unpack(result.report.params);
             result.feller = feller_condition_satisfied(result.params);
 

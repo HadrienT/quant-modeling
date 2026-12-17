@@ -84,6 +84,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/strategy/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Strategy Chat Endpoint
+         * @description A sentence becomes a quant-backtest strategy script, checked by the
+         *     engine and read back by it; or a question, when the sentence leaves a
+         *     choice open (issue 622). The model never runs anything.
+         */
+        post: operations["strategy_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -179,6 +201,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/families": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Families */
+        get: operations["backtest_families"];
+        put?: never;
+        /** Backtest Open Family */
+        post: operations["backtest_open_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Family */
+        get: operations["backtest_family"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Close Family
+         * @description Closed, a family takes no new trial; its trials stay and keep
+         *     counting (ADR-014: a family is closed, never shrunk).
+         */
+        post: operations["backtest_close_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Family Trials */
+        get: operations["backtest_family_trials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/hedging": {
         parameters: {
             query?: never;
@@ -196,6 +291,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Report */
+        post: operations["backtest_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/risk-model": {
         parameters: {
             query?: never;
@@ -207,6 +319,23 @@ export interface paths {
         put?: never;
         /** Backtest Risk Model */
         post: operations["backtest_risk_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Script */
+        post: operations["backtest_script"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1384,6 +1513,11 @@ export interface components {
             not_included: string[];
             /** Portfolios */
             portfolios: components["schemas"]["Portfolio-Output"][];
+            /**
+             * Research Families
+             * @default []
+             */
+            research_families: components["schemas"]["ExportedFamily"][];
         };
         /**
          * AdjustmentRisks
@@ -1441,6 +1575,11 @@ export interface components {
             cva_rule_of_thumb: number;
             /** Cva Unilateral */
             cva_unilateral: number;
+            /**
+             * Cva Unilateral Error
+             * @description Monte-Carlo standard error of the unilateral CVA, path by path
+             */
+            cva_unilateral_error: number;
             dva: components["schemas"]["Estimate"];
             dva_independent: components["schemas"]["Estimate"];
             /** Fba */
@@ -1476,7 +1615,7 @@ export interface components {
             mva: number;
             /**
              * Mva Error
-             * @description Standard error of the MVA given the margin model: without the noise of the regression that fitted it
+             * @description Standard error of the MVA, with the noise of the regression that fitted the margin model
              */
             mva_error: number;
         };
@@ -1776,6 +1915,11 @@ export interface components {
             ead_today: number;
             /** Expected Ead */
             expected_ead: number[];
+            /**
+             * Expected Ead Error
+             * @description Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method
+             */
+            expected_ead_error: number[];
             /** Investment Grade */
             investment_grade: boolean;
             /** Lgd */
@@ -2269,6 +2413,25 @@ export interface components {
              */
             last: string;
         };
+        /**
+         * DeflatedLedger
+         * @description The family's trial ledger as the deflated Sharpe ratio read it: the
+         *     counts behind its columns (see blueprint/wp/24-backtest.md).
+         */
+        DeflatedLedger: {
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Recorded */
+            recorded: number;
+            /** Up To */
+            up_to: number;
+        };
         /** DeflatedSharpe */
         DeflatedSharpe: {
             /** Best */
@@ -2280,6 +2443,16 @@ export interface components {
             /** Expected Maximum */
             expected_maximum: number | null;
             /**
+             * Family Trials
+             * @default 0
+             */
+            family_trials: number;
+            /**
+             * Grid Trials
+             * @default 0
+             */
+            grid_trials: number;
+            /**
              * Journal
              * @default
              */
@@ -2289,10 +2462,17 @@ export interface components {
              * @default 0
              */
             journal_trials: number;
+            ledger?: components["schemas"]["DeflatedLedger"] | null;
             /** Sharpe */
             sharpe: number | null;
             /** Sharpe Deviation */
             sharpe_deviation: number | null;
+            /**
+             * Source
+             * @default journal
+             * @enum {string}
+             */
+            source: "family" | "journal";
             /** Trials */
             trials: number;
         };
@@ -2484,6 +2664,7 @@ export interface components {
             ticker?: string | null;
             /**
              * Ttm
+             * @description Horizon in years: up to 20 for SABR (where Hagan's expansion fails most, issue 711), 5 for the other models.
              * @default 1
              */
             ttm: number;
@@ -2521,6 +2702,11 @@ export interface components {
             quantile_levels: number[];
             /** Rate */
             rate: number;
+            /**
+             * Sabr Pde Grid
+             * @description SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).
+             */
+            sabr_pde_grid?: number[] | null;
             /** Smiles */
             smiles: components["schemas"]["SmileOut"][];
             /** Spot */
@@ -2666,6 +2852,12 @@ export interface components {
             /** Value */
             value: number;
         };
+        /** ExportedFamily */
+        ExportedFamily: {
+            family: components["schemas"]["ResearchFamily"];
+            /** Trials */
+            trials: components["schemas"]["LedgerTrial"][];
+        };
         /** ExposureProfileOut */
         ExposureProfileOut: {
             /** Ee */
@@ -2727,6 +2919,44 @@ export interface components {
             r_squared: number | null;
             /** Residual Volatility */
             residual_volatility: number | null;
+        };
+        /** FamilyClose */
+        FamilyClose: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** FamilyCreate */
+        FamilyCreate: {
+            /**
+             * Name
+             * @description e.g. 12-1 momentum on the S&P 500
+             */
+            name: string;
+            /**
+             * Question
+             * @description The research question the family tests.
+             * @default
+             */
+            question: string;
+        };
+        /**
+         * FamilyRun
+         * @description Where a run stands in its research family (`backtest/family.py`).
+         */
+        FamilyRun: {
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Family Name */
+            family_name: string;
+            /** Recorded */
+            recorded: number;
+            /** Trial Ids */
+            trial_ids: number[];
         };
         /** FigureCell */
         FigureCell: {
@@ -3403,7 +3633,7 @@ export interface components {
          * HestonHullWhiteFit
          * @description model='heston_hull_white': Heston fitted to the stored surface under
          *     the Hull-White rates and the two rates correlations, each quote priced
-         *     by Grzelak-Oosterlee's H1-HW approximation (C++
+         *     by Grzelak-Oosterlee's H1-HW approximation, linear in v (C++
          *     market/heston_calibration.hpp, calibrate_heston_hull_white).
          *     iv_rmse / iv_worst: exact implied-vol errors of that approximation over
          *     the fitted points, in vol (0.01 = one vol point).
@@ -3698,7 +3928,7 @@ export interface components {
             rho_spot_rate_risk: boolean;
             /**
              * Rho Variance
-             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: no stored series gives the variance's history to estimate it from (de Graaf, Kandhai and Reisinger 2016, §5.5, assume it zero for the same reason), and at 0 the H1-HW approximation the Heston fit uses is exact. Any other value gets a warning: H1-HW then approximates the coupling (Grzelak and Oosterlee 2011, §3.2).
+             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: weekly VIX^2 changes against the 5-year yield give about -0.3 on two years, but against the short rate no historical estimate beats 0 (issue 665; de Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero), and at 0 the approximation the Heston fit uses (H1-HW, linear in v) stays within about 2 bp of implied vol of the Monte-Carlo model on SPY. Any other value gets a warning: the variance-rate coupling is that approximation's weak point (Grzelak and Oosterlee 2011, §3.2).
              * @default 0
              */
             rho_variance: number;
@@ -3856,6 +4086,11 @@ export interface components {
             /** Expected */
             expected: number[];
             /**
+             * Expected Error
+             * @description Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it holds the regression's own noise (the delta method on the fitted coefficients)
+             */
+            expected_error: number[];
+            /**
              * Model
              * @description What the margin of each scenario is computed with
              * @enum {string}
@@ -3968,6 +4203,45 @@ export interface components {
              * @description Kernels read from the server's disk cache.
              */
             read_from_cache: number;
+        };
+        /**
+         * LedgerTrial
+         * @description One row of the trial ledger, as recorded.
+         */
+        LedgerTrial: {
+            /** Created At */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Request Hash */
+            request_hash: string;
+            /** Row Hash */
+            row_hash: string;
+            /** Script */
+            script: string;
+            /** Series Digest */
+            series_digest: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "failed";
+            /** Strategy Fingerprint */
+            strategy_fingerprint: string;
+            /**
+             * Window End
+             * Format: date
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date
+             */
+            window_start: string;
         };
         /**
          * LeverageFit
@@ -5101,6 +5375,8 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
@@ -5545,6 +5821,130 @@ export interface components {
             years: number;
         };
         /**
+         * ReportChart
+         * @description A chart as data: the page draws it (ADR-016). `x` holds dates when
+         *     `x_unit` is "date"; `lower` and `upper` are its band, when it has one.
+         */
+        ReportChart: {
+            /** Convention */
+            convention: string;
+            /** Lower */
+            lower?: (number | null)[] | null;
+            /** Unit */
+            unit: string;
+            /** Upper */
+            upper?: (number | null)[] | null;
+            /** X */
+            x: (number | string | null)[];
+            /** X Unit */
+            x_unit: string;
+            /** Y */
+            y: (number | null)[];
+        };
+        /** ReportIdentity */
+        ReportIdentity: {
+            /** Build Info */
+            build_info: {
+                [key: string]: string;
+            };
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            /** Data Fingerprint */
+            data_fingerprint: string | null;
+            /** Script */
+            script?: unknown | null;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            undefined_days: components["schemas"]["UndefinedDays"];
+        };
+        /** ReportSection */
+        ReportSection: {
+            /** Charts */
+            charts: {
+                [key: string]: components["schemas"]["ReportChart"];
+            };
+            /** Figures */
+            figures: {
+                [key: string]: components["schemas"]["Metric"];
+            };
+            /** Name */
+            name: string;
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Tables */
+            tables: {
+                [key: string]: components["schemas"]["ReportTable"];
+            };
+        };
+        /** ReportTable */
+        ReportTable: {
+            /** Convention */
+            convention: string;
+            /** Units */
+            units: {
+                [key: string]: string;
+            };
+            /** Values */
+            values: {
+                [key: string]: (number | string | null)[];
+            };
+        };
+        /**
+         * ReportTrials
+         * @description The table of trials the report received, and what stayed out of it.
+         */
+        ReportTrials: {
+            /** Chosen Trial */
+            chosen_trial: number;
+            /** Columns */
+            columns: number;
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Family Name */
+            family_name: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Note */
+            note: string;
+            /** Recorded */
+            recorded: number;
+            /** Trial Ids */
+            trial_ids: number[];
+            /** Up To */
+            up_to: number;
+        };
+        /** ResearchFamily */
+        ResearchFamily: {
+            /** Close Reason */
+            close_reason: string | null;
+            /** Closed */
+            closed: boolean;
+            /** Closed At */
+            closed_at: string | null;
+            /** Created At */
+            created_at: string;
+            /** Failed */
+            failed: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Question */
+            question: string;
+            /** Trials */
+            trials: number;
+        };
+        /**
          * RhoSpotRateRisk
          * @description model='heston_hull_white': the price's sensitivity to the equity-rates
          *     correlation, which no traded instrument implies (Bouzoubaa and Osseiran
@@ -5560,7 +5960,7 @@ export interface components {
             independent_std_error: number;
             /**
              * Method
-             * @description How the scenarios are priced: common random numbers, the Heston re-fitted by H1-HW at each correlation.
+             * @description How the scenarios are priced: common random numbers, the Heston re-fitted (H1-HW, linear in v) at each correlation.
              */
             method: string;
             /**
@@ -5995,6 +6395,11 @@ export interface components {
          *     its price depends on -- never a numerical estimate.
          */
         ScriptAnalysis: {
+            /**
+             * Fuzzy Self Referencing Flags
+             * @description Flags (variables only ever set to a number) that a fuzzy run tests in the condition of an `if` which also assigns them: smoothed, the reset blends with the flag's own degree, a bias of the order of the width. A flag decided by call() / exercise() alone stays crisp and is not listed.
+             */
+            fuzzy_self_referencing_flags?: string[];
             /** N Underlyings */
             n_underlyings: number;
             /** Nonlinear In Spot */
@@ -6176,7 +6581,7 @@ export interface components {
             knock_outs_as_thresholds: boolean;
             /**
              * Milstein
-             * @description model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 §9.2).
+             * @description model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 §26.5); the plain engine stays log-Euler.
              * @default false
              */
             milstein: boolean;
@@ -6201,7 +6606,7 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
@@ -6535,7 +6940,7 @@ export interface components {
             maturity?: number | null;
             /**
              * Milstein
-             * @description model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 §9.2).
+             * @description model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 §26.5); the plain engine stays log-Euler.
              * @default false
              */
             milstein: boolean;
@@ -6560,7 +6965,7 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
@@ -6688,6 +7093,48 @@ export interface components {
              * Format: date
              */
             valuation_date?: string;
+        };
+        /**
+         * SecondOrderRisks
+         * @description A script's second order per underlying (issue 696): the gamma matrix
+         *     and each asset's vanna and volga, central differences of the GPU's
+         *     first-order risks (the method in `second_order_method`). For one
+         *     underlying the 1 x 1 matrix is `greeks.gamma`.
+         */
+        SecondOrderRisks: {
+            /**
+             * Gamma
+             * @description d2 price / d S_i d S_j, n x n and symmetric: a cross term is the mean of its two estimates (bump i read on delta j, bump j read on delta i).
+             */
+            gamma: number[][];
+            /** Gamma Std Error */
+            gamma_std_error: number[][];
+            /**
+             * Labels
+             * @description The underlyings' spot labels, in the matrix's order: 'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script).
+             */
+            labels: string[];
+            /**
+             * Spot Bumps
+             * @description Each spot's bump, in its own units (1 % of the spot).
+             */
+            spot_bumps: number[];
+            /**
+             * Vanna
+             * @description d vega_i / d S_i per asset, against its own vol (Black-Scholes) or a parallel shift of its own local-vol grid. Null for a model without one (Heston, SLV).
+             */
+            vanna?: number[] | null;
+            /** Vanna Std Error */
+            vanna_std_error?: number[] | null;
+            /** Vol Bump */
+            vol_bump?: number | null;
+            /**
+             * Volga
+             * @description d vega_i / d vol_i per asset, the same vol direction.
+             */
+            volga?: number[] | null;
+            /** Volga Std Error */
+            volga_std_error?: number[] | null;
         };
         /** SensitivityAdjustments */
         SensitivityAdjustments: {
@@ -6879,6 +7326,11 @@ export interface components {
             absorbed: number;
             /** Forward */
             forward: number;
+            /**
+             * Hagan Iv
+             * @description SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.
+             */
+            hagan_iv?: (number | null)[] | null;
             /** Iv Stderr */
             iv_stderr: (number | null)[];
             /**
@@ -6893,6 +7345,11 @@ export interface components {
             model_iv: (number | null)[];
             /** Moneyness */
             moneyness: number[];
+            /**
+             * Pde Iv
+             * @description SABR only, spot smiles: the model's implied vol by its 2D PDE (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null outside the no-arbitrage bounds.
+             */
+            pde_iv?: (number | null)[] | null;
             /** Price Stderr */
             price_stderr: number[];
             /**
@@ -6992,6 +7449,47 @@ export interface components {
             /** Values */
             values: (components["schemas"]["FigureCell"] | null)[];
         };
+        /**
+         * StrategyChatRequest
+         * @description One turn of the strategy assistant. The conversation lives in the
+         *     browser: the client sends the whole history each time, plus the script it
+         *     holds, so a follow-up ("make it quarterly") changes that script.
+         */
+        StrategyChatRequest: {
+            /** Current Script */
+            current_script?: string | null;
+            /** Messages */
+            messages: components["schemas"]["ChatMessage"][];
+        };
+        /**
+         * StrategyReportResponse
+         * @description `strategy_report()` of the wheel, reshaped only: dates into strings,
+         *     NaN into null, the sections into a list in the engine's order.
+         */
+        StrategyReportResponse: {
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            /** Compute Ms */
+            compute_ms: number;
+            data: components["schemas"]["DataRead"];
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            engine: components["schemas"]["EngineBuild"];
+            family?: components["schemas"]["ReportTrials"] | null;
+            identity: components["schemas"]["ReportIdentity"];
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /** Sections */
+            sections: components["schemas"]["ReportSection"][];
+            /** Tickers */
+            tickers: string[];
+            /** Trials */
+            trials: number;
+        };
         /** StrategyRequest */
         StrategyRequest: {
             /** Bootstrap Replications */
@@ -7084,6 +7582,7 @@ export interface components {
             engine: components["schemas"]["EngineBuild"];
             equal_weight: components["schemas"]["Run"];
             factor_regression: components["schemas"]["FactorRegression"];
+            family?: components["schemas"]["FamilyRun"] | null;
             gross: components["schemas"]["Run"] | null;
             /** Quality */
             quality: components["schemas"]["QualityFlag"][];
@@ -7092,6 +7591,95 @@ export interface components {
             strategy: components["schemas"]["Run"];
             /** Tickers */
             tickers: string[];
+        };
+        /**
+         * StrategyScriptRequest
+         * @description A script and the data it runs on. The script declares everything a
+         *     strategy request's method fields say, its costs and execution included.
+         */
+        StrategyScriptRequest: {
+            /** Bootstrap Replications */
+            bootstrap_replications: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Factor Dataset
+             * @default ff3
+             * @enum {string}
+             */
+            factor_dataset: "ff3" | "ff5";
+            /** Initial Capital */
+            initial_capital: number;
+            /** Mean Block Length */
+            mean_block_length: number;
+            /** Newey West Lags */
+            newey_west_lags: number;
+            /** Script */
+            script: string;
+            /** Seed */
+            seed: number;
+            /**
+             * Start
+             * Format: date
+             * @description First day the strategy is invested
+             */
+            start: string;
+            /**
+             * Tickers
+             * @description 2 to 30 tickers for a script on 'universe all'; empty for 'universe sp500_members'.
+             */
+            tickers?: string[];
+        };
+        /** StrategyScriptResponse */
+        StrategyScriptResponse: {
+            allocations: components["schemas"]["Allocations"];
+            benchmark: components["schemas"]["Run"];
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            buy_and_hold: components["schemas"]["Run"];
+            /** Canonical */
+            canonical: string;
+            /** Compute Ms */
+            compute_ms: number;
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            cost_summary: components["schemas"]["CostSummary"];
+            data: components["schemas"]["DataRead"];
+            /** Dates */
+            dates: string[];
+            engine: components["schemas"]["EngineBuild"];
+            equal_weight: components["schemas"]["Run"];
+            factor_regression: components["schemas"]["FactorRegression"];
+            family?: components["schemas"]["FamilyRun"] | null;
+            /**
+             * Fingerprint
+             * @description SHA-256 of the canonical form, the title left out.
+             */
+            fingerprint: string;
+            /** First Decision */
+            first_decision: string | null;
+            gross: components["schemas"]["Run"] | null;
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /**
+             * Read Back
+             * @description Generated by the engine from the script, never by an LLM.
+             */
+            read_back: string;
+            rules: components["schemas"]["Rules"];
+            /** Script */
+            script: string;
+            sharpe_difference: components["schemas"]["SharpeDifference"];
+            strategy: components["schemas"]["Run"];
+            /** Tickers */
+            tickers: string[];
+            /** Warm Up */
+            warm_up: string;
         };
         /** StressRequest */
         StressRequest: {
@@ -7328,6 +7916,8 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
@@ -7496,6 +8086,8 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
@@ -7715,6 +8307,20 @@ export interface components {
             zone: string;
         };
         /**
+         * UndefinedDays
+         * @description The days without a portfolio, and the rule the run applied to them.
+         */
+        UndefinedDays: {
+            /** Count */
+            count: number;
+            /** Dates */
+            dates: string[];
+            /** Messages */
+            messages: string[];
+            /** Rule */
+            rule: string;
+        };
+        /**
          * UnderlyingUsed
          * @description What one underlying of a multi-asset script was priced with.
          */
@@ -7770,6 +8376,11 @@ export interface components {
              * Format: date
              */
             last: string;
+            /**
+             * Report Available
+             * @default false
+             */
+            report_available: boolean;
             /** Stocks */
             stocks: components["schemas"]["Asset"][];
         };
@@ -7881,6 +8492,7 @@ export interface components {
             /** Descriptions */
             descriptions: string[];
             engine: components["schemas"]["EngineBuild"];
+            family?: components["schemas"]["FamilyRun"] | null;
             /** Final Values */
             final_values: (number | null)[];
             overfitting: components["schemas"]["Overfitting"];
@@ -8362,6 +8974,11 @@ export interface components {
             /** Incremental Cva */
             incremental_cva: number;
             /**
+             * Incremental Cva Error
+             * @description Monte-Carlo standard error of the incremental CVA: that of the paired difference path by path, not of two independent estimates
+             */
+            incremental_cva_error: number;
+            /**
              * Kind
              * @enum {string}
              */
@@ -8371,6 +8988,11 @@ export interface components {
              * @description Euler share of the CVA; none under a CSA
              */
             marginal_cva: number | null;
+            /**
+             * Marginal Cva Error
+             * @description Monte-Carlo standard error of the marginal CVA; none when it is none
+             */
+            marginal_cva_error: number | null;
             /**
              * Maturity
              * @description Years to the trade's last payment
@@ -8392,6 +9014,11 @@ export interface components {
             script: string | null;
             /** Standalone Cva */
             standalone_cva: number;
+            /**
+             * Standalone Cva Error
+             * @description Monte-Carlo standard error of the stand-alone CVA, path by path
+             */
+            standalone_cva_error: number;
             /**
              * Start
              * @description Start of a swap, expiry of a swaption, first exercise date of a Bermudan (then exercisable each year)
@@ -8635,6 +9262,48 @@ export interface operations {
             };
         };
     };
+    strategy_chat: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyChatRequest"];
+            };
+        };
+        responses: {
+            /** @description text/event-stream of StrategyChatEvent payloads (api/app/assistant/strategy/schemas.py). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description `rate_limited`: the assistant slots are busy, retry. `anonymous_quota_exhausted`: a visitor who is not signed in has used the day's free questions, sign in. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_login: {
         parameters: {
             query?: never;
@@ -8812,6 +9481,238 @@ export interface operations {
             };
         };
     };
+    backtest_families: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_open_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FamilyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_close_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FamilyClose"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_family_trials: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerTrial"][];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     backtest_hedging: {
         parameters: {
             query?: never;
@@ -8845,6 +9746,77 @@ export interface operations {
             };
             /** @description Too many backtests queued. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_report: {
+        parameters: {
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyReportResponse"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The installed engine has no strategy report. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8892,10 +9864,79 @@ export interface operations {
             };
         };
     };
+    backtest_script: {
+        parameters: {
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyScriptResponse"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     backtest_strategy: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8913,6 +9954,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StrategyResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
@@ -9028,8 +10090,13 @@ export interface operations {
     };
     backtest_validation: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9047,6 +10114,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ValidationResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {

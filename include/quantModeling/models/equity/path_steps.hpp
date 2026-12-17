@@ -246,13 +246,21 @@ namespace quantModeling::mc
             const double Sc = std::clamp(S, K[0], K[nK - 1]);
             int i0, i1;
             bracket(K, nK, Sc, i0, i1);
-            const double h = K[i1] - K[i0];
             idx[0] = i0 > 0 ? i0 - 1 : i0;
             idx[1] = i0;
             idx[2] = i1;
             idx[3] = i1 + 1 < nK ? i1 + 1 : i1;
+            strike_hermite_curvature_in(i0, i1, S, d2w);
+        }
+
+        /// The same in the cell (i0, i1) already found -- strike_hermite's
+        /// idx[1] and idx[2] -- without its search: a backward step looks
+        /// its cell up once (#725, the reverse rule of the vol's slope).
+        QM_HOST_DEVICE void strike_hermite_curvature_in(int i0, int i1, double S, double d2w[4]) const
+        {
             d2w[0] = d2w[1] = d2w[2] = d2w[3] = 0.0;
-            if (h <= 1e-12 || Sc != S)
+            const double h = K[i1] - K[i0];
+            if (h <= 1e-12 || S < K[0] || S > K[nK - 1])
                 return;
             double a0, b0, c0, a1, b1, c1;
             node_slope(i0, a0, b0, c0);
@@ -264,6 +272,35 @@ namespace quantModeling::mc
             d2w[1] = e00 + h * e10 * b0 + h * e11 * a1;
             d2w[2] = e01 + h * e10 * c0 + h * e11 * b1;
             d2w[3] = h * e11 * c1;
+        }
+
+        /// The third derivatives of strike_hermite's weights in the spot,
+        /// d3w[k] = d^3 w[k] / d S^3: constant in a cell (the Hermite basis
+        /// is cubic in u = (S - K[i0]) / h, its third derivatives 12, 6,
+        /// -12 and 6 over h^3), 0 outside the strikes. The tangent of the
+        /// curvature (second order through a Milstein step, #725).
+        QM_HOST_DEVICE void strike_hermite_third(double S, int idx[4], double d3w[4]) const
+        {
+            const double Sc = std::clamp(S, K[0], K[nK - 1]);
+            int i0, i1;
+            bracket(K, nK, Sc, i0, i1);
+            const double h = K[i1] - K[i0];
+            idx[0] = i0 > 0 ? i0 - 1 : i0;
+            idx[1] = i0;
+            idx[2] = i1;
+            idx[3] = i1 + 1 < nK ? i1 + 1 : i1;
+            d3w[0] = d3w[1] = d3w[2] = d3w[3] = 0.0;
+            if (h <= 1e-12 || Sc != S)
+                return;
+            double a0, b0, c0, a1, b1, c1;
+            node_slope(i0, a0, b0, c0);
+            node_slope(i1, a1, b1, c1);
+            const double h3 = h * h * h;
+            const double f00 = 12.0 / h3, f10 = 6.0 / h3, f01 = -12.0 / h3, f11 = 6.0 / h3;
+            d3w[0] = h * f10 * a0;
+            d3w[1] = f00 + h * f10 * b0 + h * f11 * a1;
+            d3w[2] = f01 + h * f10 * c0 + h * f11 * b1;
+            d3w[3] = h * f11 * c1;
         }
 
         /// Strike weight of S_t in its cell: a function of the spot itself
@@ -553,7 +590,10 @@ namespace quantModeling::mc
         using std::log;
         using std::sqrt;
         // Written in the operations the IR has, in its order (ir_path.cpp's
-        // step block compiles the same expressions for the GPU's kernels).
+        // step block compiles the same expressions for the GPU's kernels,
+        // e^{-kappa dt} and dt^2 / 6 from the step's row). w multiplies by
+        // 1 / vbar rather than divide: the GPU adjoint then takes one
+        // division where it took two (issue #695).
         const double k = h.kappa, th = h.theta, xi = h.xi, rho = h.rho;
         const double ekt = exp(-k * dt);
         const double one_m = 1.0 - ekt;
@@ -623,12 +663,15 @@ namespace quantModeling::mc
         using std::max;
         using std::sqrt;
         // Written in the operations the IR has, in its order (ir_path.cpp's
-        // step block compiles the same expressions for the GPU's kernels).
+        // step block compiles the same expressions for the GPU's kernels,
+        // e^{-kappa dt} and dt^2 / 6 from the step's row). w multiplies by
+        // 1 / vbar rather than divide: the GPU adjoint then takes one
+        // division where it took two (issue #695).
         const T vq = max(v, 0.0);
         const T ekt = exp(-kappa * dt);
         const T m = theta + (vq - theta) * ekt;
         const T vbar = max(0.5 * (vq + m), 1e-14);
-        const T w = (0.5 * vq * dt + kappa * (theta - vq) * (dt * dt / 6.0)) / vbar;
+        const T w = (0.5 * vq * dt + kappa * (theta - vq) * (dt * dt / 6.0)) * (1.0 / vbar);
         const T e = 2.0 * slope * S * rho * xi * w;
         return L * sqrt(max(1.0 + e, 1e-4));
     }

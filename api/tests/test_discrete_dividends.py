@@ -73,7 +73,9 @@ def test_the_market_says_which_dividends_applied(with_dividends):
     assert "discrete_dividends" in codes and "continuous_dividends" not in codes
 
 
-def test_without_a_schedule_the_market_says_so(store):  # noqa: F811
+def test_without_a_schedule_the_market_says_so(store, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(db, "options_chain_iv_dividends", lambda t, d: [])
+    ms.clear_caches()
     m = ms.local_vol_market("AAA", None, SNAP, 2.0)
     assert m.curve.dividends == ()
     assert "continuous_dividends" in {w["code"] for w in m.warnings}

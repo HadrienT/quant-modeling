@@ -202,3 +202,165 @@ def membership(m: Market, spells: list[tuple[str, date, date | None]]) -> np.nda
         )
         mask[lo:hi, column[ticker]] = True
     return mask
+
+
+# ── The tables a strategy script may name (issue #734) ───────────────────────
+
+#: The name a script gives a factor (`factor("mkt_rf")`, the lists of
+#: `residual_volatility` and `low_idiosyncratic_volatility`) → French's dataset
+#: and column. `SMB` and `HML` are not the same numbers in `ff3` and `ff5`
+#: (data-ingest's French source): the three-factor ones keep the short names,
+#: the five-factor ones carry `_ff5`, so that a regression names its factors
+#: from one dataset. `Mkt-RF` and `RF` are the same in both.
+SCRIPT_FACTORS = {
+    "mkt_rf": ("ff3", "Mkt-RF"),
+    "smb": ("ff3", "SMB"),
+    "hml": ("ff3", "HML"),
+    "rf": ("ff3", "RF"),
+    "umd": ("momentum", "UMD"),
+    "smb_ff5": ("ff5", "SMB"),
+    "hml_ff5": ("ff5", "HML"),
+    "rmw": ("ff5", "RMW"),
+    "cma": ("ff5", "CMA"),
+}
+
+
+def factor_series(
+    names: Sequence[str], start: date, end: date
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """name → (dates, daily returns as decimals) of each named factor between
+    two dates, first vintage stored for each date. Read and converted from
+    percent, nothing else: a day French has no value for is absent."""
+    by_dataset: dict[str, dict[str, str]] = {}
+    for name in names:
+        dataset, column = SCRIPT_FACTORS[name]
+        by_dataset.setdefault(dataset, {})[column] = name
+    out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for dataset, columns in sorted(by_dataset.items()):
+        rows: dict[str, list[tuple[date, float]]] = {n: [] for n in columns.values()}
+        for day, column, value in db.french_first_vintage(dataset, start, end):
+            if column in columns:
+                rows[columns[column]].append((day, value))
+        for name, values in rows.items():
+            if not values:
+                raise MissingData(f"No {name} factor return between {start} and {end}.")
+            values.sort()
+            out[name] = (
+                np.array([d for d, _ in values], dtype="datetime64[D]"),
+                np.array([v for _, v in values]) / 100.0,  # percent → decimal
+            )
+    return out
+
+
+def on_dates(
+    name: str, series: tuple[np.ndarray, np.ndarray], dates: np.ndarray
+) -> np.ndarray:
+    """A factor on the run's days. Every day must have its value: a hole
+    would leave every regression window through it undefined, and the engine
+    would stop there, so a missing day is named instead."""
+    days, values = series
+    rows = np.searchsorted(days, dates)
+    rows[rows == len(days)] = 0
+    absent = dates[days[rows] != dates]
+    if len(absent):
+        raise MissingData(
+            f"No {name} factor return on {absent[0]} ({len(absent)} trading "
+            "day(s) without one)."
+        )
+    return values[rows]
+
+
+#: The fundamentals a script may name, as quant-backtest B12 §3 defines them
+#: (`value` and `market_equity` read the first two, `profitability` the last
+#: two). "any": the latest balance sheet of every filing, 10-K or 10-Q, and the
+#: cover page for the shares. "annual": the fiscal year of an annual report
+#: (Novy-Marx 2013, gross profits over assets, novymarx-2013-other-side-value-gross).
+SCRIPT_FUNDAMENTALS = {
+    "book_equity": "any",
+    "shares_outstanding": "any",
+    "gross_profit": "annual",
+    "total_assets": "annual",
+}
+ANNUAL_FORMS = ("10-K", "10-K/A")
+#: A fiscal year in days: 52- and 53-week years are 364 and 371 days long.
+FISCAL_YEAR_DAYS = (350, 380)
+
+
+def filing_values(
+    rows: Sequence[tuple], tickers: Sequence[str], names: Sequence[str]
+) -> dict[str, Events]:
+    """name → (asset indices, filing dates, values): what the filings say of
+    each table, each value known from its filing date (the engine reads a
+    value only from then on). Selection, no computation: nothing is restated,
+    averaged or filled.
+
+    - A filing reports its own period and comparatives: it gives the figure
+      of its latest period end, among its rows that qualify (annual reports
+      only and, for a flow, a period of a fiscal year, for an "annual" table).
+    - A filing whose period is older than one already filed (a 10-K/A that
+      restates an earlier year after the next 10-Q) says nothing new of the
+      latest balance sheet: it is passed over; a restatement of the same
+      period replaces it from its own filing date.
+    - Two filings of one day (Apple filed a 10-Q and a 10-K/A on 2010-01-25):
+      the later period wins, then the later accession.
+    """
+    column = {t: i for i, t in enumerate(tickers)}
+    per_filing: dict[tuple[str, str], tuple] = {}  # (accession, item) → row
+    for row in rows:
+        _, item, period_end, duration, _, form, _, accession = row
+        if item not in names:
+            continue
+        if SCRIPT_FUNDAMENTALS[item] == "annual":
+            if form not in ANNUAL_FORMS:
+                continue
+            if duration and not (
+                FISCAL_YEAR_DAYS[0] <= duration <= FISCAL_YEAR_DAYS[1]
+            ):
+                continue
+        key = (accession, item)
+        if key not in per_filing or period_end > per_filing[key][2]:
+            per_filing[key] = row
+    # (item, asset) → [(filed, period end, accession, value)]
+    filings: dict[tuple[str, int], list[tuple]] = {}
+    for (accession, item), row in per_filing.items():
+        for ticker in row[0].split():
+            if ticker in column:
+                filings.setdefault((item, column[ticker]), []).append(
+                    (row[6], row[2], accession, row[4])
+                )
+    events: dict[str, list[tuple[date, int, float]]] = {n: [] for n in names}
+    for (item, asset), found in filings.items():
+        found.sort()
+        latest_period = None
+        kept: dict[date, tuple] = {}
+        for filed, period_end, accession, value in found:
+            if latest_period is not None and period_end < latest_period:
+                continue
+            latest_period = period_end
+            kept[filed] = (filed, asset, value)  # the later of one day wins
+        events[item].extend(kept.values())
+    out: dict[str, Events] = {}
+    for item, found in events.items():
+        found.sort()
+        out[item] = (
+            np.array([c for _, c, _ in found], dtype=np.int64),
+            np.array([d for d, _, _ in found], dtype="datetime64[D]"),
+            np.array([v for _, _, v in found], dtype=np.float64),
+        )
+    return out
+
+
+def fundamentals(
+    tickers: Sequence[str], names: Sequence[str], end: date
+) -> dict[str, Events]:
+    """The named tables of B12 for the run's tickers, every filing made on or
+    before `end`. A company without a filing has no value: the engine leaves
+    its signal undefined, nothing is filled."""
+    names = sorted(names)
+    rows = db.filing_items(tickers, names, end)
+    if not rows:
+        raise MissingData(
+            f"No 10-K or 10-Q figure in fundamentals.items for {', '.join(tickers[:5])}"
+            f"{'...' if len(tickers) > 5 else ''} filed by {end}."
+        )
+    return filing_values(rows, tickers, names)

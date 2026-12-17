@@ -44,7 +44,6 @@ namespace quantModeling::scripting::ir
                 case Op::And:
                 case Op::Or:
                 case Op::Not:
-                case Op::GridSlope:
                     return false;
                 default:
                     return true;
@@ -83,7 +82,7 @@ namespace quantModeling::scripting::ir
             if (in.op == Op::GridLevAccum || in.op == Op::GridLevSlopeAccum)
                 throw InvalidInput("script IR: no exact second order through the SLV leverage (linear by pieces in "
                                    "the spot: its slope jumps at every strike)");
-            if (in.op == Op::GridAccumDir || in.op == Op::GridSlopeAccumDir)
+            if (in.op == Op::GridAccumDir || in.op == Op::GridSlopeAccumDir || in.op == Op::GridCurvAccumDir)
                 throw InvalidInput("script IR: a tangent is taken of a second-order block");
             if (in.op == Op::CurveAccum)
                 throw InvalidInput("script IR: no second order through the forward curve's pillars (their risks "
@@ -104,6 +103,25 @@ namespace quantModeling::scripting::ir
                         b.raw(Op::GridAccumDir, ta, r[in.b], r[in.c], static_cast<double>(d));
                     if (ts >= 0)
                         b.raw(Op::GridSlopeAccumDir, b.mul(r[in.a], ts), r[in.b], r[in.c], static_cast<double>(d));
+                }
+                continue;
+            }
+            if (in.op == Op::GridSlopeAccum)
+            {
+                if (in.x != 0.0)
+                    throw InvalidInput("script IR: no second order through the grids of several assets (local vol "
+                                       "on several underlyings: first order only)");
+                // The statement adds a w_n'(S) to node n's adjoint (a primal
+                // GridSlope's reverse rule, Milstein before the dates, #725):
+                // its tangent adds a' w_n' + a w_n''(S) S' -- the weights'
+                // slopes and their curvatures.
+                for (int d = 0; d < K; ++d)
+                {
+                    const std::int32_t ta = T(in.a, d), ts = T(in.b, d);
+                    if (ta >= 0)
+                        b.raw(Op::GridSlopeAccumDir, ta, r[in.b], r[in.c], static_cast<double>(d));
+                    if (ts >= 0)
+                        b.raw(Op::GridCurvAccumDir, b.mul(r[in.a], ts), r[in.b], r[in.c], static_cast<double>(d));
                 }
                 continue;
             }
@@ -229,9 +247,18 @@ namespace quantModeling::scripting::ir
                     }
                     case Op::GridLevSlope: // in a primal (the step's leverage, #672): constant in
                         break;             // the spot within its cell; no node is a direction, as for GridLev
-                    case Op::GridSlope:    // of an adjoint block: the curvature (C¹ grid, §14.16)
-                        if (ta >= 0)
+                    case Op::GridSlope:    // the curvature (C¹ grid, §14.16): in an adjoint block (a GridVol's
+                        if (ta >= 0)       // reverse rule) and in a Milstein step's primal (#725)
                             t = b.mul(b.value(Op::GridCurv, A, B, in.x), ta);
+                        break;
+                    case Op::GridCurv: // the third derivative (a primal GridSlope's reverse rule, #725)
+                        if (ta >= 0)
+                        {
+                            if (in.x != 0.0)
+                                throw InvalidInput("script IR: no second order through the grids of several assets "
+                                                   "(local vol on several underlyings: first order only)");
+                            t = b.mul(b.value(Op::GridThird, A, B, in.x), ta);
+                        }
                         break;
                     case Op::Phi:
                         if (ta >= 0 || tb >= 0)
@@ -506,6 +533,7 @@ namespace quantModeling::scripting::ir
                             k = in.a;
                             continue;
                         case Op::GridAccum:
+                        case Op::GridSlopeAccum:
                         case Op::GridLevAccum:
                         case Op::GridLevSlopeAccum:
                         case Op::CurveAccum:
@@ -619,6 +647,15 @@ namespace quantModeling::scripting::ir
                         case Op::GridVol:
                             accumulate(in.a, b_.mul(a, b_.value(Op::GridSlope, A, B, in.x)));
                             b_.raw(Op::GridAccum, a, A, B, in.x); // x: the asset's grid (#644)
+                            break;
+                        case Op::GridSlope: // in a primal: the Milstein step's correction (#725)
+                            // To the spot, the curvature; to the nodes, their
+                            // weights' slopes. The sweep meets it before its
+                            // GridVol (read after it in the step): the GPU holds
+                            // this adjoint until the vol's GridAccum writes both
+                            // in one set of trail pairs (script_jit_kernel.cu).
+                            accumulate(in.a, b_.mul(a, b_.value(Op::GridCurv, A, B, in.x)));
+                            b_.raw(Op::GridSlopeAccum, a, A, B, in.x);
                             break;
                         case Op::GridLev:
                             accumulate(in.a, b_.mul(a, b_.value(Op::GridLevSlope, A, B)));

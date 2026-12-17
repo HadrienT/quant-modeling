@@ -1,5 +1,5 @@
 import type { DistributionResponse } from "@/shared/api/types";
-import { FanChart, useChartTheme } from "@/shared/viz";
+import { FanChart, percentTick, useChartTheme } from "@/shared/viz";
 import { quantileBands } from "./distribution";
 
 const WHAT: Record<string, string> = {
@@ -62,7 +62,7 @@ export function VolPanel({
 			revealCount={revealCount}
 			cursor={cursor}
 			onCursor={setCursor}
-			yFormat={(v) => `${(v * 100).toFixed(0)}%`}
+			yFormat={percentTick}
 			height={260}
 		/>
 	);

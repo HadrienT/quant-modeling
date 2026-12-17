@@ -294,6 +294,9 @@ export const handlers = [
 	http.get("*/api/site/infrastructure", () =>
 		HttpResponse.json({ detail: "not in tests" }, { status: 503 }),
 	),
+	// The code figures are a deployment artefact (web/public/code-stats.json),
+	// absent from a dev build: the home page asks for them (issue 727).
+	http.get("*/code-stats.json", () => new HttpResponse(null, { status: 404 })),
 
 	http.get("*/api/auth/me", ({ request }) => {
 		const auth = request.headers.get("Authorization");

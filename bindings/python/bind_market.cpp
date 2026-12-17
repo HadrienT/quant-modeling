@@ -11,6 +11,8 @@
 #include "quantModeling/market/fx_conventions.hpp"
 #include "quantModeling/market/heston_calibration.hpp"
 #include "quantModeling/market/sabr_calibration.hpp"
+#include "quantModeling/models/equity/sabr.hpp"
+#include "quantModeling/models/equity/sabr_pde_2d.hpp"
 #include "quantModeling/market/slv_calibration.hpp"
 #include "quantModeling/market/superbucket.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
@@ -35,6 +37,8 @@
 #include <cmath>
 #include <limits>
 #include <array>
+#include <atomic>
+#include <thread>
 #include <map>
 #include <tuple>
 #include <memory>
@@ -768,7 +772,7 @@ void register_market(py::module_ &m)
           "iv_rmse / iv_worst are the exact implied-vol errors, in vol points. "
           "hull_white = {mean_reversion, sigma, rho, rho_variance}: Heston under "
           "those Hull-White rates, each quote priced by Grzelak-Oosterlee's "
-          "H1-HW approximation (calibrate_heston_hull_white); rho then stays "
+          "H1-HW approximation, linear in v (calibrate_heston_hull_white); rho then stays "
           "where the (S, v, r) correlation matrix is positive semi-definite.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
@@ -873,6 +877,74 @@ void register_market(py::module_ &m)
           py::arg("quotes"), py::arg("forward"), py::arg("ttm"), py::arg("beta") = 0.5,
           "Fit SABR (alpha, rho, nu; beta fixed) to one maturity slice's quotes via "
           "Levenberg-Marquardt multi-start.");
+
+    // SABR's smile two ways (issue #632): Hagan 2002's expansion and the
+    // model's own 2D PDE (models/equity/sabr_pde_2d.hpp), which converges
+    // at any maturity and vol-of-vol, so that the Simulation page shows
+    // where the expansion breaks down. One PDE solve per (maturity, strike)
+    // pair; the solves are independent and run on `threads` threads (the
+    // caller, the API, picks the count).
+    m.def(
+        "sabr_reference_smile",
+        [](double forward, const std::vector<double> &ttms, const std::vector<double> &strikes, double alpha,
+           double beta, double rho, double nu, bool pde, std::size_t threads, std::size_t x_intervals,
+           std::size_t y_intervals, std::size_t time_steps)
+        {
+            if (ttms.size() != strikes.size())
+                throw std::invalid_argument("sabr_reference_smile: ttms and strikes must have the same length");
+            const quantModeling::SABRParams p{alpha, beta, rho, nu};
+            quantModeling::SABRPDE2DSettings settings{};
+            if (x_intervals)
+                settings.x_intervals = x_intervals;
+            if (y_intervals)
+                settings.y_intervals = y_intervals;
+            if (time_steps)
+                settings.time_steps = time_steps;
+            const std::size_t n = strikes.size();
+            constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+            std::vector<double> hagan(n), calls(n, nan), pde_iv(n, nan);
+            for (std::size_t i = 0; i < n; ++i)
+                hagan[i] = quantModeling::sabr_implied_vol(forward, strikes[i], ttms[i], p);
+            auto solve = [&](std::size_t i)
+            {
+                calls[i] =
+                    quantModeling::sabr_pde_2d_prices(forward, ttms[i], p, {strikes[i]}, settings).call_prices[0];
+            };
+            if (pde && n > 0)
+            {
+                // The first solve on the caller's thread: a bad input raises
+                // here instead of terminating in a worker.
+                solve(0);
+                py::gil_scoped_release release;
+                std::atomic<std::size_t> next{1};
+                auto work = [&]
+                {
+                    for (std::size_t i = next++; i < n; i = next++)
+                        solve(i);
+                };
+                std::vector<std::thread> pool;
+                for (std::size_t t = 1; t < std::min(std::max<std::size_t>(threads, 1), n); ++t)
+                    pool.emplace_back(work);
+                work();
+                for (auto &t : pool)
+                    t.join();
+                for (std::size_t i = 0; i < n; ++i)
+                    pde_iv[i] = quantModeling::black76_implied_vol(calls[i], forward, strikes[i], ttms[i], 1.0);
+            }
+            py::dict out;
+            out["hagan_iv"] = hagan;
+            out["pde_iv"] = pde_iv;
+            out["pde_calls"] = calls;
+            out["pde_grid"] = py::make_tuple(settings.x_intervals, settings.y_intervals, settings.time_steps);
+            return out;
+        },
+        py::arg("forward"), py::arg("ttms"), py::arg("strikes"), py::arg("alpha"), py::arg("beta"), py::arg("rho"),
+        py::arg("nu"), py::arg("pde") = true, py::arg("threads") = 1, py::arg("x_intervals") = 0,
+        py::arg("y_intervals") = 0, py::arg("time_steps") = 0,
+        "SABR implied lognormal vols at the pairs (ttms[i], strikes[i]): Hagan 2002's expansion "
+        "(hagan_iv) and, with pde, the model's 2D PDE (pde_iv, Black-76 on the undiscounted call "
+        "pde_calls, NaN outside the no-arbitrage bounds; grid pde_grid = (x, y, time steps)). One "
+        "solve per pair, on `threads` threads.");
 
     // ── Path simulation (display/illustration, not a pricing engine) ────────────────
     m.def(

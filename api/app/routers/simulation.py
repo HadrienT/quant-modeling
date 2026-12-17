@@ -393,6 +393,80 @@ def _smile_out(
     )
 
 
+#: Threads of the SABR reference smile's PDE solves (one per strike and
+#: date, independent; 39 at the defaults, about 65 ms each on one core):
+#: the production container has two CPUs (docker-compose.prod.yml).
+SABR_PDE_THREADS = 2
+#: Below this out-of-the-money price, as a share of the forward, the PDE's
+#: implied vol is not shown. Measured (issue 632) on the page's SABR
+#: (alpha 0.2, beta 0.5, rho -0.4, nu 0.5-0.6, T 0.25-5): above it the
+#: default grid and the doubled one agree within 1.03 bp of vol at every
+#: strike; below it they part by up to 12 bp, and a put read from the call
+#: by parity loses its digits (the call's rounding is ~1e-15 F).
+SABR_PDE_MIN_OTM_PRICE = 1e-6
+
+
+def _black_otm(forward: float, strike: float, ttm: float, vol: float) -> float:
+    """Undiscounted Black-76 price of the out-of-the-money option."""
+    sd = vol * math.sqrt(ttm)
+    if not sd > 0:
+        return 0.0
+    d1 = math.log(forward / strike) / sd + 0.5 * sd
+    n = lambda x: 0.5 * math.erfc(-x / math.sqrt(2.0))
+    if strike >= forward:
+        return forward * n(d1) - strike * n(d1 - sd)
+    return strike * n(sd - d1) - forward * n(-d1)
+
+
+def _sabr_reference(sabr: dict, forward: float, smiles: List[SmileOut]):
+    """SABR's spot smiles by Hagan 2002 and by the model's 2D PDE at the
+    Monte Carlo's strikes (issue #632), written into `smiles`; returns the
+    PDE grid. Hagan's is an expansion in nu^2 T; the PDE has no expansion
+    (0.7-0.8 bp of vol on its benchmarks at the default grid, #500), so the
+    gap between the two is where the expansion breaks down. The forward is
+    a martingale, so every date's PDE starts from the same forward."""
+    cancellation.check()  # after the paths, before the solves
+    pde = abs(sabr["rho"]) < 1  # the PDE needs |rho| < 1
+    p = (sabr["alpha"], sabr["beta"], sabr["rho"], sabr["nu"])
+    ttms = [s.time for s in smiles for _ in s.strikes]
+    strikes = [k for s in smiles for k in s.strikes]
+    try:
+        hagan = _finite(
+            qm.sabr_reference_smile(forward, ttms, strikes, *p, pde=False)["hagan_iv"]
+        )
+        # Solve only where the price can clear the display floor: Hagan's
+        # price two orders of magnitude below it still gets its solve.
+        solve = [
+            pde
+            and h is not None
+            and _black_otm(forward, k, t, h) >= 1e-2 * SABR_PDE_MIN_OTM_PRICE * forward
+            for h, k, t in zip(hagan, strikes, ttms)
+        ]
+        idx = [i for i, ok in enumerate(solve) if ok]
+        ref = qm.sabr_reference_smile(
+            forward,
+            [ttms[i] for i in idx],
+            [strikes[i] for i in idx],
+            *p,
+            pde=True,
+            threads=SABR_PDE_THREADS,
+        )
+    except (RuntimeError, ValueError) as exc:
+        logger.warning("simulation distribution: SABR reference smile failed: %s", exc)
+        return None
+    pde_iv: List[Optional[float]] = [None] * len(strikes)
+    for i, v, c in zip(idx, _finite(ref["pde_iv"]), ref["pde_calls"]):
+        if c - max(forward - strikes[i], 0.0) >= SABR_PDE_MIN_OTM_PRICE * forward:
+            pde_iv[i] = v
+    i = 0
+    for s in smiles:
+        n = len(s.strikes)
+        s.hagan_iv = hagan[i : i + n]
+        s.pde_iv = pde_iv[i : i + n] if pde else None
+        i += n
+    return list(ref["pde_grid"]) if pde else None
+
+
 @router.post("/distribution", response_model=DistributionResponse)
 async def distribution(req: DistributionRequest) -> DistributionResponse:
     """The law of the model's paths and the prices they imply, each with its
@@ -457,6 +531,11 @@ def _distribution(req: DistributionRequest) -> DistributionResponse:
         )
         for s in r["smiles"]
     ]
+    sabr_pde_grid = (
+        _sabr_reference(kw["sabr"], spot, smiles)
+        if req.model == SimulationModel.sabr
+        else None
+    )
     fs = r["forward_smile"]
     forward_smile = _smile_out(fs, tg[fs["date"]], None) if fs else None
 
@@ -520,6 +599,7 @@ def _distribution(req: DistributionRequest) -> DistributionResponse:
         forward_smile=forward_smile,
         barrier=barrier,
         device=r.get("device", "cpu"),
+        sabr_pde_grid=sabr_pde_grid,
         market=(
             DistributionMarket(
                 ticker=m.ticker,

@@ -86,6 +86,19 @@ namespace quantModeling
             }
         };
 
+        /// Standard error of the mean of a - b, paired path by path.
+        double paired_std_error(const std::vector<double> &a, const std::vector<double> &b)
+        {
+            const std::size_t n = a.size();
+            double mean = 0.0, sq = 0.0;
+            for (std::size_t p = 0; p < n; ++p)
+                mean += a[p] - b[p];
+            mean /= static_cast<double>(n);
+            for (std::size_t p = 0; p < n; ++p)
+                sq += (a[p] - b[p] - mean) * (a[p] - b[p] - mean);
+            return std::sqrt(sq / static_cast<double>(n - 1) / static_cast<double>(n));
+        }
+
         struct Pool
         {
             ThreadPool pool;
@@ -330,13 +343,15 @@ namespace quantModeling
         {
             double S, vol, T;
             bool noisy;
+            int outer;
         };
-        for (const Case c : {Case{36.0, 0.2, 1.0, true}, Case{40.0, 0.4, 2.0, true}, Case{44.0, 0.2, 1.0, false}})
+        for (const Case c :
+             {Case{36.0, 0.2, 1.0, true, 300}, Case{40.0, 0.4, 2.0, true, 180}, Case{44.0, 0.2, 1.0, false, 300}})
         {
             const int dates = static_cast<int>(50 * c.T);
             Fitted f(bs(c.S, c.vol), c.T, dates, &workers.pool);
             LsmDualSettings ds;
-            ds.outer_paths = 300;
+            ds.outer_paths = c.outer;
             ds.inner_paths = 500;
             ds.inner_control = false;
             const LsmDualBound plain = lsm_dual_bound(f.product, *f.model, ds, 1, &workers.pool);
@@ -357,8 +372,18 @@ namespace quantModeling
             {
                 // Measured: 0.042 -> 0.0069 and 0.061 -> 0.012.
                 EXPECT_LT(controlled.gap, 0.25 * plain.gap);
-                EXPECT_GT(plain.gap - controlled.gap,
-                          3.0 * std::hypot(plain.gap_std_error, controlled.gap_std_error));
+                // The two gaps on the same outer paths and sub-paths: their
+                // difference's standard error from the paired differences
+                // (#733). It is below the two errors in quadrature this test
+                // used before (0.0029 against 0.0032 and 0.0052 against
+                // 0.0068 at 300 outer paths, measured), so the long row,
+                // two thirds of the test's time, keeps that threshold on 180
+                // outer paths: 0.0070 against 0.0068.
+                const double paired_se = paired_std_error(plain.path_gaps, controlled.path_gaps);
+                std::cout << "[dual]   paired difference " << plain.gap - controlled.gap << " +- " << paired_se
+                          << " (in quadrature " << std::hypot(plain.gap_std_error, controlled.gap_std_error)
+                          << ")\n";
+                EXPECT_GT(plain.gap - controlled.gap, 3.0 * paired_se);
             }
         }
     }
@@ -426,6 +451,20 @@ namespace quantModeling
 
     // The script route: off by default (no bound, the same price to the bit);
     // on request, the bound next to the price, on the site's american-put.
+    //
+    // What the route adds to the bound is plumbing, checked on a small bound
+    // (16 outer paths, 40 sub-paths: enough pairs, 10 a half, for the
+    // controls' 3 coefficients, which need q + 2 = 5 pairs a half): the
+    // request switches it on, the price keeps its bits, the gap adds to it
+    // (>= 0 path by path: the rule's own stopping date contributes 0,
+    // Glasserman 2003 §8.7, `glasserman-monte-carlo-methods-financial-
+    // engineering`), its error in quadrature, the control flag reaches the
+    // engine. The bracket of the daily Bermudan then needs one bound sized
+    // for it: 100 outer x 200 inner paths. Until #733 both bounds ran at 300 x
+    // 200 (195 s on the CI's CPU, 250 dates); the inner count, which sets the
+    // gap's upward bias, is kept, and the outer count only widens its error:
+    // gap 0.055 +- 0.0075 against 0.049 +- 0.0040, the price's 0.0036 the
+    // same (measured 2026-12-17).
     TEST(LsmDual, ScriptRouteIsOptIn)
     {
         const auto sheet = library_test::rendered("american_put_k40_s36_1y");
@@ -435,8 +474,8 @@ namespace quantModeling
         settings.mc_threads = 4;
         const PricingResult plain = price_by_script(route, settings, false);
         EXPECT_FALSE(plain.dual_bound.has_value());
-        settings.lsm_dual_paths = 300;
-        settings.lsm_dual_inner_paths = 200;
+        settings.lsm_dual_paths = 16;
+        settings.lsm_dual_inner_paths = 40;
         const PricingResult bounded = price_by_script(route, settings, false);
         EXPECT_EQ(bounded.npv, plain.npv);
         EXPECT_EQ(bounded.mc_std_error, plain.mc_std_error);
@@ -446,7 +485,7 @@ namespace quantModeling
         EXPECT_GT(*bounded.dual_bound_std_error, bounded.mc_std_error);
         EXPECT_NE(bounded.diagnostics.find("dual bound"), std::string::npos) << bounded.diagnostics;
         // The bound's control variates are on by default (#638); off, the
-        // same price and another bound, still above it.
+        // same price and another bound on the same paths, still above it.
         settings.lsm_dual_inner_control = false;
         const PricingResult uncontrolled = price_by_script(route, settings, false);
         EXPECT_EQ(uncontrolled.npv, plain.npv);
@@ -454,16 +493,51 @@ namespace quantModeling
         EXPECT_NE(*uncontrolled.dual_bound, *bounded.dual_bound);
         EXPECT_GE(*uncontrolled.dual_bound, uncontrolled.npv);
         // The daily Bermudan's value lies in the bracket.
+        settings.lsm_dual_inner_control = true;
+        settings.lsm_dual_paths = 100;
+        settings.lsm_dual_inner_paths = 200;
+        const PricingResult sized = price_by_script(route, settings, false);
+        EXPECT_EQ(sized.npv, plain.npv);
+        ASSERT_TRUE(sized.dual_bound.has_value());
         std::vector<double> times = library_test::event_times(sheet.script, sheet.valuation);
         times.erase(times.begin()); // today: the strike's fixing, not an exercise date
         // every business day to four days before the maturity, and the maturity
         ASSERT_EQ(times.size(), 250u);
         const double berm = test_support::bermudan_put_value(36.0, K, r, 0.2, times);
-        std::cout << "[dual] american-put on the route: " << bounded.npv << " +- " << bounded.mc_std_error
+        std::cout << "[dual] american-put on the route: " << sized.npv << " +- " << sized.mc_std_error << ", upper "
+                  << *sized.dual_bound << " +- " << *sized.dual_bound_std_error << ", Bermudan " << berm << "\n";
+        EXPECT_LT(sized.npv - 3.0 * sized.mc_std_error, berm);
+        EXPECT_GT(*sized.dual_bound + 3.0 * *sized.dual_bound_std_error, berm);
+    }
+
+    // ScriptRouteIsOptIn's bracket at the resolution it had before #733: one
+    // bound of 300 outer x 200 inner paths (measured 2026-12-17: price 4.4821
+    // +- 0.0036, upper 4.5313 +- 0.0054, Bermudan 4.4843). Label `long`: not run
+    // by the CI, run by scripts/test_affected.py --pr (maintainer, 2026-12-17).
+    TEST(LsmDualLong, ScriptRouteBracketsTheBermudanAtFullResolution)
+    {
+        const auto sheet = library_test::rendered("american_put_k40_s36_1y");
+        const auto route = library_test::route(sheet, bs(36.0, 0.2));
+        PricingSettings settings = library_test::paths(50000, 1);
+        settings.mc_device = ComputeDevice::Cpu;
+        settings.mc_threads = 4;
+        settings.lsm_dual_paths = 300;
+        settings.lsm_dual_inner_paths = 200;
+        const PricingResult bounded = price_by_script(route, settings, false);
+        ASSERT_TRUE(bounded.dual_bound.has_value());
+        std::vector<double> times = library_test::event_times(sheet.script, sheet.valuation);
+        times.erase(times.begin()); // today: the strike's fixing, not an exercise date
+        ASSERT_EQ(times.size(), 250u);
+        const double berm = test_support::bermudan_put_value(36.0, K, r, 0.2, times);
+        std::cout << "[dual] american-put on the route, 300 x 200: " << bounded.npv << " +- " << bounded.mc_std_error
                   << ", upper " << *bounded.dual_bound << " +- " << *bounded.dual_bound_std_error << ", Bermudan "
                   << berm << "\n";
         EXPECT_LT(bounded.npv - 3.0 * bounded.mc_std_error, berm);
         EXPECT_GT(*bounded.dual_bound + 3.0 * *bounded.dual_bound_std_error, berm);
+        // The resolution this test keeps: the bound's error (the price's and
+        // the gap's in quadrature) was 0.0054 measured, against 0.0083 for the
+        // CI's 100 x 200 twin.
+        EXPECT_LT(*bounded.dual_bound_std_error, 0.0065);
     }
 
 } // namespace quantModeling

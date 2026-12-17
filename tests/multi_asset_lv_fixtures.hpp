@@ -52,8 +52,11 @@ namespace quantModeling::multi_lv
         return s;
     }
 
+    /// `spot_shift`: added to each asset's spot, its grid left where it is
+    /// (a bumped spot, as simulate_script_second_order_gpu bumps it).
     template <class T>
-    std::unique_ptr<ISimulationModel<T>> model(std::size_t n, double max_dt = 1.0 / 26.0)
+    std::unique_ptr<ISimulationModel<T>> model(std::size_t n, double max_dt = 1.0 / 26.0,
+                                               const std::vector<double> &spot_shift = {})
     {
         const double spots[4] = {100.0, 80.0, 120.0, 95.0}, divs[4] = {0.01, 0.0, 0.02, 0.005};
         std::vector<T> s0, q;
@@ -61,7 +64,7 @@ namespace quantModeling::multi_lv
         Eigen::MatrixXd corr(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(n));
         for (std::size_t i = 0; i < n; ++i)
         {
-            s0.push_back(T(spots[i]));
+            s0.push_back(T(spots[i] + (i < spot_shift.size() ? spot_shift[i] : 0.0)));
             q.push_back(T(divs[i]));
             surfaces.push_back(surface<T>(static_cast<int>(i), spots[i]));
             for (std::size_t j = 0; j < n; ++j)

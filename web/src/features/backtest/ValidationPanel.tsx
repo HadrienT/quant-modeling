@@ -108,11 +108,12 @@ export function ValidationPanel({
 				Among N configurations with no skill at all, the best one still shows a
 				positive Sharpe ratio: SR₀, which grows with N and with the dispersion V
 				of the ratios tried. The deflated ratio tests the best against that bar
-				instead of against zero. N = {d.trials}: the{" "}
-				{d.trials - d.journal_trials} configurations of this grid
-				{d.journal_trials > 0
-					? ` and ${d.journal_trials} tried before on these assets and this period`
-					: ""}
+				instead of against zero. N = {d.trials}: {d.grid_trials} of this grid
+				{d.source === "family"
+					? ` and ${d.family_trials} earlier trials of the research family`
+					: d.journal_trials > 0
+						? ` and ${d.journal_trials} tried before on these assets and this period`
+						: ""}
 				. {d.journal} The best: {d.best_description}.
 			</Explained>
 

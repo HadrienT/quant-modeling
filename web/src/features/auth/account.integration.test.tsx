@@ -37,8 +37,15 @@ function renderAt(path: string) {
 		path: "/profile",
 		component: ProfilePage,
 	});
+	// The home page the menu is shown on, and where deleting the account
+	// navigates to: without it the router reports a notFound (#735).
+	const home = createRoute({
+		getParentRoute: () => root,
+		path: "/",
+		component: () => null,
+	});
 	const router = createRouter({
-		routeTree: root.addChildren([profile]),
+		routeTree: root.addChildren([home, profile]),
 		history: createMemoryHistory({ initialEntries: [path] }),
 	});
 	return render(

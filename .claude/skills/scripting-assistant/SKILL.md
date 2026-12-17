@@ -43,3 +43,20 @@ slots is reserved for them.
 
 Operations (key rotation, prepaid credit, cost per question):
 `deploy/RUNBOOK.md`, section "Scripting assistant: the Anthropic API key".
+
+## The strategy assistant (backtest page)
+
+`POST /api/assistant/strategy/chat` (`api/app/assistant/strategy/`, issue #622)
+uses the same `ClaudeClient`, configuration, status route, slots and visitor
+quota (a visitor's free questions are counted across both assistants). It
+writes quant-backtest strategy scripts: `validate_strategy` checks them (at
+most three drafts), every paper parameter without default must quote the
+user's words (`# user: name="..."`) or be asked about (`question` event), and
+the read-back is the engine's `describe_strategy`. Its prompt's catalogue
+comes from `strategy_grammar()`; `api/tests/test_strategy_assistant.py`
+validates its examples. Its paragraph on what the page runs is written from
+`backtest/script.py` (`NEEDS`, `GROUPS`) and `backtest/market.py`
+(`SCRIPT_FACTORS`, `SCRIPT_FUNDAMENTALS`, issue #734): a table the page starts
+reading is added there, not in the prompt's text. The audit event is the same `assistant.chat`, with
+`assistant: "strategy"`.
+

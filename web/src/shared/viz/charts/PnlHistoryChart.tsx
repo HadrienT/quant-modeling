@@ -13,12 +13,15 @@ export type PnlPoint = {
 	time: string;
 	daily: number | null;
 	cumulative: number | null;
+	/** The daily P&L spans the unmarked days since this earlier mark. */
+	since?: string | null;
 };
 
 /**
  * A portfolio's P&L through time: the cumulative P&L as a baseline at zero
  * (green above, red below) and each day's P&L as bars on their own scale
- * underneath. Days with no valuation are gaps, not zeros.
+ * underneath. Days with no valuation are gaps, not zeros; the next marked
+ * day's bar spans them (its `since`, shown in the table).
  */
 export function PnlHistoryChart({
 	points,
@@ -100,10 +103,11 @@ export function PnlHistoryChart({
 			table={
 				points
 					? {
-							columns: ["Date", "Daily P&L", "Cumulative P&L"],
+							columns: ["Date", "Daily P&L", "Since", "Cumulative P&L"],
 							rows: points.map((p) => [
 								p.time,
 								p.daily?.toFixed(2) ?? "—",
+								p.since ?? "",
 								p.cumulative?.toFixed(2) ?? "—",
 							]),
 						}
