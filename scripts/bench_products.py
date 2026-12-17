@@ -116,7 +116,9 @@ def measure(t) -> dict:
         "slug": t.slug,
         "market": _market_of(t),
         "eps": t.eps,
-        "greeks_smoothing": t.greeks if t.eps is not None else None,
+        "greeks_smoothing": (
+            t.greeks if t.eps is not None or t.greeks == "unsmoothed" else None
+        ),
         "early_exercise": "exercise(" in t.script,
     }
     if t.quanto:

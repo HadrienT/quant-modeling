@@ -397,4 +397,81 @@ namespace quantModeling
         }
     }
 
+    // ---- The library's smoothed multi-asset products (issue #721) ----
+
+    namespace
+    {
+        /// A library template's `# eps:`: its comparisons' smoothing
+        /// half-width, a performance's on several underlyings.
+        double template_eps(const std::string &source)
+        {
+            const auto at = source.find("# eps:");
+            return at == std::string::npos ? 0.0 : std::stod(source.substr(at + 6));
+        }
+    } // namespace
+
+    // The greeks run the Price page makes for altiplano, the worst-of
+    // autocall and the worst-of reverse convertible: their comparisons
+    // smoothed at the template's width (fuzzy), the terms as data. The tape
+    // smoothed the same way is the oracle: the GPU's price and every risk
+    // within the maintainer's tolerances on the same Sobol points, and the
+    // second order's rows the tape's risks at the bumped spots, differenced
+    // (as SecondOrderRowsAreTheTapesBumps for the unsmoothed scripts).
+    TEST_F(GpuMultiAssetLocalVolTest, SmoothedLibraryProductsMatchTheTape)
+    {
+        for (const std::string name : {"altiplano", "worst-of-autocall", "worst-of-reverse-convertible"})
+        {
+            const std::string source = library_script(name);
+            ScriptSettings set;
+            set.fuzzy = true;
+            set.default_eps = template_eps(source);
+            set.terms_as_parameters = true;
+            ASSERT_GT(set.default_eps, 0.0) << name << ": no # eps: in its template";
+            const ScriptedProduct<Real> product(source, kCtx, set);
+            const std::size_t n = product.n_underlyings();
+            auto m = model<Real>(n);
+            std::string why;
+            const auto gpu = simulate_script_aad_gpu(product, *m, kPaths, kSeed, why, SamplerKind::Sobol);
+            ASSERT_TRUE(gpu.has_value()) << name << ": " << why;
+            const ScriptedProduct<aad::Number> tape_product(source, kCtx, set);
+            auto tape_model = model<aad::Number>(n);
+            const AADSimulResults tape = simulate_aad(tape_product, *tape_model, kPaths, kSeed, first_aad_payoff,
+                                                      RngKind::Philox, SamplerKind::Sobol);
+            expect_same(*gpu, tape, name + " smoothed sobol");
+
+            const auto so = simulate_script_second_order_gpu(product, *m, kPaths, kSeed, why);
+            ASSERT_TRUE(so.has_value()) << name << ": " << why;
+            ASSERT_EQ(so->spot_labels.size(), n) << name;
+            ASSERT_EQ(so->gamma_matrix.size(), n * n) << name;
+            ASSERT_EQ(so->vannas.size(), n) << name;
+            for (std::size_t a = 0; a < n; ++a)
+            {
+                std::vector<double> shift(n, 0.0);
+                shift[a] = so->spot_bumps[a];
+                auto up_model = model<aad::Number>(n, 1.0 / 26.0, shift);
+                shift[a] = -so->spot_bumps[a];
+                auto down_model = model<aad::Number>(n, 1.0 / 26.0, shift);
+                const AADSimulResults up = simulate_aad(tape_product, *up_model, kPaths, kSeed, first_aad_payoff,
+                                                        RngKind::Philox, SamplerKind::Sobol);
+                const AADSimulResults down = simulate_aad(tape_product, *down_model, kPaths, kSeed,
+                                                          first_aad_payoff, RngKind::Philox, SamplerKind::Sobol);
+                const double h = so->spot_bumps[a];
+                double largest = 0.0;
+                for (std::size_t k = 0; k < up.risks.size(); ++k)
+                    largest = std::max({largest, std::abs(up.risks[k]), std::abs(down.risks[k])});
+                ASSERT_EQ(up.risks.size(), so->spot_rows[a].size()) << name;
+                double worst = 0.0;
+                for (std::size_t k = 0; k < up.risks.size(); ++k)
+                {
+                    const double rows = (up.risks[k] - down.risks[k]) / (2.0 * h);
+                    worst = std::max(worst, std::abs(so->spot_rows[a][k] - rows) * h / std::max(largest, 1e-300));
+                    EXPECT_NEAR(so->spot_rows[a][k], rows, test_support::risk_tolerance(largest) / h)
+                        << name << " bump " << a << " on " << so->labels[k];
+                }
+                std::printf("%s smoothed at %g, bump of asset %zu: worst |gpu - tape| * h / largest risk = %.3g\n",
+                            name.c_str(), set.default_eps, a, worst);
+            }
+        }
+    }
+
 } // namespace quantModeling

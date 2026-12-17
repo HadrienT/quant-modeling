@@ -1693,11 +1693,14 @@ def _price_library_script(
             return _last_step_fallback(req, template, script, fields, start_today)
         eps = None  # lastStepDigital's own greeks
     if eps is None or req.greeks_method != "aad" or asked:
-        return price_script(
+        r = price_script(
             ScriptRequest(script=script, **fields),
             library=True,
             start_today=start_today,
         )
+        if template.greeks == "unsmoothed" and req.greeks_method == "aad" and not asked:
+            return _unsmoothed_measured(r)
+        return r
     width = _smoothing_width(req, template, script, fields, start_today)
     smoothed = {**fields, "fuzzy": True, "default_eps": width}
     if template.greeks == "joint":
@@ -1709,7 +1712,7 @@ def _price_library_script(
         return r.model_copy(
             update={
                 "diagnostics": r.diagnostics
-                + f" | price and greeks smoothed at {_width_note(eps, width)}, the "
+                + f" | price and greeks smoothed at {_width_note(eps, width, template.on_performances)}, the "
                 "width measured for this product (its price moves by less than half "
                 "an error)"
             }
@@ -1735,9 +1738,44 @@ def _price_library_script(
             "warnings": priced.warnings
             + [w for w in risks.warnings if w not in priced.warnings],
             "diagnostics": priced.diagnostics
-            + f" | greeks from a second run smoothed at {_width_note(eps, width)}, "
+            + f" | greeks from a second run smoothed at {_width_note(eps, width, template.on_performances)}, "
             "the width measured for this product: smoothing would move its price "
             "by more than half an error, so the price is the unsmoothed run's",
+        }
+    )
+
+
+def _unsmoothed_measured(r: PricingResponse) -> PricingResponse:
+    """A library product whose jumps were measured to cost its unsmoothed
+    adjoint greeks less than any smoothing width (`# greeks: unsmoothed`,
+    WP 26 § #721): the himalaya, whose only jump is which of two tied best
+    performers is frozen. Swapping two equal performances moves the payoff
+    by an amount of either sign, so the pathwise greeks miss little (a bias
+    of up to 4.0 % on the delta and 5.2 % on the vega against a bump of the
+    price, the Pricing page's default request, Black-Scholes and local vol),
+    while a
+    ramp of any width adds a noise of the order of that jump over the width
+    (Glasserman 2003 §7.2.3: smoothing trades a bias for a variance). The
+    generic hard-threshold warning, which says they can read zero, is
+    replaced by what was measured."""
+    measured = ModelWarning(
+        code="greeks_unsmoothed_measured",
+        severity="info",
+        message=(
+            "This payoff jumps where it freezes its best performer, but those "
+            "jumps nearly average out: its greeks come from the unsmoothed run, "
+            "whose bias against a bump of the price was measured at up to about "
+            "4 % on the delta and 5 % on the vega; smoothing them would add more "
+            "noise than it removes."
+        ),
+    )
+    return r.model_copy(
+        update={
+            "warnings": [measured]
+            + [w for w in r.warnings if w.code != "greeks_hard_threshold"],
+            "diagnostics": r.diagnostics
+            + " | greeks unsmoothed: measured closer to a bump of the price than "
+            "at any smoothing width (WP 26 § #721)",
         }
     )
 
@@ -1772,17 +1810,26 @@ def _initial_level(req, script: str, fields: dict, start_today: bool) -> float:
 
 
 def _smoothing_width(req, template, script: str, fields: dict, start_today: bool):
-    """A library product's smoothing half-width in units of the spot: its
-    `# eps:`, a fraction of the initial level, times that level (#376)."""
+    """A library product's smoothing half-width in the units its conditions
+    compare: on one underlying its `# eps:`, a fraction of the initial
+    level, times that level (#376); on several, eps itself, its conditions
+    comparing performances spot(i) / s_i (#721)."""
     from . import product_templates
 
-    return product_templates.width(
-        template.eps, _initial_level(req, script, fields, start_today)
+    if template.on_performances:
+        return product_templates.template_width(template, 1.0)
+    return product_templates.template_width(
+        template, _initial_level(req, script, fields, start_today)
     )
 
 
-def _width_note(eps: float, width: float) -> str:
+def _width_note(eps: float, width: float, on_performances: bool = False) -> str:
     """How the diagnostics name a library product's smoothing width."""
+    if on_performances:
+        return (
+            f"+- {eps * 100:.3g} % of each underlying's initial level (on its "
+            "performance)"
+        )
     return f"+- {eps * 100:.3g} % of the initial level ({width:.4g})"
 
 
@@ -1890,7 +1937,7 @@ def _knock_out_library(
     if thresholds or feller:
         note = (
             "greeks from a second run on the thresholds smoothed at "
-            f"{_width_note(template.eps, width)}: "
+            f"{_width_note(template.eps, width, template.on_performances)}: "
             + (
                 "this model cannot condition its step on a knock-out"
                 if thresholds
@@ -1901,7 +1948,7 @@ def _knock_out_library(
     else:
         note = (
             "greeks from a second run with the comparisons smoothed at "
-            f"{_width_note(template.eps, width)}, the knock-outs still conditioned: "
+            f"{_width_note(template.eps, width, template.on_performances)}, the knock-outs still conditioned: "
             "smoothing would "
             "move the price by more than half an error, so the price is the "
             "unsmoothed run's"
@@ -2173,7 +2220,7 @@ def _last_step_fallback(
             + [w for w in risks.warnings if w not in priced.warnings],
             "diagnostics": priced.diagnostics
             + " | greeks from a second run on the threshold smoothed at "
-            f"{_width_note(eps, width)}: "
+            f"{_width_note(eps, width, template.on_performances)}: "
             "under this model lastStepDigital's own greeks have infinite variance "
             "(Heston, SLV) or read zero (rough Bergomi)",
         }

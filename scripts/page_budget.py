@@ -28,6 +28,12 @@ The bench is looked up in build-cuda/, the server's one build tree, when it
 exists, else in build/ (as scripts/test_affected.py does, #670); --build
 names another tree.
 
+A product whose greeks are smoothed (`# eps:` in its template, #721) makes
+the runs pricing_service._price_library_script makes: the adjoint run with
+its comparisons smoothed at the template's width, and for `# greeks:
+separate` an unsmoothed price-only run besides (the bench's `price` mode);
+their sum is held to the budget.
+
 Exit status 1 when a product is over budget.
 """
 
@@ -68,6 +74,56 @@ def page_defaults() -> list[tuple[str, int]]:
     return out
 
 
+def smoothing(product: str) -> tuple[float, bool]:
+    """(width, separate) of a library product's greeks run: its `# eps:`
+    width in the units its comparisons use (product_templates.template_width;
+    a performance on several underlyings) and whether a price-only run comes
+    besides; (0, False) for a product whose greeks are not smoothed."""
+    sys.path.insert(0, str(ROOT / "api"))
+    from app import product_templates  # noqa: E402  (pure Python, no module)
+
+    t = product_templates.get(product)
+    if t.eps is None:
+        return 0.0, False
+    return product_templates.template_width(t, 1.0), t.greeks != "joint"
+
+
+def run_bench(
+    bench: Path,
+    cpus: str,
+    product: str,
+    paths: int,
+    reps: int,
+    mode: str,
+    budget_ms: float,
+    eps: float,
+) -> tuple[float, int, str]:
+    """(median ms, exit status, output) of one bench run on `cpus`."""
+    run = subprocess.run(
+        [
+            "taskset",
+            "-c",
+            cpus,
+            str(bench),
+            product,
+            str(paths),
+            str(PRODUCTION_CORES),
+            str(reps),
+            mode,
+            str(budget_ms),
+            str(eps),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    m = re.search(r": (\d+) ms \(median", run.stdout)
+    return (
+        (float(m.group(1)) if m else float("nan")),
+        run.returncode,
+        run.stdout + run.stderr,
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("products", nargs="*")
@@ -98,34 +154,30 @@ def main() -> int:
     for product, paths in page_defaults():
         if args.products and product not in args.products:
             continue
-        run = subprocess.run(
-            [
-                "taskset",
-                "-c",
-                args.cpus,
-                str(bench),
-                product,
-                str(paths),
-                str(PRODUCTION_CORES),
-                str(args.reps),
-                "aad",
-                str(budget_ms),
-            ],
-            capture_output=True,
-            text=True,
+        eps, separate = smoothing(product)
+        ms, code, out = run_bench(
+            bench, args.cpus, product, paths, args.reps, "aad", budget_ms, eps
         )
-        m = re.search(r": (\d+) ms \(median", run.stdout)
-        ms = float(m.group(1)) if m else float("nan")
-        status = {0: "ok", 1: "OVER BUDGET"}.get(
-            run.returncode, f"error {run.returncode}"
-        )
+        what = "aad" + (f" smoothed at {eps:g}" if eps else "")
+        if separate and code in (0, 1):
+            price_ms, price_code, price_out = run_bench(
+                bench, args.cpus, product, paths, args.reps, "price", 0.0, 0.0
+            )
+            ms += price_ms
+            what += f" + price {price_ms:.0f} ms"
+            if price_code != 0:
+                code, out = price_code, price_out
+            else:
+                code = 1 if ms > budget_ms else 0
+        status = {0: "ok", 1: "OVER BUDGET"}.get(code, f"error {code}")
         print(
-            f"{product:30s} {paths:7d} paths  {ms:8.0f} ms / {budget_ms:.0f} ms  {status}"
+            f"{product:30s} {paths:7d} paths  {ms:8.0f} ms / {budget_ms:.0f} ms  "
+            f"{status}  ({what})"
         )
-        if run.returncode != 0:
+        if code != 0:
             over.append(product)
-            if run.returncode != 1:
-                print(run.stdout + run.stderr)
+            if code != 1:
+                print(out)
     return 1 if over else 0
 
 

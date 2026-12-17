@@ -1,6 +1,8 @@
 # title: Worst-of barrier reverse convertible
 # category: Multi-asset
 # underlyings: 3
+# eps: 0.01
+# greeks: separate
 # source: Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010
 # summary: Quarterly coupons on three stocks; the capital is at risk if the worst of them ever closes at or below the barrier and ends below its initial level.
 # param: notional = 1000 | amount | Notional

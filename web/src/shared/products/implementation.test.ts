@@ -33,7 +33,7 @@ describe("How it is implemented", () => {
 
 	it("gives every reference a label, a citation and a DOI link if any", () => {
 		for (const [key, r] of Object.entries(METHOD_REFS)) {
-			expect(r.label, key).toMatch(/\(\d{4}[a-c]?\)$/);
+			expect(r.label, key).toMatch(/\(\d{4}[a-d]?\)$/);
 			expect(r.cite.length, key).toBeGreaterThan(20);
 			if ("url" in r) expect(r.url, key).toMatch(/^https:\/\/doi\.org\/10\./);
 		}
@@ -75,6 +75,25 @@ describe("How it is implemented", () => {
 				slug,
 			).toContain("gilesSzpruch");
 		}
+	});
+
+	it("describes the multi-asset products' smoothed greeks on each performance (#721)", () => {
+		const greeksOf = (slug: string) => {
+			const p = SCRIPTED_PRODUCTS.find((x) => x.slug === slug)!;
+			const impl = implementationOf(p);
+			if (!impl || "notice" in impl) throw new Error(`${slug}: no panel`);
+			return impl.sections
+				.flatMap((s) => s.lines)
+				.find((l) => l.label === "Greeks")!.text;
+		};
+		expect(greeksOf("worst-of-autocall")).toMatch(
+			/half-width of 5 % of each underlying's initial level, on its performance/,
+		);
+		expect(greeksOf("worst-of-autocall")).toMatch(/the gamma matrix/);
+		expect(greeksOf("worst-of-autocall")).not.toMatch(/Vibrato/);
+		expect(greeksOf("one-touch")).toMatch(/1 % of the initial level/);
+		expect(greeksOf("himalaya")).toMatch(/greeks are unsmoothed/);
+		expect(greeksOf("himalaya")).not.toMatch(/comparisons are smoothed/);
 	});
 
 	it("is written in English", () => {
