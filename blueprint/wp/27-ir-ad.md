@@ -1430,11 +1430,9 @@ and fused trail write backward: 15 to 46 % more per path. Per unit of
 variance the multilevel's gain measured in WP 26 §26.5 (÷1.9 to ÷8.7)
 dominates it.
 
-**What switching the page would change (not switched: the maintainer's
-call).** The Pricing page's local-vol requests would take the multilevel
-with Milstein before the dates and the jump steps, price and greeks on the
-GPU: the multilevel cost on SPY divided by 1.9 to 8.7 (WP 26), each
-adjoint 15 to 46 % slower per path, the default's prices and greeks moved
-within their error (another scheme on another step grid). `page_budget.py`
-stays within the budget today (all 12 products, 2026-12-17, the page on
-log-Euler); a switch must rerun it.
+**The page switched (#725, 2026-12-17, the maintainer's option A).** The
+Pricing page's local-vol multilevel route now takes Milstein before the
+dates and the jump steps, price, risks and second order on the GPU: what it
+moved and what it costs, measured on SPY's and AAPL's page requests, is in
+WP 26 §26.5 (§ #725). `page_budget.py` was rerun after the switch: all 12
+products within budget.

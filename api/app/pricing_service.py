@@ -58,6 +58,24 @@ def _multilevel(req, model: str) -> Dict:
     )
 
 
+def _step_scheme(req, model: str) -> Dict:
+    """price_script's step under local vol on one underlying (#725, WP 26
+    §26.5): on the multilevel route, Milstein on the steps that reach no
+    date, log-Euler on the steps into a date (the closed forms over that
+    step and the coarse path's conditioning need it lognormal), and a step
+    ending at each maturity jump of the Dupire grid. On SPY's eSSVI grid it
+    lifts beta from 0.4-1.0 to 1.2-2.0 and cuts the multilevel cost (the
+    measurements in the work package). The plain engine keeps log-Euler: a
+    request with mlmc='off', or Milstein on every step (req.milstein)."""
+    multilevel = _multilevel(req, model)
+    on = (
+        model == "local_vol"
+        and not req.milstein
+        and (multilevel["mlmc_eps"] > 0.0 or multilevel["mlmc_rel_eps"] > 0.0)
+    )
+    return {"milstein_before_dates": True} if on else {}
+
+
 #: Steps a year by default (ScriptPricingInputs.steps_per_year = None).
 #: Heston prices by QE, nearly exact in law over a long step: 64 a year
 #: (WP 26 §20). SLV keeps 252 although its variance is QE too: its leverage
@@ -2573,6 +2591,7 @@ def price_script(
                     if market is not None and model in CURVE_MODELS
                     else {}
                 ),
+                **_step_scheme(req, model),
                 **{**_multilevel(req, model), **over},
             )
 
