@@ -798,3 +798,163 @@ printed digit, SPY and AAPL. SPY's calibration, on the loaded shared server:
 rho_{v,r} = 0; 4.0 -> 5.5 s and 14.4 -> 17.2 s at -0.29 (H1-HW's own
 numerical integral dominates there). The fit is cached per surface and
 correlations.
+
+### § #746 item 3: the multi-start search at rho_{v,r} = 0 (2026-12-17)
+
+At rho_{v,r} != 0, H1-HW's characteristic function integrates a time-dependent
+coefficient numerically, and the eight starts of the multi-start search paid it
+(4 to 5 times the closed form's cost, §11). The optimum moves little with
+rho_{v,r} (SPY: kappa 3.05 at 0, 3.17 at -0.29, the other parameters by under
+1 %), so `calibrate_heston_hull_white` now runs the search on H1-HW at
+rho_{v,r} = 0 (closed form) and Levenberg-Marquardt polishes its winner on the
+approximation and the rho_{v,r} asked for, as #714 already did for the linear
+stand-in at rho_{v,r} = 0. The polish's start is clamped into its own rho_{S,v}
+band (`lower_bounds`, `upper_bounds`), which depends on rho_{v,r}. H2-HW keeps
+its single-stage fit.
+
+`qm_heston_hull_white_h2 fit 18 1 <dump>` (new mode: the calibration alone, min
+of three), the site's stored surfaces (chain_iv + eSSVI, as of 2026-12-16;
+a = 0.03, sigma_r = 1 %), one quiet run on the shared server:
+
+| surface, rho_{v,r} = -0.29 | CPUs | H1-HW before | after | linear before | after |
+|---|---|---|---|---|---|
+| SPY, 104 quotes | 56 | 2.34 s | 1.01 s | 3.88 s | 1.79 s |
+| SPY | 2 (the API container's) | 8.95 s | 2.73 s | 10.89 s | 4.27 s |
+| AAPL, 86 quotes | 56 | 1.67 s | 0.67 s | 2.31 s | 1.05 s |
+| AAPL | 2 | 5.72 s | 1.78 s | 6.89 s | 2.43 s |
+
+The fits are the same: every printed digit of (v0, kappa, theta, xi, rho) and of
+the implied-vol RMSE agrees on SPY (linear: kappa 3.20560, RMSE 51.1495 bp
+before and after), and on AAPL the linear fit's kappa moves from 3.67013 to
+3.67011 (RMSE 76.7730 bp both), inside Levenberg-Marquardt's tolerance. The
+fits at rho_{v,r} = 0 are unchanged (the same code path for H1-HW; the linear
+stand-in already searched on H1-HW at 0). The polish takes a few more
+iterations (SPY H1-HW 6 -> 12) but each is one start's, not eight's.
+`HestonHullWhiteH1.CalibrationUnderRatesRecoversTheParameters` (rho_{v,r} =
+-0.2, both approximations, RMSE < 1e-6) covers the new path.
+
+## § #746 item 1 Heston-Hull-White past the Feller bound: the exact route (2026-12-18)
+
+**Status:** *In progress*: research done, nothing in the library changes. Candidate E below
+(partial Fourier transform in ln F, finite differences in v) prices every measured cell of
+#746 item 1 inside #714's acceptance (1 paired s.e. + 5 bp at T = 10) and is the route to
+port to C++. The port and the removal of the `feller_rates_approximation` warning it allows
+are #746 item 1's remaining work. Prototypes, raw outputs and the method's details:
+`benchmarks/research/746-hhw-feller/` (README).
+
+**Why an exact route exists.** Under the T-forward measure the short rate drops out of the
+forward: only s(t) = sigma_r B(t, T) is left (Grzelak & Oosterlee 2012, kbase
+`grzelak-oosterlee-2012-cross-currency-models-stochastic`, §2.2 Lemma 2.2), and (ln F, v) is
+a two-dimensional Markov diffusion whose coefficients depend on (t, v) only (the dynamics of
+`heston_hull_white_h1.hpp`'s doc comment). So phi(u) = E^T[e^{iu ln(F_T/F_0)}] = g(T, v0),
+g the solution of a one-dimensional complex parabolic PDE in v with g(0, v) = 1, which keeps
+every sqrt(v) term as it is: the partial Fourier transform in the log-price "leaves a
+one-dimensional parabolic equation ... with a complex first-order coefficient" (Leung &
+Lorig 2026, `arxiv-2602.00858` §7, for their short-rate-dependent volatility). Grzelak &
+Oosterlee write the same backward PDE for the forward characteristic function
+(`grzelak-oosterlee-2012-cross-currency-models-stochastic` §2.3, "contains non-affine
+sqrt(v) terms so that it is non-trivial to find the solution") and linearise it; here it is
+solved numerically instead. Written g = exp(A_c + C_c v) h with (A_c, C_c) Heston's closed
+form, h solves a PDE whose potential is s sqrt(v) [rho_vr xi (iu - 1) C_c + iu (iu - 1)
+rho_sr]: h = 1 when both correlations are 0. At v = 0 no boundary condition is needed (the
+drift kappa theta points inward, every sqrt(v) term vanishes: Andersen, Itkin & Kazbek 2026,
+`arxiv-2606.27335` §2.2 eq. 18; Haentjens & in 't Hout 2011, `arxiv-1111.4087`, solve the
+full 3D HHW PDE with Feller violated). Crank-Nicolson, 20 steps graded towards tau = 0,
+power-4 grid in v on [0, 8] (the sinh grid of in 't Hout & Foulon, `arxiv-0811.3427`,
+converges more slowly here), Richardson on M = 50 and 100 cells. Discretisation checks: on
+pure Heston (no control) second-order convergence to the closed form, 0.005 bp at M = 800;
+Heston and linear controls converge to the same prices; the shipped Richardson setting is
+within 0.2 bp of M = 800 (`results/convergence.txt`).
+
+**Accuracy**, implied-vol error in bp against the recorded Monte Carlo of §9 (C++ model, QE,
+dt = 1/48, 2^21-2^22 paths); E-R the Richardson setting a port would ship, E-ref M = 800;
+last column the independent Monte Carlo (below) minus E-ref, with its s.e.
+(`results/table.txt`, `results/mc_summary.txt`):
+
+| Case, T = 10 | MC s.e. | H1-HW | linear (#714) | C: linear, T-fwd regression | E-R | E-ref | indep. MC minus E |
+|---|---|---|---|---|---|---|---|
+| BENCHOP-SLV 3, rho_{S,r} -0.5, rho_{v,r} +0.5 | 0.7-1.2 | -152 to -117 | -30.6 to -23.4 | +2.6 to +5.9 | -3.3 to -0.9 | -3.1 to -0.7 | +0.7 (0.6) |
+| BENCHOP-SLV 3, rho_{S,r} +0.5, rho_{v,r} -0.5 | 0.7-2.2 | +84 to +115 | +7.3 to +21.6 | +63 to +71 | -1.0 to +0.9 | -1.2 to +0.7 | -0.3 to -0.0 (0.7-0.9) |
+| #616, xi 1 (Feller 0.12), rho_{v,r} -0.5 | 0.7-0.8 | +16.7 to +44.4 | -1.7 to +7.4 | +1.6 to +10.3 | +0.3 to +1.8 | +0.2 to +1.8 | -0.8 to -0.3 (0.4-0.6) |
+| #616, xi 1, rho_{v,r} +0.5 | 0.5-1.2 | +5.3 to +41.8 | +1.1 to +5.5 | -0.4 to +1.1 | -0.3 to +0.5 | -0.3 to +0.4 | -0.8 to -0.1 (0.2) |
+| #616, xi 0.5 (Feller 0.48), rho_{v,r} -0.5 | 0.4-0.5 | -4.5 to +33.8 | -3.7 to +3.1 | -2.1 to +5.5 | +0.4 to +0.8 | +0.4 to +0.7 | -0.4 to -0.3 (0.5-0.6) |
+| #616, xi 0.5, rho_{v,r} +0.5 | 0.3-0.6 | +11.1 to +24.0 | +1.2 to +1.8 | -2.0 to +0.2 | -0.4 to +0.1 | -0.5 to +0.0 | -0.3 to +0.1 (0.1) |
+| Table 4.1, rho_{x,r} 0.8 (control, Feller 0.58) | 0.3-1.2 | -18.9 to +24.5 | -2.1 to +1.2 | -2.4 to +0.6 | -0.4 to +0.2 | -0.5 to +0.1 | not run |
+
+The H1-HW and linear columns are the prototype's re-implementation (`affine.py`), equal to
+§11's recorded C++ values to 0.06 bp except one case (anomaly 2 below). #714's acceptance
+(|E - MC| <= 1 s.e. + 5 bp) holds on every cell; the worst is BENCHOP-SLV 3's at-the-money
+cell, -3.3 bp against a 0.87 bp s.e., where the recorded Monte Carlo itself looks ~2.4 bp
+high (anomaly 1).
+
+**The independent Monte Carlo** (`mc_forward.py`). Conditional (Romano-Touzi mixing) Monte
+Carlo under the T-forward measure: only (v, W_v) is simulated; given W_v's path, ln F_T is
+Gaussian with mean and variance built from int v, int s sqrt(v), int sqrt(v) dW_v and
+int s dW_v, and the call is Black's formula averaged over paths (the conditioning of
+Broadie & Kaya as Choi & Kwok 2023, `arxiv-2301.02800` §2.1, restate it). The variance by
+full-truncation Euler (Lord, Koekkoek & van Dijk, as cited in `arxiv-2609.21301` §1), dt
+from 1/50 to 1/800, 2^21 paths, a control variate on the forward's martingale property
+(exact in the scheme). A different measure, scheme and code from the C++ reference. Its
+Euler bias, measured on the same scheme at sigma_r = 0 against Heston's closed form: +11 to
++13 bp at dt = 1/50, +0.3 to +1.2 bp at 1/800 (Feller 0.04); at 1/800 it sits within 0.85
+bp of E on every cell, the BENCHOP cells within 0.75 bp.
+
+**Candidates not retained.**
+- *(a) Broadie-Kaya conditioning inside the COS density.* Given the variance path ln F_T is
+  Gaussian, but its moments need (v_T, int v, int s sqrt(v), int s dW_v) jointly. Broadie &
+  Kaya's transform covers (v_T, int v) of a CIR process only (Choi & Kwok 2023 §2.1), and
+  under Q^T the variance is not CIR (drift - rho_vr xi s sqrt(v)). The conditioning
+  therefore needs an inner Monte Carlo: it is the independent reference above, 70 to 650 s
+  per maturity in numpy and dt <= 1/400 for 1 bp. Not a closed form.
+- *(b) A piecewise basis for sqrt(v).* The exponential-affine transform needs drift and
+  covariance affine on the whole state space (Duffie, Pan & Singleton 2000, the form
+  Grzelak & Oosterlee 2011 §3.2 use, `grzelak-oosterlee-2011-heston-model-stochastic-interest`);
+  a stand-in affine only piecewise in v breaks it, and the transform then needs a numerical
+  solve in v: candidate E, without the approximation.
+- *C, the linear stand-in regressed under the T-forward law of v* (the stand-in lives in the
+  T-forward dynamics, #714 regresses under the risk-neutral law). Closes one BENCHOP pair
+  and wrecks the mirror (+63 to +71 bp): the linear family's prices swing by ~50 bp for a
+  0.01-0.02 shift of the intercept a(t), so no choice of projection measure is robust.
+- *D, a first-order Duhamel correction around the linear stand-in.* Needs
+  E[sqrt(v_t) e^{iu x_t + C v_t}] under the stand-in, via the Laplace representation of
+  sqrt: ~600 Riccati solves per u, more than E's whole PDE, and still first order. Not
+  implemented.
+
+**Cost.** Stand-alone C++ of E's inner loop (`ffd_kernel_bench.cpp`, -O3 -march=native
+-fcx-limited-range, scalar complex, one core of the loaded shared server): 26 ns per (u,
+node, step). The PDE is needed only for u below ~4.3 at T = 10 (64 of 160 COS terms; beyond,
+the linear stand-in's phi changes the price by <= 0.04 bp, `results/cos_terms.txt`; with 32
+terms, up to 1.6 bp). Richardson 50 + 100 cells x 20 steps on 64 u: 5.1 ms per maturity,
+plus the linear stand-in's phi on the other terms (~1.3 ms): ~6.4 ms per maturity against
+~3.5 ms for the linear stand-in alone (§11: 21 ms for 6 maturities). A 100-quote surface on
+~10 maturities: ~65 ms on one core, the u values independent (threads or SIMD across u).
+Calibration-grade as a polish: keep the multi-start on H1-HW and the Levenberg-Marquardt
+polish on the linear stand-in, then 2 to 3 Levenberg-Marquardt iterations on E (5 Jacobian
+columns threaded): ~1 s more per fit.
+
+**What a C++ port involves.** (1) A characteristic function that solves the PDE for a
+vector of u at once (Heston's closed-form C_c and A_c as control, power-4 grid, boundary
+rows eliminated to keep the systems tridiagonal, Crank-Nicolson on the graded mesh,
+Richardson M/2M, cubic interpolation at v0 or v0 on a node), and `cos_prices` taking the
+precomputed phi on its u-grid instead of a per-u callback; (2) the cutoff in u past which
+the linear stand-in's phi is used, set from |phi_E - phi_lin| at the last solved terms;
+(3) property tests: h = 1 exactly at rho_{S,r} = rho_{v,r} = 0, second-order convergence on
+pure Heston without control, put-call parity, |phi| <= 1, agreement with the linear stand-in
+where §11 found it accurate, and the cells above against the Monte Carlo; (4)
+`HestonHullWhiteApproximation` gains the exact route, used by the calibration's final
+polish and by the quotes it prices; the API's `feller_rates_approximation` warning can then
+go.
+
+**Anomalies found.**
+1. The recorded C++ Monte Carlo (QE, dt = 1/48) looks ~2.4 bp high at BENCHOP-SLV 3's
+   at-the-money cell (rho_{S,r} -0.5): recorded minus E +3.10 +- 0.87 bp, independent MC
+   (dt 1/800) minus E +0.73 +- 0.56, a 2.3-sigma difference; the mirror case's +1.18 against
+   -0.13 is within noise. Consistent with QE's own bias near v = 0 at Feller 0.04 (§10). The
+   §9/§11 tables' BENCHOP cells carry it.
+2. The prototype's linear stand-in, converged in its mesh and tables, differs from §11's
+   recorded C++ errors by 0.56 to 0.79 bp on BENCHOP-SLV 3's mirror case (+6.70 / +14.24 /
+   +20.83 against +7.29 / +14.88 / +21.64) and by at most 0.06 bp everywhere else. That case
+   has the largest uncapped b(t) near t = 0 (from 2.5, the tangent at v0); the C++'s 12/24
+   interval mesh there is the first suspect. Not investigated further (no binding exposes it).
+3. Full-truncation Euler is +11 to +13 bp biased at dt = 1/50 on BENCHOP-SLV 3's variance:
+   any Euler-based reference there needs dt <= 1/400.

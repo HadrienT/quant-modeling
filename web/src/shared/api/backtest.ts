@@ -1,4 +1,9 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import {
+	keepPreviousData,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { api } from "./client";
 import type { ApiError } from "./errors";
 import { longCall as call } from "./longCall";
@@ -23,7 +28,32 @@ import type {
  * request (the seed of the bootstrap is part of it) on data that changes once
  * a day: a request is its own key, a result stays fresh for the session, and
  * nothing is retried, since a refusal of the engine is an answer.
+ *
+ * The strategy, script, report and validation runs take the research family
+ * they are recorded in (`family`, issue 736; null: outside any family, as a
+ * visitor's run). The family is part of the key, and every such run, failed
+ * or not, refreshes the account's families, whose counts it moved.
  */
+
+/** `?family=` when the run is made in a research family. */
+function inFamily(family: string | null) {
+	return family ? { family } : {};
+}
+
+/** After a run in a family: its counts moved, failed runs included. */
+function useRecorded(family: string | null) {
+	const client = useQueryClient();
+	return async <T>(run: () => Promise<T>): Promise<T> => {
+		try {
+			return await run();
+		} finally {
+			if (family)
+				void client.invalidateQueries({
+					queryKey: queryKeys.backtest.families(),
+				});
+		}
+	};
+}
 
 /** What can be backtested, and the build of the engine that runs it. */
 export function useBacktestUniverse() {
@@ -39,56 +69,77 @@ export function useBacktestUniverse() {
 
 /** A strategy with its comparison points, metrics and intervals (null:
  * the universe, which gives the last day of data, is not loaded yet). */
-export function useBacktestStrategy(request: BacktestStrategyRequest | null) {
+export function useBacktestStrategy(
+	request: BacktestStrategyRequest | null,
+	family: string | null = null,
+) {
+	const recorded = useRecorded(family);
 	return useQuery<BacktestStrategy, ApiError>({
-		queryKey: queryKeys.backtest.strategy(request),
+		queryKey: queryKeys.backtest.strategy(request, family),
 		enabled: request != null,
 		staleTime: Infinity,
 		retry: false,
 		placeholderData: keepPreviousData,
 		queryFn: ({ signal }) =>
-			call<BacktestStrategy>(signal, (s) =>
-				api.POST("/api/backtest/strategy", {
-					body: request as BacktestStrategyRequest,
-					signal: s,
-				}),
+			recorded(() =>
+				call<BacktestStrategy>(signal, (s) =>
+					api.POST("/api/backtest/strategy", {
+						params: { query: inFamily(family) },
+						body: request as BacktestStrategyRequest,
+						signal: s,
+					}),
+				),
 			),
 	});
 }
 
 /** A strategy script the user confirmed, run with the strategy route's
  * comparison points (issue 622; null: not run yet). */
-export function useBacktestScript(request: BacktestScriptRequest | null) {
+export function useBacktestScript(
+	request: BacktestScriptRequest | null,
+	family: string | null = null,
+) {
+	const recorded = useRecorded(family);
 	return useQuery<BacktestScript, ApiError>({
-		queryKey: queryKeys.backtest.script(request),
+		queryKey: queryKeys.backtest.script(request, family),
 		enabled: request != null,
 		staleTime: Infinity,
 		retry: false,
 		queryFn: ({ signal }) =>
-			call<BacktestScript>(signal, (s) =>
-				api.POST("/api/backtest/script", {
-					body: request as BacktestScriptRequest,
-					signal: s,
-				}),
+			recorded(() =>
+				call<BacktestScript>(signal, (s) =>
+					api.POST("/api/backtest/script", {
+						params: { query: inFamily(family) },
+						body: request as BacktestScriptRequest,
+						signal: s,
+					}),
+				),
 			),
 	});
 }
 
 /** The strategy report of the same request (quant-backtest B14; null: not
  * asked for). An engine without it answers 501, `report_unavailable`. */
-export function useBacktestReport(request: BacktestStrategyRequest | null) {
+export function useBacktestReport(
+	request: BacktestStrategyRequest | null,
+	family: string | null = null,
+) {
+	const recorded = useRecorded(family);
 	return useQuery<BacktestStrategyReport, ApiError>({
-		queryKey: queryKeys.backtest.report(request),
+		queryKey: queryKeys.backtest.report(request, family),
 		enabled: request != null,
 		staleTime: Infinity,
 		retry: false,
 		placeholderData: keepPreviousData,
 		queryFn: ({ signal }) =>
-			call<BacktestStrategyReport>(signal, (s) =>
-				api.POST("/api/backtest/report", {
-					body: request as BacktestStrategyRequest,
-					signal: s,
-				}),
+			recorded(() =>
+				call<BacktestStrategyReport>(signal, (s) =>
+					api.POST("/api/backtest/report", {
+						params: { query: inFamily(family) },
+						body: request as BacktestStrategyRequest,
+						signal: s,
+					}),
+				),
 			),
 	});
 }
@@ -96,19 +147,24 @@ export function useBacktestReport(request: BacktestStrategyRequest | null) {
 /** A grid of configurations against overfitting (null: not asked for). */
 export function useBacktestValidation(
 	request: BacktestValidationRequest | null,
+	family: string | null = null,
 ) {
+	const recorded = useRecorded(family);
 	return useQuery<BacktestValidation, ApiError>({
-		queryKey: queryKeys.backtest.validation(request),
+		queryKey: queryKeys.backtest.validation(request, family),
 		enabled: request != null,
 		staleTime: Infinity,
 		retry: false,
 		placeholderData: keepPreviousData,
 		queryFn: ({ signal }) =>
-			call<BacktestValidation>(signal, (s) =>
-				api.POST("/api/backtest/validation", {
-					body: request as BacktestValidationRequest,
-					signal: s,
-				}),
+			recorded(() =>
+				call<BacktestValidation>(signal, (s) =>
+					api.POST("/api/backtest/validation", {
+						params: { query: inFamily(family) },
+						body: request as BacktestValidationRequest,
+						signal: s,
+					}),
+				),
 			),
 	});
 }

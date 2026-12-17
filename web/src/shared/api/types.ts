@@ -110,6 +110,9 @@ export type BacktestScript = Schemas["StrategyScriptResponse"];
  * (ADR-012): the package is `quant-trading.promotion.v1`. */
 export type BacktestPromotion = Schemas["PromotionResponse"];
 export type BacktestPromotionCheck = Schemas["PromotionCheck"];
+export type ResearchFamily = Schemas["ResearchFamily"];
+export type LedgerTrial = Schemas["LedgerTrial"];
+export type ReportTrials = Schemas["ReportTrials"];
 
 export type AuthResponse = Schemas["AuthResponse"];
 

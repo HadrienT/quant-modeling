@@ -134,6 +134,29 @@ def test_the_himalaya_keeps_its_measured_unsmoothed_greeks():
     assert "greeks_hard_threshold" in [w.code for w in asked.warnings]
 
 
+def test_only_the_measured_himalaya_bumps_its_hard_adjoint(monkeypatch):
+    # its second order (#744, WP 26 § #744): the engine is told the jumps
+    # were measured only for the library's unsmoothed product priced as the
+    # library prices it -- not when the request asks for fuzzy itself, nor
+    # for a product whose greeks come from a smoothed run
+    seen = []
+    engine = qm.price_script
+
+    def spy(*a, **k):
+        seen.append(k.get("second_order_jumps_measured"))
+        return engine(*a, **k)
+
+    monkeypatch.setattr(ps.qm, "price_script", spy)
+    ps.price_scripted_product(_req("himalaya", second_order=True))
+    assert seen == [True]
+    seen.clear()
+    ps.price_scripted_product(_req("himalaya", fuzzy=False, second_order=True))
+    assert seen == [False]
+    seen.clear()
+    ps.price_scripted_product(_req("altiplano", second_order=True))
+    assert seen and not any(seen)
+
+
 # The scripts as they were before #721: the comparisons of altiplano on
 # levels, the worst-of autocall's flows under `if alive = 1`, the
 # himalaya's -1000 for a removed stock.

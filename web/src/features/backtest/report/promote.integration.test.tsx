@@ -46,6 +46,7 @@ const inFamily: BacktestStrategyReport = {
 		columns: 5,
 		chosen_trial: 4,
 		not_aligned: 0,
+		other_trials: 0,
 		duplicates: 2,
 		up_to: 7,
 		note: "",

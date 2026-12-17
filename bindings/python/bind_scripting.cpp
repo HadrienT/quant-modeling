@@ -252,7 +252,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              const std::vector<double> &forward_times, const std::vector<double> &forwards,
                              const std::vector<double> &forward_dfs,
                              const std::vector<double> &carry_times,
-                             const std::vector<double> &carry_dfs, bool milstein_before_dates)
+                             const std::vector<double> &carry_dfs, bool milstein_before_dates,
+                             bool second_order_jumps_measured)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -664,12 +665,13 @@ static py::dict price_script(const std::string &script, double spot, double rate
                 py::gil_scoped_release release;
                 ScriptedProduct<Real> product(script, ctx, script_settings, fixings);
                 auto sim_model = scripting::make_script_model<Real>(spec);
-                const bool vibrato = product.analysis().spot_comparison && !fuzzy;
+                const bool vibrato =
+                    product.analysis().spot_comparison && !fuzzy && !second_order_jumps_measured;
                 if (device == "cpu" && !vibrato)
                     why = "the second order of this payoff runs on the GPU and the request asked for the CPU";
                 else
                     so = simulate_script_second_order(product, *sim_model, static_cast<std::size_t>(paths),
-                                                      seed_value, why);
+                                                      seed_value, why, second_order_jumps_measured);
             }
             py::dict greeks = out["greeks"].cast<py::dict>();
             if (so)
@@ -961,9 +963,13 @@ void register_scripting(py::module_ &m)
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
           py::arg("forward_dfs") = std::vector<double>{},
           py::arg("carry_times") = std::vector<double>{}, py::arg("carry_dfs") = std::vector<double>{},
-          py::arg("milstein_before_dates") = false,
+          py::arg("milstein_before_dates") = false, py::arg("second_order_jumps_measured") = false,
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
-          "timeline simulation engine. terms_as_parameters: the script's numbers "
+          "timeline simulation engine. second_order_jumps_measured: a hard payoff "
+          "comparing the spot takes the bump on the GPU's hard adjoint for its "
+          "second order (a library product whose jumps were measured to cost that "
+          "adjoint less than its error, # greeks: unsmoothed; WP 26 § #744). "
+          "terms_as_parameters: the script's numbers "
           "are a product's terms (a library product), read as data by the GPU's "
           "compiled kernel so that one kernel serves every set of terms; same bits. "
           "threads: CPU threads of a CPU run "

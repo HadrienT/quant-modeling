@@ -8,6 +8,7 @@ import { formatDuration } from "@/shared/format";
 import { Button } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { chartTheme } from "@/shared/viz";
+import type { RunFamily } from "../family/useResearchFamily";
 import { downloadReport, reportHtml } from "./exportHtml";
 import { humanize, sectionTitle } from "./model";
 import { PromotePanel } from "./PromotePanel";
@@ -56,8 +57,14 @@ function AllOmitted({ report }: { report: BacktestStrategyReport }) {
  * and this view draws them, one panel per section in the engine's order.
  * Asked for when the tab opens: it runs the strategy again with the report.
  */
-export function ReportView({ request }: { request: BacktestStrategyRequest }) {
-	const result = useBacktestReport(request);
+export function ReportView({
+	request,
+	family,
+}: {
+	request: BacktestStrategyRequest;
+	family: RunFamily;
+}) {
+	const result = useBacktestReport(family.ready ? request : null, family.id);
 	const report = result.data;
 	if (result.error)
 		return <ErrorState error={result.error} onRetry={() => result.refetch()} />;

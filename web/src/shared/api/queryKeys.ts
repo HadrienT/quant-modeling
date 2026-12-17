@@ -105,12 +105,21 @@ export const queryKeys = {
 	backtest: {
 		all: () => ["backtest"] as const,
 		universe: () => ["backtest", "universe"] as const,
-		strategy: (request: unknown) => ["backtest", "strategy", request] as const,
-		report: (request: unknown) => ["backtest", "report", request] as const,
-		script: (request: unknown) => ["backtest", "script", request] as const,
+		strategy: (request: unknown, family: string | null = null) =>
+			["backtest", "strategy", request, family] as const,
+		report: (request: unknown, family: string | null = null) =>
+			["backtest", "report", request, family] as const,
+		script: (request: unknown, family: string | null = null) =>
+			["backtest", "script", request, family] as const,
 		task: (id: string | null) => ["backtest", "task", id] as const,
-		validation: (request: unknown) =>
-			["backtest", "validation", request] as const,
+		validation: (request: unknown, family: string | null = null) =>
+			["backtest", "validation", request, family] as const,
+		/** the account's research families (issue 736), and what is under */
+		families: () => ["backtest", "families"] as const,
+		defaultFamily: (user: string | null) =>
+			["backtest", "families", "default", user] as const,
+		familyTrials: (id: string | null) =>
+			["backtest", "families", "trials", id] as const,
 	},
 
 	site: {

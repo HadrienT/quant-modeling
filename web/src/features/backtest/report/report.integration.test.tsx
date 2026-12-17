@@ -9,6 +9,7 @@ import {
 import { queryKeys } from "@/shared/api/queryKeys";
 import fixture from "@/shared/test/backtest-report.fixture.json";
 import { TooltipProvider } from "@/shared/ui";
+import { OUTSIDE_FAMILY } from "../family/useResearchFamily";
 import { reportHtml } from "./exportHtml";
 import { figureValue, intervalText, sectionTitle, unitValue } from "./model";
 import { plots } from "./plots";
@@ -42,13 +43,13 @@ const request: BacktestStrategyRequest = {
 	factor_dataset: "ff3",
 };
 
-function renderView() {
+function renderView(shown: BacktestStrategyReport = report) {
 	const client = makeQueryClient();
-	client.setQueryData(queryKeys.backtest.report(request), report);
+	client.setQueryData(queryKeys.backtest.report(request), shown);
 	return render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider delayDuration={0}>
-				<ReportView request={request} />
+				<ReportView request={request} family={OUTSIDE_FAMILY} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -106,6 +107,51 @@ describe("strategy report view", () => {
 		expect(
 			screen.getAllByText(report.engine.git_sha, { exact: false }).length,
 		).toBeGreaterThan(0);
+	});
+
+	it("states what it counted of its research family (issue 736)", () => {
+		renderView({
+			...report,
+			family: {
+				family_id: "f1",
+				family_name: "Default family",
+				trial_ids: [7],
+				recorded: 7,
+				failed: 1,
+				columns: 1,
+				chosen_trial: 0,
+				not_aligned: 2,
+				other_trials: 1,
+				duplicates: 3,
+				up_to: 7,
+				note: "Research family “Default family”: 7 run(s) recorded.",
+			},
+		});
+		const panel = within(section("validation"));
+		const counts = Object.fromEntries(
+			panel
+				.getAllByRole("term")
+				.map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
+		);
+		expect(counts).toEqual({
+			Recorded: "7",
+			Failed: "1",
+			"Not aligned": "2",
+			"Other windows": "1",
+			Duplicates: "3",
+			Columns: "1",
+		});
+		expect(panel.getByText(/7 run\(s\) recorded/)).toBeInTheDocument();
+		expect(
+			panel.getByText(/holds no other distinct trial on this run's periods/),
+		).toBeInTheDocument();
+	});
+
+	it("says a visitor's run was made outside any family", () => {
+		renderView();
+		expect(
+			within(section("validation")).getByText(/outside a research family/),
+		).toBeInTheDocument();
 	});
 });
 

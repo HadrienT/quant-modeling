@@ -13,6 +13,8 @@ import { ScriptSection } from "./assistant/ScriptSection";
 import { BacktestControls } from "./BacktestControls";
 import { CostPanel } from "./CostPanel";
 import { DataPanel } from "./DataPanel";
+import { FamilyPanel } from "./family/FamilyPanel";
+import { useResearchFamily } from "./family/useResearchFamily";
 import { HedgingSection } from "./HedgingSection";
 import { RiskModelSection } from "./RiskModelSection";
 import { InferencePanel } from "./InferencePanel";
@@ -69,10 +71,13 @@ export default function BacktestPage() {
 	const section: View =
 		VIEWS.find(([v]) => v === search.view)?.[0] ?? "strategy";
 	const last = universe.data?.last ?? "";
+	// Signed in, every run is recorded in a research family (issue 736).
+	const family = useResearchFamily();
 	const result = useBacktestStrategy(
-		universe.data && section === "strategy"
+		universe.data && section === "strategy" && family.ready
 			? strategyRequest(view, last)
 			: null,
+		family.id,
 	);
 	const data = result.data;
 
@@ -104,7 +109,10 @@ export default function BacktestPage() {
 				<RiskModelSection />
 			) : section === "script" ? (
 				universe.data ? (
-					<ScriptSection view={view} last={last} />
+					<>
+						<FamilyPanel choice={family} />
+						<ScriptSection view={view} last={last} family={family} />
+					</>
 				) : (
 					<ChartSkeleton />
 				)
@@ -130,6 +138,7 @@ export default function BacktestPage() {
 							}
 						/>
 					)}
+					<FamilyPanel choice={family} />
 					{result.error ? (
 						<ErrorState error={result.error} onRetry={() => result.refetch()} />
 					) : !data ? (
@@ -161,11 +170,17 @@ export default function BacktestPage() {
 								<InferencePanel data={data} />
 							</TabsContent>
 							<TabsContent value="validation">
-								<ValidationPanel request={validationRequest(view, last)} />
+								<ValidationPanel
+									request={validationRequest(view, last)}
+									family={family}
+								/>
 							</TabsContent>
 							{reportable && (
 								<TabsContent value="report">
-									<ReportView request={strategyRequest(view, last)} />
+									<ReportView
+										request={strategyRequest(view, last)}
+										family={family}
+									/>
 								</TabsContent>
 							)}
 							<TabsContent value="data">

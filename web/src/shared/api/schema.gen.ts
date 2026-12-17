@@ -219,6 +219,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/families/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Default Family
+         * @description The family a signed-in account's runs are recorded in when no other
+         *     is picked: opened on the first call, again after the user closed it, the
+         *     same one otherwise (issue 736). A POST, since it may open a family; the
+         *     listing below never does.
+         */
+        post: operations["backtest_default_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/families/{family_id}": {
         parameters: {
             query?: never;
@@ -2452,6 +2475,11 @@ export interface components {
             family_id: string;
             /** Not Aligned */
             not_aligned: number;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
             /** Recorded */
             recorded: number;
             /** Up To */
@@ -2488,6 +2516,11 @@ export interface components {
              */
             journal_trials: number;
             ledger?: components["schemas"]["DeflatedLedger"] | null;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
             /** Sharpe */
             sharpe: number | null;
             /** Sharpe Deviation */
@@ -2500,6 +2533,11 @@ export interface components {
             source: "family" | "journal";
             /** Trials */
             trials: number;
+            /**
+             * Variance Trials
+             * @default 0
+             */
+            variance_trials: number;
         };
         /**
          * DeltaBucketRow
@@ -6083,6 +6121,11 @@ export interface components {
             not_aligned: number;
             /** Note */
             note: string;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
             /** Recorded */
             recorded: number;
             /** Trial Ids */
@@ -6100,6 +6143,11 @@ export interface components {
             closed_at: string | null;
             /** Created At */
             created_at: string;
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
             /** Failed */
             failed: number;
             /** Id */
@@ -6564,7 +6612,7 @@ export interface components {
         ScriptAnalysis: {
             /**
              * Fuzzy Self Referencing Flags
-             * @description Flags (variables only ever set to a number) that a fuzzy run tests in the condition of an `if` which also assigns them: smoothed, the reset blends with the flag's own degree, a bias of the order of the width. A flag decided by call() / exercise() alone stays crisp and is not listed.
+             * @description Variables (flags, counters) that a fuzzy run tests, by a discrete comparison, in the condition of an `if` which also assigns them: smoothed, the assignment blends with the variable's own degree, a bias of the order of the width. A variable decided by call() / exercise() alone stays crisp and is not listed.
              */
             fuzzy_self_referencing_flags?: string[];
             /** N Underlyings */
@@ -9696,6 +9744,37 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_default_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1958,6 +1958,11 @@
             "title": "Not Aligned",
             "type": "integer"
           },
+          "other_trials": {
+            "default": 0,
+            "title": "Other Trials",
+            "type": "integer"
+          },
           "recorded": {
             "title": "Recorded",
             "type": "integer"
@@ -2047,6 +2052,11 @@
               }
             ]
           },
+          "other_trials": {
+            "default": 0,
+            "title": "Other Trials",
+            "type": "integer"
+          },
           "sharpe": {
             "anyOf": [
               {
@@ -2080,6 +2090,11 @@
           },
           "trials": {
             "title": "Trials",
+            "type": "integer"
+          },
+          "variance_trials": {
+            "default": 0,
+            "title": "Variance Trials",
             "type": "integer"
           }
         },
@@ -10581,6 +10596,11 @@
             "title": "Note",
             "type": "string"
           },
+          "other_trials": {
+            "default": 0,
+            "title": "Other Trials",
+            "type": "integer"
+          },
           "recorded": {
             "title": "Recorded",
             "type": "integer"
@@ -10644,6 +10664,11 @@
           "created_at": {
             "title": "Created At",
             "type": "string"
+          },
+          "default": {
+            "default": false,
+            "title": "Default",
+            "type": "boolean"
           },
           "failed": {
             "title": "Failed",
@@ -11643,7 +11668,7 @@
         "description": "Structural facts read off the script that decide which model dynamics\nits price depends on -- never a numerical estimate.",
         "properties": {
           "fuzzy_self_referencing_flags": {
-            "description": "Flags (variables only ever set to a number) that a fuzzy run tests in the condition of an `if` which also assigns them: smoothed, the reset blends with the flag's own degree, a bias of the order of the width. A flag decided by call() / exercise() alone stays crisp and is not listed.",
+            "description": "Variables (flags, counters) that a fuzzy run tests, by a discrete comparison, in the condition of an `if` which also assigns them: smoothed, the assignment blends with the variable's own degree, a bias of the order of the width. A variable decided by call() / exercise() alone stays crisp and is not listed.",
             "items": {
               "type": "string"
             },
@@ -18888,6 +18913,56 @@
           }
         },
         "summary": "Backtest Open Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/default": {
+      "post": {
+        "description": "The family a signed-in account's runs are recorded in when no other\nis picked: opened on the first call, again after the user closed it, the\nsame one otherwise (issue 736). A POST, since it may open a family; the\nlisting below never does.",
+        "operationId": "backtest_default_family",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Default Family",
         "tags": [
           "backtest"
         ]

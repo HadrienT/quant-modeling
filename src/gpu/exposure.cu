@@ -9,6 +9,7 @@
 #include <thrust/sort.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -71,6 +72,35 @@ namespace quantModeling::gpu
                     detail::check(cudaMalloc(&ptr_, count * sizeof(T)), "cudaMalloc");
             }
 
+            T *ptr_ = nullptr;
+        };
+
+        /// Pinned host memory mapped into every device's address space
+        /// (portable): two cards without peer access exchange through it
+        /// by DMA, queued on their streams (#753).
+        template <class T>
+        class MappedHostArray
+        {
+          public:
+            explicit MappedHostArray(std::size_t count)
+            {
+                if (count > 0)
+                    detail::check(cudaHostAlloc(reinterpret_cast<void **>(&ptr_), count * sizeof(T),
+                                                cudaHostAllocMapped | cudaHostAllocPortable),
+                                  "cudaHostAlloc");
+            }
+            ~MappedHostArray()
+            {
+                if (ptr_ != nullptr)
+                    cudaFreeHost(ptr_);
+            }
+            MappedHostArray(const MappedHostArray &) = delete;
+            MappedHostArray &operator=(const MappedHostArray &) = delete;
+
+            /// The host address, which unified addressing lets kernels read.
+            T *get() const { return ptr_; }
+
+          private:
             T *ptr_ = nullptr;
         };
 
@@ -715,6 +745,10 @@ namespace quantModeling::gpu
         __global__ void __launch_bounds__(L::kThreadsPerBlock) wrong_way_pass_kernel(WrongWayPass w)
         {
             const int S = w.subsets;
+            // Every subset solved: an iteration queued past convergence
+            // leaves the partials as they are (#753).
+            if (w.params[5 * S] != 0.0)
+                return;
             const uint64_t s = blockIdx.x / w.blocks, lb = blockIdx.x % w.blocks;
             const Real *e = w.e + s * static_cast<uint64_t>(w.n) * w.share;
             Real *q = w.q + s * w.share;
@@ -760,6 +794,136 @@ namespace quantModeling::gpu
                     w.out[blockIdx.x * 3 + c] = tree[c][0];
         }
 
+        /// The calibration's devices: card 0 folds every card's partials.
+        constexpr int kMaxWrongWayDevices = 8;
+
+        /// A fold and step of the root search of every subset, on card 0
+        /// (#753): the cards' partials, the date's inputs, and where the
+        /// search keeps its state (read by the host once a round).
+        struct WrongWayFold
+        {
+            const Real *parts[kMaxWrongWayDevices]; ///< each card's partials, card 0's own and the copies
+            uint64_t blocks[kMaxWrongWayDevices];
+            int n_parts;
+            int subsets;
+            Real count;  ///< paths
+            Real target; ///< the market survival at the date
+            Real dt;
+            bool newton;
+            Real *params; ///< card 0's: [3S, 4S) k1 = exp(c) dt, [5S] every subset done
+            Real *mirror; ///< the same in mapped host memory, for the other cards (null on one card)
+            Real *state;  ///< [0, S) c, [S, 2S) lo, [2S, 3S) hi, [3S, 4S) done, [4S, 5S) error, [5S] all done
+        };
+
+        /// Bracket of the CPU's bisection, wrong_way_survival(): [-80, 80].
+        constexpr Real kWrongWayLow = -80.0, kWrongWayHigh = 80.0;
+
+        /// Newton passes queued between two reads of the search's state:
+        /// Newton takes 3 to 5 a date (#281), so a date is one round.
+        constexpr int kWrongWayRound = 8;
+
+        /// The partials of a pass folded in block order, card by card (the
+        /// same bits as the host's fold of #281 and on one card or two), then
+        /// the host's step of the root search, one subset per thread: after
+        /// the first pass of a date the bracket check and the start, after a
+        /// Newton pass the step, kept in the bracket. Writes the next pass's
+        /// k1 and whether every subset is done.
+        __global__ void wrong_way_fold_kernel(WrongWayFold f)
+        {
+            const int S = f.subsets;
+            if (f.newton && f.params[5 * S] != 0.0)
+                return;
+            Real *c = f.state, *lo = f.state + S, *hi = f.state + 2 * S, *done = f.state + 3 * S,
+                 *error = f.state + 4 * S;
+            for (int s = threadIdx.x; s < S; s += blockDim.x)
+            {
+                Real sums[3] = {0.0, 0.0, 0.0};
+                for (int k = 0; k < f.n_parts; ++k)
+                    for (uint64_t b = 0; b < f.blocks[k]; ++b)
+                        for (int m = 0; m < 3; ++m)
+                            sums[m] = __dadd_rn(sums[m], f.parts[k][(static_cast<uint64_t>(s) * f.blocks[k] + b) * 3 + m]);
+                if (!f.newton)
+                {
+                    const Real at_low = __ddiv_rn(sums[0], f.count), at_high = __ddiv_rn(sums[2], f.count);
+                    error[s] = at_low < f.target || at_high > f.target ? 1.0 : 0.0;
+                    lo[s] = kWrongWayLow;
+                    hi[s] = kWrongWayHigh;
+                    done[s] = 0.0;
+                    // The start: every path at the mean tilt, Σ q exp(-k t̄)
+                    // = S N. By Jensen's inequality it is below the root.
+                    const Real mean_tilt = __ddiv_rn(sums[1], sums[0]);
+                    const Real guess = log(__ddiv_rn(log(__ddiv_rn(at_low, f.target)), __dmul_rn(mean_tilt, f.dt)));
+                    c[s] = isfinite(guess) && guess > kWrongWayLow && guess < kWrongWayHigh ? guess : 0.0;
+                }
+                else if (done[s] == 0.0)
+                {
+                    const Real g = __dsub_rn(__ddiv_rn(sums[0], f.count), f.target),
+                               slope = __ddiv_rn(sums[1], f.count);
+                    // The CPU's bisection: priced(c) > target moves lo.
+                    (g > 0.0 ? lo[s] : hi[s]) = c[s];
+                    if (g == 0.0 || fabs(g) <= __dmul_rn(2.0 * DBL_EPSILON, f.target))
+                        done[s] = 1.0; // the root, to the rounding of the sum
+                    else
+                    {
+                        Real next = __dadd_rn(c[s], __ddiv_rn(g, slope));
+                        if (!(slope > 0.0) || !(next > lo[s] && next < hi[s]))
+                            next = __dmul_rn(0.5, __dadd_rn(lo[s], hi[s]));
+                        if (fabs(__dsub_rn(next, c[s])) <= __dmul_rn(1e-13, fmax(1.0, fabs(c[s]))) ||
+                            __dsub_rn(hi[s], lo[s]) <= 1e-13)
+                            done[s] = 1.0;
+                        c[s] = next;
+                    }
+                }
+                f.params[3 * S + s] = __dmul_rn(exp(c[s]), f.dt);
+                if (f.mirror != nullptr)
+                    f.mirror[3 * S + s] = f.params[3 * S + s];
+            }
+            __syncthreads();
+            if (threadIdx.x == 0)
+            {
+                bool all = true;
+                for (int s = 0; s < S; ++s)
+                    all = all && done[s] != 0.0;
+                f.params[5 * S] = all ? 1.0 : 0.0;
+                f.state[5 * S] = f.params[5 * S];
+                if (f.mirror != nullptr)
+                    f.mirror[5 * S] = f.params[5 * S];
+            }
+        }
+
+        /// The first pass's parameters of date i on card 0: the scale and
+        /// top of the date before (to step the survivals), this date's top,
+        /// k1 and k2 at the bracket's ends; and the flag cleared.
+        __global__ void wrong_way_prepare_kernel(Real *params, Real *mirror, const Real *scale, const Real *top,
+                                                 int S, int n, int i, Real k_low, Real k_high)
+        {
+            for (int s = threadIdx.x; s < S; s += blockDim.x)
+            {
+                const size_t row = static_cast<size_t>(s) * n;
+                params[s] = i > 0 ? scale[row + i - 1] : 0.0;
+                params[S + s] = i > 0 ? top[row + i - 1] : 0.0;
+                params[2 * S + s] = top[row + i];
+                params[3 * S + s] = k_low;
+                params[4 * S + s] = k_high;
+            }
+            if (threadIdx.x == 0)
+                params[5 * S] = 0.0;
+            if (mirror != nullptr)
+            {
+                __syncthreads();
+                for (int j = threadIdx.x; j <= 5 * S; j += blockDim.x)
+                    mirror[j] = params[j];
+            }
+        }
+
+        /// The date's solved scale exp(c) dt into the table the netting
+        /// set's launch steps the survivals on.
+        __global__ void wrong_way_store_kernel(const Real *params, Real *scale, int S, int n, int i)
+        {
+            for (int s = threadIdx.x; s < S; s += blockDim.x)
+                scale[static_cast<size_t>(s) * n + i] = params[3 * S + s];
+        }
+
         /// What the netting set's launch needs of the calibration: per subset
         /// and grid date, the scale exp(c_i) Δt_i and top_i, [s * n + i];
         /// a_i = c_i - top_i of the netting set.
@@ -783,10 +947,15 @@ namespace quantModeling::gpu
             WrongWayShare(int dev, uint64_t first_block, uint64_t last_block, std::size_t paths, std::size_t S,
                           std::size_t n)
                 : device(dev), first(first_block), last(last_block), share(paths), on(dev), e(S * n * paths),
-                  q(S * paths), params(5 * S), out(std::max(S * n, 3 * S) * (last_block - first_block))
+                  q(S * paths), params(5 * S + 1), out(std::max(S * n, 3 * S) * (last_block - first_block))
             {
+                detail::check(cudaEventCreateWithFlags(&done, cudaEventDisableTiming), "cudaEventCreate");
             }
-            ~WrongWayShare() { cudaSetDevice(device); } // the arrays are freed after, on their device
+            ~WrongWayShare()
+            {
+                cudaSetDevice(device); // the arrays are freed after, on their device
+                cudaEventDestroy(done);
+            }
             WrongWayShare(const WrongWayShare &) = delete;
             WrongWayShare &operator=(const WrongWayShare &) = delete;
 
@@ -795,6 +964,7 @@ namespace quantModeling::gpu
             std::size_t share;
             OnDevice on;
             DeviceArray<Real> e, q, params, out;
+            cudaEvent_t done = nullptr; ///< recorded after this card's last queued step
         };
 
         /**
@@ -802,8 +972,9 @@ namespace quantModeling::gpu
          * solved on the devices on all the paths (#281, end of lot G8).
          *
          * The exponents b V of every path, subset and grid date stay on the
-         * devices; date by date, the host folds the logical blocks' partial
-         * sums in block order (the same bits on one card or two) and solves
+         * devices; date by date, card 0 folds the logical blocks' partial
+         * sums in block order, card by card (the same bits on one card or
+         * two: the other cards' partials are copied to it), and solves
          *
          *   mean over paths of q_{i-1} exp(-exp(c) Δt exp(b V - top)) = S(t_i)
          *
@@ -811,6 +982,15 @@ namespace quantModeling::gpu
          * CPU's bisection, falling back on bisection when a step leaves it:
          * the CPU needs about 50 passes over the paths per date, Newton 3 to
          * 5. The bracket's ends refuse what the CPU refuses, with its words.
+         *
+         * The search's steps run on card 0 too (#753): a date's passes, the
+         * copies between the cards and the folds are queued without a host
+         * synchronisation, in rounds of kWrongWayRound Newton passes that do
+         * nothing once every subset is solved, and the host reads the
+         * search's state once a date (once a round). With one host round
+         * trip per pass, ~1,200 for 198 dates, a card busy with other
+         * processes made each tiny pass wait for a time slice: 0.23 s quiet,
+         * 2.4-3.2 s shared.
          */
         WrongWayTables solve_wrong_way(const ExposureGpuRequest &req, const NettingSetGpuRequest &netting,
                                        std::size_t S)
@@ -888,36 +1068,90 @@ namespace quantModeling::gpu
                         top[row] = std::max(top[row], partial[row * blocks + b]);
             }
 
-            // One pass on every device, the partials folded in block order.
-            std::vector<Real> params(5 * S, 0.0), sums(3 * S);
-            const auto pass = [&](int date, bool advance, bool newton)
+            // Card 0 holds the search: the tops and solved scales of every
+            // (subset, date), the search's state, and the other cards'
+            // partials copied to it pass by pass.
+            if (shares.size() > static_cast<std::size_t>(kMaxWrongWayDevices))
+                throw GpuUnavailable("exposure on GPU: wrong-way risk on more than " +
+                                     std::to_string(kMaxWrongWayDevices) + " cards");
+            WrongWayShare &zero = *shares.front();
+            detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
+            std::size_t gathered = 0;
+            for (std::size_t k = 1; k < shares.size(); ++k)
+                gathered += 3 * S * (shares[k]->last - shares[k]->first);
+            const DeviceArray<Real> top_on_card(top), state(5 * S + 1), scale(S * n);
+            // The two cards share no peer access on this server (nvidia-smi
+            // topo: "SYS", peer-to-peer "not supported"), and a peer copy then
+            // goes through a host buffer the driver synchronises: the
+            // exchange is pinned host memory, written and read by DMA queued
+            // on each card's stream, the partials read in place by the fold.
+            const bool several = shares.size() > 1;
+            const MappedHostArray<Real> gather(gathered), mirror(several ? 5 * S + 1 : 0);
+            WrongWayFold fold{};
+            fold.n_parts = static_cast<int>(shares.size());
+            fold.subsets = static_cast<int>(S);
+            fold.count = static_cast<Real>(N);
+            fold.params = zero.params.get();
+            fold.mirror = mirror.get();
+            fold.state = state.get();
+            for (std::size_t k = 0, at = 0; k < shares.size(); ++k)
             {
-                for (const auto &sh : shares)
+                fold.blocks[k] = shares[k]->last - shares[k]->first;
+                fold.parts[k] = k == 0 ? zero.out.get() : gather.get() + at;
+                if (k > 0)
+                    at += 3 * S * fold.blocks[k];
+            }
+            const unsigned search_threads = static_cast<unsigned>(std::min<std::size_t>(1024, (S + 31) / 32 * 32));
+
+            // Card 0's parameters (mirrored in host memory by its last queued
+            // kernel) to the other cards; a card's next pass waits for them.
+            const auto broadcast = [&]
+            {
+                if (!several)
+                    return;
+                detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
+                detail::check(cudaEventRecord(zero.done, 0), "cudaEventRecord");
+                for (std::size_t k = 1; k < shares.size(); ++k)
                 {
-                    detail::check(cudaSetDevice(sh->device), "cudaSetDevice");
-                    detail::check(cudaMemcpy(sh->params.get(), params.data(), params.size() * sizeof(Real),
-                                             cudaMemcpyHostToDevice),
-                                  "cudaMemcpy");
-                    WrongWayPass w{sh->e.get(), sh->q.get(), sh->share, static_cast<int>(n), date, advance, newton,
-                                   sh->params.get(), static_cast<int>(S), sh->last - sh->first, sh->out.get()};
-                    wrong_way_pass_kernel<<<static_cast<unsigned>(S * (sh->last - sh->first)), L::kThreadsPerBlock>>>(w);
+                    WrongWayShare &sh = *shares[k];
+                    detail::check(cudaSetDevice(sh.device), "cudaSetDevice");
+                    detail::check(cudaStreamWaitEvent(0, zero.done, 0), "cudaStreamWaitEvent");
+                    detail::check(cudaMemcpyAsync(sh.params.get(), mirror.get(), (5 * S + 1) * sizeof(Real),
+                                                  cudaMemcpyHostToDevice, 0),
+                                  "cudaMemcpyAsync");
+                }
+            };
+            // One pass on every card; the other cards' partials go to host memory and
+            // card 0 folds them with the search's step: queued, no host synchronisation.
+            const auto pass = [&](int date, bool advance, bool newton, Real target, Time dt)
+            {
+                for (std::size_t k = 0; k < shares.size(); ++k)
+                {
+                    WrongWayShare &sh = *shares[k];
+                    detail::check(cudaSetDevice(sh.device), "cudaSetDevice");
+                    WrongWayPass w{sh.e.get(),          sh.q.get(),         sh.share, static_cast<int>(n),
+                                   date,                advance,            newton,   sh.params.get(),
+                                   static_cast<int>(S), sh.last - sh.first, sh.out.get()};
+                    wrong_way_pass_kernel<<<static_cast<unsigned>(S * (sh.last - sh.first)), L::kThreadsPerBlock>>>(w);
                     detail::check(cudaGetLastError(), "kernel launch");
+                    if (k > 0)
+                    {
+                        detail::check(cudaMemcpyAsync(const_cast<Real *>(fold.parts[k]), sh.out.get(),
+                                                      3 * S * fold.blocks[k] * sizeof(Real), cudaMemcpyDeviceToHost,
+                                                      0),
+                                      "cudaMemcpyAsync");
+                        detail::check(cudaEventRecord(sh.done, 0), "cudaEventRecord");
+                    }
                 }
-                std::fill(sums.begin(), sums.end(), 0.0);
-                std::vector<Real> partial;
-                for (const auto &sh : shares)
-                {
-                    detail::check(cudaSetDevice(sh->device), "cudaSetDevice");
-                    const uint64_t blocks = sh->last - sh->first;
-                    partial.resize(3 * S * blocks);
-                    detail::check(cudaMemcpy(partial.data(), sh->out.get(), partial.size() * sizeof(Real),
-                                             cudaMemcpyDeviceToHost),
-                                  "cudaMemcpy");
-                    for (std::size_t s = 0; s < S; ++s)
-                        for (uint64_t b = 0; b < blocks; ++b)
-                            for (int c = 0; c < 3; ++c)
-                                sums[3 * s + c] += partial[(s * blocks + b) * 3 + c];
-                }
+                detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
+                for (std::size_t k = 1; k < shares.size(); ++k)
+                    detail::check(cudaStreamWaitEvent(0, shares[k]->done, 0), "cudaStreamWaitEvent");
+                fold.target = target;
+                fold.dt = dt;
+                fold.newton = newton;
+                wrong_way_fold_kernel<<<1, search_threads>>>(fold);
+                detail::check(cudaGetLastError(), "kernel launch");
+                broadcast();
             };
 
             // Every survival starts at 1.
@@ -937,79 +1171,56 @@ namespace quantModeling::gpu
             out.scale.assign(S * n, 0.0);
             out.top = top;
             out.a.assign(n, 0.0);
-            const Real count = static_cast<Real>(N);
-            constexpr Real kLow = -80.0, kHigh = 80.0;
-            std::vector<Real> c(S), lo(S), hi(S);
-            std::vector<char> done(S);
+            std::vector<Real> status(5 * S + 1);
             Time last = 0.0;
             for (std::size_t i = 0; i < n; ++i)
             {
                 const Time dt = netting.times[i] - last;
                 last = netting.times[i];
                 const Real target = netting.survival_target[i];
-                // The scale and top of the date before, to step the paths on.
-                for (std::size_t s = 0; s < S; ++s)
+                // The scale and top of the date before, to step the paths on,
+                // and the bracket's ends for the first pass.
+                detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
+                wrong_way_prepare_kernel<<<1, search_threads>>>(zero.params.get(), mirror.get(), scale.get(),
+                                                                top_on_card.get(),
+                                                                static_cast<int>(S), static_cast<int>(n),
+                                                                static_cast<int>(i), std::exp(kWrongWayLow) * dt,
+                                                                std::exp(kWrongWayHigh) * dt);
+                detail::check(cudaGetLastError(), "kernel launch");
+                broadcast();
+                pass(static_cast<int>(i), i > 0, false, target, dt);
+                // At most 100 Newton passes, as the host's search had; the
+                // host reads the state once a round.
+                for (int iterations = 0, round = 0; iterations < 100; ++round)
                 {
-                    params[s] = i > 0 ? out.scale[s * n + i - 1] : 0.0;
-                    params[S + s] = i > 0 ? top[s * n + i - 1] : 0.0;
-                    params[2 * S + s] = top[s * n + i];
-                    params[3 * S + s] = std::exp(kLow) * dt;
-                    params[4 * S + s] = std::exp(kHigh) * dt;
-                }
-                pass(static_cast<int>(i), i > 0, false);
-                for (std::size_t s = 0; s < S; ++s)
-                {
-                    const Real at_low = sums[3 * s] / count, at_high = sums[3 * s + 2] / count;
-                    if (at_low < target || at_high > target)
-                        throw InvalidInput(
-                            "wrong-way risk: no hazard level gives the market survival at t=" +
-                            std::to_string(netting.times[i]) +
-                            " (the survival curve rises there, or b is so large that the default "
-                            "probability of the period would sit on a handful of paths)");
-                    lo[s] = kLow;
-                    hi[s] = kHigh;
-                    done[s] = 0;
-                    // The start: every path at the mean tilt, Σ q exp(-k t̄)
-                    // = S N. By Jensen's inequality it is below the root.
-                    const Real mean_tilt = sums[3 * s + 1] / sums[3 * s];
-                    const Real guess = std::log(std::log(at_low / target) / (mean_tilt * dt));
-                    c[s] = std::isfinite(guess) && guess > kLow && guess < kHigh ? guess : 0.0;
-                }
-                for (int iteration = 0; iteration < 100; ++iteration)
-                {
-                    bool all = true;
-                    for (std::size_t s = 0; s < S; ++s)
-                    {
-                        all = all && done[s];
-                        params[3 * S + s] = std::exp(c[s]) * dt;
-                    }
-                    if (all)
+                    const int passes = std::min(kWrongWayRound, 100 - iterations);
+                    for (int p = 0; p < passes; ++p)
+                        pass(static_cast<int>(i), false, true, target, dt);
+                    iterations += passes;
+                    detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
+                    detail::check(cudaMemcpy(status.data(), state.get(), status.size() * sizeof(Real),
+                                             cudaMemcpyDeviceToHost),
+                                  "cudaMemcpy");
+                    if (round == 0)
+                        for (std::size_t s = 0; s < S; ++s)
+                            if (status[4 * S + s] != 0.0)
+                                throw InvalidInput(
+                                    "wrong-way risk: no hazard level gives the market survival at t=" +
+                                    std::to_string(netting.times[i]) +
+                                    " (the survival curve rises there, or b is so large that the default "
+                                    "probability of the period would sit on a handful of paths)");
+                    if (status[5 * S] != 0.0)
                         break;
-                    pass(static_cast<int>(i), false, true);
-                    for (std::size_t s = 0; s < S; ++s)
-                    {
-                        if (done[s])
-                            continue;
-                        const Real f = sums[3 * s] / count - target, slope = sums[3 * s + 1] / count;
-                        // The CPU's bisection: priced(c) > target moves lo.
-                        (f > 0.0 ? lo[s] : hi[s]) = c[s];
-                        if (f == 0.0 || std::abs(f) <= 2.0 * std::numeric_limits<Real>::epsilon() * target)
-                        {
-                            done[s] = 1; // the root, to the rounding of the sum
-                            continue;
-                        }
-                        Real next = c[s] + f / slope;
-                        if (!(slope > 0.0) || !(next > lo[s] && next < hi[s]))
-                            next = 0.5 * (lo[s] + hi[s]);
-                        if (std::abs(next - c[s]) <= 1e-13 * std::max(1.0, std::abs(c[s])) || hi[s] - lo[s] <= 1e-13)
-                            done[s] = 1;
-                        c[s] = next;
-                    }
                 }
-                for (std::size_t s = 0; s < S; ++s)
-                    out.scale[s * n + i] = std::exp(c[s]) * dt;
-                out.a[i] = c[0] - top[i];
+                wrong_way_store_kernel<<<1, search_threads>>>(zero.params.get(), scale.get(), static_cast<int>(S),
+                                                              static_cast<int>(n), static_cast<int>(i));
+                detail::check(cudaGetLastError(), "kernel launch");
+                out.a[i] = status[0] - top[i];
             }
+            detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
+            detail::check(cudaMemcpy(out.scale.data(), scale.get(), out.scale.size() * sizeof(Real),
+                                     cudaMemcpyDeviceToHost),
+                          "cudaMemcpy");
             return out;
         }
     } // namespace

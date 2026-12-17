@@ -470,6 +470,9 @@ class TrialTable:
     descriptions: list[str]
     ledger: s.DeflatedLedger
     words: str
+    #: Trials of the family on another window: no column, one more in N
+    #: (issue #739).
+    other_trials: int = 0
 
 
 #: (the grid's dates, its returns) → the family's table, or None outside a
@@ -545,6 +548,7 @@ def _journal_deflated(
             source="journal",
             grid_trials=n_grid,
             journal_trials=len(journal),
+            variance_trials=int(deflated["columns"]),
             journal=words,
         ),
         {"journal": value_hash([c.model_dump(mode="json") for c in journal])},
@@ -559,8 +563,11 @@ def _family_deflated(
     takes N, the number of trials, and V[{SR_n}], the variance of their
     Sharpe ratios, from the family's ledger: the engine counts each column
     of the table as one trial and computes V over them (ADR-014: the engine
-    computes no count, it takes the table of every trial)."""
-    deflated = qb.deflated_sharpe(trials.returns)
+    computes no count, it takes the table of every trial). The family's
+    trials on another window have no column: they are handed over as
+    `other_trials`, which adds to N and leaves V that of the columns
+    (issue #739)."""
+    deflated = qb.deflated_sharpe(trials.returns, other_trials=trials.other_trials)
     best_column = int(deflated["best"])
     grid_index = trials.grid_columns[best_column]
     in_grid = sum(1 for g in trials.grid_columns if g is not None)
@@ -580,6 +587,8 @@ def _family_deflated(
             source="family",
             grid_trials=in_grid,
             family_trials=len(trials.grid_columns) - in_grid,
+            other_trials=int(deflated["other_trials"]),
+            variance_trials=int(deflated["columns"]),
             ledger=trials.ledger,
             journal=trials.words,
         ),
