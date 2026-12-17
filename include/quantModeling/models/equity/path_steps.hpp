@@ -553,7 +553,10 @@ namespace quantModeling::mc
         using std::log;
         using std::sqrt;
         // Written in the operations the IR has, in its order (ir_path.cpp's
-        // step block compiles the same expressions for the GPU's kernels).
+        // step block compiles the same expressions for the GPU's kernels,
+        // e^{-kappa dt} and dt^2 / 6 from the step's row). w multiplies by
+        // 1 / vbar rather than divide: the GPU adjoint then takes one
+        // division where it took two (issue #695).
         const double k = h.kappa, th = h.theta, xi = h.xi, rho = h.rho;
         const double ekt = exp(-k * dt);
         const double one_m = 1.0 - ekt;
@@ -623,12 +626,15 @@ namespace quantModeling::mc
         using std::max;
         using std::sqrt;
         // Written in the operations the IR has, in its order (ir_path.cpp's
-        // step block compiles the same expressions for the GPU's kernels).
+        // step block compiles the same expressions for the GPU's kernels,
+        // e^{-kappa dt} and dt^2 / 6 from the step's row). w multiplies by
+        // 1 / vbar rather than divide: the GPU adjoint then takes one
+        // division where it took two (issue #695).
         const T vq = max(v, 0.0);
         const T ekt = exp(-kappa * dt);
         const T m = theta + (vq - theta) * ekt;
         const T vbar = max(0.5 * (vq + m), 1e-14);
-        const T w = (0.5 * vq * dt + kappa * (theta - vq) * (dt * dt / 6.0)) / vbar;
+        const T w = (0.5 * vq * dt + kappa * (theta - vq) * (dt * dt / 6.0)) * (1.0 / vbar);
         const T e = 2.0 * slope * S * rho * xi * w;
         return L * sqrt(max(1.0 + e, 1e-4));
     }
