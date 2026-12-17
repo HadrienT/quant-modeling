@@ -252,7 +252,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              const std::vector<double> &forward_times, const std::vector<double> &forwards,
                              const std::vector<double> &forward_dfs,
                              const std::vector<double> &carry_times,
-                             const std::vector<double> &carry_dfs)
+                             const std::vector<double> &carry_dfs, bool milstein_before_dates)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -312,6 +312,17 @@ static py::dict price_script(const std::string &script, double spot, double rate
     spec.max_dt = max_dt;
     // WP 26 P4b: the Milstein step under local vol (CPU only).
     spec.milstein = milstein;
+    // WP 26 §26.5, #725: Milstein on the steps that reach no date, a step
+    // ending at each of the grid's maturity jumps. One underlying, and not
+    // with the Milstein step everywhere; the route sets it, see below for
+    // early exercise.
+    if (milstein_before_dates && (model != "local_vol" || spots.size() > 1 || milstein))
+        throw InvalidInput("price_script: milstein_before_dates is for model 'local_vol' on one underlying, "
+                           "without milstein");
+    // Early exercise has no multilevel (each level would need its own rule):
+    // it keeps the plain engine's log-Euler, as before #725.
+    spec.milstein_before_dates =
+        milstein_before_dates && !ScriptedProduct<Real>(script, ctx, script_settings, fixings).has_exercise();
     if (variance_scheme != "euler" && variance_scheme != "qe")
         throw InvalidInput("variance_scheme must be 'euler' or 'qe'");
     spec.variance_scheme = variance_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
@@ -375,7 +386,10 @@ static py::dict price_script(const std::string &script, double spot, double rate
     else if (model == "local_vol")
     {
         kind = scripting::ModelKind::LocalVolSurface;
-        model_note = " | model local_vol (" + grid + " surface, " + steps + ")";
+        model_note = " | model local_vol (" + grid + " surface, " + steps +
+                     (spec.milstein_before_dates ? ", Milstein before the dates" : spec.milstein ? ", Milstein"
+                                                                                                 : "") +
+                     ")";
     }
     else if (model == "rough_bergomi")
     {
@@ -941,6 +955,7 @@ void register_scripting(py::module_ &m)
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
           py::arg("forward_dfs") = std::vector<double>{},
           py::arg("carry_times") = std::vector<double>{}, py::arg("carry_dfs") = std::vector<double>{},
+          py::arg("milstein_before_dates") = false,
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. terms_as_parameters: the script's numbers "
           "are a product's terms (a library product), read as data by the GPU's "

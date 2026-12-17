@@ -6576,7 +6576,7 @@ export interface components {
             knock_outs_as_thresholds: boolean;
             /**
              * Milstein
-             * @description model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 §9.2).
+             * @description model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 §26.5); the plain engine stays log-Euler.
              * @default false
              */
             milstein: boolean;
@@ -6935,7 +6935,7 @@ export interface components {
             maturity?: number | null;
             /**
              * Milstein
-             * @description model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 §9.2).
+             * @description model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 §26.5); the plain engine stays log-Euler.
              * @default false
              */
             milstein: boolean;

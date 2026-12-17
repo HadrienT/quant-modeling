@@ -520,6 +520,51 @@ namespace quantModeling
         EXPECT_NEAR(before.value, euler.value, 4.0 * std::hypot(before.std_error, euler.std_error) + 0.05);
     }
 
+    TEST(Mlmc, MilsteinBeforeTheDatesStepsOnAJumpWithinAnHourOfAPoint)
+    {
+        // #725 item 3: three jumps within half an hour of a point of level 0
+        // (monthly steps, T = 1): just before the third step point (the step
+        // ending there read the right column while the fine sub-steps before
+        // the jump read the left one), just after the seventh, and just
+        // before the date. Each gets its own step, shorter than
+        // TIMELINE_EPS, and no point moves.
+        ScriptedProduct<Real> product(kCall, ctx());
+        ScriptModelSpec spec = local_vol(false);
+        auto plain_model = make_script_model<Real>(spec);
+        plain_model->init(product.timeline(), product.defline());
+        const TimeLine level0 = plain_model->sim_timeline();
+        ASSERT_GE(level0.size(), 12u);
+        const double half_hour = 0.5 * TIMELINE_EPS;
+        const std::vector<double> points = {level0[2], level0[6], level0.back()};
+        const std::vector<double> lefts = {points[0] - half_hour, points[1] + half_hour, points[2] - half_hour};
+        spec.K_grid = {50.0, 150.0};
+        spec.T_grid = {};
+        for (const double t : lefts)
+            spec.T_grid.insert(spec.T_grid.end(), {t, t * (1.0 + 1e-9)});
+        const std::vector<double> column = {0.2, 0.4, 0.4, 0.25, 0.25, 0.35};
+        spec.sigma_loc_flat = column;
+        spec.sigma_loc_flat.insert(spec.sigma_loc_flat.end(), column.begin(), column.end());
+        spec.milstein_before_dates = true;
+        auto m = make_script_model<Real>(spec);
+        m->init(product.timeline(), product.defline());
+        const TimeLine &grid = m->sim_timeline();
+        for (const double t : lefts)
+            EXPECT_NE(std::find(grid.begin(), grid.end(), t), grid.end()) << t;
+        for (const double t : level0) // nothing moved
+            EXPECT_NE(std::find(grid.begin(), grid.end(), t), grid.end()) << t;
+        EXPECT_EQ(grid.size(), level0.size() + 3u);
+        EXPECT_EQ(event_indices(grid, product.timeline()).back(), grid.size() - 1);
+
+        const std::vector<long long> n = {1000, 20000, 20000, 20000, 20000};
+        const MlmcResult before = simulate_mlmc_fixed(product, *make_script_model<Real>(spec), n, 37);
+        for (std::size_t l = 1; l < n.size(); ++l)
+            // Rounding only, as MilsteinBeforeTheDatesStepsOnTheMaturityJumps.
+            // With #725's rule ablated (no jump within TIMELINE_EPS of a
+            // point), measured on 2026-12-17: V_l = 16.4, 8.38, 4.18, 2.07 on
+            // levels 1 to 4, halving per level (beta 1).
+            EXPECT_LT(before.levels[l].variance(), 1e-20) << l << before.diagnostics;
+    }
+
     TEST(Mlmc, MilsteinCostGrowsAsEpsToTheMinusTwo)
     {
         // beta = 2 > gamma = 1: the MLMC cost is O(eps^-2) (Giles 2008,
