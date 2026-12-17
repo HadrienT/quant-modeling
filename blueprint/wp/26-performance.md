@@ -2436,6 +2436,52 @@ aside for them is measured again and kept only if it pays.
   Bergomi), and only an FFT would change their order of cost, for at most
   about 12 % of that model's path.
 
+### § #741 — No FMA contraction under `-march=native` (2026-12-17)
+
+The `release` preset (`QM_NATIVE_ARCH=ON`, the benchmarks' build) compiled
+with `-march=native` and GCC's default `-ffp-contract=fast`: on the server's
+CPU, which has FMA, GCC fused `a * b + c` wherever it saw one, and not the
+same way in every inlining context. 11 tests that hold the IR to the
+bytecode's or the hand-written paths' bits failed there
+(`ScriptIr.EveryLibraryScriptComputesTheBytecodesBits`, `ScriptIrPath.*`,
+`ScriptIrExercise.*`; 51 of the 62 `ScriptIr*` / `ScriptBytecode*` tests
+passed). Located from the disassembly of `tests/testScriptIr.cpp`'s object:
+
+- `mc::last_step_black` (`lastStepDigital`, `lastStepPut`, the bytecode's
+  `LastStep`): `d1 = log(F / K) / sd + 0.5 * sd` became one FMA and the put's
+  `K N(-d2) - F N(-d1)` an FMS, while the IR lowers the same formula
+  (`src/scripting/ir.cpp`) into separate operations, each rounded (the
+  phoenix autocall's 10 mismatches, crisp and fuzzy);
+- the local-vol grid's Hermite weights and bilinear time interpolation
+  (`models/equity/path_steps.hpp` 216-221, 311; `scripting/ir_grid.hpp`) and
+  the model steps, inlined in `ir::run_block` and in the hand-written paths
+  with different fusions (the `ScriptIrPath` / `ScriptIrExercise` tests);
+- the fuzzy blends (`degree * a + w1 * c`) happened to fuse the same way in
+  both interpreters.
+
+Compiling `testScriptIr.cpp` alone with `-ffp-contract=off` (library
+unchanged) made the first test pass, which places the cause in the inlined
+header code. **The fix:** `-ffp-contract=off` beside `-march=native`
+(`CMakeLists.txt`, PUBLIC on `quantModeling`), so every operation rounds as
+on the baseline ISA. `std::fma` in the IR would have been the wrong
+direction: production (`-march=x86-64`, the `default` and `cuda` presets,
+the wheel, the image) has no FMA instruction and must not emulate one
+(`utils/fused.hpp`). The `default` / `cuda` flags do not change (checked on
+their `compile_commands.json`: `-march=x86-64` on all 379 commands, no
+`-ffp-contract`), so no production number moves.
+
+**Cost** (release preset, one pinned thread, same machine, before / after
+alternated, three runs; minimum of the runs, a quiet machine):
+`qm_script_cpu_bench 20000` hard 115 / 239 / 581 / 1183 / 54 ms →
+119 / 238 / 606 / 1190 / 57 ms (barrier BS / barrier LV / Asian BS / Asian
+LV / autocall: 0 to +4 %), fuzzy 0 to +4 % as well; `qm_script_ir_adjoint_bench
+20000`: tape and IR adjoint 0 to +5 % on local vol, Black-Scholes and
+Heston within the run-to-run noise; `qm_reference_bench` (the hand-written
+reference paths, P0) +3 to +12 % (barrier BS 4.08 → 4.53 s, Asian BS 11.05
+→ 12.37 s). That is the gain FMA would give on an FMA build, which
+production does not use (§14: the x86-64-v3 wheel was not kept). The
+release preset's timings now measure production's arithmetic.
+
 ## 15. Early exercise in the bytecode (#282, 2026-11-17)
 
 Scripts with `exercise()` / `call()` ran on the tree evaluator only: the
