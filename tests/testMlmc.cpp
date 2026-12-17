@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #include "quantModeling/core/date.hpp"
@@ -476,6 +477,47 @@ namespace quantModeling
         auto b = make_script_model<Real>(spec);
         b->init(barrier.timeline(), barrier.defline());
         EXPECT_FALSE(b->condition_on_fine_half_steps(half, share));
+    }
+
+    // #371 (b): a sigma_loc that jumps in T (build_local_vol_grid's two
+    // columns at each slice of the surface) caps beta at 1 whatever the
+    // scheme. A step reads sigma_loc at its end, so a jump in a coarse
+    // step's first half is read by the coarse step and by the fine path's
+    // second half only: an O(dsigma sqrt h) gap, on the levels where a jump
+    // falls there (about half of a market grid's slices on each level).
+    // Flat in S, the vol is piecewise constant in t and log-Euler is exact
+    // on every step that does not straddle a jump: with a step ending at
+    // each jump (Milstein before the dates), the fine and coarse paths
+    // agree to rounding on every level.
+    TEST(Mlmc, MilsteinBeforeTheDatesStepsOnTheMaturityJumps)
+    {
+        ScriptedProduct<Real> product(kCall, ctx());
+        ScriptModelSpec spec = local_vol(false);
+        // jumps at three maturities: 0.2 -> 0.4 -> 0.25 -> 0.35
+        spec.K_grid = {50.0, 150.0};
+        spec.T_grid = {0.3, 0.3 * (1.0 + 1e-9), 0.47, 0.47 * (1.0 + 1e-9), 0.71, 0.71 * (1.0 + 1e-9)};
+        const std::vector<double> column = {0.2, 0.4, 0.4, 0.25, 0.25, 0.35};
+        spec.sigma_loc_flat = column;
+        spec.sigma_loc_flat.insert(spec.sigma_loc_flat.end(), column.begin(), column.end());
+        const std::vector<long long> n = {1000, 20000, 20000, 20000, 20000};
+        const MlmcResult euler = simulate_mlmc_fixed(product, *make_script_model<Real>(spec), n, 37);
+        spec.milstein_before_dates = true;
+        auto m = make_script_model<Real>(spec);
+        m->init(product.timeline(), product.defline());
+        for (const double left : {0.3, 0.47, 0.71}) // a step ends at each jump's left column
+            EXPECT_NE(std::find(m->sim_timeline().begin(), m->sim_timeline().end(), left), m->sim_timeline().end());
+        const MlmcResult before = simulate_mlmc_fixed(product, *make_script_model<Real>(spec), n, 37);
+        double straddled = 0.0;
+        for (std::size_t l = 1; l < n.size(); ++l)
+        {
+            // Rounding only: measured 1.6e-27 to 1.3e-26 on 2026-12-17,
+            // against log-Euler's 24, 2.7e-27 (no jump in a first half on
+            // level 2), 1.8 and 1.7 on the same draws.
+            EXPECT_LT(before.levels[l].variance(), 1e-20) << l << before.diagnostics;
+            straddled = std::max(straddled, euler.levels[l].variance());
+        }
+        EXPECT_GT(straddled, 1.0) << euler.diagnostics;
+        EXPECT_NEAR(before.value, euler.value, 4.0 * std::hypot(before.std_error, euler.std_error) + 0.05);
     }
 
     TEST(Mlmc, MilsteinCostGrowsAsEpsToTheMinusTwo)
