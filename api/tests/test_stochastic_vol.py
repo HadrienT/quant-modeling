@@ -352,3 +352,32 @@ def test_the_response_carries_the_fits_horizon():
     assert HestonFit(**short["heston"]).horizon == 2.1014
     whole = pricing_service._calibration_of(_curve_market(5.0), fit, "heston")
     assert HestonFit(**whole["heston"]).horizon is None
+
+
+# -- The fit does not read the horizon's flat (r, q) (#719) -------------------
+
+
+@pytest.mark.parametrize("rate, dividend", [(0.05, 0.03), (0.045, 0.0), (0.0, 0.0)])
+def test_the_heston_fit_does_not_depend_on_the_flat_rate_and_dividend(rate, dividend):
+    """store_key leaves the flat (r, q) at the product's horizon out on a
+    curve, so that one calibration serves every horizon: the fit reads them
+    only through the forward its strikes sit at and the discount, and its
+    residuals (model - market) / vega are homogeneous in both, so the
+    implied vols are a function of K / F alone. A discount moved with the
+    carry held (#719's change of the flat rate), the carry moved, none:
+    the same fit to the optimiser's stopping point (measured 2e-7
+    relative on kappa and v0; no paper bounds it, the tolerance is five
+    times that)."""
+    import quantmodeling as qm
+
+    slices = [_slice(t, -0.4, 0.3) for t in (0.25, 0.5, 1.0, 2.0)]
+    fits = []
+    for r, q in ((0.03, 0.01), (rate, dividend)):
+        market = SimpleNamespace(spot=100.0, rate=r, dividend=q, svi_slices=slices)
+        strikes, ttms, vols = sv.heston_targets(market)
+        fits.append(qm.calibrate_heston(strikes, ttms, vols, 100.0, r, q))
+    for key in sv.HESTON_KEYS:
+        assert float(fits[1][key]) == pytest.approx(float(fits[0][key]), rel=1e-6)
+    assert float(fits[1]["iv_rmse"]) == pytest.approx(
+        float(fits[0]["iv_rmse"]), abs=1e-9
+    )

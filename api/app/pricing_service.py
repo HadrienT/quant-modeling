@@ -1091,7 +1091,8 @@ def _on_the_curve(product, terms, S, rate, sigma, T, curve):
         {"label": p["label"], "value": scale * p["value"], "std_error": 0.0}
         for p in v["pillars"]
     ]
-    return r, q, pillars
+    # the dividends' pillars booked on the expiries around them (#719)
+    return r, q, curve.risks_on_expiries(pillars)
 
 
 def _price_rates_on_the_curve(req: ScriptedProductRequest) -> PricingResponse:
@@ -1974,7 +1975,15 @@ def _closed_form_part(
         "spot": c["delta"],
         "rate": c["rho"],
         "div": c["dividend_risk"],
-        **{e["label"]: e["value"] for e in c["pillars"]},
+        # on the expiries, as the Monte Carlo's (#719)
+        **{
+            e["label"]: e["value"]
+            for e in (
+                market.curve.risks_on_expiries(c["pillars"])
+                if market.curve is not None
+                else c["pillars"]
+            )
+        },
         **c["heston"],
         **{name: 0.0 for name in _ZERO_RISKS},
     }
@@ -2491,6 +2500,15 @@ def price_script(
                     run, market, hw_params, hhw_fit, hhw_extra, result, req
                 )
             )
+    if (
+        result.get("risks")
+        and market is not None
+        and market.curve is not None
+        and model in CURVE_MODELS
+    ):
+        # The tape's risks on the dividends' pillars, booked on the market
+        # expiries around them (#719).
+        result["risks"] = market.curve.risks_on_expiries(result["risks"])
     result["warnings"] = (
         _hard_threshold_greeks(req, valuation_date, model, script, fixings)
         + market_warnings

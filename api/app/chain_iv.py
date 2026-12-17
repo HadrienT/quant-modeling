@@ -282,35 +282,6 @@ def extended_by_proxy(
 
 
 @dataclass(frozen=True)
-class ZeroCurve:
-    """A ticker's market discount as a zero rate z(T) = -ln DF(T) / T,
-    linear in T between its expiries and flat beyond them."""
-
-    ttms: Tuple[float, ...]
-    zeros: Tuple[float, ...]
-
-    @staticmethod
-    def of(expiries: Sequence["db.ChainIvExpiry"]) -> "ZeroCurve":
-        points: Dict[float, float] = {}
-        for e in expiries:
-            points.setdefault(e.ttm, -math.log(e.discount) / e.ttm)
-        ttms = tuple(sorted(points))
-        if not ttms:
-            raise ValueError("no accepted expiry to read the discounts from")
-        return ZeroCurve(ttms, tuple(points[t] for t in ttms))
-
-    def zero(self, ttm: float) -> float:
-        i = bisect.bisect_left(self.ttms, ttm)
-        if i == 0:
-            return self.zeros[0]
-        if i == len(self.ttms):
-            return self.zeros[-1]
-        t0, t1 = self.ttms[i - 1], self.ttms[i]
-        z0, z1 = self.zeros[i - 1], self.zeros[i]
-        return z0 + (z1 - z0) * (ttm - t0) / (t1 - t0)
-
-
-@dataclass(frozen=True)
 class MarketCarry:
     """The flat (rate, dividend yield) a product is priced at (WP 31 L6, D1):
     fitted to the market's discount and forward at its horizon T, so that a
@@ -324,10 +295,17 @@ class MarketCarry:
     last pillar. A flat (r, q) product then sees the curve's forward at its
     horizon exactly, where a carry interpolated between expiries missed a
     dividend going ex between the horizon and the next expiry (SPY, 26 bp
-    at one year on 2026-12-16)."""
+    at one year on 2026-12-16).
+
+    The market rate is -ln DF(T) / T on the same curve, DF read as the C++
+    ForwardCurve reads it (MarketCurve.discount: ln DF linear in T between
+    the pillars, the last segment's forward rate past the last, #719): the
+    flat discount is then the curve's to rounding. A zero rate linear in T,
+    flat past the last expiry, missed it by up to 3.5e-3 of the discount
+    past AAPL's last expiry at three years."""
 
     horizon: float
-    market_rate: float  # -ln DF(T) / T
+    market_rate: float  # -ln DF(T) / T, DF the curve's
     carry: float  # ln(F(T) / S) / T
     rate: float
     dividend: float
@@ -347,7 +325,11 @@ class MarketCarry:
         if curve is None:
             curve = MarketCurve.of(expiries, spot, typed_rate)
         c = math.log(curve.forward(spot, horizon) / spot) / horizon
-        z = ZeroCurve.of(expiries).zero(horizon)
+        # The market's discount: a typed rate's curve holds none, so it is
+        # read on the expiries' own (their discounts log-linear, as the
+        # dividends' pillars are placed, so the same DF to rounding).
+        on = curve if curve.discounts else MarketCurve.of(expiries, spot, None)
+        z = -math.log(on.discount(horizon)) / horizon
         r = z if typed_rate is None else float(typed_rate)
         return MarketCarry(horizon, z, c, r, r - c, typed_rate is not None)
 
@@ -513,6 +495,96 @@ class MarketCurve:
         i = bisect.bisect_right(ts, t)
         w = (t - ts[i - 1]) / (ts[i] - ts[i - 1])
         return spot * math.exp((1.0 - w) * y[i - 1] + w * y[i])
+
+    def discount(self, t: float) -> float:
+        """DF(t), as the C++ ForwardCurve::discount reads it on these
+        pillars (DiscountCurve with CurveExtrapolation::FlatForward,
+        src/market/discount_curve.cpp): ln DF linear in t between the
+        pillars, from 0 at t = 0 to the first, and the last segment's
+        forward rate past the last pillar. Needs the market's discounts (a
+        typed rate's curve holds none)."""
+        if not self.discounts:
+            raise ValueError("a typed rate's curve holds no market discount")
+        if t <= 0.0:
+            return 1.0
+        ts = self.times
+        ln = [math.log(d) for d in self.discounts]
+        n = len(ts)
+        if t <= ts[0]:
+            return math.exp(ln[0] * t / ts[0])
+        if t >= ts[-1]:
+            f = -ln[0] / ts[0] if n == 1 else -(ln[-1] - ln[-2]) / (ts[-1] - ts[-2])
+            return self.discounts[-1] * math.exp(-f * (t - ts[-1]))
+        i = bisect.bisect_right(ts, t)
+        w = (t - ts[i - 1]) / (ts[i] - ts[i - 1])
+        return math.exp((1.0 - w) * ln[i - 1] + w * ln[i])
+
+    def expiry_times(self) -> Tuple[float, ...]:
+        """The pillars that are market expiries: every pillar but the two
+        each placed dividend adds (with_dividends)."""
+        placed = set()
+        for t, _d, _delta in self.dividends:
+            i = self.times.index(t)
+            placed.update((i, i + 1))
+        return tuple(t for i, t in enumerate(self.times) if i not in placed)
+
+    def risks_on_expiries(self, risks: Optional[List]) -> Optional[List]:
+        """`risks` ([{label, value, std_error}], the tape's or a closed
+        form's) with the per-pillar rho and dividend risk of the dividends'
+        pillars moved onto the market expiries that bracket them (#719).
+
+        A dividend's two pillars are not market data: with_dividends places
+        their discounts on ln DF linear in T between the expiries t_a and
+        t_b around them, and their forwards on ln F linear in T plus the
+        drops, so a move of an expiry moves them by the interpolation's
+        weight, w = (t - t_a) / (t_b - t_a). The pillar shifts are zero rates
+        and dividend yields (CurveCarry, models/equity/curve_carry.hpp:
+        d ln DF(t_j) = -t_j delta_j), so an expiry's shift moves the
+        dividend pillar's by (1 - w) t_a / t from t_a and w t_b / t from
+        t_b, and the chain rule books its risk there: the Jacobian from the
+        model's sensitivities to the market instruments' (Crepey, Li, Nguyen
+        and Saadeddine 2024, arxiv-2407.18583, §2.3). The two weights sum to
+        one, so every total (rate, div, the sum of the pillars) is
+        unchanged; before the first expiry (t_a = 0, DF = F / S = 1 there)
+        all of it goes to the first.
+
+        A Monte-Carlo std_error of a moved entry is the sum of its parts'
+        (sigma_a + alpha sigma_d): the tape's pillar estimates come from the
+        same paths and the result carries no covariance, so the triangle
+        inequality's bound is the honest one, an upper bound whatever their
+        correlation. Labels as CurveCarry::years writes them (%.10g)."""
+        if not risks or not self.dividends:
+            return risks
+        expiries = self.expiry_times()
+        onto: Dict[str, List[Tuple[str, float]]] = {}
+        for i, t in enumerate(self.times):
+            if t in expiries:
+                continue
+            j = bisect.bisect_right(expiries, t)
+            ta = expiries[j - 1] if j > 0 else 0.0
+            tb = expiries[j]  # dividends past the last expiry are not placed
+            w = (t - ta) / (tb - ta)
+            parts = [(tb, w * tb / t)]
+            if ta > 0.0:
+                parts.insert(0, (ta, (1.0 - w) * ta / t))
+            for kind in ("zero", "div_yield"):
+                onto[f"{kind}[{t:.10g}]"] = [(f"{kind}[{x:.10g}]", a) for x, a in parts]
+        if not any(r["label"] in onto for r in risks):
+            return risks
+        out = [dict(r) for r in risks if r["label"] not in onto]
+        by_label = {r["label"]: r for r in out}
+        for r in risks:
+            for label, a in onto.get(r["label"], ()):
+                target = by_label.get(label)
+                if target is None:
+                    raise ValueError(
+                        f"the risk {r['label']} maps onto {label}, which the "
+                        "result does not list"
+                    )
+                target["value"] += a * r["value"]
+                if "std_error" in target:
+                    target["std_error"] += a * float(r.get("std_error") or 0.0)
+        return out
 
     def key(self) -> List[List[float]]:
         """What a cache key or an audit record keeps of it."""

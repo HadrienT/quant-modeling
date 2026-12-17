@@ -40,10 +40,6 @@ def yld(t):  # no dividend at three months, 3.5 % at two years
 #: are net of it, carried to their expiry.
 T_DIV, DIV = 0.85, 2.0
 DIVIDENDS = [(T_DIV, DIV)]
-#: The curve's pillars: the expiries, and two per dividend a second apart
-#: (chain_iv.MarketCurve.with_dividends), each with its own rho and
-#: dividend risk.
-N_PILLARS = len(TTMS) + 2 * len(DIVIDENDS)
 
 
 def forward(t):
@@ -231,6 +227,33 @@ def test_the_flat_carry_is_the_curves_forward_at_its_horizon(store, horizon):
         assert abs(old / want - 1.0) > 5e-3
 
 
+@pytest.mark.parametrize("horizon", [0.1, 0.75, 0.85, 1.25, 2.0, 3.0, 5.0])
+def test_the_flat_discount_is_the_curves_at_its_horizon(store, horizon):
+    """#719: the flat rate discounts as the C++ ForwardCurve does at the
+    horizon (ln DF linear between the pillars, the last segment's forward
+    rate past the last): before the first expiry, between two, on the
+    dividend, past the last. This store's zero rate is linear in T, so a
+    zero rate interpolated linearly would match at the expiries only, and
+    held flat past two years it is 1e-3 of the discount off at three."""
+    m = ms.local_vol_market("AAA", None, SNAP, horizon)
+    cpp = qm.ForwardCurve(SPOT, *m.curve.key()).discount(horizon)
+    assert math.exp(-m.rate * horizon) == pytest.approx(cpp, rel=1e-12, abs=0.0)
+    assert m.curve.discount(horizon) == pytest.approx(cpp, rel=1e-14, abs=0.0)
+    times, dfs = list(m.curve.times), list(m.curve.discounts)
+    assert qm.discount_factors(times, dfs, [horizon])[0] == pytest.approx(
+        cpp, rel=1e-15, abs=0.0
+    )
+    # A typed rate replaces the discount: the market's stays reported.
+    typed = ms.local_vol_market("AAA", 0.03, SNAP, horizon)
+    assert typed.rate == 0.03
+    assert math.exp(-typed.carry.market_rate * horizon) == pytest.approx(
+        cpp, rel=1e-12, abs=0.0
+    )
+    if horizon == 3.0:
+        flat_zero = -math.log(discount(2.0)) / 2.0
+        assert abs(math.exp(-flat_zero * horizon) / cpp - 1.0) > 1e-3
+
+
 def test_a_typed_rate_discounts_the_curves_forwards(store):
     r = price(SCRIPT, "black_scholes", rate=0.03)
     want = math.exp(-0.03 * 0.25) * forward(0.25) + math.exp(-0.03 * 2.0)
@@ -242,7 +265,10 @@ def test_the_adjoint_risks_split_rho_by_expiry(store):
     risks = {x.label: x.value for x in r.risks}
     zeros = {k: v for k, v in risks.items() if k.startswith("zero[")}
     yields = {k: v for k, v in risks.items() if k.startswith("div_yield[")}
-    assert len(zeros) == N_PILLARS and len(yields) == N_PILLARS
+    # one per market expiry: the dividend's pillars are booked on the
+    # expiries around it (#719)
+    assert sorted(zeros) == sorted(f"zero[{t:.10g}]" for t in TTMS)
+    assert sorted(yields) == sorted(f"div_yield[{t:.10g}]" for t in TTMS)
     assert sum(zeros.values()) == pytest.approx(risks["rate"], rel=1e-9)
     assert sum(yields.values()) == pytest.approx(risks["div"], rel=1e-9)
     # The payment at two years is a zero coupon: -2 DF(2) on its own pillar.
@@ -289,14 +315,15 @@ def test_a_closed_form_between_expiries_is_the_monte_carlos(store, product):
             4 * mc.mc_std_error, 1e-9 * abs(exact.npv)
         )
     # Rho and the dividend risk by pillar: exact, summing to the formula's
-    # rho, on the two pillars around 0.75 y only: the 0.5 y expiry and the
-    # dividend's ex-date, 0.85 y.
+    # rho, on the two pillars around 0.75 y: the 0.5 y expiry and the
+    # dividend's ex-date, 0.85 y, which is booked on the expiries around it,
+    # 0.5 y and 1 y (#719).
     risks = {x.label: x.value for x in exact.risks}
     zeros = {k: v for k, v in risks.items() if k.startswith("zero[")}
-    assert len(zeros) == N_PILLARS and all(x.std_error == 0.0 for x in exact.risks)
+    assert len(zeros) == len(TTMS) and all(x.std_error == 0.0 for x in exact.risks)
     assert sum(zeros.values()) == pytest.approx(exact.greeks.rho, rel=1e-9)
     read = {k for k, v in risks.items() if v != 0.0}
-    assert read == {"zero[0.5]", "zero[0.85]", "div_yield[0.5]", "div_yield[0.85]"}
+    assert read == {"zero[0.5]", "zero[1]", "div_yield[0.5]", "div_yield[1]"}
 
 
 def test_a_typed_rate_keeps_the_curves_forward_in_the_closed_form(store):
