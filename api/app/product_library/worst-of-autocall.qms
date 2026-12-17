@@ -1,6 +1,8 @@
 # title: Worst-of Phoenix autocall
 # category: Multi-asset
 # underlyings: 3
+# eps: 0.05
+# greeks: separate
 # source: Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010
 # summary: The most traded structured product: quarterly coupons while the worst of three stocks is above the coupon barrier, early redemption above the autocall level, capital at risk below the protection barrier at maturity.
 # param: notional = 1000 | amount | Notional
@@ -10,7 +12,12 @@
 # param: protection = 0.6 | percent | Protection barrier at maturity
 #
 # Two years, quarterly observations on the worst performer, no coupon
-# memory.
+# memory. Each flow is paid times `alive` rather than under `if alive = 1`:
+# the same product, and its smoothed greeks (fuzzy) blend the redeemed and
+# the surviving shares of a path as Savine's smoothed barrier does
+# (alive * payoff). Tested in its own condition, a fuzzy flag removes
+# alive^2 * d instead of alive * d at a redemption, which kept part of a
+# redeemed path alive: +18 on the price at a 1 % width (#721).
 
 2027-01-04
     notional = 1000
@@ -25,21 +32,17 @@
 
 schedule(2027-04-05, 2028-10-04, 3M, US, F)
     worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))
-    if alive = 1 then
-        if worst >= autocall then
-            pays notional * (1 + coupon)
-            alive = 0
-        else
-            if worst >= coupon_barrier then pays notional * coupon endIf
-        endIf
+    if worst >= autocall then
+        pays alive * notional * (1 + coupon)
+        alive = 0
+    else
+        if worst >= coupon_barrier then pays alive * notional * coupon endIf
     endIf
 
 2029-01-04
     worst = min(spot(0) / s0, min(spot(1) / s1, spot(2) / s2))
-    if alive = 1 then
-        if worst >= coupon_barrier then
-            pays notional * (1 + coupon)
-        else
-            if worst < protection then pays notional * worst else pays notional endIf
-        endIf
+    if worst >= coupon_barrier then
+        pays alive * notional * (1 + coupon)
+    else
+        if worst < protection then pays alive * notional * worst else pays alive * notional endIf
     endIf

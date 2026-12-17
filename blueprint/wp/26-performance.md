@@ -689,7 +689,8 @@ P0, since a displayed figure must be defensible.
   - **Not covered.** The four multi-asset performance scripts (altiplano,
     himalaya, worst-of autocall, worst-of reverse convertible) have no
     delta to calibrate: their payoff does not depend on today's spot under
-    correlated Black-Scholes.
+    correlated Black-Scholes. (Started today since, they do: measured and
+    smoothed in § #721 below.)
   - **Plumbing.** The API applies the width to a library product's adjoint
     greeks unless the request sets `fuzzy` or `default_eps` itself
     (`pricing_service._price_library_script`). The response's diagnostics
@@ -820,7 +821,7 @@ P0, since a displayed figure must be defensible.
       where the widths run; the widths stay.
   - **Chosen** (before -> after, relative):
     - unchanged: accumulator, barrier reverse convertible, corridor
-      variance swap, ladder call 0.3 % joint; athena autocall, one-touch,
+      variance swap, ladder call 0.3 % joint; athena autocall (5 % since § #743), one-touch,
       twin-win 1 % separate (twin-win's 0.3 % would be joint, but its vega
       bias is 6.8 % there); digital call and put 3 % last-step; double
       no-touch 1 % knock-out (its delta is near zero, -5.1 +- 0.2 per 100
@@ -4372,3 +4373,225 @@ lint; it is left out. The C++ fact can replace #743's
 (the one parser instead of a token scan); tests:
 `tests/testScriptAnalysis.cpp` (`ScriptAnalysis.*Flag*`),
 `api/tests/test_fuzzy_self_referencing_flag.py`.
+
+## § #721 The multi-asset library products' smoothed greeks (2026-12-17)
+
+**Problem.** Altiplano, himalaya, the worst-of autocall and the worst-of
+reverse convertible compare spots with crisp conditions. On the Pricing page
+their adjoint greeks came from the hard run: the pathwise derivative of a
+step is zero, so they missed what the jumps contribute (a
+`greeks_hard_threshold` warning), and #696's second order was refused. The
+one-asset products had their widths since §5; these four were "not
+covered" because they were forward-started then.
+
+**Method.** The one-asset mechanism, not a fork: `# eps:` and `# greeks:` in
+the template, `pricing_service._price_library_script` running `separate`
+(price from the unsmoothed run, greeks and second order from a second run
+smoothed at the width). One change of unit: on several underlyings every
+condition compares **performances** `spot(i) / s_i`, so one width serves
+every asset whatever its price, and the width is eps itself, not eps * s0
+(`Template.on_performances`, `product_templates.template_width`; a template
+that smooths `level * s_i` on several underlyings is refused at load).
+Savine sets the width as "x % of the spot both ways" (*Modern Computational
+Finance*, 2018, §6.3); on a performance that is x % of each asset's initial
+level.
+
+Measured as §5 and #642 did (scratch scripts, not kept: `measure.py`
+captures the `qm.price_script` call the page makes): the Pricing page's
+default requests (AAPL, MSFT, GOOGL; 'auto' = local vol on the three Dupire
+surfaces of 2026-12-16, and correlated Black-Scholes; 20,000 Sobol paths,
+seed as the page), at fixed levels (the first date's fixing held, as the
+page's delta). Reference delta: the central difference of the hard price at
+spot_i +- 1 %; reference vega: asset i's vol (Black-Scholes) or its whole
+local-vol grid (local vol) +- 1 vol point; common draws, multilevel off,
+2^18 points, 8 seeds. Each width: the bias from 4 runs at 2^18 points, the
+noise from 16 page runs (sd over seeds), the delta rmse
+sqrt(bias^2 + noise^2) in % of the reference; the vega bias in % of the
+reference; the smoothed price against the page's unsmoothed price, in page
+errors. The rule is §5's: the width minimising the delta rmse among those
+whose vega bias stays below 5 % (our own line: no paper states one).
+
+**Two script rewrites first, the hard prices unchanged to the bit** (checked
+on every page request, and by `api/tests/test_multi_asset_smoothing.py`):
+- *Altiplano* compared spots to levels (`spot(0) < barrier * s0`): at a
+  width of 0.01 that smoothed nothing on a $300 stock. Now `spot(0) / s0 <
+  barrier`.
+- *Worst-of autocall*: its flows sat under `if alive = 1` and set `alive =
+  0` inside. Smoothed, the `if`'s degree is `alive * d`, so a redemption
+  removes `alive^2 d` instead of `alive d` and leaves part of a redeemed
+  path alive: a price bias of the **order of the width** (+1.9, +5.6, +18,
+  +51 at 0.1, 0.3, 1, 3 %, Black-Scholes, 16 paired seeds), against the
+  width's square for a correct blend. Now every flow is paid times
+  `alive`, as Savine's smoothed barrier multiplies its payoff by `alive`
+  (§6.3): -0.005, +0.02, +0.06, +0.45. The same pattern in the one-asset
+  athena autocall: #743 (+2.9 at 1 % against +0.03 rewritten; fixed in § #743).
+- *Himalaya*: a removed stock's performance was -1000, so a smoothed
+  removal moved it by 1000 times its degree. Now `in_i * performance` (0
+  for a removed stock, below any remaining one).
+
+**Measured** (2026-12-17, V100s shared). Delta rmse per asset (%), vega bias
+per asset (% of the reference, or absolute where the reference is near 0):
+
+| product | model | hard (before) | 0.3 % | 1 % | 2 % | 3 % | 5 % | 7 % |
+|---|---|---|---|---|---|---|---|---|
+| worst-of autocall | BS | delta 89/84/82; vega +82/+74/+70 % | 15/9/11; +0.4/+0.3/+0.4 % | 7.1/5.1/5.8; +0.2/0.0/+0.5 % | 4.3/3.6/3.1; +0.3/+0.4/+0.4 % | 3.0/2.3/2.3; +0.9/+0.8/+0.6 % | **3.0/1.9/1.7; +2.5/+2.1/+1.9 %** | 2.8/1.9/1.1; +4.7/+4.0/+3.5 % |
+| worst-of autocall | LV | 77/75/76; +79/+67/+70 % | 20/14/8; -0.6/0.0/-1.2 % | 11/7.0/6.2; +0.9/+0.1/+0.3 % | 5.8/4.5/4.1; +1.1/0.0/+0.1 % | 5.9/3.5/3.8; +1.4/+0.3/+0.6 % | **3.9/2.9/2.9; +2.4/+0.8/+1.7 %** | 3.1/2.5/2.4; +3.8/+1.5/+3.0 % |
+| worst-of reverse convertible | BS | 78/73/71; +78/+72/+70 % | 14/7.3/6.3; +1.1/-1.3/-1.0 % | **5.5/3.4/4.8; -0.2/-0.3/+0.1 %** | 6.7/4.7/4.3; -0.4/+0.3/+0.9 % | 10/5.7/4.4; -2.5/+0.8/+1.8 % | 20/7.5/5.5; -6.8/+2.8/+4.3 % | |
+| worst-of reverse convertible | LV | 50/53/51; +59/+54/+52 % | 14/7.7/8.9; -0.3/-1.3/-0.2 % | **7.0/4.2/5.0; +0.1/+0.6/+0.1 %** | 5.7/4.6/4.8; -1.5/+1.4/+1.1 % | 4.6/3.6/3.6; -2.0/+1.7/+2.5 % | 6.2/3.0/2.4; -3.8/+3.5/+4.1 % | |
+| altiplano | BS (vega ref 10/7.4/7.4) | 17/21/21; +22.6/+25.6/+24.7 | 9.4/6.6/7.9; -0.8/-0.5/+0.5 | **5.3/3.6/3.5; -0.1/-0.6/+0.1** | 3.4/2.8/2.7; +1.6/+1.1/+1.3 | 2.3/2.1/2.8; +3.4/+3.2/+3.1 | 2.0/2.3/1.9; +8.6/+8.6/+8.8 | |
+| altiplano | LV (vega ref -1.5/3.0/3.0) | 19/32/26; +30.4/+24.9/+22.4 | 12/19/15; +0.2/-2.3/-3.3 | **6.6/17/9.2; +0.2/-1.9/-3.1** | 4.6/18/8.5; +0.5/-1.4/-2.2 | 3.9/17/7.7; +1.9/0.0/-1.3 | 2.2/17/7.1; +5.4/+3.4/+2.3 | |
+
+(altiplano's vega reference is the cancelling sum of a basket call's and the
+barrier's; its bias is given in vega units, next to one page run's vega
+noise: 6.4/3.8/4.1 under Black-Scholes and 6.5/41/16 under local vol at 1 %.)
+
+**Chosen** (`# greeks: separate` for all three: the task keeps the price
+from the unsmoothed run, and the smoothed prices move by -1.7 (worst-of
+reverse convertible, local vol, 1 %) and +2.1 (worst-of autocall,
+Black-Scholes, 5 %) page errors):
+- **worst-of autocall 5 %.** 7 % is the rule's optimum under both models
+  (0.3-0.6 point of delta rmse better), but its vega bias under
+  Black-Scholes, 4.7 +- 0.1 %, sits on the 5 % line: 5 % keeps half of it
+  (2.5 %). 10 %: vega +9 %.
+- **worst-of reverse convertible 1 %.** 2 % and 3 % are better under local
+  vol (5.1, 4.0 rms) and worse under Black-Scholes (5.3, 7.2, the delta
+  bias growing to 8.5 % on asset 0); 1 % is the best compromise of the two
+  (5.5 and 4.6 rms), its biases below 1.1 %.
+- **altiplano 1 %.** Wider widths lower the delta rmse, but the vega bias
+  under Black-Scholes reaches 15-17 % of the reference at 2 % (+1.1 to +1.6
+  for a vega of 7-10); at 1 % it is 0.1-0.6 +- 0.9. Under local vol MSFT's
+  delta noise (17 %) is the local-vol adjoint's own, the same unsmoothed
+  (18 %) and at every width.
+- **himalaya: no width** (`# greeks: unsmoothed`, a new mode for eps-less
+  templates). Its only jump is which of two tied best performers is
+  frozen: swapping two equal performances moves the payoff by an amount of
+  either sign, so the hard adjoint misses little (Black-Scholes: delta
+  bias -4.0/+1.1/+3.0 %, vega +5.2/-1.2/-2.5 %; local vol, assets 0 and 1:
+  -2.0/-1.8 %, vega +3.7 %/+25 +- 37 %), while every width adds a noise of
+  order jump / width (Glasserman 2003 §7.2.3: the smoothing trades a bias
+  for a variance): under Black-Scholes, delta rmse 19-394 % from 0.1 % to
+  5 %, 10-17 % from 10 % to 30 % with delta biases of 2-13 % and vega
+  biases of 3-36 %. Its greeks stay
+  unsmoothed; the generic warning (which says they can read zero) is
+  replaced by an info, `greeks_unsmoothed_measured`, that gives these
+  numbers. Its second order stays refused (Vibrato covers one
+  underlying): #744. GOOGL's delta and vega under local vol are
+  unusable at three years on every multi-asset product, smoothed or not
+  (the everest's too, which has no comparison): the local-vol adjoint on a
+  spiky long end of its grid, #742.
+
+**Second order.** The smoothed runs give #696's gamma matrix and each
+asset's vanna and volga (the bump on the GPU's adjoint). Gamma diagonal
+against a second difference of the hard price (spot +- 2 %, 8 x 2^18
+points): worst-of autocall BS -0.0101/-0.0074/-0.0186 vs
+-0.0111/-0.0072/-0.0181 (+- 0.0006/0.0004/0.0014), LV
+-0.0360/-0.0106/-0.0242 vs -0.0334/-0.0115/-0.0230 (+- 0.0010/0.0004/0.0009);
+worst-of reverse convertible BS -0.0108/-0.0076/-0.0159 vs
+-0.0098/-0.0073/-0.0174 (+- 0.0006/0.0003/0.0009), LV
+-0.0338/-0.0120/-0.0231 vs -0.0335/-0.0106/-0.0243 (+- 0.0006/0.0004/0.0007);
+altiplano's is within its noise of 0. Every difference is within two
+combined errors, and one page run's gamma error (0.002-0.016) is larger
+than any of them.
+
+**The page, before -> after** (default requests, seed 1; prices unchanged to
+the bit):
+
+| request | delta before -> after (reference) | vega before -> after (reference) |
+|---|---|---|
+| worst-of autocall LV | 0.185/0.203/0.303 -> 0.866/0.797/1.252 (0.862/0.812/1.281) | -58/-125/-114 -> -277/-377/-363 (-289/-387/-375) |
+| worst-of autocall BS | 0.052/0.095/0.191 -> 0.428/0.590/1.031 (0.448/0.575/1.054) | -57/-115/-141 -> -310/-431/-471 (-317/-441/-483) |
+| worst-of reverse convertible LV | 0.425/0.363/0.655 -> 0.845/0.795/1.222 (0.888/0.783/1.342) | -104/-156/-175 -> -241/-341/-326 (-258/-342/-363) |
+| worst-of reverse convertible BS | 0.091/0.147/0.278 -> 0.374/0.517/0.900 (0.395/0.532/0.955) | -60/-113/-130 -> -250/-381/-403 (-268/-395/-429) |
+| altiplano LV | 0.318/0.261/0.363 -> 0.404/0.314/0.506 (0.388/0.316/0.491) | +29/+42/+22 -> -2.7/+17/-9.7 (-1.5/+3.0/+3.0) |
+| altiplano BS | 0.320/0.253/0.403 -> 0.375/0.335/0.484 (0.384/0.320/0.509) | +34/+34/+32 -> +14.7/+4.6/+12.5 (+10.1/+7.4/+7.4) |
+| himalaya | unchanged | unchanged |
+
+The delta of the two worst-of products goes up two- to eightfold, their
+vega threefold: the unsmoothed adjoint saw only the continuous part. The
+second order, refused before, is now shown for the three.
+
+**Cost.** `separate` adds the unsmoothed price-only run. End to end through
+the service, the market cached, on the GPU: first order 0.3 -> 0.4 s under
+local vol, 0.1 -> 0.1-0.2 s under Black-Scholes; the second order (refused
+before) 1.3-2.6 s under local vol, 0.3-0.5 s under Black-Scholes. `scripts/page_budget.py` now
+times what the page runs (the bench's adjoint with the comparisons
+smoothed, `eps`, plus its `price` mode for a `separate` product) on the CPU
+fallback: see the commit for its numbers.
+
+**Tests.** `api/tests/test_multi_asset_smoothing.py` (the headers, the unit,
+the price to the bit, each asset's smoothed vega within 5 % + 4 errors of a
+vol bump where the unsmoothed one misses 65-80 %, the rewrites' hard prices
+to the bit, the autocall's first-order bias gone, the himalaya's info);
+`GpuMultiAssetLocalVolTest.SmoothedLibraryProductsMatchTheTape` (the GPU's
+smoothed price and risks against the CPU tape's, and the second order's
+rows against the tape's bumped risks, within `cpu_gpu_tolerance.hpp`).
+
+## § #743 A flag tested in the `if` that resets it: the athena autocall (2026-12-17)
+
+**Problem.** A fuzzy `if` blends every variable its branches assign with its
+condition's degree; `and` is a min, and the discrete test `alive = 1` of a
+0 / 1 flag interpolates to `alive` (`DomainProcessor::discrete_band`). In the
+athena autocall, `if alive = 1 and spot() >= autocall * s0 then ... alive =
+0` therefore removed `min(alive, d) * alive` instead of `d * alive` at the
+second date: a path half redeemed at the first date and well above the level
+at the second kept `alive (1 - alive)` and went on paying. Smoothed price
+minus hard price, Black-Scholes, spot 100, vol 25 %, 8 paired seeds of 50,000
+paths (one page error 0.12): **+0.86, +2.81, +5.77, +8.90, +15.6** at 0.3,
+1, 2, 3, 5 % -- of the order of the width, as § #721 found on the worst-of
+autocall. The price is the unsmoothed run's (`separate`), but the greeks
+come from the smoothed run and carried the derivative of this bias.
+
+**Fix.** The flows are paid times `alive` and the flag reset under the
+spot's test alone, as Savine's smoothed barrier multiplies its payoff by
+`alive` (*Modern Computational Finance*, 2018, §6.3; kbase
+`savine-modern-computational-finance-aad`). Same product: the hard price is
+unchanged to the bit on the page's four default requests (Black-Scholes,
+local vol, Heston, SLV, on the GPU: 963.2292303356588, 955.2091616061679,
+962.7955403656754, 962.8995658105368) and in `api/tests/test_fuzzy_flags.py`.
+Smoothed minus hard after: **+0.009, +0.020, +0.105, +0.245, +0.70**
+(+- 0.01-0.04) at the same widths, the width's square.
+
+**Width re-measured** (`qm_gpu_fuzzy_eps_bench 16`, §5's surface and rule,
+the product started on the valuation date). Delta rmse / vega bias, % of the
+reference:
+
+| width | 0.1 % | 0.3 % | 1 % | 2 % | 3 % | 4 % | 5 % | 7 % | 10 % | 15 % |
+|---|---|---|---|---|---|---|---|---|---|---|
+| as written | 15.9 / +3.2 | 8.0 / -1.3 | 4.5 / -3.2 | 3.2 / -6.3 | 2.7 / -9.7 | | 2.8 / -16.8 | | | |
+| rewritten | 8.0 / +2.6 | 4.6 / -0.5 | 2.2 / -0.1 | 1.5 / -0.0 | 1.1 / -0.0 | 1.0 / +0.1 | **0.9 / +0.1** | 1.2 / -0.1 | 2.1 / -0.1 | 4.7 / -0.1 |
+
+The old writing's vega bias crossed the 5 % line at 2 %, which had capped
+its width at 1 %; rewritten, the vega bias stays within 0.1 % up to 15 %,
+and the rule's optimum is **5 %** (`# eps: 0.05`, `separate` kept: the
+smoothed price there is +0.70, 5.7 page errors under Black-Scholes).
+
+**The page, before -> after** (default requests, seed 1, risks per unit of
+the risk factor; error of one run in brackets):
+
+| request | delta | other first-order risks |
+|---|---|---|
+| Black-Scholes | 0.468 (0.021) -> 0.497 (0.001) | vega -557 -> -539, rho -892 -> -876 |
+| local vol | 0.948 (0.082) -> 0.857 (0.021) | rho -680 -> -675 |
+| Heston | 0.317 (0.025) -> 0.372 (0.007) | v0 -210 -> -190, kappa -4.44 -> -3.94, theta -829 -> -780 |
+| SLV | 0.343 (0.027) -> 0.376 (0.005) | v0 -220 -> -208, theta -805 -> -768, rho -6.8 -> -9.4 |
+
+The deltas move by 6 to 17 %, one to two of their former errors, and their
+errors fall four- to twentyfold (the wider width).
+
+**The library swept.** `product_templates.self_referencing_flags` finds, in
+a script, a flag (a variable only ever set to a number) tested in the
+condition of an `if` that assigns it, nested `if`s included. Over the 57
+library scripts and their parts it found the athena only (the worst-of
+autocall was rewritten in § #721); `parse` now refuses a template that has
+it, so it cannot come back. The scripting assistant's memory-coupon autocall
+example had it too: rewritten the same way, and its prompt says to pay a
+flag's flows times the flag. (Its issuer-callable note keeps `if called = 0`:
+`called` is set under `call()`, a crisp decision in fuzzy mode, so it never
+blends.) A measured guard over the whole library (|smoothed - hard| < k
+page errors under Black-Scholes) was not taken: at their chosen widths the
+second-order bias of several `separate` products is 4 to 7 page errors
+(one-touch +0.61, twin-win -1.67, range accrual -0.11, worst-of reverse
+convertible -1.48, worst-of autocall at 5 % +1.33; their prices are the
+unsmoothed run's), so k would have to be about 8, a weak guard where the
+syntactic check is exact. The Scripting page's own scripts are not checked
+(the fuzzy switch on a user's script): #752.

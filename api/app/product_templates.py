@@ -32,7 +32,12 @@ header the site reads:
                                        also keeps comparisons: as
                                        "knock-out", with its greeks from a
                                        second run smoothed at eps under
-                                       every model)
+                                       every model;
+                                       or, with no eps, "unsmoothed": a
+                                       product whose jumps were measured to
+                                       cost its unsmoothed adjoint greeks
+                                       less than any width does -- the
+                                       himalaya, WP 26 § #721)
     # curve: sofr                      (optional, rates only: the USD SOFR
                                        curve of the traded swaps, Hull-White
                                        calibrated to the traded swaptions)
@@ -133,8 +138,22 @@ class Template:
     #: `script`, the hard script, as before.
     parts_models: tuple = ()
 
+    @property
+    def on_performances(self) -> bool:
+        """Whether its `# eps:` is a width on performances: a product on
+        several underlyings compares each spot to its own initial level as
+        spot(i) / s_i (a worst-of, an altiplano's barrier, a himalaya's
+        best), so one width serves every asset whatever its price and is
+        eps itself (template_width, #721). A product on one underlying
+        compares its spot to `level * s0`: eps * s0 (#376)."""
+        return self.underlyings > 1
+
 
 _PART = re.compile(r"^# part: ([+-])\s*(.*)$")
+#: A script's `if ... then` conditions, and a level times an initial
+#: fixing inside one (a multi-asset template's check, #721).
+_CONDITION = re.compile(r"\bif\b(.*?)\bthen\b")
+_LEVEL_TIMES_S0 = re.compile(r"\*\s*s\d+\b")
 
 #: A part priced by its closed form rather than its Monte Carlo (#380):
 #: `# closed-form: <kind> <strike>[; units <units>]` inside the part, kind
@@ -186,6 +205,89 @@ def evaluate(expr: str, names: Mapping[str, float]) -> float:
         raise ValueError(f"closed-form: unsupported expression {expr!r}")
 
     return ev(ast.parse(expr, mode="eval"))
+
+
+_TOKEN = re.compile(
+    r"[A-Za-z_][A-Za-z_0-9]*|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|!=|>=|<=|\S"
+)
+_NUMBER = re.compile(r"\d")
+
+
+def self_referencing_flags(script: str) -> List[Tuple[str, str]]:
+    """(flag, condition) for each `if` whose condition tests a flag that one
+    of its branches assigns (#743): `if alive = 1 and spot() >= b then ...
+    alive = 0`. A flag is a variable the script only ever sets to a number.
+
+    Smoothed (fuzzy), a discrete test of a 0 / 1 flag is a degree equal to
+    the flag (DomainProcessor::discrete_band) and the `if` blends what its
+    branches assign with the condition's degree, `and` being a min: the
+    branch that resets the flag removes min(alive, d) * alive instead of
+    d * alive. A path the smoothing half redeemed at one date and well above
+    the level at the next keeps alive * (1 - alive) instead of 0 and goes on
+    paying -- a price bias of the order of the width, not of its square. Written as Savine's smoothed barrier (Modern
+    Computational Finance, 2018, §6.3: payoff = alive * payoff), the flows
+    paid times the flag and the flag reset under the spot's condition alone,
+    the product is the same and the smoothing exact to the second order.
+    """
+    tokens = _TOKEN.findall(re.sub(r"#[^\n]*", "", script))
+    lowered = [t.lower() for t in tokens]
+    # the flags: every assignment `x = <number>` (or `x = -<number>`)
+    assigned: Dict[str, bool] = {}
+    depth_cond = False
+    for i, t in enumerate(lowered):
+        if t == "if":
+            depth_cond = True
+        elif t == "then":
+            depth_cond = False
+        elif (
+            not depth_cond
+            and re.match(r"[a-z_]", t)
+            and i + 1 < len(lowered)
+            and lowered[i + 1] == "="
+        ):
+            j = i + 2
+            if j < len(lowered) and lowered[j] == "-":
+                j += 1
+            literal = (
+                j < len(lowered)
+                and _NUMBER.match(lowered[j]) is not None
+                and (j + 1 == len(lowered) or not re.match(r"[-+*/(]", lowered[j + 1]))
+            )
+            assigned[t] = assigned.get(t, True) and literal
+    flags = {v for v, only_numbers in assigned.items() if only_numbers}
+
+    found: List[Tuple[str, str]] = []
+    stack: List[Tuple[set, set, str]] = []  # (tested flags, assigned, condition)
+    cond: Optional[List[str]] = None
+    for i, t in enumerate(lowered):
+        if cond is not None:
+            if t == "then":
+                tested = {
+                    x
+                    for k, x in enumerate(cond)
+                    if x in flags and not (k + 1 < len(cond) and cond[k + 1] == "(")
+                }
+                text = " ".join(tokens[i - len(cond) : i])
+                stack.append((tested, set(), text))
+                cond = None
+            else:
+                cond.append(t)
+            continue
+        if t == "if":
+            cond = []
+        elif t == "endif" and stack:
+            tested, inner, text = stack.pop()
+            found += [(v, text) for v in sorted(tested & inner)]
+            if stack:
+                stack[-1][1].update(inner)
+        elif (
+            stack
+            and i + 1 < len(lowered)
+            and lowered[i + 1] == "="
+            and re.match(r"[a-z_]", t)
+        ):
+            stack[-1][1].add(t)
+    return found
 
 
 def parse(slug: str, text: str) -> Template:
@@ -243,10 +345,33 @@ def parse(slug: str, text: str) -> Template:
         raise ValueError(
             f"{slug}: greeks '{t.greeks}' needs eps and knockOutAbove / knockOutBelow"
         )
+    if t.greeks == "unsmoothed" and t.eps is not None:
+        raise ValueError(f"{slug}: greeks 'unsmoothed' takes no eps")
     if t.greeks == "last-step" and (t.eps is None or "lastStepDigital" not in t.script):
         raise ValueError(f"{slug}: greeks 'last-step' needs eps and lastStepDigital")
     if t.eps is not None and not t.eps > 0:
         raise ValueError(f"{slug}: eps must be positive")
+    if t.eps is not None and t.on_performances:
+        # its width is eps itself (template_width): every condition must
+        # compare performances spot(i) / s_i, never a spot to `level * s_i`,
+        # whose units are asset i's price (#721)
+        for cond in _CONDITION.findall(t.script):
+            if _LEVEL_TIMES_S0.search(cond):
+                raise ValueError(
+                    f"{slug}: on several underlyings, a smoothed condition compares "
+                    f"performances (spot(i) / s_i), not `level * s_i`: {cond.strip()}"
+                )
+    # Every library script may run smoothed (its greeks under `# eps:`, or
+    # the Scripting page's fuzzy switch): none may test a flag in the `if`
+    # that resets it (#743)
+    for code in (t.script, *(part for _, part in t.parts)):
+        for flag, cond in self_referencing_flags(code):
+            raise ValueError(
+                f"{slug}: flag '{flag}' is tested in the condition of an `if` that "
+                f"assigns it ({cond}); smoothed, that is a bias of the order of the "
+                f"width: pay the flows times '{flag}' and reset it under the other "
+                "conditions alone (self_referencing_flags)"
+            )
     span = lambda s: (min(_ISO.findall(s)), max(_ISO.findall(s)))  # noqa: E731
     if t.parts_models and not t.parts:
         raise ValueError(f"{slug}: parts-models without parts")
@@ -618,7 +743,14 @@ KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white")
 
 
 #: The library's greeks modes (Template.greeks).
-GREEKS_MODES = ("joint", "separate", "last-step", "knock-out", "knock-out-separate")
+GREEKS_MODES = (
+    "joint",
+    "separate",
+    "last-step",
+    "knock-out",
+    "knock-out-separate",
+    "unsmoothed",
+)
 
 
 def width(eps: float, s0: float) -> float:
@@ -629,6 +761,17 @@ def width(eps: float, s0: float) -> float:
     if not (s0 > 0 and math.isfinite(s0)):
         raise ValueError(f"the initial level must be a positive number, not {s0}")
     return eps * s0
+
+
+def template_width(t: Template, s0: float) -> float:
+    """The ramp's half-width of library product `t` started at the initial
+    level `s0`, in the units its conditions compare: eps * s0 in units of
+    the spot for a product on one underlying (#376), eps itself for one on
+    several, whose conditions compare performances (Template.on_performances,
+    #721; `s0` is then unused)."""
+    if t.on_performances:
+        return width(t.eps, 1.0)
+    return width(t.eps, s0)
 
 
 def smoothed_last_step(script: str, eps: float) -> str:
