@@ -22,8 +22,9 @@ function Cell({ value, error }: { value: number; error: number }) {
 	);
 }
 
-const head =
+const label =
 	"py-1 font-mono text-2xs font-normal tracking-wide text-ink-muted uppercase";
+const head = `${label} whitespace-nowrap`;
 
 /**
  * The second order of a product on several underlyings (issue 696): the
@@ -45,7 +46,7 @@ export function GammaMatrix({
 	const volga = block.volga ?? null;
 	return (
 		<div aria-label="Gamma matrix" className="flex flex-col gap-3">
-			<h3 className={head}>
+			<h3 className={label}>
 				Second order · gamma matrix,{" "}
 				<span className="normal-case">d²V / dS_i dS_j</span>, per 1.00 of each
 				spot
@@ -69,7 +70,7 @@ export function GammaMatrix({
 							<tr key={a} className="border-t border-hairline">
 								<th
 									scope="row"
-									className="py-1 pr-2 text-left font-normal text-ink"
+									className="sticky left-0 bg-surface py-1 pr-2 text-left font-normal text-ink"
 								>
 									{a}
 								</th>
@@ -86,12 +87,17 @@ export function GammaMatrix({
 				</table>
 			</div>
 			{vanna && volga && (
+				<h3 className={label}>
+					Second order · each asset, against its own vol
+				</h3>
+			)}
+			{vanna && volga && (
 				<div className="overflow-x-auto">
 					<table className="text-sm">
 						<thead>
 							<tr className="text-left">
 								<th className={`${head} pr-2`} scope="col">
-									Each asset, its own vol
+									<span className="sr-only">Underlying</span>
 								</th>
 								<th scope="col" className={`${head} px-2 text-right`}>
 									Vanna
@@ -106,7 +112,7 @@ export function GammaMatrix({
 								<tr key={a} className="border-t border-hairline">
 									<th
 										scope="row"
-										className="py-1 pr-2 text-left font-normal text-ink"
+										className="sticky left-0 bg-surface py-1 pr-2 text-left font-normal text-ink"
 									>
 										{a}
 									</th>

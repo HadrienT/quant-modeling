@@ -1508,8 +1508,12 @@ namespace quantModeling
             // step's bridge factor is the step's, which it would not move.
             if (ir.has_bridge)
                 return "survivalAbove() / survivalBelow() are not covered by Vibrato: tick fuzzy";
+            // Several underlyings (issue #696): the bump on the adjoint takes
+            // them once the comparison is smoothed.
             if (dm.n_assets != 1)
-                return "Vibrato covers one underlying";
+                return "the payoff jumps where the script compares the spots, and Vibrato (which takes such a jump) "
+                       "covers one underlying: with the comparison smoothed (fuzzy, on the Scripting page) the bump on the "
+                       "adjoint gives the gamma matrix";
             // Vibrato's weight is Z / s, s the last step's standard deviation.
             // Under Heston and SLV, s = sqrt(v dt) with a variance that comes
             // near 0 (always so when Feller's condition fails): E[1 / s]
