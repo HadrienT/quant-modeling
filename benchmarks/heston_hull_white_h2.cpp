@@ -553,6 +553,40 @@ namespace
         std::printf("  1y ATM call at rho_vr 0, linear fit minus H1-HW fit: %+.4f (paired se %.4f)\n", mean,
                     std::sqrt(var / h1.size()));
     }
+
+    /// The site's calibration alone on a dumped surface (issue 746 item 3):
+    /// wall time (min of three) and the fitted parameters at rho_vr = 0 and
+    /// -0.29, both approximations, on the threads the process may use (run
+    /// under taskset -c 0,1 for the API container's two CPUs).
+    void fit(const std::string &path)
+    {
+        std::ifstream in(path);
+        double spot, rate, dividend, rho_sr;
+        std::size_t nq, nc;
+        in >> spot >> rate >> dividend >> rho_sr >> nq >> nc;
+        std::vector<HestonCalibrationQuote> quotes(nq);
+        for (auto &q : quotes)
+            in >> q.strike >> q.ttm >> q.implied_vol;
+        std::printf("== fit %s: %zu quotes, rho_sr %.4f\n", path.c_str(), nq, rho_sr);
+        for (const double rho_vr : {0.0, -0.29})
+            for (const auto approx : {HestonHullWhiteApproximation::H1, HestonHullWhiteApproximation::H1Linear})
+            {
+                const HullWhiteRatesForEquity r{0.03, 0.01, rho_sr, rho_vr, approx};
+                double best = 1e300;
+                HestonCalibration f;
+                for (int rep = 0; rep < 3; ++rep)
+                {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    f = calibrate_heston_hull_white(quotes, spot, rate, dividend, r);
+                    best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+                }
+                std::printf("rho_vr %+.2f %-6s: %.3f s, %zu it, rmse %.4f bp; v0 %.6f kappa %.5f theta %.6f xi %.5f rho "
+                            "%.5f\n",
+                            rho_vr, approx == HestonHullWhiteApproximation::H1 ? "H1" : "linear", best,
+                            f.report.iterations, 1e4 * f.iv_rmse, f.params.v0, f.params.kappa, f.params.theta,
+                            f.params.xi, f.params.rho);
+            }
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -577,5 +611,7 @@ int main(int argc, char **argv)
         batch11();
     if (mode == "site" && argc > 4)
         site(argv[4]);
+    if (mode == "fit" && argc > 4)
+        fit(argv[4]);
     return 0;
 }

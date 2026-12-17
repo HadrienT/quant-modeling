@@ -798,3 +798,37 @@ printed digit, SPY and AAPL. SPY's calibration, on the loaded shared server:
 rho_{v,r} = 0; 4.0 -> 5.5 s and 14.4 -> 17.2 s at -0.29 (H1-HW's own
 numerical integral dominates there). The fit is cached per surface and
 correlations.
+
+### § #746 item 3: the multi-start search at rho_{v,r} = 0 (2026-12-17)
+
+At rho_{v,r} != 0, H1-HW's characteristic function integrates a time-dependent
+coefficient numerically, and the eight starts of the multi-start search paid it
+(4 to 5 times the closed form's cost, §11). The optimum moves little with
+rho_{v,r} (SPY: kappa 3.05 at 0, 3.17 at -0.29, the other parameters by under
+1 %), so `calibrate_heston_hull_white` now runs the search on H1-HW at
+rho_{v,r} = 0 (closed form) and Levenberg-Marquardt polishes its winner on the
+approximation and the rho_{v,r} asked for, as #714 already did for the linear
+stand-in at rho_{v,r} = 0. The polish's start is clamped into its own rho_{S,v}
+band (`lower_bounds`, `upper_bounds`), which depends on rho_{v,r}. H2-HW keeps
+its single-stage fit.
+
+`qm_heston_hull_white_h2 fit 18 1 <dump>` (new mode: the calibration alone, min
+of three), the site's stored surfaces (chain_iv + eSSVI, as of 2026-12-16;
+a = 0.03, sigma_r = 1 %), one quiet run on the shared server:
+
+| surface, rho_{v,r} = -0.29 | CPUs | H1-HW before | after | linear before | after |
+|---|---|---|---|---|---|
+| SPY, 104 quotes | 56 | 2.34 s | 1.01 s | 3.88 s | 1.79 s |
+| SPY | 2 (the API container's) | 8.95 s | 2.73 s | 10.89 s | 4.27 s |
+| AAPL, 86 quotes | 56 | 1.67 s | 0.67 s | 2.31 s | 1.05 s |
+| AAPL | 2 | 5.72 s | 1.78 s | 6.89 s | 2.43 s |
+
+The fits are the same: every printed digit of (v0, kappa, theta, xi, rho) and of
+the implied-vol RMSE agrees on SPY (linear: kappa 3.20560, RMSE 51.1495 bp
+before and after), and on AAPL the linear fit's kappa moves from 3.67013 to
+3.67011 (RMSE 76.7730 bp both), inside Levenberg-Marquardt's tolerance. The
+fits at rho_{v,r} = 0 are unchanged (the same code path for H1-HW; the linear
+stand-in already searched on H1-HW at 0). The polish takes a few more
+iterations (SPY H1-HW 6 -> 12) but each is one start's, not eight's.
+`HestonHullWhiteH1.CalibrationUnderRatesRecoversTheParameters` (rho_{v,r} =
+-0.2, both approximations, RMSE < 1e-6) covers the new path.
