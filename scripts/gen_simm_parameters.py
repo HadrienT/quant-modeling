@@ -144,14 +144,15 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--check"]
     src = Path(args[0]) if args else DEFAULT
     text = render(
-        json.loads(src.read_text()), src.resolve().relative_to(ROOT).as_posix()
+        json.loads(src.read_text(encoding="utf-8")),
+        src.resolve().relative_to(ROOT).as_posix(),
     )
     if "--check" in sys.argv:
-        if HEADER.read_text() != text:
+        if HEADER.read_text(encoding="utf-8") != text:
             print(f"{HEADER} is stale: run python3 scripts/gen_simm_parameters.py")
             return 1
         return 0
-    HEADER.write_text(text)
+    HEADER.write_text(text, encoding="utf-8")
     return 0
 
 
