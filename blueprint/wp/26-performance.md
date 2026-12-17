@@ -4055,3 +4055,128 @@ Reference: delta -0.251827 +- 0.002160 (0.858 %), vega -316.9008 +- 0.3752 (0.11
 - *QMC*: the correction's integrand along Sobol points was not measured (pseudo-random throughout); smoothing and conditioning gain from Sobol (§5's tables are Sobol), which would move the equal-cost ratios.
 
 **What remains** (for #656): nothing, unless the maintainer takes one of the two narrow uses; local vol was not measured (it needs the surface's own direction, the same code with the local-vol step) and would be the first step of either.
+
+## § #374 lead 1. Numerical smoothing before QMC and multilevel (2026-12-17)
+
+**Status: studied.** Adopted for two cases, each with its own issue (below); not adopted for the autocall under local vol. Nothing in the production estimators changed (the precision rule, §3): the prototype `qm_numerical_smoothing_study` (`benchmarks/numerical_smoothing_study.cpp`, CPU) stays to measure it again.
+
+**The method** (Bayer, Ben Hammouda & Tempone, `arxiv-2111.01874` §2.2 for QMC, `arxiv-2003.05708` §2-3 for MLMC; Glasserman 2003 §7.2.3 for smoothing by conditioning, `glasserman-monte-carlo-methods-financial-engineering`). Build the path by the Brownian bridge, whose first coordinate is y = W_T / √T (their eq. 2.6: W(t) = t y / √T + B(t)). Given the bridge's other coordinates, every date's spot is increasing in y, so each indicator of the payoff (a barrier, a trigger, a strike) has one root y*. The hard payoff is then integrated over y between the roots, and QMC or MLMC runs on the remaining coordinates:
+- the roots by a safeguarded Newton on the path and its tangent in y (the paper's Newton, `TOL_Newton`);
+- each piece between two roots by Gauss-Legendre in the Gaussian measure, u = N(y). The paper uses Laguerre on the semi-infinite pieces (its eq. 2.11, Remark 2.5); in u a constant piece is exact whatever the node count, which is what the autocall's coupons are, so a piece whose two Gauss nodes agree is taken as constant (two path evaluations instead of M).
+- On both MLMC levels the same y and the same bridge: the fine and the coarse path each find their own roots (`arxiv-2003.05708` §3, eq. 3.1).
+
+**Which direction.** The issue asked for "the last step's Brownian increment". That is `lastStepDigital` itself (WP 27 §14.17), and it fails as it does under Heston and SLV below Feller (WP 27 §14.18). The paper's direction is the global one, W_T, and that is the one measured. Under Heston the spot's Brownian motion is written ρ W_v + √(1 − ρ²) W_⊥ and the smoothing runs along W_⊥'s terminal coordinate. The variance path does not depend on it, so ln S_t is **affine** in y: ln S_t = A_t + c_t y, with c_t = √(1 − ρ²) Σ_{k ≤ t} √v_k⁺ Δt_k / √T. The roots and the integrals are then closed forms (Black-Scholes is the case v constant). This is why #656 (§31) failed under Heston and this does not: #656 smoothed along the direction of all the spot's normals, which pushes the variance too (ρ < 0), and ln S_T then levels off and crosses the boundary several times. Along W_⊥ the variance is held fixed, c_t > 0 unless v⁺ stayed at 0 over the whole of [0, t], and there is one root. The same holds for any model whose variance does not depend on W_⊥: Bates (its jumps are independent of W_⊥), rough Bergomi. SLV and local vol are not affine (the leverage, the local vol depend on S): they need the Newton route.
+
+**The prototype.** The three estimators run on the same draws:
+- *hard*: the library's scripts;
+- *conditioned*: #369's knock-out (Glasserman & Staum's one-step survival) for the up-and-out, #370 L3 for the phoenix (the autocall a knock-out with its redemption as rebate, the coupon a comparison on the surviving weight, the last date in closed form), with the coarse path conditioned on the fine one (§26.1) and, under "Milstein before dates", the library's §26.5 step;
+- *smoothed*: the method above.
+
+The library's local-vol lookup (`mc::local_vol_bilinear`, `local_vol_with_slope`) on `qm_mlmc_conditional_bench`'s skewed 5 × 3 surface, its Brownian bridge and its Sobol sequence (digital shift, 32 replicates, as `MlqmcSettings`). Products: the up-and-out call K = 100, B = 130 on 252 daily closes, one year (level 0 daily); the phoenix on 100 (autocall 100, coupon 70 with memory, protection 60, two years, semi-annual; level 0 monthly); the digital K = 100 paying 100 in one year (level 0 daily). Heston: v0 = θ = 0.04, κ = 1.5, ξ = 0.8, ρ = −0.7, Feller ratio 0.19 (SPY's fits: 0.18), Euler with full truncation. Black-Scholes: σ = 0.2. Times are the prototype's on the CPU, 5 threads, on a loaded server: their ratios are what counts.
+
+**Checked.** The prototype reproduces the library's numbers where they exist: the up-and-out's price 5.44 to 5.48 (§26.4: 5.4495 ± 0.018); its V_1 hard / conditioned 1.92 / 0.243 (§26.4: 2.37 / 0.31; the library's closes are business days, these are equal steps); β under Milstein before dates 0.99 hard, 1.49 conditioned (§26.5: 0.95, 1.47); the phoenix's multilevel cost conditioned against hard ÷2.4 (§26.6: ÷2.5); the MLQMC cost conditioned against hard ÷3.0 (§26.4 L4 on the GPU: ÷3.4 with the select). Each estimator is unbiased against hard on the same i.i.d. paths (`check`): the paired difference smoothed − hard is −0.0023 ± 0.017 (up-and-out, local vol, 200,000 paths), +0.05 ± 0.43 (phoenix, local vol), +0.13 ± 0.09 (phoenix, Heston, 10⁶ paths), −0.007 ± 0.008 (up-and-out, Heston).
+
+**The smoothing's own error** (`bias`, local vol, level 0, 20,000 paths, against 64 nodes and a Newton tolerance of 1e-13). It is a bias of the finest level that no level corrects (`arxiv-2003.05708` eq. 3.4), so it is measured:
+
+| Nodes per piece | up-and-out: error | path evaluations / path | phoenix: error | path evaluations / path |
+|---|---|---|---|---|
+| 2 | −3.7e-3 | 11.1 | +0.13 | 43.7 |
+| 4 | −9.6e-5 | 13.1 | +0.018 | 61.7 |
+| 8 | **+3.0e-6 ± 4.5e-7** | **17.1** | +2.8e-3 | 97.7 |
+| 8, constant pieces on two nodes | | 19.1 | **+2.8e-3 ± 7e-5** | **66.6** |
+| 16 | +2.6e-7 | 25.0 | +4.3e-4 | 169.7 |
+
+- Relative to the price, 8 nodes leave 6e-7 (up-and-out) and 3e-6 (phoenix): four orders under the page's 0.2 % target. The phoenix converges slower because its piece below the protection pays 10 S_T, which in u has the end-point singularity of N⁻¹ at 0 (a Laguerre rule there would do better).
+- The Newton tolerance does not matter: 1e-4 gives the same error as 1e-10 to every digit, for 14.9 instead of 17.1 path evaluations (up-and-out).
+- **The cost of the root-finding and the quadrature**, in whole-path evaluations per path: 17 for the up-and-out (2 roots: about 8 Newton iterations with the tangent, 8 nodes, one starting path), 67 for the phoenix (8 roots, 9 pieces). The up-and-out's cost does not depend on its 252 dates: one barrier root (the root of max_d ln S_d − ln B) and one strike root. The phoenix pays for each of its 8 indicators. In time on the prototype: ×20 the hard path for the up-and-out, ×7 the conditioned one; ×69 and ×44 for the phoenix. Under Black-Scholes and Heston (affine) the cost is one path and the closed forms: ×1.05 the hard path (up-and-out).
+
+**Multilevel Monte Carlo, local vol** (`mlmc`: i.i.d. draws, fixed levels, 100,000 paths a level for the up-and-out, 50,000 for the phoenix; β and α are least-squares slopes over the corrections; κ_L the kurtosis of the finest correction; cost = (Σ_l √(V_l C_l))² over the levels, C_l the measured time):
+
+| Product, scheme | Estimator | V_0 | V_1 | V_L | β | κ_L | Cost |
+|---|---|---|---|---|---|---|---|
+| up-and-out, log-Euler, L = 4 | hard | 61.4 | 1.92 | 0.68 | 0.52 | 920 | 9.0e-3 |
+| | conditioned (#369) | 53.7 | 0.243 | 0.084 | 0.52 | 286 | 6.9e-3 |
+| | **smoothed** | **2.68** | **6.3e-3** | **7.9e-4** | **0.99** | **4.0** | **2.0e-3** |
+| up-and-out, Milstein before dates, L = 4 | hard | 61.4 | 2.35 | 0.28 | 0.99 | 2157 | 1.0e-2 |
+| | conditioned (#369) | 53.7 | 0.362 | 0.016 | 1.49 | 311 | 8.7e-3 |
+| | **smoothed** | **2.68** | **9.4e-3** | **1.5e-4** | **2.00** | **4.1** | **2.6e-3** |
+| phoenix, log-Euler, L = 6 | hard | 3.89e4 | 2923 | 465 | 0.54 | 563 | 2.33 |
+| | conditioned (#370 L3) | 3.18e4 | 1017 | 139 | 0.58 | 199 | **0.98** |
+| | smoothed | **919** | **107** | **4.1** | **0.94** | **5.0** | 3.14 |
+| phoenix, Milstein before dates, L = 6 | hard | 3.78e4 | 1279 | 45.0 | 0.96 | 3473 | 1.00 |
+| | conditioned (#370 L3) | 3.10e4 | 255 | 2.50 | 1.37 | 2034 | **0.42** |
+| | smoothed | **861** | **25.1** | **0.037** | **1.89** | **8.9** | 0.92 |
+
+What it says:
+1. **The smoothing does what the paper proves**: β = 1 with log-Euler (Theorem 3.7: V_l = O(Δt_l), the rate of a Lipschitz payoff) and β = 2 with Milstein before the dates (Remark 3.10: the canonical complexity), against 0.5 and 1 for the hard payoff and 0.5 and 1.4 to 1.5 for the conditioned writings. The kurtosis stays at 4 to 9 at every level (Corollary 3.11), against hundreds to thousands, so the adaptive run's variance estimates are reliable.
+2. **The corrections are 40 (V_1) to 100 times (V_4) quieter than #369's** on the up-and-out, and level 0's variance falls 20 times (61 → 2.7): the smoothing integrates the whole year's terminal direction, where #369 conditions one day at a time.
+3. **At equal error the up-and-out gains 3 to 4 times over #369** with plain Monte Carlo (cost 2.0e-3 against 6.9e-3 and 9.0e-3 over levels 0..4), despite costing 20 times the hard path; most of its cost is level 0. The gain grows as the target tightens (β > γ = 1 against β = γ / 2): extrapolating each estimator's β and its cost growth to Giles' L(ε) (`equal_error.py` on the tables), log-Euler, the smoothed run costs 1.7 times less than hard at the page's 0.2 % target and 8 times less at 0.01 %, and 3 and 4 times less than #369.
+4. **The phoenix does not gain.** Its 8 indicators make a path 67 evaluations, and its correction variances fall only 10 to 40 times against #370 L3's: the multilevel cost is 3.2 times (log-Euler) and 2.2 times (Milstein before dates) higher. β = 1.9 against 1.4 does not close the gap at any target worth having: extrapolated to ε = 0.002 % of the price (L = 9), the smoothed run still costs 2.1 times #370 L3's.
+
+**Randomised QMC** (`rqmc`: 32 digitally shifted Sobol replicates through the Brownian bridge, as `MlqmcSettings`; the slope of Var[replicate mean] against N over 16 ≤ N ≤ 8,192 (up-and-out) or 16,384 (phoenix); "time × Var" at the largest N, the time at unit variance, smaller is better; the gains are the smoothed estimator's against hard / conditioned):
+
+| Model, product, level | Slope: hard / conditioned / smoothed | Time × Var: hard / conditioned / smoothed | Gain |
+|---|---|---|---|
+| Black-Scholes, up-and-out, 0 | −1.15 / −1.15 / −1.36 | 9.7e-6 / 6.5e-5 / 1.8e-7 | ÷55 / ÷370 |
+| local vol, up-and-out, 0 | −1.18 / −1.20 / −1.27 | 1.37e-4 / 1.47e-4 / 5.4e-5 | ÷2.5 / ÷2.7 |
+| local vol, up-and-out, correction 2 | −1.16 / −1.04 / −1.09 | 1.44e-4 / 2.4e-5 / 3.3e-6 | ÷43 / ÷7.3 |
+| Heston, up-and-out, 0 | −1.02 / −1.02 / −1.20 | 6.4e-5 / 4.1e-4 / 2.2e-5 | ÷3.0 / ÷19 |
+| Black-Scholes, phoenix, 0 | −1.35 / −1.47 / **−2.01** | 9.8e-5 / 1.3e-4 / 1.3e-7 | ÷750 / ÷960 |
+| local vol, phoenix, 0 | −1.28 / −1.40 / −1.46 | 2.9e-3 / 2.3e-3 / 1.4e-3 | ÷2.0 / ÷1.7 |
+| local vol, phoenix, correction 3 | −1.13 / −1.07 / −1.10 | 2.3e-2 / 5.1e-3 / 1.5e-2 | ÷1.6 / ×2.9 |
+| Heston, phoenix, 0 | −1.17 / −1.18 / −1.20 | 2.3e-3 / 3.1e-3 / 3.9e-3 | ×1.7 / ×1.2 |
+
+- **The RQMC rate barely moves.** Only where the smoothed integrand is smooth in every remaining coordinate does Sobol reach its N⁻² (the phoenix under Black-Scholes: −2.01). Elsewhere it stays near −1.1 to −1.5: under local vol the barrier root is the minimum of 252 dates' roots, a kinked function of the other coordinates, and under Heston the variance path (half the dimensions, unsmoothed) dominates. The gains are constant factors from the variance, not a rate.
+- **Under Heston the price gains little**: ÷3 on the up-and-out, nothing on the phoenix (its variance is the variance path's, §26.6 already saw it). Under Black-Scholes the smoothed estimator is the exact conditional expectation for the cost of one path, ÷55 to ÷750. (The conditioned writings look expensive under Black-Scholes and Heston here because the prototype's hard path there is the affine closed form; the library's GPU measured them ÷4.8 better than hard, §26.4 L4.)
+
+**Multilevel QMC, local vol, the up-and-out** (`mlqmc`: levels 0..4 at 32 × 4,096 points; V_l = N Var[mean], cost = (Σ √(V_l C_l))², the §26.2 metric):
+
+| Scheme | V_0: hard / conditioned / smoothed | V_4 | β (QMC) | Cost: hard / conditioned / smoothed |
+|---|---|---|---|---|
+| log-Euler | 6.19 / 4.13 / **0.131** | 0.61 / 0.093 / **3.7e-4** | 0.51 / 0.12 / **0.91** | 3.9e-3 / 1.29e-3 / **1.9e-4 (÷6.8 against #369)** |
+| Milstein before dates | 6.19 / 4.13 / **0.131** | 0.34 / 0.018 / **6.2e-5** | 1.06 / 1.31 / **1.66** | 3.9e-3 / 1.17e-3 / **1.45e-4 (÷8.1)** |
+
+With QMC the up-and-out's gain over #369 doubles (÷6.8 to ÷8.1, against ÷3.4 with plain Monte Carlo): level 0, which dominates the smoothed run, gains most from Sobol (its variance falls 32 times against #369's, 47 times against hard). At the page's 0.2 % target (Giles' L(ε) = 1) the smoothed run costs 4.8 times less than #369 (log-Euler) and 5.9 times less under Milstein before dates; at 0.01 %, 10 and 7.5 times less.
+
+**Multilevel QMC, local vol, the phoenix** (levels 0..6, 32 × 4,096 points). Cost hard / #370 L3 / smoothed: log-Euler 1.05 / **0.25** / 0.36; Milstein before dates 0.22 / **0.039** / 0.057. Level 0 of the smoothed run is 107 times quieter than hard (N Var 9.4 against 999 for #370 L3 and 2,786 for hard), but its corrections only 3 to 50 times, at 40 to 110 times the cost. At the page's 0.2 % target (L = 1) the smoothed run is 1.4 times cheaper than #370 L3; from 0.05 % on (L ≥ 3) it is 1.4 to 1.6 times dearer.
+
+**The digital** K = 100 paying 100 in a year (one indicator: the smoothed estimator is one Newton root and one constant piece, 9 path evaluations; its quadrature is exact, error 1e-14):
+
+| | hard | conditioned (`lastStepDigital`, coarse conditioned) | smoothed |
+|---|---|---|---|
+| MLMC log-Euler, levels 0..4: V_1, β, κ_4, cost | 56.6, 0.54, 493, 0.160 | 9.07, 0.52, 224, 0.070 | **0.54, 1.00, 3.2, 6.0e-3 (÷12)** |
+| MLMC Milstein before dates: β, cost | 1.18, 0.059 | 1.51, 0.039 | **2.00, 5.2e-4 (÷76)** |
+| MLQMC log-Euler: N Var level 0 / 4, cost | 53.9 / 16.0, 0.069 | 11.7 / 4.6, 0.013 | **0.022 / 0.014, 5.3e-4 (÷25)** |
+| RQMC level 0, local vol: slope, time × Var | −1.18, 5.2e-4 | −1.34, 1.3e-4 | **−1.68, 1.1e-6 (÷110)** |
+| RQMC level 0, Heston: time × Var | 1.6e-3 | 1.5e-3 | 7.1e-4 (÷2.2) |
+
+Under Black-Scholes the smoothed digital is the closed form (zero variance).
+
+**Delta under Heston below Feller** (`delta`: common-random-number central bump of S0 by 1e-4 relative on each estimator, level 0, 252 daily steps for the digital and the up-and-out, 200,000 i.i.d. paths; "largest" is the share of the largest path in Σ d²: near 1 is the signature of infinite variance):
+
+| Product | Estimator | Delta | Variance | Kurtosis | Largest |
+|---|---|---|---|---|---|
+| digital | hard | 2.00 ± 0.22 | 9,497 | 2,379 | 0.012 |
+| | `lastStepDigital` | 2.10 ± 0.12 | 2,938 | 7,144 | 0.038 |
+| | **smoothed** | **1.989 ± 0.004** | **3.7** | **5.2** | 0.000 |
+| up-and-out | hard | 0.52 ± 0.03 | 222 | 7,859 | 0.046 |
+| | `knockOutAbove` (#369) | 0.539 ± 0.009 | 15.9 | **80,236** | **0.615** |
+| | **smoothed** | **0.549 ± 0.001** | **0.18** | **3.4** | 0.000 |
+| phoenix | hard | 0.17 ± 0.37 | 27,960 | 16,103 | 0.169 |
+| | #370 L3 | 0.19 ± 0.19 | 6,933 | 29,227 | 0.236 |
+| | **smoothed** | **0.029 ± 0.013** | **34.7** | 181 | 0.011 |
+
+- This is #372's defect (WP 27 §14.18) seen in numbers: the conditioned writings' delta carries 1/(√v √dt) and one path in 200,000 holds 62 % of the up-and-out's Σ d². The smoothed delta's slope carries 1/(S0 c_t) instead, c_t the whole horizon's √v: its variance is 800 times (digital), 90 times (up-and-out) and 200 times (phoenix) lower, with a kurtosis of 3 to 5 for the digital and the up-and-out. The phoenix's 181 comes from its early dates (c_t ∝ t), still finite and far from the others'. The three agree within their errors; the smoothed one is the only one whose error bar means something.
+- Under Black-Scholes the same: the up-and-out's delta variance is 0.016 against 1.14 (#369) and 316 (hard); the phoenix's 1.33 against 368 and 21,815.
+- No smoothing width: the smoothed estimator is a conditional expectation, unbiased (up to the quadrature error measured above, zero for the affine models). It would replace both the `# eps:` second runs under Heston and the zero delta under rough Bergomi.
+
+**Decision.**
+1. **Adopted: the analytic preintegration for the models whose variance does not depend on the spot's orthogonal Brownian motion** (Heston, Bates, rough Bergomi; Black-Scholes as the limit), for the price and above all for the greeks of digitals, knock-outs and autocalls: one path a path, finite-variance pathwise greeks where #369 and `lastStepDigital` have none. Issue #747.
+2. **Adopted: numerical smoothing as the multilevel level estimator under local vol for products with few indicators per path** (digitals and daily knock-outs: one or two roots whatever the number of dates). MLQMC cost ÷25 (digital) and ÷6.8 to ÷8.1 (up-and-out) against the library's conditioned writings, β = 1 (log-Euler) and 2 (Milstein before dates), kurtosis bounded. Issue #748.
+3. **Not adopted: the phoenix and other many-indicator autocalls under local vol and Heston.** Eight roots a path cost 67 path evaluations and the price gains nothing at equal cost (MLMC ×2.2 to ×3.2, MLQMC ×1.4 to ×1.6 dearer than #370 L3 from 0.05 % on, Heston RQMC ×1.2). #370 L3 stays the autocall's price route; its greeks under Heston are covered by direction 1 (delta variance ÷200).
+4. **SLV** (`auto`'s model for these products on SPY) is neither affine nor measured: its leverage depends on S, so it needs the Newton route of direction 2 with the variance path held fixed. It is the follow-up step of #747, to be measured first.
+5. **#370 L4 (the coupon by Russian roulette in the greeks' run)** is made unnecessary under Heston by direction 1, which removes the coupon's smoothing without a roulette; under local vol and Black-Scholes the phoenix's greeks already come from the conditioned writing with only the coupon smoothed.
+
+**Caveats.** The prototype is the CPU, one surface (the skewed 5 × 3, not SPY's grid), one Heston parameter set, equal time steps; its times are not the library's kernels'. The Newton route's GPU cost (a Newton loop of varying length per path, 17 path replays regenerated from the Sobol index) is the open question of #748, measured there before any switch. The quadrature's bias (6e-7 relative for the up-and-out at 8 nodes) is the only approximation: #748 makes it unbiased with a correction on a fraction of the paths (64 nodes against 8), so the precision rule holds.
+
+Run (CPU, 5 threads by default, `QM_NS_THREADS`): `qm_numerical_smoothing_study mlmc ko euler 100000 4`, `... mlqmc phoenix before 12 6`, `... rqmc heston digital 0 14`, `... delta heston ko 200000`, `... bias phoenix 20000`, `... check lv phoenix 200000` (each prints its table; `QM_NS_NODES`, `QM_NS_TOL`, `QM_NS_ADAPTIVE`). The equal-error extrapolation: `benchmarks/numerical_smoothing_equal_error.py <output> "<### header>" 0.002 0.0001`. Output of the runs of 2026-12-17: `benchmarks/results/2026-12-17-374-numerical-smoothing.txt`.
