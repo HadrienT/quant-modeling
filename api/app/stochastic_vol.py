@@ -135,8 +135,9 @@ _CACHE_SIZE = 16
 # 8: no target past the last expiry with a market forward (#671);
 # 9: the PDE's v grid covering the variance's tail at a large vol of vol (#681);
 # 10: the PDE leverage's corrector pass (#694);
-# 11: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684)
-METHOD = 11
+# 11: SPY's curve continued on ^SPX's forwards past its last listed expiry (#684);
+# 12: the PDE's steps land on the local vol's jumps in time (#693)
+METHOD = 12
 PREFIX = "calibrations/stochastic-vol"
 RATES_PREFIX = "calibrations/stochastic-vol-rates"
 #: The most recent rates remembered per ticker for the warm-up.

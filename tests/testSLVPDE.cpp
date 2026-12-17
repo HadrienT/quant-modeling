@@ -13,6 +13,7 @@
 #include "quantModeling/models/volatility.hpp"
 #include "support/heston_dupire.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -340,6 +341,64 @@ namespace quantModeling
         // Against the lag's first order (ConvergesAtFirstOrderInTime: -0.45 %
         // at 100 steps), at 100 steps.
         EXPECT_LT(std::abs(e[1]), 0.05e-2);
+    }
+
+    TEST(SLVPDE, ALocalVolJumpInTimeKeepsSecondOrder)
+    {
+        // #693: dupire_from_svi's local vol jumps in time at every expiry
+        // (two columns 1e-9 apart). The step's leverage reads the vol at the
+        // step's midpoint, so a step across the jump took one side's vol for
+        // the whole step: an error of the order of the step, set by where
+        // the jump fell in it. The plan now ends a step on each jump. A vol
+        // flat in the strike, 15 % then 35 % from t = 0.3713; the site's
+        // plan (power 2, one corrector pass), no split (#678's split makes
+        // the coarse plans uneven), on a coarse grid (100 x 25 cells) whose
+        // space error the steps do not move.
+        const Real T = 1.0, t_jump = 0.3713, lo = 0.15, hi = 0.35, K = 102.0;
+        const GridLocalVol lv({50.0, 200.0}, {0.2, t_jump, t_jump * (1.0 + 1e-9), 0.8},
+                              {lo, lo, hi, hi, lo, lo, hi, hi});
+        pde::PdeModel2D m;
+        m.curve = ForwardCurve::flat(kS0, 0.03, 0.01);
+        m.heston = HestonParams{0.04, 2.0, 0.04, 0.4, -0.6};
+        const Real F = m.curve.forward(T);
+        const auto call = [&](std::size_t n)
+        {
+            pde::SlvPdeSettings st;
+            st.x_intervals = 100;
+            st.v_intervals = 25;
+            st.x_concentration = 0.5;
+            st.time_steps = n;
+            st.time_power = 2.0;
+            st.corrector_iterations = 1;
+            st.max_diffusion_number = 0.0;
+            const pde::SlvPdeCalibration cal = pde::solve_forward_2d(m, T, &lv, st);
+            EXPECT_TRUE(std::any_of(cal.plan.begin(), cal.plan.end(), [&](const pde::PdeStep &s)
+                                    { return s.t1 == t_jump; }))
+                << n;
+            const auto g = [&](Real x)
+            { return std::max(F * std::exp(x) - K, 0.0); };
+            const std::vector<Real> line = pde::cell_average_payoff(cal.xgrid, g, {std::log(K / F)});
+            const std::size_t nx = cal.xgrid.size();
+            Real price = 0.0;
+            for (std::size_t k = 0; k < cal.p.size(); ++k)
+                price += cal.p[k] * line[k % nx];
+            return price;
+        };
+        const Real fine = call(1600);
+        std::vector<Real> err;
+        for (std::size_t n : {50, 100, 200, 400})
+            err.push_back(std::abs(call(n) - fine));
+        const Real order = std::log2(err[1] / err[3]) / 2.0;
+        std::printf("errors %.3e %.3e %.3e %.3e, order %.2f\n", err[0], err[1], err[2], err[3], order);
+        // Measured (2026-12-16): 4.5e-3, 1.2e-3, 3.2e-4, 8.0e-5, order 1.97;
+        // before #693 8.2e-2, 4.0e-3, 4.9e-3, 5.2e-3, stuck at 0.04 % of the
+        // price (order -0.18).
+        EXPECT_GT(order, 1.7);
+        EXPECT_LT(order, 2.3);
+        // SLV reprices its local vol: Black on the integrated variance
+        // (11.85856), here within the 100 cells' error (measured -5.5e-3).
+        const Real sd = std::sqrt(lo * lo * t_jump + hi * hi * (T - t_jump));
+        EXPECT_NEAR(fine, black76_call_price(F, K, T, sd / std::sqrt(T), 1.0), 1e-2);
     }
 
 } // namespace quantModeling
