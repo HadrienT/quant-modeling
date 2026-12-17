@@ -399,3 +399,82 @@ as well (the split of the Gaussian variance between V and V', Andersen's γ₁ /
 SPY wing cells, whose old accuracy is a cancellation, should bind. Displayed prices would move by the
 level shift: on the Pricing page's default Heston request (SPY, European call, strike 1, T = 1; here the
 2026-12-04 fit, not the live market) +0.32 bp of implied vol, +0.013 % of the price.
+
+## § #722 Heston-Hull-White at ρ_{S,v} = 0: first order after all; Rao-Blackwellised order tests (2026-12-17)
+
+**Status:** *Done* for item 1 (no defect: the order is 1, now pinned by a test) and for the test times of
+#733 (the four Heston-Hull-White tests). Item 2 (adjoint greeks, MLMC, GPU twin) *set aside*, with a
+measured reason each, in issues #749, #750 and #751. Nothing the site shows moves:
+`generate_path` was refactored (the variance step now shared with the new conditional law), and prices are
+the same to the last bit (checked on two cases, 17 digits).
+
+**The tool.** Given the variance draws z_v of every step, the scheme's other draws (z_{r⊥}, z_⊥, z_x,
+z_I) enter linearly: Y = ln(S_T / (S0 B_T)) and Z = −∫r are jointly Gaussian given the variance path,
+their moments a 3 × 3 covariance recursion on (Y, Z, x)
+(`HestonHullWhiteSimModel::conditional_terminal_law`), and an option at T is a Margrabe exchange of two
+lognormals (`conditional_option`): a Rao-Blackwellised estimator of the scheme's own price. Checked by
+fixing one variance path and simulating 2^20 inner paths: the five moments and the payoff agree within
+their noise; and against the full simulation in `ConditionalLawIsTheSimulations`. Four controls of known
+mean cut the rest of the noise (the conditional deflated spot, mean S0 e^{-qT} since the scheme's
+discounted spot is a martingale; the conditional discount factor, mean P(0, T); V_T, whose mean QE matches;
+Andersen's trapezoid of ∫v, mean the trapezoid of E[v]). Coupled levels: a coarse step's z_v is the
+normalised sum of the fine ones it spans (`benchmarks/heston_hull_white_order.cpp`).
+
+**Item 1, measured** (BENCHOP-SLV problem 3, put K = 100, T = 10; coarse minus fine price, standard errors
+in brackets; raw output in the benchmark's comment):
+
+| dt (coarse) | 0.625 | 0.3125 | 0.156 | 0.078 | 0.039 |
+|---|---|---|---|---|---|
+| ρ_{S,v} = 0, ρ_{S,r} = −0.5, ρ_{v,r} = 0.5 (2^23, controls) | 0.0184 (4) | 0.0179 (4) | 0.0117 (4) | 0.0061 (4) | 0.0021 (4) |
+| same draws, plain coupled differences | 0.0177 (14) | 0.0183 (12) | 0.0110 (12) | 0.0058 (12) | 0.0038 (13) |
+| ρ_{S,v} = −0.9, same rates correlations (#616's case, 2^22) | 0.0261 (9) | 0.0085 (9) | 0.0062 (8) | 0.0033 (8) | |
+| ρ_{S,v} = −0.9, no rates correlation (2^22) | −0.0030 (6) | −0.0068 (6) | −0.0029 (6) | −0.0019 (6) | 0.0000 (5) |
+| ρ_{S,v} = 0, ξ = 0.15 (Feller 1.8), rates correlated (2^22) | −0.0007 (1) | 0.00087 (6) | 0.00059 (3) | 0.00026 (2) | 0.00009 (1) |
+
+(units of the last digit in brackets: 0.0184 (4) is 0.0184 ± 0.0004; the Feller row's in 1e-5.) The slope at
+ρ_{S,v} = 0 is 0.91 on the first three differences from dt = 0.3125 and 1.01 on all four: first order. #722's
+reading (0.022, 0.013, 0.015, 0.008 ± 0.002-0.003 from 0.3125 to 0.039, "order about 1/2") came from plain
+coupled differences, whose noise is three times the controlled one's; ours on the same draws agree with
+both. The suspect, the cap load² ≤ (1 − ρ_{S,v}²) m₂ in `generate_path`, never binds: counted on an
+instrumented copy, 0 of 8e9 steps (2^23 paths at dt = 0.156 to 0.0195). By Cauchy-Schwarz the plain
+trapezoids satisfy m₁² ≤ m₂; the factor (up to 1.9 near 0) can break it only where V and V' are both near 0,
+where both sides vanish. No paper treatment is needed; it stays as a guard of the martingale correction.
+For the record, Mickel and Neuenkirch (kbase `arxiv-2106.10926`) prove weak order ν − ε (ν = 2κθ/ξ², here
+0.04) for Euler-type steps when ν ≤ 1: QE's moment matching and the coupling table are what keep this case
+at first order.
+
+**What the tool also showed.** `TimeStepErrorIsFirstOrder` (ρ_{S,r} = ρ_{v,r} = 0, Feller 1.33, against the
+Lewis oracle; an independent Python quadrature of the same integral gives 38.866615): the errors are
+−0.0393, −0.0292, −0.0116, −0.0037, −0.0013, −0.0003 (± 0.0002 to 0.0007) from dt = 1 to 1/32, faster than
+first order from 1/2 on (slope 1.50 to 1.57 on 1/2 to 1/8), where the old simulated reading (−0.032, −0.015,
+−0.0083, standard error 0.0034) suggested 1. The test now bounds the slope by [0.75, 2] instead of
+[0.75, 1.25]: at least first order, at most the second order of QE's own variance gap (O(dt³) a step, §10).
+
+**#733, test times** (CI's figures before; after, this server, 8 threads, shared and ~1.3 times slower than
+the CI):
+
+| test | before (CI) | after (server) | how |
+|---|---|---|---|
+| `CorrelatedTimeStepErrorIsFirstOrderWithFellerViolated` | 247.6 s | 2.9 s | P(dt) − P(1/32) on coupled draws, Rao-Blackwellised, 2^18 paths; same assertions; errors 0.197, 0.119, 0.052, 0.025, slope 1.02 |
+| `H1HwApproximatesTheVarianceRatesCoupling` | 166.9 s | 3.9 s | the model's price Rao-Blackwellised, 2^17 paths (standard error 0.003 to 0.009, the old 2^20 run's order) |
+| `ReproducesBenchopSlvProblem3` | 153.6 s | 1.7 s | Rao-Blackwellised, 2^17 paths: standard error 0.004 to 0.006, against the 0.014 to 0.030 bound |
+| `TimeStepErrorIsFirstOrder` | 85.7 s | 3.6 s | Rao-Blackwellised, 2^20 paths |
+| `FirstOrderWithoutSpotVarianceCorrelation` (new, #722) | | 27.2 s | three successive differences from one fine run at dt = 0.039, 2^21 paths, slope > 0.8 |
+| `ConditionalLawIsTheSimulations` (new) | | 2.9 s | the conditional price against the simulation, four options |
+
+**Item 2, set aside** (each with its issue):
+
+- *Adjoint greeks* (#749). The repository's answer for Heston is a QE price run plus an Euler adjoint
+  run (WP 26 §10, `pricing_service._qe_price_euler_risks`), because QE's branch switch and its atom at 0 have
+  no pathwise derivative. Heston-Hull-White would need its own Euler twin templated on the number type (the
+  exact Hull-White part differentiable in a, σ_r and the curve; the coupling table has no Euler analogue),
+  and Euler's weak order is ν − ε at ν ≤ 1 (Mickel-Neuenkirch): at the site's fits (ν < 0.25) its greeks
+  would carry a bias the bump greeks do not. A decision, not a lot to finish here.
+- *MLMC* (#750). The variance of the coupled level differences does not fall with dt when Feller is
+  violated: plain standard errors 0.00139, 0.00123, 0.00118, 0.00120, 0.00126 at 2^23 paths from dt = 0.625
+  to 0.039 (β ≈ 0 in Giles' terms; the same with the controls), so a multilevel estimator costs what plain
+  Monte Carlo costs. With Feller satisfied (ξ = 0.15) they fall by 3.4 to 4 a level (β ≈ 1.9). SPY's fits
+  sit at ν < 0.25 (§9), on the wrong side.
+- *GPU twin* (#751). No stochastic-rates model runs on the GPU yet (`DeviceModel::Kind` has Black-Scholes,
+  local vol, Heston and SLV): the twin is a new device kind (rates state, five draws a step, the coupling
+  tables in device memory), not a port.
