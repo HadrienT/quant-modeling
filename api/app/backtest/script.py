@@ -106,7 +106,7 @@ def page_support(canonical: dict) -> list[str]:
 # ── The run ──────────────────────────────────────────────────────────────────
 
 
-class ScriptRequest(s.Inference):
+class StrategyScriptRequest(s.Inference):
     """A script and the data it runs on. The script declares everything a
     strategy request's method fields say, its costs and execution included."""
 
@@ -133,7 +133,7 @@ class ScriptRequest(s.Inference):
         return self
 
 
-class ScriptResponse(s.StrategyResponse):
+class StrategyScriptResponse(s.StrategyResponse):
     script: str
     fingerprint: str = Field(
         ..., description="SHA-256 of the canonical form, the title left out."
@@ -160,7 +160,7 @@ def _first(start: date, warm_up: dict) -> date:
     return start - timedelta(days=days)
 
 
-def run_script(req: ScriptRequest) -> ScriptResponse:
+def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
     began = time.perf_counter()
     checked = validate(req.script)
     if not checked["ok"]:
@@ -202,7 +202,7 @@ def run_script(req: ScriptRequest) -> ScriptResponse:
     )
     response = engine.respond(req, inputs, benchmark, benchmark_print, result, began)
     first_decision = result.get("first_decision")
-    return ScriptResponse(
+    return StrategyScriptResponse(
         **response.model_dump(),
         script=req.script,
         fingerprint=result["fingerprint"],

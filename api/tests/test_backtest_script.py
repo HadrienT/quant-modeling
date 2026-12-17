@@ -48,8 +48,8 @@ SCRIPT = dict(
 )
 
 
-def run(**changes) -> script.ScriptResponse:
-    return script.run_script(script.ScriptRequest(**{**SCRIPT, **changes}))
+def run(**changes) -> script.StrategyScriptResponse:
+    return script.run_script(script.StrategyScriptRequest(**{**SCRIPT, **changes}))
 
 
 def test_a_built_in_method_as_a_script_gives_the_strategy_route_s_figures(store):

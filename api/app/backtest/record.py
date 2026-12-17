@@ -141,7 +141,7 @@ KINDS: dict[str, tuple[type[BaseModel], Callable, Callable]] = {
     "report": (s.StrategyRequest, _run_report, _report_headline),
     # A strategy script (issue #622): the request holds the script itself,
     # whose fingerprint is the strategy's identity.
-    "script": (script.ScriptRequest, script.run_script, _strategy_headline),
+    "script": (script.StrategyScriptRequest, script.run_script, _strategy_headline),
 }
 
 

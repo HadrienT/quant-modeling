@@ -75,8 +75,10 @@ async def backtest_strategy(req: StrategyRequest) -> StrategyResponse:
     return response
 
 
-@router.post("/script", response_model=script.ScriptResponse, responses=_ERRORS)
-async def backtest_script(req: script.ScriptRequest) -> script.ScriptResponse:
+@router.post("/script", response_model=script.StrategyScriptResponse, responses=_ERRORS)
+async def backtest_script(
+    req: script.StrategyScriptRequest,
+) -> script.StrategyScriptResponse:
     response = await _guarded(script.run_script, req)
     emit(record.EVENT_TYPE, record.payload("script", req, response))
     return response

@@ -84,6 +84,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/strategy/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Strategy Chat Endpoint
+         * @description A sentence becomes a quant-backtest strategy script, checked by the
+         *     engine and read back by it; or a question, when the sentence leaves a
+         *     choice open (issue #622). The model never runs anything.
+         */
+        post: operations["strategy_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -224,6 +246,23 @@ export interface paths {
         put?: never;
         /** Backtest Risk Model */
         post: operations["backtest_risk_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Script */
+        post: operations["backtest_script"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7160,6 +7199,18 @@ export interface components {
             values: (components["schemas"]["FigureCell"] | null)[];
         };
         /**
+         * StrategyChatRequest
+         * @description One turn of the strategy assistant. The conversation lives in the
+         *     browser: the client sends the whole history each time, plus the script it
+         *     holds, so a follow-up ("make it quarterly") changes that script.
+         */
+        StrategyChatRequest: {
+            /** Current Script */
+            current_script?: string | null;
+            /** Messages */
+            messages: components["schemas"]["ChatMessage"][];
+        };
+        /**
          * StrategyReportResponse
          * @description `strategy_report()` of the wheel, reshaped only: dates into strings,
          *     NaN into null, the sections into a list in the engine's order.
@@ -7287,6 +7338,94 @@ export interface components {
             strategy: components["schemas"]["Run"];
             /** Tickers */
             tickers: string[];
+        };
+        /**
+         * StrategyScriptRequest
+         * @description A script and the data it runs on. The script declares everything a
+         *     strategy request's method fields say, its costs and execution included.
+         */
+        StrategyScriptRequest: {
+            /** Bootstrap Replications */
+            bootstrap_replications: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Factor Dataset
+             * @default ff3
+             * @enum {string}
+             */
+            factor_dataset: "ff3" | "ff5";
+            /** Initial Capital */
+            initial_capital: number;
+            /** Mean Block Length */
+            mean_block_length: number;
+            /** Newey West Lags */
+            newey_west_lags: number;
+            /** Script */
+            script: string;
+            /** Seed */
+            seed: number;
+            /**
+             * Start
+             * Format: date
+             * @description First day the strategy is invested
+             */
+            start: string;
+            /**
+             * Tickers
+             * @description 2 to 30 tickers for a script on 'universe all'; empty for 'universe sp500_members'.
+             */
+            tickers?: string[];
+        };
+        /** StrategyScriptResponse */
+        StrategyScriptResponse: {
+            allocations: components["schemas"]["Allocations"];
+            benchmark: components["schemas"]["Run"];
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            buy_and_hold: components["schemas"]["Run"];
+            /** Canonical */
+            canonical: string;
+            /** Compute Ms */
+            compute_ms: number;
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            cost_summary: components["schemas"]["CostSummary"];
+            data: components["schemas"]["DataRead"];
+            /** Dates */
+            dates: string[];
+            engine: components["schemas"]["EngineBuild"];
+            equal_weight: components["schemas"]["Run"];
+            factor_regression: components["schemas"]["FactorRegression"];
+            /**
+             * Fingerprint
+             * @description SHA-256 of the canonical form, the title left out.
+             */
+            fingerprint: string;
+            /** First Decision */
+            first_decision: string | null;
+            gross: components["schemas"]["Run"] | null;
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /**
+             * Read Back
+             * @description Generated by the engine from the script, never by an LLM.
+             */
+            read_back: string;
+            rules: components["schemas"]["Rules"];
+            /** Script */
+            script: string;
+            sharpe_difference: components["schemas"]["SharpeDifference"];
+            strategy: components["schemas"]["Run"];
+            /** Tickers */
+            tickers: string[];
+            /** Warm Up */
+            warm_up: string;
         };
         /** StressRequest */
         StressRequest: {
@@ -8868,6 +9007,48 @@ export interface operations {
             };
         };
     };
+    strategy_chat: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyChatRequest"];
+            };
+        };
+        responses: {
+            /** @description text/event-stream of StrategyChatEvent payloads (api/app/assistant/strategy/schemas.py). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description `rate_limited`: the assistant slots are busy, retry. `anonymous_quota_exhausted`: a visitor who is not signed in has used the day's free questions, sign in. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_login: {
         parameters: {
             query?: never;
@@ -9163,6 +9344,44 @@ export interface operations {
             };
             /** @description Too many long runs queued. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyScriptResponse"];
+                };
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
