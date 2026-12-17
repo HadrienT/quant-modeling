@@ -4,9 +4,6 @@ import type { PortfolioSummary } from "@/shared/api";
 import { formatRelative } from "@/shared/format";
 import { Input, cn } from "@/shared/ui";
 
-/** Server timestamps are naive UTC; the browser would read them as local. */
-const asUtc = (s: string) => (/Z|[+-]\d\d:\d\d$/.test(s) ? s : `${s}Z`);
-
 /** One portfolio in the sidebar: select it, rename it in place, delete it. */
 export function PortfolioListItem({
 	p,
@@ -100,7 +97,7 @@ export function PortfolioListItem({
 				</span>
 				<span className="text-2xs text-ink-muted">
 					{p.n_positions} position{p.n_positions === 1 ? "" : "s"}
-					{p.updated_at && ` · edited ${formatRelative(asUtc(p.updated_at))}`}
+					{p.updated_at && ` · edited ${formatRelative(p.updated_at)}`}
 				</span>
 			</button>
 			{/* Hover-revealed on a desk screen; always shown on touch widths. */}

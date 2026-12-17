@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { Instrument, Trade } from "@/shared/api";
+import { compareTimestamps } from "@/shared/format";
 import { Badge, Button, DeltaBadge, NumberCell } from "@/shared/ui";
 
 const HEAD = [
@@ -40,7 +41,7 @@ export function TransactionsTable({
 	const rows = [...trades].sort(
 		(a, b) =>
 			b.trade_date.localeCompare(a.trade_date) ||
-			(b.created_at ?? "").localeCompare(a.created_at ?? ""),
+			compareTimestamps(b.created_at, a.created_at),
 	);
 
 	if (!rows.length) {
