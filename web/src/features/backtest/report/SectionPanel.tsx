@@ -23,10 +23,10 @@ function OneTrial({ report }: { report: BacktestStrategyReport }) {
 			{report.family
 				? report.family.note
 				: "The run was made outside a research family, so the trial ledger holds no other trial to compare it with."}{" "}
-			The deflated Sharpe ratio, the reality check and the other corrections
-			for the search need every trial of the same research question, and a
-			correction computed on one trial would look corrected while it is not,
-			so the engine omits them. The Overfitting tab runs them on a grid.
+			The deflated Sharpe ratio, the reality check and the other corrections for
+			the search need every trial of the same research question, and a
+			correction computed on one trial would look corrected while it is not, so
+			the engine omits them. The Overfitting tab runs them on a grid.
 		</p>
 	);
 }
