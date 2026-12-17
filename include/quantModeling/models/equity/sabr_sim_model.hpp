@@ -137,7 +137,11 @@ namespace quantModeling
      * the Euler step it replaced took some 0.03 us: the price of removing
      * its bias rather than shrinking it (Euler would need a step near 1/800
      * to sit under the noise of 100,000 paths on set I). The symmetric
-     * step adds one gaussian and two exponentials per step to it.
+     * step adds one gaussian and two exponentials per step to it; the
+     * shift's crossing test (#690) two more exponentials, and an erfc and
+     * an inverse normal on the steps where the chance is not 0: 24.2 to
+     * 24.8 s for 4e6 paths of table 10 at 1/50 on one V100 (+2.5 %, best
+     * of three each).
      *
      * AAD: the quantile is solved in double; its derivatives in u and in
      * the dimension's index come from the implicit function theorem and are
