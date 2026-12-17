@@ -9,6 +9,12 @@ import { visualizer } from "rollup-plugin-visualizer";
 // The API base URL is resolved at runtime from /config.json (see src/shared/config),
 // import.meta.env.VITE_API_BASE is only a dev fallback.
 
+// Tests run in one zone away from UTC on every machine (the CI runs in UTC,
+// the server in Paris), so a date read as local instead of UTC fails
+// everywhere (#738). Set here, in the main process, before the test workers
+// start: a worker thread's own process.env.TZ does not reach Intl.
+if (process.env.VITEST) process.env.TZ = "Europe/Paris";
+
 export default defineConfig({
 	plugins: [
 		react(),

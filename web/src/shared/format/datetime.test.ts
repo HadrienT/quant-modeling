@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	asUtc,
 	compareTimestamps,
@@ -9,17 +9,9 @@ import {
 /**
  * Stored stamps in their three formats (#738): naive UTC from the API before
  * #724, `toISOString()` from the browser, `+00:00` from the API since #724.
- * Run in a zone away from UTC, where reading a naive stamp as local time
- * would shift it by two hours.
+ * vite.config.ts runs the tests in Europe/Paris, where reading a naive stamp
+ * as local time would shift it by two hours.
  */
-const savedTz = process.env.TZ;
-beforeAll(() => {
-	process.env.TZ = "Europe/Paris";
-});
-afterAll(() => {
-	process.env.TZ = savedTz;
-});
-
 const INSTANT = Date.UTC(2026, 8, 1, 10, 0, 5, 400);
 
 describe("timestampMs", () => {
