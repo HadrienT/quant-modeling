@@ -4,8 +4,15 @@
 
 #include "logical_blocks.cuh"
 
+#include <math_constants.h>
 #include <thrust/execution_policy.h>
 #include <thrust/sort.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <string>
 
 // The exposure engine on the device (blueprint/wp/23-xva.md §14.11, lot X7).
 // One thread per path: it simulates the Hull-White state on the grid, then
@@ -194,7 +201,41 @@ namespace quantModeling::gpu
             InitialMarginView margin;
             Real *discounted_margin;
             const Real *margin_weights;
+            /// #281 (end of G8): wrong-way risk. Per subset s (0 the netting
+            /// set, 1 + s' subset s' of the contributions) and grid date i,
+            /// the step's scale exp(c_i) Δt_i and top_i at [s * n + i]; or,
+            /// with b = 0, the market survival of each grid date.
+            bool wrong_way;
+            Real wrong_way_b;
+            const Real *wrong_way_scale, *wrong_way_top, *wrong_way_market;
+            const Real *wrong_way_positive_weights, *wrong_way_negative_weights;
         };
+
+        /**
+         * One grid step of a path's survival under λ = exp(a + b V), as
+         * wrong_way_survival() takes it: q_i = q_{i-1} exp(-exp(c_i) Δt_i
+         * exp(b V_i - top_i)), `e` = b V_i, `scale` = exp(c_i) Δt_i. The
+         * products and the difference are kept apart (no FMA) so that the
+         * calibration and the netting set's launch step the same way.
+         */
+        __device__ inline Real wrong_way_step(Real q, Real e, Real scale, Real top)
+        {
+            const Real tilt = exp(__dsub_rn(e, top));
+            return __dmul_rn(q, exp(-__dmul_rn(scale, tilt)));
+        }
+
+        /// The survival of a path at grid date `to`, stepped on from `from`
+        /// (q is the survival at from - 1), subset `s`'s value in `value`.
+        __device__ inline Real wrong_way_survival_at(const NettingView &ns, int n, int s, const Strided<Real> &value,
+                                                     int from, int to, Real q)
+        {
+            for (int i = from; i <= to; ++i)
+                q = ns.wrong_way_market != nullptr
+                        ? ns.wrong_way_market[i]
+                        : wrong_way_step(q, __dmul_rn(ns.wrong_way_b, value[i]), ns.wrong_way_scale[s * n + i],
+                                         ns.wrong_way_top[s * n + i]);
+            return q;
+        }
 
         /// Scratch: four date-major blocks of n dates x `rows` slots (state,
         /// netted value, netted flow, collateral balance), then, with lot G1,
@@ -257,6 +298,9 @@ namespace quantModeling::gpu
             // The running costs: funding on U (after variation margin,
             // before initial margin), collateral on C.
             Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0;
+            // Wrong-way risk: the path's survival, stepped date by date.
+            Real ww_positive = 0.0, ww_negative = 0.0, ww_before = 1.0;
+            int ww_next = 0;
             const Strided<Real> margin_out{ns.discounted_margin + local, rows};
             for (int r = 0; r < m; ++r)
             {
@@ -304,9 +348,28 @@ namespace quantModeling::gpu
                     positive += ns.positive_weights[r] * v;
                 if (ns.negative_weights != nullptr && v < 0.0)
                     negative += ns.negative_weights[r] * v;
+                if (ns.wrong_way)
+                {
+                    const Real now = wrong_way_survival_at(ns, n, 0, value, ww_next, i, ww_before);
+                    ww_next = i + 1;
+                    if (ns.wrong_way_positive_weights != nullptr && v > 0.0)
+                        ww_positive += ns.wrong_way_positive_weights[r] * v * (ww_before - now);
+                    if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
+                        ww_negative += ns.wrong_way_negative_weights[r] * v * ww_before;
+                    ww_before = now;
+                }
             }
             sums[0] = positive;
             sums[1] = negative;
+            // The wrong-way sums go after every other one: the netting
+            // set's pair, then each subset's.
+            const int ww_at = 2 + (ns.contributions ? 4 * ns.n_trades : 0) + (ns.euler ? ns.n_trades : 0) +
+                              (ns.running ? 4 : 0) + (ns.dynamic_margin ? 1 : 0);
+            if (ns.wrong_way)
+            {
+                sums[ww_at] = ww_positive;
+                sums[ww_at + 1] = ww_negative;
+            }
             if (ns.running)
             {
                 // After the subsets' and the Euler shares' sums.
@@ -376,7 +439,8 @@ namespace quantModeling::gpu
                     const Real held_today = ns.collateralised ? ns.subset_held_today[s] : 0.0;
                     if (ns.collateralised)
                         collateral_balances(ns.plan, value, held, held_today);
-                    Real pos = 0.0, neg = 0.0;
+                    Real pos = 0.0, neg = 0.0, ww_pos = 0.0, ww_neg = 0.0, before = 1.0;
+                    int next = 0;
                     for (int r = 0; r < m; ++r)
                     {
                         const int i = ns.plan.reporting[r];
@@ -388,10 +452,26 @@ namespace quantModeling::gpu
                             pos += ns.positive_weights[r] * v;
                         if (ns.negative_weights != nullptr && v < 0.0)
                             neg += ns.negative_weights[r] * v;
+                        if (ns.wrong_way)
+                        {
+                            // The subset's own hazard, on its own value.
+                            const Real now = wrong_way_survival_at(ns, n, 1 + s, value, next, i, before);
+                            next = i + 1;
+                            if (ns.wrong_way_positive_weights != nullptr && v > 0.0)
+                                ww_pos += ns.wrong_way_positive_weights[r] * v * (before - now);
+                            if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
+                                ww_neg += ns.wrong_way_negative_weights[r] * v * before;
+                            before = now;
+                        }
                     }
                     // Trade j alone; or the incremental sums, path by path.
                     sums[2 + 2 * s] = alone ? pos : positive - pos;
                     sums[2 + 2 * s + 1] = alone ? neg : negative - neg;
+                    if (ns.wrong_way)
+                    {
+                        sums[ww_at + 2 + 2 * s] = alone ? ww_pos : ww_positive - ww_pos;
+                        sums[ww_at + 2 + 2 * s + 1] = alone ? ww_neg : ww_negative - ww_neg;
+                    }
                 }
             }
         }
@@ -436,10 +516,18 @@ namespace quantModeling::gpu
                     q -= 2;
                     at += 4;
                 }
-                // The margin: D IM per reporting date, then the MVA's sum.
-                if (q < m)
-                    return {margin[q * rows + u], 0.0, 0.0};
-                return {weighted[at * rows + u], 0.0, 0.0};
+                if (margin != nullptr)
+                {
+                    // The margin: D IM per reporting date, then the MVA's sum.
+                    if (q < m)
+                        return {margin[q * rows + u], 0.0, 0.0};
+                    if (q == m)
+                        return {weighted[at * rows + u], 0.0, 0.0};
+                    q -= m + 1;
+                    at += 1;
+                }
+                // The wrong-way pairs: the netting set's, then each subset's.
+                return {weighted[(at + 2 * q) * rows + u], weighted[(at + 2 * q + 1) * rows + u], 0.0};
             }
         };
 
@@ -516,6 +604,413 @@ namespace quantModeling::gpu
         unsigned grid_of(uint64_t count)
         {
             return static_cast<unsigned>((count + L::kThreadsPerBlock - 1) / L::kThreadsPerBlock);
+        }
+
+        // ── Wrong-way risk: a(t) solved on the device (#281, end of G8) ────
+
+        /// Per path: the value of the netting set (and, with the subsets,
+        /// of each of the 2K) at every grid date, times b -- the exponent
+        /// of the hazard. Summed as netting_kernel sums them, so that the
+        /// launch that reduces steps each path's survival on the values the
+        /// calibration saw. Out: e[(s * n + i) * share + offset + local].
+        __global__ void wrong_way_value_kernel(xva::ProgramView p, DynamicsView d, const int *trades, int n_trades,
+                                               bool subsets, Real b, uint64_t seed, uint64_t first_path,
+                                               uint32_t count, size_t rows, Real *scratch, Real *e, size_t share,
+                                               size_t offset)
+        {
+            const uint32_t local = blockIdx.x * blockDim.x + threadIdx.x;
+            if (local >= count)
+                return;
+            const int n = p.n_dates;
+            const size_t block = static_cast<size_t>(n) * rows;
+            const Strided<Real> x{scratch + local, rows}, value{x.base + block, rows};
+            const auto trade_row = [&](int j) { return Strided<Real>{value.base + (1 + j) * block, rows}; };
+            simulate_state(d, n, seed, first_path + local, x);
+            for (int i = 0; i < n; ++i)
+                value[i] = 0.0;
+            for (int j = 0; j < n_trades; ++j)
+            {
+                const xva::ProgramTrade &trade = p.trades[trades[j]];
+                const bool exercised = xva::program_exercised(p, trade, x);
+                for (int i = 0; i < n; ++i)
+                {
+                    const Real v = trade.quantity * xva::program_value(p, trade, i, x, exercised);
+                    value[i] = __dadd_rn(value[i], v);
+                    if (subsets)
+                        trade_row(j)[i] = v;
+                }
+            }
+            const size_t at = offset + local;
+            for (int i = 0; i < n; ++i)
+                e[static_cast<size_t>(i) * share + at] = __dmul_rn(b, value[i]);
+            if (!subsets)
+                return;
+            for (int s = 0; s < 2 * n_trades; ++s)
+            {
+                const int j = s / 2;
+                const bool alone = s % 2 == 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    Real sum = 0.0;
+                    for (int k = 0; k < n_trades; ++k)
+                        if ((k == j) == alone)
+                            sum = __dadd_rn(sum, trade_row(k)[i]);
+                    e[(static_cast<size_t>(1 + s) * n + i) * share + at] = __dmul_rn(b, sum);
+                }
+            }
+        }
+
+        /// The largest exponent of each row (subset, date) over each logical
+        /// block of the device's share: CUDA block g is row g / blocks,
+        /// logical block g % blocks. A maximum is exact in any order.
+        __global__ void __launch_bounds__(L::kThreadsPerBlock)
+            wrong_way_top_kernel(const Real *e, size_t share, uint64_t blocks, Real *out)
+        {
+            const uint64_t row = blockIdx.x / blocks, lb = blockIdx.x % blocks;
+            const Real *values = e + row * share;
+            Real best = -CUDART_INF;
+            for (int k = 0; k < L::kUnitsPerThread; ++k)
+            {
+                const uint64_t u = lb * L::kUnitsPerBlock + threadIdx.x + static_cast<uint64_t>(k) * L::kThreadsPerBlock;
+                if (u < share)
+                    best = fmax(best, values[u]);
+            }
+            __shared__ Real tree[L::kThreadsPerBlock];
+            tree[threadIdx.x] = best;
+            __syncthreads();
+            for (unsigned half = L::kThreadsPerBlock / 2; half > 0; half /= 2)
+            {
+                if (threadIdx.x < half)
+                    tree[threadIdx.x] = fmax(tree[threadIdx.x], tree[threadIdx.x + half]);
+                __syncthreads();
+            }
+            if (threadIdx.x == 0)
+                out[blockIdx.x] = tree[0];
+        }
+
+        /// One pass of the calibration at grid date `date`, per subset s and
+        /// logical block: Σ q exp(-k1 t), then Σ q k1 t exp(-k1 t) (Newton) or
+        /// Σ q t (the first pass), then Σ q exp(-k2 t) (the first pass), t =
+        /// exp(e - top). The first pass of a date first steps every path's
+        /// survival over the date before it, with that date's solved scale.
+        /// The partials follow a fixed tree: the same bits whatever the
+        /// device a logical block runs on.
+        struct WrongWayPass
+        {
+            const Real *e;
+            Real *q;
+            size_t share;
+            int n;
+            int date;
+            bool advance, newton;
+            // Per subset: [0, S) the scale and [S, 2S) the top of the date
+            // before (advance), [2S, 3S) this date's top, [3S, 4S) k1,
+            // [4S, 5S) k2.
+            const Real *params;
+            int subsets;
+            uint64_t blocks;
+            Real *out;
+        };
+
+        __global__ void __launch_bounds__(L::kThreadsPerBlock) wrong_way_pass_kernel(WrongWayPass w)
+        {
+            const int S = w.subsets;
+            const uint64_t s = blockIdx.x / w.blocks, lb = blockIdx.x % w.blocks;
+            const Real *e = w.e + s * static_cast<uint64_t>(w.n) * w.share;
+            Real *q = w.q + s * w.share;
+            const Real top = w.params[2 * S + s], k1 = w.params[3 * S + s], k2 = w.params[4 * S + s];
+            Real a0 = 0.0, a1 = 0.0, a2 = 0.0;
+            for (int k = 0; k < L::kUnitsPerThread; ++k)
+            {
+                const uint64_t u = lb * L::kUnitsPerBlock + threadIdx.x + static_cast<uint64_t>(k) * L::kThreadsPerBlock;
+                if (u >= w.share)
+                    continue;
+                Real survival = q[u];
+                if (w.advance)
+                {
+                    survival = wrong_way_step(survival, e[static_cast<uint64_t>(w.date - 1) * w.share + u],
+                                              w.params[s], w.params[S + s]);
+                    q[u] = survival;
+                }
+                const Real t = exp(__dsub_rn(e[static_cast<uint64_t>(w.date) * w.share + u], top));
+                const Real x = exp(-__dmul_rn(k1, t));
+                a0 += survival * x;
+                if (w.newton)
+                    a1 += survival * (k1 * t) * x;
+                else
+                {
+                    a1 += survival * t;
+                    a2 += survival * exp(-__dmul_rn(k2, t));
+                }
+            }
+            __shared__ Real tree[3][L::kThreadsPerBlock];
+            tree[0][threadIdx.x] = a0;
+            tree[1][threadIdx.x] = a1;
+            tree[2][threadIdx.x] = a2;
+            __syncthreads();
+            for (unsigned half = L::kThreadsPerBlock / 2; half > 0; half /= 2)
+            {
+                if (threadIdx.x < half)
+                    for (int c = 0; c < 3; ++c)
+                        tree[c][threadIdx.x] += tree[c][threadIdx.x + half];
+                __syncthreads();
+            }
+            if (threadIdx.x == 0)
+                for (int c = 0; c < 3; ++c)
+                    w.out[blockIdx.x * 3 + c] = tree[c][0];
+        }
+
+        /// What the netting set's launch needs of the calibration: per subset
+        /// and grid date, the scale exp(c_i) Δt_i and top_i, [s * n + i];
+        /// a_i = c_i - top_i of the netting set.
+        struct WrongWayTables
+        {
+            std::vector<Real> scale, top, a;
+        };
+
+        /// Selects a device on construction: the first member of a struct
+        /// whose device arrays must be allocated there.
+        struct OnDevice
+        {
+            explicit OnDevice(int device) { detail::check(cudaSetDevice(device), "cudaSetDevice"); }
+        };
+
+        /// One device's share of the paths during the calibration: the
+        /// exponents of every subset at every date, the survivals, and the
+        /// passes' parameters and partials.
+        struct WrongWayShare
+        {
+            WrongWayShare(int dev, uint64_t first_block, uint64_t last_block, std::size_t paths, std::size_t S,
+                          std::size_t n)
+                : device(dev), first(first_block), last(last_block), share(paths), on(dev), e(S * n * paths),
+                  q(S * paths), params(5 * S), out(std::max(S * n, 3 * S) * (last_block - first_block))
+            {
+            }
+            ~WrongWayShare() { cudaSetDevice(device); } // the arrays are freed after, on their device
+            WrongWayShare(const WrongWayShare &) = delete;
+            WrongWayShare &operator=(const WrongWayShare &) = delete;
+
+            int device;
+            uint64_t first, last;
+            std::size_t share;
+            OnDevice on;
+            DeviceArray<Real> e, q, params, out;
+        };
+
+        /**
+         * a(t) of wrong_way_survival() for the netting set and each subset,
+         * solved on the devices on all the paths (#281, end of lot G8).
+         *
+         * The exponents b V of every path, subset and grid date stay on the
+         * devices; date by date, the host folds the logical blocks' partial
+         * sums in block order (the same bits on one card or two) and solves
+         *
+         *   mean over paths of q_{i-1} exp(-exp(c) Δt exp(b V - top)) = S(t_i)
+         *
+         * for c by Newton's method kept inside the bracket [-80, 80] of the
+         * CPU's bisection, falling back on bisection when a step leaves it:
+         * the CPU needs about 50 passes over the paths per date, Newton 3 to
+         * 5. The bracket's ends refuse what the CPU refuses, with its words.
+         */
+        WrongWayTables solve_wrong_way(const ExposureGpuRequest &req, const NettingSetGpuRequest &netting,
+                                       std::size_t S)
+        {
+            const std::size_t n = req.program->dates, K = netting.trades.size();
+            const uint64_t N = req.paths, n_blocks = L::count(N);
+            const std::vector<int> devs = req.devices.empty() ? std::vector<int>{0} : req.devices;
+            const std::size_t used = static_cast<std::size_t>(std::min<uint64_t>(devs.size(), n_blocks));
+            std::vector<std::unique_ptr<WrongWayShare>> shares;
+            for (std::size_t k = 0; k < used; ++k)
+            {
+                const uint64_t first = n_blocks * k / used, last = n_blocks * (k + 1) / used;
+                const std::size_t paths =
+                    static_cast<std::size_t>(std::min(N, last * L::kUnitsPerBlock) - first * L::kUnitsPerBlock);
+                detail::require_device(devs[k]);
+                const std::size_t need = (S * n + S) * paths * sizeof(Real);
+                if (need > free_memory(devs[k]) / 2)
+                    throw GpuUnavailable("exposure on GPU: wrong-way risk keeps the value of " +
+                                         std::to_string(paths) + " paths at " + std::to_string(n) + " dates (" +
+                                         std::to_string(S) + " netting sets) on the device, " +
+                                         std::to_string(need >> 20) +
+                                         " MiB, more than half of what is free: fewer paths, or the CPU");
+                shares.push_back(std::make_unique<WrongWayShare>(devs[k], first, last, paths, S, n));
+            }
+
+            // The exponents, each device on its own thread.
+            const bool subsets = S > 1;
+            const auto job = [&](int device, uint64_t first, uint64_t last)
+            {
+                detail::check(cudaSetDevice(device), "cudaSetDevice");
+                WrongWayShare *mine = nullptr;
+                for (const auto &sh : shares)
+                    if (sh->first == first)
+                        mine = sh.get();
+                const DeviceProgram program(*req.program);
+                const DeviceDynamics dynamics(*req.dynamics);
+                const DeviceArray<int> trades(netting.trades);
+                const std::size_t cells = 2 * n + (subsets ? K * n : 0);
+                const uint64_t per_launch =
+                    blocks_per_launch(device, cells * sizeof(Real), last - first, req.max_blocks_per_launch);
+                const std::size_t rows = static_cast<std::size_t>(per_launch) * L::kUnitsPerBlock;
+                const DeviceArray<Real> scratch(rows * cells);
+                for (uint64_t b = first; b < last; b += per_launch)
+                {
+                    const uint64_t launch_blocks = std::min(per_launch, last - b);
+                    const uint64_t first_path = b * L::kUnitsPerBlock;
+                    const uint64_t count = std::min(N, (b + launch_blocks) * L::kUnitsPerBlock) - first_path;
+                    wrong_way_value_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(
+                        program.view(), dynamics.view(), trades.get(), static_cast<int>(K), subsets,
+                        netting.wrong_way_b, req.seed, first_path, static_cast<uint32_t>(count), rows,
+                        scratch.get(), mine->e.get(), mine->share,
+                        static_cast<std::size_t>(first_path - first * L::kUnitsPerBlock));
+                    detail::check(cudaGetLastError(), "kernel launch");
+                }
+                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+            };
+            share_blocks(devs, n_blocks, job);
+
+            // The largest exponent of every (subset, date): exp(b V - top)
+            // cannot overflow, as on the CPU.
+            std::vector<Real> top(S * n, -std::numeric_limits<Real>::infinity());
+            for (const auto &sh : shares)
+            {
+                detail::check(cudaSetDevice(sh->device), "cudaSetDevice");
+                const uint64_t blocks = sh->last - sh->first;
+                wrong_way_top_kernel<<<static_cast<unsigned>(S * n * blocks), L::kThreadsPerBlock>>>(
+                    sh->e.get(), sh->share, blocks, sh->out.get());
+                detail::check(cudaGetLastError(), "kernel launch");
+                std::vector<Real> partial(S * n * blocks);
+                detail::check(cudaMemcpy(partial.data(), sh->out.get(), partial.size() * sizeof(Real),
+                                         cudaMemcpyDeviceToHost),
+                              "cudaMemcpy");
+                for (std::size_t row = 0; row < S * n; ++row)
+                    for (uint64_t b = 0; b < blocks; ++b)
+                        top[row] = std::max(top[row], partial[row * blocks + b]);
+            }
+
+            // One pass on every device, the partials folded in block order.
+            std::vector<Real> params(5 * S, 0.0), sums(3 * S);
+            const auto pass = [&](int date, bool advance, bool newton)
+            {
+                for (const auto &sh : shares)
+                {
+                    detail::check(cudaSetDevice(sh->device), "cudaSetDevice");
+                    detail::check(cudaMemcpy(sh->params.get(), params.data(), params.size() * sizeof(Real),
+                                             cudaMemcpyHostToDevice),
+                                  "cudaMemcpy");
+                    WrongWayPass w{sh->e.get(), sh->q.get(), sh->share, static_cast<int>(n), date, advance, newton,
+                                   sh->params.get(), static_cast<int>(S), sh->last - sh->first, sh->out.get()};
+                    wrong_way_pass_kernel<<<static_cast<unsigned>(S * (sh->last - sh->first)), L::kThreadsPerBlock>>>(w);
+                    detail::check(cudaGetLastError(), "kernel launch");
+                }
+                std::fill(sums.begin(), sums.end(), 0.0);
+                std::vector<Real> partial;
+                for (const auto &sh : shares)
+                {
+                    detail::check(cudaSetDevice(sh->device), "cudaSetDevice");
+                    const uint64_t blocks = sh->last - sh->first;
+                    partial.resize(3 * S * blocks);
+                    detail::check(cudaMemcpy(partial.data(), sh->out.get(), partial.size() * sizeof(Real),
+                                             cudaMemcpyDeviceToHost),
+                                  "cudaMemcpy");
+                    for (std::size_t s = 0; s < S; ++s)
+                        for (uint64_t b = 0; b < blocks; ++b)
+                            for (int c = 0; c < 3; ++c)
+                                sums[3 * s + c] += partial[(s * blocks + b) * 3 + c];
+                }
+            };
+
+            // Every survival starts at 1.
+            {
+                for (const auto &sh : shares)
+                {
+                    const std::vector<Real> ones(sh->share, 1.0);
+                    detail::check(cudaSetDevice(sh->device), "cudaSetDevice");
+                    for (std::size_t s = 0; s < S; ++s)
+                        detail::check(cudaMemcpy(sh->q.get() + s * sh->share, ones.data(), sh->share * sizeof(Real),
+                                                 cudaMemcpyHostToDevice),
+                                      "cudaMemcpy");
+                }
+            }
+
+            WrongWayTables out;
+            out.scale.assign(S * n, 0.0);
+            out.top = top;
+            out.a.assign(n, 0.0);
+            const Real count = static_cast<Real>(N);
+            constexpr Real kLow = -80.0, kHigh = 80.0;
+            std::vector<Real> c(S), lo(S), hi(S);
+            std::vector<char> done(S);
+            Time last = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const Time dt = netting.times[i] - last;
+                last = netting.times[i];
+                const Real target = netting.survival_target[i];
+                // The scale and top of the date before, to step the paths on.
+                for (std::size_t s = 0; s < S; ++s)
+                {
+                    params[s] = i > 0 ? out.scale[s * n + i - 1] : 0.0;
+                    params[S + s] = i > 0 ? top[s * n + i - 1] : 0.0;
+                    params[2 * S + s] = top[s * n + i];
+                    params[3 * S + s] = std::exp(kLow) * dt;
+                    params[4 * S + s] = std::exp(kHigh) * dt;
+                }
+                pass(static_cast<int>(i), i > 0, false);
+                for (std::size_t s = 0; s < S; ++s)
+                {
+                    const Real at_low = sums[3 * s] / count, at_high = sums[3 * s + 2] / count;
+                    if (at_low < target || at_high > target)
+                        throw InvalidInput(
+                            "wrong-way risk: no hazard level gives the market survival at t=" +
+                            std::to_string(netting.times[i]) +
+                            " (the survival curve rises there, or b is so large that the default "
+                            "probability of the period would sit on a handful of paths)");
+                    lo[s] = kLow;
+                    hi[s] = kHigh;
+                    done[s] = 0;
+                    // The start: every path at the mean tilt, Σ q exp(-k t̄)
+                    // = S N. By Jensen's inequality it is below the root.
+                    const Real mean_tilt = sums[3 * s + 1] / sums[3 * s];
+                    const Real guess = std::log(std::log(at_low / target) / (mean_tilt * dt));
+                    c[s] = std::isfinite(guess) && guess > kLow && guess < kHigh ? guess : 0.0;
+                }
+                for (int iteration = 0; iteration < 100; ++iteration)
+                {
+                    bool all = true;
+                    for (std::size_t s = 0; s < S; ++s)
+                    {
+                        all = all && done[s];
+                        params[3 * S + s] = std::exp(c[s]) * dt;
+                    }
+                    if (all)
+                        break;
+                    pass(static_cast<int>(i), false, true);
+                    for (std::size_t s = 0; s < S; ++s)
+                    {
+                        if (done[s])
+                            continue;
+                        const Real f = sums[3 * s] / count - target, slope = sums[3 * s + 1] / count;
+                        // The CPU's bisection: priced(c) > target moves lo.
+                        (f > 0.0 ? lo[s] : hi[s]) = c[s];
+                        if (f == 0.0 || std::abs(f) <= 2.0 * std::numeric_limits<Real>::epsilon() * target)
+                        {
+                            done[s] = 1; // the root, to the rounding of the sum
+                            continue;
+                        }
+                        Real next = c[s] + f / slope;
+                        if (!(slope > 0.0) || !(next > lo[s] && next < hi[s]))
+                            next = 0.5 * (lo[s] + hi[s]);
+                        if (std::abs(next - c[s]) <= 1e-13 * std::max(1.0, std::abs(c[s])) || hi[s] - lo[s] <= 1e-13)
+                            done[s] = 1;
+                        c[s] = next;
+                    }
+                }
+                for (std::size_t s = 0; s < S; ++s)
+                    out.scale[s * n + i] = std::exp(c[s]) * dt;
+                out.a[i] = c[0] - top[i];
+            }
+            return out;
         }
     } // namespace
 
@@ -621,12 +1116,29 @@ namespace quantModeling::gpu
         if (netting.contributions && netting.collateralised && netting.subset_held_today.size() != 2 * K)
             throw InvalidInput("exposure on GPU: the contributions need the balance today of each of the 2K "
                                "subsets");
+        const bool wrong_way = netting.wrong_way;
+        if (wrong_way)
+        {
+            if (!std::isfinite(netting.wrong_way_b))
+                throw InvalidInput("wrong-way risk: b must be finite");
+            if (netting.times.size() != n || netting.survival_target.size() != n)
+                throw InvalidInput("exposure on GPU: wrong-way risk needs the time and the market survival of "
+                                   "every grid date");
+            if (!per_reporting_date(netting.wrong_way_positive_weights) ||
+                !per_reporting_date(netting.wrong_way_negative_weights))
+                throw InvalidInput("exposure on GPU: the wrong-way weights need one value per reporting date");
+            if (netting.euler)
+                throw InvalidInput("exposure on GPU: no Euler allocation under wrong-way risk (the hazard "
+                                   "depends on the whole netting set)");
+        }
         const bool per_trade = netting.contributions || netting.euler;
         const bool trade_flows = netting.contributions && netting.collateralised && plan.needs_cashflows();
         const std::size_t subsets = netting.contributions ? 2 * K : 0, shares = netting.euler ? K : 0;
         const bool running = !netting.funding_positive_weights.empty() ||
                              !netting.funding_negative_weights.empty() || !netting.collateral_weights.empty();
-        const std::size_t sums = 2 + 2 * subsets + shares + (running ? 4 : 0) + (dynamic_margin ? 1 : 0);
+        const std::size_t ww_pairs = wrong_way ? 1 + subsets : 0;
+        const std::size_t sums =
+            2 + 2 * subsets + shares + (running ? 4 : 0) + (dynamic_margin ? 1 : 0) + 2 * ww_pairs;
 
         const uint64_t N = req.paths;
         const uint64_t n_blocks = L::count(N);
@@ -634,7 +1146,15 @@ namespace quantModeling::gpu
         // netting set's weighted sums, each subset's, each trade's share,
         // the funding sums and the collateral's.
         // and, with the dynamic margin, D IM per date and the MVA's sum.
-        const std::size_t segments = m + 1 + subsets + shares + (running ? 2 : 0) + (dynamic_margin ? m + 1 : 0);
+        // and, with wrong-way risk, the pairs of its sums.
+        const std::size_t segments =
+            m + 1 + subsets + shares + (running ? 2 : 0) + (dynamic_margin ? m + 1 : 0) + ww_pairs;
+
+        // Wrong-way risk: a(t) of the netting set and of each subset, solved
+        // on all the paths before the launch that reduces them.
+        WrongWayTables tables;
+        if (wrong_way && netting.wrong_way_b != 0.0)
+            tables = solve_wrong_way(req, netting, 1 + subsets);
         std::vector<ExposureDateStats> partials(static_cast<std::size_t>(n_blocks) * segments);
 
         // The sorted distributions, one slot per device (in block order).
@@ -709,6 +1229,17 @@ namespace quantModeling::gpu
                          m_power.get(),    m_beta.get(),       mt.today,             mt.scaling,
                          mt.quantile};
             ns.margin_weights = margin_weights.get();
+            const DeviceArray<Real> ww_scale(tables.scale), ww_top(tables.top),
+                ww_market(wrong_way && netting.wrong_way_b == 0.0 ? netting.survival_target : std::vector<Real>{}),
+                ww_positive_weights(netting.wrong_way_positive_weights),
+                ww_negative_weights(netting.wrong_way_negative_weights);
+            ns.wrong_way = wrong_way;
+            ns.wrong_way_b = netting.wrong_way_b;
+            ns.wrong_way_scale = ww_scale.get();
+            ns.wrong_way_top = ww_top.get();
+            ns.wrong_way_market = ww_market.get();
+            ns.wrong_way_positive_weights = ww_positive_weights.get();
+            ns.wrong_way_negative_weights = ww_negative_weights.get();
 
             // Per path: the four blocks of n dates, the discount weight of
             // each reporting date and each trade's values (and flows) with
@@ -728,6 +1259,7 @@ namespace quantModeling::gpu
             ns.trade_flows = trade_flows ? trades_base + rows * K * n : nullptr;
             const ReduceUnit unit{discounted.get(), weighted.get(), m,       rows,
                                   1 + subsets,     shares,         running, discounted_margin.get()};
+            // (the wrong-way pairs come last, after the margin's segments)
             for (uint64_t b = first; b < last; b += per_launch)
             {
                 const uint64_t launch_blocks = std::min(per_launch, last - b);
@@ -804,6 +1336,15 @@ namespace quantModeling::gpu
             for (std::size_t r = 0; r < m; ++r)
                 out.margin_dates.push_back(fold(first + r));
             out.margin = fold(first + m);
+        }
+        if (wrong_way)
+        {
+            const std::size_t first = m + 1 + subsets + shares + (running ? 2 : 0) + (dynamic_margin ? m + 1 : 0);
+            out.wrong_way = fold(first);
+            for (std::size_t q = 0; q < subsets; ++q)
+                out.wrong_way_subsets.push_back(fold(first + 1 + q));
+            if (netting.wrong_way_b != 0.0)
+                out.wrong_way_a = tables.a;
         }
         out.sorted = std::move(sorted);
         return out;

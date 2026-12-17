@@ -181,6 +181,25 @@ namespace quantModeling::gpu
         /// Σ_r m_r D IM -- with running_cost_weights() at FS_B - s_IM, the
         /// path's MVA. Empty for zeros.
         std::vector<Real> margin_weights;
+        /**
+         * @brief Wrong-way risk (#281, end of lot G8; risk/wrong_way_risk.hpp):
+         *        the counterparty's hazard on each path is exp(a_i + b V_i),
+         *        V the netted value before collateral, a_i solved on the
+         *        device date by date so that the survival averaged over all
+         *        the paths is `survival_target[i]`. Then two more sums per
+         *        path, q_r the path's survival at reporting date r:
+         *
+         *   Σ_r α_r D max(V, 0) (q_{r-1} - q_r)   and   Σ_r β_r D min(V, 0) q_{r-1}
+         *
+         * (α, β: `wrong_way_positive_weights`, `wrong_way_negative_weights`,
+         * per reporting date). With `contributions` each subset's hazard is
+         * driven by its own value, with its own a_i.
+         */
+        bool wrong_way = false;
+        Real wrong_way_b = 0.0;
+        /// Per date of the grid: its time and the market survival S_C(t_i).
+        std::vector<Real> times, survival_target;
+        std::vector<Real> wrong_way_positive_weights, wrong_way_negative_weights;
     };
 
     /// One device's paths at one date, sorted by value.
@@ -217,6 +236,13 @@ namespace quantModeling::gpu
         std::vector<ExposureDateStats> margin_dates;
         /// With `dynamic_margin`: `positive` is the margin sum (the MVA).
         ExposureDateStats margin;
+        /// With `wrong_way`: the netting set's two wrong-way sums, then with
+        /// `contributions` the 2K subsets' as `subsets` holds the others
+        /// (trade j alone; the incremental sums, path by path).
+        ExposureDateStats wrong_way;
+        std::vector<ExposureDateStats> wrong_way_subsets;
+        /// a_i of the netting set on the grid; empty when b = 0.
+        std::vector<Real> wrong_way_a;
         int gpus = 0;
     };
 

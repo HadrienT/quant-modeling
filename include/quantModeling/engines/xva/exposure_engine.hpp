@@ -133,6 +133,37 @@ namespace quantModeling
         std::uint64_t gpu_blocks_per_launch = 0;
     };
 
+    /**
+     * @brief Wrong-way risk in the netting set's reduction (#281, end of lot
+     *        G8; blueprint/wp/23-xva.md §20): the counterparty's hazard is
+     *        exp(a(t) + b V(t)) on each path, V the netted trades' value
+     *        before collateral, a(t) solved date by date so that the
+     *        survival averaged over the paths is the market's
+     *        (risk/wrong_way_risk.hpp, Hull & White 2012; Gregory, The xVA
+     *        Challenge, §17.6.3, gregory-2020-xva-challenge).
+     *
+     * With q_r the path's survival at reporting date r (q_{-1} = 1), the two
+     * per-path sums
+     *
+     *   Σ_r α_r D max(V, 0) (q_{r-1} - q_r)   and   Σ_r β_r D min(V, 0) q_{r-1}
+     *
+     * over the reporting dates, V the exposure after collateral and initial
+     * margin. With α_r = -LGD_C S_I(t_{r-1}) and β_r = -LGD_I (S_I(t_{r-1}) -
+     * S_I(t_r)) they are xva_report()'s CVA and DVA under wrong-way risk
+     * (XvaInputs::wrong_way_b), path by path: their means and errors.
+     */
+    struct NettingSetWrongWay
+    {
+        /// Per unit of currency; 0 gives every path the market's survival.
+        Real b = 0.0;
+        /// The market survival a(t) is solved against.
+        CreditCurve counterparty{0.0};
+        /// Fills α and β, one value per reporting date.
+        std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive,
+                           std::vector<Real> &on_negative)>
+            weights;
+    };
+
     /// A netting set whose exposure is wanted without its cube
     /// (HullWhiteExposureEngine::simulate_netting_set).
     struct NettingSetRequest
@@ -219,6 +250,17 @@ namespace quantModeling
         /// per-path sum Σ_r m_r D IM -- with running_cost_weights() at
         /// FS_B - s_IM, the MVA with its error.
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_margin)> margin_weights;
+        /**
+         * @brief Wrong-way risk (#281, end of lot G8): two more per-path
+         *        sums, under the path's own survival. Under the pricing
+         *        measure only. With `contributions`, each of the 2K subsets
+         *        has its hazard driven by its own value and its own a(t), as
+         *        xva_report() does, and the trades' rows are read off these
+         *        sums (no Euler share: the hazard depends on the whole set).
+         *        On a device a(t) is solved there, on all the paths, before
+         *        the netting set's launch: no cube.
+         */
+        std::optional<NettingSetWrongWay> wrong_way;
     };
 
     /// The exposure of a netting set, reduced over the paths.
@@ -231,7 +273,8 @@ namespace quantModeling
         /// The two weighted sums of NettingSetRequest::weights.
         Estimate weighted_positive, weighted_negative;
         /// With NettingSetRequest::contributions: one row per netted trade,
-        /// the CVA fields read off the positive sums.
+        /// the CVA fields read off the positive sums (the wrong-way ones
+        /// with NettingSetRequest::wrong_way).
         std::vector<TradeContribution> contributions;
         /// The sums of NettingSetRequest::running_weights: the two funding
         /// sums (FCA and FBA), their sum path by path (FVA: its error is the
@@ -246,6 +289,11 @@ namespace quantModeling
         std::vector<Real> discounted_expected_initial_margin, discounted_expected_initial_margin_error,
             expected_initial_margin;
         Estimate weighted_margin;
+        /// With NettingSetRequest::wrong_way: its two sums (CVA and DVA
+        /// under wrong-way risk with the weights of the report), and the
+        /// netting set's a(t) on the simulation grid (empty when b = 0).
+        Estimate wrong_way_positive, wrong_way_negative;
+        std::vector<Real> wrong_way_a;
         std::size_t paths = 0;
         /// "cpu" or "gpu", how many cards, and why the CPU when the request
         /// left the choice.

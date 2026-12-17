@@ -3,6 +3,7 @@
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/gpu/exposure.hpp"
 #include "quantModeling/risk/exposure_metrics.hpp"
+#include "quantModeling/risk/wrong_way_risk.hpp"
 #include "quantModeling/utils/accumulators.hpp"
 #include "quantModeling/utils/philox.hpp"
 
@@ -69,25 +70,70 @@ namespace quantModeling
             return {acc.mean, acc.std_error()};
         }
 
+        /**
+         * Per path, the two wrong-way sums of NettingSetWrongWay over the
+         * reporting dates of `netted`, the survival `q` on the grid of the
+         * cube (the reporting dates are some of its dates):
+         *
+         *   Σ_r α_r D max(V, 0) (q_{r-1} - q_r)   and   Σ_r β_r D min(V, 0) q_{r-1}.
+         */
+        std::pair<std::vector<Real>, std::vector<Real>> wrong_way_sums(const ExposurePaths &netted,
+                                                                       const PathwiseSurvival &q,
+                                                                       const std::vector<Real> &alpha,
+                                                                       const std::vector<Real> &beta)
+        {
+            const std::size_t m = netted.dates(), n = q.dates();
+            std::vector<std::size_t> at(m);
+            std::size_t i = 0;
+            for (std::size_t r = 0; r < m; ++r)
+            {
+                while (i < n && q.times[i] < netted.times[r] - kTimeEps)
+                    ++i;
+                if (i == n || std::abs(q.times[i] - netted.times[r]) > kTimeEps)
+                    throw InvalidInput("exposure engine: a reporting date is not on the simulation grid");
+                at[r] = i;
+            }
+            std::vector<Real> positive(netted.paths, 0.0), negative(netted.paths, 0.0);
+            for (std::size_t p = 0; p < netted.paths; ++p)
+            {
+                Real before = 1.0;
+                for (std::size_t r = 0; r < m; ++r)
+                {
+                    const Real v = netted.discount_weight[p * m + r] * netted.trade_values[0][p * m + r];
+                    const Real now = q.survival[p * n + at[r]];
+                    if (v > 0.0)
+                        positive[p] += alpha[r] * v * (before - now);
+                    if (v < 0.0)
+                        negative[p] += beta[r] * v * before;
+                    before = now;
+                }
+            }
+            return {std::move(positive), std::move(negative)};
+        }
+
         /// The trades' contributions on the CPU, from the cube: the
         /// reference the device's reduction is tested against (lot G1).
-        /// `netted` is the netting set, `a` the positive weights.
+        /// `netted` is the netting set; `positive(trades, netted)` the
+        /// positive per-path sums of a subset netted alone (the CVA
+        /// weights', or the wrong-way ones with the subset's own hazard).
+        template <class Positive>
         std::vector<TradeContribution> cpu_contributions(const ExposurePaths &cube, const NettingSetRequest &request,
                                                          const std::vector<std::size_t> &set,
-                                                         const ExposurePaths &netted, const std::vector<Real> &a)
+                                                         const ExposurePaths &netted, const std::vector<Real> &a,
+                                                         const Positive &positive)
         {
             const auto net = [&](const std::vector<std::size_t> &trades)
             {
                 return request.csa ? collateralise(cube, *request.csa, trades, request.collateral)
                                    : summed(cube, trades);
             };
-            const std::vector<Real> all = positive_sums(netted, a);
+            const std::vector<Real> all = positive(set, netted);
             std::vector<TradeContribution> out;
             for (std::size_t j = 0; j < set.size(); ++j)
             {
                 TradeContribution c;
                 c.trade = set[j];
-                const Estimate alone = mean_of(positive_sums(net({set[j]}), a));
+                const Estimate alone = mean_of(positive({set[j]}, net({set[j]})));
                 c.standalone_cva = alone.value;
                 c.standalone_cva_error = alone.error;
                 std::vector<std::size_t> others = set;
@@ -95,7 +141,7 @@ namespace quantModeling
                 std::vector<Real> increment = all;
                 if (!others.empty())
                 {
-                    const std::vector<Real> without = positive_sums(net(others), a);
+                    const std::vector<Real> without = positive(others, net(others));
                     for (std::size_t p = 0; p < increment.size(); ++p)
                         increment[p] -= without[p];
                 }
@@ -103,7 +149,9 @@ namespace quantModeling
                 c.incremental_cva = incremental.value;
                 c.incremental_cva_error = incremental.error;
                 c.marginal_cva = std::numeric_limits<Real>::quiet_NaN();
-                if (!request.csa)
+                // No Euler share under a CSA, nor under wrong-way risk (the
+                // hazard depends on the whole set), as in xva_report().
+                if (!request.csa && !request.wrong_way)
                 {
                     // Euler: D v_j where the netting set's value is positive.
                     const std::size_t n = netted.dates();
@@ -681,6 +729,17 @@ namespace quantModeling
             if (request.margin_model->trades() != set)
                 throw InvalidInput("exposure engine: the margin model was fitted on other trades");
         }
+        if (request.wrong_way)
+        {
+            // As wrong_way_survival() refuses them, before any simulation.
+            if (settings.historical)
+                throw InvalidInput("wrong-way risk: the hazard is calibrated to market prices and needs "
+                                   "a risk-neutral simulation");
+            if (!std::isfinite(request.wrong_way->b))
+                throw InvalidInput("wrong-way risk: b must be finite");
+            if (!request.wrong_way->weights)
+                throw InvalidInput("exposure engine: wrong-way risk needs the weights of its two sums");
+        }
         if (request.csa)
         {
             request.csa->validate();
@@ -691,8 +750,15 @@ namespace quantModeling
         result.paths = settings.paths;
         std::vector<Real> on_positive, on_negative;
         std::vector<Real> on_borrowed, on_lent, on_collateral, on_margin;
+        std::vector<Real> on_wrong_way_positive, on_wrong_way_negative;
         const auto ask_weights = [&](const std::vector<Time> &times)
         {
+            if (request.wrong_way)
+            {
+                request.wrong_way->weights(times, on_wrong_way_positive, on_wrong_way_negative);
+                if (on_wrong_way_positive.size() != times.size() || on_wrong_way_negative.size() != times.size())
+                    throw InvalidInput("exposure engine: the wrong-way weights need one value per reporting date");
+            }
             if (request.margin_model && request.margin_weights)
             {
                 request.margin_weights(times, on_margin);
@@ -761,7 +827,7 @@ namespace quantModeling
                     // balance today is the call on its own value today,
                     // summed in the netting set's order as the host does.
                     netting.contributions = true;
-                    netting.euler = !request.csa;
+                    netting.euler = !request.csa && !request.wrong_way;
                     if (request.csa)
                         for (std::size_t j = 0; j < set.size(); ++j)
                             for (const bool alone : {true, false})
@@ -797,6 +863,16 @@ namespace quantModeling
                     netting.dynamic_margin = true;
                     netting.margin_model = request.margin_model->table();
                     netting.margin_weights = on_margin;
+                }
+                if (request.wrong_way)
+                {
+                    netting.wrong_way = true;
+                    netting.wrong_way_b = request.wrong_way->b;
+                    netting.times = head.times;
+                    for (const Time t : head.times)
+                        netting.survival_target.push_back(request.wrong_way->counterparty.survival(t));
+                    netting.wrong_way_positive_weights = on_wrong_way_positive;
+                    netting.wrong_way_negative_weights = on_wrong_way_negative;
                 }
 
                 gpu::ExposureGpuRequest run;
@@ -909,14 +985,24 @@ namespace quantModeling
                                                 profile.weighted.positive.std_error()};
                     result.weighted_negative = {profile.weighted.negative.mean,
                                                 profile.weighted.negative.std_error()};
-                    for (std::size_t j = 0; j < profile.subsets.size() / 2; ++j)
+                    if (request.wrong_way)
+                    {
+                        result.wrong_way_positive = to_estimate(profile.wrong_way.positive);
+                        result.wrong_way_negative = to_estimate(profile.wrong_way.negative);
+                        result.wrong_way_a = profile.wrong_way_a;
+                    }
+                    // Under wrong-way risk the trades' rows are the subsets'
+                    // wrong-way sums, as xva_report() gives them.
+                    const std::vector<gpu::ExposureDateStats> &subsets =
+                        request.wrong_way ? profile.wrong_way_subsets : profile.subsets;
+                    for (std::size_t j = 0; j < subsets.size() / 2; ++j)
                     {
                         TradeContribution c;
                         c.trade = set[j];
-                        c.standalone_cva = profile.subsets[2 * j].positive.mean;
-                        c.standalone_cva_error = profile.subsets[2 * j].positive.std_error();
-                        c.incremental_cva = profile.subsets[2 * j + 1].positive.mean;
-                        c.incremental_cva_error = profile.subsets[2 * j + 1].positive.std_error();
+                        c.standalone_cva = subsets[2 * j].positive.mean;
+                        c.standalone_cva_error = subsets[2 * j].positive.std_error();
+                        c.incremental_cva = subsets[2 * j + 1].positive.mean;
+                        c.incremental_cva_error = subsets[2 * j + 1].positive.std_error();
                         c.marginal_cva = std::numeric_limits<Real>::quiet_NaN();
                         if (j < profile.euler.size())
                         {
@@ -1080,8 +1166,32 @@ namespace quantModeling
             result.weighted_margin = to_estimate(cost);
             add_fit_noise(*request.margin_model, on_margin, result);
         }
-        if (request.contributions)
-            result.contributions = cpu_contributions(cube, request, set, netted, on_positive);
+        if (request.wrong_way)
+        {
+            // The report's own survival (risk/wrong_way_risk.hpp), solved on
+            // the cube's grid: the reference the device is held to.
+            const NettingSetWrongWay &ww = *request.wrong_way;
+            const PathwiseSurvival q = wrong_way_survival(cube, set, ww.counterparty, ww.b);
+            result.wrong_way_a = q.a;
+            const auto [positive, negative] =
+                wrong_way_sums(netted, q, on_wrong_way_positive, on_wrong_way_negative);
+            result.wrong_way_positive = mean_of(positive);
+            result.wrong_way_negative = mean_of(negative);
+            if (request.contributions)
+                result.contributions = cpu_contributions(
+                    cube, request, set, netted, on_positive,
+                    [&](const std::vector<std::size_t> &trades, const ExposurePaths &subset)
+                    {
+                        return wrong_way_sums(subset, wrong_way_survival(cube, trades, ww.counterparty, ww.b),
+                                              on_wrong_way_positive, on_wrong_way_negative)
+                            .first;
+                    });
+        }
+        else if (request.contributions)
+            result.contributions =
+                cpu_contributions(cube, request, set, netted, on_positive,
+                                  [&](const std::vector<std::size_t> &, const ExposurePaths &subset)
+                                  { return positive_sums(subset, on_positive); });
         return result;
     }
 
