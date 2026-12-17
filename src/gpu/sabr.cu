@@ -67,7 +67,7 @@ namespace quantModeling::gpu
                 has_spare = true;
                 return z0;
             };
-            double F = a.f0, alpha = a.alpha0;
+            double F = a.f0, alpha = a.alpha0, pending = 0.0;
             Time t_prev = 0.0;
             for (int i = 0; i < a.n_steps; ++i)
             {
@@ -75,7 +75,7 @@ namespace quantModeling::gpu
                 const double z_f = gaussian(); // the forward's orthogonal shock
                 const double z_v = gaussian(); // the vol's increment over the step
                 const double z_m = gaussian(); // the vol's Brownian bridge at mid-step
-                sabr_detail::step(a.c, F, alpha, t - t_prev, z_f, z_v, z_m);
+                sabr_detail::step(a.c, F, alpha, pending, t - t_prev, z_f, z_v, z_m);
                 t_prev = t;
                 const int e = a.event_of_step[i];
                 if (e < 0)

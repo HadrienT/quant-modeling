@@ -78,7 +78,7 @@ namespace
 
     struct Mc
     {
-        double price[3], se[3], plain_z[3], fwd_mean, fwd_se, seconds;
+        double price[3], se[3], plain_z[3], fwd_mean, fwd_se, absorbed, seconds;
     };
 
     /// Calls on the terminal forward through the put and the parity C = P +
@@ -108,7 +108,7 @@ namespace
         req.n_events = 1;
         req.inst_vol = false;
         req.device = device;
-        double sx[3] = {}, sxx[3] = {}, sc[3] = {}, scc[3] = {}, sf = 0.0, sff = 0.0;
+        double sx[3] = {}, sxx[3] = {}, sc[3] = {}, scc[3] = {}, sf = 0.0, sff = 0.0, s0 = 0.0;
         const auto t0 = std::chrono::steady_clock::now();
         unsigned long long done = 0;
         for (unsigned long long seed = seed0; done < paths; ++seed)
@@ -121,6 +121,7 @@ namespace
                 const double F = p.forward[i];
                 sf += F - kF0;
                 sff += (F - kF0) * (F - kF0);
+                s0 += F > 0.0 ? 0.0 : 1.0;
                 for (int k = 0; k < 3; ++k)
                 {
                     const double x = std::max(kStrikes[k] - F, 0.0), c = std::max(F - kStrikes[k], 0.0);
@@ -143,6 +144,7 @@ namespace
             r.plain_z[k] = (call - r.price[k]) / std::sqrt(std::max(scc[k] / n - call * call, 0.0) / (n - 1.0));
         }
         r.fwd_mean = kF0 + sf / n;
+        r.absorbed = s0 / n;
         r.fwd_se = std::sqrt(std::max(sff / n - (sf / n) * (sf / n), 0.0) / (n - 1.0));
         return r;
     }
@@ -231,8 +233,9 @@ int main(int argc, char **argv)
                         t.rho, t.T, kStrikes[k], t.mc[k], v, vol_se_bp(mc.price[k], mc.se[k], kStrikes[k], t.T), vp,
                         vf, 100.0 * (t.mc[k] - v), 100.0 * (vp - v), 100.0 * (vf - v));
         }
-        std::printf("    E[F_T] - F0 = %.3e (se %.1e), plain call - parity: %.2f %.2f %.2f se, MC %.1f s\n",
-                    mc.fwd_mean - kF0, mc.fwd_se, mc.plain_z[0], mc.plain_z[1], mc.plain_z[2], mc.seconds);
+        std::printf("    E[F_T] - F0 = %.3e (se %.1e), P(F_T = 0) = %.5f, plain call - parity: %.2f %.2f %.2f se, MC "
+                    "%.1f s\n",
+                    mc.fwd_mean - kF0, mc.fwd_se, mc.absorbed, mc.plain_z[0], mc.plain_z[1], mc.plain_z[2], mc.seconds);
         std::fflush(stdout);
     }
     return 0;
