@@ -145,7 +145,10 @@ namespace quantModeling::scripting::ir
                 l.th_spot = 0, l.th_rate = 1, l.th_div = 2;
                 l.th_heston = 3;
                 l.n_theta = l.n_risks = 8;
-                l.step_cols = kind == DeviceModel::Kind::SLV ? 3 : 2;
+                // SLV: t, dt, sqrt(dt), dt^2 / 6, then e^{-kappa dt} and
+                // sqrt(1 - rho^2) as step_rows writes them (step_block's
+                // invariant terms, issue #695)
+                l.step_cols = kind == DeviceModel::Kind::SLV ? 10 : 2;
                 if (kind == DeviceModel::Kind::SLV)
                     l.th_grid = 8; // the leverage
                 break;
@@ -428,6 +431,17 @@ namespace quantModeling::scripting::ir
             { return b.value(Op::Exp, x); };
             const auto out = [&](int slot, std::int32_t v)
             { b.block().outs.push_back({Op::State, slot, kPrimal, v, false}); };
+            // A path-invariant function g(p) of one model parameter p, from
+            // the step row's g(p0), g'(p0) and p0 (columns col, col + 1,
+            // col + 2, step_rows): g(p0) + g'(p0) (p - p0). p is p0, so the
+            // value is g(p0) itself, the host's (the CPU model's bits), and
+            // the derivative in p g'(p0), exact to first order -- the only
+            // order the SLV leverage has (no second order through it). It
+            // takes a subtraction and a multiply-add a step where g took an
+            // exp or a square root, and their adjoint a multiply where g's
+            // took a division (issue #695).
+            const auto invariant = [&](int col, std::int32_t p)
+            { return b.add(data(col), b.mul(data(col + 1), b.sub(p, data(col + 2)))); };
             // A step S' = S exp(m + s z), z ~ N(0, 1) given the path so far:
             // with last-step expectations, also F = S exp(m + s^2 / 2) and
             // v = s^2 (extra values only; the primal's operations are not
@@ -734,13 +748,14 @@ namespace quantModeling::scripting::ir
                         const std::int32_t slope = b.value(Op::GridLevSlope, S, data(0));
                         const std::int32_t half = b.constant(0.5);
                         const std::int32_t vq = b.value(Op::Max, V, b.constant(0.0));
-                        const std::int32_t ekt = exp(b.mul(b.neg(k), dt));
+                        const std::int32_t ekt = invariant(4, k);
                         const std::int32_t m = b.add(th, b.mul(b.sub(vq, th), ekt));
                         const std::int32_t vbar = b.value(Op::Max, b.mul(half, b.add(vq, m)), b.constant(1e-14));
+                        // w's numerator times 1 / vbar, as the CPU's: its
+                        // adjoint takes one division where a quotient took two
                         const std::int32_t w =
-                            b.div(b.add(b.mul(b.mul(half, vq), dt),
-                                        b.mul(b.mul(k, b.sub(th, vq)), b.div(b.mul(dt, dt), b.constant(6.0)))),
-                                  vbar);
+                            b.mul(b.add(b.mul(b.mul(half, vq), dt), b.mul(b.mul(k, b.sub(th, vq)), data(3))),
+                                  b.div(b.constant(1.0), vbar));
                         const std::int32_t e =
                             b.mul(b.mul(b.mul(b.mul(b.mul(b.constant(2.0), slope), S), rho), xi), w);
                         lev = b.mul(L0, b.value(Op::Sqrt, b.value(Op::Max, b.add(b.constant(1.0), e),
@@ -861,9 +876,9 @@ namespace quantModeling::scripting::ir
                     // heston_variance_step
                     const int h = l.th_heston;
                     const std::int32_t rho = theta(h + 4);
-                    const std::int32_t dW =
-                        b.add(b.mul(rho, z_spot),
-                              b.mul(b.value(Op::Sqrt, b.sub(b.constant(1.0), b.mul(rho, rho))), draw(1)));
+                    const std::int32_t rho_c = slv ? invariant(7, rho)
+                                                   : b.value(Op::Sqrt, b.sub(b.constant(1.0), b.mul(rho, rho)));
+                    const std::int32_t dW = b.add(b.mul(rho, z_spot), b.mul(rho_c, draw(1)));
                     out(1, b.add(b.add(V, b.mul(b.mul(theta(h + 1), b.sub(theta(h + 2), v_plus)), dt)),
                                  b.mul(b.mul(theta(h + 3), sqrt_v), b.mul(sqdt, dW))));
                     break;
@@ -1014,6 +1029,20 @@ namespace quantModeling::scripting::ir
             else if (l.kind == DeviceModel::Kind::LocalVol || l.kind == DeviceModel::Kind::SLV)
             {
                 row[0] = ts, row[1] = dt, row[2] = std::sqrt(dt);
+                if (l.kind == DeviceModel::Kind::SLV)
+                {
+                    row[3] = dt * dt / 6.0; // as mc::slv_corrected_leverage computes it
+                    // step_block's invariant terms: the value as the CPU model
+                    // computes it, its derivative in the parameter, the
+                    // parameter's value
+                    const double kappa = m.heston.kappa, rho = m.heston.rho;
+                    row[4] = std::exp(-kappa * dt), row[5] = -dt * row[4], row[6] = kappa;
+                    // At |rho| = 1 the derivative is infinite: the largest
+                    // double keeps the value 0 (0 x inf would be NaN) and
+                    // gives the rho risk the CPU tape's overflow.
+                    row[7] = std::sqrt(1.0 - rho * rho), row[9] = rho;
+                    row[8] = row[7] > 0.0 ? -rho / row[7] : -rho * std::numeric_limits<double>::max();
+                }
                 if (l.chol_col0 >= 0)
                     std::copy(m.chol.begin(), m.chol.end(), row + l.chol_col0);
             }

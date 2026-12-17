@@ -656,8 +656,18 @@ namespace quantModeling
     // Philox, 2^18 paths, 2026-12-16, held -> corrected: european-call 39.8
     // -> 54.7 ms, digital-call 53.5 -> 68.9, phoenix 97.2 -> 139.1,
     // up-and-out 137.8 -> 167.4), against the 2x of halving the step for the
-    // same bias. What the test now guards: no other script needs the cap
-    // (bringing these back under it is issue #695).
+    // same bias. Issue #695 took the step's path-invariant terms (e^{-kappa
+    // dt}, sqrt(1 - rho^2), dt^2 / 6) from the step's row and divided by
+    // vbar once: -7 to -12 % on the four (one V100, Philox, 2^18 paths,
+    // 2026-12-17, adjoint kernel under ncu: european-call 51.4 -> 46.0 ms,
+    // digital-call 57.8 -> 51.9, phoenix 129.6 -> 113.8, up-and-out 165.1
+    // -> 155.3) and digital-call and digital-put back under 128 registers
+    // (162 -> 128), so 21 entries; reverse-convertible (fuzzy) went over.
+    // The cap is not the corrected step's cost: where it applies it is the
+    // faster entry (digital-call before #695: 57.8 ms capped, 69.2
+    // uncapped), and european-call (128 registers, never capped) paid
+    // +44 %: the step's extra double-precision work. What the test now
+    // guards: no other script needs the cap.
     TEST_F(GpuRisksTest, SlvRisksMatchTheTape)
     {
         int compared = 0, capped = 0;
@@ -693,7 +703,7 @@ namespace quantModeling
                 ++compared;
             }
         EXPECT_GT(compared, 40);
-        EXPECT_LE(capped, 24) << "a library script without a knock-out passes 128 registers:" << capped_names;
+        EXPECT_LE(capped, 21) << "a library script without a knock-out passes 128 registers:" << capped_names;
     }
 
     // The entry capped at 128 registers (issue #361), taken on purpose: the
