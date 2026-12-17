@@ -22,6 +22,7 @@
 #include "quantModeling/models/equity/slv_sim_model.hpp"
 
 #include "library_scripts.hpp"
+#include "../support/cpu_gpu_tolerance.hpp"
 
 // Lot G2 of blueprint/wp/19-gpu.md: the 42 library scripts priced on the GPU
 // give the CPU's price -- same units, same Philox draws, same reduction tree
@@ -255,8 +256,10 @@ namespace quantModeling
             const SimulationMCResult gpu = simulate_script(product, *gpu_model, settings(ComputeDevice::Gpu));
             ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
             EXPECT_GT(cpu.npv(), 0.0) << source;
-            const double scale = std::max(1.0, std::abs(cpu.npv()));
-            EXPECT_NEAR(gpu.npv(), cpu.npv(), 1e-9 * scale) << source;
+            // The CPU/GPU tolerance of the same draws (cpu_gpu_tolerance.hpp),
+            // not the file's older 1e-9: measured on a V100, 2026-12-17, the
+            // three scripts' relative gaps are 0, 1.5e-16 and 0.
+            EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source;
             // and Milstein moved the price off log-Euler's (the step matters)
             auto euler = model(Dyn::LocalVol, 1);
             const SimulationMCResult e = simulate_script(product, *euler, settings(ComputeDevice::Cpu));
