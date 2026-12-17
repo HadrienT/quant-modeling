@@ -12,6 +12,12 @@ repos:
       - id: black
         language_version: python3
 
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      # Stops the commit that concludes a merge while a file still holds
+      # conflict markers (batch 15 committed both sides of a WP 34 row).
+      - id: check-merge-conflict
 
   - repo: local
     hooks:

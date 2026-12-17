@@ -39,6 +39,14 @@ jobs:
           if [ -n "$FILES" ]; then
             clang-format-18 --dry-run --Werror $FILES
           fi
+
+      - name: No merge-conflict markers
+        # A merge once committed both sides of a conflict into a work package
+        # (batch 15): refuse any tracked file that still carries the markers.
+        run: |
+          if git grep -nE '^(<<<<<<< |>>>>>>> |=======$)' -- . ':!*.lock'; then
+            echo "::error::merge-conflict markers committed"; exit 1
+          fi
           
   build-test:
     runs-on: ubuntu-latest
