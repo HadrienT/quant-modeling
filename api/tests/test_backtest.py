@@ -78,7 +78,11 @@ class Store:
 
     def french(self, dataset, start, end):
         rng = np.random.default_rng(3)
-        names = (*market.FACTOR_DATASETS[dataset], "RF")
+        names = (
+            ("UMD",)
+            if dataset == "momentum"
+            else (*market.FACTOR_DATASETS[dataset], "RF")
+        )
         return [
             (day, name, float(rng.normal(0.02, 0.8)) if name != "RF" else 0.006)
             for day in self.days

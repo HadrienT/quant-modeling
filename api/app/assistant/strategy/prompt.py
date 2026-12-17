@@ -17,6 +17,7 @@ from functools import lru_cache
 
 import quantbacktest as qb
 
+from ...backtest import market as mkt
 from ...backtest import script as page
 
 #: sentence → the script that says it. Each named-signal parameter without a
@@ -129,6 +130,29 @@ EXAMPLES: dict[str, str] = {
         "portfolio maximum_sharpe(window=504d, min_weight=0%, max_weight=25%)\n"
         "overlay volatility_cap(maximum=40%, action=to_cash)\n"
     ),
+    (
+        "Each month, buy in equal weights the 20% of my stocks with the lowest "
+        "idiosyncratic volatility to the three Fama-French factors, over the "
+        "last 21 trading days."
+    ): (
+        'strategy "Low idiosyncratic volatility"\n'
+        'universe all  # user: universe="my stocks"\n'
+        "schedule rebalance monthly\n"
+        'signal ivol = low_idiosyncratic_volatility(["mkt_rf", "smb", "hml"], 21d)'
+        '  # user: factors="the three Fama-French factors", '
+        'window="last 21 trading days"\n'
+        "portfolio long_short(ivol, long=top 20%)\n"
+    ),
+    (
+        "Each quarter, buy the 30% most profitable S&P 500 members, gross "
+        "profits over total assets, in equal weights."
+    ): (
+        'strategy "Gross profitability"\n'
+        'universe sp500_members  # user: universe="S&P 500 members"\n'
+        "schedule rebalance quarterly\n"
+        "signal gp = profitability()\n"
+        "portfolio long_short(gp, long=top 30%)\n"
+    ),
 }
 
 #: A reply that asks instead of writing a script: its shape, shown to the model.
@@ -193,18 +217,39 @@ _BEHAVIOUR = (
   engine's read-back is shown under it.
 - When the user's current script is given, work from it: change what they ask
   and keep the rest.
-- What this page runs: prices as quoted with dividends and splits, the cash
-  rate, and the S&P 500 membership at each date. It does NOT read factor
-  returns (factor(), beta to a factor, residual_volatility,
-  low_idiosyncratic_volatility, shrunk_beta), fundamentals (value,
-  profitability, market_equity, fundamental()), groups such as sectors
-  (`within sector`, neutral(sector)) or futures curves (carry), and does not
-  allow short selling or borrowing (no short leg, no rank_weights,
-  proportional, betting_against_beta or ts_momentum, no gross above 100%).
-  If the user asks for one of these, say so plainly and offer the nearest
-  strategy this page can run; never swap it silently.
+- PAGE
 """
 )
+
+
+def page_runs() -> str:
+    """What this page hands the engine and what it refuses, written from the
+    page's own tables (`script.NEEDS`, `script.GROUPS`, `market.SCRIPT_*`), so
+    that the model is told exactly what `page_support` checks."""
+    users = {
+        table: [f"{op}()" for op, t in sorted(page.NEEDS.items()) if t == table]
+        for table in set(page.NEEDS.values())
+    }
+    users[page.GROUPS] = list(page.GROUP_FORMS)
+    not_read = "; ".join(
+        f"{table} ({', '.join(forms)})" for table, forms in sorted(users.items())
+    )
+    return (
+        "- What this page runs: prices as quoted with dividends and splits, the\n"
+        "  cash rate, and the S&P 500 membership at each date; and, when the\n"
+        "  script names them, Kenneth French's daily factor returns, named\n"
+        f"  {', '.join(mkt.SCRIPT_FACTORS)} (the three-factor smb and hml, the\n"
+        "  five-factor ones smb_ff5 and hml_ff5: take every factor of a\n"
+        "  regression from one model), and the figures of the SEC filings, named\n"
+        f"  {', '.join(mkt.SCRIPT_FUNDAMENTALS)} (what value, market_equity and\n"
+        "  profitability read). Factor returns end one to two months before\n"
+        "  today (French publishes late): a run that reads them ends there.\n"
+        f"  It does NOT read {not_read}, and does not allow short selling or\n"
+        "  borrowing (no short leg, no rank_weights, proportional,\n"
+        "  betting_against_beta or ts_momentum, no gross above 100%).\n"
+        "  If the user asks for one of these, say so plainly and offer the\n"
+        "  nearest strategy this page can run; never swap it silently.\n"
+    )
 
 
 def _parameter(p: dict) -> str:
@@ -266,7 +311,7 @@ def build_system_prompt(*, current_script: str | None) -> str:
         "language, which the engine parses, checks, describes and runs.",
         "THE LANGUAGE\n" + _language(),
         "EXAMPLES (all valid on this page)\n" + _render_examples(),
-        "HOW TO ANSWER\n" + _BEHAVIOUR,
+        "HOW TO ANSWER\n" + _BEHAVIOUR.replace("- PAGE\n", page_runs()),
     ]
     if current_script and current_script.strip():
         sections.append(
