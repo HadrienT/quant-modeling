@@ -26,6 +26,11 @@ namespace quantModeling::calibration
         /// enough when the objective is smooth and each call is expensive
         /// (a whole Heston surface).
         bool central_differences = true;
+        /// Threads the finite-difference Jacobian's columns are computed on
+        /// (each column its own objective calls, so the Jacobian is the same
+        /// whatever the count); the objective's residuals() must then be
+        /// safe to call concurrently.
+        std::size_t jacobian_threads = 1;
     };
 
     struct CalibrationReport

@@ -52,13 +52,13 @@ namespace quantModeling::calibration
                                            const std::vector<Real> &r0,
                                            const std::vector<Real> &lower,
                                            const std::vector<Real> &upper,
-                                           Real fd_step, bool central)
+                                           Real fd_step, bool central, std::size_t threads)
         {
             const auto m = static_cast<Eigen::Index>(objective.num_residuals());
             const auto n = static_cast<Eigen::Index>(objective.num_params());
             Eigen::MatrixXd J(m, n);
 
-            for (Eigen::Index j = 0; j < n; ++j)
+            const auto column = [&](Eigen::Index j)
             {
                 const auto jj = static_cast<std::size_t>(j);
                 const Real h = fd_step * std::max(Real(1.0), std::abs(params[jj]));
@@ -80,6 +80,23 @@ namespace quantModeling::calibration
                     const auto ii = static_cast<std::size_t>(i);
                     J(i, j) = (denom != 0.0) ? (r_up[ii] - r_dn[ii]) / denom : Real(0.0);
                 }
+            };
+            if (threads <= 1 || n <= 1)
+            {
+                for (Eigen::Index j = 0; j < n; ++j)
+                    column(j);
+                return J;
+            }
+            // Columns in batches of `threads`, each writing its own column.
+            for (Eigen::Index first = 0; first < n; first += static_cast<Eigen::Index>(threads))
+            {
+                const Eigen::Index last = std::min(n, first + static_cast<Eigen::Index>(threads));
+                std::vector<std::future<void>> batch;
+                for (Eigen::Index j = first + 1; j < last; ++j)
+                    batch.push_back(std::async(std::launch::async, column, j));
+                column(first);
+                for (auto &f : batch)
+                    f.get();
             }
             return J;
         }
@@ -122,7 +139,7 @@ namespace quantModeling::calibration
             }
             else
                 J = numerical_jacobian(objective, params, r, lower, upper, settings.fd_step,
-                                       settings.central_differences);
+                                       settings.central_differences, settings.jacobian_threads);
 
             Eigen::VectorXd rw(static_cast<Eigen::Index>(m));
             Eigen::MatrixXd Jw = J;

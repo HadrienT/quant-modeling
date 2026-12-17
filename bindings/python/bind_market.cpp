@@ -772,7 +772,7 @@ void register_market(py::module_ &m)
           "iv_rmse / iv_worst are the exact implied-vol errors, in vol points. "
           "hull_white = {mean_reversion, sigma, rho, rho_variance}: Heston under "
           "those Hull-White rates, each quote priced by Grzelak-Oosterlee's "
-          "H1-HW approximation (calibrate_heston_hull_white); rho then stays "
+          "H1-HW approximation, linear in v (calibrate_heston_hull_white); rho then stays "
           "where the (S, v, r) correlation matrix is positive semi-definite.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),

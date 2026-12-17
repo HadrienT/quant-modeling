@@ -238,7 +238,7 @@ namespace quantModeling
         const Date T = kToday + 3650;
         const DiscountCurve curve(curve_times(), curve_dfs(), CurveExtrapolation::FlatForward);
         const double P = curve.discount(years(T)), F = 100.0 * std::exp(-0.01 * years(T)) / P;
-        double mc[2], mc_se[2], h1[2];
+        double mc[2], mc_se[2], h1[2], hl[2];
         for (int i = 0; i < 2; ++i)
         {
             const double rho_vr = i == 0 ? -0.5 : 0.5;
@@ -248,8 +248,9 @@ namespace quantModeling
             mc[i] = r.npv();
             mc_se[i] = r.std_error();
             h1[i] = h1hw_cos_prices(F, {100.0}, years(T), P, spec.heston, {0.05, 0.03, 0.3, rho_vr}, true)[0];
+            hl[i] = h1linear_hw_cos_prices(F, {100.0}, years(T), P, spec.heston, {0.05, 0.03, 0.3, rho_vr}, true)[0];
             std::cout << "[hhw] rho_vr = " << rho_vr << ": MC " << r.npv() << " +- " << r.std_error() << ", H1-HW "
-                      << h1[i] << "\n";
+                      << h1[i] << ", linear stand-in " << hl[i] << "\n";
             EXPECT_NEAR(h1[i], mc[i], 6e-3 * mc[i]) << "rho_vr=" << rho_vr;
         }
         const double move_mc = mc[1] - mc[0], move_h1 = h1[1] - h1[0];
@@ -257,6 +258,17 @@ namespace quantModeling
         EXPECT_LT(move_h1, 0.0);
         EXPECT_GT(move_h1 / move_mc, 0.75);
         EXPECT_LT(move_h1 / move_mc, 1.0);
+        // The linear stand-in (issue 714), the calibration's default:
+        // measured 2026-12-17, -0.944 (95 % of the move, the independent
+        // Euler's -0.939 +- 0.026), prices within 0.07 % (40.966 / 40.022).
+        const double move_hl = hl[1] - hl[0];
+        std::cout << "[hhw] coupling move: MC " << move_mc << ", H1-HW " << move_h1 << ", linear stand-in " << move_hl
+                  << "\n";
+        for (int i = 0; i < 2; ++i)
+            EXPECT_NEAR(hl[i], mc[i], 1.5e-3 * mc[i]);
+        EXPECT_GT(move_hl / move_mc, move_h1 / move_mc);
+        EXPECT_GT(move_hl / move_mc, 0.9);
+        EXPECT_LT(move_hl / move_mc, 1.0);
     }
 
     TEST(HestonHullWhite, H2HwRemovesH1HwsHighStrikeBiasAtHighEquityRatesCorrelation)

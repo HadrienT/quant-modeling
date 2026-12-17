@@ -103,6 +103,65 @@ namespace quantModeling
         return std::sqrt(2.0 * c) * std::exp(log_mode) * sum;
     }
 
+    HestonSqrtVarianceMoments heston_sqrt_variance_moments(Real v, Real kappa, Real theta, Real xi, Real t)
+    {
+        v = std::max(v, Real(0.0));
+        if (!(t > 0.0))
+            return {std::sqrt(v), v * std::sqrt(v)};
+        const Real one_m = -std::expm1(-kappa * t);
+        const Real c = xi * xi * one_m / (4.0 * kappa);
+        const Real d = 4.0 * kappa * theta / (xi * xi);
+        const Real half_lambda = 2.0 * kappa * v * std::exp(-kappa * t) / (xi * xi * one_m);
+        const Real c32 = c * std::sqrt(c);
+        if (half_lambda > 2e4)
+        {
+            // E X^{3/2} by the expansion of x^{3/2} around mu = d + lambda,
+            // binomial coefficients of (1 + y)^{3/2}, through the sixth
+            // central moment (as heston_expected_sqrt_variance's sqrt).
+            const Real lambda = 2.0 * half_lambda, mu = d + lambda;
+            const auto kum = [&](Real n, Real fact)
+            { return std::pow(2.0, n - 1.0) * fact * (d + n * lambda); };
+            const Real k2 = kum(2, 1), k3 = kum(3, 2), k4 = kum(4, 6), k5 = kum(5, 24), k6 = kum(6, 120);
+            const Real m4 = k4 + 3.0 * k2 * k2, m5 = k5 + 10.0 * k2 * k3;
+            const Real m6 = k6 + 15.0 * k2 * k4 + 10.0 * k3 * k3 + 15.0 * k2 * k2 * k2;
+            const Real x = 1.0 / mu;
+            const Real e32 = mu * std::sqrt(mu) *
+                             (1.0 + 3.0 * k2 * x * x / 8.0 - k3 * x * x * x / 16.0 + 3.0 * m4 * std::pow(x, 4) / 128.0 -
+                              3.0 * m5 * std::pow(x, 5) / 256.0 + 7.0 * m6 * std::pow(x, 6) / 1024.0);
+            return {heston_expected_sqrt_variance(v, kappa, theta, xi, t), c32 * e32};
+        }
+        // X = chi'^2_d(lambda) is a Poisson(lambda / 2) mixture of central
+        // chi^2_{d + 2k}, whose moments are 2^p Gamma(d/2 + k + p) / Gamma(d/2 + k):
+        //   E X^{1/2} = sqrt(2) sum_k w_k R_k,
+        //   E X^{3/2} = 2 sqrt(2) sum_k w_k (d/2 + k + 1/2) R_k,
+        // R_k = Gamma((1 + d)/2 + k) / Gamma(d/2 + k), the same terms as
+        // heston_expected_sqrt_variance's, weighted by k for the second sum.
+        if (!(half_lambda > 0.0))
+        {
+            const Real r0 = std::exp(log_gamma_half_ratio(0.5 * d));
+            return {std::sqrt(2.0 * c) * r0, c32 * 2.0 * std::sqrt(2.0) * (0.5 * d + 0.5) * r0};
+        }
+        const Real km = std::floor(half_lambda);
+        const Real log_mode = (km == 0.0 ? -half_lambda : log_poisson(km, half_lambda)) + log_gamma_half_ratio(0.5 * d + km);
+        Real sum = 1.0, sum_k = km, term = 1.0;
+        for (Real k = km; term > 1e-18 * sum; ++k) // k -> k + 1
+        {
+            term *= half_lambda / (k + 1.0) * (k + 0.5 * (1.0 + d)) / (k + 0.5 * d);
+            sum += term;
+            sum_k += (k + 1.0) * term;
+        }
+        term = 1.0;
+        for (Real k = km; k > 0.0 && term > 1e-18 * sum; --k) // k -> k - 1
+        {
+            term *= k / half_lambda * (k - 1.0 + 0.5 * d) / (k - 1.0 + 0.5 * (1.0 + d));
+            sum += term;
+            sum_k += (k - 1.0) * term;
+        }
+        const Real scale = std::exp(log_mode);
+        return {std::sqrt(2.0 * c) * scale * sum,
+                c32 * 2.0 * std::sqrt(2.0) * scale * ((0.5 * d + 0.5) * sum + sum_k)};
+    }
+
     std::complex<Real> heston_log_return_characteristic_function(
         Real u, Real ttm, const HestonParams &p) noexcept
     {

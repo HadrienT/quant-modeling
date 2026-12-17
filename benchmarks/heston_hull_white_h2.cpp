@@ -3,14 +3,16 @@
 // its first two moments), against the Monte-Carlo model they approximate
 // (models/hybrid/heston_hull_white_sim_model.hpp), issue #664.
 //
-//     build/qm_heston_hull_white_h2 [mode=all] [log2 paths=22] [threads=8]
+//     build/qm_heston_hull_white_h2 [mode=all] [log2 paths=22] [threads=8] [surface file, mode site]
 //
 // mode: `mesh` (H2-HW's own convergence in its mesh), `cost` (time per
 // characteristic-function evaluation and per calibration), `table41`
 // (Grzelak-Oosterlee 2011 Table 4.1), `benchop` (BENCHOP-SLV problem 3 with
 // the rates correlations), `spy` (SPY's Heston fit, the historical
 // rho_{S,r}, rho_{v,r} in {-0.5, 0, 0.5}, xi in {0.5, 1}), `batch11` (the
-// case the H1-HW test of #616 measured), or `all`.
+// case the H1-HW test of #616 measured), or `all`; `site` (not in `all`)
+// fits a dumped site surface by H1-HW and by the linear stand-in (#714).
+// The lines also carry the linear stand-in's error (H1L, issue 714).
 //
 // Each Monte-Carlo line prints the price and its standard error, then the
 // implied-vol error of each approximation against the Monte Carlo in basis
@@ -32,6 +34,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -120,7 +124,7 @@ namespace
     };
 
     /// The out-of-the-money option (put below the forward, call above) by the Monte-Carlo model.
-    McPrice mc_otm(const Case &c, double T, double K, bool call, double max_dt)
+    McPrice mc_otm(const Case &c, double T, double K, bool call, double max_dt, unsigned long seed = 3)
     {
         const Date end = kToday + static_cast<int>(std::lround(T * 365.0));
         const std::string script = end.to_iso() + "\n    pays max(" +
@@ -130,7 +134,7 @@ namespace
         auto model = scripting::make_script_model<Real>(spec_of(c, max_dt));
         PricingSettings s;
         s.mc_paths = 1 << g_log2_paths;
-        s.mc_seed = 3;
+        s.mc_seed = seed;
         s.mc_control_variate = true;
         ThreadPool pool;
         pool.start(g_threads - 1);
@@ -146,7 +150,7 @@ namespace
 
     struct Row
     {
-        double K, mc, mc_se, iv_mc, iv_se_bp, h1_bp, h2_bp, h1, h2;
+        double K, mc, mc_se, iv_mc, iv_se_bp, h1_bp, h2_bp, h1, h2, hl_bp;
     };
 
     /// MC, H1-HW and H2-HW on one maturity and a few strikes (K / F).
@@ -160,6 +164,7 @@ namespace
         for (double m : moneyness)
             strikes.push_back(absolute_strikes ? m : F * m);
         auto r1 = c.rates, r2 = c.rates;
+        r1.approximation = HestonHullWhiteApproximation::H1;
         r2.approximation = HestonHullWhiteApproximation::H2;
         // A characteristic function has |phi(u)| <= 1: the first u where
         // H2-HW's exceeds it (its Gaussian stand-in for sqrt(v) is not a
@@ -178,6 +183,7 @@ namespace
                     u_star < 0 ? "never below 400" : std::to_string(u_star).c_str());
         const auto h1 = h1hw_cos_prices(F, strikes, T, P, c.heston, r1, true);
         const auto h2 = h2hw_cos_prices(F, strikes, T, P, c.heston, r2, true);
+        const auto hl = h1linear_hw_cos_prices(F, strikes, T, P, c.heston, c.rates, true);
         std::vector<Row> rows;
         for (std::size_t k = 0; k < strikes.size(); ++k)
         {
@@ -195,11 +201,12 @@ namespace
                     1e4 * (black76_implied_vol(h1[k], F, K, T, P) - iv),
                     1e4 * (black76_implied_vol(h2[k], F, K, T, P) - iv),
                     h1[k],
-                    h2[k]};
+                    h2[k],
+                    1e4 * (black76_implied_vol(hl[k], F, K, T, P) - iv)};
             std::printf("  %-34s T=%5.2f K=%8.3f  MC %10.5f +- %.5f  iv %.4f (se %5.2f bp)  H1 %+7.2f bp  H2 %+7.2f bp"
-                        "  H2-H1 %+7.2f bp\n",
+                        "  H2-H1 %+7.2f bp  H1L %+7.2f bp\n",
                         c.name.c_str(), T, K, mc_call, m.se, iv, row.iv_se_bp, row.h1_bp, row.h2_bp,
-                        row.h2_bp - row.h1_bp);
+                        row.h2_bp - row.h1_bp, row.hl_bp);
             std::fflush(stdout);
             rows.push_back(row);
         }
@@ -263,7 +270,7 @@ namespace
     {
         std::printf("== cost (min of 5 trials, one thread)\n");
         const HestonParams h{0.0485, 3.31, 0.0374, 1.0, -0.65};
-        HullWhiteRatesForEquity r{0.03, 0.01, 0.278, 0.5};
+        HullWhiteRatesForEquity r{0.03, 0.01, 0.278, 0.5, HestonHullWhiteApproximation::H1};
         volatile double sink = 0.0;
         for (const double T : {0.25, 2.0, 10.0})
         {
@@ -271,6 +278,12 @@ namespace
                                                      { sink = sink + std::real(heston_log_return_characteristic_function(0.01 * i, T, h)); }, 20000);
             const H1HWCharacteristicFunction c1(h, r, T);
             const H2HWCharacteristicFunction c2(h, r, T);
+            const H1LinearHWCharacteristicFunction cl(h, r, T);
+            const double tl = seconds_per_call([&](int i)
+                                               { sink = sink + std::real(cl(0.01 * i)); }, 20000);
+            const double sl = seconds_per_call([&](int)
+                                               { sink = sink + std::real(H1LinearHWCharacteristicFunction(h, r, T)(1.0)); }, 200);
+            std::printf("  T=%5.2f linear stand-in: per u %.3f us, set-up %.1f us\n", T, 1e6 * tl, 1e6 * sl);
             const double t1 = seconds_per_call([&](int i)
                                                { sink = sink + std::real(c1(0.01 * i)); }, 20000);
             const double t2 = seconds_per_call([&](int i)
@@ -290,13 +303,15 @@ namespace
         // it does not (|phi(u)| > 1 from u = 40) and the surface has no prices.
         const double spot = 100.0, rate = 0.04, dividend = 0.01;
         const HestonParams truth{0.04, 1.5, 0.04, 0.5, -0.5};
-        r = {0.05, 0.03, 0.3, 0.0};
+        r = {0.05, 0.03, 0.3, 0.0, HestonHullWhiteApproximation::H1};
         for (const double rho_vr : {0.0, 0.5})
         {
             r.rho_variance = rho_vr;
-            auto r2 = r;
+            auto r2 = r, rl = r;
             r2.approximation = HestonHullWhiteApproximation::H2;
+            rl.approximation = HestonHullWhiteApproximation::H1Linear;
             std::vector<HestonCalibrationQuote> quotes;
+            double t_linear = 0.0;
             bool priced = true;
             double t_surface[2] = {0.0, 0.0};
             for (const double T : {0.25, 0.5, 1.0, 2.0, 5.0, 10.0})
@@ -307,6 +322,8 @@ namespace
                     strikes.push_back(F * std::exp(m * std::sqrt(T)));
                 t_surface[0] += seconds_per_call([&](int)
                                                  { sink = sink + h1hw_cos_prices(F, strikes, T, P, truth, r, true)[0]; }, 20);
+                t_linear += seconds_per_call([&](int)
+                                             { sink = sink + h1linear_hw_cos_prices(F, strikes, T, P, truth, rl, true)[0]; }, 20);
                 t_surface[1] += seconds_per_call([&](int)
                                                  { sink = sink + h2hw_cos_prices(F, strikes, T, P, truth, r2, true)[0]; }, 20);
                 const auto calls = h2hw_cos_prices(F, strikes, T, P, truth, r2, true);
@@ -324,9 +341,11 @@ namespace
             }
             std::printf("  rho_vr %+.1f: the 30-quote surface priced once: H1-HW %.2f ms, H2-HW %.2f ms (x%.1f)\n", rho_vr,
                         1e3 * t_surface[0], 1e3 * t_surface[1], t_surface[1] / t_surface[0]);
+            std::printf("  rho_vr %+.1f: the same surface by the linear stand-in: %.2f ms (x%.1f H1-HW)\n", rho_vr,
+                        1e3 * t_linear, t_linear / t_surface[0]);
             if (!priced)
                 continue;
-            for (const auto &rr : {r, r2})
+            for (const auto &rr : {r, rl, r2})
             {
                 double best = 1e30;
                 HestonCalibration fit;
@@ -338,7 +357,11 @@ namespace
                 }
                 std::printf("  calibration rho_vr %+.1f by %s: %.3f s (min of 3, %zu starts, %zu LM iterations of the "
                             "winner), iv rmse %.2f bp, xi %.4f rho %.4f theta %.5f\n",
-                            rho_vr, rr.approximation == HestonHullWhiteApproximation::H2 ? "H2-HW" : "H1-HW", best,
+                            rho_vr,
+                            rr.approximation == HestonHullWhiteApproximation::H2         ? "H2-HW"
+                            : rr.approximation == HestonHullWhiteApproximation::H1Linear ? "H1-HW linear"
+                                                                                         : "H1-HW",
+                            best,
                             fit.n_starts, fit.report.iterations, 1e4 * fit.iv_rmse, fit.params.xi, fit.params.rho,
                             fit.params.theta);
             }
@@ -431,6 +454,105 @@ namespace
                 compare(c, 10.0, {0.6, 1.0, 1.6}, 1.0 / 48);
             }
     }
+
+    /// The site's calibration on a dumped surface (issue 714): `path` holds
+    /// "spot rate dividend rho_sr n_quotes n_curve", then n_quotes lines
+    /// "strike ttm iv" (api/app/stochastic_vol.heston_targets, chain_iv +
+    /// eSSVI), then the curve (unused: the calibration's flat convention is
+    /// kept for the Monte Carlo too, so the fit and the MC price alike).
+    void site(const std::string &path)
+    {
+        std::ifstream in(path);
+        double spot, rate, dividend, rho_sr;
+        std::size_t nq, nc;
+        in >> spot >> rate >> dividend >> rho_sr >> nq >> nc;
+        std::vector<HestonCalibrationQuote> quotes(nq);
+        for (auto &q : quotes)
+            in >> q.strike >> q.ttm >> q.implied_vol;
+        std::printf("== site surface %s: spot %.2f rate %.4f dividend %.4f rho_sr %.4f, %zu quotes\n", path.c_str(), spot,
+                    rate, dividend, rho_sr, nq);
+        Case c = flat_case("site", rate);
+        c.spot = spot;
+        c.dividend = dividend;
+        const unsigned seeds[4] = {11, 12, 13, 14};
+        const int log2_saved = g_log2_paths;
+        std::map<std::pair<int, double>, std::vector<double>> atm; // (approximation, rho_vr) -> per seed
+        for (const double rho_vr : {0.0, -0.29})
+            for (const auto approx : {HestonHullWhiteApproximation::H1, HestonHullWhiteApproximation::H1Linear})
+            {
+                HullWhiteRatesForEquity r{0.03, 0.01, rho_sr, rho_vr, approx};
+                const auto t0 = std::chrono::steady_clock::now();
+                const HestonCalibration fit = calibrate_heston_hull_white(quotes, spot, rate, dividend, r);
+                const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                const char *name = approx == HestonHullWhiteApproximation::H1 ? "H1-HW" : "linear";
+                std::printf("  rho_vr %+.2f %-6s: %.3f s, %zu LM iterations, iv rmse %.2f bp worst %.2f bp; v0 %.5f kappa "
+                            "%.4f theta %.5f xi %.4f rho %.4f feller %d\n",
+                            rho_vr, name, secs, fit.report.iterations, 1e4 * fit.iv_rmse, 1e4 * fit.iv_worst,
+                            fit.params.v0, fit.params.kappa, fit.params.theta, fit.params.xi, fit.params.rho,
+                            int(fit.feller));
+                c.heston = fit.params;
+                c.rates = r;
+                // The fitted model's Monte Carlo against the quotes it was fitted
+                // to: ATM and the wings of the longest maturity, ATM at ~1y.
+                double T_long = 0.0, T_one = 0.0;
+                for (const auto &q : quotes)
+                {
+                    T_long = std::max(T_long, q.ttm);
+                    if (std::abs(q.ttm - 1.0) < std::abs(T_one - 1.0))
+                        T_one = q.ttm;
+                }
+                for (const auto &q : quotes)
+                {
+                    if (q.ttm != T_long && q.ttm != T_one)
+                        continue;
+                    const double T = years_of(q.ttm), P = std::exp(-rate * T);
+                    const double F = spot * std::exp((rate - dividend) * T);
+                    const bool call = q.strike >= F;
+                    g_log2_paths = 20;
+                    const McPrice m = mc_otm(c, T, q.strike, call, 1.0 / 48);
+                    const double mc_call = call ? m.price : m.price + P * (F - q.strike);
+                    const double iv = black76_implied_vol(mc_call, F, q.strike, T, P);
+                    const double se = m.se / black76_vega(F, q.strike, T, iv, P);
+                    const double model = black76_implied_vol(
+                        approx == HestonHullWhiteApproximation::H1
+                            ? h1hw_cos_prices(F, {q.strike}, T, P, fit.params, r, true)[0]
+                            : h1linear_hw_cos_prices(F, {q.strike}, T, P, fit.params, r, true)[0],
+                        F, q.strike, T, P);
+                    std::printf("    T=%.3f K/F=%.3f: MC iv - market %+7.2f bp (MC se %.2f bp), approximation - MC %+7.2f "
+                                "bp\n",
+                                q.ttm, q.strike / F, 1e4 * (iv - q.implied_vol), 1e4 * se, 1e4 * (model - iv));
+                }
+                // 1y ATM call (K = spot), four seeds of 2^18 paths for paired moves.
+                g_log2_paths = 18;
+                for (const unsigned seed : seeds)
+                    atm[{int(approx), rho_vr}].push_back(mc_otm(c, 1.0, spot, true, 1.0 / 48, seed).price);
+            }
+        g_log2_paths = log2_saved;
+        for (const auto approx : {HestonHullWhiteApproximation::H1, HestonHullWhiteApproximation::H1Linear})
+        {
+            const auto &a = atm[{int(approx), 0.0}], &b = atm[{int(approx), -0.29}];
+            double mean = 0.0, var = 0.0, base = 0.0;
+            for (std::size_t i = 0; i < a.size(); ++i)
+            {
+                mean += (b[i] - a[i]) / a.size();
+                base += a[i] / a.size();
+            }
+            for (std::size_t i = 0; i < a.size(); ++i)
+                var += (b[i] - a[i] - mean) * (b[i] - a[i] - mean) / (a.size() - 1);
+            std::printf("  1y ATM call, refit at rho_vr -0.29 minus 0, %s fits: %+.4f (paired se %.4f, %.1f se) on %.4f\n",
+                        approx == HestonHullWhiteApproximation::H1 ? "H1-HW" : "linear", mean,
+                        std::sqrt(var / a.size()), mean / std::sqrt(var / a.size()), base);
+        }
+        const auto &h1 = atm[{int(HestonHullWhiteApproximation::H1), 0.0}],
+                   &hl = atm[{int(HestonHullWhiteApproximation::H1Linear), 0.0}];
+        double mean = 0.0, var = 0.0;
+        for (std::size_t i = 0; i < h1.size(); ++i)
+            mean += (hl[i] - h1[i]) / h1.size();
+        for (std::size_t i = 0; i < h1.size(); ++i)
+            var += (hl[i] - h1[i] - mean) * (hl[i] - h1[i] - mean) / (h1.size() - 1);
+        std::printf("  1y ATM call at rho_vr 0, linear fit minus H1-HW fit: %+.4f (paired se %.4f)\n", mean,
+                    std::sqrt(var / h1.size()));
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -453,5 +575,7 @@ int main(int argc, char **argv)
         spy();
     if (mode == "batch11" || mode == "all")
         batch11();
+    if (mode == "site" && argc > 4)
+        site(argv[4]);
     return 0;
 }

@@ -195,6 +195,46 @@ namespace quantModeling::calibration
         EXPECT_EQ(r1.iterations, r2.iterations);
     }
 
+    // The finite-difference Jacobian's columns on several threads (#714's
+    // polish): each column is its own objective calls, so the fit is the
+    // same to the bit, central or forward, whatever the thread count.
+    TEST(LevenbergMarquardt, JacobianThreadsLeaveTheFitUnchanged)
+    {
+        LinearFit line;
+        for (int i = 0; i < 40; ++i)
+        {
+            const Real x = 0.1 * static_cast<Real>(i);
+            line.x.push_back(x);
+            line.y.push_back(1.7 * x - 0.4 + 0.05 * std::sin(5.0 * x));
+        }
+        BSVolFit smile;
+        smile.S = 100.0;
+        smile.T = 0.5;
+        smile.r = 0.02;
+        smile.q = 0.01;
+        smile.strikes = {80, 90, 100, 110, 120};
+        for (const Real K : smile.strikes)
+            smile.market_prices.push_back(bs_call_price(smile.S, K, smile.T, smile.r, smile.q, 0.31));
+
+        for (const bool central : {true, false})
+            for (const std::size_t threads : {2u, 3u, 8u})
+            {
+                LevenbergMarquardtSettings one;
+                one.central_differences = central;
+                LevenbergMarquardtSettings many = one;
+                many.jacobian_threads = threads;
+                const auto a1 = levenberg_marquardt(line, {0.0, 0.0}, one);
+                const auto an = levenberg_marquardt(line, {0.0, 0.0}, many);
+                EXPECT_EQ(a1.iterations, an.iterations);
+                EXPECT_EQ(a1.params, an.params);
+                EXPECT_EQ(a1.rmse, an.rmse);
+                const auto b1 = levenberg_marquardt(smile, {0.12}, one);
+                const auto bn = levenberg_marquardt(smile, {0.12}, many);
+                EXPECT_EQ(b1.iterations, bn.iterations);
+                EXPECT_EQ(b1.params, bn.params);
+            }
+    }
+
     // ── #715: the reported iterations are the Jacobians the optimiser took ──
     namespace
     {

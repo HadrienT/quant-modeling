@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <tuple>
 
 namespace quantModeling
 {
@@ -100,6 +101,178 @@ namespace quantModeling
                                       const HestonCOSSettings &settings)
     {
         const H1HWCharacteristicFunction phi(heston, rates, ttm);
+        return cos_prices([&phi](Real u)
+                          { return phi(u); },
+                          forward, strikes, discount_factor, is_call, settings);
+    }
+
+    std::pair<Real, Real> H1LinearHWCharacteristicFunction::sqrt_variance_regression(const HestonParams &h, Real t)
+    {
+        const Real v0 = std::max(h.v0, Real(0.0));
+        const Real e = std::exp(-h.kappa * std::max(t, Real(0.0)));
+        const Real mean_v = h.theta + (v0 - h.theta) * e;
+        const Real one_m = -std::expm1(-h.kappa * std::max(t, Real(0.0)));
+        const Real var_v = h.xi * h.xi / h.kappa * (v0 * e * one_m + 0.5 * h.theta * one_m * one_m);
+        // At t = 0 (or before the variance has spread at all) the regression
+        // is the tangent of sqrt at v_0.
+        if (!(t > 0.0) || !(var_v > 1e-14 * mean_v * mean_v))
+        {
+            if (!(v0 > 0.0))
+                return {0.0, 0.0};
+            const Real r = std::sqrt(v0);
+            return {0.5 * r, 0.5 / r};
+        }
+        const HestonSqrtVarianceMoments m = heston_sqrt_variance_moments(v0, h.kappa, h.theta, h.xi, t);
+        const Real b = std::max(Real(0.0), (m.three_halves - m.sqrt_mean * mean_v) / var_v);
+        return {m.sqrt_mean - b * mean_v, b};
+    }
+
+    namespace
+    {
+        /// The regression at t with b capped so that 1 + 2 rho_{S,r} s b >= 0
+        /// (s = sigma_r B), a refitted to keep the mean of sqrt(v_t).
+        std::pair<Real, Real> capped_regression(const HestonParams &h, Real t, Real rho_spot, Real s)
+        {
+            auto [a, b] = H1LinearHWCharacteristicFunction::sqrt_variance_regression(h, t);
+            if (rho_spot < 0.0 && s > 0.0)
+            {
+                const Real cap = 1.0 / (2.0 * -rho_spot * s);
+                if (b > cap)
+                {
+                    a += (b - cap) * (h.theta + (std::max(h.v0, Real(0.0)) - h.theta) * std::exp(-h.kappa * t));
+                    b = cap;
+                }
+            }
+            return {a, b};
+        }
+
+        /// e^z - 1, accurate as z -> 0: the real part expm1(x) cos y -
+        /// 2 sin^2(y / 2) has no cancellation.
+        C expm1_complex(C z)
+        {
+            const Real x = z.real(), y = z.imag(), sh = std::sin(0.5 * y);
+            return {std::expm1(x) * std::cos(y) - 2.0 * sh * sh, std::exp(x) * std::sin(y)};
+        }
+
+        /// log(1 + w), principal branch, accurate for small w.
+        C log1p_complex(C w)
+        {
+            const Real a = w.real(), b = w.imag();
+            return {0.5 * std::log1p(a * (2.0 + a) + b * b), std::atan2(b, 1.0 + a)};
+        }
+    } // namespace
+
+    H1LinearHWCharacteristicFunction::H1LinearHWCharacteristicFunction(const HestonParams &heston,
+                                                                       const HullWhiteRatesForEquity &rates, Real ttm,
+                                                                       std::size_t intervals, bool extrapolate)
+        : heston_(heston), rates_(rates), ttm_(ttm)
+    {
+        if (!(ttm > 0.0))
+            throw InvalidInput("H1-HW linear: the maturity must be > 0");
+        if (!(rates.mean_reversion > 0.0) || !(rates.sigma >= 0.0))
+            throw InvalidInput("H1-HW linear: the mean reversion must be > 0 and sigma_r >= 0");
+        if (intervals < 2)
+            throw InvalidInput("H1-HW linear: at least 2 intervals");
+        const Real a = rates.mean_reversion, T = ttm, sr = rates.sigma;
+        const auto B = [a](Real tau)
+        { return -std::expm1(-a * tau) / a; };
+        const Real BT = B(T);
+        const Real int_b2 = (T - 2.0 * BT - std::expm1(-2.0 * a * T) / (2.0 * a)) / (a * a);
+
+        std::vector<Real> x, w;
+        quadrature(T, x, w);
+        Real int_b_a = 0.0;
+        for (std::size_t j = 0; j < x.size(); ++j)
+            int_b_a += w[j] * B(x[j]) * capped_regression(heston, T - x[j], rates.rho_spot, sr * B(x[j])).first;
+        int_smooth_ = sr * sr * int_b2 + 2.0 * rates.rho_spot * sr * int_b_a;
+        coarse_ = mesh(intervals);
+        if (extrapolate)
+            fine_ = mesh(2 * intervals);
+    }
+
+    H1LinearHWCharacteristicFunction::Mesh H1LinearHWCharacteristicFunction::mesh(std::size_t intervals) const
+    {
+        const Real a = rates_.mean_reversion, T = ttm_;
+        constexpr Real two_pi = 6.283185307179586476925;
+        const auto node = [&](std::size_t k)
+        {
+            const Real s = static_cast<Real>(k) / static_cast<Real>(intervals);
+            return k == intervals ? T : T * (s - std::sin(two_pi * s) / two_pi);
+        };
+        Mesh m;
+        m.h.resize(intervals);
+        m.s.resize(intervals);
+        m.a.resize(intervals);
+        m.b.resize(intervals);
+        for (std::size_t k = 0; k < intervals; ++k)
+        {
+            const Real t0 = node(k), t1 = node(k + 1), mid = 0.5 * (t0 + t1);
+            m.h[k] = t1 - t0;
+            m.s[k] = rates_.sigma * (-std::expm1(-a * mid) / a);
+            std::tie(m.a[k], m.b[k]) = capped_regression(heston_, T - mid, rates_.rho_spot, m.s[k]);
+        }
+        return m;
+    }
+
+    std::complex<Real> H1LinearHWCharacteristicFunction::log_phi(Real u, const Mesh &m) const
+    {
+        constexpr C i(0.0, 1.0);
+        const C iu = i * u;
+        const C q = 0.5 * iu * (iu - 1.0);
+        const HestonParams &p = heston_;
+        const Real g = 0.5 * p.xi * p.xi, rsr = rates_.rho_spot, rvr = rates_.rho_variance;
+        C A = 0.0, Cv = 0.0;
+        for (std::size_t k = 0; k < m.h.size(); ++k)
+        {
+            const Real s = m.s[k], b = m.b[k], h = m.h[k];
+            // dC/dtau = alpha + beta C + g C^2 on this interval.
+            const C alpha = q * (1.0 + 2.0 * rsr * s * b);
+            const C beta = -p.kappa - rvr * p.xi * s * b + iu * p.xi * (p.rho + rvr * s * b);
+            C D = std::sqrt(beta * beta - 4.0 * alpha * g);
+            if (D.real() < 0.0)
+                D = -D;
+            // The two roots of g C^2 + beta C + alpha, each in the form with no
+            // cancellation: r1 = (-beta - D) / (2 g) = 2 alpha / (-beta + D),
+            // r2 = (-beta + D) / (2 g) = 2 alpha / (-beta - D).
+            const C pl = -beta + D, mi = -beta - D;
+            const C r1 = std::abs(pl) >= std::abs(mi) ? 2.0 * alpha / pl : mi / (2.0 * g);
+            const C r2 = std::abs(mi) >= std::abs(pl) ? 2.0 * alpha / mi : pl / (2.0 * g);
+            // u = C - r solves du/dtau = g u^2 + L u, L = -D about r1 (the
+            // attracting root, stable at any u) or +D about r2 (Bernoulli):
+            //   u(h) = u0 e^{L h} / (1 + w),  int_0^h u = -log(1 + w) / g,
+            //   w = -u0 g (e^{L h} - 1) / L.
+            // About the root nearer C, so that u0 carries no cancellation:
+            // r2 where the variance's drift pushes away from 0 near u = 0
+            // (rho_{v,r} s b > kappa gives -beta a negative real part), while
+            // e^{D h} stays moderate.
+            const bool about_r2 = std::abs(Cv - r2) < std::abs(Cv - r1) && D.real() * h < 5.0;
+            const C r = about_r2 ? r2 : r1, L = about_r2 ? D : -D;
+            const C u0 = Cv - r;
+            const C em1 = expm1_complex(L * h);
+            const C w = -u0 * g * (std::abs(L * h) < 1e-8 ? C(h) * (1.0 + 0.5 * L * h) : em1 / L);
+            const C int_c = r * h - log1p_complex(w) / g;
+            Cv = r + u0 * (1.0 + em1) / (1.0 + w);
+            A += (p.kappa * p.theta + (iu - 1.0) * rvr * p.xi * s * m.a[k]) * int_c;
+        }
+        return A + Cv * std::max(p.v0, Real(0.0));
+    }
+
+    std::complex<Real> H1LinearHWCharacteristicFunction::operator()(Real u) const
+    {
+        const C smooth = 0.5 * C(0.0, u) * (C(0.0, u) - 1.0) * int_smooth_;
+        const C coarse = log_phi(u, coarse_);
+        if (fine_.h.empty())
+            return std::exp(smooth + coarse);
+        const C fine = log_phi(u, fine_);
+        return std::exp(smooth + fine + (fine - coarse) / 3.0);
+    }
+
+    std::vector<Real> h1linear_hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
+                                             Real discount_factor, const HestonParams &heston,
+                                             const HullWhiteRatesForEquity &rates, bool is_call,
+                                             const HestonCOSSettings &settings)
+    {
+        const H1LinearHWCharacteristicFunction phi(heston, rates, ttm);
         return cos_prices([&phi](Real u)
                           { return phi(u); },
                           forward, strikes, discount_factor, is_call, settings);
