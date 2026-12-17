@@ -70,8 +70,11 @@ namespace quantModeling::gpu::detail
             if (sobol.dim > 0)
             {
                 const long row = static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x;
+                // The raw point is only kept for the principal components;
+                // the bridge and the plain point write the gaussians alone
+                // (issue #707: half the scratch, twice the threads a launch).
                 double *pt = scratch + row;
-                double *out = scratch + static_cast<long>(sobol.dim) * rows + row;
+                double *out = scratch + (sobol.pca != nullptr ? static_cast<long>(sobol.dim) * rows : 0L) + row;
                 mc::sobol_bridged_gaussians(sobol, rep, sobol.first_point + static_cast<uint32_t>(u), pt, rows, out,
                                             rows);
                 d.given = out;

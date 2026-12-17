@@ -215,10 +215,11 @@ namespace quantModeling
     }
 
     // Sobol on the device (lot G1): every one of the 21 201 dimensions gives
-    // the CPU's bits, at the start of the sequence and far into it.
+    // the CPU's bits, at the start of the sequence and far into it; and the
+    // Philox padding past them (issue #707) too.
     TEST_F(GpuVanillaTest, SobolPointsAreBitIdenticalToCpu)
     {
-        constexpr int dim = sobol_detail::kMaxDimension;
+        constexpr int dim = sobol_detail::kMaxDimension + 64;
         for (uint32_t first : {0u, (1u << 30) + 7u})
         {
             constexpr uint32_t n_points = 12;

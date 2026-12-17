@@ -21,6 +21,8 @@
 #include "quantModeling/models/equity/bs_sim_model.hpp"
 #include "quantModeling/models/equity/local_vol_sim_model.hpp"
 #include "quantModeling/models/equity/slv_sim_model.hpp"
+#include "quantModeling/utils/sobol.hpp"
+#include "../support/cpu_gpu_tolerance.hpp"
 
 // Sobol RQMC with the Brownian bridge, and generic importance sampling, for
 // scripts on the GPU (blueprint/wp/19-gpu.md §2.2, §2.5):
@@ -183,6 +185,47 @@ namespace quantModeling
     TEST_F(GpuSobolIsTest, PcaSobolLibraryUnderHeston)
     {
         expect_sobol_gpu_equals_cpu(Dyn::Heston, false, false, true);
+    }
+
+    // Past the Joe-Kuo table's 21 201 dimensions (issue #707): a 3-year
+    // call under SLV at 4 000 steps a year draws 24 000 gaussians a path.
+    // The GPU takes it (it used to refuse it, and Auto fell back to the
+    // CPU's pseudo-random stream), on the same padded Sobol points as the
+    // CPU: the same price within the CPU/GPU tolerance, the same bits run
+    // after run, with the digital shift and with Owen's scrambling.
+    TEST_F(GpuSobolIsTest, PaddedSobolBeyondTheTableMatchesTheCpu)
+    {
+        const ScriptedProduct<Real> product("2029-06-01\n    pays max(spot() - 100, 0)\n", kCtx);
+        for (const bool owen : {false, true})
+        {
+            auto slv = [&]
+            {
+                return std::make_unique<SLVSimModel<Real>>(100.0, 0.03, 0.01, 0.04, 1.5, 0.05, 0.6, -0.7, kK, kT,
+                                                           skewed<Real>(1.0, 0.4), 1.0 / 4000.0);
+            };
+            PricingSettings set;
+            set.mc_paths = 2048;
+            set.mc_seed = 11;
+            set.mc_sampler = SamplerKind::Sobol;
+            set.mc_sobol_owen = owen;
+            auto cpu_model = slv();
+            set.mc_device = ComputeDevice::Cpu;
+            const SimulationMCResult cpu = simulate_script(product, *cpu_model, set);
+            ASSERT_GT(cpu_model->sim_dim(), static_cast<std::size_t>(sobol_detail::kMaxDimension));
+            EXPECT_NE(cpu.diagnostics.find("Sobol RQMC"), std::string::npos) << cpu.diagnostics;
+            set.mc_device = ComputeDevice::Gpu;
+            auto gpu_model = slv();
+            const SimulationMCResult gpu = simulate_script(product, *gpu_model, set);
+            ASSERT_EQ(gpu.device, "gpu") << gpu.diagnostics;
+            EXPECT_NE(gpu.diagnostics.find("Sobol RQMC"), std::string::npos) << gpu.diagnostics;
+            EXPECT_EQ(gpu.n_paths, cpu.n_paths);
+            EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << gpu.diagnostics;
+            EXPECT_NEAR(gpu.std_error(), cpu.std_error(), test_support::price_tolerance(cpu.std_error()));
+            auto again_model = slv();
+            const SimulationMCResult again = simulate_script(product, *again_model, set);
+            EXPECT_EQ(again.npv(), gpu.npv());
+            EXPECT_EQ(again.std_error(), gpu.std_error());
+        }
     }
 
     TEST_F(GpuSobolIsTest, ImportanceSamplingTakesTheCpusDecisionAndNumbers)

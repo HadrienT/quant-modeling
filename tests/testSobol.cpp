@@ -76,7 +76,7 @@ namespace quantModeling
             for (int j = 0; j < n; ++j)
                 ASSERT_EQ(counts[p][static_cast<size_t>(j)], 1) << "dim " << probe[p] << " bucket " << j;
 
-        EXPECT_THROW(SobolSequence(dim + 1, 0), InvalidInput);
+        EXPECT_THROW(SobolSequence(0, 0), InvalidInput);
     }
 
     // The direct formula the GPU uses gives the sequence's own bits, at the
@@ -101,6 +101,81 @@ namespace quantModeling
                         << "point " << p << " dim " << d;
             }
         }
+    }
+
+    // Owen's padding beyond the table (issue #707): a sequence of more than
+    // 21 201 coordinates gives the 21 201-dimensional sequence's bits on its
+    // first 21 201 coordinates -- the same digital shifts, the same points --
+    // and Philox uniforms of (pad key, point, coordinate) on the others, at
+    // the start and after a jump.
+    TEST(Sobol, PaddedBeyondTheTableKeepsTheTablesBits)
+    {
+        constexpr int table = sobol_detail::kMaxDimension;
+        constexpr int dim = table + 300;
+        SobolSequence padded(dim, 777), plain(table, 777);
+        EXPECT_EQ(padded.table_dimension(), table);
+        EXPECT_EQ(padded.directions().size(), plain.directions().size());
+        std::vector<double> a(dim), b(table);
+        for (uint32_t start : {0u, (1u << 30) + 7u})
+        {
+            padded.skip_to(start);
+            plain.skip_to(start);
+            for (uint32_t p = start; p < start + 64; ++p)
+            {
+                padded.next_uniform(a);
+                plain.next_uniform(b);
+                for (int d = 0; d < table; ++d)
+                    ASSERT_EQ(a[static_cast<size_t>(d)], b[static_cast<size_t>(d)]) << "point " << p << " dim " << d;
+                for (int d = table; d < dim; ++d)
+                {
+                    const double u = a[static_cast<size_t>(d)];
+                    ASSERT_EQ(u, sobol_pad_uniform(padded.pad_key(), p, static_cast<uint32_t>(d)))
+                        << "point " << p << " dim " << d;
+                    ASSERT_GT(u, 0.0);
+                    ASSERT_LT(u, 1.0);
+                }
+            }
+        }
+        // Another seed, another padding: the replicates stay independent.
+        SobolSequence other(dim, 778);
+        std::vector<double> c(dim);
+        padded.skip_to(5);
+        other.skip_to(5);
+        padded.next_uniform(a);
+        other.next_uniform(c);
+        int same = 0;
+        for (int d = table; d < dim; ++d)
+            same += a[static_cast<size_t>(d)] == c[static_cast<size_t>(d)];
+        EXPECT_EQ(same, 0);
+    }
+
+    // The padding is uniform and its coordinates uncorrelated: over 2^12
+    // points x 300 padded coordinates, the mean is 1/2 and the lag-one
+    // correlation (between neighbouring coordinates of a point, which share
+    // a Philox key) 0, each within 4 standard errors of i.i.d. uniforms
+    // (variance 1/12; a product of two centred uniforms has variance 1/144).
+    TEST(Sobol, PaddingIsUniformAndUncorrelated)
+    {
+        constexpr int table = sobol_detail::kMaxDimension;
+        constexpr int extra = 300;
+        constexpr int n = 1 << 12;
+        SobolSequence seq(table + extra, 4242);
+        std::vector<double> u(table + extra);
+        double sum = 0.0, cross = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            seq.next_uniform(u);
+            for (int d = table; d < table + extra; ++d)
+            {
+                sum += u[static_cast<size_t>(d)];
+                if (d + 1 < table + extra)
+                    cross += (u[static_cast<size_t>(d)] - 0.5) * (u[static_cast<size_t>(d) + 1] - 0.5);
+            }
+        }
+        const double m = static_cast<double>(n) * extra;
+        const double m_cross = static_cast<double>(n) * (extra - 1);
+        EXPECT_NEAR(sum / m, 0.5, 4.0 * std::sqrt(1.0 / 12.0 / m));
+        EXPECT_NEAR(cross / m_cross, 0.0, 4.0 * std::sqrt(1.0 / 144.0 / m_cross));
     }
 
     // 2-D stratification of the first two dimensions: the first 2^k points

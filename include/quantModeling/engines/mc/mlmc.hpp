@@ -41,9 +41,10 @@
 namespace quantModeling
 {
 
-    /// A level the device cannot run: more draws per path than its Sobol
-    /// dimensions (issue #383). Past the run's first levels, the multilevel
-    /// loops stop at the finest level they could build instead of failing.
+    /// A level the device cannot run (issue #383). Past the run's first
+    /// levels, the multilevel loops stop at the finest level they could
+    /// build instead of failing. More draws per path than the 21 201 Sobol
+    /// dimensions no longer is one: the points are padded (issue #707).
     struct LevelBeyondCapacity : InvalidInput
     {
         using InvalidInput::InvalidInput;

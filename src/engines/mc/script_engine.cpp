@@ -398,10 +398,6 @@ namespace quantModeling
                     throw InvalidInput("multilevel risks run under local vol (the GPU's per-path adjoint)");
                 if (risks_) // the risks per pillar of a forward curve (WP 32)
                     dm.curve_pillars = pillar_count(dm);
-                if (m->sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-                    throw LevelBeyondCapacity("multilevel QMC: level " + std::to_string(level) + " needs " +
-                                              std::to_string(m->sim_dim()) + " draws per path, more than the " +
-                                              std::to_string(sobol_detail::kMaxDimension) + " Sobol dimensions");
                 const std::string why = gpu::script_gpu_unsupported(product_.program(), dm, mats_);
                 if (!why.empty())
                     throw InvalidInput(why);
@@ -603,10 +599,9 @@ namespace quantModeling
             if (!model.describe_device(dm))
                 return "this model runs on the CPU only (the GPU simulates Black-Scholes with a flat rate, "
                        "local vol, Heston and SLV)";
-            if (settings.mc_sampler == SamplerKind::Sobol &&
-                model.sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-                return "more draws per path than the " + std::to_string(sobol_detail::kMaxDimension) +
-                       " Sobol dimensions";
+            // No limit on the draws per path: past the Joe-Kuo table's 21 201
+            // dimensions the Sobol points are padded with Philox, on the
+            // device as on the CPU (issue #707).
             mats = discount_lists(product);
             return gpu::script_gpu_unsupported(product.program(), dm, mats);
         }
@@ -891,11 +886,6 @@ namespace quantModeling
             return std::nullopt;
         }
         const bool sobol = sampler == SamplerKind::Sobol;
-        if (sobol && model.sim_dim() > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-        {
-            why = "more draws per path than the Sobol dimensions";
-            return std::nullopt;
-        }
 
         gpu::ScriptGpuRequest req;
         req.program = &product.program();

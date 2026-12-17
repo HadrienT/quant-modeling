@@ -1788,7 +1788,9 @@ replicate and doubles on the level with the largest V_l / (C_l N_l) until
 sum V_l <= eps² / 2; the bias test is P4's. A level that needs more draws
 than the 21 201 Sobol dimensions is refused (`InvalidInput`), and the
 script engine's opt-in then falls back to MLMC and says so: the padding with
-pseudo-random dimensions of the design is not done.
+pseudo-random dimensions of the design is not done. **Done since 2026-12-17 (§ #707): past
+21 201 coordinates the points are padded with Philox, and no level is
+refused for its dimension.**
 
 The opt-in of P4c (`mc_mlmc_eps`) now runs multilevel QMC when the sampler
 is Sobol (the default) and MLMC when it is pseudo-random.
@@ -2359,8 +2361,8 @@ end of each lot, not only its own bench.
   and AAD risks 25.4 → 13.3 s (it was over the API's 20 s); the exercise
   rule's fit stays on one thread. The bytecode, the batched interpreter and
   the GPU still have no exercise(). **Since 2026-11-17 it compiles (§15)**: the scalar and the batched interpreter, the pilot included; the GPU is what remains.
-- **Sobol dimension.** The finest MLQMC level is capped by 21 201 dimensions
-  (§9).
+- **Sobol dimension.** ~~The finest MLQMC level is capped by 21 201 dimensions
+  (§9).~~ Padded past them since § #707.
 - **GPU memory.** The LLM of the scripting assistant shares both cards
   (13 to 14 GB of 16 when loaded): the benchmarks note what was free, and the
   GPU tests that fail with `out of memory` while it is loaded are an
@@ -4215,3 +4217,57 @@ Under Black-Scholes the smoothed digital is the closed form (zero variance).
 **Caveats.** The prototype is the CPU, one surface (the skewed 5 × 3, not SPY's grid), one Heston parameter set, equal time steps; its times are not the library's kernels'. The Newton route's GPU cost (a Newton loop of varying length per path, 17 path replays regenerated from the Sobol index) is the open question of #748, measured there before any switch. The quadrature's bias (6e-7 relative for the up-and-out at 8 nodes) is the only approximation: #748 makes it unbiased with a correction on a fraction of the paths (64 nodes against 8), so the precision rule holds.
 
 Run (CPU, 5 threads by default, `QM_NS_THREADS`): `qm_numerical_smoothing_study mlmc ko euler 100000 4`, `... mlqmc phoenix before 12 6`, `... rqmc heston digital 0 14`, `... delta heston ko 200000`, `... bias phoenix 20000`, `... check lv phoenix 200000` (each prints its table; `QM_NS_NODES`, `QM_NS_TOL`, `QM_NS_ADAPTIVE`). The equal-error extrapolation: `benchmarks/numerical_smoothing_equal_error.py <output> "<### header>" 0.002 0.0001`. Output of the runs of 2026-12-17: `benchmarks/results/2026-12-17-374-numerical-smoothing.txt`.
+
+## § #707. Sobol past the Joe-Kuo table: Owen's padding (2026-12-17)
+
+**Status: done.** The padding P1c (§ "Default switch") and P5 (§9) planned and §28 worked around is in place; nothing of it remains open.
+
+**The problem.** The harness case `prod_european-call_slv_andersen_case_ii` (SLV on leverage 1, Andersen's case II, 15.016 years, 800,000 paths, the Price page's request) draws 30,276 gaussians a path in its halved run (504 steps a year, two draws a step, every step halved for the bias estimate), more than the 21,201 dimensions of the Joe-Kuo direction table. The GPU refused the run ("more draws per path than the 21201 Sobol dimensions"), and Auto priced it with the CPU's pseudo-random stream, a single PCG32 stream on one thread: 222-260 s, 16.62838 ± 0.0530. The same cap sent long multi-asset and long local-vol runs to the CPU, refused the GPU AAD route, and stopped multilevel QMC at `MlmcStop::DeviceCapacity` (§28).
+
+**Which runs pass 21,201 draws at the site's steps** (two for the bias estimate's halved run): SLV, 2 draws x 504 steps x 2 = 2,016 a year: past 10.5 years. Heston (QE, 64 steps a year): past about 80 years, never in practice. Local vol, 252 x 2 = 504 a year: past 42 years for a plain run; multilevel QMC level L draws 2^L times its level 0, so a long product reached the cap at level 5-6 (§28's one-touch: level 6, 22,784 draws). Multi-asset: n x 504 a year (three assets: past 14 years). Bates: 4 draws a step. One mechanism covers them all.
+
+**The method.** Coordinate j >= 21,201 of point p of a replicate is `sobol_pad_uniform(sobol_pad_key(key), p, j)`: a Philox4x32-10 uniform of counter (j, tag, p, 0) under a key mixed (SplitMix64's finaliser) from the replicate's scramble key. This is Owen's padding of a low-discrepancy point with independent uniforms (Owen 1998, *Latin supercube sampling*; not in the kbase). Each coordinate stays uniform and independent of the others' randomisation, so each replicate stays an unbiased estimate and the replicates i.i.d.: the RQMC error bars hold unchanged (Glasserman 2003, §5.4, `glasserman-monte-carlo-methods-financial-engineering`). What padding gives up is only the stratification of the padded coordinates, and the Brownian bridge (§2.4 of WP 19) hands those to the finest midpoints of the path, where the integrand's variance is not: "the initial coordinates of Sobol' LDS are much better distributed than the later high dimensional coordinates ... reserves other coordinates to fill in finer details" (Hok & Kucherenko 2021, `arxiv-2106.08421`, §7; the low effective dimension under the bridge: Bianchetti, Kucherenko & Scoleri 2015, `arxiv-1504.02896`, §5). The alternative, a larger direction table, has nothing to gain past effective dimension tens to hundreds and would still end somewhere.
+
+Below 21,201 coordinates nothing changes: the same shifts (`shifts_for(dim)` as before), the same points, the same bits (`Sobol.PaddedBeyondTheTableKeepsTheTablesBits` checks the first 21,201 coordinates of a padded sequence against the unpadded one).
+
+**The code.** `utils/sobol.hpp` (`sobol_pad_key`, `sobol_pad_uniform`, `sobol_table_dimension`; `SobolSequence` takes any dimension >= 1, its directions and Gray-code state over the table only); `engines/mc/sobol_bridge.hpp` (the flat point's `coord(j)` pads past the table; the view carries one pad key a replicate) and `sobol_bridge_host.hpp` (`SobolTables::pad_key`; the coupled multilevel tables give the coarse and the fine grid the same key, so the padded coordinates still couple the two paths: `Mlmc.CoupledSobolTablesPastTheTableStillCouple`, 22,000 / 44,000 coordinates); `gpu::sobol_uniforms` pads too. The refusals went: the generic engine's switch to pseudo-random, `gpu_refusal`, the GPU AAD route's, and both multilevel QMC capacity checks (`LevelBeyondCapacity` stays for the tests' fake device; no production code throws it any more).
+
+One GPU change came with it: a Sobol unit's scratch was two vectors of `dim` doubles (raw point and gaussians); the raw point is only read under the principal components (n reads a coordinate), so the bridge and the plain point now keep one (`sobol_rows_per_thread`, `script_units.cuh`). At 30,276 draws a launch was bounded by memory (2,048 threads x 30,276 x 16 bytes = 992 MB a logical block, about 8 blocks a launch within half the free memory): halving it doubles the threads a launch, the same results (launch size never changes the logical-block tree).
+
+**Measured** (two V100s shared with other agents' tests, page request through the qmharness production adapter, warm kernel cache unless said):
+
+| Andersen case II, SLV, 800k paths | Before | After |
+|---|---|---|
+| Device, draws | CPU, PCG32 one stream | GPU, Sobol RQMC 16 x 65,536, dim 30,276, bridge, padded |
+| Time, with AAD greeks (page request) | 222-260 s | 22.5 s (39.3 s first run, kernels compiled) |
+| Time, price only (`greeks_method="none"`) | | 8.7 s (30.9 s before the scratch change, same bits) |
+| Price ± displayed error | 16.62838 ± 0.0530 | 16.68130 ± 0.0226 (seed 1) |
+| Exact (Andersen 2008, Prop. 3, at 15.016 y; Choi & Kwok 2023, `arxiv-2301.02800`, Table 1 gives 16.64922292 at 15 y) | 16.65963 | |
+
+The same request twice gives the same bits (16.6813015517128 both times). Heston on the same case: 3.7 s warm (dim 7,696).
+
+*Across seeds* (price only; mean ± its error, z against 16.65963; ratio = sd of the prices / rms of the displayed errors):
+
+| Run | Seeds | Mean | z | sd | rms error | ratio |
+|---|---|---|---|---|---|---|
+| 15 y padded Sobol, 200k | 48 | 16.6601 ± 0.0134 | +0.04 | 0.0926 | 0.0838 | 1.10 |
+| 15 y Philox (GPU), 200k | 16 | 16.6407 ± 0.0198 | -0.96 | 0.0792 | 0.1008 | 0.79 |
+| 15 y padded Sobol, 800k | 12 | 16.6511 ± 0.0131 | -0.65 | 0.0453 | 0.0366 | 1.24 |
+| 15 y Philox (GPU), 800k | 12 | 16.6355 ± 0.0110 | -2.21 | 0.0379 | 0.0481 | 0.79 |
+| 10 y Sobol (dim 20,184, not padded), 200k | 32 | 13.2779 ± 0.0106 | | 0.0601 | 0.0531 | 1.13 |
+| 10 y Philox (GPU), 200k | 32 | 13.2734 ± 0.0165 | | 0.0932 | 0.0784 | 1.19 |
+
+The padded runs' errors cover the spread as the unpadded 10-year run's do (ratios within their noise: ±18 % at 16 seeds, ±10 % at 48; #689 measured the error's coverage on 256 seeds); the price agrees with the exact value. Case II's heavy variance tail (xi 0.9, kappa 0.3, Feller violated) leaves Sobol little to gain over Philox at 15 years whatever the padding: by the displayed errors 1.1-1.3 times less variance a path, not resolved by the 12-16 seed spreads.
+
+*The padding's own cost, isolated* (a scratch program on the CPU: Heston full-truncation Euler at 504 steps a year over 10 years, 10,080 coordinates, the engine's `BridgedGaussians`, `SobolSequence` with coordinates past K replaced by `sobol_pad_uniform`; variance of a replicate's mean over 64 replicates of 4,096 points, ±18 %):
+
+| Coordinates kept Sobol (K of 10,080) | 10,080 (none padded) | 7,056 (30 % padded, as at 15 y) | 1,000 | 64 | 0 (Philox) |
+|---|---|---|---|---|---|
+| xi = 0.2 | 0.0313 | 0.0305 | 0.0303 | 0.0450 | 0.304 |
+| xi = 0.9 (case II), 16,384 points | 0.0608 | 0.0916 | | | 0.0664 |
+
+Under a smooth integrand (xi = 0.2) Sobol divides the variance by 10, and padding 90 % of the coordinates loses nothing measurable; only Sobol on the first 64 coordinates alone (32 bridge dates) costs 1.45. Under case II all three agree within their noise (QMC itself barely gains there).
+
+**Tests.** `Sobol.PaddedBeyondTheTableKeepsTheTablesBits`, `Sobol.PaddingIsUniformAndUncorrelated` (mean and lag-one correlation of 1.2 M padded uniforms within 4 standard errors), `SobolBridge.FlatPointEqualsTheGenericEngines` (a 21,400-coordinate SLV-like layout: the flat point the kernels run equals `SobolSequence` + `BridgedGaussians` bit for bit), `Mlmc.CoupledSobolTablesPastTheTableStillCouple` (replaces `MultilevelQmcRefusesWhatSobolCannotDraw`), `SamplerDefault.BeyondSobolsDimensionsThePathStaysSobol` (was `...RunsPseudoRandom`); GPU: `GpuVanillaTest.SobolPointsAreBitIdenticalToCpu` over 21,265 dimensions, `GpuSobolIsTest.PaddedSobolBeyondTheTableMatchesTheCpu` (SLV, 3 years at 4,000 steps a year, 24,000 draws: GPU = CPU within `cpu_gpu_tolerance.hpp`, digital shift and Owen, same bits run after run).
+
+**Displayed numbers.** Prices move only for runs past 21,201 draws a path, which were pseudo-random on the CPU (or, for multilevel QMC, stopped at the capacity level with a bias warning): now Sobol on the GPU, within their errors of the old values. The harness case runs well inside its quick (60 s) and full-run (120-180 s) timeouts: no change needed in AgenticEnv.
