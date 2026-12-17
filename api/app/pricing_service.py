@@ -2821,7 +2821,9 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
         "typed"
         if "rho_variance" in hw.model_fields_set
         else "default 0 (VIX's weekly history against rates gives no estimate "
-        "that beats 0 on every rate series, issue 665; H1-HW exact at 0; "
+        "that beats 0 on every rate series, issue 665; at 0 the fit's "
+        "approximation stays within about 2 bp of implied vol of the "
+        "Monte-Carlo model on SPY; "
         "de Graaf, Kandhai and Reisinger 2016, §5.5)"
     )
     try:
@@ -2834,6 +2836,9 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     approx = heston_hull_white.rho_variance_warning(rho_vr, fit.heston["xi"])
     if approx is not None:
         warnings.append(approx)
+    feller = heston_hull_white.approximation_warning(fit.heston, sigma)
+    if feller is not None:
+        warnings.append(feller)
     if rates_fit is not None and rates_fit.calibrated:
         rates_source = (
             f"calibrated to the traded swaptions ({rates_fit.rmse_bp:.1f}bp rms)"
@@ -2844,7 +2849,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
         )
     surface = (
         f"fitted to the {market.ticker} surface of "
-        f"{market.valuation_date.isoformat()} under these rates (H1-HW)"
+        f"{market.valuation_date.isoformat()} under these rates (H1-HW, linear in v)"
     )
     params = [
         *({"name": k, "value": v, "source": surface} for k, v in fit.heston.items()),
@@ -2881,7 +2886,8 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
 def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict:
     """The price at rho_{S,r} -/+ 0.2 and at the historical estimate's 95 %
     interval bounds (heston_hull_white.rho_scenarios): common random numbers,
-    Heston re-fitted by H1-HW at each correlation. CPU, like the model."""
+    Heston re-fitted (H1-HW, linear in v) at each correlation. CPU, like the
+    model."""
     from . import heston_hull_white
 
     start = time.perf_counter()
@@ -2926,8 +2932,8 @@ def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict
         "base_rho": base_rho,
         "method": (
             f"common random numbers ({heston_hull_white.RHO_REPLICATES} paired "
-            "runs of the same paths at both correlations), Heston re-fitted by "
-            "H1-HW at each correlation"
+            "runs of the same paths at both correlations), Heston re-fitted "
+            "(H1-HW, linear in v) at each correlation"
         ),
         "replicates": heston_hull_white.RHO_REPLICATES,
         "independent_std_error": math.sqrt(2.0) * se,

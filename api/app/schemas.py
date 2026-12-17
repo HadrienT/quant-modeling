@@ -92,9 +92,10 @@ class HullWhiteInputs(BaseModel):
         "changes against the 5-year yield give about -0.3 on two years, but "
         "against the short rate no historical estimate beats 0 (issue 665; de "
         "Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero), and at "
-        "0 the H1-HW approximation the Heston fit uses is exact. Any "
-        "other value gets a warning: H1-HW then approximates the coupling "
-        "(Grzelak and Oosterlee 2011, §3.2).",
+        "0 the approximation the Heston fit uses (H1-HW, linear in v) stays "
+        "within about 2 bp of implied vol of the Monte-Carlo model on SPY. "
+        "Any other value gets a warning: the variance-rate coupling is that "
+        "approximation's weak point (Grzelak and Oosterlee 2011, §3.2).",
     )
     currency: Literal["USD", "EUR", "GBP", "CHF", "JPY"] = "USD"
     curve: Literal["government", "sofr", "flat"] = Field(
@@ -287,7 +288,8 @@ class ScriptPricingInputs(BaseModel):
             "'heston_hull_white': Heston under those Hull-White rates, its five "
             "parameters fitted to the ticker's surface given the rates and the "
             "correlations hull_white.rho and hull_white.rho_variance "
-            "(Grzelak-Oosterlee's H1-HW approximation); CPU only, prices with "
+            "(Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, "
+            "prices with "
             "greeks_method='none' (no adjoint of its QE variance step)."
         ),
     )
@@ -1026,7 +1028,7 @@ class RhoSpotRateRisk(BaseModel):
     method: str = Field(
         ...,
         description="How the scenarios are priced: common random numbers, "
-        "the Heston re-fitted by H1-HW at each correlation.",
+        "the Heston re-fitted (H1-HW, linear in v) at each correlation.",
     )
     replicates: int = Field(
         ..., description="Paired runs the standard errors are estimated from."
@@ -1043,7 +1045,7 @@ class RhoSpotRateRisk(BaseModel):
 class HestonHullWhiteFit(BaseModel):
     """model='heston_hull_white': Heston fitted to the stored surface under
     the Hull-White rates and the two rates correlations, each quote priced
-    by Grzelak-Oosterlee's H1-HW approximation (C++
+    by Grzelak-Oosterlee's H1-HW approximation, linear in v (C++
     market/heston_calibration.hpp, calibrate_heston_hull_white).
     iv_rmse / iv_worst: exact implied-vol errors of that approximation over
     the fitted points, in vol (0.01 = one vol point)."""
