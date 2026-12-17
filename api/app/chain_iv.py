@@ -316,7 +316,15 @@ class MarketCarry:
     fitted to the market's discount and forward at its horizon T, so that a
     vanilla expiring at T reprices on the surface's forward under every
     model. A typed rate replaces the discount only: the forward stays the
-    market's, so the yield becomes rate - carry."""
+    market's, so the yield becomes rate - carry.
+
+    The carry is read on the MarketCurve every model on one underlying steps
+    on (#709): ln F / S linear in T between the pillars, the discrete
+    dividends as drops at their ex-dates, the last segment's carry past the
+    last pillar. A flat (r, q) product then sees the curve's forward at its
+    horizon exactly, where a carry interpolated between expiries missed a
+    dividend going ex between the horizon and the next expiry (SPY, 26 bp
+    at one year on 2026-12-16)."""
 
     horizon: float
     market_rate: float  # -ln DF(T) / T
@@ -331,8 +339,14 @@ class MarketCarry:
         spot: float,
         horizon: float,
         typed_rate: Optional[float],
+        curve: Optional["MarketCurve"] = None,
     ) -> "MarketCarry":
-        c = CarryCurve.of(expiries, spot).carry(horizon)
+        """`curve`: the market's forward curve on these expiries, with the
+        dividends placed (MarketCurve.of); built without dividends when
+        omitted."""
+        if curve is None:
+            curve = MarketCurve.of(expiries, spot, typed_rate)
+        c = math.log(curve.forward(spot, horizon) / spot) / horizon
         z = ZeroCurve.of(expiries).zero(horizon)
         r = z if typed_rate is None else float(typed_rate)
         return MarketCarry(horizon, z, c, r, r - c, typed_rate is not None)
@@ -480,6 +494,25 @@ class MarketCurve:
             "forwards": list(self.forwards),
             "forward_dfs": list(self.discounts),
         }
+
+    def forward(self, spot: float, t: float) -> float:
+        """F(t) from `spot` (the close the forwards were carried onto), as
+        the C++ ForwardCurve::forward reads it (src/market/forward_curve.cpp):
+        ln F / S linear in t between the pillars, from 0 at t = 0 to the
+        first, and the last segment's carry rate past the last pillar."""
+        if t <= 0.0:
+            return spot
+        ts = self.times
+        y = [math.log(f / spot) for f in self.forwards]
+        n = len(ts)
+        if t <= ts[0]:
+            return spot * math.exp(y[0] * t / ts[0])
+        if t >= ts[-1]:
+            slope = y[0] / ts[0] if n == 1 else (y[-1] - y[-2]) / (ts[-1] - ts[-2])
+            return spot * math.exp(y[-1] + slope * (t - ts[-1]))
+        i = bisect.bisect_right(ts, t)
+        w = (t - ts[i - 1]) / (ts[i] - ts[i - 1])
+        return spot * math.exp((1.0 - w) * y[i - 1] + w * y[i])
 
     def key(self) -> List[List[float]]:
         """What a cache key or an audit record keeps of it."""
