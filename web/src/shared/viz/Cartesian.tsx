@@ -108,7 +108,7 @@ export function Cartesian({
 		right: Math.max(yMargin.right, halfLabel(xTicks[xTicks.length - 1])),
 	};
 	const clipId = `plot${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-	const [ref, { width }] = useMeasure<HTMLDivElement>();
+	const [ref, { width, measured }] = useMeasure<HTMLDivElement>();
 	const w = width || 640;
 	const innerWidth = Math.max(0, w - margin.left - margin.right);
 	const innerHeight = Math.max(0, height - margin.top - margin.bottom);
@@ -124,6 +124,9 @@ export function Cartesian({
 		fontSize: FONT,
 		fontFamily: "var(--font-mono)",
 	};
+
+	// Hidden (measured at zero width): keep the box measured, draw nothing.
+	if (measured && width === 0) return <div ref={ref} className="w-full" />;
 
 	return (
 		<div ref={ref} className="w-full">
