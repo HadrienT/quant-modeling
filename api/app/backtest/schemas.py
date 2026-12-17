@@ -340,6 +340,9 @@ class FamilyClose(BaseModel):
 
 class ResearchFamily(BaseModel):
     id: str
+    #: The account's default family (issue #736): the one the page runs in
+    #: when no other is picked. A closed default is replaced by a new one.
+    default: bool = False
     name: str
     question: str
     created_at: str

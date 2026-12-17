@@ -19,6 +19,8 @@ GET  /api/backtest/tasks/{id}   a task's progress, then its result
 DELETE /api/backtest/tasks/{id} cancel it
 
 POST /api/backtest/families                 open a research family
+POST /api/backtest/families/default         the account's default family,
+                                            opened on first call (issue #736)
 GET  /api/backtest/families                 the account's families
 GET  /api/backtest/families/{id}            one, with its trial count
 GET  /api/backtest/families/{id}/trials     its rows of the trial ledger
@@ -317,13 +319,27 @@ async def backtest_open_family(
     return family.family_out(f)
 
 
+@router.post("/families/default", response_model=ResearchFamily)
+async def backtest_default_family(
+    user: str = Depends(require_user),
+) -> ResearchFamily:
+    """The family a signed-in account's runs are recorded in when no other
+    is picked: opened on the first call, again after the user closed it, the
+    same one otherwise (issue 736). A POST, since it may open a family; the
+    listing below never does."""
+    f = await _ledger(family.default_family, user, lg.get_ledger())
+    return family.family_out(f, f.id)
+
+
 @router.get("/families", response_model=list[ResearchFamily])
 async def backtest_families(user: str = Depends(require_user)) -> list[ResearchFamily]:
     owner = family.owner_key(user, create=False)
     if owner is None:
         return []
+    default = family.default_family_id(user)
     return [
-        family.family_out(f) for f in await _ledger(lg.get_ledger().families, owner)
+        family.family_out(f, default)
+        for f in await _ledger(lg.get_ledger().families, owner)
     ]
 
 
@@ -334,7 +350,8 @@ async def backtest_family(
     family_id: str, user: str = Depends(require_user)
 ) -> ResearchFamily:
     return family.family_out(
-        await _ledger(lg.get_ledger().owned_family, family_id, family.owner_key(user))
+        await _ledger(lg.get_ledger().owned_family, family_id, family.owner_key(user)),
+        family.default_family_id(user),
     )
 
 
@@ -365,5 +382,6 @@ async def backtest_close_family(
     return family.family_out(
         await _ledger(
             lg.get_ledger().close_family, family_id, family.owner_key(user), body.reason
-        )
+        ),
+        family.default_family_id(user),
     )

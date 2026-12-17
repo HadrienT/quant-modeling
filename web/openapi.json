@@ -10284,6 +10284,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "default": {
+            "default": false,
+            "title": "Default",
+            "type": "boolean"
+          },
           "failed": {
             "title": "Failed",
             "type": "integer"
@@ -18527,6 +18532,56 @@
           }
         },
         "summary": "Backtest Open Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/default": {
+      "post": {
+        "description": "The family a signed-in account's runs are recorded in when no other\nis picked: opened on the first call, again after the user closed it, the\nsame one otherwise (issue 736). A POST, since it may open a family; the\nlisting below never does.",
+        "operationId": "backtest_default_family",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Default Family",
         "tags": [
           "backtest"
         ]

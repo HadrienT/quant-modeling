@@ -290,6 +290,82 @@ def test_the_ledger_never_names_the_account_and_forgets_it_with_it(store, client
     assert ledger.get_ledger().family(fid).trials == 1  # nothing removed
 
 
+def test_the_default_family_is_opened_once_and_replaced_once_closed(
+    store, client, sink
+):
+    """Issue #736: the page asks for the account's default family on
+    sign-in, so that every signed-in run is counted. The same family on
+    every call; a new one after the user closes it; never one opened by a
+    listing; one per account."""
+    alice, bob = _bearer("alice"), _bearer("bob")
+    assert client.post("/api/backtest/families/default").status_code == 401
+    # Listing opens nothing, and creates no owner key either.
+    assert client.get("/api/backtest/families", headers=alice).json() == []
+    assert family.owner_key("alice", create=False) is None
+
+    first = client.post("/api/backtest/families/default", headers=alice)
+    assert first.status_code == 200, first.text
+    fid = first.json()["id"]
+    assert first.json()["default"] and first.json()["name"] == family.DEFAULT_NAME
+    again = client.post("/api/backtest/families/default", headers=alice).json()
+    assert again["id"] == fid
+    other = client.post(
+        "/api/backtest/families", json={"name": "Momentum"}, headers=alice
+    ).json()
+    assert not other["default"]
+    listed = client.get("/api/backtest/families", headers=alice).json()
+    assert [(f["id"], f["default"]) for f in listed] == [
+        (fid, True),
+        (other["id"], False),
+    ]
+    assert client.get(f"/api/backtest/families/{fid}", headers=alice).json()["default"]
+    bobs = client.post("/api/backtest/families/default", headers=bob).json()["id"]
+    assert bobs != fid
+
+    # A run in it is counted.
+    ok = client.post(
+        f"/api/backtest/strategy?family={fid}", json=STRATEGY, headers=alice
+    )
+    assert ok.status_code == 200 and ok.json()["family"]["recorded"] == 1
+
+    closed = client.post(
+        f"/api/backtest/families/{fid}/close", json={"reason": "done"}, headers=alice
+    ).json()
+    assert closed["closed"] and closed["default"]
+    replaced = client.post("/api/backtest/families/default", headers=alice).json()
+    assert replaced["id"] not in (fid, other["id"]) and not replaced["closed"]
+    assert replaced["default"] and replaced["trials"] == 0
+    flags = {
+        f["id"]: f["default"]
+        for f in client.get("/api/backtest/families", headers=alice).json()
+    }
+    assert flags == {fid: False, other["id"]: False, replaced["id"]: True}
+    assert ledger.get_ledger().family(fid).trials == 1  # closed, never shrunk
+
+    # The export marks it; deleting the account forgets the pointer too.
+    exported = client.get("/api/auth/me/export", headers=alice).json()
+    assert [f["family"]["default"] for f in exported["research_families"]] == [
+        False,
+        False,
+        True,
+    ]
+    assert client.delete("/api/auth/me", headers=alice).status_code == 204
+    assert family.default_family_id("alice") is None
+    fresh = client.post("/api/backtest/families/default", headers=_bearer("alice"))
+    assert fresh.json()["id"] != replaced["id"] and fresh.json()["trials"] == 0
+
+
+def test_concurrent_calls_open_one_default_family(store):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _bearer("alice")
+    book = ledger.get_ledger()
+    with ThreadPoolExecutor(8) as pool:
+        ids = set(pool.map(lambda _: family.default_family("alice", book).id, range(8)))
+    assert len(ids) == 1
+    assert len(book.families(family.owner_key("alice"))) == 1
+
+
 # ── The table of trials ──────────────────────────────────────────────────────
 
 

@@ -55,9 +55,10 @@ def export_account(username: str) -> AccountExport:
     ]
     book = ledger.get_ledger()
     owner = research.owner_key(username, create=False)
+    default = research.default_family_id(username)
     families = [
         ExportedFamily(
-            family=research.family_out(f),
+            family=research.family_out(f, default),
             trials=[research.trial_out(t) for t in book.trials(f.id)],
         )
         for f in (book.families(owner) if owner else [])
