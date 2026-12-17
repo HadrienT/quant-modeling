@@ -2,7 +2,7 @@ import { LinePath } from "@visx/shape";
 import { curveMonotoneX } from "@visx/curve";
 import { Cartesian } from "../Cartesian";
 import { ChartFrame } from "../ChartFrame";
-import { niceDomain } from "../format";
+import { niceDomain, percentTick } from "../format";
 import { useChartTheme } from "../theme";
 
 export type TermStructurePoint = { ttm: number; vol: number };
@@ -55,7 +55,7 @@ export function AtmTermStructureChart({
 					)}
 					yDomain={niceDomain(points.map((p) => p.vol))}
 					xLabel="Maturity (years)"
-					yFormat={(v) => `${(v * 100).toFixed(0)}%`}
+					yFormat={percentTick}
 					xFormat={(v) => v.toFixed(1)}
 				>
 					{({ xScale, yScale }) => (

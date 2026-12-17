@@ -3,6 +3,7 @@ import { AxisBottom, AxisLeft } from "@visx/axis";
 import { GridColumns, GridRows } from "@visx/grid";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
+import { tickStep } from "./format";
 import { useChartTheme } from "./theme";
 import { useMeasure } from "./useMeasure";
 
@@ -15,10 +16,12 @@ const DESCENT = 4;
 /** The y-axis title, rotated: its ascenders reach left of the baseline
  * (Arial's ascent, 0.905 em, rounded up), and the gap from the tick labels
  * holds its descenders (0.212 em) plus the x title's 4 px. Tick labels are
- * IBM Plex Mono, 600/1000 em a glyph, ending at the tick (visx's Text
- * drops the dx below). */
+ * IBM Plex Mono, 600/1000 em a glyph, ending Y_DX px left of the tick
+ * (visx's Text applies its dx as its nested svg's x: measured in Chromium,
+ * issue 720). */
 const ASCENT = 10;
 const Y_GAP = 6;
+const Y_DX = 2;
 const MONO_ADVANCE = 0.6 * FONT;
 
 /**
@@ -45,7 +48,9 @@ export function Cartesian({
 	xDomain: [number, number];
 	yDomain: [number, number];
 	xFormat?: (v: number) => string;
-	yFormat?: (v: number) => string;
+	/** A y tick label; `step` is the step between ticks, for formatters
+	 * that take their precision from it (`percentTick`). */
+	yFormat?: (v: number, step: number) => string;
 	xLabel?: string;
 	yLabel?: string;
 	numXTicks?: number;
@@ -72,19 +77,36 @@ export function Cartesian({
 	// over tick labels wider than 26 px and past a 44 px left margin, which
 	// clipped it (issue 717). The offset follows the widest tick label, and
 	// the margin grows to hold the title's ascenders.
-	const yTicks = scaleLinear({ domain: yDomain }).ticks(numYTicks ?? 10);
-	const yTickFormat =
-		yFormat ?? scaleLinear({ domain: yDomain }).tickFormat(numYTicks ?? 10);
+	const yTicks = scaleLinear({ domain: yDomain }).ticks(numYTicks);
+	const yStep = tickStep(yDomain, numYTicks);
+	const yTickFormat = yFormat
+		? (v: number) => yFormat(v, yStep)
+		: scaleLinear({ domain: yDomain }).tickFormat(numYTicks);
 	const yTickWidth =
 		Math.max(0, ...yTicks.map((v) => String(yTickFormat(v)).length)) *
 		MONO_ADVANCE;
-	const yLabelOffset = yTickWidth + Y_GAP;
-	const margin = yLabel
+	const yLabelOffset = Y_DX + yTickWidth + Y_GAP;
+	const yMargin = yLabel
 		? {
 				...xMargin,
 				left: Math.max(xMargin.left, TICK + yLabelOffset + ASCENT),
 			}
 		: xMargin;
+	// x tick labels are centred on their tick: the first and last can sit on
+	// the plot's edges, so the side margins hold half of each (issue 720: the
+	// last label, "10y", was cut).
+	const xTicks = scaleLinear({ domain: xDomain }).ticks(numXTicks);
+	const xTickFormat =
+		xFormat ?? scaleLinear({ domain: xDomain }).tickFormat(numXTicks);
+	const halfLabel = (v: number | undefined) =>
+		v === undefined
+			? 0
+			: Math.ceil((String(xTickFormat(v)).length * MONO_ADVANCE) / 2);
+	const margin = {
+		...yMargin,
+		left: Math.max(yMargin.left, halfLabel(xTicks[0])),
+		right: Math.max(yMargin.right, halfLabel(xTicks[xTicks.length - 1])),
+	};
 	const clipId = `plot${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 	const [ref, { width }] = useMeasure<HTMLDivElement>();
 	const w = width || 640;
@@ -158,7 +180,12 @@ export function Cartesian({
 						numTicks={numXTicks}
 						stroke={t.axis}
 						tickStroke={t.axis}
-						tickLabelProps={() => tickLabel}
+						// A function's props replace visx's defaults, its centring
+						// among them (issue 720: labels began at their tick).
+						tickLabelProps={() => ({
+							...tickLabel,
+							textAnchor: "middle",
+						})}
 						tickFormat={xFormat ? (v) => xFormat(Number(v)) : undefined}
 						tickLength={TICK}
 						label={xLabel}
@@ -173,9 +200,9 @@ export function Cartesian({
 						tickLabelProps={() => ({
 							...tickLabel,
 							textAnchor: "end",
-							dx: -2,
+							dx: -Y_DX,
 						})}
-						tickFormat={yFormat ? (v) => yFormat(Number(v)) : undefined}
+						tickFormat={yFormat ? (v) => yFormat(Number(v), yStep) : undefined}
 						tickLength={TICK}
 						label={yLabel}
 						labelOffset={yLabelOffset}

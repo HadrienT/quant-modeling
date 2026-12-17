@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { logTicks, niceDomain, stepFormat } from "./format";
+import {
+	logTicks,
+	niceDomain,
+	percentTick,
+	stepFormat,
+	tickStep,
+} from "./format";
 
 describe("niceDomain", () => {
 	it("adds headroom without touching zero by default", () => {
@@ -59,6 +65,21 @@ describe("stepFormat", () => {
 
 	it("never writes zero in exponent notation or with a minus sign", () => {
 		expect(stepFormat([-6, 0], 4)(-1e-17)).toBe("0");
+	});
+});
+
+describe("percentTick", () => {
+	// issue 720: Market's ATM term structure read "28%, 28%, 27%, 27%".
+	it("keeps the labels of ticks 0.5 % apart distinct", () => {
+		const step = tickStep([0.265, 0.28], 3);
+		expect(step).toBeCloseTo(0.005, 12);
+		const labels = [0.265, 0.27, 0.275, 0.28].map((v) => percentTick(v, step));
+		expect(labels).toEqual(["26.5%", "27.0%", "27.5%", "28.0%"]);
+	});
+
+	it("writes whole percents for a whole-percent step", () => {
+		expect(percentTick(0.3, 0.05)).toBe("30%");
+		expect(percentTick(-1e-17, 0.02)).toBe("0%");
 	});
 });
 
