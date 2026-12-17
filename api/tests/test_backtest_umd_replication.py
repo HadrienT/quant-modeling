@@ -37,8 +37,8 @@ collateral stocks, which S&P 500 constituents almost always are (D'Avolio 2002,
 "The Market for Borrowing Stock", p. 3).
 
 Needs the data-ingest database and a quantbacktest wheel with strategy scripts
-(B12, quant-backtest ebba5aa or later): skipped without either. CI has neither
-(no PGHOST, and the wheel pinned in api/quantbacktest.pin predates B12).
+(B12, quant-backtest ebba5aa or later, pinned in api/quantbacktest.pin since
+#674): skipped without either. CI has the wheel but no PGHOST, so it skips.
 """
 
 from __future__ import annotations
