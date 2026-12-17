@@ -12,7 +12,7 @@
 // after a warm-up.
 //
 //   build/qm_multi_asset_lv_bench [product=himalaya] [paths=20000] [threads=2] [reps=3]
-//                                 [mode=aad|price|profile|gpu] [budget_ms=0]
+//                                 [mode=aad|price|profile|gpu] [budget_ms=0] [eps=0]
 //
 // `product` is a library script on 2 to 4 underlyings (its "# underlyings:"
 // line), its dates as written in the .qms. `profile` splits one thread's
@@ -20,7 +20,11 @@
 // the backward sweep to the mark, the sweep to the parameters) and counts
 // the tape's nodes per path. `gpu` runs the same request on the GPU's
 // per-path adjoint (#644; `threads` unused). `budget_ms` > 0 makes it a gate: the exit
-// status is 1 when the median exceeds it (scripts/page_budget.py).
+// status is 1 when the median exceeds it (scripts/page_budget.py). `eps` > 0
+// smooths the script's comparisons at that half-width (fuzzy, in the units
+// they compare: a performance for these products) in modes aad, profile and
+// gpu: the greeks run the Price page makes for a product with `# eps:`
+// (#721); `price` stays the unsmoothed run that prices it.
 
 #include <algorithm>
 #include <chrono>
@@ -191,6 +195,13 @@ int main(int argc, char **argv)
     const int reps = argc > 4 ? std::atoi(argv[4]) : 3;
     const std::string mode = argc > 5 ? argv[5] : "aad";
     const double budget_ms = argc > 6 ? std::atof(argv[6]) : 0.0;
+    const double eps = argc > 7 ? std::atof(argv[7]) : 0.0;
+    qm::ScriptSettings smoothed;
+    if (eps > 0.0)
+    {
+        smoothed.fuzzy = true;
+        smoothed.default_eps = eps;
+    }
 
     const qm::ValuationContext ctx{qm::Date::from_iso("2026-12-14")};
     const std::string script = read_script(name);
@@ -204,7 +215,7 @@ int main(int argc, char **argv)
 
     if (mode == "profile")
     {
-        const qm::ScriptedProduct<qm::aad::Number> product(script, ctx);
+        const qm::ScriptedProduct<qm::aad::Number> product(script, ctx, smoothed);
         auto model = qm::scripting::make_script_model<qm::aad::Number>(s);
         profile(product, *model, paths);
         return 0;
@@ -235,7 +246,7 @@ int main(int argc, char **argv)
         // The same request on the GPU's per-path adjoint (#644): the first
         // run compiles the kernel (or reads it from the cache), the median
         // is of the runs after it.
-        const qm::ScriptedProduct<qm::Real> product(script, ctx);
+        const qm::ScriptedProduct<qm::Real> product(script, ctx, smoothed);
         auto model = qm::scripting::make_script_model<qm::Real>(s);
         std::optional<qm::AADSimulResults> res;
         std::string why;
@@ -263,7 +274,7 @@ int main(int argc, char **argv)
         return budget_ms > 0.0 && ms > budget_ms ? 1 : 0;
     }
 
-    const qm::ScriptedProduct<qm::aad::Number> product(script, ctx);
+    const qm::ScriptedProduct<qm::aad::Number> product(script, ctx, smoothed);
     auto model = qm::scripting::make_script_model<qm::aad::Number>(s);
     qm::ThreadPool pool;
     if (threads > 1)
@@ -280,8 +291,8 @@ int main(int argc, char **argv)
     for (std::size_t j = 0; j < res.risks.size(); ++j)
         if (res.risk_labels[j].rfind("lvol", 0) == 0)
             sum_vega += res.risks[j];
-    std::printf("%s aad  %lld paths, %zu threads: %.0f ms (median of %d)  %s\n", name.c_str(), res.n_paths, threads, ms,
-                reps, res.diagnostics.c_str());
+    std::printf("%s aad%s  %lld paths, %zu threads: %.0f ms (median of %d)  %s\n", name.c_str(),
+                eps > 0.0 ? " smoothed" : "", res.n_paths, threads, ms, reps, res.diagnostics.c_str());
     std::printf("price %.17g +- %.3g\n", res.price, res.price_std_error);
     for (std::size_t j = 0; j < res.risks.size() && j < 7; ++j)
         std::printf("  %-10s %.17g\n", res.risk_labels[j].c_str(), res.risks[j]);

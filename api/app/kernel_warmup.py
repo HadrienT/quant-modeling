@@ -218,7 +218,7 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                         day_count=req.day_count,
                         fuzzy=fuzzy,
                         default_eps=(
-                            product_templates.width(t.eps, spot)
+                            product_templates.template_width(t, spot)
                             if fuzzy
                             else req.default_eps
                         ),

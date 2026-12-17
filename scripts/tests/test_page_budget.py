@@ -31,3 +31,13 @@ def test_a_missing_bench_names_the_target_to_build(tmp_path, monkeypatch, capsys
     assert pb.main() == 2
     err = capsys.readouterr().err
     assert f"cmake --build {tmp_path} --target qm_multi_asset_lv_bench" in err
+
+
+def test_the_smoothed_products_time_the_runs_the_page_makes():
+    # #721: a separate product's greeks run is smoothed at its width (a
+    # performance's, on several underlyings) and a price-only run comes
+    # besides; an unsmoothed one is its one adjoint run.
+    assert pb.smoothing("worst-of-autocall") == (0.05, True)
+    assert pb.smoothing("altiplano") == (0.01, True)
+    assert pb.smoothing("himalaya") == (0.0, False)
+    assert pb.smoothing("basket-call") == (0.0, False)

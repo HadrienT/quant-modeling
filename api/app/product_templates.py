@@ -32,7 +32,12 @@ header the site reads:
                                        also keeps comparisons: as
                                        "knock-out", with its greeks from a
                                        second run smoothed at eps under
-                                       every model)
+                                       every model;
+                                       or, with no eps, "unsmoothed": a
+                                       product whose jumps were measured to
+                                       cost its unsmoothed adjoint greeks
+                                       less than any width does -- the
+                                       himalaya, WP 26 § #721)
     # curve: sofr                      (optional, rates only: the USD SOFR
                                        curve of the traded swaps, Hull-White
                                        calibrated to the traded swaptions)
@@ -133,8 +138,22 @@ class Template:
     #: `script`, the hard script, as before.
     parts_models: tuple = ()
 
+    @property
+    def on_performances(self) -> bool:
+        """Whether its `# eps:` is a width on performances: a product on
+        several underlyings compares each spot to its own initial level as
+        spot(i) / s_i (a worst-of, an altiplano's barrier, a himalaya's
+        best), so one width serves every asset whatever its price and is
+        eps itself (template_width, #721). A product on one underlying
+        compares its spot to `level * s0`: eps * s0 (#376)."""
+        return self.underlyings > 1
+
 
 _PART = re.compile(r"^# part: ([+-])\s*(.*)$")
+#: A script's `if ... then` conditions, and a level times an initial
+#: fixing inside one (a multi-asset template's check, #721).
+_CONDITION = re.compile(r"\bif\b(.*?)\bthen\b")
+_LEVEL_TIMES_S0 = re.compile(r"\*\s*s\d+\b")
 
 #: A part priced by its closed form rather than its Monte Carlo (#380):
 #: `# closed-form: <kind> <strike>[; units <units>]` inside the part, kind
@@ -243,10 +262,22 @@ def parse(slug: str, text: str) -> Template:
         raise ValueError(
             f"{slug}: greeks '{t.greeks}' needs eps and knockOutAbove / knockOutBelow"
         )
+    if t.greeks == "unsmoothed" and t.eps is not None:
+        raise ValueError(f"{slug}: greeks 'unsmoothed' takes no eps")
     if t.greeks == "last-step" and (t.eps is None or "lastStepDigital" not in t.script):
         raise ValueError(f"{slug}: greeks 'last-step' needs eps and lastStepDigital")
     if t.eps is not None and not t.eps > 0:
         raise ValueError(f"{slug}: eps must be positive")
+    if t.eps is not None and t.on_performances:
+        # its width is eps itself (template_width): every condition must
+        # compare performances spot(i) / s_i, never a spot to `level * s_i`,
+        # whose units are asset i's price (#721)
+        for cond in _CONDITION.findall(t.script):
+            if _LEVEL_TIMES_S0.search(cond):
+                raise ValueError(
+                    f"{slug}: on several underlyings, a smoothed condition compares "
+                    f"performances (spot(i) / s_i), not `level * s_i`: {cond.strip()}"
+                )
     span = lambda s: (min(_ISO.findall(s)), max(_ISO.findall(s)))  # noqa: E731
     if t.parts_models and not t.parts:
         raise ValueError(f"{slug}: parts-models without parts")
@@ -618,7 +649,14 @@ KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white")
 
 
 #: The library's greeks modes (Template.greeks).
-GREEKS_MODES = ("joint", "separate", "last-step", "knock-out", "knock-out-separate")
+GREEKS_MODES = (
+    "joint",
+    "separate",
+    "last-step",
+    "knock-out",
+    "knock-out-separate",
+    "unsmoothed",
+)
 
 
 def width(eps: float, s0: float) -> float:
@@ -629,6 +667,17 @@ def width(eps: float, s0: float) -> float:
     if not (s0 > 0 and math.isfinite(s0)):
         raise ValueError(f"the initial level must be a positive number, not {s0}")
     return eps * s0
+
+
+def template_width(t: Template, s0: float) -> float:
+    """The ramp's half-width of library product `t` started at the initial
+    level `s0`, in the units its conditions compare: eps * s0 in units of
+    the spot for a product on one underlying (#376), eps itself for one on
+    several, whose conditions compare performances (Template.on_performances,
+    #721; `s0` is then unused)."""
+    if t.on_performances:
+        return width(t.eps, 1.0)
+    return width(t.eps, s0)
 
 
 def smoothed_last_step(script: str, eps: float) -> str:
