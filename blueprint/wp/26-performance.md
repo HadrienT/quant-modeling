@@ -3590,7 +3590,7 @@ On one V100 (`qm_gpu_mlqmc_conditional_bench 4096 5`, `QM_BENCH_SCHEME=before`, 
 | daily up-and-out, `knockOutAbove` | 635 / 289 / 306 | 0.65 / 1.49 / 1.34 |
 
 **Proposed for the maintainer, not switched.** The Pricing page prices local vol by multilevel (`_multilevel`, `mlmc="auto"`) with log-Euler. Milstein before the dates with the jump steps divides the multilevel cost on SPY by 1.9 to 8.7 on the GPU above, against log-Euler (digital ÷8.7, survival ÷5.2, vanilla ÷4.2, knock-outs ÷2.1 and ÷1.9) and lifts β to the theory. Two things stop the switch:
-1. ~~**The risks.**~~ Done (M2, #725, 2026-12-17): the GPU's risk kernels take the step, its cost is in § #725 below.
+1. ~~**The risks.**~~ Done (M2, #725, 2026-12-17): the GPU's risk kernels take the step, its cost (15 to 46 % more per adjoint path) is in WP 27 § #725.
 2. **The default's numbers move** within their error: another scheme on another step grid.
 
 The other way out is the surface itself: a C¹ interpolation of θ, ψ and ρψ in T would remove the jumps (the equally spaced variant gives 1.86 with no extra step). It moves every local-vol price, so it is the maintainer's call too.
