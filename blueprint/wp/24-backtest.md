@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -103,6 +103,59 @@ Tout le reste est là-bas, et y est canonique :
   `build_info()["git_sha"]` le rend dans l'image aussi.
   `api/tests/test_quantbacktest_pin.py` échoue si le wheel installé n'est pas
   ce commit.
+
+## § #623 — The trial ledger
+
+**Status:** Done on the API side (issue #623, quant-backtest ADR-014); the
+page's family selector is left to issue #736.
+
+- **Where.** This repository's state lives on its data volume
+  (`QM_DATA_DIR`, JSON files through `storage.py`), which cannot refuse an
+  overwrite. The ledger is a SQLite file beside it,
+  `<QM_DATA_DIR>/backtest/trial_ledger.sqlite3` (`QM_TRIAL_LEDGER` to move
+  it), migrated on open by `PRAGMA user_version` (`backtest/ledger.py`). It
+  never touches the data-ingest Postgres.
+- **Append-only, twice.** The module has no update and no delete; in the
+  storage, triggers refuse every `UPDATE`, `DELETE` and overwriting
+  `INSERT OR REPLACE` on every table, and a trial of a closed family. Each
+  trial row carries the SHA-256 of the row before it and of itself, so an
+  edit made around the triggers (file rewritten, table rebuilt) is found by
+  `TrialLedger.verify()`; series are content-addressed by the engine's
+  `fingerprint()` and checked too.
+- **Families.** `POST /api/backtest/families` (name, question), list, get,
+  `GET …/{id}/trials`, `POST …/{id}/close`: closing is a row of
+  `family_closures`, never a deletion, and a closed family keeps counting its
+  trials. A family belongs to an account through a random owner key kept in
+  the account's store; the ledger never holds a username. Deleting the
+  account deletes the key: the rows stay (ADR-014) and name nobody (GDPR
+  art. 17); the account export carries the families and their rows (art. 15),
+  and the privacy page says so.
+- **One row per run**, failed runs included: `POST /api/backtest/strategy`,
+  `/report` and `/validation` take `?family=<id>` (sign-in required, checked
+  before the run: 401, 404, 409 when closed). A row holds the kind, the status,
+  the strategy fingerprint, the script it was computed from, the request and
+  its hash, the requested window, the series digest (or the error), the
+  owner key and the time. A validation grid adds one row per configuration.
+- **The strategy fingerprint.** The routes take a configuration, not a
+  script; `family.script()` writes the B11 script of that configuration and
+  the wheel's `validate_strategy()` fingerprints it. A script whose portfolio
+  is a built-in method runs as `run_allocation`, bit for bit (B11 §7): the
+  test checks it on the four methods, both universes
+  (`universe sp500_members` with the membership mask).
+- **The report's table.** `strategy_report(..., trials=, chosen_trial=)`
+  receives every completed trial of the family whose series covers every
+  period of the run, cut to those periods; a trial on a window that does not
+  cover them, a failed run and a column equal to the bit to another (the same
+  request run twice, or through `/strategy` then `/report`) stay out and are
+  counted in the response (`family`: `recorded`, `failed`, `not_aligned`,
+  `duplicates`, `columns`, and a sentence). With one column, the engine omits
+  the validation figures and the page says the run is the only trial. The
+  table's fingerprint enters the data fingerprint; the replay of a report
+  reads the ledger up to the report's own row, so later trials do not move it.
+- **Audit.** `backtest.run` carries `family_id` and `trial_ids` (optional
+  fields of the producer's payload, version 1). A failed run has a ledger row
+  and no event: the platform-side check that rows and events agree is
+  HadrienT/quant-platform#24.
 
 ## 2. Ce que ce dépôt doit faire (lot B8)
 

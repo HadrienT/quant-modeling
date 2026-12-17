@@ -143,6 +143,7 @@ KINDS: dict[str, tuple[type[BaseModel], Callable, Callable]] = {
 
 def payload(kind: str, req: BaseModel, response: Any) -> BacktestRunPayload:
     request = req.model_dump(mode="json")
+    family = getattr(response, "family", None)
     return BacktestRunPayload(
         kind=kind,
         request=request,
@@ -154,6 +155,8 @@ def payload(kind: str, req: BaseModel, response: Any) -> BacktestRunPayload:
         timing=ValuationTiming(duration_ms=response.compute_ms),
         code=CodeVersion.current(),
         ip_hash=current_ip_hash(),
+        family_id=family.family_id if family is not None else None,
+        trial_ids=list(family.trial_ids) if family is not None else None,
     )
 
 
@@ -206,7 +209,19 @@ def replay(event: dict[str, Any]) -> BacktestReplayResponse:
             f"the recorded request is no longer valid for a {kind} backtest: {exc}"
         ) from exc
 
-    response = run(req)
+    if kind == "report" and body.get("family_id") and body.get("trial_ids"):
+        # The report received its family's trials: read the ledger as it was
+        # when the report ran (append-only, so its rows up to the report's
+        # own are unchanged), recording nothing.
+        from . import family, report
+
+        if not report.available():
+            raise valuation_replay.NotAValuation(report.unavailable_reason())
+        response = report.run_report(
+            req, family.replay_trials(body["family_id"], int(body["trial_ids"][0]))
+        )
+    else:
+        response = run(req)
 
     recorded = dict(body.get("headline", {}))
     replayed = headline(response)

@@ -25,7 +25,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 import numpy as np
 import quantbacktest as qb
@@ -436,7 +436,13 @@ def _journal(req: s.ValidationRequest) -> tuple[list[s.Configuration], str]:
     return kept, words
 
 
-def run_validation(req: s.ValidationRequest) -> s.ValidationResponse:
+def run_validation(
+    req: s.ValidationRequest,
+    on_grid: Optional[Callable[[np.ndarray, np.ndarray], None]] = None,
+) -> s.ValidationResponse:
+    """`on_grid(dates, returns)` receives the grid's table, one column per
+    configuration, before anything is judged: `family.run_validation`
+    records each column in the trial ledger (issue #623)."""
     began = time.perf_counter()
     inputs = _read(req, max(c.lookback for c in req.grid))
     market = inputs.market
@@ -451,6 +457,8 @@ def run_validation(req: s.ValidationRequest) -> s.ValidationResponse:
         **inputs.tables,
     )
     dates, table = grid["dates"], grid["returns"]
+    if on_grid is not None:
+        on_grid(dates, table)
 
     forward = qb.walk_forward(table, train=req.train, test=req.test)
     purged = qb.combinatorial_purged_cv(

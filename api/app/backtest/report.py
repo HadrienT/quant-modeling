@@ -20,7 +20,7 @@ import json
 import math
 import time
 from datetime import date
-from typing import Any
+from typing import Any, Callable, Optional
 
 import numpy as np
 import quantbacktest as qb
@@ -113,13 +113,33 @@ def _identity(raw: dict) -> s.ReportIdentity:
 # ── The run ──────────────────────────────────────────────────────────────────
 
 
-def run_report(req: s.StrategyRequest) -> s.StrategyReportResponse:
+#: (the run's period dates, its returns) → (the table of the research
+#: family's trials, the column of this run, what the response says of them):
+#: `family.run_report` records the run in the trial ledger and reads the
+#: table back (issue #623); a replay reads the ledger as it was.
+Trials = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, int, s.ReportTrials]]
+
+
+def run_report(
+    req: s.StrategyRequest, trials: Optional[Trials] = None
+) -> s.StrategyReportResponse:
     if not available():
         raise Unavailable(unavailable_reason())
     began = time.perf_counter()
     inputs, benchmark, benchmark_print, result = engine.allocate(req)
     market = inputs.market
     fingerprints = {**inputs.fingerprints, "benchmark": benchmark_print}
+    table, chosen, family = None, None, None
+    if trials is not None:
+        # A period ends on each day after the book opens (`engine._returns`):
+        # the rows `strategy_report` wants the trials on.
+        dates = market.dates[inputs.start_index + 1 :]
+        returns = engine._returns(result["strategy"]["value"])
+        table, chosen, family = trials(dates, returns)
+        # The table is an input of the report like the market: its
+        # fingerprint enters the data fingerprint, and a replay that read
+        # other trials would say so.
+        fingerprints["trials"] = qb.fingerprint(table)
     fingerprint = data_fingerprint(fingerprints)
 
     # French's factors are published with a lag and the report refuses a
@@ -136,6 +156,8 @@ def run_report(req: s.StrategyRequest) -> s.StrategyReportResponse:
         seed=req.seed,
         newey_west_lags=req.newey_west_lags,
         data_fingerprint=fingerprint,
+        trials=table,
+        chosen_trial=chosen,
         threads=engine.THREADS,
     )
     return s.StrategyReportResponse(
@@ -145,9 +167,10 @@ def run_report(req: s.StrategyRequest) -> s.StrategyReportResponse:
         identity=_identity(raw["identity"]),
         quality=engine._quality(raw["data_quality"]["issues"], market.tickers),
         omitted=dict(raw["omitted"]),
-        trials=1,
+        trials=1 if table is None else int(table.shape[1]),
         data_fingerprint=fingerprint,
         data=engine._data(inputs, fingerprints),
         engine=engine.build(),
         compute_ms=(time.perf_counter() - began) * 1e3,
+        family=family,
     )

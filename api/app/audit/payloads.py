@@ -205,6 +205,12 @@ class BacktestRunPayload(BaseModel):
     timing: ValuationTiming
     code: CodeVersion
     ip_hash: str | None = None
+    #: The research family the run was made in, and the rows of the trial
+    #: ledger it added (issue #623): what ties each ledger row to its event.
+    #: Absent for a run in no family. Optional fields of the producer's
+    #: payload (the contract leaves payloads to the producer), so version 1.
+    family_id: str | None = None
+    trial_ids: list[int] | None = None
 
 
 # ── assistant.chat ───────────────────────────────────────────────────────────

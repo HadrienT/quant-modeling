@@ -270,6 +270,93 @@ class DataRead(BaseModel):
     fingerprints: dict[str, str]
 
 
+# ── Research families and the trial ledger (issue #623, ADR-014) ─────────────
+
+
+class FamilyRun(BaseModel):
+    """Where a run stands in its research family (`backtest/family.py`)."""
+
+    family_id: str
+    family_name: str
+    #: The ledger rows this run added: one per configuration it ran.
+    trial_ids: list[int]
+    #: Every run of the family recorded so far, failed ones included: the
+    #: count never decreases.
+    recorded: int
+    failed: int
+
+
+class ReportTrials(FamilyRun):
+    """The table of trials the report received, and what stayed out of it."""
+
+    #: Columns of the table: the distinct return series on the run's periods.
+    columns: int
+    #: The column of the table that is this run (`chosen_trial`).
+    chosen_trial: int
+    #: Completed runs whose series does not cover every period of this run.
+    not_aligned: int
+    #: Completed runs equal to the bit to another column on these periods.
+    duplicates: int
+    #: The ledger as read: every row up to this one (a replay reads the same).
+    up_to: int
+    #: The counts above in one sentence, as the page shows them.
+    note: str
+
+
+class FamilyCreate(BaseModel):
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=120,
+        description="e.g. 12-1 momentum on the S&P 500",
+    )
+    question: str = Field(
+        "", max_length=2000, description="The research question the family tests."
+    )
+
+    @field_validator("name", "question")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+
+class FamilyClose(BaseModel):
+    reason: str = Field("", max_length=500)
+
+
+class ResearchFamily(BaseModel):
+    id: str
+    name: str
+    question: str
+    created_at: str
+    closed: bool
+    closed_at: Optional[str]
+    close_reason: Optional[str]
+    #: Every run recorded in the family, failed ones included.
+    trials: int
+    failed: int
+
+
+class LedgerTrial(BaseModel):
+    """One row of the trial ledger, as recorded."""
+
+    id: int
+    kind: str
+    status: Literal["completed", "failed"]
+    #: SHA-256 of the strategy's canonical script (`validate_strategy`).
+    strategy_fingerprint: str
+    script: str
+    request_hash: str
+    window_start: date
+    window_end: date
+    #: Content address of the return series (`qb.fingerprint`); None when
+    #: the run failed.
+    series_digest: Optional[str]
+    error: Optional[str]
+    created_at: str
+    row_hash: str
+
+
 class StrategyResponse(BaseModel):
     tickers: list[str]
     dates: list[date]
@@ -289,6 +376,8 @@ class StrategyResponse(BaseModel):
     data: DataRead
     engine: EngineBuild
     compute_ms: float
+    #: Set when the run was made in a research family (`?family=`).
+    family: Optional[FamilyRun] = None
 
 
 # ── Validation ───────────────────────────────────────────────────────────────
@@ -358,6 +447,8 @@ class ValidationResponse(BaseModel):
     data: DataRead
     engine: EngineBuild
     compute_ms: float
+    #: Set when the grid was run in a research family: one trial per column.
+    family: Optional[FamilyRun] = None
 
 
 # ── Strategy report (quant-backtest B14, ADR-016) ────────────────────────────
@@ -429,8 +520,9 @@ class StrategyReportResponse(BaseModel):
     quality: list[QualityFlag]
     #: Every omission of the report, as "section.name" → reason.
     omitted: dict[str, str]
-    #: Trials of the research family handed to the report: 1 until the trial
-    #: ledger exists (issue #623), so the validation section is omitted.
+    #: Columns of the table of trials handed to the report: those of the
+    #: research family (`family`), or 1 for a run in no family, whose
+    #: validation section the engine then omits.
     trials: int
     #: SHA-256 of the fingerprints of every table read: the identity of the
     #: data, in the report and in its `backtest.run` event.
@@ -438,3 +530,5 @@ class StrategyReportResponse(BaseModel):
     data: DataRead
     engine: EngineBuild
     compute_ms: float
+    #: The research family's trials the report received (issue #623).
+    family: Optional[ReportTrials] = None

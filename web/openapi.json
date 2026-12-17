@@ -23,6 +23,14 @@
             },
             "title": "Portfolios",
             "type": "array"
+          },
+          "research_families": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ExportedFamily"
+            },
+            "title": "Research Families",
+            "type": "array"
           }
         },
         "required": [
@@ -2972,6 +2980,26 @@
         "title": "EstimateView",
         "type": "object"
       },
+      "ExportedFamily": {
+        "properties": {
+          "family": {
+            "$ref": "#/components/schemas/ResearchFamily"
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerTrial"
+            },
+            "title": "Trials",
+            "type": "array"
+          }
+        },
+        "required": [
+          "family",
+          "trials"
+        ],
+        "title": "ExportedFamily",
+        "type": "object"
+      },
       "ExposureProfileOut": {
         "properties": {
           "ee": {
@@ -3147,6 +3175,78 @@
           "newey_west_lags"
         ],
         "title": "FactorRegression",
+        "type": "object"
+      },
+      "FamilyClose": {
+        "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "FamilyClose",
+        "type": "object"
+      },
+      "FamilyCreate": {
+        "properties": {
+          "name": {
+            "description": "e.g. 12-1 momentum on the S&P 500",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "question": {
+            "default": "",
+            "description": "The research question the family tests.",
+            "maxLength": 2000,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "FamilyCreate",
+        "type": "object"
+      },
+      "FamilyRun": {
+        "description": "Where a run stands in its research family (`backtest/family.py`).",
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "family_id": {
+            "title": "Family Id",
+            "type": "string"
+          },
+          "family_name": {
+            "title": "Family Name",
+            "type": "string"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "trial_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "family_id",
+          "family_name",
+          "trial_ids",
+          "recorded",
+          "failed"
+        ],
+        "title": "FamilyRun",
         "type": "object"
       },
       "FigureCell": {
@@ -6048,6 +6148,95 @@
           "compile_ms"
         ],
         "title": "KernelReport",
+        "type": "object"
+      },
+      "LedgerTrial": {
+        "description": "One row of the trial ledger, as recorded.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "request_hash": {
+            "title": "Request Hash",
+            "type": "string"
+          },
+          "row_hash": {
+            "title": "Row Hash",
+            "type": "string"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          },
+          "series_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Digest"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_fingerprint": {
+            "title": "Strategy Fingerprint",
+            "type": "string"
+          },
+          "window_end": {
+            "format": "date",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "strategy_fingerprint",
+          "script",
+          "request_hash",
+          "window_start",
+          "window_end",
+          "series_digest",
+          "error",
+          "created_at",
+          "row_hash"
+        ],
+        "title": "LedgerTrial",
         "type": "object"
       },
       "LeverageFit": {
@@ -9908,6 +10097,140 @@
         "title": "ReportTable",
         "type": "object"
       },
+      "ReportTrials": {
+        "description": "The table of trials the report received, and what stayed out of it.",
+        "properties": {
+          "chosen_trial": {
+            "title": "Chosen Trial",
+            "type": "integer"
+          },
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "family_id": {
+            "title": "Family Id",
+            "type": "string"
+          },
+          "family_name": {
+            "title": "Family Name",
+            "type": "string"
+          },
+          "not_aligned": {
+            "title": "Not Aligned",
+            "type": "integer"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "trial_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          },
+          "up_to": {
+            "title": "Up To",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "family_id",
+          "family_name",
+          "trial_ids",
+          "recorded",
+          "failed",
+          "columns",
+          "chosen_trial",
+          "not_aligned",
+          "duplicates",
+          "up_to",
+          "note"
+        ],
+        "title": "ReportTrials",
+        "type": "object"
+      },
+      "ResearchFamily": {
+        "properties": {
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "question",
+          "created_at",
+          "closed",
+          "closed_at",
+          "close_reason",
+          "trials",
+          "failed"
+        ],
+        "title": "ResearchFamily",
+        "type": "object"
+      },
       "RhoSpotRateRisk": {
         "description": "model='heston_hull_white': the price's sensitivity to the equity-rates\ncorrelation, which no traded instrument implies (Bouzoubaa and Osseiran\n2010, \u00a720.1.1: \"risk-related margins will need to be taken\").",
         "properties": {
@@ -13234,6 +13557,16 @@
           "engine": {
             "$ref": "#/components/schemas/EngineBuild"
           },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportTrials"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "identity": {
             "$ref": "#/components/schemas/ReportIdentity"
           },
@@ -13474,6 +13807,16 @@
           },
           "factor_regression": {
             "$ref": "#/components/schemas/FactorRegression"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamilyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "gross": {
             "anyOf": [
@@ -15663,6 +16006,16 @@
           "engine": {
             "$ref": "#/components/schemas/EngineBuild"
           },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamilyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "final_values": {
             "items": {
               "anyOf": [
@@ -17641,6 +17994,332 @@
         ]
       }
     },
+    "/api/backtest/families": {
+      "get": {
+        "operationId": "backtest_families",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ResearchFamily"
+                  },
+                  "title": "Response Backtest Families",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Families",
+        "tags": [
+          "backtest"
+        ]
+      },
+      "post": {
+        "operationId": "backtest_open_family",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Open Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/{family_id}": {
+      "get": {
+        "operationId": "backtest_family",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/{family_id}/close": {
+      "post": {
+        "description": "Closed, a family takes no new trial; its trials stay and keep\ncounting (ADR-014: a family is closed, never shrunk).",
+        "operationId": "backtest_close_family",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyClose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamily"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Close Family",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/families/{family_id}/trials": {
+      "get": {
+        "operationId": "backtest_family_trials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LedgerTrial"
+                  },
+                  "title": "Response Backtest Family Trials",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Family Trials",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
     "/api/backtest/hedging": {
       "post": {
         "operationId": "backtest_hedging",
@@ -17688,6 +18367,43 @@
     "/api/backtest/report": {
       "post": {
         "operationId": "backtest_report",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17708,6 +18424,15 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
@@ -17772,6 +18497,43 @@
     "/api/backtest/strategy": {
       "post": {
         "operationId": "backtest_strategy",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17792,6 +18554,15 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
@@ -17918,6 +18689,43 @@
     "/api/backtest/validation": {
       "post": {
         "operationId": "backtest_validation",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17938,6 +18746,15 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
