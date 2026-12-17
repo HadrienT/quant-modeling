@@ -186,7 +186,7 @@
             "type": "number"
           },
           "mva_error": {
-            "description": "Standard error of the MVA given the margin model: without the noise of the regression that fitted it",
+            "description": "Standard error of the MVA, with the noise of the regression that fitted the margin model",
             "title": "Mva Error",
             "type": "number"
           }
@@ -5752,7 +5752,7 @@
             "type": "array"
           },
           "expected_error": {
-            "description": "Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it is conditional on the fitted model: the regression's own noise is not in it",
+            "description": "Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it holds the regression's own noise (the delta method on the fitted coefficients)",
             "items": {
               "type": "number"
             },

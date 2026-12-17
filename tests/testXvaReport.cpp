@@ -6,6 +6,7 @@
 #include "quantModeling/risk/xva_report.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -508,7 +509,10 @@ namespace quantModeling
         // 3 trades x (stand-alone, incremental, marginal) without a CSA,
         // 3 x (stand-alone, incremental) under the CSA with initial margin.
         std::vector<Dispersion> open_shares(9), margined_shares(6);
-        Dispersion unilateral, ead, ead_internal, margin, regression_margin;
+        Dispersion unilateral, ead, ead_internal, margin, regression_mva;
+        // The regression margin's profile at two, five and eight years.
+        const std::array<Time, 3> margin_dates = {2.0, 5.0, 8.0};
+        std::array<Dispersion, 3> regression_margin;
         const std::size_t runs = 24;
         for (std::uint64_t seed = 1; seed <= runs; ++seed)
         {
@@ -541,10 +545,19 @@ namespace quantModeling
                 EXPECT_TRUE(std::isnan(c.contributions[j].marginal_cva_error));
             }
             ASSERT_EQ(c.expected_initial_margin_error.size(), c.expected_initial_margin.size());
-            const std::size_t date = static_cast<std::size_t>(
-                std::lower_bound(c.exposure.times.begin(), c.exposure.times.end(), 2.0 - 1e-9) -
-                c.exposure.times.begin());
-            regression_margin.add(c.expected_initial_margin[date], c.expected_initial_margin_error[date]);
+            const auto date_of = [&c](Time t)
+            {
+                return static_cast<std::size_t>(
+                    std::lower_bound(c.exposure.times.begin(), c.exposure.times.end(), t - 1e-9) -
+                    c.exposure.times.begin());
+            };
+            const std::size_t date = date_of(2.0);
+            for (std::size_t k = 0; k < margin_dates.size(); ++k)
+            {
+                const std::size_t at_k = date_of(margin_dates[k]);
+                regression_margin[k].add(c.expected_initial_margin[at_k], c.expected_initial_margin_error[at_k]);
+            }
+            regression_mva.add(c.mva, c.mva_error);
 
             // SIMM on every path: the margin is a function of the path alone
             // (measured 1.02).
@@ -591,12 +604,19 @@ namespace quantModeling
         }
         EXPECT_GT(margin.ratio(), 0.56);
         EXPECT_LT(margin.ratio(), 1.44);
-        // The regression's margin profile: its error is conditional on the
-        // fitted model, and at a single date the regression's own noise,
-        // which moves with the seed, dominates (measured 15.7 at two years,
-        // about 2 at five and eight; the MVA averages it out, 1.13). What
-        // the error leaves out (§20 P1).
-        EXPECT_GT(regression_margin.ratio(), 2.0);
+        // The regression's margin profile and its MVA: the error holds the
+        // regression's own noise, each path's influence on the fitted
+        // coefficients (the delta method, #154 P1). Measured 0.86, 0.69 and
+        // 1.15 at two, five and eight years, MVA 1.03 (on 96 seeds 0.94,
+        // 0.94, 0.99 and 1.11); the dispersion of D IM alone gave 15.7, 2.1
+        // and 2.1, its error conditional on the fitted model.
+        for (const Dispersion &d : regression_margin)
+        {
+            EXPECT_GT(d.ratio(), 0.56);
+            EXPECT_LT(d.ratio(), 1.44);
+        }
+        EXPECT_GT(regression_mva.ratio(), 0.56);
+        EXPECT_LT(regression_mva.ratio(), 1.44);
 
         // The incremental CVA's error is that of the paired difference: for
         // the small 5Y payer, well below the netting set's own CVA error,

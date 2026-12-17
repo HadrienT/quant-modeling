@@ -9,6 +9,7 @@
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/philox.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -491,7 +492,52 @@ namespace quantModeling
         }
         EXPECT_NEAR(direct.initial_margin_today, report.initial_margin_today, 1e-9 * report.initial_margin_today);
         EXPECT_NEAR(direct.weighted_margin.value, report.mva, 1e-9 * std::abs(report.mva));
-        EXPECT_NEAR(direct.weighted_margin.error, report.mva_error, 1e-9 * report.mva_error);
+
+        // The errors (#154 P1). The engine takes the model as fitted on a
+        // pilot apart from its paths (fit_initial_margin): the fit's variance
+        // adds to the dispersion over the run's paths. Here the model was
+        // fitted on these very paths, so the engine's reading is the
+        // independent one, computed below from the model; the report knows
+        // its model was fitted on its cube and links both noises path by
+        // path.
+        const InitialMargin on_cube = fitted.margin(cube);
+        const std::size_t dates = on_cube.times.size(), grid_dates = cube.dates();
+        const std::vector<Real> weights = running_cost_weights(on_cube.times, counterparty, own, margin_spread);
+        const std::vector<Real> fit_by_date = fitted.fit_variance_by_date();
+        std::vector<std::size_t> grid(dates);
+        for (std::size_t r = 0; r < dates; ++r)
+            grid[r] = static_cast<std::size_t>(
+                std::lower_bound(cube.times.begin(), cube.times.end(), on_cube.times[r] - 1e-12) - cube.times.begin());
+        Real sum = 0.0, sum2 = 0.0;
+        std::vector<Real> by_date(dates, 0.0), by_date2(dates, 0.0);
+        for (std::size_t p = 0; p < cube.paths; ++p)
+        {
+            Real x = 0.0;
+            for (std::size_t r = 0; r < dates; ++r)
+            {
+                const Real d = cube.discount_weight[p * grid_dates + grid[r]] * on_cube.margin[p * dates + r];
+                by_date[r] += d;
+                by_date2[r] += d * d;
+                x += weights[r] * d;
+            }
+            sum += x;
+            sum2 += x * x;
+        }
+        const Real count = static_cast<Real>(cube.paths);
+        const auto variance_of_mean = [count](Real total, Real squares)
+        { return (squares / count - (total / count) * (total / count)) / (count - 1.0); };
+        for (std::size_t r = 0; r < dates; ++r)
+        {
+            const Real want_error = std::sqrt(variance_of_mean(by_date[r], by_date2[r]) + fit_by_date[r]);
+            EXPECT_NEAR(direct.discounted_expected_initial_margin_error[r], want_error, 1e-6 * want_error) << r;
+        }
+        const Real want_sum = std::sqrt(variance_of_mean(sum, sum2) + fitted.fit_variance(weights));
+        EXPECT_NEAR(direct.weighted_margin.error, want_sum, 1e-6 * want_sum);
+        // The fit's noise is no small part: the conditional error alone is
+        // well below (the profile's dates move together with the fit).
+        EXPECT_GT(direct.weighted_margin.error, 1.5 * std::sqrt(variance_of_mean(sum, sum2)));
+        // Both noises in one, path by path, on the report's side.
+        EXPECT_GT(report.mva_error, 1.5 * std::sqrt(variance_of_mean(sum, sum2)));
         EXPECT_LT(direct.weighted_margin.value, 0.0);
 
         // Margin both ways takes exposure off both sides.

@@ -9,6 +9,7 @@
 #include "quantModeling/risk/xva.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -204,6 +205,132 @@ namespace quantModeling
         EXPECT_DOUBLE_EQ(plain.scaled(2.0).today(), 2.0 * plain.today());
     }
 
+    // ── The regression's own noise in the error (#154 P1) ───────────────────
+
+    namespace
+    {
+        /// Standard deviation of estimates between seeds over their mean
+        /// reported error.
+        struct SeedSpread
+        {
+            std::vector<Real> values;
+            Real reported = 0.0;
+            void add(Real value, Real error)
+            {
+                values.push_back(value);
+                reported += error;
+            }
+            Real ratio() const
+            {
+                const Real count = static_cast<Real>(values.size());
+                Real mean = 0.0, variance = 0.0;
+                for (const Real v : values)
+                    mean += v / count;
+                for (const Real v : values)
+                    variance += (v - mean) * (v - mean) / (count - 1.0);
+                return std::sqrt(variance) / (reported / count);
+            }
+        };
+    } // namespace
+
+    TEST(InitialMargin, EvaluatedOnItsOwnPathsTheMarginIsUnchangedAndTheInfluenceHasNoMean)
+    {
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths paths = simulate(m, 3, 4000);
+        DimSettings settings;
+        settings.im_today = 3.0;
+        for (const DynamicInitialMargin &dim :
+             {DynamicInitialMargin::fit(paths, kMpor), DynamicInitialMargin::fit(paths, kMpor, {}, settings)})
+        {
+            const InitialMargin apart = dim.margin(paths), own = dim.margin(paths, MarginPaths::Fitted);
+            // The margin itself does not depend on how its error is read.
+            EXPECT_EQ(own.margin, apart.margin);
+            EXPECT_EQ(own.expected, apart.expected);
+            EXPECT_TRUE(apart.influence.empty());
+            const std::size_t n = own.times.size(), N = own.paths;
+            ASSERT_EQ(own.influence.size(), N * n);
+            for (std::size_t r = 0; r < n; ++r)
+            {
+                // The least-squares normal equations: the influences sum to
+                // zero, so the linearised estimator has the estimate's mean.
+                Real sum = 0.0, scale = 0.0;
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    sum += own.influence[p * n + r];
+                    scale += std::abs(own.influence[p * n + r]);
+                }
+                EXPECT_LE(std::abs(sum), 1e-9 * (scale + own.discounted_expected[r])) << r;
+            }
+        }
+    }
+
+    // The spread of E[IM(t)] between seeds against its reported error, on the
+    // fitting paths (xva_report's case) and on paths apart from the fit (a
+    // pilot's, the engine's case), anchored on today's amount: the anchor's
+    // ratio im_today / today_ is an estimate too. With 24 runs the standard
+    // deviation between them is known to about 1 / sqrt(2 x 23) = 15 %: three
+    // of those around 1 is [0.56, 1.44], as in testXvaReport. Measured 0.90,
+    // 0.76, 0.82 and 1.21 at 0.5, 2, 5 and 8 years on the fitting paths, the
+    // same within 0.01 apart, 1.07 for the sum over the dates. On
+    // testXvaReport's book anchored the same way, the dispersion of D IM
+    // alone gave 23 to 59.
+    TEST(InitialMargin, TheErrorOfTheProfileHoldsTheRegressionsNoiseBetweenSeeds)
+    {
+        const HullWhiteCurveModel m = model();
+        DimSettings settings;
+        settings.im_today = 3.0;
+        const std::array<Time, 4> dates = {0.5, 2.0, 5.0, 8.0};
+        std::array<SeedSpread, 4> own, apart;
+        SeedSpread sum;
+        for (std::uint64_t seed = 1; seed <= 24; ++seed)
+        {
+            const ExposurePaths paths = simulate(m, seed, 2000), fresh = simulate(m, 100 + seed, 2000);
+            const DynamicInitialMargin dim = DynamicInitialMargin::fit(paths, kMpor, {}, settings);
+            const InitialMargin a = dim.margin(paths, MarginPaths::Fitted), b = dim.margin(fresh);
+            for (std::size_t k = 0; k < dates.size(); ++k)
+            {
+                const std::size_t r = static_cast<std::size_t>(
+                    std::lower_bound(a.times.begin(), a.times.end(), dates[k] - 1e-9) - a.times.begin());
+                own[k].add(a.expected[r], a.expected_error[r]);
+                apart[k].add(b.expected[r], b.expected_error[r]);
+            }
+            // A sum over the dates, as the MVA weighs them, from the fit apart.
+            const std::vector<Real> weights(b.times.size(), 1.0);
+            Real total = 0.0, conditional = 0.0;
+            for (const Real x : b.discounted_expected)
+                total += x;
+            {
+                Real s = 0.0, s2 = 0.0;
+                const std::size_t n = b.times.size(), grid = fresh.dates();
+                std::vector<std::size_t> index(n);
+                for (std::size_t r = 0; r < n; ++r)
+                    index[r] = static_cast<std::size_t>(
+                        std::lower_bound(fresh.times.begin(), fresh.times.end(), b.times[r] - 1e-12) -
+                        fresh.times.begin());
+                for (std::size_t p = 0; p < b.paths; ++p)
+                {
+                    Real x = 0.0;
+                    for (std::size_t r = 0; r < n; ++r)
+                        x += fresh.discount_weight[p * grid + index[r]] * b.margin[p * n + r];
+                    s += x;
+                    s2 += x * x;
+                }
+                const Real count = static_cast<Real>(b.paths), mean = s / count;
+                conditional = (s2 / count - mean * mean) / (count - 1.0);
+            }
+            sum.add(total, std::sqrt(conditional + dim.fit_variance(weights)));
+        }
+        for (std::size_t k = 0; k < dates.size(); ++k)
+        {
+            EXPECT_GT(own[k].ratio(), 0.56) << dates[k];
+            EXPECT_LT(own[k].ratio(), 1.44) << dates[k];
+            EXPECT_GT(apart[k].ratio(), 0.56) << dates[k];
+            EXPECT_LT(apart[k].ratio(), 1.44) << dates[k];
+        }
+        EXPECT_GT(sum.ratio(), 0.56);
+        EXPECT_LT(sum.ratio(), 1.44);
+    }
+
     TEST(InitialMargin, RejectsWhatItCannotUse)
     {
         const HullWhiteCurveModel m = model();
@@ -226,6 +353,9 @@ namespace quantModeling
         ExposureSimulationSettings s;
         s.paths = 100;
         EXPECT_THROW(dim.margin(engine.simulate(s)), InvalidInput);
+        // Fitted on 2 000 paths: another cube cannot be the fitting one.
+        EXPECT_THROW(dim.margin(simulate(m, 2, 1000), MarginPaths::Fitted), InvalidInput);
+        EXPECT_THROW(dim.fit_variance({1.0}), InvalidInput);
         InitialMargin wrong = dim.margin(paths);
         wrong.paths = 1;
         EXPECT_THROW(backtest_initial_margin(paths, wrong, kMpor), InvalidInput);

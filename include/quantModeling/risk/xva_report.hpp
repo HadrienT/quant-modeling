@@ -181,9 +181,10 @@ namespace quantModeling
          * FCA, FBA, their sum, ColVA and MVA are averages over the paths of
          * a sum over the dates: the dispersion of the per-path sums gives
          * the error, correlations between dates included (and between FCA
-         * and FBA, for `fva_error`). The MVA's is conditional on the margin
-         * model: it does not carry the noise of the regression that fitted
-         * it. The KVA's is by batch means (error_batches()): the capital of
+         * and FBA, for `fva_error`). The MVA's holds the regression
+         * margin's own noise: each path's influence on the fitted
+         * coefficients is added to its margin (InitialMargin::influence, the
+         * delta method, #154 P1). The KVA's is by batch means (error_batches()): the capital of
          * the internal models method is a function of the whole expected
          * profile, not an average over paths.
          */

@@ -24,7 +24,7 @@ namespace quantModeling
             settings.im_today.reset();
             return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings)
                 .scaled(scaling)
-                .margin(paths);
+                .margin(paths, MarginPaths::Fitted);
         }
 
         /// The cube of one netting set: collateralised when there is a CSA
@@ -438,7 +438,7 @@ namespace quantModeling
             margin_scaling = model.scaling();
             margin = in.margin_model == XvaInputs::MarginModel::SimmPerPath
                          ? simm_initial_margin(paths, in.csa->margin_period_of_risk)
-                         : model.margin(paths);
+                         : model.margin(paths, MarginPaths::Fitted);
             report.initial_margin_today = margin->today;
             report.expected_initial_margin = margin->expected;
             report.expected_initial_margin_error = margin->expected_error;
@@ -509,14 +509,21 @@ namespace quantModeling
         }
         if (margin)
         {
-            // The margin is on the dates of the collateralised cube.
+            // The margin is on the dates of the collateralised cube. A
+            // regression margin adds each path's influence on the fit: the
+            // MVA's error then holds the regression's noise (#154 P1).
             const std::size_t n = cube.dates();
+            const std::vector<Real> &influence = margin->influence;
             report.mva_error = running_cost_errors<1>(
                 cube.times, N, in,
-                [&cube, &margin, &in, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
+                [&cube, &margin, &in, &influence, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
                 {
-                    x[0] = in.initial_margin_spread * cube.discount_weight[p * n + i] *
-                           margin->margin[p * n + i];
+                    x[0] = influence.empty()
+                               ? in.initial_margin_spread * cube.discount_weight[p * n + i] *
+                                     margin->margin[p * n + i]
+                               : in.initial_margin_spread * (cube.discount_weight[p * n + i] *
+                                                                 margin->margin[p * n + i] +
+                                                             influence[p * n + i]);
                 })[0];
         }
         if (in.csa)

@@ -121,6 +121,24 @@ namespace quantModeling
             }
             return out;
         }
+
+        /**
+         * The regression margin's fit noise (#154 P1): the model was fitted on
+         * a pilot drawn apart from the run (fit_initial_margin), so the noise
+         * of its coefficients is independent of the run's paths and adds to
+         * the dispersion over them, date by date and in the margin sum.
+         */
+        void add_fit_noise(const DynamicInitialMargin &model, const std::vector<Real> &on_margin,
+                           NettingSetExposure &result)
+        {
+            const std::vector<Real> noise = model.fit_variance_by_date();
+            std::vector<Real> &error = result.discounted_expected_initial_margin_error;
+            for (std::size_t r = 0; r < error.size() && r < noise.size(); ++r)
+                error[r] = std::sqrt(error[r] * error[r] + noise[r]);
+            if (!on_margin.empty())
+                result.weighted_margin.error = std::sqrt(result.weighted_margin.error * result.weighted_margin.error +
+                                                         model.fit_variance(on_margin));
+        }
     } // namespace
 
     std::vector<Time> exposure_grid(Time horizon, const std::vector<Time> &event_times,
@@ -918,6 +936,7 @@ namespace quantModeling
                             result.expected_initial_margin.push_back(d.mean / discount[r]);
                         }
                         result.weighted_margin = to_estimate(profile.margin.positive);
+                        add_fit_noise(*request.margin_model, on_margin, result);
                     }
                     if (request.running_weights)
                     {
@@ -1059,6 +1078,7 @@ namespace quantModeling
                 result.discounted_expected_initial_margin_error.push_back(d.std_error());
             }
             result.weighted_margin = to_estimate(cost);
+            add_fit_noise(*request.margin_model, on_margin, result);
         }
         if (request.contributions)
             result.contributions = cpu_contributions(cube, request, set, netted, on_positive);
