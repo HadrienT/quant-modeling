@@ -12,7 +12,9 @@
 // hold, which only the reduction on the device can do. A third (lot G1,
 // #281 step 2) times the trades' stand-alone and incremental CVA: the host's
 // xva_report() on the cube the card sends back, against the 2K subsets
-// reduced in the card's own launch.
+// reduced in the card's own launch. Then the running costs, the initial
+// margin per path (step 4) and wrong-way risk (end of lot G8), each against
+// the cube and xva_report().
 
 #include <algorithm>
 #include <chrono>
@@ -425,5 +427,94 @@ int main(int argc, char **argv)
                         out.weighted_margin.error, out.initial_margin_today);
     }
     fit_pool.stop();
+
+    // #281, end of lot G8: wrong-way risk (b = 1e-6 per unit of currency,
+    // the API's "wrong-way" scenario, 10 per 1e7 of reference notional).
+    // Host: the card's cube, then xva_report() solving a(t) by bisection on
+    // the netting set and each of the 2K subsets. Card: a(t) solved there
+    // by Newton, the CVA and DVA under it and the subsets' in the launch.
+    constexpr double kWrongWayB = 1e-6;
+    std::printf("\nUnder wrong-way risk (b = %.0e), contributions and running costs, %zu paths:\n", kWrongWayB,
+                contribution_paths);
+    qm::XvaReport wrong_way_report;
+    {
+        qm::ThreadPool pool;
+        pool.start(static_cast<std::size_t>(cpu_threads - 1));
+        qm::ExposureSimulationSettings s = settings(contribution_paths, qm::ComputeDevice::Gpu);
+        s.grid.margin_period_of_risk = csa().margin_period_of_risk;
+        qm::XvaInputs in;
+        in.csa = csa();
+        in.counterparty = kCounterparty;
+        in.own = kOwn;
+        in.lgd_counterparty = kLgd;
+        in.lgd_own = kLgd;
+        in.borrowing_spread = kBorrowing;
+        in.lending_spread = kLending;
+        in.collateral_spread = kCollateralSpread;
+        in.wrong_way_b = kWrongWayB;
+        double cube_secs = 0.0;
+        const double secs = seconds(
+            [&]
+            {
+                qm::ExposurePaths cube;
+                cube_secs = seconds([&]
+                                    { cube = engine.simulate(s); });
+                wrong_way_report = qm::xva_report(cube, in, &pool);
+            });
+        pool.stop();
+        std::printf("  %-44s %8.3f s   (cube %.3f s, xva_report on %d threads %.3f s)\n",
+                    "1 V100 cube + host xva_report", secs, cube_secs, cpu_threads, secs - cube_secs);
+        std::printf("    host: CVA %.2f (%.2f)  DVA %.2f (%.2f)  independent CVA %.2f\n",
+                    wrong_way_report.cva.value, wrong_way_report.cva.error, wrong_way_report.dva.value,
+                    wrong_way_report.dva.error, wrong_way_report.cva_independent.value);
+    }
+    qm::NettingSetRequest wrong_way = running;
+    wrong_way.wrong_way = qm::NettingSetWrongWay{};
+    wrong_way.wrong_way->b = kWrongWayB;
+    wrong_way.wrong_way->counterparty = kCounterparty;
+    wrong_way.wrong_way->weights = [](const std::vector<qm::Time> &times, std::vector<qm::Real> &on_positive,
+                                      std::vector<qm::Real> &on_negative)
+    {
+        on_positive.resize(times.size());
+        on_negative.resize(times.size());
+        qm::Time previous = 0.0;
+        for (std::size_t r = 0; r < times.size(); ++r)
+        {
+            const double before = kOwn.survival(previous);
+            on_positive[r] = -kLgd * before;
+            on_negative[r] = -kLgd * (before - kOwn.survival(times[r]));
+            previous = times[r];
+        }
+    };
+    for (int g = 1; g <= std::min(gpus, 2); ++g)
+    {
+        qm::NettingSetExposure out;
+        const double secs = seconds(
+            [&]
+            { out = engine.simulate_netting_set(settings(contribution_paths, qm::ComputeDevice::Gpu, g), wrong_way); });
+        const double netting = std::max(std::abs(out.wrong_way_positive.value - wrong_way_report.cva.value),
+                                        std::abs(out.wrong_way_negative.value - wrong_way_report.dva.value));
+        double shares = 0.0;
+        std::size_t worst_trade = 0;
+        for (std::size_t j = 0; j < out.contributions.size(); ++j)
+        {
+            const double gap = std::max(std::abs(out.contributions[j].standalone_cva -
+                                                 wrong_way_report.contributions[j].standalone_cva),
+                                        std::abs(out.contributions[j].incremental_cva -
+                                                 wrong_way_report.contributions[j].incremental_cva));
+            if (gap > shares)
+            {
+                shares = gap;
+                worst_trade = j;
+            }
+        }
+        const double cva = std::abs(wrong_way_report.cva.value);
+        std::printf("  %d V100, %-35s %8.3f s   |card - host| / |CVA|: CVA and DVA %.1e, shares %.1e (trade %zu)\n",
+                    g, "a(t) solved + reduced on the card(s)", secs, netting / cva, shares / cva, worst_trade);
+        if (g == 1)
+            std::printf("    card: CVA %.2f (%.2f)  DVA %.2f (%.2f)  independent CVA %.2f\n",
+                        out.wrong_way_positive.value, out.wrong_way_positive.error, out.wrong_way_negative.value,
+                        out.wrong_way_negative.error, out.weighted_positive.value);
+    }
     return 0;
 }

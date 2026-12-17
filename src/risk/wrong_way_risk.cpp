@@ -74,11 +74,22 @@ namespace quantModeling
             // bisection on c = a_i + top.
             const auto priced = [&](Real c)
             {
+                // Compensated (Neumaier) sum: the root of this mean is only
+                // as exact as the mean, and a plain running sum over 50 000
+                // paths moved a(t) enough to move the CVA by 5e-13 and a
+                // trade's share by 1.2e-12 of the CVA against the device's
+                // pairwise sums (#281, end of G8, 2026-12-17); compensated,
+                // 2e-15 and 3e-14.
                 const Real scale = std::exp(c) * dt;
-                Real sum = 0.0;
+                Real sum = 0.0, compensation = 0.0;
                 for (std::size_t p = 0; p < N; ++p)
-                    sum += previous[p] * std::exp(-scale * tilt[p]);
-                return sum / static_cast<Real>(N);
+                {
+                    const Real x = previous[p] * std::exp(-scale * tilt[p]);
+                    const Real t = sum + x;
+                    compensation += std::abs(sum) >= std::abs(x) ? (sum - t) + x : (x - t) + sum;
+                    sum = t;
+                }
+                return (sum + compensation) / static_cast<Real>(N);
             };
             Real lo = -80.0, hi = 80.0;
             if (priced(lo) < target || priced(hi) > target)
