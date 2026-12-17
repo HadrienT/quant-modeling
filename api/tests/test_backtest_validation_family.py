@@ -8,8 +8,8 @@ ratio by SR_0 = sqrt(V[{SR_n}]) ((1 - γ) Z⁻¹[1 - 1/N] + γ Z⁻¹[1 - 1/(N e
 N the number of trials and V the variance of their Sharpe ratios on the same
 sample. Checked here: the table is the grid's columns and the family's
 earlier trials on the grid's dates, read from the ledger without the audit
-reader; failed runs, runs on another window and repeated runs are counted
-apart; a closed family refuses the run; the replay reads the ledger as it
+reader; failed runs and repeated runs are counted apart; a run on another
+window has no column but adds to N, not to V (issue #739); a closed family refuses the run; the replay reads the ledger as it
 was; a strategy script run in the family is one more trial, under the
 fingerprint its configuration has.
 """
@@ -71,8 +71,9 @@ def test_the_family_s_earlier_trials_are_counted_from_the_ledger(
 ):
     alice = _bearer("alice")
     fid = _family(client, alice)
-    # Three earlier runs: one completed on the grid's window, one failed, one
-    # on a later window that does not cover the grid's dates.
+    # Four earlier runs: one completed on the grid's window, one failed, two
+    # on a later window that does not cover the grid's dates (the same
+    # request twice: one trial).
     ok = client.post(
         f"/api/backtest/strategy?family={fid}", json=STRATEGY, headers=alice
     )
@@ -84,12 +85,13 @@ def test_the_family_s_earlier_trials_are_counted_from_the_ledger(
         headers=alice,
     )
     assert bad.status_code == 422
-    later = client.post(
-        f"/api/backtest/strategy?family={fid}",
-        json={**STRATEGY, "start": "2018-01-02"},
-        headers=alice,
-    )
-    assert later.status_code == 200, later.text
+    for _ in range(2):
+        later = client.post(
+            f"/api/backtest/strategy?family={fid}",
+            json={**STRATEGY, "start": "2018-01-02"},
+            headers=alice,
+        )
+        assert later.status_code == 200, later.text
 
     r = client.post(
         f"/api/backtest/validation?family={fid}", json=VALIDATION, headers=alice
@@ -103,17 +105,25 @@ def test_the_family_s_earlier_trials_are_counted_from_the_ledger(
     assert d["journal_trials"] == 0
     assert d["grid_trials"] == n_grid
     assert d["family_trials"] == 1  # the completed run on the grid's window
-    assert d["trials"] == n_grid + 1
+    # Issue #739: N is the columns plus the trial on another window; V, and
+    # so the deviation of the Sharpe ratios, is that of the columns alone.
+    assert d["other_trials"] == 1
+    assert d["variance_trials"] == n_grid + 1
+    assert d["trials"] == n_grid + 1 + 1
     grid_ids = body["family"]["trial_ids"]
     assert d["ledger"] == {
         "family_id": fid,
-        "recorded": 3 + n_grid,  # the failed run is a row of the family
+        "recorded": 4 + n_grid,  # the failed run is a row of the family
         "failed": 1,
-        "not_aligned": 1,
+        "not_aligned": 2,
+        "other_trials": 1,
         "duplicates": 0,
         "up_to": grid_ids[-1],
     }
     assert "trial ledger" in d["journal"] and "1 failed run" in d["journal"]
+    assert f"N = {n_grid + 2} trial(s)" in d["journal"]
+    assert "1 on another window" in d["journal"]
+    assert f"estimated on the {n_grid + 1} column(s) alone" in d["journal"]
     assert "trials" in body["data"]["fingerprints"]
     assert "journal" not in body["data"]["fingerprints"]
 
@@ -123,8 +133,12 @@ def test_the_family_s_earlier_trials_are_counted_from_the_ledger(
         [_column(fid, i, body["dates"]) for i in grid_ids]
         + [_column(fid, strategy_id, body["dates"])]
     )
-    expected = qb.deflated_sharpe(table)
+    expected = qb.deflated_sharpe(table, other_trials=1)
+    assert expected["columns"] == n_grid + 1 and expected["other_trials"] == 1
     assert d["trials"] == expected["trials"]
+    aligned = qb.deflated_sharpe(table)
+    assert d["sharpe_deviation"] == aligned["sharpe_deviation"]  # V unchanged
+    assert d["expected_maximum"] > aligned["expected_maximum"]  # N raised
     assert d["sharpe"] == expected["sharpe"]
     assert d["sharpe_deviation"] == expected["sharpe_deviation"]
     assert d["expected_maximum"] == expected["expected_maximum"]
@@ -184,7 +198,7 @@ def test_a_closed_family_takes_no_grid_and_its_validation_replays(store, client,
         f"/api/backtest/validation?family={fid}", json=VALIDATION, headers=alice
     )
     assert grid.status_code == 200, grid.text
-    (*_, event) = [e for e in sink.events if e.type == "backtest.run"]
+    *_, event = [e for e in sink.events if e.type == "backtest.run"]
     assert event.payload["kind"] == "validation"
 
     # A later trial must not reach the replay: it reads the ledger up to the
@@ -275,3 +289,38 @@ def test_the_title_is_the_script_s(store):
         "Minimum variance"
     )
     assert family.title("universe all\n") == "universe all"
+
+
+def test_the_report_counts_a_trial_on_another_window_in_n(store, client, sink):
+    """Issue #739 on the report: a run of the family on a window that does
+    not cover the report's periods is handed to `strategy_report` as
+    `other_trials`, so the validation section's N (`trials`, the expected
+    maximum Sharpe ratio, the deflated Sharpe ratio) counts it while V stays
+    that of the table's columns."""
+    if not hasattr(qb, "strategy_report"):
+        pytest.skip("the installed wheel has no strategy_report()")
+    alice = _bearer("alice")
+    fid = _family(client, alice, name="Report windows")
+    later = client.post(
+        f"/api/backtest/strategy?family={fid}",
+        json={**STRATEGY, "start": "2018-01-02"},
+        headers=alice,
+    )
+    assert later.status_code == 200, later.text
+    grid = client.post(
+        f"/api/backtest/validation?family={fid}", json=VALIDATION, headers=alice
+    )
+    assert grid.status_code == 200, grid.text
+    r = client.post(f"/api/backtest/report?family={fid}", json=STRATEGY, headers=alice)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    trials = body["family"]
+    assert trials["not_aligned"] == 1 and trials["other_trials"] == 1
+    assert "counted in N" in trials["note"] and "not in V" in trials["note"]
+    columns = trials["columns"]
+    assert body["trials"] == columns
+    validation = next(x for x in body["sections"] if x["name"] == "validation")
+    figures = validation["figures"]
+    assert figures["trials"]["value"] == columns + 1
+    assert "1 trials on other windows" in figures["trials"]["convention"]
+    assert "not in the dispersion" in figures["expected_maximum_sharpe"]["method"]

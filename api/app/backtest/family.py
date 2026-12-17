@@ -21,7 +21,11 @@ run and one column per trial (`run_allocation_grid()['returns']`). A
 recorded trial enters when its series covers every period of the run, cut
 to those periods; a trial on a shorter or shifted window cannot be put on
 the run's rows and is counted apart (`not_aligned`), as is a failed run (no
-series). Two trials whose columns are equal to the bit are one test on these
+series). A trial on another window was still a trial of the selection: its
+distinct series (`other_trials`) add to N, the number of trials of Bailey
+and López de Prado (2014, eq. 2), through `strategy_report(other_trials=)`,
+but not to V, the variance of the Sharpe ratios, which the engine estimates
+on the table's columns, one sample (issue #739, maintainer decision). Two trials whose columns are equal to the bit are one test on these
 periods and are kept once (`duplicates`), so that running the same request
 twice does not pass for two strategies. The response states each of these
 counts beside the number of columns.
@@ -169,6 +173,10 @@ class Table:
     duplicates: int
     failed: int
     recorded: int
+    #: Distinct series among the `not_aligned` runs: the trials on another
+    #: window that add to N (issue #739). A run repeated on the same window
+    #: has the same series and is one trial, as on the table's dates.
+    other_trials: int = 0
     #: Per column, the ledger rows it holds (several when duplicates), first
     #: recorded first.
     column_trials: tuple[tuple[int, ...], ...] = ()
@@ -207,12 +215,14 @@ def table(
     seen: dict[bytes, int] = {}
     chosen = -1
     not_aligned = duplicates = 0
+    elsewhere: set[str] = set()
     for t in completed:
         series = stored[t.series_digest]
         rows = np.searchsorted(series.dates, dates)
         inside = rows < len(series.dates)
         if not inside.all() or not np.array_equal(series.dates[rows], dates):
             not_aligned += 1
+            elsewhere.add(t.series_digest)
             if t.id == chosen_id:
                 raise RuntimeError("the run's own series does not cover its dates")
             continue
@@ -238,8 +248,18 @@ def table(
         duplicates=duplicates,
         failed=len(trials) - len(completed),
         recorded=len(trials),
+        other_trials=len(elsewhere),
         column_trials=tuple(tuple(h) for h in holders),
         titles=tuple(titles),
+    )
+
+
+def _elsewhere(t: Table) -> str:
+    """What the runs on another window weigh in N and V (issue #739)."""
+    return (
+        f"{t.other_trials} distinct trial(s), counted in N, the number of "
+        "trials, but not in V, the variance of the trials' Sharpe ratios, "
+        "estimated on the table's columns only"
     )
 
 
@@ -255,7 +275,7 @@ def note(t: Table, family: lg.Family) -> str:
     if t.not_aligned:
         apart.append(
             f"{t.not_aligned} run(s) on a window that does not cover this run's "
-            "periods"
+            f"periods ({_elsewhere(t)})"
         )
     if t.duplicates:
         apart.append(f"{t.duplicates} run(s) equal to the bit to another trial")
@@ -282,6 +302,7 @@ def report_trials(
         columns=int(t.returns.shape[1]),
         chosen_trial=t.chosen,
         not_aligned=t.not_aligned,
+        other_trials=t.other_trials,
         duplicates=t.duplicates,
         up_to=up_to,
         note=note(t, family),
@@ -418,10 +439,14 @@ def validation_trials(
 
     Bailey and López de Prado (2014, eq. 2) deflate the best Sharpe ratio by
     the expected maximum of N trials of no skill, which grows with N and with
-    V[{SR_n}], the variance of the trials' Sharpe ratios; both are estimated
-    on the trials' returns over one sample of length T, the selected
-    strategy's. So a trial enters when its recorded series covers the grid's
-    dates (cut to them), as in the report's table. A failed run counts in
+    V[{SR_n}], the variance of the trials' Sharpe ratios. V is estimated on
+    the trials' returns over one sample of length T, the selected
+    strategy's, so a trial is a column when its recorded series covers the
+    grid's dates (cut to them), as in the report's table. A trial on another
+    window cannot be a column, but it was a trial of the selection: its
+    distinct series add to N only (`other_trials`, issue #739, maintainer
+    decision), V staying that of the columns, so that it does not mix the
+    sampling noise of windows of other lengths. A failed run counts in
     the family (ADR-014) but has no returns: no Sharpe ratio was seen, so
     none was selected or spreads V; it is counted in the response, not as a
     column. Two trials equal to the bit on these dates are one test, kept
@@ -439,11 +464,15 @@ def validation_trials(
     family = ledger.family(family_id)
     in_grid = sum(1 for g in grid_columns if g is not None)
     columns = len(grid_columns)
+    n = columns + t.other_trials
     words = (
         f"Counted from the trial ledger of the research family “{family.name}”: "
-        f"N = {columns} trial(s), {in_grid} column(s) of this grid and "
-        f"{columns - in_grid} from the family's earlier runs, out of "
-        f"{t.recorded} run(s) recorded up to this grid's last row"
+        f"N = {n} trial(s), {in_grid} column(s) of this grid, "
+        f"{columns - in_grid} from the family's earlier runs on its dates and "
+        f"{t.other_trials} on another window, out of "
+        f"{t.recorded} run(s) recorded up to this grid's last row. "
+        f"V, the variance of the trials' Sharpe ratios, is estimated on the "
+        f"{columns} column(s) alone, over the grid's {len(dates)} periods"
     )
     apart = []
     if t.failed:
@@ -454,7 +483,7 @@ def validation_trials(
     if t.not_aligned:
         apart.append(
             f"{t.not_aligned} run(s) on a window that does not cover this grid's "
-            "dates"
+            f"dates ({_elsewhere(t)})"
         )
     if t.duplicates:
         apart.append(f"{t.duplicates} run(s) equal to the bit to another column")
@@ -470,10 +499,12 @@ def validation_trials(
             recorded=t.recorded,
             failed=t.failed,
             not_aligned=t.not_aligned,
+            other_trials=t.other_trials,
             duplicates=t.duplicates,
             up_to=run_ids[-1],
         ),
         words=words,
+        other_trials=t.other_trials,
     )
 
 

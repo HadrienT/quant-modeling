@@ -305,6 +305,10 @@ class ReportTrials(FamilyRun):
     chosen_trial: int
     #: Completed runs whose series does not cover every period of this run.
     not_aligned: int
+    #: Distinct series among them: trials on another window, handed to the
+    #: report as `other_trials`, so counted in N but not in the variance of
+    #: the Sharpe ratios (issue #739).
+    other_trials: int = 0
     #: Completed runs equal to the bit to another column on these periods.
     duplicates: int
     #: The ledger as read: every row up to this one (a replay reads the same).
@@ -431,6 +435,9 @@ class DeflatedLedger(BaseModel):
     failed: int
     #: Completed runs whose series does not cover every date of the grid.
     not_aligned: int
+    #: Distinct series among them: the trials on another window counted in N
+    #: (`DeflatedSharpe.other_trials`, issue #739).
+    other_trials: int = 0
     #: Completed runs equal to the bit to another column on the grid's dates.
     duplicates: int
     #: The last row read (this grid's last column): a replay reads the same.
@@ -445,8 +452,9 @@ class DeflatedSharpe(BaseModel):
     sharpe: Optional[float]
     expected_maximum: Optional[float]
     sharpe_deviation: Optional[float]
-    #: N, every column of the table: `grid_trials` + `journal_trials` +
-    #: `family_trials`.
+    #: N of Bailey and López de Prado (2014, eq. 2): every column of the
+    #: table plus the trials without one, `grid_trials` + `journal_trials` +
+    #: `family_trials` + `other_trials`.
     trials: int
     deflated_sharpe_ratio: Optional[float]
     #: Where the columns other than the grid's come from: `family` (the
@@ -461,6 +469,14 @@ class DeflatedSharpe(BaseModel):
     journal_trials: int = 0
     #: Columns from earlier trials of the family (0 outside one).
     family_trials: int = 0
+    #: Trials of the family on a window that does not cover the grid's
+    #: dates: they add to N but have no column, so no Sharpe ratio on these
+    #: dates and no part in V (issue #739; 0 outside a family).
+    other_trials: int = 0
+    #: The trials V, the variance of the Sharpe ratios, and so
+    #: `sharpe_deviation` are estimated on: the columns, all on the grid's
+    #: dates (N - `other_trials`).
+    variance_trials: int = 0
     #: In a family: the ledger's counts.
     ledger: Optional[DeflatedLedger] = None
     #: What was counted and from where, in words (or why the journal could not

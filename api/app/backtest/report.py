@@ -158,6 +158,8 @@ def run_report(
         data_fingerprint=fingerprint,
         trials=table,
         chosen_trial=chosen,
+        # The family's trials on another window: in N, not in V (#739).
+        other_trials=0 if family is None else family.other_trials,
         threads=engine.THREADS,
     )
     return s.StrategyReportResponse(

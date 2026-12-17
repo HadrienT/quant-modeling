@@ -148,7 +148,11 @@ page's family selector is left to issue #736.
   cover them, a failed run and a column equal to the bit to another (the same
   request run twice, or through `/strategy` then `/report`) stay out and are
   counted in the response (`family`: `recorded`, `failed`, `not_aligned`,
-  `duplicates`, `columns`, and a sentence). With one column, the engine omits
+  `duplicates`, `columns`, and a sentence). The distinct series of the runs
+  on another window (`other_trials`) go to `strategy_report(other_trials=)`:
+  they raise N in the validation section (expected maximum Sharpe ratio,
+  deflated Sharpe ratios, minimum backtest length), not V (issue #739). With
+  one column, the engine omits
   the validation figures and the page says the run is the only trial. The
   table's fingerprint enters the data fingerprint; the replay of a report
   reads the ledger up to the report's own row, so later trials do not move it.
@@ -181,10 +185,17 @@ in a family (issue #736).
   (`failed`). So are runs on a window that does not cover the grid's dates
   (`not_aligned`: their Sharpe ratios are on another sample) and runs equal
   to the bit to another column (`duplicates`: the same test twice; a grid run
-  again leaves N unchanged). The engine's `effective_trials` (B15, in the
+  again leaves N unchanged). Since issue #739 a run on another window, which
+  was still a trial of the selection, adds to N but not to V: its distinct
+  series (`other_trials`) go to the engine's
+  `deflated_sharpe(table, other_trials=)`, and V stays that of the columns,
+  one sample, so that it does not mix the sampling noise of windows of other
+  lengths (maintainer decision on the issue). The engine's `effective_trials` (B15, in the
   report) goes further, by clustering correlated trials.
 - **The response.** `deflated_sharpe.source` is `family` or `journal`;
-  `grid_trials`, `family_trials` and `journal_trials` add up to `trials`;
+  `grid_trials`, `family_trials`, `journal_trials` and `other_trials` add up
+  to `trials`, N; `variance_trials` is the number of columns V is estimated
+  on;
   `journal` says in a sentence what was counted and from where, in both
   cases. The table's fingerprint enters the data fingerprints (`trials`, in
   place of `journal`). A best column that is an earlier trial has `best`

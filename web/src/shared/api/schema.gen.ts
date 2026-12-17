@@ -2427,6 +2427,11 @@ export interface components {
             family_id: string;
             /** Not Aligned */
             not_aligned: number;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
             /** Recorded */
             recorded: number;
             /** Up To */
@@ -2463,6 +2468,11 @@ export interface components {
              */
             journal_trials: number;
             ledger?: components["schemas"]["DeflatedLedger"] | null;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
             /** Sharpe */
             sharpe: number | null;
             /** Sharpe Deviation */
@@ -2475,6 +2485,11 @@ export interface components {
             source: "family" | "journal";
             /** Trials */
             trials: number;
+            /**
+             * Variance Trials
+             * @default 0
+             */
+            variance_trials: number;
         };
         /**
          * DeltaBucketRow
@@ -5916,6 +5931,11 @@ export interface components {
             not_aligned: number;
             /** Note */
             note: string;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
             /** Recorded */
             recorded: number;
             /** Trial Ids */
