@@ -13,9 +13,24 @@ expect.extend(toHaveNoViolations);
 // A failing assertion still fails, only later.
 configure({ asyncUtilTimeout: 5000 });
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+// A request without a handler is an error (#727). MSW's "error" strategy
+// only logs it and rejects the fetch, which a query swallows into its error
+// state, so the test still passed: record it and fail the test instead.
+const unhandled: string[] = [];
+beforeAll(() =>
+	server.listen({
+		onUnhandledRequest: (request, print) => {
+			unhandled.push(`${request.method} ${new URL(request.url).pathname}`);
+			print.error();
+		},
+	}),
+);
 afterEach(() => {
 	server.resetHandlers();
+	if (unhandled.length > 0) {
+		const seen = unhandled.splice(0).join(", ");
+		throw new Error(`request(s) without an MSW handler: ${seen}`);
+	}
 	// The underlying shared by the pages (WP 28, U4) must not leak between
 	// tests: one that visits ?ticker= would change the next one's default.
 	try {
