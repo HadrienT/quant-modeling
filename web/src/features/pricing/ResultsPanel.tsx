@@ -168,7 +168,11 @@ export function ResultsPanel({
 					intervalNote={isMc ? replicatesNote(r.diagnostics) : null}
 					secondOrder={
 						r.second_order_method
-							? { greeks: r.greeks, method: r.second_order_method }
+							? {
+									greeks: r.greeks,
+									method: r.second_order_method,
+									block: r.second_order,
+								}
 							: undefined
 					}
 					footer={

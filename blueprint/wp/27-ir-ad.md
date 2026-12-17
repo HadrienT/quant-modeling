@@ -1324,3 +1324,30 @@ risk, far less of the largest); the flat-rate bench cases unchanged.
   Feller (2kθ < ξ²) the variance parameters' risks differ from the tape by
   up to 1.3e-8 of the largest risk; one ulp on θ moves the GPU's own risks
   by 2.1e-8, and with Feller held the gap is 3.9e-15 (issue #311).
+
+### 14.20 Second order on several underlyings (issue #696, 2026-12-17)
+
+The bump on the adjoint (§14.10) now takes a model whose spots are labelled
+per asset (`spot[i]`): each spot bumped by ±1 % in turn and each asset's vol
+(`vol[i]`) or local-vol grid (`lvol[i:...]`, a parallel shift) by ±25 bp,
+4 n adjoint runs on the same Sobol replicates. They give the n × n gamma
+matrix (a cross term the mean of its two estimates, bump i read on delta j
+and bump j on delta i, replicate by replicate) and each asset's vanna and
+volga against its own vol. The IR route (the tangent of `GridAccum` /
+`GridSlope` for asset > 0, then forward over reverse) was not needed: the
+bump costs 0.3-0.7 s on the page's three-asset requests under local vol
+(everest 4.1 s, its three years of daily steps), within the route's 15 s.
+
+- **Oracle:** the CPU tape at the same bumped spots, on the same Sobol
+  points: the GPU's rows agree within 2.7e-15 of the largest risk over h,
+  far inside `kCpuGpuRiskRel` (the second order needs no tolerance of its own).
+- **Closed form:** Margrabe's exchange option (two correlated Black-Scholes
+  assets), gamma matrix within 1.3 standard errors at 2^18 points.
+- **Bump size**, measured on Margrabe (2^18 points, hard payoff): the
+  relative error of Γ11 is 1.25 / 0.47 / 0.37 / 0.22 / 0.07 % at a bump of
+  0.25 / 0.5 / 1 / 2 / 5 %, the bias below the error up to 2 % and 3-6
+  errors at 5 % (−0.2 to +0.4 %). 1 % kept: the one-asset default, so the
+  one-asset numbers do not move.
+- A payoff that compares the spots (himalaya, altiplano, the worst-of
+  autocall and reverse convertible) still needs its comparison smoothed:
+  Vibrato covers one underlying; fuzzy on, the bump gives their matrix.
