@@ -164,49 +164,107 @@ namespace quantModeling
         EXPECT_NEAR(res.npv(), expected, 4.0 * res.std_error());
     }
 
-    // ── the shift's crossings of 0 (issue #690): at beta = 0 and nu = 0 the
-    // forward is the absorbed Brownian motion dF = alpha dW1 whatever rho,
-    // and the scheme's three pieces per step (half the correlated shift, the
-    // orthogonal part, the other half) are Brownian pieces laid end to end,
-    // each absorbed exactly (the shift's by its bridge, the orthogonal part
-    // by the Bessel transition of dimension 1): the absorbed mass is then
-    // exact at any step, P(F_T = 0) = 2 Phi(-F0 / (alpha sqrt T)). The test
-    // of each step's second half is decided by the next step's draw, so the
-    // path ends with a step of 1e-3 years: what it leaves undecided is
-    // negligible. Before #690 the shift was a plain translation and its
-    // crossings were missed: at steps of 1/4, 0.0378 for the exact 0.0455
-    // (400,000 paths, 23 standard errors), with this test's draws 0.0396 for
-    // 0.0456 (9.1 standard errors); now 0.0462 (0.8 standard errors).
+    // ── the shift's crossings of 0 (issues #690, #718): the absorbed mass at
+    // every observed date, and the forward's mean (a martingale absorbed at
+    // 0), against a closed form, on paths drawn straight into the model at
+    // steps of 1/4. Each step's second half shift is decided by the next
+    // step's draw, or by the step's fourth draw at an observed date (#718),
+    // so nothing is left undecided at the dates.
 
-    TEST(SABRSimModel, AbsorbedMassIsExactForTheAbsorbedBrownianMotion)
+    template <class Exact>
+    void expect_absorbed_mass_exact(double F0, double alpha0, double rho, double nu, const TimeLine &dates,
+                                    Exact exact, int n = 100000)
     {
-        const double F0 = 0.5, alpha0 = 0.25, rho = -0.8, T = 1.001;
-        SABRSimModel<Real> model(F0, 0.0, alpha0, 0.0, rho, 0.0, 0.25);
-        const TimeLine dates{1.0, T};
-        const std::vector<SampleDef> defline(2);
+        SABRSimModel<Real> model(F0, 0.0, alpha0, 0.0, rho, nu, 0.25);
+        const std::vector<SampleDef> defline(dates.size());
         model.init(dates, defline);
-        ASSERT_EQ(model.sim_timeline().size(), 5u);
         Scenario<Real> path;
         allocate_scenario(path, defline, model.n_underlyings());
         std::mt19937_64 gen(2026);
         std::normal_distribution<double> normal;
         std::vector<double> z(model.sim_dim());
-        const int n = 100000;
-        double absorbed = 0.0, mean = 0.0, second = 0.0;
+        std::vector<double> absorbed(dates.size()), mean(dates.size()), second(dates.size());
         for (int p = 0; p < n; ++p)
         {
             for (double &x : z)
                 x = normal(gen);
             model.generate_path(std::span<const double>(z), path);
-            const double F = path[1].spots[0];
-            absorbed += F > 0.0 ? 0.0 : 1.0;
-            mean += F - F0;
-            second += (F - F0) * (F - F0);
+            for (std::size_t d = 0; d < dates.size(); ++d)
+            {
+                const double F = path[d].spots[0];
+                absorbed[d] += F > 0.0 ? 0.0 : 1.0;
+                mean[d] += F - F0;
+                second[d] += (F - F0) * (F - F0);
+            }
         }
-        const double P = absorbed / n, exact = std::erfc(F0 / (alpha0 * std::sqrt(T)) / std::sqrt(2.0));
-        EXPECT_NEAR(P, exact, 4.0 * std::sqrt(exact * (1.0 - exact) / n));
-        mean /= n;
-        EXPECT_NEAR(mean, 0.0, 4.0 * std::sqrt((second / n - mean * mean) / n));
+        for (std::size_t d = 0; d < dates.size(); ++d)
+        {
+            const double P = absorbed[d] / n, ex = exact(dates[d]);
+            const double m = mean[d] / n;
+            std::cout << "[measure] rho=" << rho << " nu=" << nu << " t=" << dates[d] << " P(F=0)=" << P
+                      << " exact=" << ex << " z=" << (P - ex) / std::sqrt(ex * (1.0 - ex) / n) << "\n";
+            EXPECT_NEAR(P, ex, 4.0 * std::sqrt(ex * (1.0 - ex) / n)) << "t=" << dates[d];
+            EXPECT_NEAR(m, 0.0, 4.0 * std::sqrt((second[d] / n - m * m) / n)) << "t=" << dates[d];
+        }
+    }
+
+    // At beta = 0 and nu = 0 the forward is the absorbed Brownian motion dF =
+    // alpha dW1 whatever rho, and the scheme's three pieces per step (half
+    // the correlated shift, the orthogonal part, the other half) are
+    // Brownian pieces laid end to end, each absorbed exactly (the shift's by
+    // its bridge, the orthogonal part by the Bessel transition of dimension
+    // 1): P(F_t = 0) = 2 Phi(-F0 / (alpha sqrt t)) at any step. Before #690
+    // the shift was a plain translation and its crossings were missed: at
+    // steps of 1/4, 0.0378 for the exact 0.0455 (400,000 paths, 23 standard
+    // errors). Before #718 the second half of the step ending on a date was
+    // left undecided there, so the path had to end with a step of 1e-3 years
+    // for this test; the date 0.5 now checks an intermediate observation.
+
+    TEST(SABRSimModel, AbsorbedMassIsExactForTheAbsorbedBrownianMotion)
+    {
+        const double F0 = 0.5, alpha0 = 0.25;
+        expect_absorbed_mass_exact(F0, alpha0, -0.8, 0.0, TimeLine{0.5, 1.0},
+                                   [&](double t)
+                                   { return std::erfc(F0 / (alpha0 * std::sqrt(t)) / std::sqrt(2.0)); });
+    }
+
+    // At beta = 0 and |rho| = 1 the forward is a function of the vol alone,
+    // F_t = F0 + rho (alpha_t - alpha0) / nu (no orthogonal noise, no drift
+    // in Y = F), absorbed when alpha first reaches alpha0 (1 - nu F0 /
+    // (rho alpha0)), that is when W2(t) - nu t / 2 first reaches L = ln(1 -
+    // nu F0 / (rho alpha0)) / nu: the first passage of a Brownian motion
+    // with drift -nu / 2, P = Phi((-|L| -+ nu t / 2) / sqrt t) + e^(-nu L)
+    // Phi((-|L| +- nu t / 2) / sqrt t) (L > 0 for rho = -1, L < 0 for rho =
+    // 1). The scheme's shift is exact given the vol, and so is its crossing
+    // (issue #718: the vol's bridge meeting a line), at any step and any nu.
+    // Before #718 the crossing took the shift for a Brownian motion of the
+    // vol frozen over the half step: with nu = 0.8 at steps of 1/4 to t = 2,
+    // 0.409 for the exact 0.4269 at rho = -1 and 0.718 for 0.6876 at rho = 1
+    // (4e6 paths, 73 and 130 standard errors, the last half's undecided
+    // chance counted as absorbed; GPU prototype, 2026-12-17).
+
+    double drifted_first_passage(double L, double mu, double t)
+    {
+        // P(sup or inf over [0, t] of W_s + mu s reaches L), L != 0.
+        const double s = std::sqrt(t);
+        if (L > 0.0)
+            return 0.5 * std::erfc(-((-L + mu * t) / s) / std::sqrt(2.0)) +
+                   std::exp(2.0 * mu * L) * 0.5 * std::erfc(-((-L - mu * t) / s) / std::sqrt(2.0));
+        return 0.5 * std::erfc(-((L - mu * t) / s) / std::sqrt(2.0)) +
+               std::exp(2.0 * mu * L) * 0.5 * std::erfc(-((L + mu * t) / s) / std::sqrt(2.0));
+    }
+
+    TEST(SABRSimModel, AbsorbedMassIsExactAtFullCorrelation)
+    {
+        const double alpha0 = 0.3, nu = 0.8;
+        for (const double rho : {-1.0, 1.0})
+        {
+            const double F0 = rho < 0.0 ? 0.3 : 0.2;
+            const double L = std::log(1.0 - nu * F0 / (rho * alpha0)) / nu;
+            expect_absorbed_mass_exact(F0, alpha0, rho, nu, TimeLine{0.75, 2.0},
+                                       [&](double t)
+                                       { return drifted_first_passage(L, -0.5 * nu, t); });
+        }
     }
 
     // ── the AAD trap, closed ─────────────────────────────────────────────

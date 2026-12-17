@@ -95,41 +95,69 @@ namespace quantModeling
      * step's three vol values); beta = 0 is the absorbed Brownian motion
      * (delta = 1). F = 0 is absorbing: once hit, it stays, including when
      * either half of the shift takes Y below 0, or when the shift's path
-     * touched 0 within its half step (issue #690): given the vol path that
-     * path is a Brownian motion of variance rho^2 I / 2, and the chance it
-     * touched 0 between two positive ends is its bridge's, exp(-2 Y_a Y_b /
-     * (rho^2 I / 2)). Both halves' chances (the second half's carried to
-     * the next step) are decided on the step's own z, before the Bessel
-     * step, which takes the rest of z's uniform: no extra draw, still
-     * monotone in z. The shift taken as a plain translation missed those
-     * crossings, an error of order sqrt(dt) in the absorbed mass that the
-     * step barely reduced: on Antonov-Spector's table 10 (beta 0.3, rho
-     * -0.8, T = 20, absorbed mass 0.3065 by an independent Euler scheme
-     * with the same bridge test, steps 1/250 to 1/4000 alike), 0.3059 at
+     * touched 0 within its half step (issue #690). Given the vol path, that
+     * path is Y_a + rho (alpha_t - alpha_a) / nu, a function of the vol
+     * alone: it touches 0 when the vol's Brownian bridge between its two
+     * known points meets a line, whose chance has a closed form (issue
+     * #718, sabr_step.hpp's shift_crossing). Both halves' chances (the
+     * second half's carried to the next step) are decided on the step's
+     * own z, before the Bessel step, which takes the rest of z's uniform:
+     * no extra draw, still monotone in z. At a date the path is observed,
+     * the second half's chance is decided at once, on the step's fourth
+     * draw (issue #718), so that no chance is left undecided where the
+     * forward is read.
+     *
+     * The shift taken as a plain translation missed those crossings, an
+     * error of order sqrt(dt) in the absorbed mass that the step barely
+     * reduced: on Antonov-Spector's table 10 (beta 0.3, rho -0.8, T = 20,
+     * absorbed mass 0.3064 to 0.3065 by an independent Euler scheme with a
+     * bridge test on each step, steps 1/250 to 1/4000 alike), 0.3059 at
      * 1/50, which left the call at K = 1.6 2.9 bp of vol under the 2D PDE.
-     * Now 0.3063, within 0.2 to 1.3 bp of the PDE (issue #690's numbers).
-     * At beta = 0 and nu = 0 the three pieces of a step are Brownian
-     * pieces, each absorbed exactly, and the absorbed mass is exact at any
-     * step (SABRSimModel.AbsorbedMassIsExactForTheAbsorbedBrownianMotion).
-     * What remains at beta > 0 is the split's own error next to 0, where
-     * the Bessel part runs on the dimension 1 - 2c / (1 - rho^2) and not
-     * the model's 1 - 2c: on table 10, absorbed mass short by 1.8e-3,
-     * 7.7e-4 and 4.3e-4 at 1/2, 1/5 and 1/12.5 (1e7 paths, standard error
-     * 1.4e-4; 4.7e-3, 2.4e-3 and 1.4e-3 before), some 2e-4 at 1/50. A
-     * path's last half shift is decided by no later step: its chance at
-     * the last date is left undecided, 1.1e-5 of the paths' mass at 1/50
-     * on table 10, first order in the step. The step itself is
-     * sabr_step.hpp's, the one the GPU path kernel runs (src/gpu/sabr.cu,
+     * Issue #690 tested each half as a Brownian motion of the vol frozen
+     * over the half, exp(-2 Y_a Y_b / (rho^2 I / 2)): the absorbed mass was
+     * then short by 1.8e-3, 7.7e-4 and 4.3e-4 at 1/2, 1/5 and 1/12.5, and
+     * the forward's mean off by +3.1e-3 and +1.2e-3 at 1/2 and 1/5 at beta
+     * = 0 (rho -0.8, 1e7 paths, standard errors 1.5e-4 and 2.6e-4): an
+     * error of first order in the step, from the vol's move within the half
+     * (within a half step, the vol rises as the forward falls at rho < 0),
+     * present at beta = 0 as at 0.3 and absent at nu = 0. The exact
+     * crossing removes it: on table 10, short by 3.7e-4, 0.9e-4 and 0.0 at
+     * 1/2, 1/5 and 1/12.5, within its standard error at 1/50 (1e7 paths,
+     * GPU prototype of this step, 2026-12-17); at beta = 0 the forward's
+     * mean within its standard error from 1/2 on. At beta = 0 and |rho| = 1
+     * the forward is a function of the vol and the absorbed mass is exact
+     * at any step and any nu (SABRSimModel.AbsorbedMassIsExactAtFullCorrelation);
+     * at beta = 0 and nu = 0 the three pieces of a step are Brownian
+     * pieces, each absorbed exactly
+     * (SABRSimModel.AbsorbedMassIsExactForTheAbsorbedBrownianMotion). What
+     * is left is the split's own error next to 0 at beta > 0, where the
+     * Bessel part runs on the dimension 1 - 2c / (1 - rho^2) and not the
+     * model's 1 - 2c, and which is small: 2.3e-4 of mass at 1/5 at nu = 0
+     * against the exact CEV (1 standard error), 3.7e-4 at 1/2 at nu = 0.3.
+     * Two ways of giving the split the model's dimension were tried on the
+     * GPU prototype and set aside (issue #718, WP 34 § #718): the shift's
+     * halves as Bessel processes of the model's dimension driven by the
+     * vol's increment (exact at nu = 0, but 0.3056 at 1/5 and the mean off
+     * by 1e-3, its coupling to the vol wrong next to 0, three quantiles a
+     * step), and the split in the other order, Bessel halves around the
+     * shift (0.3056 at 1/5, the mean off by 1e-3). A path's last half
+     * shift used to be decided by no later step: its chance at the last
+     * date was left undecided, 1.1e-5 of the paths' mass at 1/50 on table
+     * 10 and 1.4e-4 at 1/5, now decided on the fourth draw. The step itself
+     * is sabr_step.hpp's, the one the GPU path kernel runs (src/gpu/sabr.cu,
      * issue #600).
      *
-     * Draws: three gaussians per step, the forward's orthogonal shock, the
-     * vol's increment over the step and the vol's bridge at mid-step (W2 at
-     * dt/2 = W2(dt) / 2 + sqrt(dt) / 2 z), all laid out per step
-     * (brownian_layout), so Sobol's Brownian bridge and the multilevel
+     * Draws: four gaussians per step, the forward's orthogonal shock, the
+     * vol's increment over the step, the vol's bridge at mid-step (W2 at
+     * dt/2 = W2(dt) / 2 + sqrt(dt) / 2 z), and the draw that decides the
+     * last half shift at an observed date (used on those steps only), all
+     * laid out per step (brownian_layout: three Brownian factors and one
+     * more draw), so Sobol's Brownian bridge and the multilevel
      * engine's summed increments apply: the vol at the grid points depends
      * on the increments only, so a coarse multilevel step sees exactly the
      * fine steps' vol at its ends (its own mid-step bridge is an
-     * independent draw, a valid but looser coupling). The inverse
+     * independent draw, a valid but looser coupling; its fourth draw is the
+     * last fine step's, on the same date). The inverse
      * distribution function is monotone in its gaussian, which is what
      * couples a coarse multilevel step to its fine steps.
      *
@@ -147,7 +175,10 @@ namespace quantModeling
      * the dimension's index come from the implicit function theorem and are
      * put on the tape by a first-order expansion around the solved value
      * (exact value, exact first derivatives). An absorbed step has zero
-     * derivatives; its edge moves continuously, so no term is missing.
+     * derivatives; its edge moves continuously, so no term is missing,
+     * except at an observed date's decision on the fourth draw, where a
+     * path absorbed jumps from F to 0 (sabr_step.hpp's decide_pending: F is
+     * then next to 0, on some 1e-5 of the paths at 1/50).
      */
     template <class T = Real>
     class SABRSimModel final : public ISimulationModel<T>
@@ -189,10 +220,11 @@ namespace quantModeling
 
             event_index_of_step_ = event_index_of_step(sim_timeline_, timeline_);
 
-            // Every fine-grid step draws three independent gaussians: the
-            // forward's orthogonal shock, the vol's increment and the vol's
-            // bridge at mid-step.
-            sim_dim_ = 3 * sim_timeline_.size();
+            // Every fine-grid step draws four independent gaussians: the
+            // forward's orthogonal shock, the vol's increment, the vol's
+            // bridge at mid-step, and the draw that decides the last half
+            // shift's crossing of 0 at an observed date (issue #718).
+            sim_dim_ = 4 * sim_timeline_.size();
         }
 
         /// Multilevel Monte Carlo (WP 26 §9.5): each max_dt step split into
@@ -210,10 +242,14 @@ namespace quantModeling
         std::size_t sim_dim() const override { return sim_dim_; }
 
         /// Every fine-grid step draws: the forward's orthogonal shock, the
-        /// vol's increment, then the vol's bridge at mid-step.
+        /// vol's increment, then the vol's bridge at mid-step (three
+        /// Brownian factors), and one more draw, not a Brownian increment,
+        /// that decides the last half shift's crossing of 0 at an observed
+        /// date (issue #718). Under multilevel refinement a coarse step
+        /// takes its last fine step's, the one that ends on the same date.
         BrownianLayout brownian_layout() const override
         {
-            return BrownianLayout{sim_timeline_, 3, 3};
+            return BrownianLayout{sim_timeline_, 3, 4};
         }
 
         void generate_path(std::span<const double> gaussians,
@@ -235,12 +271,14 @@ namespace quantModeling
                 const double z_f = gaussians[g++]; // the forward's orthogonal shock
                 const double z_v = gaussians[g++]; // the vol's increment over the step
                 const double z_m = gaussians[g++]; // the vol's Brownian bridge at mid-step
+                const double z_e = gaussians[g++]; // decides the last half shift at an observed date
                 sabr_detail::step(c, F, alpha, pending, t - t_prev, z_f, z_v, z_m);
                 t_prev = t;
 
                 const std::ptrdiff_t event = event_index_of_step_[i];
                 if (event < 0)
                     continue;
+                sabr_detail::decide_pending(F, pending, z_e);
 
                 Sample<T> &smp = path[static_cast<std::size_t>(event)];
                 smp.spots.assign(1, F);
