@@ -37,11 +37,11 @@ namespace quantModeling::gpu
             if (p >= a.n_paths)
                 return;
             // The CPU route's stream (engines/mc/path_distribution.cpp):
-            // NormalBoxMuller's gaussians, 3 n_steps per path, path p's
+            // NormalBoxMuller's gaussians, 4 n_steps per path, path p's
             // following the previous paths'. A pair of uniforms makes two
             // gaussians, so a path starting at an odd gaussian index takes
             // the second half of its first pair.
-            const uint64_t g0 = (a.first_path + p) * 3u * static_cast<uint64_t>(a.n_steps);
+            const uint64_t g0 = (a.first_path + p) * 4u * static_cast<uint64_t>(a.n_steps);
             Pcg32 rng(a.seed, 0);
             rng.skip(g0 / 2u * 2u);
             double spare = 0.0;
@@ -75,11 +75,13 @@ namespace quantModeling::gpu
                 const double z_f = gaussian(); // the forward's orthogonal shock
                 const double z_v = gaussian(); // the vol's increment over the step
                 const double z_m = gaussian(); // the vol's Brownian bridge at mid-step
+                const double z_e = gaussian(); // decides the last half shift at an observed date (#718)
                 sabr_detail::step(a.c, F, alpha, pending, t - t_prev, z_f, z_v, z_m);
                 t_prev = t;
                 const int e = a.event_of_step[i];
                 if (e < 0)
                     continue;
+                sabr_detail::decide_pending(F, pending, z_e);
                 a.forward[static_cast<std::size_t>(e) * a.n_paths + p] = F;
                 if (a.inst_vol)
                     a.inst_vol[static_cast<std::size_t>(e) * a.n_paths + p] = sabr_detail::inst_vol(F, alpha, a.c.beta);

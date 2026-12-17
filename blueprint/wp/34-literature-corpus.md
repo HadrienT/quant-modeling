@@ -630,3 +630,57 @@ the CI):
 - *GPU twin* (#751). No stochastic-rates model runs on the GPU yet (`DeviceModel::Kind` has Black-Scholes,
   local vol, Heston and SLV): the twin is a new device kind (rates state, five draws a step, the coupling
   tables in device memory), not a port.
+
+## § #718 SABR Monte Carlo: the shift's crossing of 0 given the vol path (2026-12-17)
+
+**Problem.** After #690 the SABR scheme (Strang split: half correlation shift, absorbed Bessel
+step, half shift) still left the absorbed mass of Antonov-Spector's table 10 (beta 0.3, rho -0.8,
+T = 20) short of an independent Euler reference with a bridge test (0.30644 ± 7e-5 at step 1/1000,
+4e7 paths; 0.30648 ± 7e-5 in #690): by 1.8e-3, 7.7e-4 and 4.3e-4 at steps 1/2, 1/5 and 1/12.5.
+The issue blamed the split's Bessel dimension, 1 - 2c / (1 - rho²) instead of 1 - 2c.
+
+**Diagnosis (GPU prototype of the step, 1e7 paths a run).** The dimension is not the cause: at
+nu = 0 the split meets the exact CEV absorbed mass within one standard error at 1/5 (0.30446 against
+0.30469, se 2.3e-4), and the same shortfall appears at beta = 0, where the Bessel step is the
+absorbed Brownian motion of the right dimension (rho -0.8, nu 0.3, T = 20: 2.8e-3, 1.05e-3 and
+0.1e-3 short at 1/2, 1/5 and 1/12.5, the forward's mean off by +3.1e-3 and +1.2e-3, first order in
+the step). The error is the crossing test of #690, which took each half shift for a Brownian motion
+with the vol frozen over the half step: within a half step the vol rises as the forward falls
+(rho < 0), so the shift's path dips further than a frozen-vol bridge says.
+
+**Fix.** Given the vol path the shift's path is Y_a + rho (alpha_t - alpha_a) / nu, a function of
+the vol alone. It touches 0 exactly when W2 meets a straight line in t, and the vol's path between
+its known points is a Brownian bridge: the crossing probability is that of a bridge and a level
+(kbase `arxiv-1906.11002` eq. 2.4, Gerstner, Harrach & Roth 2019;
+`beaglehole-et-al-1997-going-extremes-correcting-simulation`), exp(-2 L_a L_b / h) with
+L = ln(1 - nu Y / (rho alpha)) / nu at the half's two ends (`sabr_step.hpp`, `shift_crossing`; it
+tends to #690's formula as nu -> 0). Second item: at an observed date the last half shift's chance
+used to wait for the next step's draw, and at the last date it was never decided (1.4e-4 of the mass
+at 1/5, 1.1e-5 at 1/50 on table 10). Each step now draws a fourth gaussian (an extra of the Brownian
+layout, not a factor), used at observed dates only to decide that chance (`decide_pending`). This
+decision is not continuous in the parameters (an absorbed path jumps from F to 0, F being next to 0
+then); the decisions between dates stay on the next step's draw, continuous.
+
+**Results.** Table 10 through `gpu/sabr.hpp` at 1/5: 0.30645 and 0.30635 (seeds 1 and 1001, se
+1.5e-4) against 0.30579 and 0.30589 before: the acceptance (within 3 se of the Euler reference) is
+met with 1 se. At 1/2 the prototype is 3.7e-4 short (it was 1.8e-3): what is left is the split's own
+error next to 0, small enough not to pursue. New property test: at beta = 0 and |rho| = 1 the forward
+is a function of the vol and its absorbed mass is the first passage of a drifted Brownian motion,
+met within 1.6 standard errors at two dates at steps of 1/4 with nu = 0.8 (#690's formula: 73 and 130
+standard errors off). The 18 tables rerun at 1/50, 2e7 paths each: the 2D PDE within 1 bp + 2 se of
+our Monte Carlo everywhere, 1.7 bp at most, 49 % of the bound (70 % before); every value moved within
+its noise (2.1 bp at most), since the fourth draw changes the stream. Cost: +7 % on the GPU, +5 % on
+the CPU.
+
+**Set aside** (measured on the prototype at 1/5 on table 10): the shift's halves as Bessel processes
+of the model's dimension driven by the vol's increment, exact at nu = 0, gave 0.30558 with the mean
+off by 1e-3 (its coupling to the vol is wrong next to 0) at three quantiles a step; the split in the
+other order (Bessel halves around the shift, the shift's crossing decided by the second Bessel draw)
+gave 0.30563 with the mean off by 1e-3.
+
+**Displayed numbers.** The Pricing page prices SABR only analytically or by PDE: unchanged. The
+Simulation page's SABR paths and smile change stream (the fourth draw): at its defaults (F 100,
+alpha 2, beta 0.5, rho -0.4, nu 0.5, T = 1, 60 steps, 10,000 paths, seed 1) the smile moves by 1.6
+to 40 bp of vol against standard errors of 22 to 158 bp; on 3e6 paths the old and new laws agree
+within 1.1 standard errors at the five strikes 70 to 130 (absorbed mass 5e-5, so the fix itself
+moves nothing there).
