@@ -68,12 +68,10 @@ def _correlation(ticker: str, as_of: date, years: float = xva_fx.CORRELATION_YEA
             "estimate their correlation on"
         )
     share = pd.Series([float(c) for _, c in closes], index=[d for d, _ in closes])
-    share = share[[d <= as_of for d in share.index]]
-    # The rate moves by differences, the share by log returns.
-    d_rate = (
-        xva_fx._weekly(rate[rate.index <= pd.Timestamp(as_of)]).diff().dropna()
-    )  # noqa: SLF001
-    d_share = xva_fx._weekly(share).map(math.log).diff().dropna()  # noqa: SLF001
+    # The rate moves by differences, the share by log returns; both cut at
+    # as_of, the last week labelled by as_of, not its Friday (#715).
+    d_rate = xva_fx._weekly(rate, as_of).diff().dropna()  # noqa: SLF001
+    d_share = xva_fx._weekly(share, as_of).map(math.log).diff().dropna()  # noqa: SLF001
     try:
         estimate = xva_fx._correlation(d_rate, d_share)  # noqa: SLF001
     except xva_fx.TwoCurrencyUnavailable as exc:
