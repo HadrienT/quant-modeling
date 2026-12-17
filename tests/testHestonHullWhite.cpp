@@ -15,8 +15,10 @@
 #include "support/short_rate_oracle.hpp"
 
 #include <cmath>
+#include <algorithm>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Heston-Hull-White as a script model (issue #519):
@@ -363,6 +365,109 @@ namespace quantModeling
         const auto first = run(c, hybrid(0.3, 0.2), 1 << 12);
         const auto second = run(c, hybrid(0.3, 0.2), 1 << 12);
         EXPECT_EQ(first.npv(), second.npv());
+    }
+
+    TEST(HestonHullWhite, CouplingTableMatchesTheOneStepMomentsOfQe)
+    {
+        // The first-order step with Feller violated (issue 616) rests on two
+        // one-step moments given V, which detail::HhwCouplingTable builds from
+        // closed forms (2ab, Stein's lemma, E sqrt(V')) and interpolates on a
+        // grid in s = sqrt(V) / (xi sqrt(dt)). Here they are recomputed from
+        // the step itself: QE's map z_v -> V' (mc::qe_variance_step)
+        // integrated against the normal density by quadrature, and
+        // M = E[int_0^dt sqrt(v) du | V] / dt by a quadrature in u of its own:
+        //   copula    = xi M sqrt(dt) / ((1 + kappa dt / 2) E[V' z_v])
+        //   trapezoid = M / E[(sqrt(V) + sqrt(V')) / 2]
+        // On 150 values of s from 1e-5 to 100 (log-spaced, off the nodes),
+        // s = 0, either side of QE's switch of branch (where both factors
+        // jump), and past the table (the mean-path closed form). Measured
+        // 2026-12-17, worst relative gap on the table (copula, trapezoid):
+        // BENCHOP-SLV problem 3's variance (2 kappa theta / xi^2 = 0.04)
+        // 2.3e-4, 1.4e-4; kappa = 1.5, xi = 0.5 (the hybrid tests') 6.2e-5,
+        // 2.7e-5; xi = 2 (2 kappa theta / xi^2 = 0.01) 2.9e-4, 2.7e-3, at
+        // dt = 0.625 or 1/64. The grid on log(1 + s) with the switch
+        // interpolated, before, erred by 1.7e-2, 5.3e-2; 4.4e-2, 1.2e-2;
+        // 3.2e-2, 0.38. The bounds are about twice the worst measured.
+        struct Case
+        {
+            double kappa, theta, xi, copula_tol, trapezoid_tol;
+        };
+        // Composite 10-point Gauss-Legendre on [lo, hi] in n panels.
+        const auto integrate = [](auto f, double lo, double hi, int n)
+        {
+            static constexpr double gx[5] = {0.1488743389816312, 0.4333953941292472, 0.6794095682990244,
+                                             0.8650633666889845, 0.9739065285171717};
+            static constexpr double gw[5] = {0.2955242247147529, 0.2692667193099963, 0.2190863625159820,
+                                             0.1494513491505806, 0.0666713443086881};
+            const double w = (hi - lo) / n;
+            double acc = 0.0;
+            for (int p = 0; p < n; ++p)
+            {
+                const double m = lo + (p + 0.5) * w, r = 0.5 * w;
+                for (int i = 0; i < 5; ++i)
+                    acc += r * gw[i] * (f(m - r * gx[i]) + f(m + r * gx[i]));
+            }
+            return acc;
+        };
+        constexpr double inv_sqrt2pi = 0.39894228040143267794;
+        for (const Case &c : {Case{0.5, 0.04, 1.0, 5e-4, 3e-4}, Case{1.5, 0.04, 0.5, 1.3e-4, 6e-5},
+                              Case{0.5, 0.04, 2.0, 6e-4, 5.5e-3}})
+        {
+            mc::HestonParamsT<double> h{};
+            h.kappa = c.kappa;
+            h.theta = c.theta;
+            h.xi = c.xi;
+            h.rho = -0.9;
+            for (const double dt : {0.625, 1.0 / 64.0})
+            {
+                const auto table = detail::HhwCouplingTable::build(h, dt);
+                // QE switches branch inside the table on all three (xi^2 / (2 kappa theta) > 1.5).
+                ASSERT_GT(table.jump_s, 0.0);
+                std::vector<double> points{0.0};
+                for (int k = 0; k < 150; ++k)
+                    points.push_back(1e-5 * std::pow(1e7, k / 149.0));
+                for (const double f : {0.999, 0.9999, 1.0001, 1.001})
+                    points.push_back(table.jump_s * f);
+                points.push_back(150.0);
+                points.push_back(400.0);
+                double worst_copula = 0.0, worst_trap = 0.0, worst_far = 0.0;
+                for (const double s : points)
+                {
+                    const double sv = s * h.xi * std::sqrt(dt), V = sv * sv;
+                    // E[int_0^dt sqrt(v_u) du] / dt, u = dt w^2 (the sqrt(u) start is smooth in w).
+                    const double M = integrate(
+                        [&](double w)
+                        { return 2.0 * w * heston_expected_sqrt_variance(V, h.kappa, h.theta, h.xi, dt * w * w); },
+                        0.0, 1.0, 32);
+                    const auto moment = [&](bool sqrt_v)
+                    {
+                        const auto f = [&](double z)
+                        {
+                            double v = V, mean = 0.0, sd = 0.0;
+                            mc::qe_variance_step(h, 1.0, 0.0, 0.0, v, dt, z, mean, sd);
+                            return (sqrt_v ? std::sqrt(std::max(v, 0.0)) : v * z) * inv_sqrt2pi *
+                                   std::exp(-0.5 * z * z);
+                        };
+                        return integrate(f, -12.0, 0.0, 2000) + integrate(f, 0.0, 12.0, 2000);
+                    };
+                    const double copula = h.xi * M * std::sqrt(dt) / ((1.0 + 0.5 * h.kappa * dt) * moment(false));
+                    const double trap = M / (0.5 * (sv + moment(true)));
+                    double c_tab = 0.0, t_tab = 0.0;
+                    table.lookup(V, c_tab, t_tab);
+                    const double ec = std::abs(c_tab / copula - 1.0), et = std::abs(t_tab / trap - 1.0);
+                    if (s <= detail::HhwCouplingTable::kSMax)
+                        worst_copula = std::max(worst_copula, ec), worst_trap = std::max(worst_trap, et);
+                    else
+                        worst_far = std::max({worst_far, ec, et});
+                }
+                std::cout << "[hhw] kappa = " << c.kappa << ", xi = " << c.xi << ", dt = " << dt
+                          << ": switch at s = " << table.jump_s << ", worst relative gap " << worst_copula
+                          << " (copula), " << worst_trap << " (trapezoid), past the table " << worst_far << "\n";
+                EXPECT_LT(worst_copula, c.copula_tol) << "xi=" << c.xi << " dt=" << dt;
+                EXPECT_LT(worst_trap, c.trapezoid_tol) << "xi=" << c.xi << " dt=" << dt;
+                EXPECT_LT(worst_far, 5e-6) << "xi=" << c.xi << " dt=" << dt; // measured 2.4e-6
+            }
+        }
     }
 
     TEST(HestonHullWhite, RefusesWhatItCannotDo)

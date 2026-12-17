@@ -55,8 +55,23 @@ namespace quantModeling
          *    quadratic branch and (1 - p) sqrt(pi / beta) / 2 on the
          *    exponential one.
          *
-         * Both are tabulated on log(1 + s), s = sqrt(V) / (xi sqrt(dt)), 256
-         * cells up to s = 100, linearly interpolated. Past s = 100 (V far
+         * Both are tabulated on log(1 + s / s0), s = sqrt(V) / (xi sqrt(dt)),
+         * s0 = 0.03, 256 cells up to s = 100, linearly interpolated, except
+         * across QE's switch of branch: where psi = s2 / m^2 crosses psi_c
+         * (once, psi falling in V; only when xi^2 / (2 kappa theta) > psi_c)
+         * the law of V' changes with its first two moments kept, so E[V' z_v]
+         * and E sqrt(V') jump: the table keeps both branches' factors at the
+         * switch, and the cell that holds it interpolates between a node and
+         * the limit on s's side. Both choices measured 2026-12-17
+         * against the step itself (QE's map integrated by quadrature,
+         * testHestonHullWhite's CouplingTableMatchesTheOneStepMomentsOfQe):
+         * on log(1 + s) with the switch interpolated, the factors erred by
+         * up to 1.7 % (copula, at the switch) and 5.3 % (trapezoid, s < 0.02,
+         * where it falls from 1.9 to 1.2) on BENCHOP-SLV problem 3, 4.4 % at
+         * xi = 0.5, kappa = 1.5 and 38 % at xi = 2; now 0.023 %, 0.014 %,
+         * 0.006 % and 0.27 %, for the same build time. Prices hardly felt
+         * it: the same paths move by 0.002 at most at dt <= 0.3125 (a 10-year
+         * put near 32, xi = 1 and 2), the states near 0 weighing little. Past s = 100 (V far
          * above xi^2 dt, where v moves by its drift and its noise is a 1/s^2
          * correction) both come in closed form from the mean path m(u) =
          * theta + (V - theta) e^{-kappa u} instead:
@@ -71,8 +86,20 @@ namespace quantModeling
         {
             static constexpr std::size_t kPoints = 256;
             static constexpr double kSMax = 100.0;
+            static constexpr double kS0 = 0.03; ///< the grid's scale in s: cells graded towards 0
+            static constexpr std::size_t kNoJump = static_cast<std::size_t>(-1);
             double inv_scale = 0.0; ///< 1 / (xi sqrt(dt))
             double kappa = 0.0, theta = 0.0, dt = 0.0, ekt = 0.0;
+            double jump_s = -1.0;                             ///< s at QE's switch of branch, or -1 (none on the table)
+            double jump_pos = 0.0;                            ///< its position on the grid
+            std::size_t jump_cell = kNoJump;                  ///< the cell that holds it
+            std::array<double, 2> jump_below{}, jump_above{}; ///< (copula, trapezoid)'s limits at it
+
+            /// A point's position on the grid, log(1 + s / s0) in cell widths.
+            static double grid_pos(double s)
+            {
+                return std::log1p(s / kS0) / std::log1p(kSMax / kS0) * static_cast<double>(kPoints);
+            }
             std::array<double, kPoints + 1> copula{}, trapezoid{};
 
             /// The two factors past the table, from the mean path (see above).
@@ -94,8 +121,25 @@ namespace quantModeling
                 const double s = std::sqrt(v) * inv_scale;
                 if (!(s <= kSMax))
                     return drift_factors(v, copula_out, trapezoid_out);
-                const double pos = std::log1p(s) / std::log1p(kSMax) * static_cast<double>(kPoints);
+                const double pos = grid_pos(s);
                 const std::size_t i = std::min(static_cast<std::size_t>(pos), kPoints - 1);
+                if (i == jump_cell) // never across the switch: to its limit on s's side
+                {
+                    const double x0 = static_cast<double>(i), x1 = x0 + 1.0;
+                    const auto line = [](double xa, double ya, double xb, double yb, double x)
+                    { return xb > xa ? ya + (x - xa) / (xb - xa) * (yb - ya) : ya; };
+                    if (pos < jump_pos)
+                    {
+                        copula_out = line(x0, copula[i], jump_pos, jump_below[0], pos);
+                        trapezoid_out = line(x0, trapezoid[i], jump_pos, jump_below[1], pos);
+                    }
+                    else
+                    {
+                        copula_out = line(jump_pos, jump_above[0], x1, copula[i + 1], pos);
+                        trapezoid_out = line(jump_pos, jump_above[1], x1, trapezoid[i + 1], pos);
+                    }
+                    return;
+                }
                 const double f = pos - static_cast<double>(i);
                 copula_out = copula[i] + f * (copula[i + 1] - copula[i]);
                 trapezoid_out = trapezoid[i] + f * (trapezoid[i + 1] - trapezoid[i]);
@@ -128,11 +172,44 @@ namespace quantModeling
                 tab.theta = th;
                 tab.dt = dt;
                 tab.ekt = ekt;
-                constexpr double inv_sqrt2pi = 0.39894228040143267794;
-                for (std::size_t j = 0; j <= kPoints; ++j)
+                // QE's switch of branch: psi(V) = s2 / m^2 falls in V (its
+                // derivative is -xi^2 ekt^2 (1 - ekt) V / (kappa m^3)), from
+                // xi^2 / (2 kappa theta) at V = 0, so it crosses psi_c once at
+                // most; found by bisection.
+                const auto psi_of = [&](double V)
                 {
-                    const double sv = // sqrt(V), log(1 + s) on a uniform grid
-                        scale * std::expm1(std::log1p(kSMax) * static_cast<double>(j) / static_cast<double>(kPoints));
+                    const double m = th + (V - th) * ekt;
+                    return (V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k)) / (m * m);
+                };
+                if (psi_of(0.0) > mc::qe_psi_c())
+                {
+                    double lo = 0.0, hi = th;
+                    while (psi_of(hi) > mc::qe_psi_c())
+                        hi *= 2.0;
+                    for (int it = 0; it < 200 && hi - lo > 1e-15 * hi; ++it)
+                    {
+                        const double mid = 0.5 * (lo + hi);
+                        (psi_of(mid) > mc::qe_psi_c() ? lo : hi) = mid;
+                    }
+                    const double s_c = std::sqrt(hi) / scale;
+                    if (s_c < kSMax)
+                    {
+                        tab.jump_s = s_c;
+                        tab.jump_pos = grid_pos(s_c);
+                        tab.jump_cell = std::min(static_cast<std::size_t>(tab.jump_pos), kPoints - 1);
+                    }
+                }
+                constexpr double inv_sqrt2pi = 0.39894228040143267794;
+                // The two factors at sqrt(V) = sv, on QE's branch at V, or on
+                // the one asked for (the limits at the switch).
+                enum class Branch
+                {
+                    Auto,
+                    Quadratic,
+                    Exponential
+                };
+                const auto factors = [&](double sv, Branch branch, double &copula_out, double &trapezoid_out)
+                {
                     const double V = sv * sv;
                     // M dt = int_0^dt E sqrt(v_u) du, u = dt w^2.
                     const double M = gl([&](double w)
@@ -143,7 +220,7 @@ namespace quantModeling
                     const double s2 = V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k);
                     const double psi = s2 / (m * m);
                     double cov_z = 0.0, mean_sqrt = 0.0;
-                    if (psi <= mc::qe_psi_c())
+                    if (branch == Branch::Quadratic || (branch == Branch::Auto && psi <= mc::qe_psi_c()))
                     {
                         const double inv = 1.0 / psi;
                         const double b2 = 2.0 * inv - 1.0 + std::sqrt(2.0 * inv) * std::sqrt(2.0 * inv - 1.0);
@@ -167,9 +244,22 @@ namespace quantModeling
                         cov_z = hp / beta;
                         mean_sqrt = (1.0 - p) * 0.5 * std::sqrt(3.14159265358979323846 / beta);
                     }
-                    tab.copula[j] = cov_z > 0.0 ? xi * M * std::sqrt(dt) / ((1.0 + 0.5 * k * dt) * cov_z) : 1.0;
+                    copula_out = cov_z > 0.0 ? xi * M * std::sqrt(dt) / ((1.0 + 0.5 * k * dt) * cov_z) : 1.0;
                     const double trap = 0.5 * (sv + mean_sqrt);
-                    tab.trapezoid[j] = trap > 0.0 ? M / trap : 1.0;
+                    trapezoid_out = trap > 0.0 ? M / trap : 1.0;
+                };
+                for (std::size_t j = 0; j <= kPoints; ++j)
+                {
+                    const double sv = // sqrt(V), log(1 + s / s0) on a uniform grid
+                        scale * kS0 *
+                        std::expm1(std::log1p(kSMax / kS0) * static_cast<double>(j) / static_cast<double>(kPoints));
+                    factors(sv, Branch::Auto, tab.copula[j], tab.trapezoid[j]);
+                }
+                if (tab.jump_cell != kNoJump)
+                {
+                    const double sv = tab.jump_s * scale; // below it psi > psi_c: the exponential branch
+                    factors(sv, Branch::Exponential, tab.jump_below[0], tab.jump_below[1]);
+                    factors(sv, Branch::Quadratic, tab.jump_above[0], tab.jump_above[1]);
                 }
                 return tab;
             }
