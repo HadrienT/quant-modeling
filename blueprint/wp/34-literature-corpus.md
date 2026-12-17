@@ -422,3 +422,40 @@ steps a year), consistent with the dt^3 a step of Var(ln S' | V) above; the Mont
 order. In the template's price: 1.783, 0.832, 0.2335, 0.0664, 0.0177 (exact 2709.969). The engine on the CPU,
 4 million paths: 1.830 +- 0.059 and 1.789 +- 0.052 at 16 (seeds 7, 8), 0.310 +- 0.075 at 64 (seed 7); #505's first measurement (GPU tree,
 2026-12-10) read 2.10.
+
+### § #733: five slow Monte Carlo tests on the CI's CPU (2026-12-17)
+
+The CI's `build-test` job (run 49918684627) spent 143 s on
+`HestonVarianceSwapScriptedOnBroadieJain`, 108 s and 82 s on the two scripted Heston tests of
+`testHestonLiterature` and 195 s and 96 s on two `testLsmDual` tests. Each is now cut without loosening a
+threshold:
+
+- **Broadie-Jain variance swaps** (`testVolDerivativesLiterature`): the question "does QE at daily steps
+  price the exact discrete strike?" goes to the recursion of § #726 on each schedule (bias 0.0177, 0.00455 and
+  0.00054 in the template's price, monthly, weekly, daily, all low), against the bound the three 200,000-path
+  runs used to give it (3 of their standard errors: 2.9, 0.24, 0.040). The Monte Carlo then checks the script
+  route against the recursion at the steps it runs: the monthly and weekly swaps on their own dates (12 and 52
+  steps a year; standard errors 0.59 and 0.071, below the daily-step runs'), the daily one at daily steps on
+  65,536 paths (0.043, against 0.0133 before: the one check that lost resolution).
+- **Scripted Heston on the Pricing route** (`testHestonLiterature`): 200,000 paths instead of 400,000, the
+  scripting page's default and the count of § 7's 300-seed study, which `rqmc_z` rests on. At seed 7 the QE
+  margins read 0.34, 0.70, 0.73 and 0.84 of the 4.45-SE tolerance (0.02 to 0.42 at 400,000); § 7's mean
+  errors over 300 seeds at this count bound any bias far tighter than one run. The Euler test asserts nothing.
+- **Inner controls of the dual** (`testLsmDual`): `LsmDualBound::path_gaps` gives the gap path by path, so the
+  plain and controlled gaps, on the same outer paths and sub-paths, are compared by the standard error of their
+  paired differences (0.0029 and 0.0052 at 300 outer paths, against 0.0032 and 0.0068 in quadrature). The long
+  row (T = 2, 100 dates) keeps the former threshold on 180 outer paths.
+- **The script route's dual bound** (`testLsmDual`): the opt-in plumbing on a 16 x 40 bound (40 sub-paths:
+  enough pairs for the controls' coefficients, which a 16-path bound leaves at zero, so that the control
+  flag's effect shows), the bracket of the daily Bermudan on one 100 x 200 bound instead of two 300 x 200
+  ones: same inner count, so the same upward bias, gap 0.055 +- 0.0075 (0.049 +- 0.0040 before).
+
+| Test | CI before | Server before | Server after |
+|---|---|---|---|
+| `LsmDual.ScriptRouteIsOptIn` | 195 s | 212 s | 25 s |
+| `LsmDual.InnerControlStaysAboveTheBermudanWithASmallerGap` | 96 s | 61 to 87 s | 31 s |
+| `HestonEngines.ScriptedMonteCarloAsTheSitePricesIt` | 108 s | 132 s | 41 s |
+| `HestonEngines.ScriptedEulerBiasAsTheGreeksRunsStepIt` | 82 s | 92 s | 31 s |
+| `VolDerivativesEngines.HestonVarianceSwapScriptedOnBroadieJain` | 143 s | 263 s | 44 s |
+
+(Server: load 35 to 57 on 56 cores, "before" five at once, "after" one at a time.)

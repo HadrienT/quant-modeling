@@ -66,6 +66,13 @@ namespace quantModeling
         /// price).
         double gap = 0.0;
         double gap_std_error = 0.0;
+        /// The gap path by path (outer path p's max_k (Z_k - M_k)), whose
+        /// mean is `gap`. Two bounds of the same product, model and seed run
+        /// on the same outer paths (and the same sub-path draws), so the
+        /// difference of their gaps can be measured path by path, with the
+        /// standard error of the paired differences rather than the two
+        /// errors in quadrature (#733).
+        std::vector<double> path_gaps;
         bool issuer = false;
         int outer_paths = 0;
         int inner_paths = 0;
@@ -553,6 +560,7 @@ namespace quantModeling
         stats(primal, out.primal, out.primal_std_error);
         stats(dual, out.dual, out.dual_std_error);
         stats(gap, out.gap, out.gap_std_error);
+        out.path_gaps = std::move(gap);
         for (std::uint64_t s : subs)
             out.sub_paths += s;
         out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
