@@ -210,17 +210,31 @@ namespace quantModeling
         if (!(band.hi - band.lo > 2e-3))
             throw InvalidInput("calibrate_heston_hull_white: no rho_{S,v} keeps the correlation matrix positive "
                                "semi-definite");
-        if (rates.approximation != HestonHullWhiteApproximation::H1Linear)
+        if (rates.approximation == HestonHullWhiteApproximation::H2)
             return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, rates), settings);
-        // The linear stand-in costs about eight H1-HW evaluations per
-        // characteristic-function call (36 Riccati intervals against a closed
-        // form), and the two fits' optima differ by a few bp of vol at most
-        // (WP 34 "§ #714"): the multi-start search runs on H1-HW, then
-        // Levenberg-Marquardt polishes its winner on the linear stand-in.
-        HullWhiteRatesForEquity h1 = rates;
-        h1.approximation = HestonHullWhiteApproximation::H1;
-        const HestonSurfaceObjective linear(quotes, spot, rate, dividend, cos, rates);
-        return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, h1), settings, &linear);
+        // The multi-start search runs on H1-HW at rho_{v,r} = 0, whose
+        // characteristic function is in closed form, and Levenberg-Marquardt
+        // then polishes its winner on the approximation and rho_{v,r} asked
+        // for, which prices every quote of the result:
+        // - the linear stand-in costs about eight H1-HW evaluations per
+        //   characteristic-function call (36 Riccati intervals against a
+        //   closed form), and the two fits' optima differ by a few bp of vol
+        //   at most (WP 34 "§ #714");
+        // - at rho_{v,r} != 0 H1-HW integrates a time-dependent coefficient
+        //   numerically, 4 to 5 times the closed form's cost, and the optimum
+        //   moves little with rho_{v,r} (SPY: kappa 3.05 -> 3.17, the other
+        //   parameters by under 1 %), so the eight starts need not pay it
+        //   (#746 item 3; measured in WP 34 "§ #746").
+        // The polish starts from the search's winner clamped into its own
+        // rho_{S,v} band, which depends on rho_{v,r}.
+        HullWhiteRatesForEquity scout = rates;
+        scout.approximation = HestonHullWhiteApproximation::H1;
+        scout.rho_variance = 0.0;
+        if (rates.approximation == HestonHullWhiteApproximation::H1 && rates.rho_variance == 0.0)
+            return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, rates), settings);
+        const HestonSurfaceObjective polish(quotes, spot, rate, dividend, cos, rates);
+        return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, scout), settings,
+                         &polish);
     }
 
     namespace
