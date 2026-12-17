@@ -1,11 +1,12 @@
 """Portfolio schemas for the quant desk portfolio manager."""
 
-from datetime import date, datetime
+from datetime import date
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .timestamps import utc_now_iso
 from .xva_schemas import CsaInput, Rating, Sector
 
 # ---------------------------------------------------------------------------
@@ -325,7 +326,7 @@ class Trade(BaseModel):
     price: float
     fees: float = Field(0.0, ge=0.0)
     note: str = ""
-    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+    created_at: str = Field(default_factory=utc_now_iso)
 
     @field_validator("quantity")
     @classmethod
@@ -344,8 +345,8 @@ class Portfolio(BaseModel):
     id: str
     name: str = "Untitled Portfolio"
     owner: str = ""  # username; empty = anonymous / local
-    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
-    updated_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+    created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)
     version: int = 1
     base_currency: Currency = "EUR"
     instruments: List[Instrument] = Field(default_factory=list)

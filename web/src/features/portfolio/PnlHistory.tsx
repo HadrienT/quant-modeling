@@ -21,6 +21,7 @@ export function PnlHistory({ pf }: { pf: Portfolio }) {
 				time: p.date,
 				daily: p.daily_pnl,
 				cumulative: p.cumulative_pnl,
+				since: p.pnl_since,
 			})),
 		[history.data],
 	);

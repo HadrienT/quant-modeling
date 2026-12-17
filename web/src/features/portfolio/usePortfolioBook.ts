@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Portfolio } from "@/shared/api";
 import type { PortfolioRepository } from "@/shared/portfolio";
+import { compareTimestamps } from "@/shared/format";
 import { toast } from "@/shared/ui";
 
 /**
@@ -19,7 +20,7 @@ export function usePortfolioBook(repo: PortfolioRepository) {
 		queryKey: ["portfolio", "list", repo.kind],
 		queryFn: async () =>
 			(await repo.list()).sort((a, b) =>
-				(a.created_at ?? "").localeCompare(b.created_at ?? ""),
+				compareTimestamps(a.created_at, b.created_at),
 			),
 	});
 	const portfolios = list.data ?? [];

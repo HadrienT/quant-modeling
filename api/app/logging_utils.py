@@ -84,6 +84,10 @@ def configure_logging() -> logging.Logger:
 
     api_logger = logging.getLogger(LOGGER_NAME)
     api_logger.setLevel(logging.INFO)
+    # A second setup (tests, reloads) replaces the handlers: close the old
+    # ones, or their log file stays open (a ResourceWarning, #724).
+    for old in api_logger.handlers:
+        old.close()
     api_logger.handlers.clear()
     api_logger.addHandler(handler)
 

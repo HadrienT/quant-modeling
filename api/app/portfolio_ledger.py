@@ -33,6 +33,7 @@ from .portfolio_schemas import (
     Position,
     Trade,
 )
+from .timestamps import parse_timestamp
 
 #: Below this, a quantity is zero (floating residue of partial sales).
 QTY_EPS = 1e-9
@@ -80,8 +81,12 @@ class Holding:
 
 
 def sorted_trades(trades: Iterable[Trade]) -> List[Trade]:
-    """Chronological: by trade date, then by entry order (created_at, id)."""
-    return sorted(trades, key=lambda t: (t.trade_date, t.created_at, t.id))
+    """Chronological: by trade date, then by entry order (created_at, id).
+    `created_at` is compared as an instant, not as a string: naive (before
+    #724), `Z` and `+00:00` stamps are all UTC (timestamps.py)."""
+    return sorted(
+        trades, key=lambda t: (t.trade_date, parse_timestamp(t.created_at), t.id)
+    )
 
 
 def holdings(portfolio: Portfolio, as_of: Optional[date] = None) -> Dict[str, Holding]:
