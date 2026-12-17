@@ -324,8 +324,16 @@ target_compile_options(quantModeling PRIVATE
 )
 
 if(QM_NATIVE_ARCH)
+  # -ffp-contract=off (#741): the host's FMA would let the compiler fuse
+  # a * b + c wherever it sees one, and differently in each inlining
+  # context, so the IR, whose operations round one by one, would stop
+  # giving the bytecode's and the hand-written paths' bits (11 ScriptIr*
+  # tests failed: mc::last_step_black's d1 = log(F/K)/sd + 0.5 sd, the
+  # local-vol grid's Hermite weights, the model steps). Without contraction
+  # every operation rounds as on the baseline ISA, so this build computes
+  # the production's numbers (blueprint/wp/26-performance.md, section #741).
   target_compile_options(quantModeling PUBLIC
-    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-march=native>
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-march=native -ffp-contract=off>
   )
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
   # The baseline ISA, said rather than left to the compiler's default: some
