@@ -140,7 +140,9 @@ function pathLines(m: Measured): Line[] {
 			"Exact: the log-normal transition from one event date to the next, no time step [@glassermanPaths].",
 		hull_white:
 			"Exact: the Gaussian transition of $x$ from one event date to the next, discount factors in closed form [@andersenPiterbarg; @glassermanPaths].",
-		local_vol: `Log-Euler at ${steps} steps a year, the local vol read off the grid at the start of each step. Milstein (strong order 1) is available [@gilesMilstein] but off: on a calibrated grid, steep at the edge of the quoted strikes, it couples the multilevel corrections worse.`,
+		local_vol: /Milstein before the dates/.test(diag)
+			? `Milstein (strong order 1) [@gilesMilstein] on every step that reaches no date, log-Euler on the steps into a date, whose closed forms need a lognormal step; ${steps} steps a year on the coarsest level, plus a step ending at each maturity of the surface, where the local vol jumps in time. The local vol is read at the step's starting spot and its end date.`
+			: `Log-Euler at ${steps} steps a year, the local vol read at the step's starting spot and its end date. The multilevel engine takes Milstein (strong order 1) [@gilesMilstein] on the steps between dates; this plain run does not.`,
 		slv: `The variance by Andersen's quadratic-exponential scheme, martingale-corrected [@andersenQE]; the spot by log-Euler with the leverage held over each step; ${steps} steps a year (on SPY's fit, 64 a year put a one-year put 2 % above 504 a year, 252 within its noise).`,
 		heston: `The variance by Andersen's quadratic-exponential scheme [@andersenQE], ${steps} steps a year and at least 32 over the product's life: nearly exact in law over a long step.`,
 	};

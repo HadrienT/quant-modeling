@@ -436,27 +436,39 @@ namespace quantModeling
       private:
         /// `grid` plus the left column of each of the grid's maturity jumps
         /// (two columns closer than 1e-6 T: build_local_vol_grid's T_i and
-        /// T_i (1 + 1e-9)) strictly inside the product's life, for
+        /// T_i (1 + 1e-9)) inside the product's life, for
         /// set_milstein_before_dates. A step reads sigma_loc at its end, so
         /// the step ending at T_i reads the left column and the next one
-        /// the right: on every level alike. A jump within TIMELINE_EPS of a
-        /// point already there is not added (no date moves): a point just
-        /// before the jump still ends on the left column; one just after it
-        /// leaves that one jump inside a step (a residual for that slice).
+        /// the right: on every level alike.
+        ///
+        /// A jump is added even within TIMELINE_EPS of a point already there
+        /// (#725 item 3): canonical_timeline would merge the two, so the
+        /// points are merged here by hand and only a point on the jump to
+        /// rounding (kOnTheJump) stands for it. Before #725 such a jump was
+        /// left out, and a point up to an hour after it (a date or a step
+        /// point) ended a step that read the right column over its whole
+        /// length while the fine path's sub-steps before the jump read the
+        /// left one: an O(dsigma sqrt h) gap on every level for that slice.
+        /// The extra step is shorter than an hour; event_indices takes the
+        /// closest point, so no date moves.
         TimeLine with_maturity_jumps(const TimeLine &grid) const
         {
+            // Years: 3e-5 s, far below any step and above the rounding of a
+            // date's or a slice's year fraction (~1e-16).
+            constexpr Time kOnTheJump = 1e-12;
             TimeLine out = grid;
             const Time last = timeline_.empty() ? 0.0 : timeline_.back();
             for (std::size_t j = 0; j + 1 < T_grid_.size(); ++j)
             {
                 const Time left = T_grid_[j];
-                if (T_grid_[j + 1] - left > 1e-6 * T_grid_[j + 1] || left <= TIMELINE_EPS || left >= last)
+                if (T_grid_[j + 1] - left > 1e-6 * T_grid_[j + 1] || left <= kOnTheJump || left >= last - kOnTheJump)
                     continue;
-                const auto near = std::lower_bound(grid.begin(), grid.end(), left - TIMELINE_EPS);
-                if (near == grid.end() || *near > left + TIMELINE_EPS)
+                const auto near = std::lower_bound(grid.begin(), grid.end(), left - kOnTheJump);
+                if (near == grid.end() || *near > left + kOnTheJump)
                     out.push_back(left);
             }
-            return canonical_timeline(std::move(out));
+            std::sort(out.begin(), out.end());
+            return out;
         }
 
         /// The grid as the shared step functors take it (path_steps.hpp).

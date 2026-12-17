@@ -290,12 +290,6 @@ namespace quantModeling
     // so it prices the same numbers.
     TEST_F(GpuScriptsTest, MilsteinBeforeTheDatesStepsOnTheGridsMaturityJumps)
     {
-        const Real jump = 0.5 * (1.0 + 1e-9);
-        const std::vector<Real> T{0.25, 0.5, jump, 1.0, 2.0, 5.0};
-        std::vector<Real> grid;
-        for (Real k : kK)
-            for (Real t : T)
-                grid.push_back(0.22 + 0.3 * (100.0 - k) / 100.0 + (t >= jump ? 0.08 : 0.0));
         const std::vector<std::string> scripts = {
             "2027-06-01\n    pays max(spot() - 100, 0)\n",
             "2026-12-01\n    a = spot()\n2027-06-01\n    pays 100 * lastStepDigital(105) + a / 100\n",
@@ -303,16 +297,29 @@ namespace quantModeling
         for (const std::string &source : scripts)
         {
             const ScriptedProduct<Real> product(source, kCtx);
-            LocalVolSimModel<Real> cpu_model(100.0, 0.03, 0.01, kK, T, grid), gpu_model = cpu_model;
-            cpu_model.set_milstein_before_dates(true);
-            gpu_model.set_milstein_before_dates(true);
-            const SimulationMCResult cpu = simulate_script(product, cpu_model, settings(ComputeDevice::Cpu));
-            const SimulationMCResult gpu = simulate_script(product, gpu_model, settings(ComputeDevice::Gpu));
-            ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
-            EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source;
-            cpu_model.init(product.timeline(), product.defline());
-            const TimeLine &t = cpu_model.sim_timeline();
-            EXPECT_TRUE(std::find(t.begin(), t.end(), 0.5) != t.end()) << source;
+            // A jump at 0.5, then (#725 item 3) one half an hour before the
+            // last date: its own step, shorter than TIMELINE_EPS, and the
+            // step into the date with it (lastStepDigital over half an hour).
+            for (const Real left : {0.5, product.timeline().back() - 0.5 * TIMELINE_EPS})
+            {
+                const Real jump = left * (1.0 + 1e-9);
+                const std::vector<Real> T{0.25, left, jump, 2.0, 5.0};
+                std::vector<Real> grid;
+                for (Real k : kK)
+                    for (Real t : T)
+                        grid.push_back(0.22 + 0.3 * (100.0 - k) / 100.0 + (t >= jump ? 0.08 : 0.0));
+                LocalVolSimModel<Real> cpu_model(100.0, 0.03, 0.01, kK, T, grid), gpu_model = cpu_model;
+                cpu_model.set_milstein_before_dates(true);
+                gpu_model.set_milstein_before_dates(true);
+                const SimulationMCResult cpu = simulate_script(product, cpu_model, settings(ComputeDevice::Cpu));
+                const SimulationMCResult gpu = simulate_script(product, gpu_model, settings(ComputeDevice::Gpu));
+                ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
+                EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source << left;
+                cpu_model.init(product.timeline(), product.defline());
+                const TimeLine &t = cpu_model.sim_timeline();
+                EXPECT_TRUE(std::find(t.begin(), t.end(), left) != t.end()) << source << left;
+                EXPECT_EQ(t.back(), product.timeline().back()) << source << left;
+            }
         }
     }
 
