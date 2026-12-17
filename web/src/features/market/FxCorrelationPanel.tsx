@@ -9,44 +9,11 @@ import {
 } from "@/shared/api";
 import { encodeParams } from "@/shared/products";
 import { useNavPages } from "@/shared/session";
-import { Metric, MetricRow } from "@/shared/ui";
+import { Metric, MetricRow, Segmented } from "@/shared/ui";
 import { MarketTickerPicker } from "./MarketTickerPicker";
 
 const WINDOWS = ["1Y", "3Y", "5Y"] as const;
 const FREQS = ["weekly", "daily"] as const;
-
-function Seg<T extends string>({
-	options,
-	value,
-	onChange,
-	label,
-}: {
-	options: readonly T[];
-	value: T;
-	onChange: (v: T) => void;
-	label: string;
-}) {
-	return (
-		<div role="group" aria-label={label} className="flex gap-1">
-			{options.map((o) => (
-				<button
-					key={o}
-					type="button"
-					aria-pressed={o === value}
-					onClick={() => onChange(o)}
-					className={
-						"rounded-sm border px-2 py-0.5 text-xs " +
-						(o === value
-							? "border-accent bg-accent-soft font-semibold text-accent"
-							: "border-control-border text-ink-secondary hover:text-ink")
-					}
-				>
-					{o}
-				</button>
-			))}
-		</div>
-	);
-}
 
 /**
  * Historical correlation of any stored ticker with the FX pair — the ρ of a
@@ -104,15 +71,15 @@ export function FxCorrelationPanel({
 					}}
 					onTicker={setTicker}
 				/>
-				<Seg
+				<Segmented
 					label="Window"
-					options={WINDOWS}
+					options={WINDOWS.map((w) => ({ value: w, label: w }))}
 					value={window}
 					onChange={setWindow}
 				/>
-				<Seg
+				<Segmented
 					label="Returns"
-					options={FREQS}
+					options={FREQS.map((f) => ({ value: f, label: f }))}
 					value={frequency}
 					onChange={setFrequency}
 				/>

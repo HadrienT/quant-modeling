@@ -2,6 +2,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useBacktestStrategy, useBacktestUniverse } from "@/shared/api";
 import {
 	Disclaimer,
+	Segmented,
 	Tabs,
 	TabsContent,
 	TabsList,
@@ -85,19 +86,15 @@ export default function BacktestPage() {
 				</p>
 				<Disclaimer className="mt-1" />
 			</div>
-			<div className="flex gap-1 self-start rounded-md border border-hairline p-0.5">
-				{VIEWS.map(([key, label]) => (
-					<button
-						key={key}
-						type="button"
-						className={`rounded px-3 py-1 text-sm ${section === key ? "bg-accent text-accent-ink" : "text-ink-secondary"}`}
-						onClick={() =>
-							navigate({ search: (prev) => ({ ...prev, view: key }) })
-						}
-					>
-						{label}
-					</button>
-				))}
+			<div className="max-w-full self-start">
+				<Segmented
+					label="Section"
+					options={VIEWS.map(([key, label]) => ({ value: key, label }))}
+					value={section}
+					onChange={(key) =>
+						navigate({ search: (prev) => ({ ...prev, view: key }) })
+					}
+				/>
 			</div>
 			{section === "hedging" ? (
 				<HedgingSection />

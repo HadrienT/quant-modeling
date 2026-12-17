@@ -4,7 +4,7 @@ import {
 	type RateCurrency,
 	useRatesHistory,
 } from "@/shared/api";
-import { Badge, type BadgeProps } from "@/shared/ui";
+import { Badge, type BadgeProps, Segmented } from "@/shared/ui";
 import { PriceSeriesChart } from "@/shared/viz";
 
 const KIND: Record<
@@ -112,23 +112,13 @@ export function ReferenceRatesPanel({
 					</tbody>
 				</table>
 			</div>
-			<div className="flex items-center justify-end gap-1">
-				{YEARS.map((y) => (
-					<button
-						key={y}
-						type="button"
-						aria-pressed={y === years}
-						onClick={() => setYears(y)}
-						className={
-							"rounded-sm border px-2 py-0.5 text-xs " +
-							(y === years
-								? "border-accent bg-accent-soft font-semibold text-accent"
-								: "border-control-border text-ink-secondary hover:text-ink")
-						}
-					>
-						{y}Y
-					</button>
-				))}
+			<div className="flex justify-end">
+				<Segmented
+					label="History"
+					options={YEARS.map((y) => ({ value: y, label: `${y}Y` }))}
+					value={years}
+					onChange={setYears}
+				/>
 			</div>
 			<PriceSeriesChart
 				title={`${label ?? seriesId} — history (% per annum)`}

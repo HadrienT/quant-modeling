@@ -221,7 +221,12 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
    (status, "price depends on" tags, `EventTimeline`) under it.
 9. **Shared pieces**: `EnginePanel` (the framed section with its summary
    header) and `ToggleChip` (variance reduction and any group of independent
-   switches) live in `shared/ui`; never rebuild them in a feature.
+   switches) live in `shared/ui`; never rebuild them in a feature. So does
+   `Segmented`, for every group of exclusive choices on any page (a page's
+   sections, a window, a currency), with an option's `title` or a richer
+   `tooltip`: `tests/discipline.test.ts` fails on a feature that maps
+   options to accent-styled buttons of its own. The engine tabs (item 5)
+   and underlined tab bars (`role="tab"`) are other patterns.
 10. Validation errors sit under their field in `text-critical`, with the reason,
    not a toast.
 
