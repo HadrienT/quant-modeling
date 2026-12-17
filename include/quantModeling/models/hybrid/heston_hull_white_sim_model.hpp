@@ -62,19 +62,21 @@ namespace quantModeling
          * the law of V' changes with its first two moments kept, so E[V' z_v]
          * and E sqrt(V') jump: the table keeps both branches' factors at the
          * switch, and the cell that holds it interpolates between a node and
-         * the limit on s's side. Both choices measured 2026-12-17
-         * against the step itself (QE's map integrated by quadrature,
+         * the limit on s's side. Both choices measured 2026-12-17 against
+         * the step itself (QE's map integrated by quadrature, in
          * testHestonHullWhite's CouplingTableMatchesTheOneStepMomentsOfQe):
          * on log(1 + s) with the switch interpolated, the factors erred by
          * up to 1.7 % (copula, at the switch) and 5.3 % (trapezoid, s < 0.02,
          * where it falls from 1.9 to 1.2) on BENCHOP-SLV problem 3, 4.4 % at
          * xi = 0.5, kappa = 1.5 and 38 % at xi = 2; now 0.023 %, 0.014 %,
          * 0.006 % and 0.27 %, for the same build time. Prices hardly felt
-         * it: the same paths move by 0.002 at most at dt <= 0.3125 (a 10-year
-         * put near 32, xi = 1 and 2), the states near 0 weighing little. Past s = 100 (V far
-         * above xi^2 dt, where v moves by its drift and its noise is a 1/s^2
-         * correction) both come in closed form from the mean path m(u) =
-         * theta + (V - theta) e^{-kappa u} instead:
+         * it: on the same paths a 10-year put near 32 (xi = 1 and 2) moved by
+         * 0.001 at most at dt <= 0.3125, 0.005 at dt = 2.5, the states near 0
+         * weighing little.
+         *
+         * Past s = 100 (V far above xi^2 dt, where v moves by its drift and
+         * its noise is a 1/s^2 correction) both come in closed form from the
+         * mean path m(u) = theta + (V - theta) e^{-kappa u} instead:
          *   int_0^dt sqrt(m(u)) du = sqrt(theta) dt + (2/kappa) (sqrt(V) - sqrt(m(dt))
          *                            + sqrt(theta) ln((sqrt(m(dt)) + sqrt(theta)) / (sqrt(V) + sqrt(theta)))),
          * E sqrt(V') ~ sqrt(m(dt)), and E[V' z_v] ~ sqrt(s2 dt) (QE's
