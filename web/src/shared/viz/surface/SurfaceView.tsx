@@ -106,7 +106,9 @@ export function SurfaceView({
 						</span>
 					)}
 				</figcaption>
-				<div className="flex items-center gap-1">
+				{/* Views and icons need 420 px: on a phone the row scrolls rather
+				    than widening the page (issue 720). */}
+				<div className="flex max-w-full min-w-0 items-center gap-1 overflow-x-auto">
 					{(
 						[
 							["three-quarter", "3/4"],

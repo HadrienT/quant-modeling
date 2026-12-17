@@ -47,7 +47,7 @@ export function FanChart({
 	revealCount?: number;
 	cursor?: number;
 	onCursor?: (index: number) => void;
-	yFormat?: (v: number) => string;
+	yFormat?: (v: number, step: number) => string;
 	height?: number;
 	title?: string;
 	subtitle?: string;

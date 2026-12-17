@@ -1,7 +1,7 @@
 import { Area, Circle, LinePath } from "@visx/shape";
 import { Cartesian } from "../Cartesian";
 import { ChartFrame } from "../ChartFrame";
-import { niceDomain } from "../format";
+import { niceDomain, percentTick } from "../format";
 import { useChartTheme } from "../theme";
 
 export type SmileFitSeries = {
@@ -79,7 +79,7 @@ export function SmileFitChart({
 				yDomain={niceDomain(ys)}
 				xLabel={xLabel}
 				xFormat={xFormat}
-				yFormat={(v) => `${(v * 100).toFixed(1)}%`}
+				yFormat={percentTick}
 				margin={{ top: 12, right: 28, bottom: 34, left: 52 }}
 			>
 				{({ xScale, yScale }) =>

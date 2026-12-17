@@ -2,12 +2,14 @@
  * Where an svg <text> sits in its svg's coordinates, for chart layout tests
  * (jsdom draws nothing, so getBBox is not available): the anchor point
  * (its x, y attributes) carried through its own and its ancestors'
- * translate and rotate transforms, and the total rotation in degrees.
+ * translate and rotate transforms, the total rotation in degrees, and its
+ * text-anchor ("start" when unset, as in svg).
  */
 export function textAnchor(text: Element): {
 	x: number;
 	y: number;
 	rotation: number;
+	anchor: string;
 } {
 	const span = text.tagName.toLowerCase() === "tspan";
 	const owner = span && text.parentElement ? text.parentElement : text;
@@ -48,5 +50,6 @@ export function textAnchor(text: Element): {
 			}
 		}
 	}
-	return { x, y, rotation };
+	const anchor = owner.getAttribute("text-anchor") ?? "start";
+	return { x, y, rotation, anchor };
 }
