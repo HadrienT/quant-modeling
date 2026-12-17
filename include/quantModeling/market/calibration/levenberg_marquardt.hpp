@@ -26,6 +26,11 @@ namespace quantModeling::calibration
         /// enough when the objective is smooth and each call is expensive
         /// (a whole Heston surface).
         bool central_differences = true;
+        /// Threads the finite-difference Jacobian's columns are computed on
+        /// (each column its own objective calls, so the Jacobian is the same
+        /// whatever the count); the objective's residuals() must then be
+        /// safe to call concurrently.
+        std::size_t jacobian_threads = 1;
     };
 
     struct CalibrationReport
@@ -57,6 +62,33 @@ namespace quantModeling::calibration
         const ObjectiveFunction &objective,
         std::vector<Real> initial_params,
         const LevenbergMarquardtSettings &settings = {});
+
+    /// Multi-start Levenberg-Marquardt (#715): every start scouts for a few
+    /// iterations, the best `finalists` by RMSE continue to convergence.
+    struct MultiStartSettings
+    {
+        std::size_t scout_iterations = 10;
+        std::size_t finalists = 2;
+        std::size_t threads = 1; ///< starts run at most this many at a time
+    };
+
+    /**
+     * Levenberg-Marquardt from each of `starts`: a scouting leg of at most
+     * `multi.scout_iterations` iterations per start, then the `multi.finalists`
+     * lowest-RMSE starts continue from where their scouting stopped (a
+     * finalist whose scouting already converged is not run again). The
+     * returned report is the lowest-RMSE finalist's, its `iterations` the
+     * total over both legs of that start (scouting + continuation: every
+     * Jacobian evaluated on its path), and `settings.max_iterations` bounds
+     * that total. `wall_time_seconds` covers the whole search.
+     *
+     * Throws InvalidInput when `starts` is empty.
+     */
+    CalibrationReport multi_start_levenberg_marquardt(
+        const ObjectiveFunction &objective,
+        const std::vector<std::vector<Real>> &starts,
+        const LevenbergMarquardtSettings &settings = {},
+        const MultiStartSettings &multi = {});
 
 } // namespace quantModeling::calibration
 

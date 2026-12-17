@@ -106,7 +106,7 @@ export function HullWhiteFields({
 					to its two-year weekly history (Bouzoubaa &amp; Osseiran 2010,
 					§20.1.1). The variance-rate correlation defaults to 0, as no history
 					of the variance exists; any other value makes the Heston fit
-					approximate (Grzelak &amp; Oosterlee 2011, H1-HW). Heston is then
+					approximate (Grzelak &amp; Oosterlee 2011, H1-HW linear in v). Heston is then
 					fitted to the ticker&apos;s surface under these rates.
 				</p>
 			)}

@@ -3,6 +3,7 @@
 #include "quantModeling/market/calibration/levenberg_marquardt.hpp"
 #include "quantModeling/utils/stats.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -192,6 +193,178 @@ namespace quantModeling::calibration
         ASSERT_EQ(r1.params.size(), r2.params.size());
         EXPECT_DOUBLE_EQ(r1.params[0], r2.params[0]);
         EXPECT_EQ(r1.iterations, r2.iterations);
+    }
+
+    // The finite-difference Jacobian's columns on several threads (#714's
+    // polish): each column is its own objective calls, so the fit is the
+    // same to the bit, central or forward, whatever the thread count.
+    TEST(LevenbergMarquardt, JacobianThreadsLeaveTheFitUnchanged)
+    {
+        LinearFit line;
+        for (int i = 0; i < 40; ++i)
+        {
+            const Real x = 0.1 * static_cast<Real>(i);
+            line.x.push_back(x);
+            line.y.push_back(1.7 * x - 0.4 + 0.05 * std::sin(5.0 * x));
+        }
+        BSVolFit smile;
+        smile.S = 100.0;
+        smile.T = 0.5;
+        smile.r = 0.02;
+        smile.q = 0.01;
+        smile.strikes = {80, 90, 100, 110, 120};
+        for (const Real K : smile.strikes)
+            smile.market_prices.push_back(bs_call_price(smile.S, K, smile.T, smile.r, smile.q, 0.31));
+
+        for (const bool central : {true, false})
+            for (const std::size_t threads : {2u, 3u, 8u})
+            {
+                LevenbergMarquardtSettings one;
+                one.central_differences = central;
+                LevenbergMarquardtSettings many = one;
+                many.jacobian_threads = threads;
+                const auto a1 = levenberg_marquardt(line, {0.0, 0.0}, one);
+                const auto an = levenberg_marquardt(line, {0.0, 0.0}, many);
+                EXPECT_EQ(a1.iterations, an.iterations);
+                EXPECT_EQ(a1.params, an.params);
+                EXPECT_EQ(a1.rmse, an.rmse);
+                const auto b1 = levenberg_marquardt(smile, {0.12}, one);
+                const auto bn = levenberg_marquardt(smile, {0.12}, many);
+                EXPECT_EQ(b1.iterations, bn.iterations);
+                EXPECT_EQ(b1.params, bn.params);
+            }
+    }
+
+    // ── #715: the reported iterations are the Jacobians the optimiser took ──
+    namespace
+    {
+        /// y = a exp(-b x), with an analytic Jacobian that counts its calls:
+        /// Levenberg-Marquardt evaluates exactly one Jacobian per iteration.
+        struct CountingExpFit final : public ObjectiveFunction
+        {
+            std::vector<Real> x, y;
+            mutable std::atomic<std::size_t> jacobians{0};
+
+            CountingExpFit()
+            {
+                for (int i = 0; i < 40; ++i)
+                {
+                    const Real xi = 0.1 * static_cast<Real>(i);
+                    x.push_back(xi);
+                    y.push_back(3.0 * std::exp(-0.7 * xi) + 0.01 * std::sin(7.0 * xi));
+                }
+            }
+            std::size_t num_params() const override { return 2; }
+            std::size_t num_residuals() const override { return x.size(); }
+            std::vector<Real> residuals(const std::vector<Real> &p) const override
+            {
+                std::vector<Real> r(x.size());
+                for (std::size_t i = 0; i < x.size(); ++i)
+                    r[i] = p[0] * std::exp(-p[1] * x[i]) - y[i];
+                return r;
+            }
+            std::vector<Real> jacobian(const std::vector<Real> &p) const override
+            {
+                ++jacobians;
+                std::vector<Real> J(2 * x.size());
+                for (std::size_t i = 0; i < x.size(); ++i)
+                {
+                    const Real e = std::exp(-p[1] * x[i]);
+                    J[2 * i] = e;
+                    J[2 * i + 1] = -p[0] * x[i] * e;
+                }
+                return J;
+            }
+            std::vector<Real> lower_bounds() const override { return {1e-3, 1e-3}; }
+            std::vector<Real> upper_bounds() const override { return {100.0, 20.0}; }
+        };
+
+        LevenbergMarquardtSettings tight()
+        {
+            LevenbergMarquardtSettings s;
+            s.max_iterations = 200;
+            s.gradient_tol = 1e-10;
+            s.cost_tol = 1e-12;
+            s.step_tol = 1e-14;
+            s.initial_lambda = 1e2; // slow first steps: scouting does not finish the fit
+            return s;
+        }
+    } // namespace
+
+    TEST(LevenbergMarquardt, ReportedIterationsAreTheJacobiansEvaluated)
+    {
+        CountingExpFit fit;
+        const CalibrationReport r = levenberg_marquardt(fit, {20.0, 5.0}, tight());
+        EXPECT_GT(r.iterations, 3u);
+        EXPECT_EQ(r.iterations, fit.jacobians.load());
+    }
+
+    TEST(LevenbergMarquardt, MultiStartReportsBothLegsOfTheWinningStart)
+    {
+        // One start: every Jacobian is the winner's. Scouting stops after two
+        // iterations, so the count is scouting plus continuation (#715: the
+        // continuation's alone came back as 1).
+        CountingExpFit fit;
+        MultiStartSettings multi;
+        multi.scout_iterations = 2;
+        multi.finalists = 1;
+        const CalibrationReport r = multi_start_levenberg_marquardt(fit, {{20.0, 5.0}}, tight(), multi);
+        EXPECT_TRUE(r.converged);
+        EXPECT_GT(r.iterations, multi.scout_iterations);
+        EXPECT_EQ(r.iterations, fit.jacobians.load());
+
+        // The whole run in the scouting leg: still every Jacobian taken (a
+        // leg that stops on a step it cannot take at the optimum, unconverged,
+        // gets one more try from a fresh lambda, counted too).
+        CountingExpFit fit2;
+        multi.scout_iterations = 200;
+        const CalibrationReport r2 = multi_start_levenberg_marquardt(fit2, {{20.0, 5.0}}, tight(), multi);
+        EXPECT_EQ(r2.iterations, fit2.jacobians.load());
+        EXPECT_NEAR(r2.params[0], r.params[0], 1e-6);
+        EXPECT_NEAR(r2.params[1], r.params[1], 1e-6);
+    }
+
+    TEST(LevenbergMarquardt, MultiStartIterationBudgetCoversBothLegs)
+    {
+        CountingExpFit fit;
+        LevenbergMarquardtSettings s = tight();
+        s.max_iterations = 5;
+        MultiStartSettings multi;
+        multi.scout_iterations = 2;
+        multi.finalists = 1;
+        const CalibrationReport r = multi_start_levenberg_marquardt(fit, {{20.0, 5.0}}, s, multi);
+        EXPECT_EQ(r.iterations, fit.jacobians.load());
+        EXPECT_LE(r.iterations, s.max_iterations);
+    }
+
+    TEST(LevenbergMarquardt, MultiStartWinnerIsItsStartRunAlone)
+    {
+        // The starts are independent: the winning report, iterations included,
+        // is the one its start gives when it is the only start, and that one's
+        // iterations are the Jacobians counted.
+        const std::vector<std::vector<Real>> starts = {{20.0, 5.0}, {0.5, 0.1}, {8.0, 15.0}, {3.0, 0.7}};
+        MultiStartSettings multi;
+        multi.scout_iterations = 3;
+        multi.finalists = 2;
+        multi.threads = 3;
+        CountingExpFit all;
+        const CalibrationReport winner = multi_start_levenberg_marquardt(all, starts, tight(), multi);
+
+        multi.finalists = 1;
+        bool matched = false;
+        for (const auto &start : starts)
+        {
+            CountingExpFit alone;
+            const CalibrationReport r = multi_start_levenberg_marquardt(alone, {start}, tight(), multi);
+            EXPECT_EQ(r.iterations, alone.jacobians.load());
+            if (r.params == winner.params)
+            {
+                matched = true;
+                EXPECT_EQ(r.iterations, winner.iterations);
+                EXPECT_EQ(r.converged, winner.converged);
+            }
+        }
+        EXPECT_TRUE(matched);
     }
 
 } // namespace quantModeling::calibration

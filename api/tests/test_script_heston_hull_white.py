@@ -112,8 +112,8 @@ def test_without_history_the_default_is_zero_and_says_so(store):
     assert names["rho_spot_rate"].value == 0.0
     assert "no historical estimate" in names["rho_spot_rate"].source
     assert _codes(r)["rho_spot_rate_default"].severity == "warning"
-    assert "H1-HW exact" in names["rho_variance_rate"].source
-    # rho_{v,r} at its default 0: H1-HW is exact, no approximation warning
+    assert "within about 2 bp" in names["rho_variance_rate"].source
+    # both correlations at 0: the approximation is exact, no warning
     assert "rho_variance_approximation" not in _codes(r)
 
 
@@ -145,8 +145,8 @@ def test_a_nonzero_variance_rate_correlation_is_flagged():
     assert heston_hull_white.rho_variance_warning(0.0, 1.0) is None
     mild = heston_hull_white.rho_variance_warning(0.3, 0.4)
     strong = heston_hull_white.rho_variance_warning(0.3, 0.9)
-    assert mild["severity"] == "info" and "90 %" in mild["message"]
-    assert strong["severity"] == "warning" and "75 %" in strong["message"]
+    assert mild["severity"] == "info" and "95 %" in mild["message"]
+    assert strong["severity"] == "warning" and "7 bp" in strong["message"]
     assert "H1-HW" in strong["message"]
 
 
@@ -292,3 +292,28 @@ def test_a_failed_fit_is_reported_not_dropped():
     assert rows[0]["change"] == pytest.approx(-0.2)
     assert "error" in rows[1] and "no fit" in rows[1]["error"]
     assert "change" not in rows[1]
+
+
+def test_the_approximation_warning_needs_both_a_feller_violation_and_a_rate_vol():
+    # Thresholds from WP 34 "§ #714": the linear stand-in is within 2.2 bp of
+    # the Monte Carlo at Feller ratio 0.25 (sigma_r 1 %) and 0.58 (5 %).
+    benchop = {"kappa": 0.5, "theta": 0.04, "xi": 1.0}  # ratio 0.04
+    table41 = {"kappa": 1.2, "theta": 0.06, "xi": 0.5}  # ratio 0.58
+    w = heston_hull_white.approximation_warning(benchop, 0.09)
+    assert w["code"] == "feller_rates_approximation" and w["severity"] == "warning"
+    assert "0.04" in w["message"] and "9.0 %" in w["message"]
+    assert "31 bp" in w["message"]
+    assert heston_hull_white.approximation_warning(benchop, 0.01) is None
+    assert heston_hull_white.approximation_warning(table41, 0.05) is None
+
+
+def test_the_approximation_warning_reaches_the_response(store, monkeypatch):
+    monkeypatch.setattr(heston_hull_white, "FELLER_RATIO_WARNING", math.inf)
+    monkeypatch.setattr(heston_hull_white, "SIGMA_R_WARNING", 0.0)
+    r = pricing_service.price_script(_req())
+    assert _codes(r)["feller_rates_approximation"].severity == "warning"
+
+
+def test_no_approximation_warning_at_the_default_rate_vol(store):
+    r = pricing_service.price_script(_req())
+    assert "feller_rates_approximation" not in _codes(r)
