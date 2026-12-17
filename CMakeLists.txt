@@ -366,6 +366,10 @@ if(QM_BUILD_CLI)
   # Heston-Hull-White, and what each costs a calibration.
   add_executable(qm_heston_hull_white_h2 benchmarks/heston_hull_white_h2.cpp)
   target_link_libraries(qm_heston_hull_white_h2 PRIVATE quantModeling)
+  # Issue #722: the Heston-Hull-White step's weak order by coupled levels,
+  # Rao-Blackwellised given the variance's draws.
+  add_executable(qm_heston_hull_white_order benchmarks/heston_hull_white_order.cpp)
+  target_link_libraries(qm_heston_hull_white_order PRIVATE quantModeling)
   # Issue #494: the scripted Monte Carlo's RQMC standard error over many
   # seeds, against Lewis's exact Heston prices (benchmarks/rqmc_se_study.py).
   add_executable(qm_rqmc_se_study benchmarks/rqmc_se_study.cpp)
