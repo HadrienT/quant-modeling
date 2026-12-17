@@ -38,6 +38,7 @@ namespace quantModeling::mc
         {
             const std::vector<uint32_t> shift = SobolSequence::shifts_for(t.dim, key);
             t.shift.insert(t.shift.end(), shift.begin(), shift.end());
+            t.pad_key.push_back(sobol_pad_key(key));
         }
         if (bridge && layout.covers(dimension))
         {
@@ -120,13 +121,17 @@ namespace quantModeling::mc
         {
             const SobolSequence seq(f.dim);
             f.V.assign(seq.directions().begin(), seq.directions().end());
-            c.V.assign(f.V.begin(), f.V.begin() + 32L * c.dim);
+            c.V.assign(f.V.begin(), f.V.begin() + 32L * sobol_table_dimension(c.dim));
         }
         for (const uint64_t key : keys)
         {
             const std::vector<uint32_t> shift = SobolSequence::shifts_for(f.dim, key);
             f.shift.insert(f.shift.end(), shift.begin(), shift.end());
             c.shift.insert(c.shift.end(), shift.begin(), shift.begin() + c.dim);
+            // The same padding on both grids: coordinate j of point p is the
+            // same uniform for the coarse and the fine path (issue #707).
+            f.pad_key.push_back(sobol_pad_key(key));
+            c.pad_key.push_back(sobol_pad_key(key));
         }
 
         const BridgedGaussians gc(coarse.times, factors, factors);

@@ -11,6 +11,7 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/utils/inverse_normal.hpp"
+#include "quantModeling/utils/philox.hpp"
 #include "quantModeling/utils/rng.hpp"
 #include "quantModeling/utils/sobol_directions.hpp"
 
@@ -185,9 +186,62 @@ namespace quantModeling
     }
 
     /**
-     * @brief Scrambled Sobol low-discrepancy sequence (up to 21 201 dimensions).
+     * @brief The Philox key of a sequence's padding (issue #707): a
+     *        full-avalanche mix (SplitMix64's finaliser) of its scramble
+     *        seed, so that the padding of two replicates, and the padding
+     *        and the plain Philox engine on the same seed, are unrelated
+     *        streams.
+     */
+    QM_HOST_DEVICE inline uint64_t sobol_pad_key(uint64_t scramble_seed)
+    {
+        uint64_t z = scramble_seed ^ 0x9E3779B97F4A7C15ull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    }
+
+    /**
+     * @brief Coordinate `j` of point `point` beyond the Joe-Kuo table
+     *        (j >= sobol_detail::kMaxDimension): a Philox uniform, a pure
+     *        function of (pad key, point, j) -- Owen's padding of a
+     *        low-discrepancy point with independent uniforms (issue #707).
+     *
+     * One Philox call a coordinate (counter (j, tag, point, 0), the tag
+     * keeping it apart from the path counters of philox_uniform), its first
+     * two words as one 52-bit uniform (philox_to_uniform). Integer arithmetic
+     * up to the last conversion: the CPU and the GPU get the same uniform.
+     */
+    QM_HOST_DEVICE inline double sobol_pad_uniform(uint64_t pad_key, uint32_t point, uint32_t j)
+    {
+        const Philox4x32 ctr{{j, 0x50AD0707u, point, 0u}};
+        const Philox4x32 out = philox4x32_10(ctr, static_cast<uint32_t>(pad_key), static_cast<uint32_t>(pad_key >> 32));
+        return philox_to_uniform(out.v[0], out.v[1]);
+    }
+
+    /// The coordinates a sequence of `dimension` coordinates draws from the
+    /// Joe-Kuo table; the others are padding (sobol_pad_uniform).
+    QM_HOST_DEVICE inline int sobol_table_dimension(int dimension)
+    {
+        return dimension < sobol_detail::kMaxDimension ? dimension : sobol_detail::kMaxDimension;
+    }
+
+    /**
+     * @brief Scrambled Sobol low-discrepancy sequence: 21 201 dimensions,
+     *        padded beyond with pseudo-random coordinates.
      *
      * - Direction numbers: Joe-Kuo "new-joe-kuo-6" (good 2-D projections).
+     * - Beyond its 21 201 dimensions (issue #707), coordinate j of point p is
+     *   sobol_pad_uniform(sobol_pad_key(scramble_seed), p, j): Owen's
+     *   padding, a low-discrepancy point completed by independent uniforms.
+     *   Each coordinate stays uniform and each randomised replicate an
+     *   unbiased estimate, its replicates i.i.d. (Glasserman 2003, §5.4,
+     *   glasserman-monte-carlo-methods-financial-engineering); what is lost
+     *   is only the stratification of the padded coordinates, which the
+     *   Brownian bridge makes the finest details of the path (Hok &
+     *   Kucherenko 2021, arxiv-2106.08421, §7; Bianchetti, Kucherenko &
+     *   Scoleri 2015, arxiv-1504.02896: low effective dimension under the
+     *   bridge). A sequence of at most 21 201 dimensions has no padding and
+     *   the same bits as before.
      * - Gray-code generation: one XOR per dimension per point.
      * - Randomization: digital shift (per-dimension XOR mask drawn from a
      *   PCG32 stream). Running B independent shifts gives unbiased RQMC
@@ -200,7 +254,8 @@ namespace quantModeling
     {
       public:
         /**
-         * @param dimension  coordinates per point (1..kMaxDimension)
+         * @param dimension  coordinates per point (>= 1; beyond kMaxDimension,
+         *        padded)
          * @param scramble_seed seed of the digital-shift masks. Two sequences
          *        with different seeds are independent RQMC replicates.
          * @param owen randomise by Owen's scrambling (owen_scramble), seeded by
@@ -210,13 +265,13 @@ namespace quantModeling
          */
         explicit SobolSequence(int dimension, uint64_t scramble_seed = 0, bool owen = false,
                                bool owen_nested = false)
-            : owen_(owen), owen_nested_(owen_nested), dim_(dimension), v_(static_cast<size_t>(dimension) * kBits), x_(static_cast<size_t>(dimension), 0u), shift_(static_cast<size_t>(dimension), 0u)
+            : owen_(owen), owen_nested_(owen_nested), dim_(dimension), table_dim_(sobol_table_dimension(dimension)), pad_key_(sobol_pad_key(scramble_seed))
         {
-            if (dimension < 1 || dimension > sobol_detail::kMaxDimension)
-                throw InvalidInput("SobolSequence: dimension out of range [1, " +
-                                   std::to_string(sobol_detail::kMaxDimension) + "]");
-
-            for (int d = 0; d < dim_; ++d)
+            if (dimension < 1)
+                throw InvalidInput("SobolSequence: dimension must be at least 1");
+            v_.assign(static_cast<size_t>(table_dim_) * kBits, 0u);
+            x_.assign(static_cast<size_t>(table_dim_), 0u);
+            for (int d = 0; d < table_dim_; ++d)
                 init_directions(d, &v_[static_cast<size_t>(d) * kBits]);
 
             shift_ = shifts_for(dim_, scramble_seed);
@@ -236,10 +291,15 @@ namespace quantModeling
         }
 
         int dimension() const { return dim_; }
+        /// The coordinates drawn from the Joe-Kuo table (the others padded).
+        int table_dimension() const { return table_dim_; }
+        /// The Philox key of the padded coordinates (sobol_pad_uniform).
+        uint64_t pad_key() const { return pad_key_; }
 
-        /// Direction integers, 32 per dimension (dimension-major), and the
-        /// digital-shift masks: what a GPU kernel needs to compute any
-        /// point with sobol_point_bits() / sobol_to_uniform().
+        /// Direction integers, 32 per table dimension (dimension-major), and
+        /// the digital-shift masks (one per coordinate, the padded ones
+        /// unused): what a GPU kernel needs to compute any point with
+        /// sobol_point_bits() / sobol_to_uniform().
         std::span<const uint32_t> directions() const { return v_; }
         std::span<const uint32_t> shifts() const { return shift_; }
 
@@ -257,15 +317,17 @@ namespace quantModeling
             if (index_ > 0)
             {
                 const int c = std::countr_zero(index_);
-                for (int d = 0; d < dim_; ++d)
+                for (int d = 0; d < table_dim_; ++d)
                     x_[static_cast<size_t>(d)] ^= v_[static_cast<size_t>(d) * kBits + static_cast<size_t>(c)];
             }
-            ++index_;
-            for (int d = 0; d < dim_; ++d)
+            const uint32_t point = index_++;
+            for (int d = 0; d < table_dim_; ++d)
             {
                 const uint32_t u = sobol_randomise(x_[static_cast<size_t>(d)], shift_[static_cast<size_t>(d)], owen_, owen_nested_);
                 out[static_cast<size_t>(d)] = (static_cast<double>(u) + 0.5) * inv;
             }
+            for (int d = table_dim_; d < dim_; ++d)
+                out[static_cast<size_t>(d)] = sobol_pad_uniform(pad_key_, point, static_cast<uint32_t>(d));
         }
 
         /**
@@ -287,7 +349,7 @@ namespace quantModeling
          */
         void skip_to(std::uint32_t n)
         {
-            for (int d = 0; d < dim_; ++d)
+            for (int d = 0; d < table_dim_; ++d)
             {
                 uint32_t x = 0;
                 if (n > 0)
@@ -346,6 +408,8 @@ namespace quantModeling
         bool owen_ = false;
         bool owen_nested_ = false;
         int dim_;
+        int table_dim_;               // coordinates from the table; the rest padded
+        uint64_t pad_key_;            // Philox key of the padding
         std::vector<uint32_t> v_;     // direction integers, v_[d * 32 + k]
         std::vector<uint32_t> x_;     // current Gray-code state per dimension
         std::vector<uint32_t> shift_; // digital-shift masks

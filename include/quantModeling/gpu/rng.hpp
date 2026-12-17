@@ -24,7 +24,8 @@ namespace quantModeling::gpu
 
     /// SobolSequence(dim, scramble_seed)'s uniforms for points first_point ..
     /// first_point + n_points - 1, computed on the device from the host's
-    /// direction integers and shifts (sobol_point_bits), row-major by point.
+    /// direction integers and shifts (sobol_point_bits), row-major by point;
+    /// past 21 201 dimensions, its padding (sobol_pad_uniform, issue #707).
     std::vector<double> sobol_uniforms(int dim, uint64_t scramble_seed, uint32_t first_point, uint32_t n_points,
                                        int device = 0);
 

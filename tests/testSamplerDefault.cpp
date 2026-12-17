@@ -72,8 +72,10 @@ namespace quantModeling
         EXPECT_TRUE(says(r.diagnostics, "Sobol")) << r.diagnostics;
     }
 
-    // A path of more draws than Sobol's dimensions: pseudo-random, said.
-    TEST(SamplerDefault, BeyondSobolsDimensionsThePathRunsPseudoRandom)
+    // A path of more draws than the Joe-Kuo table's 21 201 dimensions stays
+    // Sobol RQMC, its points padded with Philox (issue #707): no silent
+    // switch to a pseudo-random stream any more.
+    TEST(SamplerDefault, BeyondSobolsDimensionsThePathStaysSobol)
     {
         // Three assets, daily for 30 years: about 3 x 7 800 > 21 201 draws.
         const std::string script = "schedule(2026-06-02, 2056-06-01, 1D, TARGET, F)\n"
@@ -90,8 +92,8 @@ namespace quantModeling
         PricingSettings s;
         s.mc_paths = 64;
         const SimulationMCResult r = simulate_script(product, *model, s);
-        EXPECT_TRUE(says(r.diagnostics, "pseudo-random:")) << r.diagnostics;
-        EXPECT_TRUE(says(r.diagnostics, "Sobol dimensions")) << r.diagnostics;
+        EXPECT_TRUE(says(r.diagnostics, "Sobol RQMC")) << r.diagnostics;
+        EXPECT_FALSE(says(r.diagnostics, "pseudo-random")) << r.diagnostics;
     }
 
 } // namespace quantModeling

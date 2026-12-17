@@ -702,15 +702,47 @@ namespace quantModeling
         EXPECT_GT(slope, -1.5);
     }
 
-    TEST(Mlmc, MultilevelQmcRefusesWhatSobolCannotDraw)
+    // Past the Joe-Kuo table's 21 201 dimensions (issue #707) a multilevel
+    // QMC level is no longer refused: its points are padded with Philox,
+    // the same uniforms for the coarse and the fine grid of a level, so the
+    // two paths stay one Brownian path. 11 000 coarse steps, two factors:
+    // 22 000 coarse and 44 000 fine coordinates, both past the table.
+    TEST(Mlmc, CoupledSobolTablesPastTheTableStillCouple)
     {
-        ScriptedProduct<Real> product(kCall, ctx());
-        ScriptModelSpec spec = local_vol(false);
-        spec.max_dt = 1.0 / 30000.0; // level 0 alone draws 30 000 numbers a path
-        auto m = make_script_model<Real>(spec);
-        MlqmcSettings s;
-        s.eps = 0.1;
-        EXPECT_THROW(simulate_mlqmc(product, *m, s), InvalidInput);
+        BrownianLayout coarse{{}, 2, 2}, fine{{}, 2, 2};
+        constexpr std::size_t nc = 11000;
+        Time prev = 0.0;
+        for (std::size_t s = 1; s <= nc; ++s)
+        {
+            const Time t = 15.0 * static_cast<double>(s) / nc;
+            coarse.times.push_back(t);
+            fine.times.push_back(0.5 * (prev + t));
+            fine.times.push_back(t);
+            prev = t;
+        }
+        const std::vector<uint64_t> keys{21, 22};
+        const mc::CoupledSobolTables t = mc::coupled_sobol_tables(fine, coarse, keys);
+        const std::size_t nf = fine.times.size();
+        ASSERT_GT(t.coarse.dim, sobol_detail::kMaxDimension);
+        std::vector<double> zf(2 * nf), zc(2 * nc), pt(2 * nf);
+        for (uint64_t b = 0; b < keys.size(); ++b)
+            for (uint32_t p = 0; p < 6; ++p)
+            {
+                mc::sobol_bridged_gaussians(t.fine.view(), b, p, pt.data(), 1, zf.data(), 1);
+                mc::sobol_bridged_gaussians(t.coarse.view(), b, p, pt.data(), 1, zc.data(), 1);
+                Time t0 = 0.0;
+                for (std::size_t s = 0; s < nc; ++s)
+                {
+                    const Time tm = fine.times[2 * s], t1 = fine.times[2 * s + 1];
+                    for (std::size_t f = 0; f < 2; ++f)
+                        ASSERT_NEAR(zc[2 * s + f] * std::sqrt(t1 - t0),
+                                    zf[2 * (2 * s) + f] * std::sqrt(tm - t0) +
+                                        zf[2 * (2 * s + 1) + f] * std::sqrt(t1 - tm),
+                                    1e-12)
+                            << "replicate " << b << " point " << p << " step " << s;
+                    t0 = t1;
+                }
+            }
     }
 
     TEST(Mlmc, TheBiasTestReadsTheLastThreeCorrections)

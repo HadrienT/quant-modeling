@@ -252,6 +252,13 @@ namespace quantModeling::gpu
 
         /// What a request's draws need on the device; `blocks_per_launch`
         /// comes back capped by the Sobol scratch the memory allows.
+        /// Scratch vectors of `dim` doubles a Sobol unit needs: its gaussians,
+        /// and its raw point under the principal components only.
+        std::size_t sobol_rows_per_thread(const mc::SobolTables &t)
+        {
+            return t.pca.empty() ? 1u : 2u;
+        }
+
         struct DrawSetup
         {
             UnitDraws draws;
@@ -298,6 +305,7 @@ namespace quantModeling::gpu
                 sv = t.view(); // host pointers, replaced below
                 sv.V = mem.put(t.V);
                 sv.shift = mem.put(t.shift);
+                sv.pad_key = mem.put(t.pad_key);
                 sv.bridge_index = mem.put(t.bridge_index);
                 sv.left_index = mem.put(t.left_index);
                 sv.right_index = mem.put(t.right_index);
@@ -307,7 +315,10 @@ namespace quantModeling::gpu
                 sv.inv_sqrt_dt = mem.put(t.inv_sqrt_dt);
                 sv.pca = t.pca.empty() ? nullptr : mem.put(t.pca);
                 s.replicates = static_cast<uint64_t>(std::max(1, t.replicates));
-                per_block += threads_per_block * 2u * static_cast<std::size_t>(t.dim) * sizeof(double);
+                // dim doubles a thread for its gaussians, and as many for the
+                // raw point under the principal components (UnitDraws::begin).
+                per_block += threads_per_block * sobol_rows_per_thread(t) * static_cast<std::size_t>(t.dim) *
+                             sizeof(double);
             }
             if (per_block > 0)
             {
@@ -359,7 +370,8 @@ namespace quantModeling::gpu
             if (req.sobol)
             {
                 s.draws.rows = static_cast<long>(s.blocks_per_launch * threads_per_block);
-                s.draws.scratch = mem.alloc<double>(static_cast<std::size_t>(s.draws.rows) * 2u *
+                s.draws.scratch = mem.alloc<double>(static_cast<std::size_t>(s.draws.rows) *
+                                                    sobol_rows_per_thread(*req.sobol) *
                                                     static_cast<std::size_t>(req.sobol->dim));
             }
             mem.flush();
