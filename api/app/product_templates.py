@@ -207,6 +207,89 @@ def evaluate(expr: str, names: Mapping[str, float]) -> float:
     return ev(ast.parse(expr, mode="eval"))
 
 
+_TOKEN = re.compile(
+    r"[A-Za-z_][A-Za-z_0-9]*|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|!=|>=|<=|\S"
+)
+_NUMBER = re.compile(r"\d")
+
+
+def self_referencing_flags(script: str) -> List[Tuple[str, str]]:
+    """(flag, condition) for each `if` whose condition tests a flag that one
+    of its branches assigns (#743): `if alive = 1 and spot() >= b then ...
+    alive = 0`. A flag is a variable the script only ever sets to a number.
+
+    Smoothed (fuzzy), a discrete test of a 0 / 1 flag is a degree equal to
+    the flag (DomainProcessor::discrete_band) and the `if` blends what its
+    branches assign with the condition's degree, `and` being a min: the
+    branch that resets the flag removes min(alive, d) * alive instead of
+    d * alive. A path the smoothing half redeemed at one date and well above
+    the level at the next keeps alive * (1 - alive) instead of 0 and goes on
+    paying -- a price bias of the order of the width, not of its square. Written as Savine's smoothed barrier (Modern
+    Computational Finance, 2018, §6.3: payoff = alive * payoff), the flows
+    paid times the flag and the flag reset under the spot's condition alone,
+    the product is the same and the smoothing exact to the second order.
+    """
+    tokens = _TOKEN.findall(re.sub(r"#[^\n]*", "", script))
+    lowered = [t.lower() for t in tokens]
+    # the flags: every assignment `x = <number>` (or `x = -<number>`)
+    assigned: Dict[str, bool] = {}
+    depth_cond = False
+    for i, t in enumerate(lowered):
+        if t == "if":
+            depth_cond = True
+        elif t == "then":
+            depth_cond = False
+        elif (
+            not depth_cond
+            and re.match(r"[a-z_]", t)
+            and i + 1 < len(lowered)
+            and lowered[i + 1] == "="
+        ):
+            j = i + 2
+            if j < len(lowered) and lowered[j] == "-":
+                j += 1
+            literal = (
+                j < len(lowered)
+                and _NUMBER.match(lowered[j]) is not None
+                and (j + 1 == len(lowered) or not re.match(r"[-+*/(]", lowered[j + 1]))
+            )
+            assigned[t] = assigned.get(t, True) and literal
+    flags = {v for v, only_numbers in assigned.items() if only_numbers}
+
+    found: List[Tuple[str, str]] = []
+    stack: List[Tuple[set, set, str]] = []  # (tested flags, assigned, condition)
+    cond: Optional[List[str]] = None
+    for i, t in enumerate(lowered):
+        if cond is not None:
+            if t == "then":
+                tested = {
+                    x
+                    for k, x in enumerate(cond)
+                    if x in flags and not (k + 1 < len(cond) and cond[k + 1] == "(")
+                }
+                text = " ".join(tokens[i - len(cond) : i])
+                stack.append((tested, set(), text))
+                cond = None
+            else:
+                cond.append(t)
+            continue
+        if t == "if":
+            cond = []
+        elif t == "endif" and stack:
+            tested, inner, text = stack.pop()
+            found += [(v, text) for v in sorted(tested & inner)]
+            if stack:
+                stack[-1][1].update(inner)
+        elif (
+            stack
+            and i + 1 < len(lowered)
+            and lowered[i + 1] == "="
+            and re.match(r"[a-z_]", t)
+        ):
+            stack[-1][1].add(t)
+    return found
+
+
 def parse(slug: str, text: str) -> Template:
     meta: Dict[str, str] = {}
     sources: List[str] = []
@@ -278,6 +361,17 @@ def parse(slug: str, text: str) -> Template:
                     f"{slug}: on several underlyings, a smoothed condition compares "
                     f"performances (spot(i) / s_i), not `level * s_i`: {cond.strip()}"
                 )
+    # Every library script may run smoothed (its greeks under `# eps:`, or
+    # the Scripting page's fuzzy switch): none may test a flag in the `if`
+    # that resets it (#743)
+    for code in (t.script, *(part for _, part in t.parts)):
+        for flag, cond in self_referencing_flags(code):
+            raise ValueError(
+                f"{slug}: flag '{flag}' is tested in the condition of an `if` that "
+                f"assigns it ({cond}); smoothed, that is a bias of the order of the "
+                f"width: pay the flows times '{flag}' and reset it under the other "
+                "conditions alone (self_referencing_flags)"
+            )
     span = lambda s: (min(_ISO.findall(s)), max(_ISO.findall(s)))  # noqa: E731
     if t.parts_models and not t.parts:
         raise ValueError(f"{slug}: parts-models without parts")

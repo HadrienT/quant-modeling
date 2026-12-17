@@ -7,10 +7,18 @@
 # param: coupon = 0.08 | percent | Coupon per year, % of notional
 # param: autocall = 1.0 | percent | Autocall level, % of the initial level
 # param: protection = 0.6 | percent | Protection barrier at maturity, % of the initial level
-# eps: 0.01
+# eps: 0.05
 # greeks: separate
 #
 # Snowball coupon: the coupon times the number of years at redemption.
+# Each flow is paid times `alive` rather than under `if alive = 1`: the
+# same product, and its smoothed greeks (fuzzy) blend the redeemed and the
+# surviving shares of a path as Savine's smoothed barrier does (alive *
+# payoff, Modern Computational Finance 2018, section 6.3). Tested in its own
+# condition, a fuzzy flag removes min(alive, d) * alive instead of
+# d * alive at a redemption, which kept part of a redeemed path alive: +2.8
+# on the smoothed price at a 1 % width, +0.02 rewritten. Its width,
+# re-measured once rewritten, is 5 % (WP 26, section #743).
 
 2027-01-04
     notional = 1000
@@ -27,16 +35,14 @@
     endIf
 
 2029-01-04
-    if alive = 1 and spot() >= autocall * s0 then
-        pays notional * (1 + 2 * coupon)
+    if spot() >= autocall * s0 then
+        pays alive * notional * (1 + 2 * coupon)
         alive = 0
     endIf
 
 2030-01-04
-    if alive = 1 then
-        if spot() >= autocall * s0 then
-            pays notional * (1 + 3 * coupon)
-        else
-            if spot() < protection * s0 then pays notional * spot() / s0 else pays notional endIf
-        endIf
+    if spot() >= autocall * s0 then
+        pays alive * notional * (1 + 3 * coupon)
+    else
+        if spot() < protection * s0 then pays alive * notional * spot() / s0 else pays alive * notional endIf
     endIf

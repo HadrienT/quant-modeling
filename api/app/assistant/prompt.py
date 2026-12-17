@@ -119,30 +119,26 @@ EXAMPLES: dict[str, str] = {
         "    alive = 1\n"
         "\n"
         "2027-06-10  2027-12-10\n"
-        "    if alive = 1 then\n"
-        "        if spot() >= s0 then\n"
-        "            pays 1000 * (1 + 0.05 * (miss + 1))\n"
-        "            alive = 0\n"
+        "    if spot() >= s0 then\n"
+        "        pays alive * 1000 * (1 + 0.05 * (miss + 1))\n"
+        "        alive = 0\n"
+        "    else\n"
+        "        if spot() >= 0.70 * s0 then\n"
+        "            pays alive * 1000 * 0.05 * (miss + 1)\n"
+        "            miss = 0\n"
         "        else\n"
-        "            if spot() >= 0.70 * s0 then\n"
-        "                pays 1000 * 0.05 * (miss + 1)\n"
-        "                miss = 0\n"
-        "            else\n"
-        "                miss = miss + 1\n"
-        "            endIf\n"
+        "            miss = miss + 1\n"
         "        endIf\n"
         "    endIf\n"
         "\n"
         "2028-06-10\n"
-        "    if alive = 1 then\n"
-        "        if spot() >= s0 then\n"
-        "            pays 1000 * (1 + 0.05 * (miss + 1))\n"
+        "    if spot() >= s0 then\n"
+        "        pays alive * 1000 * (1 + 0.05 * (miss + 1))\n"
+        "    else\n"
+        "        if spot() < 0.60 * s0 then\n"
+        "            pays alive * 1000 * spot() / s0\n"
         "        else\n"
-        "            if spot() < 0.60 * s0 then\n"
-        "                pays 1000 * spot() / s0\n"
-        "            else\n"
-        "                pays 1000\n"
-        "            endIf\n"
+        "            pays alive * 1000\n"
         "        endIf\n"
         "    endIf\n"
     ),
@@ -402,6 +398,11 @@ Semantics you must respect:
   the UI has a "fuzzy" option that smooths them (survivalAbove/Below are
   already smooth). Mention it when you write one, do not emulate it
   in the script.
+- A flag that ends the product (`alive`, `called` by a level): pay each flow
+  times the flag (`pays alive * ...`) and reset it under the level's test
+  alone, never inside an `if alive = 1` that also resets it. The price is the
+  same, and the fuzzy option stays unbiased (a flag tested in the `if` that
+  resets it is a price bias of the order of the smoothing width).
 """
 
 _BEHAVIOUR = """\

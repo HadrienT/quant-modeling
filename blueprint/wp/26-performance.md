@@ -821,7 +821,7 @@ P0, since a displayed figure must be defensible.
       where the widths run; the widths stay.
   - **Chosen** (before -> after, relative):
     - unchanged: accumulator, barrier reverse convertible, corridor
-      variance swap, ladder call 0.3 % joint; athena autocall, one-touch,
+      variance swap, ladder call 0.3 % joint; athena autocall (5 % since § #743), one-touch,
       twin-win 1 % separate (twin-win's 0.3 % would be joint, but its vega
       bias is 6.8 % there); digital call and put 3 % last-step; double
       no-touch 1 % knock-out (its delta is near zero, -5.1 +- 0.2 per 100
@@ -4424,7 +4424,7 @@ on every page request, and by `api/tests/test_multi_asset_smoothing.py`):
   width's square for a correct blend. Now every flow is paid times
   `alive`, as Savine's smoothed barrier multiplies its payoff by `alive`
   (§6.3): -0.005, +0.02, +0.06, +0.45. The same pattern in the one-asset
-  athena autocall: #743 (+2.9 at 1 % against +0.03 rewritten).
+  athena autocall: #743 (+2.9 at 1 % against +0.03 rewritten; fixed in § #743).
 - *Himalaya*: a removed stock's performance was -1000, so a smoothed
   removal moved it by 1000 times its degree. Now `in_i * performance` (0
   for a removed stock, below any remaining one).
@@ -4525,3 +4525,73 @@ to the bit, the autocall's first-order bias gone, the himalaya's info);
 `GpuMultiAssetLocalVolTest.SmoothedLibraryProductsMatchTheTape` (the GPU's
 smoothed price and risks against the CPU tape's, and the second order's
 rows against the tape's bumped risks, within `cpu_gpu_tolerance.hpp`).
+
+## § #743 A flag tested in the `if` that resets it: the athena autocall (2026-12-17)
+
+**Problem.** A fuzzy `if` blends every variable its branches assign with its
+condition's degree; `and` is a min, and the discrete test `alive = 1` of a
+0 / 1 flag interpolates to `alive` (`DomainProcessor::discrete_band`). In the
+athena autocall, `if alive = 1 and spot() >= autocall * s0 then ... alive =
+0` therefore removed `min(alive, d) * alive` instead of `d * alive` at the
+second date: a path half redeemed at the first date and well above the level
+at the second kept `alive (1 - alive)` and went on paying. Smoothed price
+minus hard price, Black-Scholes, spot 100, vol 25 %, 8 paired seeds of 50,000
+paths (one page error 0.12): **+0.86, +2.81, +5.77, +8.90, +15.6** at 0.3,
+1, 2, 3, 5 % -- of the order of the width, as § #721 found on the worst-of
+autocall. The price is the unsmoothed run's (`separate`), but the greeks
+come from the smoothed run and carried the derivative of this bias.
+
+**Fix.** The flows are paid times `alive` and the flag reset under the
+spot's test alone, as Savine's smoothed barrier multiplies its payoff by
+`alive` (*Modern Computational Finance*, 2018, §6.3; kbase
+`savine-modern-computational-finance-aad`). Same product: the hard price is
+unchanged to the bit on the page's four default requests (Black-Scholes,
+local vol, Heston, SLV, on the GPU: 963.2292303356588, 955.2091616061679,
+962.7955403656754, 962.8995658105368) and in `api/tests/test_fuzzy_flags.py`.
+Smoothed minus hard after: **+0.009, +0.020, +0.105, +0.245, +0.70**
+(+- 0.01-0.04) at the same widths, the width's square.
+
+**Width re-measured** (`qm_gpu_fuzzy_eps_bench 16`, §5's surface and rule,
+the product started on the valuation date). Delta rmse / vega bias, % of the
+reference:
+
+| width | 0.1 % | 0.3 % | 1 % | 2 % | 3 % | 4 % | 5 % | 7 % | 10 % | 15 % |
+|---|---|---|---|---|---|---|---|---|---|---|
+| as written | 15.9 / +3.2 | 8.0 / -1.3 | 4.5 / -3.2 | 3.2 / -6.3 | 2.7 / -9.7 | | 2.8 / -16.8 | | | |
+| rewritten | 8.0 / +2.6 | 4.6 / -0.5 | 2.2 / -0.1 | 1.5 / -0.0 | 1.1 / -0.0 | 1.0 / +0.1 | **0.9 / +0.1** | 1.2 / -0.1 | 2.1 / -0.1 | 4.7 / -0.1 |
+
+The old writing's vega bias crossed the 5 % line at 2 %, which had capped
+its width at 1 %; rewritten, the vega bias stays within 0.1 % up to 15 %,
+and the rule's optimum is **5 %** (`# eps: 0.05`, `separate` kept: the
+smoothed price there is +0.70, 5.7 page errors under Black-Scholes).
+
+**The page, before -> after** (default requests, seed 1, risks per unit of
+the risk factor; error of one run in brackets):
+
+| request | delta | other first-order risks |
+|---|---|---|
+| Black-Scholes | 0.468 (0.021) -> 0.497 (0.001) | vega -557 -> -539, rho -892 -> -876 |
+| local vol | 0.948 (0.082) -> 0.857 (0.021) | rho -680 -> -675 |
+| Heston | 0.317 (0.025) -> 0.372 (0.007) | v0 -210 -> -190, kappa -4.44 -> -3.94, theta -829 -> -780 |
+| SLV | 0.343 (0.027) -> 0.376 (0.005) | v0 -220 -> -208, theta -805 -> -768, rho -6.8 -> -9.4 |
+
+The deltas move by 6 to 17 %, one to two of their former errors, and their
+errors fall four- to twentyfold (the wider width).
+
+**The library swept.** `product_templates.self_referencing_flags` finds, in
+a script, a flag (a variable only ever set to a number) tested in the
+condition of an `if` that assigns it, nested `if`s included. Over the 57
+library scripts and their parts it found the athena only (the worst-of
+autocall was rewritten in § #721); `parse` now refuses a template that has
+it, so it cannot come back. The scripting assistant's memory-coupon autocall
+example had it too: rewritten the same way, and its prompt says to pay a
+flag's flows times the flag. (Its issuer-callable note keeps `if called = 0`:
+`called` is set under `call()`, a crisp decision in fuzzy mode, so it never
+blends.) A measured guard over the whole library (|smoothed - hard| < k
+page errors under Black-Scholes) was not taken: at their chosen widths the
+second-order bias of several `separate` products is 4 to 7 page errors
+(one-touch +0.61, twin-win -1.67, range accrual -0.11, worst-of reverse
+convertible -1.48, worst-of autocall at 5 % +1.33; their prices are the
+unsmoothed run's), so k would have to be about 8, a weak guard where the
+syntactic check is exact. The Scripting page's own scripts are not checked
+(the fuzzy switch on a user's script): #752.
