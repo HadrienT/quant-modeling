@@ -418,21 +418,53 @@ class PurgedCv(BaseModel):
     chosen: list[int]
 
 
+class DeflatedLedger(BaseModel):
+    """The family's trial ledger as the deflated Sharpe ratio read it: the
+    counts behind its columns (see blueprint/wp/24-backtest.md)."""
+
+    family_id: str
+    #: Every row of the family up to `up_to`, failed runs and this grid's
+    #: columns included.
+    recorded: int
+    #: Failed runs: counted in the family, without returns, so without a
+    #: Sharpe ratio to select or to spread (no column).
+    failed: int
+    #: Completed runs whose series does not cover every date of the grid.
+    not_aligned: int
+    #: Completed runs equal to the bit to another column on the grid's dates.
+    duplicates: int
+    #: The last row read (this grid's last column): a replay reads the same.
+    up_to: int
+
+
 class DeflatedSharpe(BaseModel):
-    #: Index into the request's grid; None when the best is a configuration of
-    #: the journal (then `best_description` says which).
+    #: Index into the request's grid; None when the best is a trial counted
+    #: from elsewhere (then `best_description` says which).
     best: Optional[int]
     best_description: str
     sharpe: Optional[float]
     expected_maximum: Optional[float]
     sharpe_deviation: Optional[float]
-    #: Every configuration counted: the request's grid and the journal's.
+    #: N, every column of the table: `grid_trials` + `journal_trials` +
+    #: `family_trials`.
     trials: int
     deflated_sharpe_ratio: Optional[float]
-    #: Configurations tried before on this universe and period (the audit
-    #: trail's backtest.run events), not in the request's grid.
+    #: Where the columns other than the grid's come from: `family` (the
+    #: research family's trial ledger, issue #737) or `journal` (outside a
+    #: family: the configurations tried before on this universe and period,
+    #: read from the audit trail's backtest.run events and run again).
+    source: Literal["family", "journal"] = "journal"
+    #: Columns of this request's grid (in a family, its distinct ones that no
+    #: earlier trial already holds).
+    grid_trials: int = 0
+    #: Columns from the audit-trail journal (0 in a family).
     journal_trials: int = 0
-    #: How the journal was read, in words (or why it could not be).
+    #: Columns from earlier trials of the family (0 outside one).
+    family_trials: int = 0
+    #: In a family: the ledger's counts.
+    ledger: Optional[DeflatedLedger] = None
+    #: What was counted and from where, in words (or why the journal could not
+    #: be read).
     journal: str = ""
 
 

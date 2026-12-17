@@ -224,6 +224,14 @@ def replay(event: dict[str, Any]) -> BacktestReplayResponse:
         response = report.run_report(
             req, family.replay_trials(body["family_id"], int(body["trial_ids"][0]))
         )
+    elif kind == "validation" and body.get("family_id") and body.get("trial_ids"):
+        # The deflated Sharpe ratio counted the family's ledger up to the
+        # grid's last row (issue #737): read it as it was, recording nothing.
+        from . import family
+
+        response = engine.run_validation(
+            req, family.replay_validation(body["family_id"], body["trial_ids"])
+        )
     else:
         response = run(req)
 

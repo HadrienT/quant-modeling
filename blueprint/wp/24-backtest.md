@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -131,7 +131,7 @@ page's family selector is left to issue #736.
   art. 17); the account export carries the families and their rows (art. 15),
   and the privacy page says so.
 - **One row per run**, failed runs included: `POST /api/backtest/strategy`,
-  `/report` and `/validation` take `?family=<id>` (sign-in required, checked
+  `/script` (§ #737), `/report` and `/validation` take `?family=<id>` (sign-in required, checked
   before the run: 401, 404, 409 when closed). A row holds the kind, the status,
   the strategy fingerprint, the script it was computed from, the request and
   its hash, the requested window, the series digest (or the error), the
@@ -156,6 +156,54 @@ page's family selector is left to issue #736.
   fields of the producer's payload, version 1). A failed run has a ledger row
   and no event: the platform-side check that rows and events agree is
   HadrienT/quant-platform#24.
+
+## § #737 — The validation's deflated Sharpe ratio counts the family
+
+**Status:** Done (issue #737). The audit-trail journal stays for a
+validation run outside a family; dropping it waits for the page to always run
+in a family (issue #736).
+
+- **What is counted.** Bailey and López de Prado (2014, eq. 2; kbase
+  `bailey-lopezdeprado-2014-deflated-sharpe-ratio`) deflate the best Sharpe
+  ratio by SR₀ = √V[{SR_n}] ((1 − γ) Z⁻¹[1 − 1/N] + γ Z⁻¹[1 − 1/(Ne)]): N the
+  number of trials, V the variance of their Sharpe ratios, both on the
+  selected strategy's sample. The engine's `deflated_sharpe(table)` takes
+  them from the table, one column per trial (ADR-014: it computes no count).
+  In a family (`POST /api/backtest/validation?family=`), the table is
+  `family.validation_trials()`: the grid's columns, just recorded, and every
+  earlier completed trial of the family whose series covers the grid's dates,
+  cut to them, as the report's table (§ #623). The journal is not read, so
+  the audit database reader is not needed, nothing is run again, and nothing
+  is bounded at 96 configurations.
+- **What is counted apart.** A failed run is a row of the family (ADR-014)
+  without returns: no Sharpe ratio was seen, so none was selected and none
+  spreads V; it has no column and is counted in `deflated_sharpe.ledger`
+  (`failed`). So are runs on a window that does not cover the grid's dates
+  (`not_aligned`: their Sharpe ratios are on another sample) and runs equal
+  to the bit to another column (`duplicates`: the same test twice; a grid run
+  again leaves N unchanged). The engine's `effective_trials` (B15, in the
+  report) goes further, by clustering correlated trials.
+- **The response.** `deflated_sharpe.source` is `family` or `journal`;
+  `grid_trials`, `family_trials` and `journal_trials` add up to `trials`;
+  `journal` says in a sentence what was counted and from where, in both
+  cases. The table's fingerprint enters the data fingerprints (`trials`, in
+  place of `journal`). A best column that is an earlier trial has `best`
+  null and is named by its script's title and its ledger row.
+- **Replay.** The `backtest.run` event carries the grid's `trial_ids`;
+  the replay reads the ledger up to the last of them (append-only, so the
+  same rows), records nothing, and reproduces the figures after later trials
+  and after the family is closed.
+- **Script runs.** `POST /api/backtest/script?family=` (issue #622's route)
+  records one trial, named by the engine's fingerprint of the script
+  (`validate_strategy`); a configuration's script has the same fingerprint,
+  and the same returns to the bit (B11 §7), so the validation counts the two
+  runs once. A script that does not parse names no strategy and is not
+  recorded; a valid script that fails afterwards is a failed trial.
+- **Tests.** `api/tests/test_backtest_validation_family.py`: the ledger's
+  counts against a table rebuilt from the ledger and handed to the engine
+  (equal to the bit), SR₀ against eq. 2 (4.4e-16 relative measured, bound
+  1e-14), failed and misaligned runs, a grid run twice, a closed family, the
+  replay, a script run.
 
 ## 2. Ce que ce dépôt doit faire (lot B8)
 

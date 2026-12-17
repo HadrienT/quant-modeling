@@ -2413,6 +2413,25 @@ export interface components {
              */
             last: string;
         };
+        /**
+         * DeflatedLedger
+         * @description The family's trial ledger as the deflated Sharpe ratio read it: the
+         *     counts behind its columns (see blueprint/wp/24-backtest.md).
+         */
+        DeflatedLedger: {
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Recorded */
+            recorded: number;
+            /** Up To */
+            up_to: number;
+        };
         /** DeflatedSharpe */
         DeflatedSharpe: {
             /** Best */
@@ -2424,6 +2443,16 @@ export interface components {
             /** Expected Maximum */
             expected_maximum: number | null;
             /**
+             * Family Trials
+             * @default 0
+             */
+            family_trials: number;
+            /**
+             * Grid Trials
+             * @default 0
+             */
+            grid_trials: number;
+            /**
              * Journal
              * @default
              */
@@ -2433,10 +2462,17 @@ export interface components {
              * @default 0
              */
             journal_trials: number;
+            ledger?: components["schemas"]["DeflatedLedger"] | null;
             /** Sharpe */
             sharpe: number | null;
             /** Sharpe Deviation */
             sharpe_deviation: number | null;
+            /**
+             * Source
+             * @default journal
+             * @enum {string}
+             */
+            source: "family" | "journal";
             /** Trials */
             trials: number;
         };
@@ -9825,8 +9861,13 @@ export interface operations {
     };
     backtest_script: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9844,6 +9885,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StrategyScriptResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {

@@ -24,9 +24,10 @@ GET  /api/backtest/families/{id}            one, with its trial count
 GET  /api/backtest/families/{id}/trials     its rows of the trial ledger
 POST /api/backtest/families/{id}/close      close it: no new trial, nothing removed
 
-The strategy, report and validation routes take `?family=<id>`: the run is
-then recorded in the trial ledger (issue #623, `backtest/ledger.py`), failed
-or not, and the report receives the table of every trial of the family.
+The strategy, script, report and validation routes take `?family=<id>`: the
+run is then recorded in the trial ledger (issue #623, `backtest/ledger.py`),
+failed or not; the report receives the table of every trial of the family,
+and the validation's deflated Sharpe ratio counts it (issue #737).
 
 It validates, reads, calls the `quantbacktest` wheel and returns: the engine
 lives in the quant-backtest repository and nothing is computed here
@@ -142,11 +143,18 @@ async def backtest_strategy(
     return response
 
 
-@router.post("/script", response_model=script.StrategyScriptResponse, responses=_ERRORS)
+@router.post(
+    "/script",
+    response_model=script.StrategyScriptResponse,
+    responses={**_ERRORS, **_FAMILY_ERRORS},
+)
 async def backtest_script(
     req: script.StrategyScriptRequest,
+    family_id: Optional[str] = FamilyQuery,
+    user: Optional[str] = Depends(optional_user),
 ) -> script.StrategyScriptResponse:
-    response = await _guarded(script.run_script, req)
+    found = _family(family_id, user)
+    response = await _guarded(family.run_script, req, found)
     emit(record.EVENT_TYPE, record.payload("script", req, response))
     return response
 

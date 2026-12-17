@@ -1939,6 +1939,45 @@
         "title": "DataRead",
         "type": "object"
       },
+      "DeflatedLedger": {
+        "description": "The family's trial ledger as the deflated Sharpe ratio read it: the\ncounts behind its columns (see blueprint/wp/24-backtest.md).",
+        "properties": {
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "family_id": {
+            "title": "Family Id",
+            "type": "string"
+          },
+          "not_aligned": {
+            "title": "Not Aligned",
+            "type": "integer"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "up_to": {
+            "title": "Up To",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "family_id",
+          "recorded",
+          "failed",
+          "not_aligned",
+          "duplicates",
+          "up_to"
+        ],
+        "title": "DeflatedLedger",
+        "type": "object"
+      },
       "DeflatedSharpe": {
         "properties": {
           "best": {
@@ -1978,6 +2017,16 @@
             ],
             "title": "Expected Maximum"
           },
+          "family_trials": {
+            "default": 0,
+            "title": "Family Trials",
+            "type": "integer"
+          },
+          "grid_trials": {
+            "default": 0,
+            "title": "Grid Trials",
+            "type": "integer"
+          },
           "journal": {
             "default": "",
             "title": "Journal",
@@ -1987,6 +2036,16 @@
             "default": 0,
             "title": "Journal Trials",
             "type": "integer"
+          },
+          "ledger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeflatedLedger"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sharpe": {
             "anyOf": [
@@ -2009,6 +2068,15 @@
               }
             ],
             "title": "Sharpe Deviation"
+          },
+          "source": {
+            "default": "journal",
+            "enum": [
+              "family",
+              "journal"
+            ],
+            "title": "Source",
+            "type": "string"
           },
           "trials": {
             "title": "Trials",
@@ -18829,6 +18897,43 @@
     "/api/backtest/script": {
       "post": {
         "operationId": "backtest_script",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -18849,6 +18954,15 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."

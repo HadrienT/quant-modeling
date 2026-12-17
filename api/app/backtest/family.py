@@ -39,6 +39,7 @@ import quantbacktest as qb
 from ..storage import get_storage
 from ..valuation import value_hash
 from . import engine, report
+from . import script as sc
 from . import ledger as lg
 from . import schemas as s
 
@@ -162,27 +163,47 @@ def forget_owner(username: str) -> bool:
 @dataclass(frozen=True)
 class Table:
     returns: np.ndarray  # periods × columns
+    #: The column of the trial `chosen_id`, -1 when none was asked for.
     chosen: int
     not_aligned: int
     duplicates: int
     failed: int
     recorded: int
+    #: Per column, the ledger rows it holds (several when duplicates), first
+    #: recorded first.
+    column_trials: tuple[tuple[int, ...], ...] = ()
+    #: Per column, the strategy title of its first trial's script.
+    titles: tuple[str, ...] = ()
+
+
+def title(text: str) -> str:
+    """The title a strategy script declares on its first line
+    (`strategy "..."`), or its first line when it declares none."""
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    if first.startswith("strategy"):
+        quoted = first[len("strategy") :].strip()
+        if len(quoted) >= 2 and quoted[0] == quoted[-1] == '"':
+            return quoted[1:-1]
+    return first
 
 
 def table(
     ledger: lg.TrialLedger,
     family_id: str,
     up_to: int,
-    chosen_id: int,
+    chosen_id: Optional[int],
     dates: np.ndarray,
 ) -> Table:
     """The family's trials up to row `up_to`, on the run's `dates` (one per
-    period), and the column of the trial `chosen_id`."""
+    period), and the column of the trial `chosen_id` (None: a validation
+    grid, whose best column the engine picks)."""
     trials = ledger.trials(family_id, up_to=up_to)
     completed = [t for t in trials if t.series_digest is not None]
     stored = ledger.series(sorted({t.series_digest for t in completed}))
     dates = np.asarray(dates, dtype="datetime64[D]")
     columns: list[np.ndarray] = []
+    holders: list[list[int]] = []
+    titles: list[str] = []
     seen: dict[bytes, int] = {}
     chosen = -1
     not_aligned = duplicates = 0
@@ -200,20 +221,25 @@ def table(
         if key in seen:
             duplicates += 1
             index = seen[key]
+            holders[index].append(t.id)
         else:
             index = seen[key] = len(columns)
             columns.append(column)
+            holders.append([t.id])
+            titles.append(title(t.script))
         if t.id == chosen_id:
             chosen = index
-    if chosen < 0:
+    if chosen_id is not None and chosen < 0:
         raise RuntimeError(f"trial {chosen_id} is not in the family's ledger")
     return Table(
-        returns=np.column_stack(columns),
+        returns=(np.column_stack(columns) if columns else np.empty((len(dates), 0))),
         chosen=chosen,
         not_aligned=not_aligned,
         duplicates=duplicates,
         failed=len(trials) - len(completed),
         recorded=len(trials),
+        column_trials=tuple(tuple(h) for h in holders),
+        titles=tuple(titles),
     )
 
 
@@ -318,16 +344,150 @@ def run_strategy(
     return response
 
 
+def _script_trial(
+    req: sc.StrategyScriptRequest,
+    fingerprint: str,
+    dates: Optional[np.ndarray] = None,
+    returns: Optional[np.ndarray] = None,
+    error: Optional[str] = None,
+) -> lg.NewTrial:
+    request = req.model_dump(mode="json")
+    return lg.NewTrial(
+        kind="script",
+        strategy_fingerprint=fingerprint,
+        script=req.script,
+        request_hash=value_hash(request),
+        request=request,
+        window_start=req.start,
+        window_end=req.end,
+        dates=dates,
+        returns=returns,
+        error=error,
+    )
+
+
+def run_script(
+    req: sc.StrategyScriptRequest, family: Optional[lg.Family]
+) -> sc.StrategyScriptResponse:
+    """A strategy script run in a family: one trial, named by the engine's
+    fingerprint of the script (`validate_strategy`, B11 §5), the identity a
+    configuration's script has too, so the family's deflated Sharpe ratio
+    and report count it beside the configurations (issue #737).
+
+    A script the engine does not parse has no fingerprint: it names no
+    strategy, nothing ran, and it is not recorded (the page shows the
+    located errors to fix). A valid script that fails afterwards (refused by
+    this page, missing data, an engine error) is a failed trial, as a
+    configuration's failed run is (ADR-014)."""
+    if family is None:
+        return sc.run_script(req)
+    checked = sc.validate(req.script)
+    if not checked["ok"]:
+        return sc.run_script(req)  # raises the located errors
+    fingerprint = str(checked["fingerprint"])
+    ledger = lg.get_ledger()
+    try:
+        response = sc.run_script(req)
+    except Exception as exc:
+        try:
+            ledger.record(
+                family.id,
+                family.owner,
+                [_script_trial(req, fingerprint, error=str(exc) or type(exc).__name__)],
+            )
+        except lg.LedgerError:
+            pass
+        raise
+    dates, returns = _strategy_returns(response)
+    ids = ledger.record(
+        family.id, family.owner, [_script_trial(req, fingerprint, dates, returns)]
+    )
+    response.family = _family_run(ledger, family.id, ids)
+    return response
+
+
+def validation_trials(
+    ledger: lg.TrialLedger,
+    family_id: str,
+    run_ids: list[int],
+    dates: np.ndarray,
+) -> engine.TrialTable:
+    """The table a validation grid's deflated Sharpe ratio counts in a family
+    (issue #737): every completed trial of the family up to the grid's last
+    row, on the grid's dates, the grid's own columns among them.
+
+    Bailey and López de Prado (2014, eq. 2) deflate the best Sharpe ratio by
+    the expected maximum of N trials of no skill, which grows with N and with
+    V[{SR_n}], the variance of the trials' Sharpe ratios; both are estimated
+    on the trials' returns over one sample of length T, the selected
+    strategy's. So a trial enters when its recorded series covers the grid's
+    dates (cut to them), as in the report's table. A failed run counts in
+    the family (ADR-014) but has no returns: no Sharpe ratio was seen, so
+    none was selected or spreads V; it is counted in the response, not as a
+    column. Two trials equal to the bit on these dates are one test, kept
+    once (Bailey and López de Prado's N counts independent trials; the
+    engine's `effective_trials` (B15) goes further, by clustering, in the
+    report)."""
+    t = table(ledger, family_id, run_ids[-1], None, dates)
+    grid_index = {trial_id: j for j, trial_id in enumerate(run_ids)}
+    grid_columns: list[Optional[int]] = []
+    descriptions: list[str] = []
+    for holders, name in zip(t.column_trials, t.titles):
+        ours = [grid_index[i] for i in holders if i in grid_index]
+        grid_columns.append(ours[0] if ours else None)
+        descriptions.append(f"{name} (trial #{holders[0]} of the family)")
+    family = ledger.family(family_id)
+    in_grid = sum(1 for g in grid_columns if g is not None)
+    columns = len(grid_columns)
+    words = (
+        f"Counted from the trial ledger of the research family “{family.name}”: "
+        f"N = {columns} trial(s), {in_grid} column(s) of this grid and "
+        f"{columns - in_grid} from the family's earlier runs, out of "
+        f"{t.recorded} run(s) recorded up to this grid's last row"
+    )
+    apart = []
+    if t.failed:
+        apart.append(
+            f"{t.failed} failed run(s), without returns, so without a Sharpe "
+            "ratio to select"
+        )
+    if t.not_aligned:
+        apart.append(
+            f"{t.not_aligned} run(s) on a window that does not cover this grid's "
+            "dates"
+        )
+    if t.duplicates:
+        apart.append(f"{t.duplicates} run(s) equal to the bit to another column")
+    if apart:
+        words += "; no column for " + ", ".join(apart)
+    words += ". The audit-trail journal is not read in a family."
+    return engine.TrialTable(
+        returns=t.returns,
+        grid_columns=grid_columns,
+        descriptions=descriptions,
+        ledger=s.DeflatedLedger(
+            family_id=family_id,
+            recorded=t.recorded,
+            failed=t.failed,
+            not_aligned=t.not_aligned,
+            duplicates=t.duplicates,
+            up_to=run_ids[-1],
+        ),
+        words=words,
+    )
+
+
 def run_validation(
     req: s.ValidationRequest, family: Optional[lg.Family]
 ) -> s.ValidationResponse:
-    """Every column of the grid is a trial of the family."""
+    """Every column of the grid is a trial of the family, and the deflated
+    Sharpe ratio counts every trial of the family (issue #737)."""
     if family is None:
         return engine.run_validation(req)
     ledger = lg.get_ledger()
     recorded: list[int] = []
 
-    def on_grid(dates: np.ndarray, returns: np.ndarray) -> None:
+    def on_grid(dates: np.ndarray, returns: np.ndarray) -> engine.TrialTable:
         recorded.extend(
             ledger.record(
                 family.id,
@@ -338,6 +498,7 @@ def run_validation(
                 ],
             )
         )
+        return validation_trials(ledger, family.id, recorded, dates)
 
     try:
         response = engine.run_validation(req, on_grid=on_grid)
@@ -347,6 +508,18 @@ def run_validation(
         raise
     response.family = _family_run(ledger, family.id, recorded)
     return response
+
+
+def replay_validation(family_id: str, trial_ids: list[int]) -> engine.OnGrid:
+    """The table a recorded validation counted: the ledger is append-only,
+    so its rows up to the grid's last are the same today. Nothing is
+    recorded."""
+    ledger = lg.get_ledger()
+
+    def on_grid(dates: np.ndarray, returns: np.ndarray) -> engine.TrialTable:
+        return validation_trials(ledger, family_id, list(trial_ids), dates)
+
+    return on_grid
 
 
 #: (the run's period dates, its returns) → (table of trials, chosen column,

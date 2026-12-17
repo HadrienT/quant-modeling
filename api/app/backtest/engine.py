@@ -457,41 +457,38 @@ def _journal(req: s.ValidationRequest) -> tuple[list[s.Configuration], str]:
     return kept, words
 
 
-def run_validation(
-    req: s.ValidationRequest,
-    on_grid: Optional[Callable[[np.ndarray, np.ndarray], None]] = None,
-) -> s.ValidationResponse:
-    """`on_grid(dates, returns)` receives the grid's table, one column per
-    configuration, before anything is judged: `family.run_validation`
-    records each column in the trial ledger (issue #623)."""
-    began = time.perf_counter()
-    inputs = _read(req, max(c.lookback for c in req.grid))
-    market = inputs.market
-    grid = qb.run_allocation_grid(
-        market.dates,
-        market.close,
-        grid=[c.model_dump() for c in req.grid],
-        initial_capital=req.initial_capital,
-        proportional_cost=req.proportional_cost_bps / 1e4,
-        timing=req.timing,
-        threads=THREADS,
-        **inputs.tables,
-    )
-    dates, table = grid["dates"], grid["returns"]
-    if on_grid is not None:
-        on_grid(dates, table)
+@dataclass(frozen=True)
+class TrialTable:
+    """The table the deflated Sharpe ratio counts in a research family
+    (issue #737, `family.validation_trials`): every completed trial of the
+    family on the grid's dates, this grid's columns among them."""
 
-    forward = qb.walk_forward(table, train=req.train, test=req.test)
-    purged = qb.combinatorial_purged_cv(
-        table,
-        groups=req.groups,
-        test_groups=req.test_groups,
-        purge=req.purge,
-        embargo=req.embargo,
-    )
-    # The journal's configurations, on the same days: more columns for the
-    # deflated Sharpe ratio, and only for it (the walk-forward, the purged
-    # cross-validation and the overfitting probability judge this grid).
+    returns: np.ndarray  # the grid's dates × columns
+    #: Per column, the grid configuration it is, or None (an earlier trial).
+    grid_columns: list[Optional[int]]
+    #: Per column, what the page names it by.
+    descriptions: list[str]
+    ledger: s.DeflatedLedger
+    words: str
+
+
+#: (the grid's dates, its returns) → the family's table, or None outside a
+#: family. Called once, before anything is judged; `family.run_validation`
+#: records the grid's columns in the trial ledger first (issue #623).
+OnGrid = Callable[[np.ndarray, np.ndarray], Optional[TrialTable]]
+
+
+def _journal_deflated(
+    req: s.ValidationRequest,
+    inputs: _Inputs,
+    table: np.ndarray,
+    descriptions: list[str],
+) -> tuple[s.DeflatedSharpe, dict[str, str]]:
+    """Outside a family: this grid and the journal's configurations, on the
+    same days. More columns for the deflated Sharpe ratio, and only for it
+    (the walk-forward, the purged cross-validation and the overfitting
+    probability judge this grid)."""
+    market = inputs.market
     journal, journal_words = _journal(req)
     combined, journal_descriptions = table, []
     if journal:
@@ -530,11 +527,106 @@ def run_validation(
     deflated = qb.deflated_sharpe(combined)
     n_grid = len(req.grid)
     best_index = int(deflated["best"])
-    descriptions = list(grid["descriptions"]) + journal_descriptions
-    fingerprints = {
-        **inputs.fingerprints,
-        "journal": value_hash([c.model_dump(mode="json") for c in journal]),
-    }
+    every = descriptions + journal_descriptions
+    words = (
+        f"Counted: the {n_grid} configuration(s) of this grid and "
+        f"{len(journal)} from the audit-trail journal (no research family: "
+        "run the validation in one to count its trial ledger instead). " + journal_words
+    )
+    return (
+        s.DeflatedSharpe(
+            best=best_index if best_index < n_grid else None,
+            best_description=every[best_index],
+            sharpe=_number(deflated["sharpe"]),
+            expected_maximum=_number(deflated["expected_maximum"]),
+            sharpe_deviation=_number(deflated["sharpe_deviation"]),
+            trials=deflated["trials"],
+            deflated_sharpe_ratio=_number(deflated["deflated_sharpe_ratio"]),
+            source="journal",
+            grid_trials=n_grid,
+            journal_trials=len(journal),
+            journal=words,
+        ),
+        {"journal": value_hash([c.model_dump(mode="json") for c in journal])},
+    )
+
+
+def _family_deflated(
+    trials: TrialTable, descriptions: list[str]
+) -> tuple[s.DeflatedSharpe, dict[str, str]]:
+    """In a family: the deflated Sharpe ratio of Bailey and López de Prado
+    (2014, eq. 2; kbase `bailey-lopezdeprado-2014-deflated-sharpe-ratio`)
+    takes N, the number of trials, and V[{SR_n}], the variance of their
+    Sharpe ratios, from the family's ledger: the engine counts each column
+    of the table as one trial and computes V over them (ADR-014: the engine
+    computes no count, it takes the table of every trial)."""
+    deflated = qb.deflated_sharpe(trials.returns)
+    best_column = int(deflated["best"])
+    grid_index = trials.grid_columns[best_column]
+    in_grid = sum(1 for g in trials.grid_columns if g is not None)
+    return (
+        s.DeflatedSharpe(
+            best=grid_index,
+            best_description=(
+                descriptions[grid_index]
+                if grid_index is not None
+                else trials.descriptions[best_column]
+            ),
+            sharpe=_number(deflated["sharpe"]),
+            expected_maximum=_number(deflated["expected_maximum"]),
+            sharpe_deviation=_number(deflated["sharpe_deviation"]),
+            trials=deflated["trials"],
+            deflated_sharpe_ratio=_number(deflated["deflated_sharpe_ratio"]),
+            source="family",
+            grid_trials=in_grid,
+            family_trials=len(trials.grid_columns) - in_grid,
+            ledger=trials.ledger,
+            journal=trials.words,
+        ),
+        # The table enters the data fingerprint, as a report's does: a
+        # replay that read other trials would say so.
+        {"trials": qb.fingerprint(trials.returns)},
+    )
+
+
+def run_validation(
+    req: s.ValidationRequest, on_grid: Optional[OnGrid] = None
+) -> s.ValidationResponse:
+    """`on_grid(dates, returns)` receives the grid's table, one column per
+    configuration, before anything is judged: in a family it records each
+    column in the trial ledger and returns the family's table, which the
+    deflated Sharpe ratio then counts instead of the audit-trail journal
+    (issues #623, #737)."""
+    began = time.perf_counter()
+    inputs = _read(req, max(c.lookback for c in req.grid))
+    market = inputs.market
+    grid = qb.run_allocation_grid(
+        market.dates,
+        market.close,
+        grid=[c.model_dump() for c in req.grid],
+        initial_capital=req.initial_capital,
+        proportional_cost=req.proportional_cost_bps / 1e4,
+        timing=req.timing,
+        threads=THREADS,
+        **inputs.tables,
+    )
+    dates, table = grid["dates"], grid["returns"]
+    trials = on_grid(dates, table) if on_grid is not None else None
+
+    forward = qb.walk_forward(table, train=req.train, test=req.test)
+    purged = qb.combinatorial_purged_cv(
+        table,
+        groups=req.groups,
+        test_groups=req.test_groups,
+        purge=req.purge,
+        embargo=req.embargo,
+    )
+    descriptions = list(grid["descriptions"])
+    if trials is None:
+        deflated, counted = _journal_deflated(req, inputs, table, descriptions)
+    else:
+        deflated, counted = _family_deflated(trials, descriptions)
+    fingerprints = {**inputs.fingerprints, **counted}
     overfitting = qb.backtest_overfitting(table, blocks=req.blocks)
 
     def day(row: int) -> date:
@@ -543,7 +635,7 @@ def run_validation(
     return s.ValidationResponse(
         tickers=list(market.tickers),
         dates=_days(dates),
-        descriptions=list(grid["descriptions"]),
+        descriptions=descriptions,
         final_values=_numbers(grid["final_values"]),
         walk_forward=s.WalkForward(
             folds=[
@@ -569,17 +661,7 @@ def run_validation(
             out_of_sample_sharpes=_numbers(purged["out_of_sample_sharpes"]),
             chosen=[int(c) for c in purged["chosen"]],
         ),
-        deflated_sharpe=s.DeflatedSharpe(
-            best=best_index if best_index < n_grid else None,
-            best_description=descriptions[best_index],
-            sharpe=_number(deflated["sharpe"]),
-            expected_maximum=_number(deflated["expected_maximum"]),
-            sharpe_deviation=_number(deflated["sharpe_deviation"]),
-            trials=deflated["trials"],
-            deflated_sharpe_ratio=_number(deflated["deflated_sharpe_ratio"]),
-            journal_trials=len(journal),
-            journal=journal_words,
-        ),
+        deflated_sharpe=deflated,
         overfitting=s.Overfitting(
             probability=_number(overfitting["probability"]),
             splits=overfitting["splits"],
