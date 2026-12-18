@@ -1,0 +1,52 @@
+P3 rho_sr -0.5 rho_vr +0.5
+  linear stand-in, N   32 vs N 2048:   +1.080   -1.894   -3.475
+  linear stand-in, N   64 vs N 2048:   +0.000   -0.000   +0.000
+  linear stand-in, N   96 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  128 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  160 vs N 2048:   +0.000   -0.000   +0.000
+  linear stand-in, N  256 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  512 vs N 2048:   +0.000   +0.000   +0.000
+  PDE on the first 160 of 160 terms, linear beyond, vs all PDE:   +0.000   +0.000   +0.000
+  PDE on the first  64 of 160 terms, linear beyond, vs all PDE:   +0.000   -0.000   -0.000
+  PDE on the first  32 of 160 terms, linear beyond, vs all PDE:   -0.012   +0.264   +0.257
+  PDE on the first  16 of 160 terms, linear beyond, vs all PDE:   -3.069   +1.608   +7.223
+  PDE on the first   8 of 160 terms, linear beyond, vs all PDE:  -11.916   -5.024   +4.420
+P3 rho_sr +0.5 rho_vr -0.5
+  linear stand-in, N   32 vs N 2048:   +0.745   -0.494   -1.630
+  linear stand-in, N   64 vs N 2048:   +0.000   -0.000   -0.000
+  linear stand-in, N   96 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  128 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  160 vs N 2048:   -0.000   +0.000   +0.000
+  linear stand-in, N  256 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  512 vs N 2048:   +0.000   +0.000   +0.000
+  PDE on the first 160 of 160 terms, linear beyond, vs all PDE:   +0.000   +0.000   +0.000
+  PDE on the first  64 of 160 terms, linear beyond, vs all PDE:   +0.000   -0.000   -0.000
+  PDE on the first  32 of 160 terms, linear beyond, vs all PDE:   +0.167   +0.035   -0.219
+  PDE on the first  16 of 160 terms, linear beyond, vs all PDE:   +7.040   +7.185   +3.601
+  PDE on the first   8 of 160 terms, linear beyond, vs all PDE:  +20.688  +28.267  +33.044
+#616 xi 1.0 rho_vr -0.5
+  linear stand-in, N   32 vs N 2048:   -1.492  +24.550   +1.066
+  linear stand-in, N   64 vs N 2048:   -0.027   +0.018   +0.024
+  linear stand-in, N   96 vs N 2048:   +0.000   -0.000   +0.000
+  linear stand-in, N  128 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  160 vs N 2048:   -0.000   -0.000   +0.000
+  linear stand-in, N  256 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  512 vs N 2048:   +0.000   +0.000   +0.000
+  PDE on the first 160 of 160 terms, linear beyond, vs all PDE:   +0.000   +0.000   +0.000
+  PDE on the first  64 of 160 terms, linear beyond, vs all PDE:   -0.017   +0.018   -0.016
+  PDE on the first  32 of 160 terms, linear beyond, vs all PDE:   -0.735   +1.573   +0.648
+  PDE on the first  16 of 160 terms, linear beyond, vs all PDE:   -0.854   +5.042   +6.572
+  PDE on the first   8 of 160 terms, linear beyond, vs all PDE:   -1.740   +5.745   +9.620
+#616 xi 1.0 rho_vr +0.5
+  linear stand-in, N   32 vs N 2048:  +14.308  +16.157  -24.204
+  linear stand-in, N   64 vs N 2048:   -0.017   +0.026   -0.068
+  linear stand-in, N   96 vs N 2048:   -0.000   -0.000   +0.000
+  linear stand-in, N  128 vs N 2048:   -0.000   -0.000   -0.000
+  linear stand-in, N  160 vs N 2048:   -0.000   +0.000   +0.000
+  linear stand-in, N  256 vs N 2048:   +0.000   +0.000   +0.000
+  linear stand-in, N  512 vs N 2048:   +0.000   +0.000   +0.000
+  PDE on the first 160 of 160 terms, linear beyond, vs all PDE:   +0.000   +0.000   +0.000
+  PDE on the first  64 of 160 terms, linear beyond, vs all PDE:   -0.021   +0.023   -0.036
+  PDE on the first  32 of 160 terms, linear beyond, vs all PDE:   -0.539   +1.503   +0.197
+  PDE on the first  16 of 160 terms, linear beyond, vs all PDE:   -0.277   +3.717   +3.296
+  PDE on the first   8 of 160 terms, linear beyond, vs all PDE:   +0.126   +4.470   +4.625

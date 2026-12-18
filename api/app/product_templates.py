@@ -207,16 +207,13 @@ def evaluate(expr: str, names: Mapping[str, float]) -> float:
     return ev(ast.parse(expr, mode="eval"))
 
 
-_TOKEN = re.compile(
-    r"[A-Za-z_][A-Za-z_0-9]*|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|!=|>=|<=|\S"
-)
-_NUMBER = re.compile(r"\d")
-
-
-def self_referencing_flags(script: str) -> List[Tuple[str, str]]:
-    """(flag, condition) for each `if` whose condition tests a flag that one
-    of its branches assigns (#743): `if alive = 1 and spot() >= b then ...
-    alive = 0`. A flag is a variable the script only ever sets to a number.
+def fuzzy_self_referencing_flags(script: str, valuation_date: date) -> List[str]:
+    """The flags a fuzzy run of `script` tests in the condition of an `if`
+    that assigns them (#743, #755): `if alive = 1 and spot() >= b then ...
+    alive = 0`. The C++ analyzer's fact
+    (ScriptAnalysis::fuzzy_self_referencing_flags, detail::FuzzyFlagScan),
+    read off the parsed script, the one check the Scripting page's warning
+    uses too (#752).
 
     Smoothed (fuzzy), a discrete test of a 0 / 1 flag is a degree equal to
     the flag (DomainProcessor::discrete_band) and the `if` blends what its
@@ -224,73 +221,26 @@ def self_referencing_flags(script: str) -> List[Tuple[str, str]]:
     branch that resets the flag removes min(alive, d) * alive instead of
     d * alive. A path the smoothing half redeemed at one date and well above
     the level at the next keeps alive * (1 - alive) instead of 0 and goes on
-    paying -- a price bias of the order of the width, not of its square. Written as Savine's smoothed barrier (Modern
-    Computational Finance, 2018, §6.3: payoff = alive * payoff), the flows
-    paid times the flag and the flag reset under the spot's condition alone,
-    the product is the same and the smoothing exact to the second order.
+    paying -- a price bias of the order of the width, not of its square.
+    Written as Savine's smoothed barrier (Modern Computational Finance,
+    2018, §6.3: payoff = alive * payoff), the flows paid times the flag and
+    the flag reset under the spot's condition alone, the product is the
+    same and the smoothing exact to the second order. A flag set under
+    `call()` / `exercise()` alone stays crisp and is not reported.
     """
-    tokens = _TOKEN.findall(re.sub(r"#[^\n]*", "", script))
-    lowered = [t.lower() for t in tokens]
-    # the flags: every assignment `x = <number>` (or `x = -<number>`)
-    assigned: Dict[str, bool] = {}
-    depth_cond = False
-    for i, t in enumerate(lowered):
-        if t == "if":
-            depth_cond = True
-        elif t == "then":
-            depth_cond = False
-        elif (
-            not depth_cond
-            and re.match(r"[a-z_]", t)
-            and i + 1 < len(lowered)
-            and lowered[i + 1] == "="
-        ):
-            j = i + 2
-            if j < len(lowered) and lowered[j] == "-":
-                j += 1
-            literal = (
-                j < len(lowered)
-                and _NUMBER.match(lowered[j]) is not None
-                and (j + 1 == len(lowered) or not re.match(r"[-+*/(]", lowered[j + 1]))
-            )
-            assigned[t] = assigned.get(t, True) and literal
-    flags = {v for v, only_numbers in assigned.items() if only_numbers}
+    import quantmodeling as qm
 
-    found: List[Tuple[str, str]] = []
-    stack: List[Tuple[set, set, str]] = []  # (tested flags, assigned, condition)
-    cond: Optional[List[str]] = None
-    for i, t in enumerate(lowered):
-        if cond is not None:
-            if t == "then":
-                tested = {
-                    x
-                    for k, x in enumerate(cond)
-                    if x in flags and not (k + 1 < len(cond) and cond[k + 1] == "(")
-                }
-                text = " ".join(tokens[i - len(cond) : i])
-                stack.append((tested, set(), text))
-                cond = None
-            else:
-                cond.append(t)
-            continue
-        if t == "if":
-            cond = []
-        elif t == "endif" and stack:
-            tested, inner, text = stack.pop()
-            found += [(v, text) for v in sorted(tested & inner)]
-            if stack:
-                stack[-1][1].update(inner)
-        elif (
-            stack
-            and i + 1 < len(lowered)
-            and lowered[i + 1] == "="
-            and re.match(r"[a-z_]", t)
-        ):
-            stack[-1][1].add(t)
-    return found
+    analysis = qm.validate_script(script, valuation_date.isoformat(), "ACT/365F")
+    return list(analysis["analysis"]["fuzzy_self_referencing_flags"])
 
 
-def parse(slug: str, text: str) -> Template:
+def parse(slug: str, text: str, check_smoothing: bool = True) -> Template:
+    """A library product from its .qms text. `check_smoothing`: refuse a
+    flag tested in the `if` that resets it (#743, #755), a check the
+    quantmodeling module runs; only the catalog generator, which writes what
+    the site shows and runs without the wheel (the CI job api-contract),
+    leaves it to the API's start and pytest, which run it on every
+    template."""
     meta: Dict[str, str] = {}
     sources: List[str] = []
     params: List[Param] = []
@@ -361,17 +311,6 @@ def parse(slug: str, text: str) -> Template:
                     f"{slug}: on several underlyings, a smoothed condition compares "
                     f"performances (spot(i) / s_i), not `level * s_i`: {cond.strip()}"
                 )
-    # Every library script may run smoothed (its greeks under `# eps:`, or
-    # the Scripting page's fuzzy switch): none may test a flag in the `if`
-    # that resets it (#743)
-    for code in (t.script, *(part for _, part in t.parts)):
-        for flag, cond in self_referencing_flags(code):
-            raise ValueError(
-                f"{slug}: flag '{flag}' is tested in the condition of an `if` that "
-                f"assigns it ({cond}); smoothed, that is a bias of the order of the "
-                f"width: pay the flows times '{flag}' and reset it under the other "
-                "conditions alone (self_referencing_flags)"
-            )
     span = lambda s: (min(_ISO.findall(s)), max(_ISO.findall(s)))  # noqa: E731
     if t.parts_models and not t.parts:
         raise ValueError(f"{slug}: parts-models without parts")
@@ -393,6 +332,22 @@ def parse(slug: str, text: str) -> Template:
     for prm in t.params:
         if not _assignment(prm.name).search(t.script):
             raise ValueError(f"{slug}: param {prm.name} is never assigned")
+    # Every library script may run smoothed (its greeks under `# eps:`, or
+    # the Scripting page's fuzzy switch): none may test a flag in the `if`
+    # that resets it (#743). Checked on the script as rendered at its
+    # default terms, dated from its own first date, and on each part.
+    if not check_smoothing:
+        return t
+    first = min(date.fromisoformat(d) for d in _ISO.findall(t.script))
+    for code in (t.script, *(part for _, part in t.parts)):
+        rendered = _render_text(t, code, {}, first, LEAD_DAYS, None, None, None)
+        for flag in fuzzy_self_referencing_flags(rendered, first):
+            raise ValueError(
+                f"{slug}: flag '{flag}' is tested in the condition of an `if` that "
+                f"assigns it; smoothed, that is a bias of the order of the width: "
+                f"pay the flows times '{flag}' and reset it under the other "
+                "conditions alone (fuzzy_self_referencing_flags)"
+            )
     return t
 
 
@@ -400,9 +355,19 @@ def _assignment(name: str) -> "re.Pattern[str]":
     return re.compile(rf"^(\s+{re.escape(name)} = )(\S+)$", re.M)
 
 
+#: Whether templates() runs parse's smoothing check, which needs the
+#: quantmodeling module. True everywhere but scripts/gen_product_library.py,
+#: which writes the catalog the site shows without the wheel (the CI job
+#: api-contract); the API's start and pytest run the check on every template.
+CHECK_SMOOTHING = True
+
+
 @lru_cache(maxsize=1)
 def templates() -> Dict[str, Template]:
-    return {p.stem: parse(p.stem, p.read_text()) for p in sorted(LIBRARY.glob("*.qms"))}
+    return {
+        p.stem: parse(p.stem, p.read_text(), CHECK_SMOOTHING)
+        for p in sorted(LIBRARY.glob("*.qms"))
+    }
 
 
 def get(slug: str) -> Template:
@@ -716,6 +681,7 @@ __all__ = [
     "Template",
     "align_dates",
     "catalog",
+    "fuzzy_self_referencing_flags",
     "get",
     "parse",
     "render",

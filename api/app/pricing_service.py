@@ -232,15 +232,17 @@ def _hard_threshold_greeks(
 def _fuzzy_self_referencing_flags(
     req: ScriptRequest, valuation_date, script: str, fixings: Dict
 ) -> List[Dict]:
-    """A warning when a fuzzy run tests a flag in the condition of an `if`
-    that resets it (#752, WP 26 § #743): `if alive = 1 and spot() >= b then
-    ... alive = 0`. Smoothed, the discrete test interpolates to the flag's
-    value and `and` is a min, so the reset removes min(alive, d) * alive
-    instead of d * alive: a redeemed path stays partly alive and keeps
-    paying, a bias of the order of the smoothing width rather than of its
-    square. The fact is the C++ analyzer's
-    (ScriptAnalysis::fuzzy_self_referencing_flags); a flag decided by call()
-    or exercise() alone stays crisp and is not reported."""
+    """A warning when a fuzzy run tests a variable, by a discrete
+    comparison, in the condition of an `if` that assigns it (#752, #755,
+    WP 26 § #743 and § #755): a flag, `if alive = 1 and spot() >= b then ...
+    alive = 0`, or a counter, `if n < 3 and spot() >= b then n = n + 1`.
+    Smoothed, the discrete test interpolates to the variable's value and
+    `and` is a min, so the `if` blends its assignment with the variable's
+    own degree: a redeemed path stays partly alive and keeps paying, a
+    counter steps short of its cap -- a bias of the order of the smoothing
+    width rather than of its square. The fact is the C++ analyzer's
+    (ScriptAnalysis::fuzzy_self_referencing_flags); a variable decided by
+    call() or exercise() alone stays crisp and is not reported."""
     if not req.fuzzy:
         return []
     flags = qm.validate_script(
@@ -250,18 +252,19 @@ def _fuzzy_self_referencing_flags(
         return []
     names = ", ".join(f"'{f}'" for f in flags)
     one = len(flags) == 1
-    which = f"the flag {names} is" if one else f"the flags {names} are"
+    which = f"the variable {names} is" if one else f"the variables {names} are"
     return [
         {
             "code": "fuzzy_self_referencing_flag",
             "severity": "warning",
             "message": (
                 f"Fuzzy smoothing is biased here: {which} tested in the "
-                f"condition of an if that also resets {'it' if one else 'them'}, "
-                "so the smoothed "
-                "price is off by an amount of the order of the smoothing width "
-                "(not of its square). Pay the flows times the flag (pays alive "
-                "* amount) and reset it under the spot's test alone; the "
+                f"condition of an if that also assigns {'it' if one else 'them'}, "
+                "so the smoothed price is off by an amount of the order of the "
+                "smoothing width (not of its square). For a flag, pay the flows "
+                "times the flag (pays alive * amount) and reset it under the "
+                "spot's test alone; for a counter, step it under the spot's test "
+                "alone and read it in an if that does not assign it. The "
                 "unsmoothed price is not affected."
             ),
         }
@@ -377,7 +380,10 @@ def _fix_past(
 
 
 def _price_multi_asset(
-    req: ScriptRequest, library: bool = False, start_today: bool = False
+    req: ScriptRequest,
+    library: bool = False,
+    start_today: bool = False,
+    jumps_measured: bool = False,
 ) -> PricingResponse:
     """A script reading spot(0), spot(1)...: each asset on the Dupire surface
     of its stored chain when every one has one (local vol, drivers
@@ -550,6 +556,7 @@ def _price_multi_asset(
             importance_sampling=req.importance_sampling,
             milstein=req.milstein,
             second_order=req.second_order and req.greeks_method == "aad",
+            second_order_jumps_measured=jumps_measured,
             terms_as_parameters=library,
             historical_fixings=fixings,
             # a seasoned product: a past exercise date is a right not used
@@ -1712,12 +1719,16 @@ def _price_library_script(
             return _last_step_fallback(req, template, script, fields, start_today)
         eps = None  # lastStepDigital's own greeks
     if eps is None or req.greeks_method != "aad" or asked:
+        measured = (
+            template.greeks == "unsmoothed" and req.greeks_method == "aad" and not asked
+        )
         r = price_script(
             ScriptRequest(script=script, **fields),
             library=True,
             start_today=start_today,
+            jumps_measured=measured,
         )
-        if template.greeks == "unsmoothed" and req.greeks_method == "aad" and not asked:
+        if measured:
             return _unsmoothed_measured(r)
         return r
     width = _smoothing_width(req, template, script, fields, start_today)
@@ -2283,6 +2294,7 @@ def price_script(
     library: bool = False,
     start_today: bool = False,
     greeks_only: bool = False,
+    jumps_measured: bool = False,
 ) -> PricingResponse:
     """Choose the model (req.model, or the one the script needs for 'auto'),
     calibrate what it needs from the database, then price.
@@ -2300,19 +2312,28 @@ def price_script(
     price run _qe_price_euler_risks would add: its price and discretisation
     bias, a run at halved steps and one at the steps, were discarded (issue
     #419). The response's price is then the adjoint run's, with no
-    discretisation bias."""
+    discretisation bias.
+
+    `jumps_measured`: a library product whose jumps were measured to cost
+    its hard adjoint less than its error (`# greeks: unsmoothed`): its
+    second order bumps that adjoint rather than being refused (WP 26
+    § #744)."""
     from . import market_snapshot, stochastic_vol
 
     if req.precision is not None:
         return precision.price_to_precision(
             req,
             lambda r: price_script(
-                r, library=library, start_today=start_today, greeks_only=greeks_only
+                r,
+                library=library,
+                start_today=start_today,
+                greeks_only=greeks_only,
+                jumps_measured=jumps_measured,
             ),
             _market_quotes(req),
         )
     if req.underlyings is not None:
-        return _price_multi_asset(req, library, start_today)
+        return _price_multi_asset(req, library, start_today, jumps_measured)
 
     market_warnings: List[Dict] = []
     valuation_date = req.valuation_date
@@ -2577,6 +2598,7 @@ def price_script(
                 curve_factor_sigma=factor_sigma,
                 milstein=req.milstein,
                 second_order=second_order,
+                second_order_jumps_measured=jumps_measured,
                 terms_as_parameters=library,
                 historical_fixings=fixings,
                 past_rights_unexercised=getattr(req, "historical_fixings", None)

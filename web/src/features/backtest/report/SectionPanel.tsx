@@ -3,6 +3,7 @@ import type {
 	BacktestStrategyReport,
 } from "@/shared/api";
 import { DataTable } from "./DataTable";
+import { FamilyCounts } from "./FamilyCounts";
 import { FigureTable, OmittedList } from "./FigureTable";
 import { IdentityDetails } from "./IdentityDetails";
 import { ReportPlot } from "./ReportPlot";
@@ -21,8 +22,8 @@ function OneTrial({ report }: { report: BacktestStrategyReport }) {
 		<p className="rounded-sm border border-hairline bg-surface-raised p-2 text-xs text-ink-secondary">
 			This report counts <span className="font-mono text-ink">1</span> trial.{" "}
 			{report.family
-				? report.family.note
-				: "The run was made outside a research family, so the trial ledger holds no other trial to compare it with."}{" "}
+				? "Its research family holds no other distinct trial on this run's periods yet (the counts above)."
+				: "The run was made outside a research family (a visitor's run: sign in to have every run counted in your trial ledger), so the ledger holds no other trial to compare it with."}{" "}
 			The deflated Sharpe ratio, the reality check and the other corrections for
 			the search need every trial of the same research question, and a
 			correction computed on one trial would look corrected while it is not, so
@@ -105,7 +106,12 @@ export function SectionPanel({
 			</header>
 			<div className="flex flex-col gap-4 p-4">
 				{section.name === "identity" && <IdentityDetails report={report} />}
-				{section.name === "validation" && <OneTrial report={report} />}
+				{section.name === "validation" && (
+					<>
+						<FamilyCounts report={report} />
+						<OneTrial report={report} />
+					</>
+				)}
 				{section.name === "data_quality" && <Quality report={report} />}
 				<FigureTable figures={section.figures} />
 				{charts.length > 0 && (

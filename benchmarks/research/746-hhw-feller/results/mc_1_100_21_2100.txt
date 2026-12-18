@@ -1,0 +1,4 @@
+P3 rho_sr +0.5 rho_vr -0.5 dt=1/100 paths=2^21 seed=2100 K=75.297 call 63.812616 se 0.006453 iv 0.446710 mart 1.000420
+P3 rho_sr +0.5 rho_vr -0.5 dt=1/100 paths=2^21 seed=2100 K=125.496 call 51.169922 se 0.008006 iv 0.438301 mart 1.000420
+P3 rho_sr +0.5 rho_vr -0.5 dt=1/100 paths=2^21 seed=2100 K=200.793 call 38.955808 se 0.008845 iv 0.432302 mart 1.000420
+# 70.9 s

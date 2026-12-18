@@ -5,6 +5,7 @@ import { DistributionChart, GrowthChart } from "@/shared/viz";
 import { Explained, Figure } from "@/shared/xva";
 import { percent, ratio } from "./format";
 import { INITIAL_CAPITAL, VALIDATION } from "./state";
+import type { RunFamily } from "./family/useResearchFamily";
 import { SOURCES, TEX } from "./texts";
 
 const r = (v: number | null | undefined) => (v == null ? "n/a" : ratio(v));
@@ -17,10 +18,15 @@ const r = (v: number | null | undefined) => (v == null ? "n/a" : ratio(v));
  */
 export function ValidationPanel({
 	request,
+	family,
 }: {
 	request: BacktestValidationRequest | null;
+	family: RunFamily;
 }) {
-	const result = useBacktestValidation(request);
+	const result = useBacktestValidation(
+		family.ready ? request : null,
+		family.id,
+	);
 	if (request == null)
 		return (
 			<p className="text-sm text-ink-secondary">
@@ -114,6 +120,9 @@ export function ValidationPanel({
 					: d.journal_trials > 0
 						? ` and ${d.journal_trials} tried before on these assets and this period`
 						: ""}
+				{d.other_trials > 0
+					? `, plus ${d.other_trials} run on another window: counted in N, while V is estimated on the ${d.variance_trials} trials on this grid's dates only`
+					: ""}
 				. {d.journal} The best: {d.best_description}.
 			</Explained>
 

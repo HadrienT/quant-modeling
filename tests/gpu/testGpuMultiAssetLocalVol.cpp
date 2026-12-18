@@ -284,15 +284,18 @@ namespace quantModeling
             std::printf("%s, bump of asset %zu: worst |gpu - tape| * h / largest risk = %.3g\n", what.c_str(), a,
                         worst);
         };
-        // (himalaya compares the spots -- "if q0 = best" -- so its second
-        // order needs fuzzy: the basket call in its place)
-        for (const std::string name : {"worst-of-call", "dispersion-swap", "basket-call"})
+        // (himalaya compares the spots -- "if q0 = best" -- so its hard
+        // second order is the bump of its hard adjoint, allowed when its
+        // jumps were measured: jumps_measured, #744)
+        for (const std::string name : {"worst-of-call", "dispersion-swap", "basket-call", "himalaya"})
         {
             const ScriptedProduct<Real> product(library_script(name), kCtx);
             const std::size_t n = product.n_underlyings();
             auto m = model<Real>(n);
             std::string why;
-            const auto so = simulate_script_second_order_gpu(product, *m, kPaths, kSeed, why);
+            const bool jumps_measured = name == "himalaya";
+            const auto so = simulate_script_second_order_gpu(product, *m, kPaths, kSeed, why, 1e-2, 2.5e-3, 0, false,
+                                                             jumps_measured);
             ASSERT_TRUE(so.has_value()) << name << ": " << why;
             ASSERT_EQ(so->spot_labels.size(), n) << name;
             ASSERT_EQ(so->vannas.size(), n) << name << ": a vanna per asset against its own grid";
@@ -330,6 +333,38 @@ namespace quantModeling
                                                       RngKind::Philox, SamplerKind::Sobol);
             compare(*so, a, up, down, "Margrabe, Black-Scholes");
         }
+    }
+
+    // A hard payoff that compares the spots on several underlyings (#744):
+    // Vibrato covers one underlying, so its second order is refused -- unless
+    // the caller says its jumps were measured to cost the hard adjoint less
+    // than its error (a library product marked `# greeks: unsmoothed`); it is
+    // then the bump on the GPU's hard adjoint, the same bits as that route,
+    // and the method says what it differentiates.
+    TEST_F(GpuMultiAssetLocalVolTest, AHardHimalayasSecondOrderNeedsItsJumpsMeasured)
+    {
+        const ScriptedProduct<Real> product(library_script("himalaya"), kCtx);
+        ASSERT_TRUE(product.analysis().spot_comparison);
+        ASSERT_FALSE(product.program().fuzzy);
+        auto m = model<Real>(product.n_underlyings());
+        std::string why;
+        EXPECT_FALSE(simulate_script_second_order(product, *m, kPaths, kSeed, why).has_value());
+        EXPECT_FALSE(why.empty());
+        why.clear();
+        EXPECT_FALSE(simulate_script_second_order_gpu(product, *m, kPaths, kSeed, why).has_value());
+        EXPECT_NE(why.find("tick fuzzy"), std::string::npos) << why;
+
+        why.clear();
+        const auto so = simulate_script_second_order(product, *m, kPaths, kSeed, why, true);
+        ASSERT_TRUE(so.has_value()) << why;
+        const auto direct =
+            simulate_script_second_order_gpu(product, *m, kPaths, kSeed, why, 1e-2, 2.5e-3, 0, false, true);
+        ASSERT_TRUE(direct.has_value()) << why;
+        EXPECT_EQ(so->gamma_matrix, direct->gamma_matrix);
+        EXPECT_EQ(so->vannas, direct->vannas);
+        EXPECT_EQ(so->volgas, direct->volgas);
+        ASSERT_EQ(so->spot_labels.size(), 3u);
+        EXPECT_NE(so->method.find("hard adjoint"), std::string::npos) << so->method;
     }
 
     // One asset: the matrix is the existing gamma; and an asset the payoff

@@ -106,8 +106,8 @@ Tout le reste est là-bas, et y est canonique :
 
 ## § #623 — The trial ledger
 
-**Status:** Done on the API side (issue #623, quant-backtest ADR-014); the
-page's family selector is left to issue #736.
+**Status:** Done (issue #623, quant-backtest ADR-014, on the API side; the
+page's family selector and default family in issue #736, below).
 
 - **Where.** This repository's state lives on its data volume
   (`QM_DATA_DIR`, JSON files through `storage.py`), which cannot refuse an
@@ -148,7 +148,11 @@ page's family selector is left to issue #736.
   cover them, a failed run and a column equal to the bit to another (the same
   request run twice, or through `/strategy` then `/report`) stay out and are
   counted in the response (`family`: `recorded`, `failed`, `not_aligned`,
-  `duplicates`, `columns`, and a sentence). With one column, the engine omits
+  `duplicates`, `columns`, and a sentence). The distinct series of the runs
+  on another window (`other_trials`) go to `strategy_report(other_trials=)`:
+  they raise N in the validation section (expected maximum Sharpe ratio,
+  deflated Sharpe ratios, minimum backtest length), not V (issue #739). With
+  one column, the engine omits
   the validation figures and the page says the run is the only trial. The
   table's fingerprint enters the data fingerprint; the replay of a report
   reads the ledger up to the report's own row, so later trials do not move it.
@@ -157,11 +161,29 @@ page's family selector is left to issue #736.
   and no event: the platform-side check that rows and events agree is
   HadrienT/quant-platform#24.
 
+- **The page's family (issue #736).** A signed-in account always runs in a
+  family: `POST /api/backtest/families/default` returns the account's
+  default family, opening it on the first call and again after the user
+  closed it, the same one otherwise. It is a POST because it may open a
+  family; the listing never opens one (a GET stays safe, and listing still
+  creates no owner key). Which family is the default is a pointer kept
+  beside the owner key in the account's store (`backtest/ledger_owners/`),
+  not a ledger column: the pointer moves when a closed default is replaced,
+  and the ledger takes no update (ADR-014); deleting the account deletes it
+  with the key. A per-process lock makes the check-then-open atomic. Every
+  family the API returns says whether it is the default (`default`). The
+  `/backtest` page's "Research family" panel (signed-in only, strategy and
+  script sections) picks an open family, opens a new one, closes the
+  current one with a reason, and lists a family's rows; the runs wait for
+  the family before they start, so that no signed-in run is made outside
+  the ledger. The Full report's validation section shows the `family`
+  counts. A visitor's runs stay outside any family.
+
 ## § #737 — The validation's deflated Sharpe ratio counts the family
 
 **Status:** Done (issue #737). The audit-trail journal stays for a
-validation run outside a family; dropping it waits for the page to always run
-in a family (issue #736).
+validation run outside a family: since issue #736 a signed-in page always
+runs in one, but a visitor's run still has no family.
 
 - **What is counted.** Bailey and López de Prado (2014, eq. 2; kbase
   `bailey-lopezdeprado-2014-deflated-sharpe-ratio`) deflate the best Sharpe
@@ -181,10 +203,17 @@ in a family (issue #736).
   (`failed`). So are runs on a window that does not cover the grid's dates
   (`not_aligned`: their Sharpe ratios are on another sample) and runs equal
   to the bit to another column (`duplicates`: the same test twice; a grid run
-  again leaves N unchanged). The engine's `effective_trials` (B15, in the
+  again leaves N unchanged). Since issue #739 a run on another window, which
+  was still a trial of the selection, adds to N but not to V: its distinct
+  series (`other_trials`) go to the engine's
+  `deflated_sharpe(table, other_trials=)`, and V stays that of the columns,
+  one sample, so that it does not mix the sampling noise of windows of other
+  lengths (maintainer decision on the issue). The engine's `effective_trials` (B15, in the
   report) goes further, by clustering correlated trials.
 - **The response.** `deflated_sharpe.source` is `family` or `journal`;
-  `grid_trials`, `family_trials` and `journal_trials` add up to `trials`;
+  `grid_trials`, `family_trials`, `journal_trials` and `other_trials` add up
+  to `trials`, N; `variance_trials` is the number of columns V is estimated
+  on;
   `journal` says in a sentence what was counted and from where, in both
   cases. The table's fingerprint enters the data fingerprints (`trials`, in
   place of `journal`). A best column that is an earlier trial has `best`

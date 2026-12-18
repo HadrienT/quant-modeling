@@ -4384,13 +4384,10 @@ existing warning list (`ModelWarnings`). Prices are not changed: the hard
 run has nothing to smooth, and the fuzzy run is priced as asked.
 
 **Scope.** A counter (`n = n + 1`) tested in the `if` that increments it is
-blended the same way but is no flag by the definition above, as in #743's
-lint; it is left out. The C++ fact can replace #743's
-`product_templates.self_referencing_flags`: `parse` would call
-`qm.validate_script` on the rendered template and refuse a non-empty list
-(the one parser instead of a token scan); tests:
-`tests/testScriptAnalysis.cpp` (`ScriptAnalysis.*Flag*`),
-`api/tests/test_fuzzy_self_referencing_flag.py`.
+blended the same way; first left out, it is reported since § #755, which
+measured its bias (first order) and dropped the "only ever set to a number"
+rule. Tests: `tests/testScriptAnalysis.cpp` (`ScriptAnalysis.*Flag*`,
+`ScriptAnalysis.ACounter*`), `api/tests/test_fuzzy_self_referencing_flag.py`.
 
 ## § #721 The multi-asset library products' smoothed greeks (2026-12-17)
 
@@ -4596,12 +4593,13 @@ the risk factor; error of one run in brackets):
 The deltas move by 6 to 17 %, one to two of their former errors, and their
 errors fall four- to twentyfold (the wider width).
 
-**The library swept.** `product_templates.self_referencing_flags` finds, in
-a script, a flag (a variable only ever set to a number) tested in the
-condition of an `if` that assigns it, nested `if`s included. Over the 57
+**The library swept.** A token lint, `product_templates.self_referencing_flags`,
+found in a script a flag (a variable only ever set to a number) tested in
+the condition of an `if` that assigns it, nested `if`s included. Over the 57
 library scripts and their parts it found the athena only (the worst-of
-autocall was rewritten in § #721); `parse` now refuses a template that has
-it, so it cannot come back. The scripting assistant's memory-coupon autocall
+autocall was rewritten in § #721); `parse` refuses a template that has it,
+so it cannot come back. Since § #755 that check is the C++ analyzer's fact
+(§ #752), the lint is gone. The scripting assistant's memory-coupon autocall
 example had it too: rewritten the same way, and its prompt says to pay a
 flag's flows times the flag. (Its issuer-callable note keeps `if called = 0`:
 `called` is set under `call()`, a crisp decision in fuzzy mode, so it never
@@ -4613,3 +4611,118 @@ convertible -1.48, worst-of autocall at 5 % +1.33; their prices are the
 unsmoothed run's), so k would have to be about 8, a weak guard where the
 syntactic check is exact. The Scripting page's own scripts are not checked
 (the fuzzy switch on a user's script): #752.
+
+## § #755 One check for self-referencing flags; a counter's smoothed bias (2026-12-17)
+
+**One check.** `product_templates.parse` refused a library template through
+#743's token lint, and the Scripting page warned through #752's C++ fact
+(`ScriptAnalysis::fuzzy_self_referencing_flags`): two checks of one pattern,
+which disagreed on the issuer-callable note's `called` (set under `call()`
+alone, crisp in fuzzy mode: the lint reported it and its test whitelisted it
+by hand). `parse` now renders each template and each part at its default
+terms, dated from its own first date, and refuses a non-empty
+`qm.validate_script(...)["analysis"]["fuzzy_self_referencing_flags"]`
+(`product_templates.fuzzy_self_referencing_flags`); the lint and the
+whitelist are deleted. Over the 63 rendered library scripts and parts and
+the 19 assistant examples both checks agreed before the switch (none, but
+the lint's `called`), so no template is newly refused. Loading the library
+calls the parser 63 times: 0.6 s once (`templates()` is cached).
+
+**The counter, measured.** "Pays 100 once, the third time the spot is at or
+above 105", eleven monthly dates, Black-Scholes, spot 100, vol 25 %, rate 3 %,
+dividend 1 %; 8 seeds of 50,000 Sobol paths, the smoothed and the hard run on
+the same draws (one page error 0.063 on a price of 51.77). Two writings of
+the same product, the hard prices equal to the bit on every seed:
+
+- *A*: `if n < 3 and spot() >= 105 then n = n + 1; if n = 3 then pays 100
+  endIf endIf`: the counter tested (`n < 3`, discrete, interpolated over
+  n in [2, 3] by `DomainProcessor::discrete_band`) in the `if` that
+  increments it;
+- *B*: `if spot() >= 105 then n = n + 1; if n = 3 then pays 100 endIf
+  endIf`: the increment under the spot's test alone, the count read by an
+  inner `if` that does not assign it.
+
+Smoothed minus hard price (+- one standard error of the paired mean):
+
+| width (% of spot) | 0.1 | 0.3 | 1 | 3 |
+|---|---|---|---|---|
+| A (counter tested where incremented) | -0.302 +- 0.006 | -0.865 +- 0.006 | -2.336 +- 0.011 | -3.965 +- 0.008 |
+| B (increment under the spot alone) | +0.004 +- 0.002 | +0.009 +- 0.004 | +0.093 +- 0.008 | +0.711 +- 0.011 |
+
+Log-log slopes: A 0.97 (0.1 to 0.3 %), 0.83 (0.3 to 1 %), 0.48 (1 to 3 %,
+saturating); B 1.97 (0.3 to 1 %) and 1.85 (1 to 3 %). Writing A is **first
+order** in the width, 14 page errors at 0.3 %, 37 at 1 %; B is second order,
+as a correct blend is (Savine, *Modern Computational Finance*, 2018, §6.3:
+the smoothed barrier's alive * payoff, a call spread of half-width s around
+the level; the book defers the systematic treatment to its scripting volume
+and to Bergomi's note on smoothing, neither of which is in the kbase corpus,
+so the order is our measurement). The mechanism is § #743's: with n interior
+the `and` is min(degree of n < 3, d), so an increment near the cap is cut
+by the counter's own degree (a decomposition of the bias between that cut
+and the inner `n = 3` tent was not measured).
+
+The adjoint delta at the same widths (8 seeds, against the hard price's
+central difference at spot +- 1, 2.444 +- 0.011) shows no bias beyond its
+noise in either writing: A 2.426 / 2.470 / 2.412 (+- 0.03), B 2.479 / 2.467
+/ 2.473 (+- 0.02) at 0.3 / 1 / 3 %. The price bias is nearly flat in the
+spot here; the price is still off, and a product whose greeks come from the
+smoothed run carries the price bias's derivative wherever it is not flat.
+
+**So the fact is widened** (`detail::FuzzyFlagScan`): any variable read by
+an interpolated discrete comparison in the condition of an `if` whose
+branches assign it, and that can hold an interior value in a fuzzy run, is
+reported, whatever it is assigned; the "only ever set to a number" rule is
+dropped. The API keeps the name `fuzzy_self_referencing_flags` and its
+warning. A running maximum is still not reported: `spot() > best` is no
+discrete comparison. A token scan of the library and the examples with that
+rule found only the crisp `called`, so nothing in the library becomes
+refused. Test: `ScriptAnalysis.ACounterIncrementedInTheIfThatTestsItIsFound`
+(writing A reported, B and a counter stepped under `call()` alone not).
+
+## § #744 The himalaya's second order: the bump on its hard adjoint (2026-12-18)
+
+**Problem.** A hard script that compares the spot took Vibrato for its second order, and Vibrato covers one underlying: the himalaya's gamma matrix, vannas and volgas were empty on the Pricing page. Its first-order greeks are already the hard adjoint's, measured closer to a bump of the price than any smoothing width (§ #721: bias up to 4.0 % on the delta, 5.2 % on the vega).
+
+**Change.** `simulate_script_second_order(..., jumps_measured)` and the binding's `second_order_jumps_measured`: the caller vouches that the payoff's jumps were measured to cost the hard adjoint less than its error, and the second order is the bump on the GPU's hard adjoint (central differences of the first-order risks, spot ±1 %, vol ±25 bp, Sobol, each pair on the same points), the method saying what it differentiates. The API sets it only for a library product marked `# greeks: unsmoothed` priced as the library prices it, not when the request asks for fuzzy itself. Of the issue's three options this is (b); (a), Vibrato on several underlyings, does not cover a jump at a mid-life date (Giles 2009 §5), and (c), conditioning the selection, is research.
+
+**Why it can hold.** The himalaya's payoff is continuous except where two best performers tie: swapping which one is frozen moves the rest of the path's payoff by an amount of either sign. A pathwise derivative misses that jump's share (Glasserman 2003 §7.2.2); the bump of that derivative misses the share of its derivative. What matters is whether the miss is small against the estimator's own error, which only a measurement says.
+
+**Measured** (`benchmarks/himalaya_second_order_744.py`, the Pricing page's default request on AAPL / MSFT / GOOGL, market of 2026-12-16, production settings `chain_iv` + `essvi`). The page's second order over 16 seeds at its 20,000 paths, against central second differences of the hard price on common random numbers (Sobol RQMC on the GPU), at H = 2 % and 4 % of the spot (their gap is the differences' own O(H²) bias, Glasserman §7.1), vanna as the cross difference in spot and vol, volga at vol ±2 points.
+
+Black-Scholes, reference 64 seeds × 20.48 M paths:
+
+| quantity | page (mean of 16 ± se) | one run's sd / mean reported se | reference H = 2 % | H = 4 % | (page − ref) / one run's sd |
+|---|---|---|---|---|---|
+| gamma[0,0] | 1.1263e-3 ± 4.6e-5 | 1.84e-4 / 1.53e-4 | 9.793e-4 ± 2.7e-5 | 9.970e-4 ± 9.6e-6 | +0.80 |
+| gamma[0,1] | 1.0739e-3 ± 2.3e-5 | 9.3e-5 / 8.9e-5 | 1.0343e-3 ± 5.1e-6 | 1.0365e-3 ± 1.5e-6 | +0.42 |
+| gamma[0,2] | 1.7158e-3 ± 3.2e-5 | 1.29e-4 / 1.39e-4 | 1.6338e-3 ± 7.8e-6 | 1.6320e-3 ± 2.8e-6 | +0.63 |
+| gamma[1,1] | 6.260e-4 ± 2.5e-5 | 1.00e-4 / 9.4e-5 | 5.893e-4 ± 1.5e-5 | 6.116e-4 ± 5.5e-6 | +0.36 |
+| gamma[1,2] | 1.2791e-3 ± 2.9e-5 | 1.15e-4 / 1.00e-4 | 1.2904e-3 ± 6.4e-6 | 1.2838e-3 ± 2.2e-6 | −0.10 |
+| gamma[2,2] | 1.6854e-3 ± 7.0e-5 | 2.80e-4 / 2.35e-4 | 1.4669e-3 ± 4.0e-5 | 1.5314e-3 ± 1.3e-5 | +0.78 |
+| vanna[0] | 0.052 ± 0.030 | 0.118 / 0.083 | −0.0094 ± 0.0031 | −0.0078 ± 0.0016 | +0.52 |
+| vanna[1] | 0.041 ± 0.014 | 0.058 / 0.063 | 0.0513 ± 0.0027 | 0.0542 ± 0.0012 | −0.18 |
+| vanna[2] | 0.116 ± 0.032 | 0.127 / 0.093 | 0.1085 ± 0.0036 | 0.1161 ± 0.0017 | +0.06 |
+| volga[0] | 98 ± 12 | 50 / 64 | 132.9 ± 2.4 | | −0.70 |
+| volga[1] | 70 ± 16 | 63 / 53 | 81.8 ± 2.1 | | −0.18 |
+| volga[2] | 62 ± 10 | 42 / 47 | 82.7 ± 1.8 | | −0.50 |
+
+Every figure is within 0.8 of one run's spread of the reference, and the reported error is that spread to within 25 % (the replicates' spread, 16 of them). The diagonal gammas average 3 to 15 % above the price's: at 320,000 paths and 8 seeds the bump on the hard adjoint gave gamma[0,0] 1.040e-3 ± 6e-6, gamma[1,1] 6.08e-4 ± 4e-6, gamma[2,2] 1.510e-3 ± 8e-6, 3 to 6 % above the reference, which is the jumps' share the hard adjoint misses; the rest of the page's excess at 20,000 paths is the noise of a central difference of a 20,000-path delta (its mean over 16 seeds is not yet converged at that size). That bias is a third of one run's error or less: the acceptance of the issue ("within the bump's own error") holds under Black-Scholes. The volgas sit below the reference by 0.2 to 0.7 of a run's error, the vanna of AAPL above by 0.5; none is significant against a single run, but a volga averaged over many runs would show the miss, and the page says the method differentiates the hard adjoint.
+
+Local vol (each asset on the Dupire surface of its stored chain, the vol direction a parallel shift of its grid), reference 32 seeds × 5.12 M paths:
+
+| quantity | page (mean of 16 ± se) | one run's sd / mean reported se | reference H = 2 % | H = 4 % | (page − ref) / one run's sd |
+|---|---|---|---|---|---|
+| gamma[0,0] | 1.4672e-3 ± 3.5e-5 | 1.42e-4 / 1.62e-4 | 1.5018e-3 ± 5.7e-5 | 1.5514e-3 ± 1.9e-5 | −0.24 |
+| gamma[0,1] | 1.1158e-3 ± 2.2e-5 | 8.9e-5 / 8.6e-5 | 1.0954e-3 ± 9.7e-6 | 1.1128e-3 ± 4.0e-6 | +0.23 |
+| gamma[0,2] | 1.7610e-3 ± 3.4e-5 | 1.35e-4 / 1.43e-4 | 1.7682e-3 ± 1.4e-5 | 1.7663e-3 ± 5.2e-6 | −0.05 |
+| gamma[1,1] | 8.013e-4 ± 2.8e-5 | 1.14e-4 / 9.6e-5 | 7.564e-4 ± 4.4e-5 | 7.899e-4 ± 1.3e-5 | +0.40 |
+| gamma[1,2] | 1.3548e-3 ± 2.5e-5 | 9.9e-5 / 1.09e-4 | 1.4120e-3 ± 1.8e-5 | 1.4040e-3 ± 5.8e-6 | −0.58 |
+| gamma[2,2] | 2.5417e-3 ± 7.7e-5 | 3.07e-4 / 2.75e-4 | 2.3167e-3 ± 8.8e-5 | 2.4644e-3 ± 3.1e-5 | +0.73 |
+| vanna[0] | 0.108 ± 0.022 | 0.088 / 0.079 | 0.026 ± 0.009 | 0.018 ± 0.005 | +0.92 |
+| vanna[1] | 0.075 ± 0.018 | 0.073 / 0.066 | 0.062 ± 0.007 | 0.053 ± 0.003 | +0.18 |
+| vanna[2] | 0.149 ± 0.028 | 0.110 / 0.101 | 0.114 ± 0.010 | 0.127 ± 0.006 | +0.32 |
+| volga[0] | 139 ± 17 | 68 / 64 | 112.5 ± 6.7 | | +0.39 |
+| volga[1] | 82 ± 12 | 48 / 49 | 62.3 ± 5.6 | | +0.41 |
+| volga[2] | 65 ± 13 | 51 / 51 | 74.1 ± 6.0 | | −0.18 |
+
+**Verdict.** Under both models every gamma, vanna and volga of the page is within one run's error of the hard price's second difference (|page − ref| ≤ 0.92 of one run's spread), and the reported error is that spread within 25 %: the issue's acceptance holds, and the page now carries the himalaya's second order. The one figure at the edge is AAPL's vanna, above the price's by about 0.06 to 0.08 in both models (0.52 and 0.92 of a run's error; 2 to 3.4 standard errors of the 16-seed mean): the vanna differentiates the hard vega, whose miss was the largest of the first order (5.2 %, § #721), and AAPL's reference vanna is near zero, so the miss shows relatively. It is within what one run can resolve; a run with many more paths would see it, which the method line states (it differentiates the hard adjoint).

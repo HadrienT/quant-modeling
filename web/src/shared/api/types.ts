@@ -106,6 +106,9 @@ export type BacktestReportTable = Schemas["ReportTable"];
 /** A strategy script of quant-backtest B11 and the data it runs on (issue 622). */
 export type BacktestScriptRequest = Schemas["StrategyScriptRequest"];
 export type BacktestScript = Schemas["StrategyScriptResponse"];
+export type ResearchFamily = Schemas["ResearchFamily"];
+export type LedgerTrial = Schemas["LedgerTrial"];
+export type ReportTrials = Schemas["ReportTrials"];
 
 export type AuthResponse = Schemas["AuthResponse"];
 

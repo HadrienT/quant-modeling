@@ -21,9 +21,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main(out: str) -> None:
     # app.product_templates and the term_schedule it reads import only the
-    # standard library: no quantmodeling wheel is needed here
+    # standard library: no quantmodeling wheel is needed here. The templates'
+    # smoothing check (#743, #755) needs it; the API's start and pytest run
+    # it on every template, the catalog's text does not depend on it.
     sys.path.insert(0, str(ROOT / "api"))
     from app import product_templates
+
+    product_templates.CHECK_SMOOTHING = False
 
     products = product_templates.catalog()
     Path(out).write_text(json.dumps(products, indent="\t", ensure_ascii=True) + "\n")

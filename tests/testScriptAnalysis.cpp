@@ -265,6 +265,47 @@ namespace quantModeling
                         .empty());
     }
 
+    TEST(ScriptAnalysis, ACounterIncrementedInTheIfThatTestsItIsFound)
+    {
+        // "Pays once the third time the spot is above 105" (#755): `n < 3`
+        // is a discrete test of a counter, interpolated over n in [2, 3];
+        // smoothed, the `and` takes min(that degree, d) and the increment
+        // blends n + 1 with n by it. Measured (WP 26 § #755, Black-Scholes,
+        // 8 paired seeds of 50,000 paths): smoothed minus hard -0.30,
+        // -0.87, -2.34, -3.96 at widths 0.1, 0.3, 1, 3 %, of the order of
+        // the width. The counter is no flag (n = n + 1), and is reported
+        // all the same.
+        EXPECT_EQ(self_referencing("2024-07-01\n    n = 0\n"
+                                   "2024-08-01  2024-09-02  2024-10-01  2024-11-01  2024-12-02\n"
+                                   "    if n < 3 and spot() >= 105 then\n"
+                                   "        n = n + 1\n"
+                                   "        if n = 3 then pays 100 endIf\n"
+                                   "    endIf\n"),
+                  Names{"n"});
+        // The same product, the increment under the spot's test alone and
+        // the count read by an `if` that does not assign it: the smoothed
+        // price is off by the width's square (+0.009, +0.09, +0.71 at 0.3,
+        // 1, 3 %), nothing to report.
+        EXPECT_TRUE(self_referencing("2024-07-01\n    n = 0\n"
+                                     "2024-08-01  2024-09-02  2024-10-01  2024-11-01  2024-12-02\n"
+                                     "    if spot() >= 105 then\n"
+                                     "        n = n + 1\n"
+                                     "        if n = 3 then pays 100 endIf\n"
+                                     "    endIf\n")
+                        .empty());
+        // A counter stepped under call() alone stays crisp: its test blends
+        // nothing.
+        EXPECT_TRUE(self_referencing("2024-07-01\n    n = 0\n"
+                                     "2024-08-01  2024-09-02  2024-10-01  2024-11-01  2024-12-02\n"
+                                     "    if n < 3 then\n"
+                                     "        if call(spot()) then\n"
+                                     "            pays 100\n"
+                                     "            n = n + 1\n"
+                                     "        endIf\n"
+                                     "    endIf\n")
+                        .empty());
+    }
+
     TEST(ScriptAnalysis, AFlagDecidedByCallOrExerciseStaysCrisp)
     {
         // call() / exercise() are crisp decisions in fuzzy mode too

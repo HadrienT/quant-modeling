@@ -160,7 +160,9 @@ namespace quantModeling
      * derivative misses its kinks (§14.10). nullopt, with `why`, when the
      * GPU cannot take the first-order runs, or when the payoff jumps (a crisp
      * comparison of the spot, not fuzzy): its pathwise delta is 0 on every
-     * path, and so would its bump be.
+     * path, and so would its bump be -- unless `jumps_measured` says the
+     * jumps were measured to cost the hard adjoint less than its error (see
+     * simulate_script_second_order).
      *
      * Several underlyings (issue #696): each spot[i] is bumped by
      * +-rel_spot_bump of itself, a pair of runs per asset, which gives the
@@ -170,7 +172,7 @@ namespace quantModeling
     std::optional<ScriptSecondOrderResults> simulate_script_second_order_gpu(
         const ScriptedProduct<Real> &product, const ISimulationModel<Real> &model, std::size_t n_paths,
         std::uint64_t seed, std::string &why, double rel_spot_bump = 1e-2, double vol_bump = 2.5e-3,
-        int max_gpus = 0, bool vibrato = false);
+        int max_gpus = 0, bool vibrato = false, bool jumps_measured = false);
 
     /**
      * @brief Second-order risks of a payoff that jumps at its final date, by
@@ -192,10 +194,19 @@ namespace quantModeling
 
     /// The second order the payoff allows: Vibrato for a hard payoff that
     /// compares the spot (it jumps), the bump on the GPU's adjoint otherwise.
+    ///
+    /// `jumps_measured`: the caller vouches that this payoff's jumps were
+    /// measured to cost its hard adjoint less than its own error (a library
+    /// product marked `# greeks: unsmoothed`, the himalaya: WP 26 § #721 for
+    /// the first order, § #744 for the second), so a hard payoff that
+    /// compares the spot takes the bump on the GPU's adjoint too. The bump
+    /// then differentiates a delta that misses the jumps' share, the bias
+    /// those measurements bound.
     std::optional<ScriptSecondOrderResults> simulate_script_second_order(const ScriptedProduct<Real> &product,
                                                                          const ISimulationModel<Real> &model,
                                                                          std::size_t n_paths, std::uint64_t seed,
-                                                                         std::string &why);
+                                                                         std::string &why,
+                                                                         bool jumps_measured = false);
 
 } // namespace quantModeling
 

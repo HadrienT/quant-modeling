@@ -6,6 +6,7 @@ import { CostPanel } from "../CostPanel";
 import { DataPanel } from "../DataPanel";
 import { InferencePanel } from "../InferencePanel";
 import { PerformancePanel } from "../PerformancePanel";
+import type { RunFamily } from "../family/useResearchFamily";
 import { type BacktestView, INITIAL_CAPITAL } from "../state";
 import { StrategyChat } from "./StrategyChat";
 import type { ProposedScript } from "./useStrategyChat";
@@ -20,12 +21,14 @@ import type { ProposedScript } from "./useStrategyChat";
 export function ScriptSection({
 	view,
 	last,
+	family,
 }: {
 	view: BacktestView;
 	last: string;
+	family: RunFamily;
 }) {
 	const [request, setRequest] = useState<BacktestScriptRequest | null>(null);
-	const result = useBacktestScript(request);
+	const result = useBacktestScript(family.ready ? request : null, family.id);
 	const end = view.end || last;
 	const run = (proposal: ProposedScript) =>
 		setRequest({
