@@ -341,7 +341,7 @@ namespace quantModeling
         }
         /// Local vol, or (slv) Heston times a leverage, on the page's grid.
         template <class T>
-        std::unique_ptr<ISimulationModel<T>> page_model(bool slv)
+        std::unique_ptr<ISimulationModel<T>> page_model(bool slv, double dt = 1.0 / 252.0)
         {
             std::vector<T> g;
             for (Real k : page_strikes())
@@ -350,9 +350,9 @@ namespace quantModeling
                                     : T(0.2 + 0.25 * (100.0 - k) / 100.0 + 0.01 * t));
             if (!slv)
                 return std::make_unique<LocalVolSimModel<T>>(T(100.0), T(0.03), T(0.01), page_strikes(), page_dates(),
-                                                             g, 1.0 / 252.0);
+                                                             g, dt);
             return std::make_unique<SLVSimModel<T>>(T(100.0), T(0.03), T(0.01), T(0.04), T(1.5), T(0.05), T(0.6),
-                                                    T(-0.7), page_strikes(), page_dates(), g, 1.0 / 252.0);
+                                                    T(-0.7), page_strikes(), page_dates(), g, dt);
         }
         std::string library_source(const std::string &name)
         {
@@ -390,6 +390,27 @@ namespace quantModeling
                 reached += r != 0.0 ? 1 : 0;
             EXPECT_GT(reached, 500) << "nodes with a risk";
         }
+    }
+
+    // Issue #756: at four steps a day a local-vol path's trail holds ~16 000
+    // pairs, four of the fold's segments (kFoldSegmentPairs), each folded by
+    // a warp of its own and added in order: the tape's risks still, every
+    // grid node included.
+    TEST_F(GpuRisksTest, PageGridAdjointOverSeveralFoldSegmentsMatchesTheTape)
+    {
+        const std::string src = library_source("phoenix-autocall");
+        ASSERT_FALSE(src.empty());
+        const ScriptedProduct<Real> product(src, kCtx);
+        auto model = page_model<Real>(false, 1.0 / 1008.0);
+        std::string why;
+        const auto gpu = simulate_script_aad_gpu(product, *model, kPaths, kSeed, why);
+        ASSERT_TRUE(gpu.has_value()) << why;
+        const ScriptedProduct<aad::Number> tape_product(src, kCtx);
+        auto tape_model = page_model<aad::Number>(false, 1.0 / 1008.0);
+        const AADSimulResults cpu =
+            simulate_aad(tape_product, *tape_model, kPaths, kSeed, first_aad_payoff, RngKind::Philox);
+        ASSERT_GT(cpu.risks.size(), 12900u);
+        expect_same_risks(*gpu, cpu, "local vol, 4 steps a day", 1e-10);
     }
 
     // The trail's fold has a fixed order: the same bits whatever the launch
