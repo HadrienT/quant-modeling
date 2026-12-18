@@ -821,22 +821,25 @@ namespace
 /// the phoenix autocall under SLV on the page's 100 x 129 grid (65 536 paths)
 /// went from 56.5 ms to 17.3 ms (+ 5.3 ms of fold), the whole call from 122 to
 /// 32 ms (one V100, 2026-11-20, issue #342; WP 26 §22).
+/// `width` threads a logical block (logical_block_units): fewer than its
+/// 2 048 units when a replicate's units fill part of its one block, so that
+/// the trails' rows hold only real paths (issue #756).
 __device__ __forceinline__ void adjoint_units(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units,
                                               uint64_t n_blocks, const quantModeling::gpu::detail::PathUnit &fn,
-                                              double *samples)
+                                              double *samples, uint64_t width)
 {
     PathUnit unit = specialised(fn);
     unit.antithetic = false;
     const AdjointUnit paths{unit};
     quantModeling::gpu::detail::logical_block_units(first_block, blocks_per_segment, n_units, n_blocks, paths,
-                                                    samples);
+                                                    samples, width);
 }
 
 extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock)
     qm_script_adjoint(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
-                      quantModeling::gpu::detail::PathUnit fn, double *samples)
+                      quantModeling::gpu::detail::PathUnit fn, double *samples, uint64_t width)
 {
-    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples);
+    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples, width);
 }
 
 /// The same at two blocks a multiprocessor (at most 128 registers a thread),
@@ -850,9 +853,9 @@ extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::k
 /// register allocation, -10 % to +9 % on the risk bench.
 extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock, 2)
     qm_script_adjoint_r128(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
-                           quantModeling::gpu::detail::PathUnit fn, double *samples)
+                           quantModeling::gpu::detail::PathUnit fn, double *samples, uint64_t width)
 {
-    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples);
+    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples, width);
 }
 
 #endif

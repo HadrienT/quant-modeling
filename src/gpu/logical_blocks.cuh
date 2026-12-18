@@ -322,14 +322,19 @@ namespace quantModeling::gpu::detail
     template <class UnitFn, class Out>
     __device__ __forceinline__ void logical_block_units(uint64_t first_block, uint64_t blocks_per_segment,
                                                         uint64_t n_units, uint64_t n_blocks, const UnitFn &fn,
-                                                        Out *samples)
+                                                        Out *samples,
+                                                        uint64_t width = mc::LogicalBlocks::kUnitsPerBlock)
     {
+        // `width` threads a logical block (a multiple of 256, at most
+        // kUnitsPerBlock): fewer when a segment's units fill only part of
+        // its one block (issue #756), so that a launch holds more blocks
+        // in the same rows. The units and their order do not change.
         using L = mc::LogicalBlocks;
         const uint64_t i = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-        if (i >= n_blocks * L::kUnitsPerBlock)
+        if (i >= n_blocks * width)
             return;
-        const uint64_t g = first_block + i / L::kUnitsPerBlock;
-        const uint64_t u = (g % blocks_per_segment) * L::kUnitsPerBlock + i % L::kUnitsPerBlock;
+        const uint64_t g = first_block + i / width;
+        const uint64_t u = (g % blocks_per_segment) * L::kUnitsPerBlock + i % width;
         if (u < n_units)
             samples[i] = call_unit(fn, g / blocks_per_segment, u);
     }
@@ -346,9 +351,12 @@ namespace quantModeling::gpu::detail
     template <class Stats, class Out>
     __global__ void __launch_bounds__(mc::LogicalBlocks::kThreadsPerBlock)
         logical_reduce_kernel(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units,
-                              const Out *samples, Stats *partials)
+                              const Out *samples, Stats *partials,
+                              uint64_t width = mc::LogicalBlocks::kUnitsPerBlock)
     {
-        const Out *block = samples + static_cast<uint64_t>(blockIdx.x) * mc::LogicalBlocks::kUnitsPerBlock;
+        // a block's samples are `width` apart (logical_block_units): its
+        // units u < n_units are lanes l < width
+        const Out *block = samples + static_cast<uint64_t>(blockIdx.x) * width;
         logical_block_reduce<Stats>(
             first_block, blocks_per_segment, n_units, [&](uint64_t, uint64_t, unsigned l)
             { return block[l]; },
@@ -450,7 +458,8 @@ namespace quantModeling::gpu::detail
     std::vector<Stats> run_block_range_units(int device, uint64_t first, uint64_t last, uint64_t blocks_per_segment,
                                              uint64_t n_units, uint64_t max_blocks_per_launch,
                                              const LaunchUnits<Out> &launch_units,
-                                             const AfterLaunch &after_launch = {})
+                                             const AfterLaunch &after_launch = {},
+                                             uint64_t width = mc::LogicalBlocks::kUnitsPerBlock)
     {
         using L = mc::LogicalBlocks;
         require_device(device);
@@ -459,7 +468,7 @@ namespace quantModeling::gpu::detail
         if (last <= first)
             return partials;
 
-        const std::size_t per_block = sizeof(Stats) + static_cast<std::size_t>(L::kUnitsPerBlock) * sizeof(Out);
+        const std::size_t per_block = sizeof(Stats) + static_cast<std::size_t>(width) * sizeof(Out);
         const std::size_t budget = launch_budget(device, (last - first) * per_block);
         uint64_t per_launch = std::max<uint64_t>(1, budget / per_block);
         per_launch = std::min<uint64_t>(per_launch, uint64_t{1} << 16); // a grid of at most 2^20 CUDA blocks
@@ -471,7 +480,7 @@ namespace quantModeling::gpu::detail
         Out *d_samples = nullptr;
         try
         {
-            d_samples = device_alloc<Out>(per_launch * L::kUnitsPerBlock);
+            d_samples = device_alloc<Out>(per_launch * width);
         }
         catch (...)
         {
@@ -485,7 +494,7 @@ namespace quantModeling::gpu::detail
                 const uint64_t count = std::min(per_launch, last - b);
                 launch_units(b, count, d_samples);
                 logical_reduce_kernel<Stats, Out><<<static_cast<unsigned>(count), L::kThreadsPerBlock>>>(
-                    b, blocks_per_segment, n_units, d_samples, d_partials);
+                    b, blocks_per_segment, n_units, d_samples, d_partials, width);
                 check(cudaGetLastError(), "reduce launch");
                 check(cudaMemcpy(&partials[static_cast<size_t>(b - first)], d_partials, count * sizeof(Stats),
                                  cudaMemcpyDeviceToHost),

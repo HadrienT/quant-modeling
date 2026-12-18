@@ -392,6 +392,27 @@ namespace quantModeling
         }
     }
 
+    // Issue #756: a run of fewer units than a logical block takes only as
+    // many threads (960 paths: 1 024 threads, not 2 048), and its trails as
+    // many rows -- the tape's risks still, and the same bits as a launch of
+    // one block at a time.
+    TEST_F(GpuRisksTest, PartBlockAdjointTakesItsUnitsOnlyAndMatchesTheTape)
+    {
+        const std::string src = library_source("phoenix-autocall");
+        ASSERT_FALSE(src.empty());
+        constexpr long long kPartPaths = 960; // a multiple of simulate_aad's batch of 64
+        const ScriptedProduct<Real> product(src, kCtx);
+        auto model = page_model<Real>(false);
+        std::string why;
+        const auto gpu = simulate_script_aad_gpu(product, *model, kPartPaths, kSeed, why);
+        ASSERT_TRUE(gpu.has_value()) << why;
+        const ScriptedProduct<aad::Number> tape_product(src, kCtx);
+        auto tape_model = page_model<aad::Number>(false);
+        const AADSimulResults cpu =
+            simulate_aad(tape_product, *tape_model, kPartPaths, kSeed, first_aad_payoff, RngKind::Philox);
+        expect_same_risks(*gpu, cpu, "local vol, part of a block", 1e-10);
+    }
+
     // The trail's fold has a fixed order: the same bits whatever the launch
     // size and on either card, under SLV on the page's grid.
     TEST_F(GpuRisksTest, PageGridSlvAdjointIsBitReproducible)
