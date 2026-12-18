@@ -234,7 +234,13 @@ def fuzzy_self_referencing_flags(script: str, valuation_date: date) -> List[str]
     return list(analysis["analysis"]["fuzzy_self_referencing_flags"])
 
 
-def parse(slug: str, text: str) -> Template:
+def parse(slug: str, text: str, check_smoothing: bool = True) -> Template:
+    """A library product from its .qms text. `check_smoothing`: refuse a
+    flag tested in the `if` that resets it (#743, #755), a check the
+    quantmodeling module runs; only the catalog generator, which writes what
+    the site shows and runs without the wheel (the CI job api-contract),
+    leaves it to the API's start and pytest, which run it on every
+    template."""
     meta: Dict[str, str] = {}
     sources: List[str] = []
     params: List[Param] = []
@@ -330,6 +336,8 @@ def parse(slug: str, text: str) -> Template:
     # the Scripting page's fuzzy switch): none may test a flag in the `if`
     # that resets it (#743). Checked on the script as rendered at its
     # default terms, dated from its own first date, and on each part.
+    if not check_smoothing:
+        return t
     first = min(date.fromisoformat(d) for d in _ISO.findall(t.script))
     for code in (t.script, *(part for _, part in t.parts)):
         rendered = _render_text(t, code, {}, first, LEAD_DAYS, None, None, None)
@@ -347,9 +355,19 @@ def _assignment(name: str) -> "re.Pattern[str]":
     return re.compile(rf"^(\s+{re.escape(name)} = )(\S+)$", re.M)
 
 
+#: Whether templates() runs parse's smoothing check, which needs the
+#: quantmodeling module. True everywhere but scripts/gen_product_library.py,
+#: which writes the catalog the site shows without the wheel (the CI job
+#: api-contract); the API's start and pytest run the check on every template.
+CHECK_SMOOTHING = True
+
+
 @lru_cache(maxsize=1)
 def templates() -> Dict[str, Template]:
-    return {p.stem: parse(p.stem, p.read_text()) for p in sorted(LIBRARY.glob("*.qms"))}
+    return {
+        p.stem: parse(p.stem, p.read_text(), CHECK_SMOOTHING)
+        for p in sorted(LIBRARY.glob("*.qms"))
+    }
 
 
 def get(slug: str) -> Template:
