@@ -25,6 +25,10 @@ GET  /api/backtest/families                 the account's families
 GET  /api/backtest/families/{id}            one, with its trial count
 GET  /api/backtest/families/{id}/trials     its rows of the trial ledger
 POST /api/backtest/families/{id}/close      close it: no new trial, nothing removed
+POST /api/backtest/families/{id}/trials/{trial}/promotion
+                                            the quant-trading package of one of
+                                            its reports, or the criteria that
+                                            refuse it (issue #625, ADR-012)
 
 The strategy, script, report and validation routes take `?family=<id>`: the
 run is then recorded in the trial ledger (issue #623, `backtest/ledger.py`),
@@ -48,7 +52,16 @@ from starlette.concurrency import run_in_threadpool
 from ..audit import emit
 from .. import tasks
 from ..auth import optional_user, require_user
-from ..backtest import engine, family, market, record, report, script, universe
+from ..backtest import (
+    engine,
+    family,
+    market,
+    promotion,
+    record,
+    report,
+    script,
+    universe,
+)
 from ..backtest import ledger as lg
 from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
 from ..backtest.risk_model import RiskModelRequest, RiskModelResponse, run_risk_model
@@ -385,3 +398,32 @@ async def backtest_close_family(
         ),
         family.default_family_id(user),
     )
+
+
+@router.post(
+    "/families/{family_id}/trials/{trial_id}/promotion",
+    response_model=promotion.PromotionResponse,
+    responses={
+        **_ERRORS,
+        **_FAMILY_ERRORS,
+        501: {"description": "The installed engine has no strategy report."},
+    },
+)
+async def backtest_promotion(
+    family_id: str, trial_id: int, user: str = Depends(require_user)
+) -> promotion.PromotionResponse:
+    """The `quant-trading.promotion.v1` package of a report of the family
+    (quant-trading docs/contract.md §3.5), built only when every criterion
+    of ADR-012 and every integrity check passes; otherwise the checks, with
+    a refusal that names each one that failed. The report is run again on
+    the ledger as it was, recording nothing; nothing is sent to
+    quant-trading: the package is returned, to download."""
+    if not report.available():
+        raise ReportUnavailable()
+    owner = family.owner_key(user, create=False)
+    if owner is None:
+        raise HTTPException(status_code=404, detail="No such research family.")
+    try:
+        return await _guarded(promotion.promote, family_id, trial_id, owner)
+    except promotion.NotPromotable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
