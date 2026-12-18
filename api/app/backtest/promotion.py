@@ -54,7 +54,7 @@ MAX_SCRIPT_BYTES = 64 * 1024
 @dataclass(frozen=True)
 class PromotionCriteria:
     """The thresholds a strategy must meet to be promoted (ADR-012, status
-    Proposed: the maintainer's decision; change them here only)."""
+    Accepted: the maintainer's decision; change them here only)."""
 
     #: The report's `validation.deflated_sharpe_ratio` must exceed this:
     #: Bailey and López de Prado (2014), "to reject H0: SR = 0 with a 5%
@@ -471,7 +471,7 @@ def promote(
         report_sha256=report_sha256(report),
         quantmodeling_sha=str(info.get("quantmodeling_sha", "")),
         criteria=PromotionCriteriaRecord(
-            decision="ADR-012 (blueprint/decisions.md), status Proposed",
+            decision="ADR-012 (blueprint/decisions.md), status Accepted",
             thresholds=asdict(criteria),
             checks=checks,
         ),

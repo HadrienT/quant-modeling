@@ -258,8 +258,9 @@ révisée en base serait invisible) ; *le transport Kafka par défaut en dev*
 
 ## ADR-012 — The criteria for promoting a strategy to quant-trading (issue #625)
 
-**Status: Proposed** (2026-12-17, written while the maintainer was away: the
-thresholds are a maintainer decision, to accept or change). They live in one
+**Status: Accepted** (proposed 2026-12-17, written while the maintainer was
+away; accepted by the maintainer on 2026-12-18 with the thresholds as
+proposed). They live in one
 constant, `CRITERIA` in `api/app/backtest/promotion.py`; changing a
 threshold is changing that line and this ADR.
 
@@ -271,7 +272,7 @@ clean build); whether the strategy *deserves* trading is decided here, from
 the strategy report's validation section, which counts every trial of the
 research family (ADR-014 of quant-backtest, § #623 of WP 24).
 
-**Decision (proposed).** A report of a research family is promoted only when
+**Decision.** A report of a research family is promoted only when
 all three criteria hold, each read from the report the server runs again:
 
 1. **Deflated Sharpe ratio > 0.95** (`validation.deflated_sharpe_ratio`).
