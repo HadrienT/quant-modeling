@@ -10,6 +10,7 @@ import { longCall as call } from "./longCall";
 import { queryKeys } from "./queryKeys";
 import type {
 	BacktestHedgingRequest,
+	BacktestPromotion,
 	BacktestRiskModelRequest,
 	BacktestScript,
 	BacktestScriptRequest,
@@ -221,6 +222,29 @@ export function useStartRiskModel() {
 		mutationFn: (body) =>
 			call<BacktestTask>(undefined, (s) =>
 				api.POST("/api/backtest/risk-model", { body, signal: s }),
+			),
+	});
+}
+
+/** Promote a report of a research family to quant-trading (ADR-012): the
+ * server runs the report again on the family's ledger, checks the criteria
+ * and returns the package to download, or the checks that refuse it. A
+ * mutation: it is asked for, never run on its own. */
+export function usePromoteStrategy() {
+	return useMutation<
+		BacktestPromotion,
+		ApiError,
+		{ familyId: string; trialId: number }
+	>({
+		mutationFn: ({ familyId, trialId }) =>
+			call<BacktestPromotion>(undefined, (s) =>
+				api.POST(
+					"/api/backtest/families/{family_id}/trials/{trial_id}/promotion",
+					{
+						params: { path: { family_id: familyId, trial_id: trialId } },
+						signal: s,
+					},
+				),
 			),
 	});
 }
