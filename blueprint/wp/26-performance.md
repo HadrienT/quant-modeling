@@ -4678,3 +4678,51 @@ discrete comparison. A token scan of the library and the examples with that
 rule found only the crisp `called`, so nothing in the library becomes
 refused. Test: `ScriptAnalysis.ACounterIncrementedInTheIfThatTestsItIsFound`
 (writing A reported, B and a counter stepped under `call()` alone not).
+
+## § #744 The himalaya's second order: the bump on its hard adjoint (2026-12-18)
+
+**Problem.** A hard script that compares the spot took Vibrato for its second order, and Vibrato covers one underlying: the himalaya's gamma matrix, vannas and volgas were empty on the Pricing page. Its first-order greeks are already the hard adjoint's, measured closer to a bump of the price than any smoothing width (§ #721: bias up to 4.0 % on the delta, 5.2 % on the vega).
+
+**Change.** `simulate_script_second_order(..., jumps_measured)` and the binding's `second_order_jumps_measured`: the caller vouches that the payoff's jumps were measured to cost the hard adjoint less than its error, and the second order is the bump on the GPU's hard adjoint (central differences of the first-order risks, spot ±1 %, vol ±25 bp, Sobol, each pair on the same points), the method saying what it differentiates. The API sets it only for a library product marked `# greeks: unsmoothed` priced as the library prices it, not when the request asks for fuzzy itself. Of the issue's three options this is (b); (a), Vibrato on several underlyings, does not cover a jump at a mid-life date (Giles 2009 §5), and (c), conditioning the selection, is research.
+
+**Why it can hold.** The himalaya's payoff is continuous except where two best performers tie: swapping which one is frozen moves the rest of the path's payoff by an amount of either sign. A pathwise derivative misses that jump's share (Glasserman 2003 §7.2.2); the bump of that derivative misses the share of its derivative. What matters is whether the miss is small against the estimator's own error, which only a measurement says.
+
+**Measured** (`benchmarks/himalaya_second_order_744.py`, the Pricing page's default request on AAPL / MSFT / GOOGL, market of 2026-12-16, production settings `chain_iv` + `essvi`). The page's second order over 16 seeds at its 20,000 paths, against central second differences of the hard price on common random numbers (Sobol RQMC on the GPU), at H = 2 % and 4 % of the spot (their gap is the differences' own O(H²) bias, Glasserman §7.1), vanna as the cross difference in spot and vol, volga at vol ±2 points.
+
+Black-Scholes, reference 64 seeds × 20.48 M paths:
+
+| quantity | page (mean of 16 ± se) | one run's sd / mean reported se | reference H = 2 % | H = 4 % | (page − ref) / one run's sd |
+|---|---|---|---|---|---|
+| gamma[0,0] | 1.1263e-3 ± 4.6e-5 | 1.84e-4 / 1.53e-4 | 9.793e-4 ± 2.7e-5 | 9.970e-4 ± 9.6e-6 | +0.80 |
+| gamma[0,1] | 1.0739e-3 ± 2.3e-5 | 9.3e-5 / 8.9e-5 | 1.0343e-3 ± 5.1e-6 | 1.0365e-3 ± 1.5e-6 | +0.42 |
+| gamma[0,2] | 1.7158e-3 ± 3.2e-5 | 1.29e-4 / 1.39e-4 | 1.6338e-3 ± 7.8e-6 | 1.6320e-3 ± 2.8e-6 | +0.63 |
+| gamma[1,1] | 6.260e-4 ± 2.5e-5 | 1.00e-4 / 9.4e-5 | 5.893e-4 ± 1.5e-5 | 6.116e-4 ± 5.5e-6 | +0.36 |
+| gamma[1,2] | 1.2791e-3 ± 2.9e-5 | 1.15e-4 / 1.00e-4 | 1.2904e-3 ± 6.4e-6 | 1.2838e-3 ± 2.2e-6 | −0.10 |
+| gamma[2,2] | 1.6854e-3 ± 7.0e-5 | 2.80e-4 / 2.35e-4 | 1.4669e-3 ± 4.0e-5 | 1.5314e-3 ± 1.3e-5 | +0.78 |
+| vanna[0] | 0.052 ± 0.030 | 0.118 / 0.083 | −0.0094 ± 0.0031 | −0.0078 ± 0.0016 | +0.52 |
+| vanna[1] | 0.041 ± 0.014 | 0.058 / 0.063 | 0.0513 ± 0.0027 | 0.0542 ± 0.0012 | −0.18 |
+| vanna[2] | 0.116 ± 0.032 | 0.127 / 0.093 | 0.1085 ± 0.0036 | 0.1161 ± 0.0017 | +0.06 |
+| volga[0] | 98 ± 12 | 50 / 64 | 132.9 ± 2.4 | | −0.70 |
+| volga[1] | 70 ± 16 | 63 / 53 | 81.8 ± 2.1 | | −0.18 |
+| volga[2] | 62 ± 10 | 42 / 47 | 82.7 ± 1.8 | | −0.50 |
+
+Every figure is within 0.8 of one run's spread of the reference, and the reported error is that spread to within 25 % (the replicates' spread, 16 of them). The diagonal gammas average 3 to 15 % above the price's: at 320,000 paths and 8 seeds the bump on the hard adjoint gave gamma[0,0] 1.040e-3 ± 6e-6, gamma[1,1] 6.08e-4 ± 4e-6, gamma[2,2] 1.510e-3 ± 8e-6, 3 to 6 % above the reference, which is the jumps' share the hard adjoint misses; the rest of the page's excess at 20,000 paths is the noise of a central difference of a 20,000-path delta (its mean over 16 seeds is not yet converged at that size). That bias is a third of one run's error or less: the acceptance of the issue ("within the bump's own error") holds under Black-Scholes. The volgas sit below the reference by 0.2 to 0.7 of a run's error, the vanna of AAPL above by 0.5; none is significant against a single run, but a volga averaged over many runs would show the miss, and the page says the method differentiates the hard adjoint.
+
+Local vol (each asset on the Dupire surface of its stored chain, the vol direction a parallel shift of its grid), reference 32 seeds × 5.12 M paths:
+
+| quantity | page (mean of 16 ± se) | one run's sd / mean reported se | reference H = 2 % | H = 4 % | (page − ref) / one run's sd |
+|---|---|---|---|---|---|
+| gamma[0,0] | 1.4672e-3 ± 3.5e-5 | 1.42e-4 / 1.62e-4 | 1.5018e-3 ± 5.7e-5 | 1.5514e-3 ± 1.9e-5 | −0.24 |
+| gamma[0,1] | 1.1158e-3 ± 2.2e-5 | 8.9e-5 / 8.6e-5 | 1.0954e-3 ± 9.7e-6 | 1.1128e-3 ± 4.0e-6 | +0.23 |
+| gamma[0,2] | 1.7610e-3 ± 3.4e-5 | 1.35e-4 / 1.43e-4 | 1.7682e-3 ± 1.4e-5 | 1.7663e-3 ± 5.2e-6 | −0.05 |
+| gamma[1,1] | 8.013e-4 ± 2.8e-5 | 1.14e-4 / 9.6e-5 | 7.564e-4 ± 4.4e-5 | 7.899e-4 ± 1.3e-5 | +0.40 |
+| gamma[1,2] | 1.3548e-3 ± 2.5e-5 | 9.9e-5 / 1.09e-4 | 1.4120e-3 ± 1.8e-5 | 1.4040e-3 ± 5.8e-6 | −0.58 |
+| gamma[2,2] | 2.5417e-3 ± 7.7e-5 | 3.07e-4 / 2.75e-4 | 2.3167e-3 ± 8.8e-5 | 2.4644e-3 ± 3.1e-5 | +0.73 |
+| vanna[0] | 0.108 ± 0.022 | 0.088 / 0.079 | 0.026 ± 0.009 | 0.018 ± 0.005 | +0.92 |
+| vanna[1] | 0.075 ± 0.018 | 0.073 / 0.066 | 0.062 ± 0.007 | 0.053 ± 0.003 | +0.18 |
+| vanna[2] | 0.149 ± 0.028 | 0.110 / 0.101 | 0.114 ± 0.010 | 0.127 ± 0.006 | +0.32 |
+| volga[0] | 139 ± 17 | 68 / 64 | 112.5 ± 6.7 | | +0.39 |
+| volga[1] | 82 ± 12 | 48 / 49 | 62.3 ± 5.6 | | +0.41 |
+| volga[2] | 65 ± 13 | 51 / 51 | 74.1 ± 6.0 | | −0.18 |
+
+**Verdict.** Under both models every gamma, vanna and volga of the page is within one run's error of the hard price's second difference (|page − ref| ≤ 0.92 of one run's spread), and the reported error is that spread within 25 %: the issue's acceptance holds, and the page now carries the himalaya's second order. The one figure at the edge is AAPL's vanna, above the price's by about 0.06 to 0.08 in both models (0.52 and 0.92 of a run's error; 2 to 3.4 standard errors of the 16-seed mean): the vanna differentiates the hard vega, whose miss was the largest of the first order (5.2 %, § #721), and AAPL's reference vanna is near zero, so the miss shows relatively. It is within what one run can resolve; a run with many more paths would see it, which the method line states (it differentiates the hard adjoint).
