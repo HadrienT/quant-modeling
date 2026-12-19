@@ -635,10 +635,20 @@ the CI):
   and Euler's weak order is ν − ε at ν ≤ 1 (Mickel-Neuenkirch): at the site's fits (ν < 0.25) its greeks
   would carry a bias the bump greeks do not. A decision, not a lot to finish here.
 - *MLMC* (#750). The variance of the coupled level differences does not fall with dt when Feller is
-  violated: plain standard errors 0.00139, 0.00123, 0.00118, 0.00120, 0.00126 at 2^23 paths from dt = 0.625
-  to 0.039 (β ≈ 0 in Giles' terms; the same with the controls), so a multilevel estimator costs what plain
-  Monte Carlo costs. With Feller satisfied (ξ = 0.15) they fall by 3.4 to 4 a level (β ≈ 1.9). SPY's fits
-  sit at ν < 0.25 (§9), on the wrong side.
+  violated, so a multilevel estimator costs what plain Monte Carlo costs, plus its coarse levels. Standard
+  error of the coupled difference on item 1's case, and Giles' β fitted over the four halvings (the
+  difference's variance falls as dt^β; β > 1 is what makes the finest level cheap):
+
+  | dt (coarse) | 0.625 | 0.3125 | 0.156 | 0.078 | 0.039 | β |
+  |---|---|---|---|---|---|---|
+  | plain, ν = 0.04 (2^23 paths) | 0.00139 | 0.00123 | 0.00118 | 0.00120 | 0.00126 | 0.07 |
+  | Rao-Blackwellised + 4 controls, ν = 0.04 (2^23) | 0.00047 | 0.00043 | 0.00041 | 0.00040 | 0.00040 | 0.12 |
+  | plain, ξ = 0.15, ν = 1.8 (2^22) | 0.00076 | 0.00041 | 0.00022 | 0.00012 | 0.00006 | 1.8 |
+
+  QE's inversion (the exponential branch's atom at 0, its uniform through Φ) does not couple on summed
+  increments, as WP 26 §10 found for Heston. SPY's fits sit at ν < 0.25 (§9), on the wrong side. This
+  measured β is the reason #750's acceptance asks for to close it without a multilevel estimator; what would
+  reopen it is a scheme whose levels couple there (Euler levels under a QE top level, WP 26 §10).
 - *GPU twin* (#751). No stochastic-rates model runs on the GPU yet (`DeviceModel::Kind` has Black-Scholes,
   local vol, Heston and SLV): the twin is a new device kind (rates state, five draws a step, the coupling
   tables in device memory), not a port.
