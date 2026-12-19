@@ -35,6 +35,18 @@ namespace quantModeling
 
             bool needs_pilot() const override { return true; }
 
+            /// The trade's own fit comes first and is done with; then one
+            /// date's future flows and sample, with as many regressors as a
+            /// trade may have, and for the differential fit the targets and
+            /// derivatives of every date (engines/xva/pilot_targets.hpp).
+            std::size_t fit_memory(std::size_t paths) const override
+            {
+                const std::size_t kept = settings_.differential > 0.0 ? 2 * fits_.size() + 2 : 0;
+                const std::size_t own = paths * (kept + 1 + 2 * (kMaxRegressors + 1)) * sizeof(Real) +
+                                        regression_memory(paths, kMaxRegressors, settings_);
+                return std::max(own, trade_->fit_memory(paths));
+            }
+
             void fit(const PilotPaths &pilot) override
             {
                 // The trade itself may be valued by regression (its regime

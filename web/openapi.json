@@ -17659,6 +17659,18 @@
             "title": "Value Today",
             "type": "number"
           },
+          "value_today_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Upper bound of the Monte-Carlo standard error of the value today: the sum of the trades' errors, reached when they come from the same random numbers, as several scripts' do; none when no trade's value is simulated",
+            "title": "Value Today Error"
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -17672,6 +17684,7 @@
           "portfolio_label",
           "lesson",
           "value_today",
+          "value_today_error",
           "trades",
           "exposure",
           "exposure_uncollateralised",
@@ -18110,7 +18123,7 @@
                 "type": "null"
               }
             ],
-            "description": "Euler share of the CVA; none under a CSA",
+            "description": "Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA",
             "title": "Marginal Cva"
           },
           "marginal_cva_error": {
@@ -18204,6 +18217,18 @@
           "value_today": {
             "title": "Value Today",
             "type": "number"
+          },
+          "value_today_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice",
+            "title": "Value Today Error"
           }
         },
         "required": [
@@ -18219,6 +18244,7 @@
           "script",
           "maturity",
           "value_today",
+          "value_today_error",
           "standalone_cva",
           "incremental_cva",
           "marginal_cva",

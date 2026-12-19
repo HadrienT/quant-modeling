@@ -148,8 +148,9 @@ namespace quantModeling::scripting
             }
         }
 
-        /// β from the stacked rows A β = b.
-        void solve(const Eigen::MatrixXd &A, const Eigen::VectorXd &b, ExerciseRegression &r)
+        using PivotedQr = Eigen::ColPivHouseholderQR<Eigen::MatrixXd>;
+
+        PivotedQr factorise(const Eigen::MatrixXd &A)
         {
             // A rank threshold well above rounding: regressors collinear on the
             // fitted paths (the payoff and the spot of a put, in the money,
@@ -164,17 +165,29 @@ namespace quantModeling::scripting
             // coefficients of 1e13-1e14 that cancelled, and decided by the
             // last bits of the spot (WP 26 §16). So: the first rank()
             // pivoted columns, R's leading block solved, the others 0.
-            Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr;
+            PivotedQr qr;
             qr.setThreshold(1e-10);
             qr.compute(A);
+            return qr;
+        }
+
+        /// β from the factorised rows A β = b (see factorise()).
+        void solve(const PivotedQr &qr, const Eigen::VectorXd &b, ExerciseRegression &r)
+        {
             const Eigen::Index rank = qr.rank();
             Eigen::VectorXd c = b;
             c.applyOnTheLeft(qr.householderQ().setLength(rank).adjoint());
-            Eigen::VectorXd y = Eigen::VectorXd::Zero(A.cols());
+            Eigen::VectorXd y = Eigen::VectorXd::Zero(qr.cols());
             if (rank > 0)
                 y.head(rank) = qr.matrixR().topLeftCorner(rank, rank).triangularView<Eigen::Upper>().solve(c.head(rank));
             const Eigen::VectorXd beta = qr.colsPermutation() * y;
             r.beta.assign(beta.data(), beta.data() + beta.size());
+        }
+
+        /// β from the stacked rows A β = b.
+        void solve(const Eigen::MatrixXd &A, const Eigen::VectorXd &b, ExerciseRegression &r)
+        {
+            solve(factorise(A), b, r);
         }
 
         double variance(const std::vector<double> &x)
@@ -204,14 +217,31 @@ namespace quantModeling::scripting
     ExerciseRegression fit_exercise_regression(const double *rows, std::size_t m, std::size_t n,
                                                const double *targets, int degree)
     {
+        return ExerciseRegressionDesign(rows, m, n, degree).solve(targets);
+    }
+
+    /// What depends on the rows alone: the standardisation and the monomials
+    /// (`shape`, without coefficients), and the basis factorised.
+    struct ExerciseRegressionDesign::Factorisation
+    {
+        ExerciseRegression shape;
+        PivotedQr qr;
+    };
+
+    ExerciseRegressionDesign::~ExerciseRegressionDesign() = default;
+    ExerciseRegressionDesign::ExerciseRegressionDesign(ExerciseRegressionDesign &&) noexcept = default;
+    ExerciseRegressionDesign &ExerciseRegressionDesign::operator=(ExerciseRegressionDesign &&) noexcept = default;
+
+    ExerciseRegressionDesign::ExerciseRegressionDesign(const double *rows, std::size_t m, std::size_t n, int degree)
+        : f_(std::make_unique<Factorisation>())
+    {
         if (m == 0)
             throw InvalidInput("exercise regression: need as many targets as rows, and at least one");
-        ExerciseRegression r;
+        ExerciseRegression &r = f_->shape;
         r.degree = degree;
         standardise(rows, m, n, r);
         const auto terms = monomials(n, degree);
         Eigen::MatrixXd A(static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(terms.size()));
-        Eigen::VectorXd b(static_cast<Eigen::Index>(m));
         std::vector<double> z(n);
         for (std::size_t p = 0; p < m; ++p)
         {
@@ -219,10 +249,16 @@ namespace quantModeling::scripting
                 z[i] = (rows[p * n + i] - r.mean[i]) / r.scale[i];
             for (std::size_t t = 0; t < terms.size(); ++t)
                 A(static_cast<Eigen::Index>(p), static_cast<Eigen::Index>(t)) = monomial(z.data(), n, terms[t]);
-            b(static_cast<Eigen::Index>(p)) = targets[p];
         }
-        solve(A, b, r);
         r.terms = terms;
+        f_->qr = factorise(A);
+    }
+
+    ExerciseRegression ExerciseRegressionDesign::solve(const double *targets) const
+    {
+        ExerciseRegression r = f_->shape;
+        const Eigen::VectorXd b = Eigen::Map<const Eigen::VectorXd>(targets, f_->qr.rows());
+        scripting::solve(f_->qr, b, r);
         return r;
     }
 

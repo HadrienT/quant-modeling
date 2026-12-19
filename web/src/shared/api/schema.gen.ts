@@ -9041,6 +9041,11 @@ export interface components {
             trades: components["schemas"]["XvaTrade"][];
             /** Value Today */
             value_today: number;
+            /**
+             * Value Today Error
+             * @description Upper bound of the Monte-Carlo standard error of the value today: the sum of the trades' errors, reached when they come from the same random numbers, as several scripts' do; none when no trade's value is simulated
+             */
+            value_today_error: number | null;
             /** Warnings */
             warnings: string[];
         };
@@ -9230,7 +9235,7 @@ export interface components {
             kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "cashflow";
             /**
              * Marginal Cva
-             * @description Euler share of the CVA; none under a CSA
+             * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
              */
             marginal_cva: number | null;
             /**
@@ -9273,6 +9278,11 @@ export interface components {
             tenor: number | null;
             /** Value Today */
             value_today: number;
+            /**
+             * Value Today Error
+             * @description Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice
+             */
+            value_today_error: number | null;
         };
         /** DriftedFigure */
         api__app__backtest__record__DriftedFigure: {

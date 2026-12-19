@@ -78,6 +78,12 @@ namespace quantModeling
 
             bool needs_pilot() const override { return true; }
 
+            /// What is held, and one date's sample and regression.
+            std::size_t fit_memory(std::size_t paths) const override
+            {
+                return paths * 3 * sizeof(Real) + regression_memory(paths, 1, settings_);
+            }
+
             void fit(const PilotPaths &pilot) override
             {
                 const std::size_t n = pilot.dates();

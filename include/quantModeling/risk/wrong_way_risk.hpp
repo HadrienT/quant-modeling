@@ -6,6 +6,7 @@
 #include "quantModeling/risk/exposure_paths.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 namespace quantModeling
@@ -82,6 +83,53 @@ namespace quantModeling
     PathwiseSurvival wrong_way_survival(const ExposurePaths &paths,
                                         const std::vector<std::size_t> &trades,
                                         const CreditCurve &counterparty, Real b);
+
+    /// What the calibration of a(t) adds to a mean over the paths read
+    /// through their survival (hazard_calibration_influence()).
+    struct HazardCalibrationInfluence
+    {
+        /// Per grid date, the derivative of the mean with respect to the
+        /// market survival S(t_i) that a(t) is solved against.
+        std::vector<Real> to_survival;
+        /// Per path, what it adds to the mean through the fitted a(t); its
+        /// mean over the paths is zero, the calibration's residual.
+        std::vector<Real> path;
+    };
+
+    /**
+     * @brief The noise of the calibration of a(t), path by path (#154 C4).
+     *
+     * a(t) is solved on the same paths the CVA is averaged on:
+     * mean_p q_i(p) = S(t_i), date after date. So a mean (1/N) Σ_p L_p(q(p))
+     * is a function of sample means, not a sample mean, and the dispersion
+     * of L_p alone, with a(t) taken as known, is not its error. Linearised
+     * (the delta method, Glasserman 2003 §4.1.4, eq. 4.26), with y_i the
+     * multipliers that make the Lagrangian mean_p L_p - Σ_i y_i (mean_p
+     * q_i(p) - S(t_i)) stationary in every a_i, path p's share is
+     *
+     *   L_p - Σ_i y_i (q_i(p) - S(t_i)),
+     *
+     * of the same mean and with the estimator's dispersion: the form of a
+     * control variate whose expectation S(t_i) is known (eq. 4.1), here
+     * imposed on the sample by the calibration instead of subtracted.
+     * With h_i = λ_i Δt_i and d_i = ∂L/∂q_i, backward over the dates,
+     * w_{n+1} = 0 and
+     *
+     *   y_i = Σ_p (d_i q_i + w_{i+1}) h_i / Σ_p q_i h_i,
+     *   w_i = (d_i - y_i) q_i + w_{i+1},
+     *
+     * one pass over the matrix, whatever the number of dates.
+     *
+     * @param survival     the calibrated survival, on the simulation grid
+     *                     (wrong_way_survival()).
+     * @param counterparty the curve it was calibrated to.
+     * @param slope        slope(i, d) writes ∂L_p / ∂q_i(p) to d[p], for
+     *                     every path, at grid date i.
+     * @return zeros when b = 0: nothing was calibrated.
+     */
+    HazardCalibrationInfluence
+    hazard_calibration_influence(const PathwiseSurvival &survival, const CreditCurve &counterparty,
+                                 const std::function<void(std::size_t i, std::vector<Real> &d)> &slope);
 
 } // namespace quantModeling
 
