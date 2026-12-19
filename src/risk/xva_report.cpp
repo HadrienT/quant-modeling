@@ -17,15 +17,14 @@ namespace quantModeling
     namespace
     {
         /// The initial margin of a set of trades on these paths, with the
-        /// netting set's scaling.
+        /// netting set's scaling; the amounts alone, not their errors.
         InitialMargin initial_margin(const ExposurePaths &paths, const XvaInputs &in,
                                      const std::vector<std::size_t> &trades, Real scaling)
         {
             DimSettings settings = *in.initial_margin;
             settings.im_today.reset();
-            return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings)
-                .scaled(scaling)
-                .margin(paths, MarginPaths::Fitted);
+            return DynamicInitialMargin::fitted_margin(paths, in.csa->margin_period_of_risk, trades, settings,
+                                                       scaling);
         }
 
         /// The cube of one netting set: collateralised when there is a CSA
@@ -766,11 +765,19 @@ namespace quantModeling
         }
 
         // 2K independent netting sets: task 2j is trade j alone, task 2j + 1
-        // the netting set without it. Each writes its own slot.
+        // the netting set without it. Each writes its own slot. Of two
+        // trades, each one alone is the netting set without the other: task
+        // 2j fills both slots and task 2j + 1 has nothing left to do (#154 B4).
         // The incremental CVA's error is that of the paired difference,
         // path by path, against the netting set's own CVA of each path.
         const std::vector<Real> all = cva_of_each_path(cube, in, wrong_way ? &*wrong_way : nullptr, calibration);
         const std::size_t K = trades.size();
+        const auto increment_error = [&all, N](std::vector<Real> rest)
+        {
+            for (std::size_t p = 0; p < N; ++p)
+                rest[p] = all[p] - rest[p];
+            return mean_of(rest).error;
+        };
         std::vector<Real> standalone(K, 0.0), without(K, 0.0), standalone_error(K, 0.0),
             incremental_error(K, 0.0);
         run_in_chunks(pool, 2 * K, 1,
@@ -784,8 +791,15 @@ namespace quantModeling
                                   const SubsetCva alone = bilateral_cva(paths, in, {trades[j]}, margin_scaling);
                                   standalone[j] = alone.value;
                                   standalone_error[j] = mean_of(alone.paths).error;
+                                  if (K == 2)
+                                  {
+                                      without[1 - j] = alone.value;
+                                      incremental_error[1 - j] = increment_error(alone.paths);
+                                  }
                                   continue;
                               }
+                              if (K == 2)
+                                  continue;
                               std::vector<std::size_t> others = trades;
                               others.erase(others.begin() + static_cast<std::ptrdiff_t>(j));
                               if (others.empty())
@@ -795,9 +809,7 @@ namespace quantModeling
                               }
                               SubsetCva rest = bilateral_cva(paths, in, others, margin_scaling);
                               without[j] = rest.value;
-                              for (std::size_t p = 0; p < N; ++p)
-                                  rest.paths[p] = all[p] - rest.paths[p];
-                              incremental_error[j] = mean_of(rest.paths).error;
+                              incremental_error[j] = increment_error(std::move(rest.paths));
                           }
                       });
         for (std::size_t j = 0; j < K; ++j)

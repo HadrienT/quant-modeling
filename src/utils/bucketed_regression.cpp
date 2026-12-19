@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace quantModeling
 {
@@ -178,6 +179,51 @@ namespace quantModeling
                                                              s.degree, s.differential));
             if (b + 1 < buckets)
                 out.edges_.push_back(0.5 * (rows[order[last - 1] * n] + rows[order[last] * n]));
+        }
+        return out;
+    }
+
+    BucketedRegressionDesign::BucketedRegressionDesign(const std::vector<Real> &rows, std::size_t n,
+                                                       std::size_t count, const RegressionSettings &settings)
+    {
+        const RegressionSettings s = resolved(settings);
+        if (count == 0)
+            return;
+        if (n == 0 || n > kMaxRegressors || rows.size() != count * n)
+            throw InvalidInput("regression: inconsistent regressors");
+        const std::size_t buckets = bucket_count(count, n, s);
+        order_ = by_first_regressor(rows, n, count);
+        std::vector<Real> bucket_rows;
+        for (std::size_t b = 0; b < buckets; ++b)
+        {
+            const std::size_t first = b * count / buckets, last = (b + 1) * count / buckets;
+            bucket_rows.clear();
+            for (std::size_t r = first; r < last; ++r)
+                bucket_rows.insert(bucket_rows.end(), rows.begin() + static_cast<std::ptrdiff_t>(order_[r] * n),
+                                   rows.begin() + static_cast<std::ptrdiff_t>((order_[r] + 1) * n));
+            buckets_.emplace_back(bucket_rows.data(), last - first, n, trusted_degree(last - first, n, s.degree));
+            if (b + 1 < buckets)
+                edges_.push_back(0.5 * (rows[order_[last - 1] * n] + rows[order_[last] * n]));
+        }
+    }
+
+    BucketedRegression BucketedRegressionDesign::fit(const std::vector<Real> &targets) const
+    {
+        if (targets.size() != order_.size())
+            throw InvalidInput("regression: one target per row is needed");
+        BucketedRegression out;
+        out.edges_ = edges_;
+        const std::size_t count = order_.size(), buckets = buckets_.size();
+        std::vector<Real> bucket_targets;
+        for (std::size_t b = 0; b < buckets; ++b)
+        {
+            const std::size_t first = b * count / buckets, last = (b + 1) * count / buckets;
+            bucket_targets.clear();
+            for (std::size_t r = first; r < last; ++r)
+                bucket_targets.push_back(targets[order_[r]]);
+            PolynomialRegression polynomial;
+            polynomial.fit_ = buckets_[b].solve(bucket_targets.data());
+            out.buckets_.push_back(std::move(polynomial));
         }
         return out;
     }
