@@ -134,23 +134,25 @@ void register_core(py::module_ &m)
 
     m.def(
         "rebuild_script_kernels",
-        [](int device)
+        [](int device, int max_age_days)
         {
             quantModeling::gpu::ScriptKernelsRebuilt r;
             {
                 py::gil_scoped_release release;
-                r = quantModeling::gpu::rebuild_script_kernels(device);
+                r = quantModeling::gpu::rebuild_script_kernels(device, max_age_days);
             }
             py::dict d;
             d["current"] = r.current;
             d["rebuilt"] = r.rebuilt;
             d["failed"] = r.failed;
+            d["dropped"] = r.dropped;
             d["directory"] = quantModeling::gpu::script_kernel_cache_dir();
             return d;
         },
-        py::arg("device") = 0,
+        py::arg("device") = 0, py::arg("max_age_days") = -1,
         "Compile again, for this build, the script kernels the cache on disk holds from an older "
-        "build (QM_KERNEL_CACHE_DIR): {current, rebuilt, failed, directory}.");
+        "build (QM_KERNEL_CACHE_DIR), last used first; those unused for max_age_days are removed "
+        "instead (negative: no limit): {current, rebuilt, failed, dropped, directory}.");
 
     py::enum_<quantModeling::AsianAverageType>(m, "AsianAverageType")
         .value("Arithmetic", quantModeling::AsianAverageType::Arithmetic)

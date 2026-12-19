@@ -1023,12 +1023,12 @@ namespace quantModeling::gpu
         jit::forget_compiled();
     }
 
-    ScriptKernelsRebuilt rebuild_script_kernels(int device)
+    ScriptKernelsRebuilt rebuild_script_kernels(int device, int max_age_days)
     {
         if (compile_only_arch() == 0) // a compile-only process has its architecture (#560)
             detail::require_device(device);
-        const jit::Rebuilt r = jit::rebuild_stale(device);
-        return {r.current, r.rebuilt, r.failed};
+        const jit::Rebuilt r = jit::rebuild_stale(device, max_age_days);
+        return {r.current, r.rebuilt, r.failed, r.dropped};
     }
 
     ScriptKernelsPruned prune_script_kernels(int max_age_days)
