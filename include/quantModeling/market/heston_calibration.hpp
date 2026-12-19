@@ -45,7 +45,7 @@ namespace quantModeling
     {
       public:
         /// `rates`: Heston under Hull-White rates, each quote priced by the
-        /// H1-HW approximation (heston_hull_white_h1.hpp) on the same forward
+        /// route rates.approximation names (heston_hull_white_h1.hpp) on the same forward
         /// and discount factor; rho_{S,v} is then bounded to the interval
         /// that keeps the (S, v, r) correlation matrix positive semi-definite.
         HestonSurfaceObjective(std::vector<HestonCalibrationQuote> quotes, Real spot,
@@ -56,6 +56,8 @@ namespace quantModeling
         std::size_t num_params() const override { return 5; }
         std::size_t num_residuals() const override { return n_quotes_; }
         std::size_t num_maturities() const { return slices_.size(); }
+        /// Whether the quotes are priced by the PDE of heston_hull_white_exact.hpp.
+        bool exact_route() const noexcept;
 
         std::vector<Real> residuals(const std::vector<Real> &params) const override;
         std::vector<Real> weights() const override;
@@ -140,18 +142,20 @@ namespace quantModeling
     /**
      * Heston's parameters fitted to the surface under Hull-White rates
      * (issue 616): the Hull-White calibration (a, sigma_r) and the two
-     * rates correlations are given, and each quote is priced by
-     * Grzelak-Oosterlee's H1-HW approximation instead of Heston's
-     * deterministic-rate characteristic function. The forwards and
+     * rates correlations are given, and each quote is priced by the model's
+     * own characteristic function under the T-forward measure
+     * (heston_hull_white_exact.hpp), or by the approximation
+     * rates.approximation names, instead of Heston's deterministic-rate one. The forwards and
      * discount factors are the quotes' own (spot, rate, dividend), as
      * calibrate_heston's: under Hull-White a call is P(0, T) E^T[(F_T - K)^+]
      * whatever the curve, so the curve only enters through them. The same
      * starts, settings and report as calibrate_heston; rho_{S,v} stays in
      * the interval spot_variance_correlation_interval allows (less 1e-3).
-     * With rates.approximation = H1Linear (the default), the multi-start
-     * search runs on H1-HW and Levenberg-Marquardt then polishes its
-     * winner on the linear stand-in, which prices every quote of the
-     * result; the report's iterations and wall time cover both stages.
+     * The multi-start search runs on H1-HW at rho_{v,r} = 0 and
+     * Levenberg-Marquardt polishes its winner on the linear stand-in, then,
+     * with rates.approximation = Exact (the default), on the exact route,
+     * which prices every quote of the result. With H1Linear it stops at the
+     * stand-in. The report's iterations and wall time cover every stage.
      */
     HestonCalibration calibrate_heston_hull_white(
         std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,

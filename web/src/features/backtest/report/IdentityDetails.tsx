@@ -25,7 +25,7 @@ function Rows({ rows }: { rows: [string, string][] }) {
 
 /**
  * The identity of a report: the data fingerprint that also names its
- * `backtest.run` audit event, the engine's build, every setting used, the
+ * `backtest.run` audit event, the strategy as a script, the engine's build, every setting used, the
  * conventions of the run, and the days it had no portfolio.
  */
 export function IdentityDetails({
@@ -57,6 +57,20 @@ export function IdentityDetails({
 					["Trials of the family", String(report.trials)],
 				]}
 			/>
+			{id.script && (
+				<details className="text-2xs text-ink-muted">
+					<summary className="cursor-pointer select-none">
+						Strategy script
+					</summary>
+					<div className="mt-2 flex flex-col gap-2">
+						<Rows rows={[["Fingerprint", id.script.fingerprint]]} />
+						<pre className="overflow-x-auto rounded-sm border border-hairline bg-surface-raised p-2 font-mono text-xs text-ink">
+							{id.script.text}
+						</pre>
+						<p className="whitespace-pre-line">{id.script.read_back}</p>
+					</div>
+				</details>
+			)}
 			<details className="text-2xs text-ink-muted">
 				<summary className="cursor-pointer select-none">
 					Fingerprint of each table read

@@ -74,14 +74,15 @@ OPTION_DATA = ("legacy", "chain_iv")
 
 #: The implied-vol surface the local vol is built from (WP 30, E2): `svi`
 #: (SVI slices, a calendar-consistent subset) or `essvi` (extended SSVI free
-#: of static arbitrage, on spaced pillars, E4). Production sets it in
-#: docker-compose.prod.yml; a rollback is this variable.
+#: of static arbitrage, on spaced pillars, E4). `essvi` by default: production
+#: and its rollback (QM_OPTION_DATA=legacy) both serve it, so a run with no
+#: variable set is on a surface production can serve (issue #762).
 VOL_SURFACE_ENV = "QM_VOL_SURFACE"
 VOL_SURFACES = ("svi", "essvi")
 
 
 def vol_surface() -> str:
-    value = os.environ.get(VOL_SURFACE_ENV, "svi").strip().lower() or "svi"
+    value = os.environ.get(VOL_SURFACE_ENV, "essvi").strip().lower() or "essvi"
     if value not in VOL_SURFACES:
         raise ValueError(
             f"{VOL_SURFACE_ENV}={value!r}: expected one of {', '.join(VOL_SURFACES)}"
@@ -96,6 +97,12 @@ def option_data() -> str:
             f"{OPTION_DATA_ENV}={value!r}: expected one of {', '.join(OPTION_DATA)}"
         )
     return value
+
+
+def settings_line() -> str:
+    """The market settings a measurement ran on, for a script to print beside
+    its numbers: they decide the surface, hence the result (issue #762)."""
+    return f"{OPTION_DATA_ENV}={option_data()} {VOL_SURFACE_ENV}={vol_surface()}"
 
 
 #: A ticker counts as having a usable option chain if the active source

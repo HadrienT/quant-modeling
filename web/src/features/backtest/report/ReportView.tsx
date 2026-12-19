@@ -55,7 +55,10 @@ function AllOmitted({ report }: { report: BacktestStrategyReport }) {
  * The strategy report of quant-backtest (B14, ADR-016): the engine returns
  * every figure with its interval and convention and every chart as series,
  * and this view draws them, one panel per section in the engine's order.
- * Asked for when the tab opens: it runs the strategy again with the report.
+ * Asked for when the tab opens: it runs the strategy again with the report,
+ * and records nothing (issue 764). In a family, the report is that of the
+ * trial the run already is, on every trial so far; a run that is not a trial
+ * yet gets a report outside the family, and the page says so.
  */
 export function ReportView({
 	request,
@@ -102,6 +105,13 @@ export function ReportView({
 					Export HTML
 				</Button>
 			</div>
+			{family.id != null && !report.family && !result.isPlaceholderData && (
+				<p className="rounded-sm border border-hairline bg-surface-raised p-2 text-xs text-ink-secondary">
+					Not recorded: this run is not a trial of the research family, so its
+					report is made outside the family and corrects for no search. Press
+					Run backtest to record it; the report then counts every trial.
+				</p>
+			)}
 			<PromotePanel report={report} />
 			<nav
 				aria-label="Report sections"

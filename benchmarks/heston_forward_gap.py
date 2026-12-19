@@ -49,6 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
 os.environ.setdefault("QM_AUDIT_SINK", "spool")
 
 
+from market_settings import production_market  # noqa: E402
+
+
 def main() -> int:
     from app import chain_iv, db, hybrid_carry, market_snapshot, rates
     from app.stochastic_vol import heston_targets
@@ -58,6 +61,7 @@ def main() -> int:
     parser.add_argument("--date", type=date.fromisoformat, default=None)
     parser.add_argument("--horizon", type=float, default=None)
     args = parser.parse_args()
+    production_market()
 
     snap = args.date or db.latest_options_snapshot_date(args.ticker)
     market = market_snapshot.local_vol_market(args.ticker, None, snap, args.horizon)

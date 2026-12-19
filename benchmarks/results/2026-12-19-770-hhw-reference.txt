@@ -1,0 +1,188 @@
+# Heston-Hull-White references and the exact route (#770, #769, #746 item 2), 2026-12-19, branch batch18/hhw
+# Wall times in this file come from a loaded shared server: not measurements.
+
+== 1. BENCHOP-SLV 3, T = 10: the C++ scheme (QE) Rao-Blackwellised with four controls, 2^20 paths, seed 77, minus the
+#     exact route at 800 cells and 320 steps (tests/testHestonHullWhite.cpp, conditional_price)
+rho_sr -0.5 dt 1/48 K/F 0.6: RB price 60.00598 (0.00298), minus E -0.313 bp (0.402)
+rho_sr -0.5 dt 1/48 K/F 1.0: RB price 46.56526 (0.00386), minus E -0.342 bp (0.371)
+rho_sr -0.5 dt 1/48 K/F 1.6: RB price 34.08399 (0.00430), minus E -0.362 bp (0.351)
+rho_sr -0.5 dt 1/192 K/F 1.0: RB price 46.57178 (0.00403), minus E +0.285 bp (0.388)
+rho_sr +0.5 dt 1/48 K/F 0.6: RB price 63.80149 (0.00586), minus E -1.047 bp (0.822)
+rho_sr +0.5 dt 1/48 K/F 1.0: RB price 51.15449 (0.00703), minus E -0.990 bp (0.709)
+rho_sr +0.5 dt 1/48 K/F 1.6: RB price 38.93709 (0.00751), minus E -0.961 bp (0.630)
+rho_sr +0.5 dt 1/192 K/F 1.0: RB price 51.15226 (0.00717), minus E -1.213 bp (0.722)
+
+== 2. Same, at the money, rho_sr -0.5, dt 1/48, four more seeds of 2^20: price minus the exact route's 46.56882
+#     plain = Rao-Blackwellised without controls, ctl = with them
+E 46.56882 steps 480
+seed 201 minus E: call plain  +0.00142 (0.01857) ctl  +0.00218 (0.00389) | put plain  -0.02321 (0.03472) ctl  +0.00218 (0.00389)
+seed 202 minus E: call plain  +0.00641 (0.01856) ctl  +0.00061 (0.00388) | put plain  +0.00747 (0.03474) ctl  +0.00061 (0.00388)
+seed 203 minus E: call plain  +0.00709 (0.01856) ctl  +0.00534 (0.00389) | put plain  +0.10054 (0.03480) ctl  +0.00534 (0.00389)
+seed 204 minus E: call plain  -0.02245 (0.01857) ctl  +0.00165 (0.00388) | put plain  +0.04079 (0.03477) ctl  +0.00165 (0.00388)
+
+== 3. The plain Monte Carlo of section 9 (simulate, dt 1/48), same cell: seed 3 as recorded, then 24 seeds of 2^20
+#     mean of the 24 minus the exact route +0.00486 (0.00373); spread 0.01828, rms reported s.e. 0.01808
+seed 3 2^21: 46.60099 (0.00907)
+seed 103: 46.61332 (0.02453)
+seed 104: 46.57178 (0.01765)
+seed 105: 46.60828 (0.01785)
+seed 106: 46.58417 (0.01713)
+seed 107: 46.57467 (0.02087)
+seed 108: 46.58597 (0.01687)
+seed 109: 46.56112 (0.01406)
+seed 110: 46.57267 (0.01525)
+seed 111: 46.57610 (0.01577)
+seed 112: 46.57128 (0.02194)
+seed 113: 46.58337 (0.01498)
+seed 114: 46.56391 (0.01662)
+seed 115: 46.58289 (0.01835)
+seed 116: 46.54503 (0.02108)
+seed 117: 46.54902 (0.01651)
+seed 118: 46.54557 (0.01654)
+seed 119: 46.58242 (0.01561)
+seed 120: 46.54855 (0.02056)
+seed 121: 46.55548 (0.01776)
+seed 122: 46.58479 (0.02472)
+seed 123: 46.58627 (0.01851)
+seed 124: 46.57509 (0.01542)
+seed 125: 46.59145 (0.01491)
+seed 126: 46.55507 (0.01462)
+
+== 4. Independent conditional Monte Carlo, Euler dt 1/1600: benchmarks/research/746-hhw-feller/results/mc_*_1600_*.txt
+#     coupled QE level differences: results/qe_step_rao_blackwell.txt there
+
+== 5. #746 item 2: SPY's surface of 2026-12-16 at the exact route's fit, Rao-Blackwellised, dt 1/96, 2^21 paths
+[hhw] SPY rho_vr 0 T 0.925 K/F 0.684: exact - MC -0.46773 bp, linear - MC -0.68482 bp (se 0.438938)
+[hhw] SPY rho_vr 0 T 0.925 K/F 0.827: exact - MC -0.129658 bp, linear - MC -0.494806 bp (se 0.394183)
+[hhw] SPY rho_vr 0 T 0.925 K/F 1: exact - MC 0.0985436 bp, linear - MC -0.0159981 bp (se 0.218091)
+[hhw] SPY rho_vr 0 T 0.925 K/F 1.1: exact - MC 0.0645183 bp, linear - MC 0.955783 bp (se 0.104886)
+[hhw] SPY rho_vr 0 T 0.925 K/F 1.209: exact - MC 0.0380379 bp, linear - MC 0.877204 bp (se 0.104948)
+[hhw] SPY rho_vr 0 T 0.925 K/F 1.33: exact - MC 0.0830511 bp, linear - MC -0.343741 bp (se 0.103573)
+[hhw] SPY rho_vr 0 T 2 K/F 0.577: exact - MC -0.530419 bp, linear - MC -0.915112 bp (se 0.398695)
+[hhw] SPY rho_vr 0 T 2 K/F 0.76: exact - MC -0.375059 bp, linear - MC -1.00367 bp (se 0.375885)
+[hhw] SPY rho_vr 0 T 2 K/F 1: exact - MC 0.0217985 bp, linear - MC -0.217396 bp (se 0.248584)
+[hhw] SPY rho_vr 0 T 2 K/F 1.147: exact - MC 0.0990221 bp, linear - MC 1.01493 bp (se 0.140333)
+[hhw] SPY rho_vr 0 T 2 K/F 1.316: exact - MC 0.0752755 bp, linear - MC 2.04889 bp (se 0.0650241)
+[hhw] SPY rho_vr 0 T 2 K/F 1.51: exact - MC 0.042792 bp, linear - MC 0.821556 bp (se 0.069503)
+[hhw] SPY rho_vr -0.29 T 0.925 K/F 0.684: exact - MC -0.398644 bp, linear - MC -0.73648 bp (se 0.431243)
+[hhw] SPY rho_vr -0.29 T 0.925 K/F 0.827: exact - MC -0.0374697 bp, linear - MC -0.333214 bp (se 0.382515)
+[hhw] SPY rho_vr -0.29 T 0.925 K/F 1: exact - MC 0.151218 bp, linear - MC 0.443135 bp (se 0.215255)
+[hhw] SPY rho_vr -0.29 T 0.925 K/F 1.1: exact - MC 0.0597284 bp, linear - MC 0.819643 bp (se 0.104622)
+[hhw] SPY rho_vr -0.29 T 0.925 K/F 1.209: exact - MC -0.00965986 bp, linear - MC -0.0600528 bp (se 0.0919086)
+[hhw] SPY rho_vr -0.29 T 0.925 K/F 1.33: exact - MC 0.0420928 bp, linear - MC -0.403709 bp (se 0.0934846)
+[hhw] SPY rho_vr -0.29 T 2 K/F 0.577: exact - MC -0.454608 bp, linear - MC -1.06051 bp (se 0.395599)
+[hhw] SPY rho_vr -0.29 T 2 K/F 0.76: exact - MC -0.260983 bp, linear - MC -0.829913 bp (se 0.373022)
+[hhw] SPY rho_vr -0.29 T 2 K/F 1: exact - MC 0.116329 bp, linear - MC 0.387115 bp (se 0.252198)
+[hhw] SPY rho_vr -0.29 T 2 K/F 1.147: exact - MC 0.148274 bp, linear - MC 1.24385 bp (se 0.147413)
+[hhw] SPY rho_vr -0.29 T 2 K/F 1.316: exact - MC 0.0527555 bp, linear - MC 1.04949 bp (se 0.0634546)
+[hhw] SPY rho_vr -0.29 T 2 K/F 1.51: exact - MC -0.0178536 bp, linear - MC -0.233023 bp (se 0.06433)
+
+== 6. Every route's own fit on that surface against the plain Monte Carlo (qm_heston_hull_white_h2 site 18 4 <dump>)
+paths 2^18, threads 4
+== site surface SPY, as of 2026-12-16: spot 696.15 rate 0.0497 dividend 0.0107 rho_sr 0.2765, 104 quotes
+  rho_vr +0.00 H1-HW : 0.702 s, 7 LM iterations, iv rmse 52.31 bp worst 129.74 bp; v0 0.04838 kappa 3.0507 theta 0.05792 xi 1.1320 rho -0.7457 feller 0
+    T=0.925 K/F=0.684: MC iv - market   -6.22 bp (MC se 0.81 bp), approximation - MC   -1.20 bp
+    T=0.925 K/F=0.752: MC iv - market  -18.18 bp (MC se 0.65 bp), approximation - MC   -1.32 bp
+    T=0.925 K/F=0.827: MC iv - market  -28.66 bp (MC se 0.56 bp), approximation - MC   -1.48 bp
+    T=0.925 K/F=0.909: MC iv - market  -36.79 bp (MC se 0.51 bp), approximation - MC   -1.00 bp
+    T=0.925 K/F=1.000: MC iv - market  -40.84 bp (MC se 0.58 bp), approximation - MC   +1.55 bp
+    T=0.925 K/F=1.100: MC iv - market  -33.73 bp (MC se 0.49 bp), approximation - MC   +6.57 bp  > se + 1 bp
+    T=0.925 K/F=1.209: MC iv - market   -2.59 bp (MC se 0.55 bp), approximation - MC   +6.75 bp  > se + 1 bp
+    T=0.925 K/F=1.330: MC iv - market  +36.94 bp (MC se 1.22 bp), approximation - MC   +3.03 bp  > se + 1 bp
+    T=1.999 K/F=0.577: MC iv - market  +25.23 bp (MC se 1.08 bp), approximation - MC   -2.97 bp  > se + 1 bp
+    T=1.999 K/F=0.662: MC iv - market  +33.78 bp (MC se 1.00 bp), approximation - MC   -2.93 bp  > se + 1 bp
+    T=1.999 K/F=0.760: MC iv - market  +47.21 bp (MC se 0.90 bp), approximation - MC   -2.51 bp  > se + 1 bp
+    T=1.999 K/F=0.872: MC iv - market  +66.30 bp (MC se 0.93 bp), approximation - MC   -0.79 bp
+    T=1.999 K/F=1.000: MC iv - market  +90.14 bp (MC se 0.90 bp), approximation - MC   +3.23 bp  > se + 1 bp
+    T=1.999 K/F=1.147: MC iv - market +108.14 bp (MC se 0.65 bp), approximation - MC   +8.77 bp  > se + 1 bp
+    T=1.999 K/F=1.316: MC iv - market  +89.10 bp (MC se 0.86 bp), approximation - MC  +12.65 bp  > se + 1 bp
+    T=1.999 K/F=1.510: MC iv - market  +43.10 bp (MC se 1.48 bp), approximation - MC   +8.17 bp  > se + 1 bp
+  rho_vr +0.00 linear: 1.546 s, 12 LM iterations, iv rmse 51.89 bp worst 128.86 bp; v0 0.04837 kappa 3.1105 theta 0.05780 xi 1.1365 rho -0.7451 feller 0
+    T=0.925 K/F=0.684: MC iv - market   -9.08 bp (MC se 0.81 bp), approximation - MC   +0.37 bp
+    T=0.925 K/F=0.752: MC iv - market  -19.83 bp (MC se 0.66 bp), approximation - MC   +0.08 bp
+    T=0.925 K/F=0.827: MC iv - market  -28.81 bp (MC se 0.58 bp), approximation - MC   -0.44 bp
+    T=0.925 K/F=0.909: MC iv - market  -35.14 bp (MC se 0.53 bp), approximation - MC   -0.66 bp
+    T=0.925 K/F=1.000: MC iv - market  -37.16 bp (MC se 0.60 bp), approximation - MC   +0.30 bp
+    T=0.925 K/F=1.100: MC iv - market  -28.33 bp (MC se 0.49 bp), approximation - MC   +1.91 bp  > se + 1 bp
+    T=0.925 K/F=1.209: MC iv - market   +1.66 bp (MC se 0.56 bp), approximation - MC   +1.94 bp  > se + 1 bp
+    T=0.925 K/F=1.330: MC iv - market  +38.57 bp (MC se 1.20 bp), approximation - MC   +2.19 bp
+    T=1.999 K/F=0.577: MC iv - market  +21.43 bp (MC se 1.07 bp), approximation - MC   +0.07 bp
+    T=1.999 K/F=0.662: MC iv - market  +31.58 bp (MC se 1.00 bp), approximation - MC   -0.39 bp
+    T=1.999 K/F=0.760: MC iv - market  +46.85 bp (MC se 0.90 bp), approximation - MC   -0.79 bp
+    T=1.999 K/F=0.872: MC iv - market  +67.99 bp (MC se 0.92 bp), approximation - MC   -0.48 bp
+    T=1.999 K/F=1.000: MC iv - market  +94.16 bp (MC se 0.89 bp), approximation - MC   +0.78 bp
+    T=1.999 K/F=1.147: MC iv - market +114.06 bp (MC se 0.65 bp), approximation - MC   +1.80 bp  > se + 1 bp
+    T=1.999 K/F=1.316: MC iv - market  +95.33 bp (MC se 0.84 bp), approximation - MC   +2.14 bp  > se + 1 bp
+    T=1.999 K/F=1.510: MC iv - market  +47.24 bp (MC se 1.45 bp), approximation - MC   +0.76 bp
+  rho_vr +0.00 exact : 8.339 s, 16 LM iterations, iv rmse 51.86 bp worst 128.78 bp; v0 0.04837 kappa 3.1204 theta 0.05777 xi 1.1371 rho -0.7450 feller 0
+    T=0.925 K/F=0.684: MC iv - market   -9.68 bp (MC se 0.81 bp), approximation - MC   +0.58 bp
+    T=0.925 K/F=0.752: MC iv - market  -20.24 bp (MC se 0.66 bp), approximation - MC   +0.38 bp
+    T=0.925 K/F=0.827: MC iv - market  -28.97 bp (MC se 0.58 bp), approximation - MC   -0.06 bp
+    T=0.925 K/F=0.909: MC iv - market  -35.02 bp (MC se 0.54 bp), approximation - MC   -0.26 bp
+    T=0.925 K/F=1.000: MC iv - market  -36.73 bp (MC se 0.62 bp), approximation - MC   +0.45 bp
+    T=0.925 K/F=1.100: MC iv - market  -27.61 bp (MC se 0.50 bp), approximation - MC   +1.01 bp
+    T=0.925 K/F=1.209: MC iv - market   +2.15 bp (MC se 0.56 bp), approximation - MC   +1.10 bp
+    T=0.925 K/F=1.330: MC iv - market  +38.63 bp (MC se 1.20 bp), approximation - MC   +2.58 bp  > se + 1 bp
+    T=1.999 K/F=0.577: MC iv - market  +20.61 bp (MC se 1.07 bp), approximation - MC   +0.46 bp
+    T=1.999 K/F=0.662: MC iv - market  +31.03 bp (MC se 1.00 bp), approximation - MC   +0.14 bp
+    T=1.999 K/F=0.760: MC iv - market  +46.59 bp (MC se 0.90 bp), approximation - MC   -0.15 bp
+    T=1.999 K/F=0.872: MC iv - market  +68.05 bp (MC se 0.92 bp), approximation - MC   +0.17 bp
+    T=1.999 K/F=1.000: MC iv - market  +94.59 bp (MC se 0.89 bp), approximation - MC   +1.04 bp
+    T=1.999 K/F=1.147: MC iv - market +114.82 bp (MC se 0.65 bp), approximation - MC   +0.87 bp
+    T=1.999 K/F=1.316: MC iv - market  +96.09 bp (MC se 0.85 bp), approximation - MC   +0.18 bp
+    T=1.999 K/F=1.510: MC iv - market  +47.66 bp (MC se 1.45 bp), approximation - MC   +0.01 bp
+  rho_vr -0.29 H1-HW : 1.738 s, 12 LM iterations, iv rmse 51.36 bp worst 126.65 bp; v0 0.04837 kappa 3.1682 theta 0.05764 xi 1.1484 rho -0.7401 feller 0
+    T=0.925 K/F=0.684: MC iv - market   -8.56 bp (MC se 0.76 bp), approximation - MC   -1.33 bp
+    T=0.925 K/F=0.752: MC iv - market  -19.25 bp (MC se 0.62 bp), approximation - MC   -0.78 bp
+    T=0.925 K/F=0.827: MC iv - market  -27.90 bp (MC se 0.48 bp), approximation - MC   -0.48 bp
+    T=0.925 K/F=0.909: MC iv - market  -34.09 bp (MC se 0.52 bp), approximation - MC   +0.61 bp
+    T=0.925 K/F=1.000: MC iv - market  -36.70 bp (MC se 0.58 bp), approximation - MC   +3.56 bp  > se + 1 bp
+    T=0.925 K/F=1.100: MC iv - market  -29.40 bp (MC se 0.43 bp), approximation - MC   +5.31 bp  > se + 1 bp
+    T=0.925 K/F=1.209: MC iv - market   -1.57 bp (MC se 0.63 bp), approximation - MC   +1.45 bp
+    T=0.925 K/F=1.330: MC iv - market  +35.88 bp (MC se 1.14 bp), approximation - MC   +0.46 bp
+    T=1.999 K/F=0.577: MC iv - market  +24.34 bp (MC se 1.01 bp), approximation - MC   -2.77 bp  > se + 1 bp
+    T=1.999 K/F=0.662: MC iv - market  +34.76 bp (MC se 0.97 bp), approximation - MC   -1.92 bp
+    T=1.999 K/F=0.760: MC iv - market  +50.14 bp (MC se 0.92 bp), approximation - MC   -0.65 bp
+    T=1.999 K/F=0.872: MC iv - market  +70.91 bp (MC se 0.85 bp), approximation - MC   +1.90 bp  > se + 1 bp
+    T=1.999 K/F=1.000: MC iv - market  +95.73 bp (MC se 0.78 bp), approximation - MC   +5.76 bp  > se + 1 bp
+    T=1.999 K/F=1.147: MC iv - market +112.40 bp (MC se 0.48 bp), approximation - MC   +7.94 bp  > se + 1 bp
+    T=1.999 K/F=1.316: MC iv - market  +86.72 bp (MC se 0.62 bp), approximation - MC   +5.93 bp  > se + 1 bp
+    T=1.999 K/F=1.510: MC iv - market  +33.16 bp (MC se 1.20 bp), approximation - MC   +0.80 bp
+  rho_vr -0.29 linear: 2.463 s, 13 LM iterations, iv rmse 51.13 bp worst 126.38 bp; v0 0.04836 kappa 3.2070 theta 0.05758 xi 1.1496 rho -0.7405 feller 0
+    T=0.925 K/F=0.684: MC iv - market  -10.23 bp (MC se 0.77 bp), approximation - MC   -0.07 bp
+    T=0.925 K/F=0.752: MC iv - market  -19.99 bp (MC se 0.62 bp), approximation - MC   -0.08 bp
+    T=0.925 K/F=0.827: MC iv - market  -27.56 bp (MC se 0.48 bp), approximation - MC   -0.50 bp
+    T=0.925 K/F=0.909: MC iv - market  -32.50 bp (MC se 0.52 bp), approximation - MC   -0.42 bp
+    T=0.925 K/F=1.000: MC iv - market  -33.79 bp (MC se 0.59 bp), approximation - MC   +1.12 bp
+    T=0.925 K/F=1.100: MC iv - market  -25.66 bp (MC se 0.43 bp), approximation - MC   +1.85 bp  > se + 1 bp
+    T=0.925 K/F=1.209: MC iv - market   +0.55 bp (MC se 0.64 bp), approximation - MC   +0.75 bp
+    T=0.925 K/F=1.330: MC iv - market  +35.42 bp (MC se 1.14 bp), approximation - MC   +1.81 bp
+    T=1.999 K/F=0.577: MC iv - market  +22.01 bp (MC se 1.00 bp), approximation - MC   -0.10 bp
+    T=1.999 K/F=0.662: MC iv - market  +33.60 bp (MC se 0.97 bp), approximation - MC   -0.40 bp
+    T=1.999 K/F=0.760: MC iv - market  +50.26 bp (MC se 0.92 bp), approximation - MC   -0.57 bp
+    T=1.999 K/F=0.872: MC iv - market  +72.43 bp (MC se 0.84 bp), approximation - MC   +0.13 bp
+    T=1.999 K/F=1.000: MC iv - market  +98.75 bp (MC se 0.76 bp), approximation - MC   +1.56 bp
+    T=1.999 K/F=1.147: MC iv - market +116.56 bp (MC se 0.48 bp), approximation - MC   +1.53 bp  > se + 1 bp
+    T=1.999 K/F=1.316: MC iv - market  +90.60 bp (MC se 0.63 bp), approximation - MC   +0.59 bp
+    T=1.999 K/F=1.510: MC iv - market  +34.95 bp (MC se 1.20 bp), approximation - MC   +0.01 bp
+  rho_vr -0.29 exact : 19.635 s, 23 LM iterations, iv rmse 51.11 bp worst 126.38 bp; v0 0.04836 kappa 3.2155 theta 0.05755 xi 1.1499 rho -0.7406 feller 0
+    T=0.925 K/F=0.684: MC iv - market  -10.79 bp (MC se 0.77 bp), approximation - MC   +0.26 bp
+    T=0.925 K/F=0.752: MC iv - market  -20.36 bp (MC se 0.63 bp), approximation - MC   +0.26 bp
+    T=0.925 K/F=0.827: MC iv - market  -27.72 bp (MC se 0.49 bp), approximation - MC   -0.20 bp
+    T=0.925 K/F=0.909: MC iv - market  -32.42 bp (MC se 0.53 bp), approximation - MC   -0.29 bp
+    T=0.925 K/F=1.000: MC iv - market  -33.43 bp (MC se 0.60 bp), approximation - MC   +0.83 bp
+    T=0.925 K/F=1.100: MC iv - market  -25.12 bp (MC se 0.43 bp), approximation - MC   +1.08 bp
+    T=0.925 K/F=1.209: MC iv - market   +0.79 bp (MC se 0.64 bp), approximation - MC   +0.81 bp
+    T=0.925 K/F=1.330: MC iv - market  +35.18 bp (MC se 1.14 bp), approximation - MC   +2.28 bp  > se + 1 bp
+    T=1.999 K/F=0.577: MC iv - market  +21.23 bp (MC se 1.00 bp), approximation - MC   +0.51 bp
+    T=1.999 K/F=0.662: MC iv - market  +33.07 bp (MC se 0.97 bp), approximation - MC   +0.24 bp
+    T=1.999 K/F=0.760: MC iv - market  +50.00 bp (MC se 0.92 bp), approximation - MC   -0.02 bp
+    T=1.999 K/F=0.872: MC iv - market  +72.44 bp (MC se 0.84 bp), approximation - MC   +0.43 bp
+    T=1.999 K/F=1.000: MC iv - market  +99.07 bp (MC se 0.75 bp), approximation - MC   +1.28 bp
+    T=1.999 K/F=1.147: MC iv - market +117.11 bp (MC se 0.47 bp), approximation - MC   +0.43 bp
+    T=1.999 K/F=1.316: MC iv - market  +91.12 bp (MC se 0.63 bp), approximation - MC   -0.39 bp
+    T=1.999 K/F=1.510: MC iv - market  +35.08 bp (MC se 1.21 bp), approximation - MC   +0.25 bp
+  1y ATM call, refit at rho_vr -0.29 minus 0, H1-HW fits: +0.1131 (paired se 0.0133, 8.5 se) on 69.7265
+  1y ATM call, refit at rho_vr -0.29 minus 0, linear fits: +0.0994 (paired se 0.0129, 7.7 se) on 69.8056
+  1y ATM call, refit at rho_vr -0.29 minus 0, exact fits: +0.0976 (paired se 0.0132, 7.4 se) on 69.8146
+  1y ATM call at rho_vr 0, linear fit minus H1-HW fit: +0.0790 (paired se 0.0013)

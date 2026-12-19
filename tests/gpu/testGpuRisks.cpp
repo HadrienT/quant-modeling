@@ -605,6 +605,40 @@ namespace quantModeling
             ASSERT_EQ(first.risks[i], again.risks[i]) << i;
     }
 
+    // Issue #763: a test run given a share of the cards sizes its launches
+    // within it, so that the production API on the same cards keeps the rest.
+    // The launches are smaller, the numbers the same bits.
+    TEST_F(GpuRisksTest, AProcessKeepsWithinItsShareOfTheCards)
+    {
+        // read once, at the first launch: this process's first CUDA call
+        setenv("QM_GPU_MEMORY_FRACTION", "0.1", 1);
+        setenv("QM_GPU_POOL_RETAIN_MB", "16384", 1); // nothing goes back by itself
+        ASSERT_EQ(gpu::memory_fraction(), 0.1);
+        const ScriptedProduct<Real> product(library_source("phoenix-autocall"), kCtx);
+        auto model = page_model<Real>(false);
+        model->init(product.timeline(), product.defline());
+        DeviceModel dm;
+        ASSERT_TRUE(model->describe_device(dm));
+        gpu::ScriptGpuRequest req;
+        req.program = &product.program();
+        req.ir = &product.ir();
+        req.model = &dm;
+        req.baseline = product.baseline();
+        for (const SampleDef &d : product.defline())
+            req.discount_mats.push_back(d.discount_mats);
+        req.antithetic = false;
+        req.seed = 5;
+        req.n_units = 1u << 16; // trails of ~4.7 GB when the card is free
+        ASSERT_FALSE(gpu::simulate_script_adjoint(req).risks.empty());
+        std::size_t held = 0;
+        for (int d = 0; d < gpu::device_count(); ++d)
+        {
+            held += gpu::pool_reserved_bytes(d);
+            EXPECT_LE(gpu::pool_reserved_bytes(d), gpu::total_memory(d) / 10) << "device " << d;
+        }
+        EXPECT_GT(held, std::size_t{64} << 20) << "the request held next to nothing: the test proves nothing";
+    }
+
     // ── the superbucket from GPU risks ─────────────────────────────────────
     namespace
     {

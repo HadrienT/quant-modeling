@@ -1,6 +1,7 @@
 #include "quantModeling/gpu/device.hpp"
 #include "logical_blocks.cuh"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -102,7 +103,39 @@ namespace quantModeling::gpu
         if (cudaSetDevice(device) != cudaSuccess || cudaMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess)
             free_bytes = 0;
         cudaSetDevice(previous);
+        // This process's share of the card, when it was given one: what the
+        // pool already holds counts against it.
+        if (const double share = memory_fraction(); share < 1.0)
+        {
+            const auto cap = static_cast<std::size_t>(share * static_cast<double>(total_bytes));
+            const std::size_t held = pool_reserved_bytes(device);
+            free_bytes = std::min(free_bytes, cap > held ? cap - held : std::size_t{0});
+        }
         return free_bytes;
+    }
+
+    std::size_t total_memory(int device)
+    {
+        cudaDeviceProp prop{};
+        if (device < 0 || device >= device_count() || compile_only_arch() != 0)
+            return 0;
+        if (cudaGetDeviceProperties(&prop, device) != cudaSuccess)
+        {
+            cudaGetLastError();
+            return 0;
+        }
+        return prop.totalGlobalMem;
+    }
+
+    double memory_fraction() noexcept
+    {
+        static const double share = []
+        {
+            const char *v = std::getenv("QM_GPU_MEMORY_FRACTION");
+            const double f = v ? std::atof(v) : 1.0;
+            return f > 0.0 && f < 1.0 ? f : 1.0;
+        }();
+        return share;
     }
 
 } // namespace quantModeling::gpu

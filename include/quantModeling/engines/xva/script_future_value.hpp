@@ -40,6 +40,11 @@ namespace quantModeling
      * script must record it in a variable** (`done = 1`) for its exposure
      * after exercise to be right.
      *
+     * Its value today is a Monte-Carlo price on ScriptExposureSettings::
+     * pricing_paths paths, with its standard error (value_today_error());
+     * for a script with exercise() the error is that of the price under the
+     * fitted rule, which fresh paths estimate (engines/mc/lsm.hpp).
+     *
      * Rates only: the engine simulates the Hull-White state, so a script
      * that reads spot() or a forward is refused.
      */

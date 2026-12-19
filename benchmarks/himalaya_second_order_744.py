@@ -33,6 +33,10 @@ import sys
 import numpy as np
 
 sys.path.insert(0, "api")
+from market_settings import production_market  # noqa: E402
+
+production_market()
+
 from app import pricing_service as ps  # noqa: E402
 from app.schemas import ScriptedProductRequest  # noqa: E402
 import quantmodeling as qm  # noqa: E402

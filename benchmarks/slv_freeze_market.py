@@ -36,6 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
 
 import quantmodeling as qm  # noqa: E402
 
+from market_settings import production_market  # noqa: E402
+
 from app import market_snapshot, stochastic_vol  # noqa: E402
 
 
@@ -46,6 +48,7 @@ def _fmt(values) -> str:
 def main() -> None:
     if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
+    production_market()
     ticker, day, out = sys.argv[1], date.fromisoformat(sys.argv[2]), Path(sys.argv[3])
     # An optional flat rate: QM_OPTION_DATA=legacy has no market discount.
     rate = float(sys.argv[4]) if len(sys.argv) == 5 else None

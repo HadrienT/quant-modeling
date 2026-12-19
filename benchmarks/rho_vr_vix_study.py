@@ -45,6 +45,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 
 from app import db  # noqa: E402
+from market_settings import production_market  # noqa: E402
 
 Z95 = 1.959964
 
@@ -210,8 +211,8 @@ def site_prices(
     """The site's route (pricing_service.price_script, model
     heston_hull_white, the Pricing page's Hull-White defaults): Heston is
     refitted by H1-HW at each rho_{v,r}, then the ATM calls priced on the
-    same seeds. Run with QM_AUDIT_SINK=spool, a scratch LOG_DIR and the
-    production surface switches (QM_OPTION_DATA=chain_iv, QM_VOL_SURFACE=essvi)."""
+    same seeds. Run with QM_AUDIT_SINK=spool and a scratch LOG_DIR; the
+    surface switches are production's (market_settings.py)."""
     from app import pricing_service
     from app.schemas import ScriptRequest
 
@@ -300,6 +301,7 @@ def main() -> None:
     if args.prices:
         benchop_prices(args.rhos, args.seeds, args.paths)
     if args.spy:
+        production_market()
         site_prices(
             "SPY", args.spy, args.expiries, args.rhos[:2], args.seeds // 2, args.paths
         )

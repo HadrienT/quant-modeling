@@ -44,7 +44,7 @@ Market data comes only from **the Postgres database fed by `~/data-ingest`**. **
 to Yahoo Finance**, live or otherwise: data that is absent or too old there is an explicit
 error, and missing data is fixed in `data-ingest`. Yahoo IVs already stored in that
 database (`QM_OPTION_DATA=legacy`) are not a fallback: they remain the code's default for
-dev and tests, and production's rollback. Sources, `market_snapshot.py`, the
+dev and tests, and production's rollback; the surface defaults to production's eSSVI (#762). Sources, `market_snapshot.py`, the
 `QM_OPTION_DATA` and `QM_VOL_SURFACE` switches and the forward curve: the `market-data`
 skill. The `notebooks/` directory is a personal sandbox, out of scope.
 
@@ -79,6 +79,7 @@ examples against the new engine.
 | `scripts/dev_install.sh` | editable install of `quantmodeling` into `.venv` (build tree `build/pypkg`): afterwards `import quantmodeling` recompiles the changed C++ first, bounded by the ninja pools and `nice` that `pyproject.toml` sets (#680; rerun this script once for an existing `build/pypkg` to pick them up). `SKBUILD_EDITABLE_SKIP=$PWD/build/pypkg` imports the last built module with no rebuild: use it to read results while someone else is editing the C++, or from a worktree whose sources are not the module's. The venv's dev tools come from `api/requirements-dev.txt`; `black` there is pinned to the pre-commit hook's version, bump both together |
 | `pytest` | Python tests of the API (`api/tests/`: scripting assistant with the real parser and a fake LLM, market snapshot, audit trail, Kafka producer on a fake broker, valuation replay), from the root (`pytest.ini`). Run by CI (`pytest` job, with the real wheel) |
 | ML training side (WP 25) | separate `.venv-ml` environment, CI job `pytest-ml`; commands in `blueprint/wp/25-ml.md` (ADR-M3 section) |
+| `scripts/clean_worktrees.py` | the agent worktrees under `.claude/worktrees/` whose branch is merged (#771): says what it would remove, `--apply` removes them with their build tree and stops the Vite servers left in them. It leaves alone anything unmerged, not committed, in use or younger than a day, and keeps the branches |
 | `docker compose up --build` | full stack (API + front end with HMR) |
 | `cd web && npm run dev` | front end only |
 | `cd web && npx tsc --noEmit` | front-end typecheck |

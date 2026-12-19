@@ -34,7 +34,8 @@ stand-in.
 | `mc_summary.py` | sets that Monte Carlo against candidate E and against the recorded one |
 | `convergence.py`, `cos_terms.py` | candidate E's grid, time-step and COS-term convergence |
 | `ffd_kernel_bench.cpp` | candidate E's inner loop in stand-alone C++, for the cost estimate |
-| `results/` | raw outputs |
+| `linear_reference_check.py` | #770: why `affine.py` and the C++ linear stand-in differ on BENCHOP's mirror case (this folder's COS interval, L = 10, is too short there; the C++ is converged) |
+| `results/` | raw outputs; `qe_step_rao_blackwell.txt` is `benchmarks/heston_hull_white_order.cpp`'s |
 
 Run from this folder with the repository's venv (`numpy`, `scipy`), e.g.
 `OMP_NUM_THREADS=1 nice -n 15 ../../.venv/bin/python table.py`.
@@ -58,8 +59,9 @@ s^2 term), everything affine cancels and
           + s sqrt(v) [rho_vr xi (iu - 1) C_c + iu (iu - 1) rho_sr] h,      h(0, v) = 1.
 
 Any affine stand-in works as the control (the linear one too: same limit, slower in time).
-v = 0: no boundary condition (the drift kappa theta points inward, every sqrt(v) term and
-the diffusion vanish: Andersen, Itkin & Kazbek 2026, `arxiv-2606.27335` §2.2 eq. 18;
+v = 0: the PDE itself, its diffusion and every sqrt(v) term gone (in 't Hout & Toivanen
+2015, `arxiv-1504.01022` §2.2: the Heston PDE is fulfilled at v = 0, Feller violated or not;
+Lucic 2008, SSRN 1191962 §2: the origin is then instantaneously reflecting;
 Haentjens & in 't Hout 2011, `arxiv-1111.4087`, on the full 3D HHW PDE with Feller
 violated), one-sided second-order difference. v_max = 8, power-4 grid v_j = 8 (j/M)^4
 (in 't Hout & Foulon's sinh grid, `arxiv-0811.3427`, converged slower here: the sqrt(v)

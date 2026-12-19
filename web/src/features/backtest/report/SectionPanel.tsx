@@ -23,7 +23,7 @@ function OneTrial({ report }: { report: BacktestStrategyReport }) {
 			This report counts <span className="font-mono text-ink">1</span> trial.{" "}
 			{report.family
 				? "Its research family holds no other distinct trial on this run's periods yet (the counts above)."
-				: "The run was made outside a research family (a visitor's run: sign in to have every run counted in your trial ledger), so the ledger holds no other trial to compare it with."}{" "}
+				: "The run was made outside a research family (a visitor's run, or one not recorded as a trial: sign in and press Run backtest to have it counted in your trial ledger), so there is no other trial to compare it with."}{" "}
 			The deflated Sharpe ratio, the reality check and the other corrections for
 			the search need every trial of the same research question, and a
 			correction computed on one trial would look corrected while it is not, so

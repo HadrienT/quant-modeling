@@ -173,6 +173,20 @@ def test_the_event_carries_the_fingerprint_the_report_shows(recorded):
 
 
 @needs_b14
+def test_the_report_names_its_strategy_by_its_script(recorded):
+    """Issue #768: a configuration has no script of its own, and the frozen
+    report named it by its settings only."""
+    body, _ = recorded
+    script = body["identity"]["script"]
+    checked = qb.validate_strategy(script["text"])
+    assert checked["ok"], checked["errors"]
+    assert script["fingerprint"] == checked["fingerprint"]
+    assert script["read_back"] == checked["read_back"]
+    assert "minimum_variance(window=120d, max_weight=50%)" in script["text"]
+    assert "identity.script" not in body["omitted"]
+
+
+@needs_b14
 def test_a_recorded_report_replays_to_the_bit(recorded):
     _, event = recorded
     market._markets._store.clear()

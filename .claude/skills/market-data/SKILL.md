@@ -42,8 +42,12 @@ the product's maturity (WP 31 L6). An empty `rate` means the market's.
 
 ## Implied-vol surface: `QM_VOL_SURFACE`
 
-`essvi` in production (WP 30 E2, E4); `svi` is the code's default and the
-rollback.
+`essvi` (WP 30 E2, E4) in production and, since #762, the code's default; `svi`
+is the rollback and what the tests about SVI set themselves. With no variable
+set, a dev run is therefore on legacy + eSSVI, production's documented rollback.
+A benchmark that reads the market calls `benchmarks/market_settings.py`, which
+takes production's settings unless the environment says otherwise, and prints
+them.
 
 ## Out of scope
 
