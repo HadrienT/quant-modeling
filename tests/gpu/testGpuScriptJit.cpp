@@ -327,6 +327,60 @@ namespace quantModeling
         fs::remove_all(dir);
     }
 
+    // Issue #786: at a new build, a script nobody used within the limit is
+    // removed, not compiled again, and one that is rebuilt keeps its date of
+    // last use -- else every deployment makes the whole cache young again.
+    TEST_F(GpuScriptJitTest, RebuildingDropsTheUnusedKernelsAndKeepsTheAgeOfTheOthers)
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("qm-kernel-rebuild-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        setenv("QM_KERNEL_CACHE_DIR", dir.c_str(), 1);
+        const std::string script = "2027-06-01\n    pays max(spot() - 103.7654, 0)\n";
+        const ScriptedProduct<Real> product(script, kCtx);
+        gpu::forget_compiled_scripts();
+        auto m = model(Dyn::BlackScholes, 1);
+        simulate_script(product, *m, settings(SamplerKind::PseudoRandom));
+        fs::path current;
+        for (const auto &entry : fs::directory_iterator(dir))
+            current = entry.path();
+        ASSERT_FALSE(current.empty());
+
+        const fs::path stale = dir / "0000000000000001-sm70.qmk";
+        const auto now = fs::file_time_type::clock::now();
+        const auto age_the_cache = [&](int days)
+        {
+            fs::rename(current, stale);
+            std::fstream f(stale, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(8); // the embedded kernel's hash
+            const char other[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+            f.write(other, sizeof other);
+            f.close();
+            fs::last_write_time(stale, now - std::chrono::hours(24 * days));
+            gpu::forget_compiled_scripts(); // as a restart
+        };
+
+        age_the_cache(10);
+        gpu::ScriptKernelsRebuilt r = gpu::rebuild_script_kernels(0, 14);
+        EXPECT_EQ(r.rebuilt, 1);
+        EXPECT_EQ(r.dropped, 0);
+        EXPECT_FALSE(fs::exists(stale));
+        ASSERT_TRUE(fs::exists(current));
+        const auto age = now - fs::last_write_time(current);
+        EXPECT_GT(age, std::chrono::hours(24 * 10 - 1));
+        EXPECT_LT(age, std::chrono::hours(24 * 10 + 1));
+
+        age_the_cache(15);
+        r = gpu::rebuild_script_kernels(0, 14);
+        EXPECT_EQ(r.rebuilt, 0);
+        EXPECT_EQ(r.dropped, 1);
+        EXPECT_TRUE(fs::is_empty(dir));
+
+        unsetenv("QM_KERNEL_CACHE_DIR");
+        gpu::forget_compiled_scripts();
+        fs::remove_all(dir);
+    }
+
     // Issue #626: a kernel log says what each run did with its kernel -- one
     // compiled, then found loaded -- and records nothing without a scope.
     TEST_F(GpuScriptJitTest, TheKernelLogSaysWhatEachRunCompiled)

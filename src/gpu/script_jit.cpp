@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -403,7 +404,7 @@ namespace quantModeling::gpu::jit
         return dir && *dir ? dir : "";
     }
 
-    Rebuilt rebuild_stale(int device, const bool *stop)
+    Rebuilt rebuild_stale(int device, int max_age_days, const bool *stop)
     {
         Rebuilt out;
         const std::string dir = disk_cache_dir();
@@ -412,11 +413,19 @@ namespace quantModeling::gpu::jit
         std::error_code ec;
         if (dir.empty() || arch == 0 || !std::filesystem::is_directory(dir, ec))
             return out;
-        std::vector<std::filesystem::path> files;
+        using Clock = std::filesystem::file_time_type::clock;
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
         for (const auto &entry : std::filesystem::directory_iterator(dir, ec))
             if (entry.path().extension() == ".qmk")
-                files.push_back(entry.path());
-        for (const std::filesystem::path &path : files)
+            {
+                std::error_code unreadable;
+                const auto used = std::filesystem::last_write_time(entry.path(), unreadable);
+                if (!unreadable)
+                    files.emplace_back(used, entry.path());
+            }
+        std::sort(files.begin(), files.end(), std::greater<>()); // last used first
+        const auto now = Clock::now();
+        for (const auto &[used, path] : files)
         {
             if (stop && *stop)
                 break;
@@ -443,14 +452,26 @@ namespace quantModeling::gpu::jit
                     ++out.current;
                     continue;
                 }
+                if (max_age_days >= 0 && now - used > std::chrono::hours(24) * max_age_days)
+                {
+                    in.close();
+                    std::filesystem::remove(path, ec);
+                    ++out.dropped;
+                    continue;
+                }
                 source.resize(source_size);
                 in.read(source.data(), static_cast<std::streamsize>(source_size));
                 if (!in)
                     continue;
             }
+            const std::filesystem::path target = disk_path(source, kernel, arch);
+            std::error_code absent;
+            const auto target_used = std::filesystem::last_write_time(target, absent); // a request may have built it already
             std::string why;
             const bool ok = compile(source, kernel, device, why) != nullptr; // reads, or builds and writes, the current file
             ok ? ++out.rebuilt : ++out.failed;
+            if (ok) // a rebuild is not a use: the age is the script's
+                std::filesystem::last_write_time(target, absent ? used : std::max(used, target_used), ec);
             std::filesystem::remove(path, ec);
         }
         return out;

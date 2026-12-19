@@ -560,7 +560,11 @@ image builds** (issue #560):
 3. **At start** (`QM_KERNEL_WARMUP=1`): the kernels the cache holds from an
    older build (the scripts users wrote) are compiled again from the source
    stored with them, on the CPU, each read from `/app/kernels` when the image
-   has it. Nothing is priced and no GPU memory is taken. Logs
+   has it, last used first. One that nobody used for 14 days
+   (`MAX_AGE_DAYS`) is removed instead, and a rebuilt one keeps its date of
+   last use (issue #786: on 2026-12-19 the cache held 3,645 kernels against
+   the image's 371, and compiling them all again held one of the container's
+   two cores for hours). Nothing is priced and no GPU memory is taken. Logs
    `kernel warm-up: N stale kernels rebuilt (...), the image's kernels in
    /app/kernels, S s`.
 

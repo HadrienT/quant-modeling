@@ -81,6 +81,7 @@ namespace quantModeling::gpu::jit
         int current = 0; ///< kernels already linked with this build's kernel
         int rebuilt = 0; ///< stale ones compiled again from their stored source
         int failed = 0;  ///< stale ones that no longer compile (removed)
+        int dropped = 0; ///< stale ones unused for longer than the limit (removed, not compiled)
     };
 
     /// Every script the cache holds a kernel of, linked with an older build
@@ -88,7 +89,11 @@ namespace quantModeling::gpu::jit
     /// architecture) and its stale file removed: after a deployment that
     /// changed the embedded kernel, the scripts seen before are ready before
     /// anyone asks for them. `stop`, when given, is polled between kernels.
-    Rebuilt rebuild_stale(int device, const bool *stop = nullptr);
+    /// A stale kernel no process read for `max_age_days` is removed instead
+    /// (negative: no limit); the others are compiled last used first, and
+    /// keep their date, so that a script nobody prices any more ages from
+    /// one build to the next (issue #786).
+    Rebuilt rebuild_stale(int device, int max_age_days = -1, const bool *stop = nullptr);
 
     /// What prune_stale() did to the cache directory.
     struct Pruned

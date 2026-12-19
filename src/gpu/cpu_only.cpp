@@ -96,7 +96,7 @@ namespace quantModeling::gpu
 
     void forget_compiled_scripts() {}
 
-    ScriptKernelsRebuilt rebuild_script_kernels(int)
+    ScriptKernelsRebuilt rebuild_script_kernels(int, int)
     {
         return {};
     }

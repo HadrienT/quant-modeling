@@ -171,7 +171,8 @@ namespace quantModeling::gpu
     {
         int current = 0; ///< kernels of the cache already built for this library
         int rebuilt = 0; ///< kernels of an older build compiled again
-        int failed = 0;  ///< sources that no longer compile (dropped)
+        int failed = 0;  ///< sources that no longer compile (removed)
+        int dropped = 0; ///< an older build's kernels unused for longer than the limit (removed, not compiled)
     };
 
     /// Compile again, for this build of the library, every script the cache
@@ -179,8 +180,10 @@ namespace quantModeling::gpu
     /// each kernel's source): after a deployment that changed the kernel,
     /// the scripts priced before -- the catalogue's shapes and the users'
     /// scripts -- are ready before the first request. No effect without a
-    /// cache directory; on a CPU-only build returns zeros.
-    ScriptKernelsRebuilt rebuild_script_kernels(int device = 0);
+    /// cache directory; on a CPU-only build returns zeros. A kernel of an
+    /// older build that nobody used for `max_age_days` is removed instead
+    /// (negative: no limit), and a rebuilt one keeps its date of last use.
+    ScriptKernelsRebuilt rebuild_script_kernels(int device = 0, int max_age_days = -1);
 
     struct ScriptKernelsPruned
     {
