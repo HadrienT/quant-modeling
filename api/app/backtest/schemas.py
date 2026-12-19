@@ -288,8 +288,13 @@ class FamilyRun(BaseModel):
 
     family_id: str
     family_name: str
-    #: The ledger rows this run added: one per configuration it ran.
+    #: The ledger rows that hold this run: those it added, one per
+    #: configuration it ran; asked not to record (`record=false`, issue
+    #: #764), the row an earlier identical run left, or none: not a trial of
+    #: the family yet.
     trial_ids: list[int]
+    #: Whether this run added those rows.
+    added: bool = True
     #: Every run of the family recorded so far, failed ones included: the
     #: count never decreases.
     recorded: int
@@ -305,9 +310,10 @@ class ReportTrials(FamilyRun):
     chosen_trial: int
     #: Completed runs whose series does not cover every period of this run.
     not_aligned: int
-    #: Distinct series among them: trials on another window, handed to the
-    #: report as `other_trials`, so counted in N but not in the variance of
-    #: the Sharpe ratios (issue #739).
+    #: Distinct trials on another window, among these and among the
+    #: `duplicates` (a longer window, equal on these periods), handed to the
+    #: report as `other_trials`: counted in N but not in the variance of the
+    #: Sharpe ratios (issues #739, #767).
     other_trials: int = 0
     #: Completed runs equal to the bit to another column on these periods.
     duplicates: int
@@ -360,8 +366,16 @@ class LedgerTrial(BaseModel):
     id: int
     kind: str
     status: Literal["completed", "failed"]
-    #: SHA-256 of the strategy's canonical script (`validate_strategy`).
+    #: SHA-256 of the strategy's canonical script (`validate_strategy`): the
+    #: rules alone, the same on any ticker list.
     strategy_fingerprint: str
+    #: The tickers it ran on, sorted; empty when the script names its universe
+    #: (the S&P 500 members).
+    tickers: list[str]
+    #: The strategy and its tickers: rows with the same one are the same
+    #: experiment (issue #765). Equal to `strategy_fingerprint` when `tickers`
+    #: is empty.
+    trial_fingerprint: str
     script: str
     request_hash: str
     window_start: date
@@ -433,13 +447,14 @@ class DeflatedLedger(BaseModel):
     #: Every row of the family up to `up_to`, failed runs and this grid's
     #: columns included.
     recorded: int
-    #: Failed runs: counted in the family, without returns, so without a
-    #: Sharpe ratio to select or to spread (no column).
+    #: Failed runs: shown, not in N (issue #767). Without returns there is no
+    #: Sharpe ratio to select or to spread.
     failed: int
     #: Completed runs whose series does not cover every date of the grid.
     not_aligned: int
-    #: Distinct series among them: the trials on another window counted in N
-    #: (`DeflatedSharpe.other_trials`, issue #739).
+    #: Distinct trials on another window, among these and among the
+    #: `duplicates` (a longer window, equal on these dates): counted in N
+    #: (`DeflatedSharpe.other_trials`, issues #739, #767).
     other_trials: int = 0
     #: Completed runs equal to the bit to another column on the grid's dates.
     duplicates: int
@@ -472,9 +487,9 @@ class DeflatedSharpe(BaseModel):
     journal_trials: int = 0
     #: Columns from earlier trials of the family (0 outside one).
     family_trials: int = 0
-    #: Trials of the family on a window that does not cover the grid's
-    #: dates: they add to N but have no column, so no Sharpe ratio on these
-    #: dates and no part in V (issue #739; 0 outside a family).
+    #: Trials of the family on another window: they add to N but have no
+    #: column of their own and no part in V (issues #739, #767; 0 outside a
+    #: family).
     other_trials: int = 0
     #: The trials V, the variance of the Sharpe ratios, and so
     #: `sharpe_deviation` are estimated on: the columns, all on the grid's
@@ -558,10 +573,20 @@ class UndefinedDays(BaseModel):
     messages: list[str]
 
 
+class ReportScript(BaseModel):
+    """The strategy as a script of quant-backtest B11: for a configuration
+    of the page, the script that is the same run to the bit."""
+
+    text: str
+    #: The wheel's fingerprint of it, the one a trial and a promotion carry.
+    fingerprint: str
+    #: Written by the engine from the script.
+    read_back: str
+
+
 class ReportIdentity(BaseModel):
-    #: The strategy script and its read-back, when the run came from one
-    #: (quant-backtest B11); the allocations of this page have none.
-    script: Optional[Any] = None
+    #: None only in a report recorded before issue #768.
+    script: Optional[ReportScript] = None
     data_fingerprint: Optional[str]
     conventions: dict[str, str]
     undefined_days: UndefinedDays

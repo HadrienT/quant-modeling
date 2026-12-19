@@ -501,6 +501,17 @@
             "title": "Event Id",
             "type": "string"
           },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -3298,6 +3309,11 @@
       "FamilyRun": {
         "description": "Where a run stands in its research family (`backtest/family.py`).",
         "properties": {
+          "added": {
+            "default": true,
+            "title": "Added",
+            "type": "boolean"
+          },
           "failed": {
             "title": "Failed",
             "type": "integer"
@@ -6294,6 +6310,17 @@
             "title": "Strategy Fingerprint",
             "type": "string"
           },
+          "tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tickers",
+            "type": "array"
+          },
+          "trial_fingerprint": {
+            "title": "Trial Fingerprint",
+            "type": "string"
+          },
           "window_end": {
             "format": "date",
             "title": "Window End",
@@ -6310,6 +6337,8 @@
           "kind",
           "status",
           "strategy_fingerprint",
+          "tickers",
+          "trial_fingerprint",
           "script",
           "request_hash",
           "window_start",
@@ -9085,6 +9114,10 @@
           "trial_id": {
             "title": "Trial Id",
             "type": "integer"
+          },
+          "up_to": {
+            "title": "Up To",
+            "type": "integer"
           }
         },
         "required": [
@@ -9092,6 +9125,7 @@
           "name",
           "question",
           "trial_id",
+          "up_to",
           "recorded",
           "failed",
           "columns",
@@ -10448,12 +10482,13 @@
           },
           "script": {
             "anyOf": [
-              {},
+              {
+                "$ref": "#/components/schemas/ReportScript"
+              },
               {
                 "type": "null"
               }
-            ],
-            "title": "Script"
+            ]
           },
           "settings": {
             "additionalProperties": true,
@@ -10472,6 +10507,30 @@
           "settings"
         ],
         "title": "ReportIdentity",
+        "type": "object"
+      },
+      "ReportScript": {
+        "description": "The strategy as a script of quant-backtest B11: for a configuration\nof the page, the script that is the same run to the bit.",
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "read_back": {
+            "title": "Read Back",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "fingerprint",
+          "read_back"
+        ],
+        "title": "ReportScript",
         "type": "object"
       },
       "ReportSection": {
@@ -10564,6 +10623,11 @@
       "ReportTrials": {
         "description": "The table of trials the report received, and what stayed out of it.",
         "properties": {
+          "added": {
+            "default": true,
+            "title": "Added",
+            "type": "boolean"
+          },
           "chosen_trial": {
             "title": "Chosen Trial",
             "type": "integer"
@@ -19208,6 +19272,25 @@
             }
           },
           {
+            "description": "The last ledger row the report counted (its `family.up_to`); the trial's own row when omitted.",
+            "in": "query",
+            "name": "up_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last ledger row the report counted (its `family.up_to`); the trial's own row when omitted.",
+              "title": "Up To"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -19325,6 +19408,18 @@
               ],
               "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
               "title": "Family"
+            }
+          },
+          {
+            "description": "With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case.",
+            "in": "query",
+            "name": "record",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case.",
+              "title": "Record",
+              "type": "boolean"
             }
           },
           {
@@ -19538,6 +19633,18 @@
               ],
               "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
               "title": "Family"
+            }
+          },
+          {
+            "description": "With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case.",
+            "in": "query",
+            "name": "record",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case.",
+              "title": "Record",
+              "type": "boolean"
             }
           },
           {

@@ -11,10 +11,12 @@ look-back, rebalancing, cap, cost, timing, universe), not a script. The
 wheel's fingerprint is that of a script (B11 §5: SHA-256 of the canonical
 form, the title left out), and a script whose portfolio is a built-in method
 runs, bit for bit, as `run_allocation` with the same settings (B11 §7,
-"Equivalence"). `script()` writes that script, so the ledger, the audit and
+"Equivalence"). `identity.script()` writes that script, so the ledger, the audit and
 a future scripted run name the same strategy with the same fingerprint;
 `api/tests/test_backtest_ledger.py` checks the bit-for-bit equivalence on
-each method.
+each method. A script on `universe all` does not say which tickers it ran on:
+a trial is named by that fingerprint and its tickers together
+(`identity.trial_fingerprint`, issue #765).
 
 **The table.** `strategy_report(trials=...)` wants one row per period of the
 run and one column per trial (`run_allocation_grid()['returns']`). A
@@ -25,10 +27,18 @@ series). A trial on another window was still a trial of the selection: its
 distinct series (`other_trials`) add to N, the number of trials of Bailey
 and López de Prado (2014, eq. 2), through `strategy_report(other_trials=)`,
 but not to V, the variance of the Sharpe ratios, which the engine estimates
-on the table's columns, one sample (issue #739, maintainer decision). Two trials whose columns are equal to the bit are one test on these
-periods and are kept once (`duplicates`), so that running the same request
-twice does not pass for two strategies. The response states each of these
-counts beside the number of columns.
+on the table's columns, one sample (issue #739, maintainer decision).
+
+Two trials whose columns are equal to the bit are one column
+(`duplicates`), so that running the same request twice does not pass for two
+strategies. When the two were recorded on different windows (the same
+strategy run to a later end date, cut to this run's periods), the second is
+still one more trial, choosing the window being a selection (issue #767,
+maintainer decision): it adds to N as any trial on another window, and not
+to V, where it would count one Sharpe ratio twice. A failed run adds to
+neither: no Sharpe ratio was observed, so none could be selected (issue
+#767); it is counted and shown. The response states each of these counts
+beside the number of columns.
 """
 
 from __future__ import annotations
@@ -36,57 +46,22 @@ from __future__ import annotations
 import secrets
 import threading
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Optional
 
 import numpy as np
-import quantbacktest as qb
 from ..storage import get_storage
 from ..valuation import value_hash
 from . import engine, report
 from . import script as sc
 from . import ledger as lg
 from . import schemas as s
-
-#: The script language's name of the S&P 500 membership table; the
-#: universe a run reads is handed to the engine under this name.
-SP500_UNIVERSE = "sp500_members"
-
-
-def _percent(fraction: float) -> str:
-    # 12 significant digits: a cap typed as 0.07 is written 7%, not
-    # 7.000000000000001%; 7% is read back as 0.07, the double of the request.
-    return f"{format(fraction * 100.0, '.12g')}%"
-
-
-def script(config: s.Configuration, window: s._Window) -> str:
-    """The strategy script of a configuration (B11 §3), equivalent to the
-    `run_allocation` call `engine.allocate` makes."""
-    rebalance = (
-        "monthly" if config.rebalance == "monthly" else f"every({config.rebalance}d)"
-    )
-    arguments = f"window={config.lookback}d"
-    if config.method in s.BOUNDED_METHODS:
-        arguments += f", max_weight={_percent(config.max_weight)}"
-    universe = SP500_UNIVERSE if window.universe == "sp500" else "all"
-    cost = format(window.proportional_cost_bps, ".12g")
-    return (
-        f'strategy "{config.method} {config.lookback}d"\n'
-        f"universe {universe}\n"
-        f"schedule rebalance {rebalance}, execute {window.timing}\n"
-        f"portfolio {config.method}({arguments})\n"
-        f"costs proportional({cost}bp)\n"
-    )
-
-
-def fingerprint(text: str) -> str:
-    checked = qb.validate_strategy(text)
-    if not checked["ok"]:
-        # A configuration the request model accepted always writes a valid
-        # script; an error here is a bug of `script()`, not of the request.
-        raise RuntimeError(
-            f"the strategy script does not validate: {checked['errors']}"
-        )
-    return str(checked["fingerprint"])
+from .identity import (  # noqa: F401 -- SP500_UNIVERSE: re-exported
+    SP500_UNIVERSE,
+    fingerprint,
+    script,
+    trial_fingerprint,
+    universe_tickers,
+)
 
 
 def _request(window: s._Window, config: Optional[s.Configuration]) -> dict:
@@ -219,15 +194,18 @@ class Table:
     duplicates: int
     failed: int
     recorded: int
-    #: Distinct series among the `not_aligned` runs: the trials on another
-    #: window that add to N (issue #739). A run repeated on the same window
-    #: has the same series and is one trial, as on the table's dates.
+    #: The trials on another window that add to N (issue #739): the distinct
+    #: series among the `not_aligned` runs, and among the `duplicates` those
+    #: recorded on another window than the column they equal (issue #767). A
+    #: run repeated on the same window has the same series and is one trial.
     other_trials: int = 0
     #: Per column, the ledger rows it holds (several when duplicates), first
     #: recorded first.
     column_trials: tuple[tuple[int, ...], ...] = ()
     #: Per column, the strategy title of its first trial's script.
     titles: tuple[str, ...] = ()
+    #: Per column, the tickers of its first trial (`identity.universe_tickers`).
+    tickers: tuple[tuple[str, ...], ...] = ()
 
 
 def title(text: str) -> str:
@@ -258,10 +236,12 @@ def table(
     columns: list[np.ndarray] = []
     holders: list[list[int]] = []
     titles: list[str] = []
+    tickers: list[tuple[str, ...]] = []
     seen: dict[bytes, int] = {}
     chosen = -1
     not_aligned = duplicates = 0
     elsewhere: set[str] = set()
+    held: set[str] = set()  # the series the columns are cut from
     for t in completed:
         series = stored[t.series_digest]
         rows = np.searchsorted(series.dates, dates)
@@ -277,12 +257,18 @@ def table(
         if key in seen:
             duplicates += 1
             index = seen[key]
+            if t.series_digest not in held:
+                # Equal on these periods, recorded on another window: the
+                # same strategy, one more choice of window (issue #767).
+                elsewhere.add(t.series_digest)
             holders[index].append(t.id)
         else:
             index = seen[key] = len(columns)
             columns.append(column)
+            held.add(t.series_digest)
             holders.append([t.id])
             titles.append(title(t.script))
+            tickers.append(tuple(universe_tickers(t.request)))
         if t.id == chosen_id:
             chosen = index
     if chosen_id is not None and chosen < 0:
@@ -297,37 +283,65 @@ def table(
         other_trials=len(elsewhere),
         column_trials=tuple(tuple(h) for h in holders),
         titles=tuple(titles),
+        tickers=tuple(tickers),
     )
 
 
 def _elsewhere(t: Table) -> str:
-    """What the runs on another window weigh in N and V (issue #739)."""
+    """What the trials on another window weigh in N and V (issue #739),
+    whether or not their series covers the run's periods (issue #767)."""
+    if not t.other_trials:
+        return ""
     return (
-        f"{t.other_trials} distinct trial(s), counted in N, the number of "
-        "trials, but not in V, the variance of the trials' Sharpe ratios, "
-        "estimated on the table's columns only"
+        f" On another window: {t.other_trials} distinct trial(s), counted in N, "
+        "the number of trials, but not in V, the variance of the trials' Sharpe "
+        "ratios, estimated on the table's columns only."
     )
+
+
+def _failed(t: Table) -> str:
+    """Failed runs are shown and not counted in N (issue #767, maintainer
+    decision)."""
+    return (
+        f"{t.failed} failed run(s), not counted in N: no Sharpe ratio was "
+        "observed, so none could be selected"
+    )
+
+
+#: The effective number of trials clusters the correlation matrix of the
+#: trials' returns (López de Prado and Lewis 2019, §8.1; kbase
+#: `lopezdeprado-lewis-2019-detection-false-investment-strategies`), which
+#: needs them on the same dates: the maintainer's decision on #767 keeps it
+#: on the columns and has the report say so.
+_EFFECTIVE = (
+    " The effective number of trials (ONC, López de Prado and Lewis 2019) is "
+    "estimated on the {n} column(s) only: it clusters the correlations of the "
+    "trials' returns, which need common dates."
+)
 
 
 def note(t: Table, family: lg.Family) -> str:
     n = t.returns.shape[1]
     out = (
         f"Research family “{family.name}”: {t.recorded} run(s) recorded, "
-        f"{n} distinct trial(s) on this run's periods handed to the report"
+        f"N = {n + t.other_trials} trial(s), {n} distinct trial(s) on this run's "
+        "periods handed to the report"
     )
     apart = []
     if t.failed:
-        apart.append(f"{t.failed} failed run(s), without returns")
+        apart.append(_failed(t))
     if t.not_aligned:
         apart.append(
             f"{t.not_aligned} run(s) on a window that does not cover this run's "
-            f"periods ({_elsewhere(t)})"
+            "periods"
         )
     if t.duplicates:
         apart.append(f"{t.duplicates} run(s) equal to the bit to another trial")
     if apart:
-        out += "; left out of the table: " + ", ".join(apart)
-    out += "."
+        out += "; left out of the table: " + "; ".join(apart)
+    out += "." + _elsewhere(t)
+    if n > 1:
+        out += _EFFECTIVE.format(n=n)
     if n == 1:
         out += (
             " With one trial the engine computes no correction for the search: "
@@ -337,7 +351,11 @@ def note(t: Table, family: lg.Family) -> str:
 
 
 def report_trials(
-    t: Table, family: lg.Family, trial_ids: list[int], up_to: int
+    t: Table,
+    family: lg.Family,
+    trial_ids: list[int],
+    up_to: int,
+    added: bool = True,
 ) -> s.ReportTrials:
     return s.ReportTrials(
         family_id=family.id,
@@ -351,6 +369,7 @@ def report_trials(
         other_trials=t.other_trials,
         duplicates=t.duplicates,
         up_to=up_to,
+        added=added,
         note=note(t, family),
     )
 
@@ -358,7 +377,9 @@ def report_trials(
 # ── Runs in a family ─────────────────────────────────────────────────────────
 
 
-def _family_run(ledger: lg.TrialLedger, family_id: str, ids: list[int]) -> s.FamilyRun:
+def _family_run(
+    ledger: lg.TrialLedger, family_id: str, ids: list[int], added: bool = True
+) -> s.FamilyRun:
     family = ledger.family(family_id)
     return s.FamilyRun(
         family_id=family.id,
@@ -366,7 +387,23 @@ def _family_run(ledger: lg.TrialLedger, family_id: str, ids: list[int]) -> s.Fam
         trial_ids=ids,
         recorded=family.trials,
         failed=family.failed,
+        added=added,
     )
+
+
+def _already_recorded(trial: lg.NewTrial, rows: list[lg.Trial]) -> Optional[int]:
+    """The latest of the family's rows that holds this very run: the same
+    strategy, the same request and the same returns to the bit (issue #764).
+    On revised data the returns differ, and the run is not that trial."""
+    digest = lg.series_digest(trial.dates, trial.returns)
+    for row in reversed(rows):
+        if (
+            row.series_digest == digest
+            and row.request_hash == trial.request_hash
+            and row.strategy_fingerprint == trial.strategy_fingerprint
+        ):
+            return row.id
+    return None
 
 
 def _record_failure(
@@ -393,21 +430,28 @@ def _strategy_returns(r: s.StrategyResponse) -> tuple[np.ndarray, np.ndarray]:
 
 
 def run_strategy(
-    req: s.StrategyRequest, family: Optional[lg.Family]
+    req: s.StrategyRequest, family: Optional[lg.Family], record: bool = True
 ) -> s.StrategyResponse:
+    """`record=False` (issue #764): the run is shown, the ledger only read. A
+    trial is a decision to test something; reading a link, or the same
+    configuration in another family, is not one."""
     if family is None:
         return engine.run_strategy(req)
     ledger = lg.get_ledger()
     try:
         response = engine.run_strategy(req)
     except Exception as exc:
-        _record_failure(ledger, family, "strategy", req, exc)
+        if record:
+            _record_failure(ledger, family, "strategy", req, exc)
         raise
     dates, returns = _strategy_returns(response)
-    ids = ledger.record(
-        family.id, family.owner, [new_trial("strategy", req, req, dates, returns)]
-    )
-    response.family = _family_run(ledger, family.id, ids)
+    trial = new_trial("strategy", req, req, dates, returns)
+    if record:
+        ids = ledger.record(family.id, family.owner, [trial])
+    else:
+        found = _already_recorded(trial, ledger.trials(family.id))
+        ids = [] if found is None else [found]
+    response.family = _family_run(ledger, family.id, ids, added=record)
     return response
 
 
@@ -494,19 +538,20 @@ def validation_trials(
     decision), V staying that of the columns, so that it does not mix the
     sampling noise of windows of other lengths. A failed run counts in
     the family (ADR-014) but has no returns: no Sharpe ratio was seen, so
-    none was selected or spreads V; it is counted in the response, not as a
-    column. Two trials equal to the bit on these dates are one test, kept
-    once (Bailey and López de Prado's N counts independent trials; the
-    engine's `effective_trials` (B15) goes further, by clustering, in the
+    none was selected or spreads V; it is counted in the response, neither a
+    column nor in N (issue #767). Two trials equal to the bit on these dates
+    are one column, kept once (Bailey and López de Prado's N counts
+    independent trials; the engine's `effective_trials` (B15) goes further, by clustering, in the
     report)."""
     t = table(ledger, family_id, run_ids[-1], None, dates)
     grid_index = {trial_id: j for j, trial_id in enumerate(run_ids)}
     grid_columns: list[Optional[int]] = []
     descriptions: list[str] = []
-    for holders, name in zip(t.column_trials, t.titles):
+    for holders, name, tickers in zip(t.column_trials, t.titles, t.tickers):
         ours = [grid_index[i] for i in holders if i in grid_index]
         grid_columns.append(ours[0] if ours else None)
-        descriptions.append(f"{name} (trial #{holders[0]} of the family)")
+        on = f", on {' '.join(tickers)}" if tickers else ""
+        descriptions.append(f"{name} (trial #{holders[0]} of the family{on})")
     family = ledger.family(family_id)
     in_grid = sum(1 for g in grid_columns if g is not None)
     columns = len(grid_columns)
@@ -522,20 +567,17 @@ def validation_trials(
     )
     apart = []
     if t.failed:
-        apart.append(
-            f"{t.failed} failed run(s), without returns, so without a Sharpe "
-            "ratio to select"
-        )
+        apart.append(_failed(t))
     if t.not_aligned:
         apart.append(
             f"{t.not_aligned} run(s) on a window that does not cover this grid's "
-            f"dates ({_elsewhere(t)})"
+            "dates"
         )
     if t.duplicates:
         apart.append(f"{t.duplicates} run(s) equal to the bit to another column")
     if apart:
-        words += "; no column for " + ", ".join(apart)
-    words += ". The audit-trail journal is not read in a family."
+        words += "; no column for " + "; ".join(apart)
+    words += "." + _elsewhere(t) + " The audit-trail journal is not read in a family."
     return engine.TrialTable(
         returns=t.returns,
         grid_columns=grid_columns,
@@ -600,46 +642,63 @@ def replay_validation(family_id: str, trial_ids: list[int]) -> engine.OnGrid:
 
 
 #: (the run's period dates, its returns) → (table of trials, chosen column,
-#: what the response says about them).
-TrialsHook = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, int, s.ReportTrials]]
+#: what the response says about them), or None: a run outside any family.
+TrialsHook = report.Trials
 
 
 def run_report(
-    req: s.StrategyRequest, family: Optional[lg.Family]
+    req: s.StrategyRequest, family: Optional[lg.Family], record: bool = True
 ) -> s.StrategyReportResponse:
+    """`record=False` (issue #764): nothing is written. When the family holds
+    this run already, the report is that trial's, against every row recorded
+    so far, those after it included: its N is the search as it stands, not as
+    it stood when the run was made. When it does not, the report is made
+    outside the family: a correction that did not count this run would look
+    corrected."""
     if family is None:
         return report.run_report(req)
     ledger = lg.get_ledger()
     recorded: list[int] = []
 
     def trials(dates: np.ndarray, returns: np.ndarray):
-        recorded.extend(
-            ledger.record(
-                family.id, family.owner, [new_trial("report", req, req, dates, returns)]
-            )
+        trial = new_trial("report", req, req, dates, returns)
+        if record:
+            recorded.extend(ledger.record(family.id, family.owner, [trial]))
+            (trial_id,) = recorded
+            up_to = trial_id
+        else:
+            rows = ledger.trials(family.id)
+            found = _already_recorded(trial, rows)
+            if found is None:
+                return None
+            trial_id, up_to = found, rows[-1].id
+        t = table(ledger, family.id, up_to, trial_id, dates)
+        info = report_trials(
+            t, ledger.family(family.id), [trial_id], up_to, added=record
         )
-        (trial_id,) = recorded
-        t = table(ledger, family.id, trial_id, trial_id, dates)
-        info = report_trials(t, ledger.family(family.id), recorded, trial_id)
         return t.returns, t.chosen, info
 
     try:
         return report.run_report(req, trials)
     except Exception as exc:
-        if not recorded:
+        if record and not recorded:
             _record_failure(ledger, family, "report", req, exc)
         raise
 
 
-def replay_trials(family_id: str, trial_id: int) -> TrialsHook:
-    """The table a recorded report received: the ledger is append-only, so
-    its rows up to the report's own are the same today. Nothing is
-    recorded."""
+def replay_trials(
+    family_id: str, trial_id: int, up_to: Optional[int] = None
+) -> TrialsHook:
+    """The table a report received: the ledger is append-only, so its rows up
+    to `up_to` are the same today. `up_to` is the report's own row (the
+    default) when it added one, and the last row it read when it was made on
+    an earlier trial (issue #764). Nothing is recorded."""
     ledger = lg.get_ledger()
+    last = trial_id if up_to is None else up_to
 
     def trials(dates: np.ndarray, returns: np.ndarray):
-        t = table(ledger, family_id, trial_id, trial_id, dates)
-        info = report_trials(t, ledger.family(family_id), [trial_id], trial_id)
+        t = table(ledger, family_id, last, trial_id, dates)
+        info = report_trials(t, ledger.family(family_id), [trial_id], last, added=False)
         return t.returns, t.chosen, info
 
     return trials
@@ -669,6 +728,8 @@ def trial_out(t: lg.Trial) -> s.LedgerTrial:
         kind=t.kind,
         status=t.status,
         strategy_fingerprint=t.strategy_fingerprint,
+        tickers=universe_tickers(t.request),
+        trial_fingerprint=trial_fingerprint(t.strategy_fingerprint, t.request),
         script=t.script,
         request_hash=t.request_hash,
         window_start=t.window_start,

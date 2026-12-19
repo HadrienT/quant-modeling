@@ -1,11 +1,12 @@
 """Promotion of a validated strategy to quant-trading (issue #625, ADR-012 in
 `blueprint/decisions.md`).
 
-A strategy is promoted from one report of a research family: a ledger row of
-kind `report` (`family.run_report`). Nothing the page holds is trusted. The
-report is run again here as its replay runs it (`family.replay_trials`: the
-ledger is append-only, so its rows up to the report's own are the same
-today, and nothing is recorded), its validation section is read, and the
+A strategy is promoted from one report of a research family: the trial it is
+the report of (a ledger row of kind `strategy` or `report`, the same request)
+and the last row it counted, `up_to`. Nothing the page holds is trusted: rows
+recorded after `up_to` refuse the promotion. The report is run again here as
+its replay runs it (`family.replay_trials`: the ledger is append-only, so its
+rows up to `up_to` are the same today, and nothing is recorded), its validation section is read, and the
 package is built only when every criterion of `CRITERIA` holds and every
 integrity check passes.
 
@@ -123,8 +124,10 @@ class PromotionFamily(BaseModel):
     id: str
     name: str
     question: str
-    #: The ledger row of the report promoted.
+    #: The ledger row of the trial promoted, and the last row its report
+    #: counted.
     trial_id: int
+    up_to: int
     #: Runs recorded in the family, failed ones included.
     recorded: int
     failed: int
@@ -355,7 +358,7 @@ class _Replayed:
     periods: int
 
 
-def _replay(trial: lg.Trial) -> _Replayed:
+def _replay(trial: lg.Trial, up_to: int) -> _Replayed:
     """The report of the trial, run again on the ledger as it was."""
     try:
         req = s.StrategyRequest.model_validate(trial.request)
@@ -363,7 +366,7 @@ def _replay(trial: lg.Trial) -> _Replayed:
         raise NotPromotable(
             f"trial {trial.id}'s request is no longer valid for a report: {exc}"
         ) from exc
-    hook = fm.replay_trials(trial.family_id, trial.id)
+    hook = fm.replay_trials(trial.family_id, trial.id, up_to)
     seen: dict[str, Any] = {}
 
     def trials(dates: np.ndarray, returns: np.ndarray):
@@ -375,19 +378,17 @@ def _replay(trial: lg.Trial) -> _Replayed:
     return _Replayed(report, seen["digest"], seen["periods"])
 
 
-def _later_runs(ledger: lg.TrialLedger, trial: lg.Trial) -> int:
-    return sum(1 for t in ledger.trials(trial.family_id) if t.id > trial.id)
-
-
 def promote(
     family_id: str,
     trial_id: int,
     owner: str,
+    up_to: Optional[int] = None,
     criteria: Optional[PromotionCriteria] = None,
 ) -> PromotionResponse:
     """The promotion package of a report of the family, or the checks that
-    refuse it. Raises `lg.UnknownFamily` for a family of another account,
-    `NotPromotable` for a row that is not a completed report."""
+    refuse it. `up_to`: the last ledger row that report counted, the trial's
+    own by default. Raises `lg.UnknownFamily` for a family of another
+    account, `NotPromotable` for a row no report can be made of."""
     criteria = criteria or CRITERIA
     ledger = lg.get_ledger()
     found = ledger.owned_family(family_id, owner)
@@ -397,21 +398,29 @@ def promote(
         raise lg.UnknownFamily(
             f"No trial {trial_id} in the research family {found.name!r}."
         )
-    if trial.kind != "report":
+    if trial.kind not in ("strategy", "report"):
         raise NotPromotable(
             f"Trial {trial_id} is a {trial.kind} run: a strategy is promoted from "
             "its strategy report, whose validation section counts the family's "
-            "trials. Run the report in this family, then promote it."
+            "trials. Run the strategy in this family, open its report, then "
+            "promote it."
         )
     if trial.status != "completed" or trial.series_digest is None:
         raise NotPromotable(f"Trial {trial_id} failed: there is nothing to promote.")
 
-    replayed = _replay(trial)
+    last = trial_id if up_to is None else up_to
+    if last < trial_id or last not in rows:
+        raise NotPromotable(
+            f"Row {last} is not a row of the family a report of trial {trial_id} "
+            "could have counted up to."
+        )
+
+    replayed = _replay(trial, last)
     report = replayed.report
     ppy = float(report.identity.settings.get("periods_per_year", 252.0))
     years = replayed.periods / ppy
 
-    later = _later_runs(ledger, trial)
+    later = sum(1 for row in rows if row > last)
     checks = statistical_checks(report, years, criteria)
     checks += [
         PromotionCheck(
@@ -480,6 +489,7 @@ def promote(
             name=found.name,
             question=found.question,
             trial_id=trial.id,
+            up_to=last,
             recorded=t.recorded,
             failed=t.failed,
             columns=t.columns,

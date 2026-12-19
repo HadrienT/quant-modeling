@@ -211,6 +211,11 @@ class BacktestRunPayload(BaseModel):
     #: payload (the contract leaves payloads to the producer), so version 1.
     family_id: str | None = None
     trial_ids: list[int] | None = None
+    #: A report made on a trial the family already held (issue #764) adds no
+    #: row (`trial_ids` is empty): the row it is the report of, and the last
+    #: row of the ledger it counted, which its replay reads again.
+    chosen_trial_id: int | None = None
+    ledger_up_to: int | None = None
 
 
 # ── assistant.chat ───────────────────────────────────────────────────────────

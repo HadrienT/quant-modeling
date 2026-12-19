@@ -107,6 +107,7 @@ export const queryKeys = {
 		universe: () => ["backtest", "universe"] as const,
 		strategy: (request: unknown, family: string | null = null) =>
 			["backtest", "strategy", request, family] as const,
+		reports: () => ["backtest", "report"] as const,
 		report: (request: unknown, family: string | null = null) =>
 			["backtest", "report", request, family] as const,
 		script: (request: unknown, family: string | null = null) =>

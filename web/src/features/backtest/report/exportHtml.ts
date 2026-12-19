@@ -95,6 +95,10 @@ export function reportHtml(
 		),
 		["Exported", generated.toISOString()],
 	]);
+	const script = report.identity.script;
+	const strategy = script
+		? `<h3>Strategy script</h3>${dl([["Fingerprint", script.fingerprint]])}<pre>${esc(script.text)}</pre>`
+		: "";
 	const conventions = dl(
 		Object.entries(report.identity.conventions).map(([k, v]) => [
 			humanize(k),
@@ -106,7 +110,7 @@ export function reportHtml(
 		.map(
 			(s, i) =>
 				`<h2>${String(i + 1).padStart(2, "0")} ${esc(sectionTitle(s.name))}</h2>${
-					s.name === "identity" ? conventions : ""
+					s.name === "identity" ? strategy + conventions : ""
 				}${
 					s.name === "data_quality"
 						? report.quality.length

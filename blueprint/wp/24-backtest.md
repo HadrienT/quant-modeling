@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page has no family selector yet, issue #736), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors and the filings' fundamentals handed to scripts (§ #734; sectors, futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report is reachable once the family selector of #736 lands). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page's family selector, issue #736; a trial is an explicit run only, issue #764), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors and the filings' fundamentals handed to scripts (§ #734; sectors, futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report, on a run recorded in a family). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -142,6 +142,16 @@ page's family selector and default family in issue #736, below).
   is a built-in method runs as `run_allocation`, bit for bit (B11 §7): the
   test checks it on the four methods, both universes
   (`universe sp500_members` with the membership mask).
+- **The trial's name (issue #765).** A script on `universe all` does not say
+  which tickers it ran on, so two baskets under one configuration have the
+  same strategy fingerprint. That fingerprint stays the wheel's, since
+  quant-trading recomputes it when a strategy is registered; a trial is named
+  by it *and* the request's tickers, sorted
+  (`backtest/identity.trial_fingerprint`, returned with the tickers for each
+  row). It is computed from two columns the row's hash already covers: no
+  migration, rows recorded before have it too, and `verify()` is unchanged.
+  The table of trials never relied on the fingerprint: two runs are one
+  column only when their returns are equal to the bit, so N did not change.
 - **The report's table.** `strategy_report(..., trials=, chosen_trial=)`
   receives every completed trial of the family whose series covers every
   period of the run, cut to those periods; a trial on a window that does not
@@ -156,8 +166,45 @@ page's family selector and default family in issue #736, below).
   the validation figures and the page says the run is the only trial. The
   table's fingerprint enters the data fingerprint; the replay of a report
   reads the ledger up to the report's own row, so later trials do not move it.
-- **Audit.** `backtest.run` carries `family_id` and `trial_ids` (optional
-  fields of the producer's payload, version 1). A failed run has a ledger row
+- **What N counts (issue #767, maintainer decisions of 2026-12-18).**
+  *Failed runs* are not in N: no Sharpe ratio was observed, so nothing could
+  be selected; the report and the validation show how many there were. *The
+  same strategy on another window* is one more trial, choosing the window
+  being a selection. That holds also when the two runs are equal to the bit
+  on the report's periods (one start date, a later end): one column, so V
+  does not count one Sharpe ratio twice, and one more in `other_trials`, so N
+  does not depend on which of the two windows the report is on. *The
+  effective number of trials* (ONC) stays on the columns and the note under
+  the counts says so: it clusters the correlation matrix of the trials'
+  returns (López de Prado and Lewis 2019, §8.1), which needs common dates.
+  *The Harvey-Liu haircut* takes the same N as the deflated Sharpe ratio in
+  the engine: `report.py` already hands it `other_trials`, so it follows the
+  pin of the wheel that uses them.
+- **A trial is an explicit run (issue #764).** The ledger is evidence of a
+  search, so it grows with decisions, not with page activity.
+  `POST …/strategy` and `…/report` take `?record=false` beside `?family=`
+  (default true: an API client's run is a trial, as before): the ledger is
+  read and not written, failures included, and a closed family can be read
+  against. The response names the row an earlier identical run left (same
+  strategy, request and returns to the bit; `trial_ids`, `added: false`) or
+  none. A report in that mode is that trial's, on **every row recorded up to
+  now**, not up to its own: N is the search as it stands. `family.up_to` is
+  the last row read; the event carries it (`ledger_up_to`, with
+  `chosen_trial_id`) and the replay reads the same rows. Without such a
+  trial the report is made outside the family: a correction that did not
+  count the run would look corrected. The promotion takes the same pair (the
+  trial and `?up_to=`), and refuses when a row came after.
+  On the page: *Run backtest*, the Overfitting tab's button and a confirmed
+  script record; a load, a family switch, a tab and the Full report do not.
+- **The strategy in a report (issue #768).** `identity.script` holds the
+  configuration's script, its fingerprint and the engine's read-back
+  (`identity.strategy_document`), so a frozen report and the package that
+  carries it name the strategy as quant-trading does. Still open in #768: an
+  audit event for a promotion, which needs its own type in quant-platform's
+  contract (`qm.audit.backtest.v1` holds `backtest.run` only, and
+  `trading.strategy` is quant-trading's, on registration).
+- **Audit.** `backtest.run` carries `family_id` and `trial_ids`, the rows the
+  run added (optional fields of the producer's payload, version 1). A failed run has a ledger row
   and no event: the platform-side check that rows and events agree is
   HadrienT/quant-platform#24.
 
@@ -175,8 +222,8 @@ page's family selector and default family in issue #736, below).
   `/backtest` page's "Research family" panel (signed-in only, strategy and
   script sections) picks an open family, opens a new one, closes the
   current one with a reason, and lists a family's rows; the runs wait for
-  the family before they start, so that no signed-in run is made outside
-  the ledger. The Full report's validation section shows the `family`
+  the family before they start, so that the page can say whether what it
+  shows is a trial of it (§ above, issue #764). The Full report's validation section shows the `family`
   counts. A visitor's runs stay outside any family.
 
 ## § #737 — The validation's deflated Sharpe ratio counts the family
@@ -199,7 +246,7 @@ runs in one, but a visitor's run still has no family.
   is bounded at 96 configurations.
 - **What is counted apart.** A failed run is a row of the family (ADR-014)
   without returns: no Sharpe ratio was seen, so none was selected and none
-  spreads V; it has no column and is counted in `deflated_sharpe.ledger`
+  spreads V; it has no column, is not in N and is counted in `deflated_sharpe.ledger`
   (`failed`). So are runs on a window that does not cover the grid's dates
   (`not_aligned`: their Sharpe ratios are on another sample) and runs equal
   to the bit to another column (`duplicates`: the same test twice; a grid run
@@ -221,7 +268,9 @@ runs in one, but a visitor's run still has no family.
 - **Replay.** The `backtest.run` event carries the grid's `trial_ids`;
   the replay reads the ledger up to the last of them (append-only, so the
   same rows), records nothing, and reproduces the figures after later trials
-  and after the family is closed.
+  and after the family is closed. An event recorded before issue #739 has the
+  N of the columns alone: its replay differs, and `explanation` in the replay's
+  answer says that N went from x to y and why (issue #767).
 - **Script runs.** `POST /api/backtest/script?family=` (issue #622's route)
   records one trial, named by the engine's fingerprint of the script
   (`validate_strategy`); a configuration's script has the same fingerprint,

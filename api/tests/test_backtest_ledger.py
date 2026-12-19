@@ -410,6 +410,39 @@ def test_the_table_is_each_trial_on_the_run_s_periods():
     assert "5 run(s) recorded" in words and "2 distinct trial(s)" in words
     assert "1 failed run(s)" in words and "equal to the bit" in words
     assert "1 distinct trial(s), counted in N" in words and "not in V" in words
+    # What N is, what it leaves out, and what stays on the columns (#767).
+    assert "N = 3 trial(s)" in words
+    assert "1 failed run(s), not counted in N" in words
+    assert "effective number of trials (ONC" in words
+    assert "estimated on the 2 column(s) only" in words
+
+
+def test_the_same_strategy_to_a_later_end_date_is_one_more_trial():
+    """Issue #767, decision 3. From one start date, a run to a later end
+    equals the shorter run to the bit on the shorter's periods: one column,
+    but two windows were tried, whichever of the two the report is on."""
+    lg = ledger.get_ledger()
+    f = lg.open_family("alice", "End dates", "")
+    dates = _days("2020-01-02", 300)
+    returns = np.random.default_rng(3).normal(0, 0.01, 300)
+    short, long = slice(0, 200), slice(0, 300)
+    ids = lg.record(
+        f.id,
+        "alice",
+        [
+            _trial(dates=dates[long], returns=returns[long]),
+            _trial(dates=dates[short], returns=returns[short]),
+            # The shorter window again: the same trial, not a third.
+            _trial(dates=dates[short], returns=returns[short].copy()),
+        ],
+    )
+    on_short = family.table(lg, f.id, ids[-1], ids[-1], dates[short])
+    on_long = family.table(lg, f.id, ids[-1], ids[0], dates[long])
+    for t in (on_short, on_long):
+        assert t.returns.shape[1] == 1 and t.other_trials == 1
+        assert t.recorded == t.returns.shape[1] + t.not_aligned + t.duplicates
+    assert (on_short.duplicates, on_short.not_aligned) == (2, 0)
+    assert (on_long.duplicates, on_long.not_aligned) == (0, 2)
 
 
 # ── The strategy's identity ──────────────────────────────────────────────────
@@ -501,7 +534,137 @@ def test_the_fingerprint_moves_with_the_strategy_not_with_the_window():
     assert family.fingerprint(family.script(c, dearer)) != base
 
 
+def test_two_ticker_lists_are_one_strategy_and_two_experiments(store, client, sink):
+    """Issue #765: the script on `universe all` does not name its tickers, so
+    the strategy fingerprint cannot tell two baskets apart; the trial
+    fingerprint does. The strategy fingerprint stays the wheel's: it is what
+    quant-trading recomputes on registration."""
+    alice = _bearer("alice")
+    fid = client.post(
+        "/api/backtest/families", json={"name": "Baskets"}, headers=alice
+    ).json()["id"]
+    first = STRATEGY["tickers"]
+    baskets = [first, first[:2], list(reversed(first)), first]
+    for k, tickers in enumerate(baskets):
+        # The last differs by its window only: the same experiment's name.
+        start = "2018-01-02" if k == 3 else STRATEGY["start"]
+        r = client.post(
+            f"/api/backtest/strategy?family={fid}",
+            json={**STRATEGY, "tickers": tickers, "start": start},
+            headers=alice,
+        )
+        assert r.status_code == 200, r.text
+    rows = client.get(f"/api/backtest/families/{fid}/trials", headers=alice).json()
+    assert len({t["strategy_fingerprint"] for t in rows}) == 1
+    assert (
+        rows[0]["strategy_fingerprint"]
+        == qb.validate_strategy(rows[0]["script"])["fingerprint"]
+    )
+    names = [t["trial_fingerprint"] for t in rows]
+    assert names[0] == names[2] == names[3] != names[1]
+    assert all(len(n) == 64 for n in names)
+    assert [t["tickers"] for t in rows] == [sorted(b) for b in baskets]
+    assert ledger.get_ledger().verify() is None
+
+
+def test_the_trial_fingerprint_of_a_named_universe_is_the_strategy_s():
+    for request in ({"universe": "sp500", "tickers": []}, {}):
+        assert family.trial_fingerprint("a" * 64, request) == "a" * 64
+
+
 # ── The report ───────────────────────────────────────────────────────────────
+
+
+def test_a_run_shown_without_recording_writes_no_row(store, client, sink):
+    """Issue #764: a page load or a family switch shows a run; only an
+    explicit one is a trial."""
+    alice = _bearer("alice")
+    fid = client.post(
+        "/api/backtest/families", json={"name": "Reading"}, headers=alice
+    ).json()["id"]
+
+    def post(req=STRATEGY, route="strategy", query="&record=false"):
+        return client.post(
+            f"/api/backtest/{route}?family={fid}{query}", json=req, headers=alice
+        )
+
+    def rows() -> int:
+        return ledger.get_ledger().family(fid).trials
+
+    shown = post()
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["family"]["trial_ids"] == []  # not a trial yet
+    assert shown.json()["family"]["added"] is False
+    failed = post({**STRATEGY, "tickers": ["AAA", "ZZZ"]})
+    assert failed.status_code == 422
+    assert rows() == 0  # nor does a failure leave one
+
+    ran = post(query="").json()
+    assert ran["family"]["added"] is True and rows() == 1
+    again = post().json()["family"]
+    assert again["trial_ids"] == ran["family"]["trial_ids"]  # that trial
+    # Another request is not that trial, whatever the strategy.
+    assert post({**STRATEGY, "seed": 12}).json()["family"]["trial_ids"] == []
+    # Nor is the same request on revised data.
+    store.close[-50:, 0] *= 1.01
+    market._markets._store.clear()
+    assert post().json()["family"]["trial_ids"] == []
+    assert rows() == 1
+    events = [e.payload for e in sink.events if e.type == "backtest.run"]
+    assert [len(e["trial_ids"]) for e in events] == [0, 1, 0, 0, 0]
+
+    # A closed family can still be read against, and takes no trial.
+    client.post(f"/api/backtest/families/{fid}/close", json={}, headers=alice)
+    assert post().status_code == 200
+    assert post(query="").status_code == 409
+
+
+@needs_b14
+def test_a_report_on_an_earlier_trial_counts_every_trial_since(store, client, sink):
+    """Issue #764: opening the report writes nothing, and its N is the search
+    as it stands; its replay reads the same rows after later trials."""
+    alice = _bearer("alice")
+    fid = client.post(
+        "/api/backtest/families", json={"name": "Opened"}, headers=alice
+    ).json()["id"]
+
+    def post(route, req, query=""):
+        r = client.post(
+            f"/api/backtest/{route}?family={fid}{query}", json=req, headers=alice
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    outside = post("report", STRATEGY, "&record=false")
+    assert outside["family"] is None and outside["trials"] == 1
+    assert ledger.get_ledger().family(fid).trials == 0
+
+    (trial_id,) = post("strategy", STRATEGY)["family"]["trial_ids"]
+    post("validation", VALIDATION)
+    body = post("report", STRATEGY, "&record=false")
+    trials = body["family"]
+    n = len(VALIDATION["grid"])
+    assert trials["trial_ids"] == [trial_id] and trials["added"] is False
+    assert trials["up_to"] == trial_id + n and trials["recorded"] == 1 + n
+    assert trials["columns"] == 1 + n and trials["chosen_trial"] == 0
+    assert ledger.get_ledger().family(fid).trials == 1 + n
+
+    # A report that records itself counts the same trials: the same figures.
+    *_, event = [e for e in sink.events if e.type == "backtest.run"]
+    assert event.payload["trial_ids"] == []
+    assert event.payload["chosen_trial_id"] == trial_id
+    assert event.payload["ledger_up_to"] == trial_id + n
+    added = post("report", STRATEGY)
+    validation = [
+        next(x for x in b["sections"] if x["name"] == "validation")["figures"]
+        for b in (body, added)
+    ]
+    assert validation[0] == validation[1]
+
+    post("strategy", {**STRATEGY, "lookback": 60})  # must not reach the replay
+    market._markets._store.clear()
+    replayed = record.replay(event.model_dump(mode="json"))
+    assert replayed.outcome == ReplayOutcome.REPRODUCED, replayed.drifted_inputs
 
 
 @needs_b14
