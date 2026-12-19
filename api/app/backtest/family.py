@@ -46,7 +46,7 @@ from __future__ import annotations
 import secrets
 import threading
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Optional
 
 import numpy as np
 from ..storage import get_storage
@@ -351,7 +351,11 @@ def note(t: Table, family: lg.Family) -> str:
 
 
 def report_trials(
-    t: Table, family: lg.Family, trial_ids: list[int], up_to: int
+    t: Table,
+    family: lg.Family,
+    trial_ids: list[int],
+    up_to: int,
+    added: bool = True,
 ) -> s.ReportTrials:
     return s.ReportTrials(
         family_id=family.id,
@@ -365,6 +369,7 @@ def report_trials(
         other_trials=t.other_trials,
         duplicates=t.duplicates,
         up_to=up_to,
+        added=added,
         note=note(t, family),
     )
 
@@ -372,7 +377,9 @@ def report_trials(
 # ── Runs in a family ─────────────────────────────────────────────────────────
 
 
-def _family_run(ledger: lg.TrialLedger, family_id: str, ids: list[int]) -> s.FamilyRun:
+def _family_run(
+    ledger: lg.TrialLedger, family_id: str, ids: list[int], added: bool = True
+) -> s.FamilyRun:
     family = ledger.family(family_id)
     return s.FamilyRun(
         family_id=family.id,
@@ -380,7 +387,23 @@ def _family_run(ledger: lg.TrialLedger, family_id: str, ids: list[int]) -> s.Fam
         trial_ids=ids,
         recorded=family.trials,
         failed=family.failed,
+        added=added,
     )
+
+
+def _already_recorded(trial: lg.NewTrial, rows: list[lg.Trial]) -> Optional[int]:
+    """The latest of the family's rows that holds this very run: the same
+    strategy, the same request and the same returns to the bit (issue #764).
+    On revised data the returns differ, and the run is not that trial."""
+    digest = lg.series_digest(trial.dates, trial.returns)
+    for row in reversed(rows):
+        if (
+            row.series_digest == digest
+            and row.request_hash == trial.request_hash
+            and row.strategy_fingerprint == trial.strategy_fingerprint
+        ):
+            return row.id
+    return None
 
 
 def _record_failure(
@@ -407,21 +430,28 @@ def _strategy_returns(r: s.StrategyResponse) -> tuple[np.ndarray, np.ndarray]:
 
 
 def run_strategy(
-    req: s.StrategyRequest, family: Optional[lg.Family]
+    req: s.StrategyRequest, family: Optional[lg.Family], record: bool = True
 ) -> s.StrategyResponse:
+    """`record=False` (issue #764): the run is shown, the ledger only read. A
+    trial is a decision to test something; reading a link, or the same
+    configuration in another family, is not one."""
     if family is None:
         return engine.run_strategy(req)
     ledger = lg.get_ledger()
     try:
         response = engine.run_strategy(req)
     except Exception as exc:
-        _record_failure(ledger, family, "strategy", req, exc)
+        if record:
+            _record_failure(ledger, family, "strategy", req, exc)
         raise
     dates, returns = _strategy_returns(response)
-    ids = ledger.record(
-        family.id, family.owner, [new_trial("strategy", req, req, dates, returns)]
-    )
-    response.family = _family_run(ledger, family.id, ids)
+    trial = new_trial("strategy", req, req, dates, returns)
+    if record:
+        ids = ledger.record(family.id, family.owner, [trial])
+    else:
+        found = _already_recorded(trial, ledger.trials(family.id))
+        ids = [] if found is None else [found]
+    response.family = _family_run(ledger, family.id, ids, added=record)
     return response
 
 
@@ -612,46 +642,63 @@ def replay_validation(family_id: str, trial_ids: list[int]) -> engine.OnGrid:
 
 
 #: (the run's period dates, its returns) → (table of trials, chosen column,
-#: what the response says about them).
-TrialsHook = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, int, s.ReportTrials]]
+#: what the response says about them), or None: a run outside any family.
+TrialsHook = report.Trials
 
 
 def run_report(
-    req: s.StrategyRequest, family: Optional[lg.Family]
+    req: s.StrategyRequest, family: Optional[lg.Family], record: bool = True
 ) -> s.StrategyReportResponse:
+    """`record=False` (issue #764): nothing is written. When the family holds
+    this run already, the report is that trial's, against every row recorded
+    so far, those after it included: its N is the search as it stands, not as
+    it stood when the run was made. When it does not, the report is made
+    outside the family: a correction that did not count this run would look
+    corrected."""
     if family is None:
         return report.run_report(req)
     ledger = lg.get_ledger()
     recorded: list[int] = []
 
     def trials(dates: np.ndarray, returns: np.ndarray):
-        recorded.extend(
-            ledger.record(
-                family.id, family.owner, [new_trial("report", req, req, dates, returns)]
-            )
+        trial = new_trial("report", req, req, dates, returns)
+        if record:
+            recorded.extend(ledger.record(family.id, family.owner, [trial]))
+            (trial_id,) = recorded
+            up_to = trial_id
+        else:
+            rows = ledger.trials(family.id)
+            found = _already_recorded(trial, rows)
+            if found is None:
+                return None
+            trial_id, up_to = found, rows[-1].id
+        t = table(ledger, family.id, up_to, trial_id, dates)
+        info = report_trials(
+            t, ledger.family(family.id), [trial_id], up_to, added=record
         )
-        (trial_id,) = recorded
-        t = table(ledger, family.id, trial_id, trial_id, dates)
-        info = report_trials(t, ledger.family(family.id), recorded, trial_id)
         return t.returns, t.chosen, info
 
     try:
         return report.run_report(req, trials)
     except Exception as exc:
-        if not recorded:
+        if record and not recorded:
             _record_failure(ledger, family, "report", req, exc)
         raise
 
 
-def replay_trials(family_id: str, trial_id: int) -> TrialsHook:
-    """The table a recorded report received: the ledger is append-only, so
-    its rows up to the report's own are the same today. Nothing is
-    recorded."""
+def replay_trials(
+    family_id: str, trial_id: int, up_to: Optional[int] = None
+) -> TrialsHook:
+    """The table a report received: the ledger is append-only, so its rows up
+    to `up_to` are the same today. `up_to` is the report's own row (the
+    default) when it added one, and the last row it read when it was made on
+    an earlier trial (issue #764). Nothing is recorded."""
     ledger = lg.get_ledger()
+    last = trial_id if up_to is None else up_to
 
     def trials(dates: np.ndarray, returns: np.ndarray):
-        t = table(ledger, family_id, trial_id, trial_id, dates)
-        info = report_trials(t, ledger.family(family_id), [trial_id], trial_id)
+        t = table(ledger, family_id, last, trial_id, dates)
+        info = report_trials(t, ledger.family(family_id), [trial_id], last, added=False)
         return t.returns, t.chosen, info
 
     return trials

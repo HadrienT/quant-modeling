@@ -180,8 +180,24 @@ page's family selector and default family in issue #736, below).
   *The Harvey-Liu haircut* takes the same N as the deflated Sharpe ratio in
   the engine: `report.py` already hands it `other_trials`, so it follows the
   pin of the wheel that uses them.
-- **Audit.** `backtest.run` carries `family_id` and `trial_ids` (optional
-  fields of the producer's payload, version 1). A failed run has a ledger row
+- **A trial is an explicit run (issue #764).** The ledger is evidence of a
+  search, so it grows with decisions, not with page activity.
+  `POST …/strategy` and `…/report` take `?record=false` beside `?family=`
+  (default true: an API client's run is a trial, as before): the ledger is
+  read and not written, failures included, and a closed family can be read
+  against. The response names the row an earlier identical run left (same
+  strategy, request and returns to the bit; `trial_ids`, `added: false`) or
+  none. A report in that mode is that trial's, on **every row recorded up to
+  now**, not up to its own: N is the search as it stands. `family.up_to` is
+  the last row read; the event carries it (`ledger_up_to`, with
+  `chosen_trial_id`) and the replay reads the same rows. Without such a
+  trial the report is made outside the family: a correction that did not
+  count the run would look corrected. The promotion takes the same pair (the
+  trial and `?up_to=`), and refuses when a row came after.
+  On the page: *Run backtest*, the Overfitting tab's button and a confirmed
+  script record; a load, a family switch, a tab and the Full report do not.
+- **Audit.** `backtest.run` carries `family_id` and `trial_ids`, the rows the
+  run added (optional fields of the producer's payload, version 1). A failed run has a ledger row
   and no event: the platform-side check that rows and events agree is
   HadrienT/quant-platform#24.
 
@@ -199,8 +215,8 @@ page's family selector and default family in issue #736, below).
   `/backtest` page's "Research family" panel (signed-in only, strategy and
   script sections) picks an open family, opens a new one, closes the
   current one with a reason, and lists a family's rows; the runs wait for
-  the family before they start, so that no signed-in run is made outside
-  the ledger. The Full report's validation section shows the `family`
+  the family before they start, so that the page can say whether what it
+  shows is a trial of it (§ above, issue #764). The Full report's validation section shows the `family`
   counts. A visitor's runs stay outside any family.
 
 ## § #737 — The validation's deflated Sharpe ratio counts the family

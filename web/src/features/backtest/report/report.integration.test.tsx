@@ -127,6 +127,7 @@ describe("strategy report view", () => {
 				other_trials: 1,
 				duplicates: 3,
 				up_to: 7,
+				added: false,
 				note: "Research family “Default family”: 7 run(s) recorded.",
 			},
 		});

@@ -575,6 +575,98 @@ def test_the_trial_fingerprint_of_a_named_universe_is_the_strategy_s():
 # ── The report ───────────────────────────────────────────────────────────────
 
 
+def test_a_run_shown_without_recording_writes_no_row(store, client, sink):
+    """Issue #764: a page load or a family switch shows a run; only an
+    explicit one is a trial."""
+    alice = _bearer("alice")
+    fid = client.post(
+        "/api/backtest/families", json={"name": "Reading"}, headers=alice
+    ).json()["id"]
+
+    def post(req=STRATEGY, route="strategy", query="&record=false"):
+        return client.post(
+            f"/api/backtest/{route}?family={fid}{query}", json=req, headers=alice
+        )
+
+    def rows() -> int:
+        return ledger.get_ledger().family(fid).trials
+
+    shown = post()
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["family"]["trial_ids"] == []  # not a trial yet
+    assert shown.json()["family"]["added"] is False
+    failed = post({**STRATEGY, "tickers": ["AAA", "ZZZ"]})
+    assert failed.status_code == 422
+    assert rows() == 0  # nor does a failure leave one
+
+    ran = post(query="").json()
+    assert ran["family"]["added"] is True and rows() == 1
+    again = post().json()["family"]
+    assert again["trial_ids"] == ran["family"]["trial_ids"]  # that trial
+    # Another request is not that trial, whatever the strategy.
+    assert post({**STRATEGY, "seed": 12}).json()["family"]["trial_ids"] == []
+    # Nor is the same request on revised data.
+    store.close[-50:, 0] *= 1.01
+    market._markets._store.clear()
+    assert post().json()["family"]["trial_ids"] == []
+    assert rows() == 1
+    events = [e.payload for e in sink.events if e.type == "backtest.run"]
+    assert [len(e["trial_ids"]) for e in events] == [0, 1, 0, 0, 0]
+
+    # A closed family can still be read against, and takes no trial.
+    client.post(f"/api/backtest/families/{fid}/close", json={}, headers=alice)
+    assert post().status_code == 200
+    assert post(query="").status_code == 409
+
+
+@needs_b14
+def test_a_report_on_an_earlier_trial_counts_every_trial_since(store, client, sink):
+    """Issue #764: opening the report writes nothing, and its N is the search
+    as it stands; its replay reads the same rows after later trials."""
+    alice = _bearer("alice")
+    fid = client.post(
+        "/api/backtest/families", json={"name": "Opened"}, headers=alice
+    ).json()["id"]
+
+    def post(route, req, query=""):
+        r = client.post(
+            f"/api/backtest/{route}?family={fid}{query}", json=req, headers=alice
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    outside = post("report", STRATEGY, "&record=false")
+    assert outside["family"] is None and outside["trials"] == 1
+    assert ledger.get_ledger().family(fid).trials == 0
+
+    (trial_id,) = post("strategy", STRATEGY)["family"]["trial_ids"]
+    post("validation", VALIDATION)
+    body = post("report", STRATEGY, "&record=false")
+    trials = body["family"]
+    n = len(VALIDATION["grid"])
+    assert trials["trial_ids"] == [trial_id] and trials["added"] is False
+    assert trials["up_to"] == trial_id + n and trials["recorded"] == 1 + n
+    assert trials["columns"] == 1 + n and trials["chosen_trial"] == 0
+    assert ledger.get_ledger().family(fid).trials == 1 + n
+
+    # A report that records itself counts the same trials: the same figures.
+    *_, event = [e for e in sink.events if e.type == "backtest.run"]
+    assert event.payload["trial_ids"] == []
+    assert event.payload["chosen_trial_id"] == trial_id
+    assert event.payload["ledger_up_to"] == trial_id + n
+    added = post("report", STRATEGY)
+    validation = [
+        next(x for x in b["sections"] if x["name"] == "validation")["figures"]
+        for b in (body, added)
+    ]
+    assert validation[0] == validation[1]
+
+    post("strategy", {**STRATEGY, "lookback": 60})  # must not reach the replay
+    market._markets._store.clear()
+    replayed = record.replay(event.model_dump(mode="json"))
+    assert replayed.outcome == ReplayOutcome.REPRODUCED, replayed.drifted_inputs
+
+
 @needs_b14
 def test_the_report_receives_every_trial_of_the_family(store, client, sink):
     alice = _bearer("alice")

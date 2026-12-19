@@ -235,10 +235,60 @@ def test_only_the_owner_promotes_and_only_a_report(store, client, sink):
         f"/api/backtest/strategy?family={fid}", json=STRATEGY, headers=alice
     )
     (strategy_trial,) = run.json()["family"]["trial_ids"]
+    grid = client.post(
+        f"/api/backtest/validation?family={fid}", json=VALIDATION, headers=alice
+    )
+    grid_trial = grid.json()["family"]["trial_ids"][0]
 
     assert _promote(client, {}, fid, strategy_trial).status_code == 401
     assert _promote(client, bob, fid, strategy_trial).status_code == 404
     assert _promote(client, alice, fid, 999).status_code == 404
-    refused = _promote(client, alice, fid, strategy_trial)
+    # A grid's column holds no request a report can be made of.
+    refused = _promote(client, alice, fid, grid_trial)
     assert refused.status_code == 422
     assert "strategy report" in refused.json()["message"]
+
+
+def test_a_report_on_an_earlier_trial_is_promoted_from_what_it_counted(
+    store, client, sink
+):
+    """Issue #764: the page's report adds no row; it names the Run's trial
+    and the last row it counted, and is promoted from both."""
+    alice = _bearer("alice")
+    fid = _family(client, alice)
+    run = client.post(
+        f"/api/backtest/strategy?family={fid}", json=STRATEGY, headers=alice
+    )
+    (trial_id,) = run.json()["family"]["trial_ids"]
+    client.post(
+        f"/api/backtest/validation?family={fid}", json=VALIDATION, headers=alice
+    )
+    shown = client.post(
+        f"/api/backtest/report?family={fid}&record=false", json=STRATEGY, headers=alice
+    ).json()
+    assert shown["family"]["trial_ids"] == [trial_id]
+    up_to = shown["family"]["up_to"]
+    assert up_to == trial_id + len(VALIDATION["grid"])
+
+    def promote(query: str) -> dict:
+        r = client.post(
+            f"/api/backtest/families/{fid}/trials/{trial_id}/promotion{query}",
+            headers=alice,
+        )
+        return r.status_code, r.json()
+
+    status, body = promote(f"?up_to={up_to}")
+    assert status == 200
+    checks = _checks(body)
+    assert checks["every_trial_counted"]["passed"] and checks["reproduced"]["passed"]
+    figures = next(x for x in shown["sections"] if x["name"] == "validation")["figures"]
+    assert (
+        checks["deflated_sharpe_ratio"]["value"]
+        == figures["deflated_sharpe_ratio"]["value"]
+    )
+    # Without `up_to`, the report is the one of the trial's own row: the grid
+    # came after it, so the promotion is refused, never undercounted.
+    _, stale = promote("")
+    counted = _checks(stale)["every_trial_counted"]
+    assert not counted["passed"] and counted["value"] == len(VALIDATION["grid"])
+    assert promote(f"?up_to={up_to + 1}")[0] == 422  # not a row of the family

@@ -1,5 +1,7 @@
+import { Play } from "lucide-react";
 import { useBacktestValidation } from "@/shared/api";
 import type { BacktestValidationRequest } from "@/shared/api";
+import { Button } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { DistributionChart, GrowthChart } from "@/shared/viz";
 import { Explained, Figure } from "@/shared/xva";
@@ -14,7 +16,9 @@ const r = (v: number | null | undefined) => (v == null ? "n/a" : ratio(v));
  * Against overfitting: the same universe and costs on a grid of
  * configurations, every one of which counts as a trial. The best of several
  * backtests is biased upwards by the choice itself; the four tests below
- * measure by how much. Asked for when the tab opens: it is a second run.
+ * measure by how much. In a research family each configuration is recorded as
+ * a trial, so the grid runs when asked for, not when the tab opens (issue
+ * 764); outside one it runs at once, and records nothing.
  */
 export function ValidationPanel({
 	request,
@@ -38,7 +42,24 @@ export function ValidationPanel({
 	const data = result.data;
 	if (result.error)
 		return <ErrorState error={result.error} onRetry={() => result.refetch()} />;
-	if (!data) return <ChartSkeleton />;
+	if (!data)
+		return result.isFetching || !family.ready || family.id == null ? (
+			<ChartSkeleton />
+		) : (
+			<div className="flex flex-col items-start gap-3 rounded-md border border-hairline bg-surface p-4">
+				<p className="text-xs text-ink-secondary">
+					The tests run{" "}
+					<span className="font-mono text-ink">{request.grid.length}</span>{" "}
+					configurations on these assets and this period. Each is recorded as a
+					trial of the research family, and the deflated Sharpe ratio counts
+					them with the family&apos;s others.
+				</p>
+				<Button onClick={() => void result.refetch()}>
+					<Play className="size-3.5" />
+					Run the overfitting tests
+				</Button>
+			</div>
+		);
 
 	const w = data.walk_forward;
 	const offset = data.dates.indexOf(w.first);

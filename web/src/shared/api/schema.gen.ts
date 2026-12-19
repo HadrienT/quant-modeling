@@ -3012,6 +3012,11 @@ export interface components {
          * @description Where a run stands in its research family (`backtest/family.py`).
          */
         FamilyRun: {
+            /**
+             * Added
+             * @default true
+             */
+            added: boolean;
             /** Failed */
             failed: number;
             /** Family Id */
@@ -5531,6 +5536,8 @@ export interface components {
             recorded: number;
             /** Trial Id */
             trial_id: number;
+            /** Up To */
+            up_to: number;
         };
         /**
          * PromotionPackage
@@ -6111,6 +6118,11 @@ export interface components {
          * @description The table of trials the report received, and what stayed out of it.
          */
         ReportTrials: {
+            /**
+             * Added
+             * @default true
+             */
+            added: boolean;
             /** Chosen Trial */
             chosen_trial: number;
             /** Columns */
@@ -9967,7 +9979,10 @@ export interface operations {
     };
     backtest_promotion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The last ledger row the report counted (its `family.up_to`); the trial's own row when omitted. */
+                up_to?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -10077,6 +10092,8 @@ export interface operations {
             query?: {
                 /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
                 family?: string | null;
+                /** @description With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case. */
+                record?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -10252,6 +10269,8 @@ export interface operations {
             query?: {
                 /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
                 family?: string | null;
+                /** @description With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case. */
+                record?: boolean;
             };
             header?: {
                 authorization?: string | null;

@@ -116,8 +116,11 @@ def _identity(raw: dict) -> s.ReportIdentity:
 #: (the run's period dates, its returns) → (the table of the research
 #: family's trials, the column of this run, what the response says of them):
 #: `family.run_report` records the run in the trial ledger and reads the
-#: table back (issue #623); a replay reads the ledger as it was.
-Trials = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, int, s.ReportTrials]]
+#: table back (issue #623); a replay reads the ledger as it was. None: the run
+#: is in no trial of the family, and the report is made outside it (#764).
+Trials = Callable[
+    [np.ndarray, np.ndarray], Optional[tuple[np.ndarray, int, s.ReportTrials]]
+]
 
 
 def run_report(
@@ -135,11 +138,13 @@ def run_report(
         # the rows `strategy_report` wants the trials on.
         dates = market.dates[inputs.start_index + 1 :]
         returns = engine._returns(result["strategy"]["value"])
-        table, chosen, family = trials(dates, returns)
-        # The table is an input of the report like the market: its
-        # fingerprint enters the data fingerprint, and a replay that read
-        # other trials would say so.
-        fingerprints["trials"] = qb.fingerprint(table)
+        counted = trials(dates, returns)
+        if counted is not None:
+            table, chosen, family = counted
+            # The table is an input of the report like the market: its
+            # fingerprint enters the data fingerprint, and a replay that read
+            # other trials would say so.
+            fingerprints["trials"] = qb.fingerprint(table)
     fingerprint = data_fingerprint(fingerprints)
 
     # French's factors are published with a lag and the report refuses a

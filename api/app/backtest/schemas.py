@@ -288,8 +288,13 @@ class FamilyRun(BaseModel):
 
     family_id: str
     family_name: str
-    #: The ledger rows this run added: one per configuration it ran.
+    #: The ledger rows that hold this run: those it added, one per
+    #: configuration it ran; asked not to record (`record=false`, issue
+    #: #764), the row an earlier identical run left, or none: not a trial of
+    #: the family yet.
     trial_ids: list[int]
+    #: Whether this run added those rows.
+    added: bool = True
     #: Every run of the family recorded so far, failed ones included: the
     #: count never decreases.
     recorded: int

@@ -9,7 +9,7 @@ import fixtures from "@/shared/test/backtest.fixtures.json";
 import { server } from "@/shared/test/msw-server";
 import { TooltipProvider } from "@/shared/ui";
 import { DEFAULT_VIEW } from "../state";
-import { OUTSIDE_FAMILY } from "../family/useResearchFamily";
+import { OUTSIDE_FAMILY, type RunFamily } from "../family/useResearchFamily";
 import { ScriptSection } from "./ScriptSection";
 
 /**
@@ -32,20 +32,23 @@ function sse(events: object[]) {
 	});
 }
 
-function wrap() {
-	return render(
-		<QueryClientProvider client={makeQueryClient()}>
+function wrap(first: RunFamily = OUTSIDE_FAMILY) {
+	const client = makeQueryClient();
+	const page = (family: RunFamily) => (
+		<QueryClientProvider client={client}>
 			<SessionProvider>
 				<TooltipProvider delayDuration={0}>
 					<ScriptSection
 						view={DEFAULT_VIEW}
 						last="2026-12-15"
-						family={OUTSIDE_FAMILY}
+						family={family}
 					/>
 				</TooltipProvider>
 			</SessionProvider>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const { rerender } = render(page(first));
+	return { switchTo: (family: RunFamily) => rerender(page(family)) };
 }
 
 describe("strategy assistant", () => {
@@ -118,6 +121,63 @@ describe("strategy assistant", () => {
 		expect(runBody!.tickers).toEqual([]);
 		expect(runBody!.end).toBe("2026-12-15");
 		expect(await screen.findByText(/Run of the script/)).toBeTruthy();
+	});
+
+	it("does not run the script again when the family changes (issue 764)", async () => {
+		const runs: (string | null)[] = [];
+		server.use(
+			http.post("*/api/assistant/strategy/chat", () =>
+				sse([
+					{
+						type: "script",
+						script: SCRIPT,
+						valid: true,
+						errors: [],
+						read_back: READ_BACK,
+						fingerprint: "a".repeat(64),
+						warm_up: "12 months",
+						universe: "sp500_members",
+					},
+					{ type: "done" },
+				]),
+			),
+			http.post("*/api/backtest/script", ({ request }) => {
+				runs.push(new URL(request.url).searchParams.get("family"));
+				return HttpResponse.json({
+					...fixtures.strategy,
+					script: SCRIPT,
+					fingerprint: "a".repeat(64),
+					canonical: "{}",
+					read_back: READ_BACK,
+					warm_up: "12 months",
+					first_decision: null,
+					family: {
+						family_id: "f1",
+						family_name: "Momentum",
+						trial_ids: [3],
+						recorded: 3,
+						failed: 0,
+						added: true,
+					},
+				});
+			}),
+		);
+		const user = userEvent.setup();
+		const { switchTo } = wrap({ id: "f1", ready: true });
+		await user.type(
+			screen.getByLabelText("Message to the strategy assistant"),
+			"Buy momentum stocks{Enter}",
+		);
+		await user.click(
+			await screen.findByLabelText("The read-back says what I mean"),
+		);
+		await user.click(screen.getByRole("button", { name: "Run" }));
+		expect(await screen.findByText(/Recorded as trial/)).toBeInTheDocument();
+
+		switchTo({ id: "f2", ready: true });
+		// Still the run made in the first family, and said so.
+		expect(screen.getByText(/Recorded as trial/)).toHaveTextContent("Momentum");
+		expect(runs).toEqual(["f1"]);
 	});
 
 	it("shows an invalid last draft with its located errors and no Run", async () => {
