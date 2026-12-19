@@ -2564,8 +2564,8 @@ Limites, dites dans les avertissements de la réponse :
 Restent ouverts : les scripts de taux dans le registre ; pour les actions,
 plusieurs sous-jacents par netting set, les options non européennes et le
 smile entre options ; SA-CVA avec les classes change et action ; le côté euro
-en cotations ; la marge initiale dans les sensibilités ; un jour sans mark
-coupe la chaîne du P&L quotidien de la position.
+en cotations ; la marge initiale dans les sensibilités. (A day without a mark
+no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
 
 ### 14.17 L'adjoint à deux facteurs (commencé le 2026-10-12)
 
