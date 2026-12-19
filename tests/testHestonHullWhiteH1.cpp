@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/analytic/heston_hull_white_exact.hpp"
 #include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
 #include "quantModeling/market/heston_calibration.hpp"
 #include "quantModeling/models/equity/heston.hpp"
@@ -123,9 +124,10 @@ namespace quantModeling
         // back; the deterministic-rate fit (calibrate_heston) of the same
         // surface puts the bond's variance into Heston's and misses the
         // long end.
-        // Both approximations the calibration offers, each on a surface it
-        // made itself (the linear stand-in is the default since issue 714).
-        for (const auto approximation : {HestonHullWhiteApproximation::H1, HestonHullWhiteApproximation::H1Linear})
+        // Every route the calibration ends on, each on a surface it made
+        // itself (the exact one is the default since issue 769).
+        for (const auto approximation : {HestonHullWhiteApproximation::H1, HestonHullWhiteApproximation::H1Linear,
+                                         HestonHullWhiteApproximation::Exact})
         {
             const double spot = 100.0, rate = 0.035, dividend = 0.01;
             const HestonParams truth{0.045, 1.8, 0.05, 0.6, -0.65};
@@ -139,7 +141,9 @@ namespace quantModeling
                     strikes.push_back(F * std::exp(m * std::sqrt(T)));
                 const auto calls = approximation == HestonHullWhiteApproximation::H1
                                        ? h1hw_cos_prices(F, strikes, T, P, truth, rates, true)
-                                       : h1linear_hw_cos_prices(F, strikes, T, P, truth, rates, true);
+                                   : approximation == HestonHullWhiteApproximation::H1Linear
+                                       ? h1linear_hw_cos_prices(F, strikes, T, P, truth, rates, true)
+                                       : hhw_exact_cos_prices(F, strikes, T, P, truth, rates, true);
                 for (std::size_t k = 0; k < strikes.size(); ++k)
                     quotes.push_back({strikes[k], T, black76_implied_vol(calls[k], F, strikes[k], T, P), 1.0});
             }
@@ -422,6 +426,33 @@ namespace quantModeling
         }
     }
 
+    TEST(HestonHullWhiteH1Linear, MeshResolvesTheRegressionNearTimeZero)
+    {
+        // b(t) is steepest next to t = 0 on BENCHOP-SLV 3 with rho_{S,r} > 0
+        // (from 2.5, uncapped). Issue 770 suspected the default 12 and 24
+        // intervals there of the 0.56 to 0.79 bp between this function and an
+        // independent Python one; the Python's COS range was at fault
+        // (benchmarks/research/746-hhw-feller/linear_reference_check.py).
+        // Against 16384 plain intervals the default is within 0.025 bp of
+        // implied vol on both pairs of correlations (measured 2026-12-19),
+        // hence 0.03.
+        const double P = orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, 10.0), F = 100.0 / P;
+        const HestonParams p3{0.04, 0.5, 0.04, 1.0, -0.9};
+        const std::vector<double> strikes{0.6 * F, F, 1.6 * F};
+        for (const double rho : {-0.5, 0.5})
+        {
+            const HullWhiteRatesForEquity r{0.08, 0.09, rho, -rho};
+            const H1LinearHWCharacteristicFunction phi(p3, r, 10.0, 16384, false);
+            const auto ref = cos_prices([&phi](Real u)
+                                        { return phi(u); }, F, strikes, P, true);
+            const auto p = h1linear_hw_cos_prices(F, strikes, 10.0, P, p3, r, true);
+            for (std::size_t k = 0; k < strikes.size(); ++k)
+                EXPECT_NEAR(1e4 * black76_implied_vol(p[k], F, strikes[k], 10.0, P),
+                            1e4 * black76_implied_vol(ref[k], F, strikes[k], 10.0, P), 0.03)
+                    << "rho_sr=" << rho << " K/F=" << strikes[k] / F;
+        }
+    }
+
     TEST(HestonHullWhiteH1Linear, StaysACharacteristicFunctionWhereH2HwIsNot)
     {
         // |phi(u)| <= 1 on the cases where H2-HW's exceeds 1 (SPY's fit at
@@ -452,13 +483,14 @@ namespace quantModeling
     {
         // The Monte-Carlo model's prices recorded in
         // benchmarks/results/2026-12-17-664-h2-hw.txt (QE, dt = 1/48, 2^21 or
-        // 2^22 paths), against both approximations, in implied vol. The
+        // 2^22 paths; BENCHOP-SLV 3's Rao-Blackwellised, WP 34 "§ #770"),
+        // against both approximations, in implied vol. The
         // linear stand-in is within 2 MC standard errors + 1 bp on the
         // SPY-like and Table 4.1 cells where H1-HW misses by 6 to 25 bp
         // (measured 2026-12-17, WP 34 "§ #714"); on BENCHOP-SLV 3 (Feller
         // ratio 0.04, sigma_r 9 %) it cuts H1-HW's miss by a factor 5 or
-        // more but stays 15 to 31 bp off: -31 and -23 bp at (rho_{S,r},
-        // rho_{v,r}) = (-0.5, 0.5), +15 and +22 bp at (0.5, -0.5).
+        // more but stays 17 to 30 bp off: -30 and -21 bp at (rho_{S,r},
+        // rho_{v,r}) = (-0.5, 0.5), +17 and +23 bp at (0.5, -0.5).
         struct Cell
         {
             HestonParams h;
@@ -476,10 +508,10 @@ namespace quantModeling
             {spy1, {0.03, 0.01, 0.278, 0.5}, 10.0, std::exp(-0.4), 0.012, 341.673, 1.30458, 0.00661, 0.0},
             {t41, {1.2, 0.05, 0.8, 0.0}, 10.0, P41, 0.0, 40.0, 74.49659, 0.00070, 1.5}, // 2.2 bp, deep in the money
             {t41, {1.2, 0.05, 0.8, 0.0}, 10.0, P41, 0.0, 260.0, 14.18058, 0.01116, 0.0},
-            {p3, {0.08, 0.09, 0.5, -0.5}, 10.0, P3, 0.0, 125.496, 51.17466, 0.00883, 20.0},
-            {p3, {0.08, 0.09, 0.5, -0.5}, 10.0, P3, 0.0, 200.793, 38.95309, 0.00857, 25.0},
-            {p3, {0.08, 0.09, -0.5, 0.5}, 10.0, P3, 0.0, 75.297, 60.01354, 0.00859, 32.0},
-            {p3, {0.08, 0.09, -0.5, 0.5}, 10.0, P3, 0.0, 200.793, 34.11227, 0.00879, 25.0},
+            {p3, {0.08, 0.09, 0.5, -0.5}, 10.0, P3, 0.0, 125.496, 51.15449, 0.00703, 20.0},
+            {p3, {0.08, 0.09, 0.5, -0.5}, 10.0, P3, 0.0, 200.793, 38.93709, 0.00751, 25.0},
+            {p3, {0.08, 0.09, -0.5, 0.5}, 10.0, P3, 0.0, 75.297, 60.00598, 0.00298, 32.0},
+            {p3, {0.08, 0.09, -0.5, 0.5}, 10.0, P3, 0.0, 200.793, 34.08399, 0.00430, 25.0},
         };
         for (const Cell &c : cells)
         {

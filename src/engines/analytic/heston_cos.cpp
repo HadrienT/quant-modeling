@@ -102,40 +102,59 @@ namespace quantModeling
                           forward, strikes, discount_factor, is_call, settings);
     }
 
+    Real COSGrid::omega(std::size_t k) const
+    {
+        return static_cast<Real>(k) * std::numbers::pi_v<Real> / (2.0 * half_width);
+    }
+
+    COSGrid cos_grid(const LogReturnCharacteristicFunction &phi_of, const HestonCOSSettings &settings)
+    {
+        const auto [c1, c2, c4] = estimate_cumulants(phi_of, settings.cumulant_step);
+        COSGrid grid;
+        grid.c1 = c1;
+        grid.half_width =
+            settings.truncation_L * std::sqrt(std::max(c2, Real(1e-12)) + std::sqrt(std::max(c4, Real(0.0))));
+        // The number of terms: n_terms, doubled while the series' last term
+        // is still above tail_tolerance (#471).
+        grid.n_terms = std::max<std::size_t>(settings.n_terms, 2);
+        while (grid.n_terms < settings.max_terms)
+        {
+            const Real omega = grid.omega(grid.n_terms);
+            if (std::abs(phi_of(omega)) / (omega * omega) <=
+                settings.tail_tolerance)
+                break;
+            grid.n_terms = std::min(2 * grid.n_terms, settings.max_terms);
+        }
+        return grid;
+    }
+
     std::vector<Real> cos_prices(const LogReturnCharacteristicFunction &phi_of, Real forward,
                                  const std::vector<Real> &strikes, Real discount_factor, bool is_call,
                                  const HestonCOSSettings &settings)
     {
-        const auto [c1, c2, c4] = estimate_cumulants(phi_of, settings.cumulant_step);
-        const Real half_width =
-            settings.truncation_L * std::sqrt(std::max(c2, Real(1e-12)) + std::sqrt(std::max(c4, Real(0.0))));
+        const COSGrid grid = cos_grid(phi_of, settings);
+        std::vector<C> phi(grid.n_terms);
+        for (std::size_t k = 0; k < grid.n_terms; ++k)
+            phi[k] = phi_of(grid.omega(k));
+        return cos_prices(grid, phi, forward, strikes, discount_factor, is_call);
+    }
+
+    std::vector<Real> cos_prices(const COSGrid &grid, const std::vector<C> &phi, Real forward,
+                                 const std::vector<Real> &strikes, Real discount_factor, bool is_call)
+    {
+        if (phi.size() != grid.n_terms)
+            throw InvalidInput("cos_prices: one value of phi per term of the grid");
         // For x = ln(F/K): a = x + c1 - half_width and b = x + c1 + half_width,
         // so b - a and x - a are the same for every strike.
+        const Real c1 = grid.c1, half_width = grid.half_width;
+        const std::size_t n_terms = grid.n_terms;
         const Real width = 2.0 * half_width;
         const Real x_minus_a = half_width - c1;
-
-        // The number of terms: n_terms, doubled while the series' last term
-        // is still above tail_tolerance (#471).
-        std::size_t n_terms = std::max<std::size_t>(settings.n_terms, 2);
-        const auto omega_of = [&](std::size_t k)
-        { return static_cast<Real>(k) * std::numbers::pi_v<Real> / width; };
-        while (n_terms < settings.max_terms)
-        {
-            const Real omega = omega_of(n_terms);
-            if (std::abs(phi_of(omega)) / (omega * omega) <=
-                settings.tail_tolerance)
-                break;
-            n_terms = std::min(2 * n_terms, settings.max_terms);
-        }
 
         // phi(omega_k) * exp(i omega_k (x - a)): strike-independent.
         std::vector<Real> phi_rotated(n_terms);
         for (std::size_t k = 0; k < n_terms; ++k)
-        {
-            const Real omega = omega_of(k);
-            const C phi = phi_of(omega);
-            phi_rotated[k] = (phi * std::exp(C(0.0, omega * x_minus_a))).real();
-        }
+            phi_rotated[k] = (phi[k] * std::exp(C(0.0, grid.omega(k) * x_minus_a))).real();
 
         std::vector<Real> prices;
         prices.reserve(strikes.size());

@@ -1,0 +1,134 @@
+#ifndef ENGINE_ANALYTIC_HESTON_HULL_WHITE_EXACT_HPP
+#define ENGINE_ANALYTIC_HESTON_HULL_WHITE_EXACT_HPP
+
+#include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/analytic/heston_cos.hpp"
+#include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
+#include "quantModeling/models/equity/heston.hpp"
+
+#include <complex>
+#include <cstddef>
+#include <vector>
+
+namespace quantModeling
+{
+
+    /// The finite-difference solve behind hhw_exact_correction.
+    struct HestonHullWhitePdeSettings
+    {
+        /// Cells in v and Crank-Nicolson steps in time of the coarser solve.
+        std::size_t cells = 50;
+        std::size_t steps = 10;
+        /// Solve again with both doubled and extrapolate, (4 fine - coarse) / 3:
+        /// cells and steps are both second order, so one Richardson step
+        /// removes both leading errors. false: the plain solve.
+        bool extrapolate = true;
+        /// Factor Heston's closed form out (the correction h, 1 without rates
+        /// correlations). false: the PDE for phi itself, less the factor
+        /// exp(iu (iu - 1) / 2 int s^2); the tests measure the
+        /// discretisation's own order with it.
+        bool heston_control = true;
+        /// cos prices only: the solve stops at the u past which replacing
+        /// phi by the linear stand-in's moves a price by less than this
+        /// times strike x discount factor (see hhw_exact_cos_prices).
+        Real cutoff_tolerance = 1e-7;
+    };
+
+    /// The smallest vol of vol the PDE is solved for: the calibration's own
+    /// lower bound. Below it nothing diffuses in v over a cell of the grid and
+    /// the centred scheme loses its digits (0.09 bp of implied vol at 0.05,
+    /// 10 bp at 0.01, no price at 0.001), while the linear stand-in becomes
+    /// exact: within 0.1 bp of the solve at 0.05 and shrinking as xi^2
+    /// (measured 2026-12-19, WP 34 "§ #769").
+    inline constexpr Real kHhwExactMinVolOfVol = 0.05;
+
+    /**
+     * The exact characteristic function of ln(F_T / F_0) under the T-forward
+     * measure in Heston-Hull-White, F_t = S_t e^{-q (T - t)} / P(t, T)
+     * (issue 769, WP 34 "§ #769"). No square root of v is approximated.
+     *
+     * Under the T-forward measure the forward "does not depend explicitly on
+     * the short-rate processes" (Grzelak & Oosterlee, "On cross-currency
+     * models with stochastic volatility and correlated interest rates",
+     * Appl. Math. Finance 19, 2012, §2.2, Lemma 2.2): with
+     * s(t) = sigma_r (1 - e^{-a (T - t)}) / a, (ln F, v) follows the
+     * two-dimensional diffusion of H1HWCharacteristicFunction's comment. The
+     * characteristic function is then the solution of their §2.3's
+     * Kolmogorov backward equation (one currency: eta_f = 0; their B_d is
+     * -B), which "contains non-affine sqrt(v) terms so that it is
+     * non-trivial to find the solution" and which they linearise. A Fourier
+     * transform in ln F "removes that variable and leaves a one-dimensional
+     * parabolic equation ... with a complex first-order coefficient" (Leung
+     * & Lorig 2026, arXiv 2602.00858, §7, for their own models), solved here
+     * by finite differences: phi(u) = g(T, v_0), tau = T - t, g(0, v) = 1,
+     *
+     *   g_tau = 1/2 xi^2 v g_vv
+     *         + [kappa (theta - v) - rho_{v,r} xi s sqrt(v)
+     *            + iu xi (rho_{S,v} v + rho_{v,r} s sqrt(v))] g_v
+     *         + 1/2 iu (iu - 1) (v + 2 rho_{S,r} s sqrt(v) + s^2) g.
+     *
+     * Writing g = exp(A + C v) h, with A and C Heston's closed form plus
+     * 1/2 iu (iu - 1) int s^2, cancels every affine term:
+     *
+     *   h_tau = 1/2 xi^2 v h_vv + [drift above + xi^2 v C] h_v
+     *         + s sqrt(v) [rho_{v,r} xi (iu - 1) C + iu (iu - 1) rho_{S,r}] h,  h(0, v) = 1,
+     *
+     * so h = 1 when both rates correlations are 0.
+     *
+     * At v = 0 the equation itself, where only kappa theta h_v is left, is
+     * the boundary condition, with the Feller condition or without it: it is
+     * proved to hold there for the backward Heston equation, and a violated
+     * Feller condition "is not critical in the numerical solution" ('t Hout &
+     * Toivanen 2015, arXiv 1504.01022, §2.2). It picks the solution with a
+     * bounded h_v, that of the process reflected at 0, which the
+     * square-root process is when Feller is violated (Lucic 2008, SSRN
+     * 1191962, §2). At the far end the drift points out of the domain and
+     * h_vv is dropped.
+     *
+     * Grid in v: v_j = v_max (j / M)^4, clustered at 0 where sqrt(v) bends;
+     * v_max covers the variance's law to e^{-8} in its exponential tail.
+     * Time: Crank-Nicolson, coefficients at the midpoint, steps graded
+     * towards tau = 0 (tau = T (n / N)^2), where C turns.
+     *
+     * Returns h(T, v_0), one value per u. Every u is independent. Refuses
+     * xi < kHhwExactMinVolOfVol.
+     */
+    std::vector<std::complex<Real>> hhw_exact_correction(const std::vector<Real> &u, const HestonParams &heston,
+                                                         const HullWhiteRatesForEquity &rates, Real ttm,
+                                                         const HestonHullWhitePdeSettings &settings = {});
+
+    /// phi(u) = E^T[exp(iu ln(F_T / F_0))], hhw_exact_correction times its
+    /// closed-form factor.
+    std::vector<std::complex<Real>> hhw_exact_characteristic_function(const std::vector<Real> &u,
+                                                                      const HestonParams &heston,
+                                                                      const HullWhiteRatesForEquity &rates, Real ttm,
+                                                                      const HestonHullWhitePdeSettings &settings = {});
+
+    /**
+     * European prices under the exact characteristic function by the COS
+     * method, as h1hw_cos_prices. The truncation range and the number of
+     * terms are read from the linear stand-in (H1LinearHWCharacteristicFunction):
+     * they only need to be roughly right, and its cumulants need no PDE.
+     *
+     * The PDE is solved by blocks of increasing u, up to the first block
+     * where both
+     * - d = max |phi - phi_linear| satisfies 2 d / (pi u) <= cutoff_tolerance:
+     *   the put's cosine coefficients decay as 2 / ((b - a) u^2), so the
+     *   terms past u then move a price by at most that much times strike x
+     *   discount factor, as long as |phi - phi_linear| does not grow;
+     * - |phi_linear(u)| <= e^{-2}: it does not grow from there. The gap is
+     *   |phi| times the stand-in's error on ln phi, O(u^2) at most, and
+     *   u^2 |phi(u)| peaks at |phi| = e^{-1} for a Gaussian decay, e^{-2}
+     *   for an exponential one (Heston's at large u).
+     * Beyond, phi is the linear stand-in's, as it is for every u when
+     * xi < kHhwExactMinVolOfVol.
+     */
+    std::vector<Real> hhw_exact_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
+                                           Real discount_factor, const HestonParams &heston,
+                                           const HullWhiteRatesForEquity &rates, bool is_call,
+                                           const HestonCOSSettings &settings = {},
+                                           const HestonHullWhitePdeSettings &pde = {});
+
+} // namespace quantModeling
+
+#endif
