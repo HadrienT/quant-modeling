@@ -23,6 +23,7 @@ def _fake_run(calls):
             "greeks": {},
             "warnings": [{"code": "a", "severity": "info", "message": "m"}],
             "diagnostics": "price",
+            **({"exercise_rule": "rule"} if over.get("return_exercise_rule") else {}),
         }
 
     return run
@@ -39,7 +40,9 @@ def test_aad_greeks_take_the_qe_price_and_the_euler_risks():
     calls = []
     r = ps._qe_price_euler_risks(_fake_run(calls), "aad", True)
     assert [c[:3] for c in calls] == [("none", False, "qe"), ("aad", True, "euler")]
-    assert calls[1][3] == {"bias_estimate": False}
+    # the rule the price run fitted decides the exercise of both
+    assert calls[1][3] == {"bias_estimate": False, "exercise_rule": "rule"}
+    assert "exercise_rule" not in r
     # the price, its error and its bias from the QE run; the greeks from the adjoint
     assert (r["npv"], r["mc_std_error"], r["discretisation_bias"]) == (
         10.0,

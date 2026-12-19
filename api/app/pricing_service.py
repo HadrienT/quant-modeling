@@ -2756,13 +2756,25 @@ def _qe_price_euler_risks(
     keep Euler, QE's branches having no pathwise derivative: with AAD greeks
     the price comes from a QE run and the greeks from a second, Euler run,
     and the diagnostics say so. `greeks_only` (price_script's): the Euler
-    run alone, its price dropped by the caller."""
+    run alone, its price dropped by the caller.
+
+    An early exercise is decided by the price run's rule in both: the greeks
+    are then those of the price shown, and the rule, most of the request's
+    time under SLV, is fitted once. `greeks_only` has no price run and fits
+    that same rule, under QE."""
     if greeks_method != "aad":
         return run(greeks_method, second_order, "qe")
     if greeks_only:
-        return run("aad", second_order, "euler", bias_estimate=False)
-    priced = run("none", False, "qe")
-    risks = run("aad", second_order, "euler", bias_estimate=False)
+        return run(
+            "aad",
+            second_order,
+            "euler",
+            bias_estimate=False,
+            exercise_variance_scheme="qe",
+        )
+    priced = run("none", False, "qe", return_exercise_rule=True)
+    rule = priced.pop("exercise_rule", None)
+    risks = run("aad", second_order, "euler", bias_estimate=False, exercise_rule=rule)
     merged = dict(priced)
     for key in ("greeks", "risks", "second_order_method", "second_order"):
         if key in risks:
