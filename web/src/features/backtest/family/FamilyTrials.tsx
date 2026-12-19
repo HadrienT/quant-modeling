@@ -73,7 +73,7 @@ export function FamilyTrials({ family }: { family: ResearchFamily }) {
 											{t.strategy_fingerprint.slice(0, 12)}
 										</td>
 										<td
-											className="px-2 py-1 text-ink"
+											className="min-w-48 px-2 py-1 text-ink"
 											title={`Strategy and assets: ${t.trial_fingerprint}`}
 										>
 											{t.tickers.length > 0
