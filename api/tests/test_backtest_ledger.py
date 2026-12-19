@@ -501,6 +501,44 @@ def test_the_fingerprint_moves_with_the_strategy_not_with_the_window():
     assert family.fingerprint(family.script(c, dearer)) != base
 
 
+def test_two_ticker_lists_are_one_strategy_and_two_experiments(store, client, sink):
+    """Issue #765: the script on `universe all` does not name its tickers, so
+    the strategy fingerprint cannot tell two baskets apart; the trial
+    fingerprint does. The strategy fingerprint stays the wheel's: it is what
+    quant-trading recomputes on registration."""
+    alice = _bearer("alice")
+    fid = client.post(
+        "/api/backtest/families", json={"name": "Baskets"}, headers=alice
+    ).json()["id"]
+    first = STRATEGY["tickers"]
+    baskets = [first, first[:2], list(reversed(first)), first]
+    for k, tickers in enumerate(baskets):
+        # The last differs by its window only: the same experiment's name.
+        start = "2018-01-02" if k == 3 else STRATEGY["start"]
+        r = client.post(
+            f"/api/backtest/strategy?family={fid}",
+            json={**STRATEGY, "tickers": tickers, "start": start},
+            headers=alice,
+        )
+        assert r.status_code == 200, r.text
+    rows = client.get(f"/api/backtest/families/{fid}/trials", headers=alice).json()
+    assert len({t["strategy_fingerprint"] for t in rows}) == 1
+    assert (
+        rows[0]["strategy_fingerprint"]
+        == qb.validate_strategy(rows[0]["script"])["fingerprint"]
+    )
+    names = [t["trial_fingerprint"] for t in rows]
+    assert names[0] == names[2] == names[3] != names[1]
+    assert all(len(n) == 64 for n in names)
+    assert [t["tickers"] for t in rows] == [sorted(b) for b in baskets]
+    assert ledger.get_ledger().verify() is None
+
+
+def test_the_trial_fingerprint_of_a_named_universe_is_the_strategy_s():
+    for request in ({"universe": "sp500", "tickers": []}, {}):
+        assert family.trial_fingerprint("a" * 64, request) == "a" * 64
+
+
 # ── The report ───────────────────────────────────────────────────────────────
 
 

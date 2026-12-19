@@ -4295,6 +4295,10 @@ export interface components {
             status: "completed" | "failed";
             /** Strategy Fingerprint */
             strategy_fingerprint: string;
+            /** Tickers */
+            tickers: string[];
+            /** Trial Fingerprint */
+            trial_fingerprint: string;
             /**
              * Window End
              * Format: date

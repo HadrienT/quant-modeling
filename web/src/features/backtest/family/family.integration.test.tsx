@@ -108,6 +108,8 @@ describe("research family, signed in", () => {
 			await screen.findByText("Row 2 failed: No price for ZZZ."),
 		).toBeInTheDocument();
 		expect(screen.getAllByText("aaaaaaaaaaaa")).toHaveLength(2);
+		// The script's fingerprint does not name the assets (issue 765).
+		expect(screen.getAllByText("GLD SPY")).toHaveLength(2);
 	});
 
 	it("replaces a closed default with a new one, and keeps the closed one", async () => {

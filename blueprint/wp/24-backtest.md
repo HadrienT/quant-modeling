@@ -142,6 +142,16 @@ page's family selector and default family in issue #736, below).
   is a built-in method runs as `run_allocation`, bit for bit (B11 §7): the
   test checks it on the four methods, both universes
   (`universe sp500_members` with the membership mask).
+- **The trial's name (issue #765).** A script on `universe all` does not say
+  which tickers it ran on, so two baskets under one configuration have the
+  same strategy fingerprint. That fingerprint stays the wheel's, since
+  quant-trading recomputes it when a strategy is registered; a trial is named
+  by it *and* the request's tickers, sorted
+  (`backtest/identity.trial_fingerprint`, returned with the tickers for each
+  row). It is computed from two columns the row's hash already covers: no
+  migration, rows recorded before have it too, and `verify()` is unchanged.
+  The table of trials never relied on the fingerprint: two runs are one
+  column only when their returns are equal to the bit, so N did not change.
 - **The report's table.** `strategy_report(..., trials=, chosen_trial=)`
   receives every completed trial of the family whose series covers every
   period of the run, cut to those periods; a trial on a window that does not

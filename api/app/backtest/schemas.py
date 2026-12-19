@@ -360,8 +360,16 @@ class LedgerTrial(BaseModel):
     id: int
     kind: str
     status: Literal["completed", "failed"]
-    #: SHA-256 of the strategy's canonical script (`validate_strategy`).
+    #: SHA-256 of the strategy's canonical script (`validate_strategy`): the
+    #: rules alone, the same on any ticker list.
     strategy_fingerprint: str
+    #: The tickers it ran on, sorted; empty when the script names its universe
+    #: (the S&P 500 members).
+    tickers: list[str]
+    #: The strategy and its tickers: rows with the same one are the same
+    #: experiment (issue #765). Equal to `strategy_fingerprint` when `tickers`
+    #: is empty.
+    trial_fingerprint: str
     script: str
     request_hash: str
     window_start: date

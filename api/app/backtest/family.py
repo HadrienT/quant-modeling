@@ -11,10 +11,12 @@ look-back, rebalancing, cap, cost, timing, universe), not a script. The
 wheel's fingerprint is that of a script (B11 §5: SHA-256 of the canonical
 form, the title left out), and a script whose portfolio is a built-in method
 runs, bit for bit, as `run_allocation` with the same settings (B11 §7,
-"Equivalence"). `script()` writes that script, so the ledger, the audit and
+"Equivalence"). `identity.script()` writes that script, so the ledger, the audit and
 a future scripted run name the same strategy with the same fingerprint;
 `api/tests/test_backtest_ledger.py` checks the bit-for-bit equivalence on
-each method.
+each method. A script on `universe all` does not say which tickers it ran on:
+a trial is named by that fingerprint and its tickers together
+(`identity.trial_fingerprint`, issue #765).
 
 **The table.** `strategy_report(trials=...)` wants one row per period of the
 run and one column per trial (`run_allocation_grid()['returns']`). A
@@ -39,54 +41,19 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 import numpy as np
-import quantbacktest as qb
 from ..storage import get_storage
 from ..valuation import value_hash
 from . import engine, report
 from . import script as sc
 from . import ledger as lg
 from . import schemas as s
-
-#: The script language's name of the S&P 500 membership table; the
-#: universe a run reads is handed to the engine under this name.
-SP500_UNIVERSE = "sp500_members"
-
-
-def _percent(fraction: float) -> str:
-    # 12 significant digits: a cap typed as 0.07 is written 7%, not
-    # 7.000000000000001%; 7% is read back as 0.07, the double of the request.
-    return f"{format(fraction * 100.0, '.12g')}%"
-
-
-def script(config: s.Configuration, window: s._Window) -> str:
-    """The strategy script of a configuration (B11 §3), equivalent to the
-    `run_allocation` call `engine.allocate` makes."""
-    rebalance = (
-        "monthly" if config.rebalance == "monthly" else f"every({config.rebalance}d)"
-    )
-    arguments = f"window={config.lookback}d"
-    if config.method in s.BOUNDED_METHODS:
-        arguments += f", max_weight={_percent(config.max_weight)}"
-    universe = SP500_UNIVERSE if window.universe == "sp500" else "all"
-    cost = format(window.proportional_cost_bps, ".12g")
-    return (
-        f'strategy "{config.method} {config.lookback}d"\n'
-        f"universe {universe}\n"
-        f"schedule rebalance {rebalance}, execute {window.timing}\n"
-        f"portfolio {config.method}({arguments})\n"
-        f"costs proportional({cost}bp)\n"
-    )
-
-
-def fingerprint(text: str) -> str:
-    checked = qb.validate_strategy(text)
-    if not checked["ok"]:
-        # A configuration the request model accepted always writes a valid
-        # script; an error here is a bug of `script()`, not of the request.
-        raise RuntimeError(
-            f"the strategy script does not validate: {checked['errors']}"
-        )
-    return str(checked["fingerprint"])
+from .identity import (  # noqa: F401 -- SP500_UNIVERSE: re-exported
+    SP500_UNIVERSE,
+    fingerprint,
+    script,
+    trial_fingerprint,
+    universe_tickers,
+)
 
 
 def _request(window: s._Window, config: Optional[s.Configuration]) -> dict:
@@ -228,6 +195,8 @@ class Table:
     column_trials: tuple[tuple[int, ...], ...] = ()
     #: Per column, the strategy title of its first trial's script.
     titles: tuple[str, ...] = ()
+    #: Per column, the tickers of its first trial (`identity.universe_tickers`).
+    tickers: tuple[tuple[str, ...], ...] = ()
 
 
 def title(text: str) -> str:
@@ -258,6 +227,7 @@ def table(
     columns: list[np.ndarray] = []
     holders: list[list[int]] = []
     titles: list[str] = []
+    tickers: list[tuple[str, ...]] = []
     seen: dict[bytes, int] = {}
     chosen = -1
     not_aligned = duplicates = 0
@@ -283,6 +253,7 @@ def table(
             columns.append(column)
             holders.append([t.id])
             titles.append(title(t.script))
+            tickers.append(tuple(universe_tickers(t.request)))
         if t.id == chosen_id:
             chosen = index
     if chosen_id is not None and chosen < 0:
@@ -297,6 +268,7 @@ def table(
         other_trials=len(elsewhere),
         column_trials=tuple(tuple(h) for h in holders),
         titles=tuple(titles),
+        tickers=tuple(tickers),
     )
 
 
@@ -503,10 +475,11 @@ def validation_trials(
     grid_index = {trial_id: j for j, trial_id in enumerate(run_ids)}
     grid_columns: list[Optional[int]] = []
     descriptions: list[str] = []
-    for holders, name in zip(t.column_trials, t.titles):
+    for holders, name, tickers in zip(t.column_trials, t.titles, t.tickers):
         ours = [grid_index[i] for i in holders if i in grid_index]
         grid_columns.append(ours[0] if ours else None)
-        descriptions.append(f"{name} (trial #{holders[0]} of the family)")
+        on = f", on {' '.join(tickers)}" if tickers else ""
+        descriptions.append(f"{name} (trial #{holders[0]} of the family{on})")
     family = ledger.family(family_id)
     in_grid = sum(1 for g in grid_columns if g is not None)
     columns = len(grid_columns)
@@ -669,6 +642,8 @@ def trial_out(t: lg.Trial) -> s.LedgerTrial:
         kind=t.kind,
         status=t.status,
         strategy_fingerprint=t.strategy_fingerprint,
+        tickers=universe_tickers(t.request),
+        trial_fingerprint=trial_fingerprint(t.strategy_fingerprint, t.request),
         script=t.script,
         request_hash=t.request_hash,
         window_start=t.window_start,

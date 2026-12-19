@@ -6294,6 +6294,17 @@
             "title": "Strategy Fingerprint",
             "type": "string"
           },
+          "tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tickers",
+            "type": "array"
+          },
+          "trial_fingerprint": {
+            "title": "Trial Fingerprint",
+            "type": "string"
+          },
           "window_end": {
             "format": "date",
             "title": "Window End",
@@ -6310,6 +6321,8 @@
           "kind",
           "status",
           "strategy_fingerprint",
+          "tickers",
+          "trial_fingerprint",
           "script",
           "request_hash",
           "window_start",

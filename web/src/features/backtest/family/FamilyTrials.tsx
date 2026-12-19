@@ -15,7 +15,8 @@ const KINDS: Record<string, string> = {
  * A family's rows of the trial ledger, as recorded: one per run, failed
  * runs included, never edited. The strategy is named by the engine's
  * fingerprint of its script, shortened here (the full value in a title and
- * in the account export).
+ * in the account export); a script does not name the tickers it ran on, so
+ * they have their own column (issue 765).
  */
 export function FamilyTrials({ family }: { family: ResearchFamily }) {
 	const trials = useFamilyTrials(family.id);
@@ -45,6 +46,7 @@ export function FamilyTrials({ family }: { family: ResearchFamily }) {
 								<th className="px-2 py-1.5 font-medium">Run</th>
 								<th className="px-2 py-1.5 font-medium">Status</th>
 								<th className="px-2 py-1.5 font-medium">Strategy</th>
+								<th className="px-2 py-1.5 font-medium">Assets</th>
 								<th className="px-2 py-1.5 font-medium">Window</th>
 								<th className="px-2 py-1.5 font-medium">Recorded</th>
 							</tr>
@@ -70,6 +72,14 @@ export function FamilyTrials({ family }: { family: ResearchFamily }) {
 										>
 											{t.strategy_fingerprint.slice(0, 12)}
 										</td>
+										<td
+											className="px-2 py-1 text-ink"
+											title={`Strategy and assets: ${t.trial_fingerprint}`}
+										>
+											{t.tickers.length > 0
+												? t.tickers.join(" ")
+												: "S&P 500 members"}
+										</td>
 										<td className="px-2 py-1 whitespace-nowrap text-ink">
 											{t.window_start} → {t.window_end}
 										</td>
@@ -80,7 +90,7 @@ export function FamilyTrials({ family }: { family: ResearchFamily }) {
 									{t.error && (
 										<tr className="border-b border-hairline/60">
 											<td
-												colSpan={6}
+												colSpan={7}
 												className="px-2 py-1 font-sans text-2xs break-words text-ink-secondary"
 											>
 												Row {t.id} failed: {t.error}
