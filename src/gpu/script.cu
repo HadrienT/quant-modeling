@@ -481,17 +481,34 @@ namespace quantModeling::gpu
          * call on AAPL, 163.1 -> 151.9 ms. Looping only over the lanes that share their
          * parameter (a ballot) was slower, 20.8 ms: nearly every lane shares
          * one, and a loop over a mask no longer unrolls.
+         *
+         * Segments (issue #756): a warp per kFoldSegmentPairs pairs of its
+         * 32 trails, into a partial row of its own, which fold_batches adds
+         * in segment order. One warp walked a whole trail, and on the fine
+         * levels of a multilevel run a trail holds steps x 8 local-vol
+         * nodes, ~129 000 pairs at 252 x 64 steps: a launch of one logical
+         * block ran 64 warps, on 8 of the V100's 80 SMs, for 205 ms. With
+         * segments of 4 096 pairs, SPY's corridor variance swap (page
+         * request, levels 0..6, two V100s, 2026-12-18) folds in 2.8 s of
+         * GPU a run instead of 13.6 (15 ms a launch on average instead of
+         * 73), and its wall time goes from 32.96 to 22.26 s. A node's sum
+         * is associated by segment: the risks move by at most 8e-13
+         * relative (5 604 of 20 250 numbers), the price not at all; a trail
+         * of one segment keeps its bits.
          */
         __global__ void fold_trails(const std::int32_t *index, const double *value, const std::int32_t *count,
-                                    long rows, int cap, int n_params, GridOrder order, long n_warps,
-                                    double *warp_rows, int *overflow)
+                                    long rows, int cap, int n_params, GridOrder order, long n_warps, int seg_len,
+                                    int n_segs, double *warp_rows, int *overflow)
         {
             constexpr unsigned kAll = 0xffffffffu;
-            const long c = (static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x) / LB::kWarpSize;
+            const long g = (static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x) / LB::kWarpSize;
             const int lane = static_cast<int>(threadIdx.x % LB::kWarpSize);
-            if (c >= n_warps) // whole warps: blockDim is a multiple of 32
+            if (g >= n_warps * n_segs) // whole warps: blockDim is a multiple of 32
                 return;
-            double *row = warp_rows + c * n_params;
+            // warp c's segment s: its pairs [s * seg_len, (s + 1) * seg_len),
+            // into partial row s of warp c (fold_batches adds them in order s)
+            const long c = g % n_warps, seg = g / n_warps;
+            double *row = warp_rows + (seg * n_warps + c) * n_params;
             for (int p = lane; p < n_params; p += LB::kWarpSize)
                 row[p] = 0.0;
             __syncwarp();
@@ -499,13 +516,16 @@ namespace quantModeling::gpu
             int n = count[t];
             if (n > cap)
             {
-                atomicExch(overflow, 1);
+                if (seg == 0)
+                    atomicExch(overflow, 1);
                 n = cap;
             }
+            const int e0 = static_cast<int>(seg) * seg_len;
+            n = min(n, e0 + seg_len); // this segment's end
             // pair e + 1 is loaded while pair e is added
-            std::int32_t p = n > 0 ? index[t] : -1;
-            double v = n > 0 ? value[t] : 0.0;
-            for (int e = 0; __any_sync(kAll, e < n); ++e)
+            std::int32_t p = e0 < n ? index[static_cast<long>(e0) * rows + t] : -1;
+            double v = e0 < n ? value[static_cast<long>(e0) * rows + t] : 0.0;
+            for (int e = e0; __any_sync(kAll, e < n); ++e)
             {
                 const bool next = e + 1 < n;
                 const std::int32_t p1 = next ? index[static_cast<long>(e + 1) * rows + t] : -1;
@@ -538,7 +558,7 @@ namespace quantModeling::gpu
          * risks'.
          */
         __global__ void fold_batches(const double *warp_rows, int n_params, GridOrder order, long n_batches,
-                                     int unit_warps, double *out)
+                                     int unit_warps, long n_warps, int n_segs, double *out)
         {
             const long i = static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x;
             if (i >= n_batches * n_params)
@@ -551,9 +571,18 @@ namespace quantModeling::gpu
             // 0.0 + x = x: the same sums
             const double *first = warp_rows + (block * unit_warps + w) * n_params + q;
             const int k_end = unit_warps / LB::kWarpsPerBlock;
+            const long seg_stride = n_warps * static_cast<long>(n_params);
             double sum = 0.0;
             for (int k = 0; k < k_end; ++k)
-                sum += first[static_cast<long>(k) * LB::kWarpsPerBlock * n_params];
+            {
+                // the warp's row: its segments' partial rows in order (one
+                // segment: the row itself, the bits of the unsegmented fold)
+                const double *r = first + static_cast<long>(k) * LB::kWarpsPerBlock * n_params;
+                double row = r[0];
+                for (int sg = 1; sg < n_segs; ++sg)
+                    row += r[sg * seg_stride];
+                sum += row;
+            }
             out[batch * n_params + order.param(q)] = sum;
         }
 
@@ -977,6 +1006,16 @@ namespace quantModeling::gpu
         /// 50,000 paths fold into one slice, as fast as the single buffer
         /// was (16 slices cost it 2-3 ms, zeroing their sums).
         constexpr uint64_t kFoldMinSliceBlocks = 16;
+        /// Pairs of a trail one warp of fold_trails folds (issue #756). A
+        /// constant, so that the sums do not depend on the launch: a trail
+        /// of at most this many pairs folds as before, to the bit. Measured
+        /// on SPY's corridor variance swap (page request, local vol, levels
+        /// 0..6, two V100s, 2026-12-18), warm wall: 1 segment 32.96 s; 256
+        /// pairs 25.79; 1 024: 23.76; 2 048: 22.71; 4 096: 22.26; 8 192:
+        /// 22.41; 16 384: 23.40; 32 768: 26.51. Shorter segments zero and
+        /// re-read more partial rows of every risk; longer ones leave the
+        /// card idle again.
+        constexpr int kFoldSegmentPairs = 4096;
     } // namespace
 
     void forget_compiled_scripts()
@@ -1211,8 +1250,14 @@ namespace quantModeling::gpu
                                             LB::kThreadsPerBlock * LB::kThreadsPerBlock)
                 : static_cast<std::size_t>(LB::kUnitsPerBlock);
         const std::size_t unit_warps = width / LB::kWarpSize; // 64 a full logical block
+        // The fold's segments of a trail (issue #756): a warp per
+        // kFoldSegmentPairs pairs of its 32 trails, each into a partial
+        // row of its own.
+        const int seg_len = kFoldSegmentPairs;
+        const int n_segs = static_cast<int>((cap + seg_len - 1) / seg_len);
         const std::size_t per_block =
-            width * per_unit + (unit_warps + LB::kWarpsPerBlock) * np * sizeof(double);
+            width * per_unit +
+            (unit_warps * static_cast<std::size_t>(n_segs) + LB::kWarpsPerBlock) * np * sizeof(double);
 
         // The cards: kMinBlocksPerDevice's rule, and every card as soon as
         // one card alone would need more than one launch. That rule weighs
@@ -1253,7 +1298,8 @@ namespace quantModeling::gpu
             auto *d_index = mem.alloc<std::int32_t>(urows * static_cast<std::size_t>(cap));
             double *d_value = mem.alloc<double>(urows * static_cast<std::size_t>(cap));
             auto *d_count = mem.alloc<std::int32_t>(urows);
-            double *d_warp_rows = mem.alloc<double>(static_cast<std::size_t>(per_launch) * unit_warps * np);
+            double *d_warp_rows =
+                mem.alloc<double>(static_cast<std::size_t>(per_launch) * unit_warps * static_cast<std::size_t>(n_segs) * np);
             double *d_rows = mem.alloc<double>(static_cast<std::size_t>(max_batches) * np);
             int *d_overflow = mem.alloc<int>(1);
             detail::check(cudaMemset(d_overflow, 0, sizeof(int)), "cudaMemset");
@@ -1316,13 +1362,13 @@ namespace quantModeling::gpu
             {
                 const long n_batches = static_cast<long>(count) * LB::kWarpsPerBlock;
                 const long n_warps = static_cast<long>(count) * static_cast<long>(unit_warps);
-                fold_trails<<<static_cast<unsigned>((n_warps * LB::kWarpSize + 255) / 256), 256>>>(
-                    d_index, d_value, d_count, rows, static_cast<int>(cap), n_params, order, n_warps, d_warp_rows,
-                    d_overflow);
+                fold_trails<<<static_cast<unsigned>((n_warps * n_segs * LB::kWarpSize + 255) / 256), 256>>>(
+                    d_index, d_value, d_count, rows, static_cast<int>(cap), n_params, order, n_warps, seg_len, n_segs,
+                    d_warp_rows, d_overflow);
                 detail::check(cudaGetLastError(), "fold_trails launch");
                 const long cells = n_batches * n_params;
                 fold_batches<<<static_cast<unsigned>((cells + 255) / 256), 256>>>(
-                    d_warp_rows, n_params, order, n_batches, static_cast<int>(unit_warps), d_rows);
+                    d_warp_rows, n_params, order, n_batches, static_cast<int>(unit_warps), n_warps, n_segs, d_rows);
                 detail::check(cudaGetLastError(), "fold_batches launch");
                 // batch 8 c + w is warp w of block c: the rows are already
                 // batch-major per block, in block order -- the order the
