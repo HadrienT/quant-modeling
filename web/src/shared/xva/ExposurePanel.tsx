@@ -57,7 +57,11 @@ export function ExposurePanel({ data }: { data: XvaResponse }) {
 		<div className="flex flex-col gap-4">
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-					<Figure label="Value today" value={amount(data.value_today)} />
+					<Figure
+						label="Value today"
+						value={amount(data.value_today)}
+						note={plusMinus(data.value_today_error)}
+					/>
 					<Figure
 						label="EPE"
 						value={amount(profile.epe)}

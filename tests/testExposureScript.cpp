@@ -278,6 +278,50 @@ namespace quantModeling
         EXPECT_EQ(run(needed).trade_values, free_run.trade_values);
     }
 
+    TEST(ExposureScript, TodaysValueCarriesItsMonteCarloError)
+    {
+        // A swap starting in one year, whose closed form is the oracle of
+        // both the value and its error.
+        const HullWhiteCurveModel m = model();
+        const std::string script = swap_script(m, 1, 4, 0.035);
+        const Real exact =
+            value_swap(make_swap(1.0, 3.0, 0.035, 1, 1, 100.0, true), MultiCurve{m.discount(), m.projection()}).npv;
+        Real sum = 0.0, sum2 = 0.0, reported = 0.0;
+        constexpr int kSeeds = 24;
+        for (int seed = 1; seed <= kSeeds; ++seed)
+        {
+            ScriptExposureSettings s;
+            s.pricing_paths = 4000;
+            s.seed = static_cast<std::uint64_t>(seed);
+            const auto trade = make_script_future_value(script, ctx(), m, s);
+            ASSERT_GT(trade->value_today_error(), 0.0);
+            const Real gap = trade->value_today() - exact;
+            sum += gap;
+            sum2 += gap * gap;
+            reported += trade->value_today_error() / kSeeds;
+        }
+        const Real mean = sum / kSeeds;
+        const Real dispersion = std::sqrt((sum2 - kSeeds * mean * mean) / (kSeeds - 1));
+        // Three sampling standard deviations of a dispersion over 24 seeds,
+        // 1 / sqrt(2 x 23) = 15 %: [0.56, 1.44], as in testXvaReport.cpp.
+        EXPECT_GT(dispersion / reported, 0.56);
+        EXPECT_LT(dispersion / reported, 1.44);
+        EXPECT_LT(std::abs(mean), 4.0 * reported / std::sqrt(Real{kSeeds}));
+
+        // On the cube: the script's error for the position held, zero for a
+        // value in closed form.
+        HullWhiteExposureEngine engine(m);
+        engine.add(make_script_future_value(script, ctx(), m), -2.0);
+        engine.add(make_swap(1.0, 3.0, 0.035, 1, 1, 100.0, true));
+        ExposureSimulationSettings few = settings(200);
+        few.pilot_paths = 2000;
+        const ExposurePaths paths = engine.simulate(few);
+        ASSERT_EQ(paths.trade_values_today_error.size(), 2u);
+        EXPECT_EQ(paths.trade_values_today_error[0],
+                  2.0 * make_script_future_value(script, ctx(), m)->value_today_error());
+        EXPECT_EQ(paths.trade_values_today_error[1], 0.0);
+    }
+
     TEST(ExposureScript, RejectsWhatTheEngineCannotSimulate)
     {
         const HullWhiteCurveModel m = model();

@@ -113,7 +113,8 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "capital — is run on them. So the capital of a scripted trade is the "
             "internal models method's, which reads the simulated exposure; the "
             "standardised approach would need a supervisory description the "
-            "script does not carry. Its value today is a Monte-Carlo price, and "
+            "script does not carry. Its value today is a Monte-Carlo price, shown "
+            "with its standard error, and "
             "ISDA SIMM, which needs sensitivities scenario by scenario, gives way "
             "to the regression model of the margin.",
         ],

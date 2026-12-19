@@ -544,7 +544,10 @@ namespace quantModeling
             out.pilot_paths = pilot.paths;
         }
         for (const Trade &trade : trades_)
+        {
             out.trade_values_today.push_back(trade.quantity * trade.value->value_today());
+            out.trade_values_today_error.push_back(std::abs(trade.quantity) * trade.value->value_today_error());
+        }
 
         // SIMM from the exposures the trades report: a cash flow worth
         // `amount` at tenor τ loses τ × amount × 1 bp when its zero rate

@@ -256,8 +256,12 @@ def compute(
             "estimates that change with the window; the risk measures depend on them."
         )
     rows = []
-    for spec, trade, value, c in zip(
-        specs, trades, result["trade_values_today"], result["contributions"]
+    for spec, trade, value, value_error, c in zip(
+        specs,
+        trades,
+        result["trade_values_today"],
+        result["trade_values_today_error"],
+        result["contributions"],
     ):
         rows.append(
             XvaTrade(
@@ -283,6 +287,7 @@ def compute(
                 script=trade.get("script"),
                 maturity=spec.start + spec.tenor,
                 value_today=value,
+                value_today_error=value_error or None,
                 standalone_cva=c["standalone_cva"],
                 incremental_cva=c["incremental_cva"],
                 marginal_cva=c["marginal_cva"],
@@ -297,6 +302,8 @@ def compute(
         portfolio_label=label,
         lesson=lesson,
         value_today=sum(result["trade_values_today"]),
+        # |sd(X + Y)| <= sd(X) + sd(Y) whatever their correlation.
+        value_today_error=sum(result["trade_values_today_error"]) or None,
         trades=rows,
         exposure=_pricing_exposure(result["exposure"]),
         exposure_uncollateralised=(

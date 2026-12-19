@@ -1094,6 +1094,9 @@ def test_the_scripts_of_the_request_are_trades_of_the_netting_set():
     assert trade["maturity"] == pytest.approx(3.0, abs=0.01)
     # A bond bought: an asset until it pays, so a CVA and no DVA.
     assert 800_000 < trade["value_today"] < 1_000_000
+    # Its value today is simulated, with its error (#154 A6).
+    assert 0 < trade["value_today_error"] < 1e-3 * trade["value_today"]
+    assert alone["value_today_error"] == trade["value_today_error"]
     assert alone["adjustments"]["cva"]["value"] < 0
     assert alone["adjustments"]["dva"]["value"] == 0.0
     assert alone["capital"]["method"] == "internal_model"
@@ -1101,6 +1104,8 @@ def test_the_scripts_of_the_request_are_trades_of_the_netting_set():
     # Added to a portfolio, it nets with it; sold, it is the other side.
     both = run(portfolio="single_swap", scripts=[{**bond, "quantity": -1.0}])
     assert [t["kind"] for t in both["trades"]] == ["swap", "script"]
+    assert both["trades"][0]["value_today_error"] is None  # a closed form
+    assert both["value_today_error"] == both["trades"][1]["value_today_error"]
     assert both["trades"][1]["value_today"] == pytest.approx(
         -trade["value_today"], rel=5e-3
     )

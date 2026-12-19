@@ -121,8 +121,12 @@ namespace quantModeling
         /// Last date at which the trade can still pay.
         virtual Time maturity() const = 0;
 
-        /// Value today, in closed form.
+        /// Value today, in closed form (a script's is a Monte-Carlo price).
         virtual Real value_today() const = 0;
+
+        /// Monte-Carlo standard error of value_today(); 0 when it is not
+        /// simulated (#154 A6).
+        virtual Real value_today_error() const { return 0.0; }
 
         /// Called once by the engine, before any path, with the final grid
         /// (t_1 < ... < t_n; today, t = 0, is not on it).
