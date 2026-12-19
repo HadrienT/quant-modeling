@@ -74,7 +74,20 @@ namespace quantModeling::gpu
     /// Free device memory in bytes right now (cudaMemGetInfo). The cards are
     /// shared with the scripting assistant's LLM: batch sizes are computed
     /// from this, never assumed.
+    /// Under QM_GPU_MEMORY_FRACTION it is never more than what is left of
+    /// this process's share.
     std::size_t free_memory(int device);
+
+    /// The card's whole memory in bytes, whoever holds it (0 if out of range).
+    std::size_t total_memory(int device);
+
+    /// The share of each card this process sizes its launches within:
+    /// QM_GPU_MEMORY_FRACTION in (0, 1), else 1 (no limit). A development
+    /// test run sets it, so that the production API, on the same cards, does
+    /// not find them full and fall back to the CPU (issue #763). It bounds
+    /// the launches, whose size never changes a result; it is not a hard
+    /// limit on every allocation.
+    double memory_fraction() noexcept;
 
     /// Releases what the memory pools of the devices this process has used
     /// hold beyond `keep_bytes` and no allocation uses; returns the bytes

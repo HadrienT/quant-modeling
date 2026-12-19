@@ -9,6 +9,10 @@ Run from the repository root with the data-ingest database reachable:
 import json, sys, numpy as np
 
 sys.path.insert(0, "api")
+from market_settings import production_market
+
+production_market()
+
 from app import pricing_service as ps
 from app.schemas import ScriptedProductRequest
 import quantmodeling as qm

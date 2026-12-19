@@ -1803,6 +1803,8 @@ export interface components {
             drifted_inputs: components["schemas"]["DriftedTable"][];
             /** Event Id */
             event_id: string;
+            /** Explanation */
+            explanation?: string | null;
             /** Kind */
             kind: string;
             outcome: components["schemas"]["ReplayOutcome"];
@@ -3010,6 +3012,11 @@ export interface components {
          * @description Where a run stands in its research family (`backtest/family.py`).
          */
         FamilyRun: {
+            /**
+             * Added
+             * @default true
+             */
+            added: boolean;
             /** Failed */
             failed: number;
             /** Family Id */
@@ -3696,10 +3703,10 @@ export interface components {
          * HestonHullWhiteFit
          * @description model='heston_hull_white': Heston fitted to the stored surface under
          *     the Hull-White rates and the two rates correlations, each quote priced
-         *     by Grzelak-Oosterlee's H1-HW approximation, linear in v (C++
+         *     by the model's own characteristic function (C++
          *     market/heston_calibration.hpp, calibrate_heston_hull_white).
-         *     iv_rmse / iv_worst: exact implied-vol errors of that approximation over
-         *     the fitted points, in vol (0.01 = one vol point).
+         *     iv_rmse / iv_worst: implied-vol errors over the fitted points, in vol
+         *     (0.01 = one vol point).
          */
         HestonHullWhiteFit: {
             /**
@@ -3991,7 +3998,7 @@ export interface components {
             rho_spot_rate_risk: boolean;
             /**
              * Rho Variance
-             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: weekly VIX^2 changes against the 5-year yield give about -0.3 on two years, but against the short rate no historical estimate beats 0 (issue 665; de Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero), and at 0 the approximation the Heston fit uses (H1-HW, linear in v) stays within about 2 bp of implied vol of the Monte-Carlo model on SPY. Any other value gets a warning: the variance-rate coupling is that approximation's weak point (Grzelak and Oosterlee 2011, §3.2).
+             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: weekly VIX^2 changes against the 5-year yield give about -0.3 on two years, but against the short rate no historical estimate beats 0 (issue 665; de Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero). The Heston fit prices with the full coupling whatever the value.
              * @default 0
              */
             rho_variance: number;
@@ -4295,6 +4302,10 @@ export interface components {
             status: "completed" | "failed";
             /** Strategy Fingerprint */
             strategy_fingerprint: string;
+            /** Tickers */
+            tickers: string[];
+            /** Trial Fingerprint */
+            trial_fingerprint: string;
             /**
              * Window End
              * Format: date
@@ -5525,6 +5536,8 @@ export interface components {
             recorded: number;
             /** Trial Id */
             trial_id: number;
+            /** Up To */
+            up_to: number;
         };
         /**
          * PromotionPackage
@@ -6058,13 +6071,25 @@ export interface components {
             };
             /** Data Fingerprint */
             data_fingerprint: string | null;
-            /** Script */
-            script?: unknown | null;
+            script?: components["schemas"]["ReportScript"] | null;
             /** Settings */
             settings: {
                 [key: string]: unknown;
             };
             undefined_days: components["schemas"]["UndefinedDays"];
+        };
+        /**
+         * ReportScript
+         * @description The strategy as a script of quant-backtest B11: for a configuration
+         *     of the page, the script that is the same run to the bit.
+         */
+        ReportScript: {
+            /** Fingerprint */
+            fingerprint: string;
+            /** Read Back */
+            read_back: string;
+            /** Text */
+            text: string;
         };
         /** ReportSection */
         ReportSection: {
@@ -6105,6 +6130,11 @@ export interface components {
          * @description The table of trials the report received, and what stayed out of it.
          */
         ReportTrials: {
+            /**
+             * Added
+             * @default true
+             */
+            added: boolean;
             /** Chosen Trial */
             chosen_trial: number;
             /** Columns */
@@ -6175,7 +6205,7 @@ export interface components {
             independent_std_error: number;
             /**
              * Method
-             * @description How the scenarios are priced: common random numbers, the Heston re-fitted (H1-HW, linear in v) at each correlation.
+             * @description How the scenarios are priced: common random numbers, the Heston re-fitted at each correlation.
              */
             method: string;
             /**
@@ -6821,7 +6851,7 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
@@ -7180,7 +7210,7 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (Grzelak-Oosterlee's H1-HW approximation, linear in v); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
@@ -9011,6 +9041,11 @@ export interface components {
             trades: components["schemas"]["XvaTrade"][];
             /** Value Today */
             value_today: number;
+            /**
+             * Value Today Error
+             * @description Upper bound of the Monte-Carlo standard error of the value today: the sum of the trades' errors, reached when they come from the same random numbers, as several scripts' do; none when no trade's value is simulated
+             */
+            value_today_error: number | null;
             /** Warnings */
             warnings: string[];
         };
@@ -9200,7 +9235,7 @@ export interface components {
             kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "cashflow";
             /**
              * Marginal Cva
-             * @description Euler share of the CVA; none under a CSA
+             * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
              */
             marginal_cva: number | null;
             /**
@@ -9243,6 +9278,11 @@ export interface components {
             tenor: number | null;
             /** Value Today */
             value_today: number;
+            /**
+             * Value Today Error
+             * @description Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice
+             */
+            value_today_error: number | null;
         };
         /** DriftedFigure */
         api__app__backtest__record__DriftedFigure: {
@@ -9961,7 +10001,10 @@ export interface operations {
     };
     backtest_promotion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The last ledger row the report counted (its `family.up_to`); the trial's own row when omitted. */
+                up_to?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -10071,6 +10114,8 @@ export interface operations {
             query?: {
                 /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
                 family?: string | null;
+                /** @description With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case. */
+                record?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -10246,6 +10291,8 @@ export interface operations {
             query?: {
                 /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
                 family?: string | null;
+                /** @description With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case. */
+                record?: boolean;
             };
             header?: {
                 authorization?: string | null;

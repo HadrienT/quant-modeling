@@ -671,7 +671,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
     std::optional<qm_::XvaReport> report, uncollateralised;
     std::optional<qm_::ExposureStatistics> risk;
-    std::vector<qm_::Real> values_today;
+    std::vector<qm_::Real> values_today, values_today_error;
     std::size_t pilot_paths = 0;
     std::optional<qm_::simm::Margin> simm_today;
     std::string ran_on, device_note;
@@ -689,6 +689,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             two_currency_engine ? two_currency_engine->simulate(settings, workers > 0 ? &pool : nullptr)
                                 : engine.simulate(settings, workers > 0 ? &pool : nullptr);
         values_today = cube.trade_values_today;
+        values_today_error = cube.trade_values_today_error;
         pilot_paths = cube.pilot_paths;
         ran_on = cube.device;
         gpus = cube.gpus;
@@ -722,6 +723,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
     py::dict out = report_dict(*report);
     out["trade_values_today"] = values_today;
+    // 0 for a closed form or a lattice; a script's value is simulated.
+    out["trade_values_today_error"] = values_today_error;
     // Paths of the pilot that fitted the trades valued by regression (0: none).
     out["pilot_paths"] = pilot_paths;
     // Where the paths were valued, on how many cards, and why the CPU when

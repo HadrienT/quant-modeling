@@ -46,6 +46,16 @@ namespace quantModeling::gpu
         return 0;
     }
 
+    std::size_t total_memory(int)
+    {
+        return 0;
+    }
+
+    double memory_fraction() noexcept
+    {
+        return 1.0;
+    }
+
     std::size_t trim_idle_pools(std::size_t)
     {
         return 0;

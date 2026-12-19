@@ -274,6 +274,31 @@ namespace quantModeling
     // same within 0.01 apart, 1.07 for the sum over the dates. On
     // testXvaReport's book anchored the same way, the dispersion of D IM
     // alone gave 23 to 59.
+    TEST(InitialMargin, TheMarginAloneIsTheFittedModelsToTheBit)
+    {
+        // What the shares of each trade take (#154 B4): no noise, no second
+        // evaluation, the same amounts.
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths paths = simulate(m, 42, 1500);
+        for (const RegressionSettings &regression : {RegressionSettings{2, 1}, RegressionSettings{3, 4}})
+            for (const std::vector<std::size_t> &trades : {std::vector<std::size_t>{}, std::vector<std::size_t>{1}})
+            {
+                DimSettings settings;
+                settings.regression = regression;
+                const InitialMargin full =
+                    DynamicInitialMargin::fit(paths, kMpor, trades, settings).scaled(1.3).margin(paths, MarginPaths::Fitted);
+                const InitialMargin alone = DynamicInitialMargin::fitted_margin(paths, kMpor, trades, settings, 1.3);
+                EXPECT_EQ(alone.margin, full.margin);
+                EXPECT_EQ(alone.times, full.times);
+                EXPECT_EQ(alone.today, full.today);
+                EXPECT_EQ(alone.scaling, full.scaling);
+                EXPECT_EQ(alone.expected, full.expected);
+                EXPECT_EQ(alone.discounted_expected, full.discounted_expected);
+                EXPECT_TRUE(alone.influence.empty());
+            }
+        EXPECT_THROW(DynamicInitialMargin::fitted_margin(paths, kMpor, {}, {}, -1.0), InvalidInput);
+    }
+
     TEST(InitialMargin, TheErrorOfTheProfileHoldsTheRegressionsNoiseBetweenSeeds)
     {
         const HullWhiteCurveModel m = model();

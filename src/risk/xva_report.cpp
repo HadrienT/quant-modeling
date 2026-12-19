@@ -10,21 +10,21 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <utility>
 
 namespace quantModeling
 {
     namespace
     {
         /// The initial margin of a set of trades on these paths, with the
-        /// netting set's scaling.
+        /// netting set's scaling; the amounts alone, not their errors.
         InitialMargin initial_margin(const ExposurePaths &paths, const XvaInputs &in,
                                      const std::vector<std::size_t> &trades, Real scaling)
         {
             DimSettings settings = *in.initial_margin;
             settings.im_today.reset();
-            return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings)
-                .scaled(scaling)
-                .margin(paths, MarginPaths::Fitted);
+            return DynamicInitialMargin::fitted_margin(paths, in.csa->margin_period_of_risk, trades, settings,
+                                                       scaling);
         }
 
         /// The cube of one netting set: collateralised when there is a CSA
@@ -218,6 +218,82 @@ namespace quantModeling
         }
 
         /**
+         * What the calibration of a(t) adds, path by path, to the sum
+         *
+         *   Σ_r A_r(p) (q_{r-1} - q_r) + B_r(p) q_{r-1}
+         *
+         * over the reporting dates of `cube`, `full` the survival on the
+         * simulation grid a(t) was solved on (#154 C4). `terms(p, r)` gives
+         * {A_r(p), B_r(p)}.
+         */
+        template <class Terms>
+        std::vector<Real> hazard_noise(const PathwiseSurvival &full, const ExposurePaths &cube,
+                                       const CreditCurve &counterparty, const Terms &terms)
+        {
+            const std::size_t m = cube.dates();
+            // The reporting date each grid date is, m for those that are not.
+            std::vector<std::size_t> at(full.dates(), m);
+            std::size_t i = 0;
+            for (std::size_t r = 0; r < m; ++r)
+            {
+                while (full.times[i] < cube.times[r] - 1e-10)
+                    ++i; // on_dates_of() has checked that every date is there
+                at[i] = r;
+            }
+            return hazard_calibration_influence(
+                       full, counterparty,
+                       [&](std::size_t date, std::vector<Real> &d)
+                       {
+                           const std::size_t r = at[date];
+                           for (std::size_t p = 0; p < d.size(); ++p)
+                           {
+                               if (r == m)
+                               {
+                                   d[p] = 0.0;
+                                   continue;
+                               }
+                               d[p] = -terms(p, r).first;
+                               if (r + 1 < m)
+                               {
+                                   const auto [next_a, next_b] = terms(p, r + 1);
+                                   d[p] += next_a + next_b;
+                               }
+                           }
+                       })
+                .path;
+        }
+
+        /// The error of the mean of per-path terms that holds the noise of a
+        /// calibration: the dispersion of x + noise.
+        Real error_with_noise(const std::vector<Real> &x, const std::vector<Real> &noise)
+        {
+            Real sum = 0.0, sum2 = 0.0;
+            for (std::size_t p = 0; p < x.size(); ++p)
+            {
+                const Real v = x[p] + noise[p];
+                sum += v;
+                sum2 += v * v;
+            }
+            return estimate_from_sums(sum, sum2, x.size()).error;
+        }
+
+        /// S_I(t_{r-1}) and S_I(t_{r-1}) - S_I(t_r) on the reporting dates.
+        struct OwnSurvival
+        {
+            std::vector<Real> before, defaults;
+            OwnSurvival(const std::vector<Time> &times, const CreditCurve &own)
+            {
+                Time previous = 0.0;
+                for (const Time t : times)
+                {
+                    before.push_back(own.survival(previous));
+                    defaults.push_back(before.back() - own.survival(t));
+                    previous = t;
+                }
+            }
+        };
+
+        /**
          * CVA and DVA when the counterparty's survival is the path's own
          * (wrong-way risk). Per path,
          *
@@ -225,19 +301,17 @@ namespace quantModeling
          *   gain = -LGD_I Σ_i D min(V, 0) q_{i-1} (S_I(t_{i-1}) - S_I(t_i))
          *
          * which are those of pathwise_adjustments when q is the market curve.
+         * Their errors hold the noise of a(t) when `full`, the survival on
+         * the simulation grid, is given; nullptr leaves them conditional on
+         * it.
          */
-        void wrong_way_adjustments(const ExposurePaths &cube, const XvaInputs &in,
-                                   const PathwiseSurvival &q, Estimate &cva, Estimate &dva)
+        void wrong_way_adjustments(const ExposurePaths &cube, const XvaInputs &in, const PathwiseSurvival &q,
+                                   const PathwiseSurvival *full, Estimate &cva, Estimate &dva)
         {
             const std::size_t n = cube.dates(), N = cube.paths;
-            std::vector<Real> own_before(n), own_default(n);
-            Time previous = 0.0;
-            for (std::size_t i = 0; i < n; ++i)
-            {
-                own_before[i] = in.own.survival(previous);
-                own_default[i] = own_before[i] - in.own.survival(cube.times[i]);
-                previous = cube.times[i];
-            }
+            const OwnSurvival own(cube.times, in.own);
+            const std::vector<Real> &own_before = own.before, &own_default = own.defaults;
+            std::vector<Real> losses(N), gains(N);
             Real c = 0.0, c2 = 0.0, d = 0.0, d2 = 0.0;
             for (std::size_t p = 0; p < N; ++p)
             {
@@ -251,6 +325,8 @@ namespace quantModeling
                 }
                 loss *= -in.lgd_counterparty;
                 gain *= -in.lgd_own;
+                losses[p] = loss;
+                gains[p] = gain;
                 c += loss;
                 c2 += loss * loss;
                 d += gain;
@@ -258,6 +334,21 @@ namespace quantModeling
             }
             cva = estimate_from_sums(c, c2, N);
             dva = estimate_from_sums(d, d2, N);
+            if (full == nullptr)
+                return;
+            const auto exposure = [&cube, n](std::size_t p, std::size_t r)
+            { return cube.discount_weight[p * n + r] * cube.trade_values[0][p * n + r]; };
+            cva.error = error_with_noise(
+                losses, hazard_noise(*full, cube, in.counterparty,
+                                     [&](std::size_t p, std::size_t r)
+                                     { return std::pair{-in.lgd_counterparty * own_before[r] *
+                                                            std::max(exposure(p, r), 0.0),
+                                                        0.0}; }));
+            dva.error = error_with_noise(
+                gains, hazard_noise(*full, cube, in.counterparty,
+                                    [&](std::size_t p, std::size_t r)
+                                    { return std::pair{0.0, -in.lgd_own * own_default[r] *
+                                                                std::min(exposure(p, r), 0.0)}; }));
         }
 
         /**
@@ -266,10 +357,13 @@ namespace quantModeling
          * pathwise_adjustments()'s CVA, or wrong_way_adjustments()'s when the
          * counterparty's survival `q` is the path's own. Kept path by path,
          * the CVA of two netting sets on the same paths gives the error of
-         * their difference (item P1 of blueprint/wp/23-xva.md §20).
+         * their difference (item P1 of blueprint/wp/23-xva.md §20). With
+         * `full`, the survival on the simulation grid, each path carries its
+         * share of the calibration's noise too, which leaves the mean where
+         * it is (#154 C4).
          */
         std::vector<Real> cva_of_each_path(const ExposurePaths &cube, const XvaInputs &in,
-                                           const PathwiseSurvival *q)
+                                           const PathwiseSurvival *q, const PathwiseSurvival *full)
         {
             const std::size_t n = cube.dates(), N = cube.paths;
             std::vector<Real> weight(n), own_before(n);
@@ -296,6 +390,18 @@ namespace quantModeling
                                 : std::max(v, 0.0) * own_before[i] * (q->before(p, i) - q->survival[p * n + i]);
                 }
                 out[p] = -in.lgd_counterparty * loss;
+            }
+            if (full != nullptr)
+            {
+                const std::vector<Real> noise =
+                    hazard_noise(*full, cube, in.counterparty,
+                                 [&](std::size_t p, std::size_t r)
+                                 {
+                                     const Real v = cube.discount_weight[p * n + r] * cube.trade_values[0][p * n + r];
+                                     return std::pair{-in.lgd_counterparty * own_before[r] * std::max(v, 0.0), 0.0};
+                                 });
+                for (std::size_t p = 0; p < N; ++p)
+                    out[p] += noise[p];
             }
             return out;
         }
@@ -337,16 +443,17 @@ namespace quantModeling
             SubsetCva out;
             if (in.wrong_way_b != 0.0)
             {
-                const PathwiseSurvival q =
-                    on_dates_of(wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b), cube);
+                const PathwiseSurvival full =
+                    wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b);
+                const PathwiseSurvival q = on_dates_of(full, cube);
                 Estimate cva, dva;
-                wrong_way_adjustments(cube, in, q, cva, dva);
+                wrong_way_adjustments(cube, in, q, nullptr, cva, dva);
                 out.value = cva.value;
-                out.paths = cva_of_each_path(cube, in, &q);
+                out.paths = cva_of_each_path(cube, in, &q, in.hazard_noise_in_errors ? &full : nullptr);
                 return out;
             }
             out.value = cva_bilateral(exposure_profile(cube), in.counterparty, in.own, in.lgd_counterparty);
-            out.paths = cva_of_each_path(cube, in, nullptr);
+            out.paths = cva_of_each_path(cube, in, nullptr, nullptr);
             return out;
         }
     } // namespace
@@ -452,11 +559,17 @@ namespace quantModeling
         const ExposureProfile profile = report.exposure.profile();
 
         pathwise_adjustments(cube, in, report.cva_independent, report.dva_independent);
-        std::optional<PathwiseSurvival> wrong_way;
+        std::optional<PathwiseSurvival> wrong_way, wrong_way_grid;
+        // The survival on the simulation grid, when the errors hold the
+        // calibration's noise.
+        const PathwiseSurvival *calibration = nullptr;
         if (in.wrong_way_b != 0.0)
         {
-            wrong_way = on_dates_of(wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b), cube);
-            wrong_way_adjustments(cube, in, *wrong_way, report.cva, report.dva);
+            wrong_way_grid = wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b);
+            wrong_way = on_dates_of(*wrong_way_grid, cube);
+            if (in.hazard_noise_in_errors)
+                calibration = &*wrong_way_grid;
+            wrong_way_adjustments(cube, in, *wrong_way, calibration, report.cva, report.dva);
         }
         else
         {
@@ -581,7 +694,9 @@ namespace quantModeling
             expected_positive_exposure(profile.times, profile.discounted_ee), maturity);
 
         // Euler allocation of the uncollateralised CVA: the trade's
-        // contribution to EE*, integrated against the same default weights.
+        // contribution to EE*, integrated against the same default weights --
+        // under wrong-way risk each path's own, held fixed
+        // (TradeContribution::marginal_cva).
         std::vector<Real> marginal(trades.size(), std::numeric_limits<Real>::quiet_NaN());
         std::vector<Real> marginal_error(trades.size(), std::numeric_limits<Real>::quiet_NaN());
         if (!in.csa && in.wrong_way_b == 0.0)
@@ -614,13 +729,55 @@ namespace quantModeling
                 marginal_error[j] = mean_of(share).error;
             }
         }
+        else if (!in.csa)
+        {
+            const std::size_t n = cube.dates();
+            const std::vector<Real> &netted = cube.trade_values[0];
+            const std::vector<Real> own_before = OwnSurvival(cube.times, in.own).before;
+            std::vector<Real> share(N);
+            for (std::size_t j = 0; j < trades.size(); ++j)
+            {
+                const std::vector<Real> &values = paths.trade_values[trades[j]];
+                // -LGD_C S_I(t_{r-1}) D v_j 1{V > 0}.
+                const auto on_default = [&](std::size_t p, std::size_t r)
+                {
+                    const std::size_t c = p * n + r;
+                    return netted[c] > 0.0 ? -in.lgd_counterparty * own_before[r] *
+                                                 (paths.discount_weight[c] * values[c])
+                                           : 0.0;
+                };
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    Real sum = 0.0;
+                    for (std::size_t r = 0; r < n; ++r)
+                        sum += on_default(p, r) * (wrong_way->before(p, r) - wrong_way->survival[p * n + r]);
+                    share[p] = sum;
+                }
+                const Estimate conditional = mean_of(share);
+                marginal[j] = conditional.value;
+                marginal_error[j] =
+                    calibration == nullptr
+                        ? conditional.error
+                        : error_with_noise(share, hazard_noise(*calibration, cube, in.counterparty,
+                                                               [&](std::size_t p, std::size_t r)
+                                                               { return std::pair{on_default(p, r), 0.0}; }));
+            }
+        }
 
         // 2K independent netting sets: task 2j is trade j alone, task 2j + 1
-        // the netting set without it. Each writes its own slot.
+        // the netting set without it. Each writes its own slot. Of two
+        // trades, each one alone is the netting set without the other: task
+        // 2j fills both slots and task 2j + 1 has nothing left to do (#154 B4).
         // The incremental CVA's error is that of the paired difference,
         // path by path, against the netting set's own CVA of each path.
-        const std::vector<Real> all = cva_of_each_path(cube, in, wrong_way ? &*wrong_way : nullptr);
+        const std::vector<Real> all = cva_of_each_path(cube, in, wrong_way ? &*wrong_way : nullptr, calibration);
         const std::size_t K = trades.size();
+        const auto increment_error = [&all, N](std::vector<Real> rest)
+        {
+            for (std::size_t p = 0; p < N; ++p)
+                rest[p] = all[p] - rest[p];
+            return mean_of(rest).error;
+        };
         std::vector<Real> standalone(K, 0.0), without(K, 0.0), standalone_error(K, 0.0),
             incremental_error(K, 0.0);
         run_in_chunks(pool, 2 * K, 1,
@@ -634,8 +791,15 @@ namespace quantModeling
                                   const SubsetCva alone = bilateral_cva(paths, in, {trades[j]}, margin_scaling);
                                   standalone[j] = alone.value;
                                   standalone_error[j] = mean_of(alone.paths).error;
+                                  if (K == 2)
+                                  {
+                                      without[1 - j] = alone.value;
+                                      incremental_error[1 - j] = increment_error(alone.paths);
+                                  }
                                   continue;
                               }
+                              if (K == 2)
+                                  continue;
                               std::vector<std::size_t> others = trades;
                               others.erase(others.begin() + static_cast<std::ptrdiff_t>(j));
                               if (others.empty())
@@ -645,9 +809,7 @@ namespace quantModeling
                               }
                               SubsetCva rest = bilateral_cva(paths, in, others, margin_scaling);
                               without[j] = rest.value;
-                              for (std::size_t p = 0; p < N; ++p)
-                                  rest.paths[p] = all[p] - rest.paths[p];
-                              incremental_error[j] = mean_of(rest.paths).error;
+                              incremental_error[j] = increment_error(std::move(rest.paths));
                           }
                       });
         for (std::size_t j = 0; j < K; ++j)

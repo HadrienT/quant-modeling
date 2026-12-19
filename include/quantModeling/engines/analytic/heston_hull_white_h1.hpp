@@ -12,16 +12,19 @@
 namespace quantModeling
 {
 
-    /// Which affine approximation of Heston-Hull-White prices a quote:
+    /// What prices a Heston-Hull-White quote. Three affine approximations:
     /// Grzelak & Oosterlee's H1-HW (sqrt(v) replaced by its mean, section 3)
     /// or H2-HW (by a Gaussian process with its two moments, section 4), or
     /// H1-HW's linear extension (sqrt(v) replaced by its regression on v,
-    /// H1LinearHWCharacteristicFunction, issue 714).
+    /// H1LinearHWCharacteristicFunction, issue 714). And Exact, the model's own
+    /// characteristic function by a PDE in v (heston_hull_white_exact.hpp,
+    /// issue 769).
     enum class HestonHullWhiteApproximation
     {
         H1,
         H2,
-        H1Linear
+        H1Linear,
+        Exact
     };
 
     /// The Hull-White short rate and its two correlations, as the H1-HW
@@ -33,9 +36,9 @@ namespace quantModeling
         Real sigma = 0.01;          ///< sigma_r
         Real rho_spot = 0.0;        ///< rho_{S,r}
         Real rho_variance = 0.0;    ///< rho_{v,r}
-        /// The approximation calibrate_heston_hull_white prices with: the
-        /// linear stand-in since issue 714 (WP 34 "§ #714").
-        HestonHullWhiteApproximation approximation = HestonHullWhiteApproximation::H1Linear;
+        /// What calibrate_heston_hull_white prices the result with: the
+        /// exact route since issue 769 (WP 34 "§ #769").
+        HestonHullWhiteApproximation approximation = HestonHullWhiteApproximation::Exact;
     };
 
     /**
@@ -191,8 +194,9 @@ namespace quantModeling
      * within 7.4 bp at xi = 1 (#616, H1-HW 44 bp). It does not close
      * BENCHOP-SLV 3, whose Feller ratio is 0.04: -31 to -23 bp at
      * (rho_{S,r}, rho_{v,r}) = (-0.5, 0.5), where H1-HW misses by -152 to
-     * -117 bp, and +7 to +22 bp at (0.5, -0.5) (H1-HW +84 to +115 bp); the
-     * API warns there (`approximation_warning`).
+     * -117 bp, and +7 to +22 bp at (0.5, -0.5) (H1-HW +84 to +115 bp): no
+     * linear function of v follows sqrt(v) there, which is why the
+     * calibration ends on the exact route (heston_hull_white_exact.hpp).
      */
     class H1LinearHWCharacteristicFunction
     {

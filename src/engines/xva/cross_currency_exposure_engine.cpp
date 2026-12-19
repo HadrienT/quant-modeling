@@ -510,6 +510,8 @@ namespace quantModeling
         {
             trade.value->bind(out.times);
             out.trade_values_today.push_back(trade.quantity * trade.value->value_today());
+            // Closed forms only: a trade valued by regression is refused.
+            out.trade_values_today_error.push_back(0.0);
         }
 
         // The transitions, the discount weight P_d(0, T*) / P_d(t, T*) and

@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 // Lot X6 of blueprint/wp/23-xva.md: wrong-way risk by Hull & White (2012),
@@ -34,13 +36,14 @@ namespace quantModeling
 
         /// A payer 10Y of 100 and a receiver 5Y of 40.
         ExposurePaths book(const HullWhiteCurveModel &m, std::size_t paths = 10000, Real side = 1.0,
-                           Time mpor = 0.0)
+                           Time mpor = 0.0, std::uint64_t seed = 42)
         {
             HullWhiteExposureEngine engine(m);
             engine.add(swap(m, 10.0, true, 100.0), side);
             engine.add(swap(m, 5.0, false, 40.0), side);
             ExposureSimulationSettings settings;
             settings.paths = paths;
+            settings.seed = seed;
             settings.grid.margin_period_of_risk = mpor;
             return engine.simulate(settings);
         }
@@ -216,19 +219,232 @@ namespace quantModeling
         EXPECT_GT(with_csa, 0.7);
         EXPECT_LT(with_csa, 1.05);
         EXPECT_LT(collateralised.cva.value, 0.0);
-        // Each trade has its figures; no Euler share under wrong-way risk.
+        // Each trade has its figures; no Euler share under a CSA.
+        for (const TradeContribution &c : collateralised.contributions)
+        {
+            EXPECT_TRUE(std::isnan(c.marginal_cva));
+            EXPECT_TRUE(std::isnan(c.marginal_cva_error));
+        }
         const XvaReport &o = open_set;
         ASSERT_EQ(o.contributions.size(), 2u);
         for (const TradeContribution &c : o.contributions)
         {
             EXPECT_TRUE(std::isfinite(c.standalone_cva));
             EXPECT_TRUE(std::isfinite(c.incremental_cva));
-            EXPECT_TRUE(std::isnan(c.marginal_cva));
+            EXPECT_TRUE(std::isfinite(c.marginal_cva));
         }
         // The payer alone is wrong-way with b > 0: dearer than independent.
         XvaInputs payer = inputs();
         payer.trades = {0};
         EXPECT_LT(o.contributions[0].standalone_cva, xva_report(paths, payer).cva.value);
+    }
+
+    // ── #154 C4: the calibration's noise, and the Euler allocation ───────────
+
+    TEST(WrongWayRisk, TheCalibrationsMultipliersAreTheDerivativesToTheMarketSurvival)
+    {
+        // y_i = ∂(mean of L)/∂S(t_i), through a(t): bump the survival curve
+        // the hazard is solved against and the CVA moves by Σ y_i ΔS(t_i).
+        // The path influences are -Σ y_i (q_i - S_i): the same multipliers.
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths paths = book(m, 2000);
+        const std::size_t n = paths.dates(), N = paths.paths;
+        const Real b = 0.1;
+        const auto curve = [](Real bump)
+        { return CreditCurve({2.0, 5.0, 10.0}, {0.02, 0.03 + bump, 0.035}); };
+        // A functional of the survival with the shape of the CVA.
+        const auto weight = [&](std::size_t p, std::size_t i)
+        {
+            const std::size_t c = p * n + i;
+            return paths.discount_weight[c] *
+                   std::max(paths.trade_values[0][c] + paths.trade_values[1][c], 0.0);
+        };
+        const auto mean = [&](const PathwiseSurvival &q)
+        {
+            Real sum = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+                for (std::size_t i = 0; i < n; ++i)
+                    sum += weight(p, i) * (q.before(p, i) - q.survival[p * n + i]);
+            return sum / static_cast<Real>(N);
+        };
+        const PathwiseSurvival q = wrong_way_survival(paths, {}, curve(0.0), b);
+        const HazardCalibrationInfluence influence = hazard_calibration_influence(
+            q, curve(0.0),
+            [&](std::size_t i, std::vector<Real> &d)
+            {
+                for (std::size_t p = 0; p < N; ++p)
+                    d[p] = (i + 1 < n ? weight(p, i + 1) : 0.0) - weight(p, i);
+            });
+        const Real h = 1e-5;
+        const CreditCurve up = curve(h), down = curve(-h);
+        Real predicted = 0.0, total = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            predicted += influence.to_survival[i] *
+                         (up.survival(paths.times[i]) - down.survival(paths.times[i]));
+        const Real moved = mean(wrong_way_survival(paths, {}, up, b)) -
+                           mean(wrong_way_survival(paths, {}, down, b));
+        // A central difference: its error is of order h², 1e-10 of the hazard
+        // squared, and the solve's 1e-13 on a(t) over 2h.
+        EXPECT_NEAR(predicted, moved, 1e-6 * std::abs(moved));
+        EXPECT_GT(std::abs(moved), 1e-6);
+        // The calibration holds on the sample: the influences have no mean.
+        Real scale = 0.0;
+        for (const Real x : influence.path)
+        {
+            total += x;
+            scale += std::abs(x);
+        }
+        EXPECT_GT(scale, 0.0);
+        EXPECT_LT(std::abs(total), 1e-8 * scale);
+        // Nothing calibrated, nothing to add.
+        const HazardCalibrationInfluence none = hazard_calibration_influence(
+            wrong_way_survival(paths, {}, curve(0.0), 0.0), curve(0.0),
+            [](std::size_t, std::vector<Real> &d)
+            { std::fill(d.begin(), d.end(), 1.0); });
+        EXPECT_EQ(none.path, std::vector<Real>(N, 0.0));
+    }
+
+    /// The dispersion of each figure between 24 seeds over the error it
+    /// reports, on `n_paths` paths, for each b and with or without a CSA.
+    void errors_hold_the_calibrations_noise(std::size_t n_paths, const std::vector<std::pair<Real, bool>> &cases)
+    {
+        const HullWhiteCurveModel m = model();
+        struct Dispersion
+        {
+            Real sum = 0.0, sum2 = 0.0, reported = 0.0;
+            int runs = 0;
+            void add(Real value, Real error)
+            {
+                sum += value;
+                sum2 += value * value;
+                reported += error;
+                ++runs;
+            }
+            Real sd() const
+            {
+                const Real mean = sum / runs;
+                return std::sqrt(std::max(sum2 - runs * mean * mean, 0.0) / (runs - 1));
+            }
+            Real ratio() const { return sd() / (reported / runs); }
+        };
+        for (const auto &[b, collateralised] : cases)
+        {
+            XvaInputs in = inputs(b);
+            if (collateralised)
+            {
+                Csa csa;
+                csa.margin_period_of_risk = kTenDays;
+                in.csa = csa;
+            }
+            // CVA, DVA, then stand-alone, incremental and marginal by trade.
+            std::vector<Dispersion> figures(8);
+            for (std::uint64_t seed = 1; seed <= 24; ++seed)
+            {
+                const XvaReport r =
+                    xva_report(book(m, n_paths, 1.0, collateralised ? kTenDays : 0.0, seed), in);
+                figures[0].add(r.cva.value, r.cva.error);
+                figures[1].add(r.dva.value, r.dva.error);
+                for (std::size_t j = 0; j < 2; ++j)
+                {
+                    const TradeContribution &x = r.contributions[j];
+                    figures[2 + 3 * j].add(x.standalone_cva, x.standalone_cva_error);
+                    figures[3 + 3 * j].add(x.incremental_cva, x.incremental_cva_error);
+                    if (!collateralised)
+                        figures[4 + 3 * j].add(x.marginal_cva, x.marginal_cva_error);
+                }
+            }
+            // Three sampling standard deviations of a dispersion over 24
+            // seeds, 1 / sqrt(2 x 23) = 15 %: [0.56, 1.44], as in
+            // testXvaReport.cpp. Measured at 2 000 paths (2026-12-19): 0.68
+            // to 1.26 over the 28 figures; with a(t) taken as known 0.35 to
+            // 1.97, 10 of them outside the band, on both sides of it.
+            for (std::size_t k = 0; k < figures.size(); ++k)
+                if (figures[k].runs > 0)
+                {
+                    EXPECT_GT(figures[k].ratio(), 0.56) << "b=" << b << ", figure " << k;
+                    EXPECT_LT(figures[k].ratio(), 1.44) << "b=" << b << ", figure " << k;
+                }
+        }
+    }
+
+    // The two cases the conditional error missed most: below the dispersion
+    // without a CSA, above it under one.
+    TEST(WrongWayRisk, TheErrorsHoldTheCalibrationsNoiseBetweenSeeds)
+    {
+        errors_hold_the_calibrations_noise(500, {{-0.1, false}, {-0.1, true}});
+    }
+
+    TEST(WrongWayRiskLong, TheErrorsHoldTheCalibrationsNoiseBetweenSeeds)
+    {
+        errors_hold_the_calibrations_noise(2000, {{0.1, false}, {0.1, true}, {-0.1, false}, {-0.1, true}});
+    }
+
+    TEST(WrongWayRisk, TheCalibrationsNoiseMovesTheErrorsNeverTheValues)
+    {
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths paths = book(m, 1000);
+        XvaInputs in = inputs(-0.1);
+        const XvaReport with = xva_report(paths, in);
+        in.hazard_noise_in_errors = false;
+        const XvaReport without = xva_report(paths, in);
+        EXPECT_EQ(with.cva.value, without.cva.value);
+        EXPECT_EQ(with.dva.value, without.dva.value);
+        EXPECT_NE(with.cva.error, without.cva.error);
+        for (std::size_t j = 0; j < 2; ++j)
+        {
+            const TradeContribution &a = with.contributions[j], &b = without.contributions[j];
+            EXPECT_EQ(a.standalone_cva, b.standalone_cva);
+            EXPECT_EQ(a.incremental_cva, b.incremental_cva);
+            EXPECT_EQ(a.marginal_cva, b.marginal_cva);
+            EXPECT_NE(a.marginal_cva_error, b.marginal_cva_error);
+        }
+    }
+
+    TEST(WrongWayRisk, TheMarginalCvasAddUpToTheCva)
+    {
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths paths = book(m, 5000);
+        for (const Real b : {-0.1, 0.05, 0.1})
+        {
+            const XvaReport r = xva_report(paths, inputs(b));
+            Real sum = 0.0;
+            for (const TradeContribution &c : r.contributions)
+            {
+                EXPECT_GT(c.marginal_cva_error, 0.0);
+                sum += c.marginal_cva;
+            }
+            EXPECT_NEAR(sum, r.cva.value, 1e-12 * std::abs(r.cva.value)) << "b=" << b;
+        }
+        // Continuous at independence: the Euler share of lot X3.
+        const XvaReport independent = xva_report(paths, inputs()), almost = xva_report(paths, inputs(1e-9));
+        for (std::size_t j = 0; j < 2; ++j)
+            EXPECT_NEAR(almost.contributions[j].marginal_cva, independent.contributions[j].marginal_cva,
+                        1e-7 * std::abs(independent.cva.value));
+
+        // The derivative with respect to the trade's weight, the default
+        // probability of each scenario held (Gregory §15.2.2): a 1e-4 change
+        // of the payer's size, the survival of each path that of the book.
+        const std::size_t n = paths.dates(), N = paths.paths;
+        const XvaInputs in = inputs(0.1);
+        const PathwiseSurvival q = wrong_way_survival(paths, {}, in.counterparty, in.wrong_way_b);
+        const auto cva = [&](Real size)
+        {
+            Real sum = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const std::size_t c = p * n + i;
+                    const Real own = in.own.survival(i == 0 ? 0.0 : paths.times[i - 1]);
+                    sum += paths.discount_weight[c] *
+                           std::max(size * paths.trade_values[0][c] + paths.trade_values[1][c], 0.0) * own *
+                           (q.before(p, i) - q.survival[c]);
+                }
+            return -in.lgd_counterparty * sum / static_cast<Real>(N);
+        };
+        const Real h = 1e-4, marginal = xva_report(paths, in).contributions[0].marginal_cva;
+        // The kink of the positive part enters at order h only on the paths
+        // that cross zero: a relative h².. h, far inside 1e-3.
+        EXPECT_NEAR((cva(1.0 + h) - cva(1.0 - h)) / (2.0 * h), marginal, 1e-3 * std::abs(marginal));
     }
 
     TEST(WrongWayRisk, RejectsWhatItCannotCalibrate)

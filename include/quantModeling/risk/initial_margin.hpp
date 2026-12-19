@@ -149,6 +149,20 @@ namespace quantModeling
                                         const DimSettings &settings = {}, ThreadPool *pool = nullptr);
 
         /**
+         * @brief fit(paths, mpor, trades, settings).scaled(scaling).margin(
+         *        paths), the same amounts to the bit, for a caller that wants
+         *        the margin and not its error: the shares of each trade, one
+         *        fit per subset of the netting set (#154 B4).
+         *
+         * Each path's margin is read off the fit, which has evaluated the
+         * regressions there already, and the fit's noise (#154 P1) is not
+         * computed: `expected_error` and `influence` are left empty.
+         */
+        static InitialMargin fitted_margin(const ExposurePaths &paths, Time margin_period_of_risk,
+                                           const std::vector<std::size_t> &trades, const DimSettings &settings,
+                                           Real scaling);
+
+        /**
          * @brief The margin on the paths of `paths`, which must have the grid
          *        the model was fitted on.
          *
@@ -203,6 +217,13 @@ namespace quantModeling
         InitialMarginTable table() const;
 
       private:
+        /// fit(), or with `raw` (paths x reporting dates) the unscaled margin
+        /// of every path at the dates with a regression written to it, in
+        /// place of the fit's noise.
+        static DynamicInitialMargin fit_paths(const ExposurePaths &paths, Time margin_period_of_risk,
+                                              const std::vector<std::size_t> &trades, const DimSettings &settings,
+                                              ThreadPool *pool, std::vector<Real> *raw);
+
         std::vector<Time> grid_;
         std::vector<std::size_t> trades_;
         Time mpor_ = 0.0;

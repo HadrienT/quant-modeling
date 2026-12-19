@@ -67,7 +67,9 @@ namespace quantModeling
                 PricingSettings s;
                 s.mc_paths = settings.pricing_paths;
                 s.mc_seed = static_cast<int>(settings.seed);
-                today_ = simulate<Real>(product, pricing, s).npv();
+                const SimulationMCResult priced = simulate<Real>(product, pricing, s);
+                today_ = priced.npv();
+                today_error_ = priced.std_error();
 
                 // spot() on a path of rates: found now, not in the middle of
                 // a simulation.
@@ -81,6 +83,7 @@ namespace quantModeling
             std::vector<Time> event_times() const override { return events_; }
             Time maturity() const override { return events_.back(); }
             Real value_today() const override { return today_; }
+            Real value_today_error() const override { return today_error_; }
 
             void bind(const std::vector<Time> &grid) override
             {
@@ -101,6 +104,18 @@ namespace quantModeling
             }
 
             bool needs_pilot() const override { return true; }
+
+            /// The flows of every path by date and its variables after each
+            /// event, kept for the whole fit; then one date's future flows
+            /// and sample (the state, every variable and the target, in
+            /// vectors that grow by doubling) and its regression.
+            std::size_t fit_memory(std::size_t paths) const override
+            {
+                const std::size_t width = 1 + variables_;
+                const std::size_t kept = fits_.size() + events_.size() * variables_;
+                return paths * (kept + 1 + 2 * (width + 1)) * sizeof(Real) +
+                       regression_memory(paths, width, regression_);
+            }
 
             void fit(const PilotPaths &pilot) override
             {
@@ -334,7 +349,7 @@ namespace quantModeling
             std::vector<SampleDef> defline_;
             std::size_t variables_ = 0;
             scripting::ExercisePolicy policy_;
-            Real today_ = 0.0;
+            Real today_ = 0.0, today_error_ = 0.0;
             /// Grid index of each event.
             std::vector<std::size_t> event_date_;
             /// Per grid date: the last event at or before it (kNone: none yet).

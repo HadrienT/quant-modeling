@@ -55,8 +55,8 @@ function ClosedFamilies({
  * The research family the page's runs are recorded in (issue 736, trial
  * ledger of issue 623). A signed-in account always runs in one: its default
  * family, opened by the API, or another the user opened and picked. Every
- * run, failed ones included, is a row of the family; the Full report and the
- * Overfitting tab then correct for all of them.
+ * run asked for, failed ones included, is a row of the family; the Full
+ * report and the Overfitting tab then correct for them.
  */
 export function FamilyPanel({ choice }: { choice: FamilyChoice }) {
 	const selectId = useId();
@@ -138,9 +138,11 @@ export function FamilyPanel({ choice }: { choice: FamilyChoice }) {
 							{current.question && (
 								<span className="text-ink">{current.question} </span>
 							)}
-							Every run from this page is a row of this family's trial ledger,
-							failed runs included, and is never removed; the Full report and
-							the Overfitting tab correct for all of them.
+							Run backtest, the Overfitting tab's grid and a script you run each
+							add their trials to this family's ledger, failed runs included,
+							and none is ever removed. Opening a link, a tab or another family
+							adds none. The Full report and the Overfitting tab correct for the
+							family's trials.
 						</p>
 						{mode === "new" && (
 							<NewFamilyForm

@@ -121,8 +121,12 @@ namespace quantModeling
         /// Last date at which the trade can still pay.
         virtual Time maturity() const = 0;
 
-        /// Value today, in closed form.
+        /// Value today, in closed form (a script's is a Monte-Carlo price).
         virtual Real value_today() const = 0;
+
+        /// Monte-Carlo standard error of value_today(); 0 when it is not
+        /// simulated (#154 A6).
+        virtual Real value_today_error() const { return 0.0; }
 
         /// Called once by the engine, before any path, with the final grid
         /// (t_1 < ... < t_n; today, t = 0, is not on it).
@@ -238,6 +242,18 @@ namespace quantModeling
         /// Called once by the engine, after bind() and before any path of
         /// the main simulation, when needs_pilot().
         virtual void fit(const PilotPaths & /*pilot*/) {}
+
+        /**
+         * @brief The most memory, in bytes, fit() holds at once on a pilot of
+         *        `paths` paths on the bound grid, the pilot's own two
+         *        matrices apart (#154 A7). Called after bind().
+         *
+         * A script keeps every path's flows by date and its variables after
+         * each event: several times the pilot for a long script, which the
+         * engine adds to the pilot before it draws it
+         * (ExposureSimulationSettings::memory_limit_bytes).
+         */
+        virtual std::size_t fit_memory(std::size_t /*paths*/) const { return 0; }
 
         /// Most regressors one date can have.
         static constexpr std::size_t kMaxRegressors = quantModeling::kMaxRegressors;

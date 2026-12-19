@@ -9,10 +9,29 @@ from pathlib import Path
 # file; the API itself keeps no default (test_jwt_secret_guard.py).
 os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
+# The production API prices on the same two cards: a test run that held
+# ~10 GB of each for its whole duration sent visitors' requests to the CPU
+# (#763). The share bounds the launches, whose size never changes a number;
+# `_give_gpu_memory_back` below frees what a module leaves in the pools. Read
+# once by the library, so it is set before any test module imports it.
+os.environ.setdefault("QM_GPU_MEMORY_FRACTION", "0.25")
+
 # `app` lives in api/, which is not on the path when pytest runs from the repo root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _give_gpu_memory_back():
+    """The GPU pools keep what a request freed until the next synchronisation:
+    without a trim, until the process exits (#763). The API has its idle
+    watcher for that (gpu_pool.py); a test process gives it back per module."""
+    yield
+    qm = sys.modules.get("quantmodeling")
+    trim = getattr(qm, "gpu_trim_idle_pools", None)
+    if callable(trim):
+        trim(0)
 
 
 @pytest.fixture(autouse=True)

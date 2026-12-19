@@ -29,10 +29,10 @@ discretisation error.
 
 At v = 0 the diffusion and every sqrt(v) term vanish and the drift is
 kappa theta > 0: the PDE itself is the boundary condition, discretised
-one-sided into the domain (Fichera; Andersen, Itkin & Kazbek 2026, kbase
-arxiv-2606.27335 §2.2, eq. 18, "the PDE itself with the substitution v = 0
-serves as an appropriate boundary condition"; Haentjens & in 't Hout 2011,
-arxiv-1111.4087, do the same on the full 3D HHW PDE). At v_max the drift
+one-sided into the domain. It holds with Feller violated too (in 't Hout &
+Toivanen 2015, arxiv-1504.01022 §2.2; Lucic 2008, SSRN 1191962 §2: the origin
+is then instantaneously reflecting); Haentjens & in 't Hout 2011,
+arxiv-1111.4087, do the same on the full 3D HHW PDE. At v_max the drift
 points inward and h_vv is dropped. Grid in v: in 't Hout & Foulon's sinh
 grid clustered at 0 (arxiv-0811.3427). Time: Crank-Nicolson on a mesh
 graded towards tau = 0, where C_c turns.

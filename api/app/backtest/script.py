@@ -23,9 +23,10 @@ Factors are published late: French's library is rebuilt about once a month,
 one to two months behind. Every regression window through a day without a
 factor value is undefined, so the run ends on the last day the factors cover
 and the response says so (`conventions["factors"]`). The engine reads a
-factor return on its own day, as it reads a close; reading only the values
-published by the decision date needs a publication date per value, which its
-input contract does not take yet (quant-backtest#68).
+factor return on its own day, as it reads a close. It can also take the date
+each value was published (quant-backtest#68), but `factors.french_daily` was
+first loaded in October 2026 with a century of history: what to assume before
+that is open (issue #783).
 """
 
 from __future__ import annotations
@@ -270,7 +271,7 @@ class _ScriptTables:
                 "library, first version stored of each day, in decimals. A factor "
                 "return is read on its own day, as a close is; French publishes "
                 "his library about once a month, one to two months behind, so "
-                "these values were made public later (quant-backtest#68)."
+                "these values were made public later (issue #783)."
                 + (
                     f" They end on {factor_end}: the run ends there, not on "
                     f"{asked_end} as asked, since a regression window through a "
