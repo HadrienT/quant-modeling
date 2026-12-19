@@ -40,8 +40,8 @@ namespace quantModeling
         /// Measured by qm_lsm_vol_bench on SPY's put (WP 16 §16): at 20 000
         /// paths degree 4 gains nothing on 3, at 50 000 a little (premium 2.84
         /// against 2.81, 3.06 for the PDE). 100 000 would add 0.07 for 18
-        /// CPU seconds of pilot instead of 9, twice a request with greeks, on
-        /// the two cores production has.
+        /// CPU seconds of pilot instead of 9, on the two cores production
+        /// has. The page's price and greeks runs share one fit.
         static constexpr int kVolDegree = 4;
         static constexpr int kVolPilotPaths = 50000;
     };

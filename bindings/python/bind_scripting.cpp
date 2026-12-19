@@ -210,6 +210,14 @@ static quantModeling::scripting::Advice bias_advice(const std::string &message)
     return {"discretisation_bias_target", "warning", message};
 }
 
+/// The exercise rule a price_script run fitted, handed as it is to a second run
+/// of the same request: opaque to Python.
+struct FittedExerciseRule
+{
+    quantModeling::scripting::ExercisePolicy policy;
+    std::string note;
+};
+
 static py::dict price_script(const std::string &script, double spot, double rate,
                              double dividend, double vol,
                              const std::string &valuation_date,
@@ -253,7 +261,9 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              const std::vector<double> &forward_dfs,
                              const std::vector<double> &carry_times,
                              const std::vector<double> &carry_dfs, bool milstein_before_dates,
-                             bool second_order_jumps_measured)
+                             bool second_order_jumps_measured,
+                             const std::shared_ptr<FittedExerciseRule> &exercise_rule,
+                             bool return_exercise_rule, const std::string &exercise_variance_scheme)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -327,6 +337,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
     if (variance_scheme != "euler" && variance_scheme != "qe")
         throw InvalidInput("variance_scheme must be 'euler' or 'qe'");
     spec.variance_scheme = variance_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
+    if (!exercise_variance_scheme.empty() && exercise_variance_scheme != "euler" && exercise_variance_scheme != "qe")
+        throw InvalidInput("exercise_variance_scheme must be 'euler', 'qe' or '' (the run's own)");
     if (model == "rough_bergomi")
     {
         const auto get = [&](const char *k, double fallback)
@@ -473,11 +485,23 @@ static py::dict price_script(const std::string &script, double spot, double rate
         std::optional<scripting::ExercisePolicy> policy;
         {
             py::gil_scoped_release release;
+            if (exercise_rule)
+            {
+                policy = exercise_rule->policy;
+                lsm_note = exercise_rule->note + ", shared with the price run";
+            }
+            else
             {
                 ScriptedProduct<Real> probe(script, ctx, script_settings, fixings);
                 if (probe.has_exercise())
                 {
-                    auto m = scripting::make_script_model<Real>(spec);
+                    // The scheme the rule is fitted under, when it is not
+                    // the run's: the greeks then hold the price's rule.
+                    scripting::ScriptModelSpec rule_spec = spec;
+                    if (!exercise_variance_scheme.empty())
+                        rule_spec.variance_scheme =
+                            exercise_variance_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
+                    auto m = scripting::make_script_model<Real>(rule_spec);
                     check_underlyings(probe.n_underlyings(), m->n_underlyings());
                     // the pilot on the request's threads (§17)
                     ThreadPool pilot_pool;
@@ -732,6 +756,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
     std::vector<scripting::Advice> advice;
     std::size_t n_events = 0;
     std::string lsm_note, control_note;
+    std::shared_ptr<FittedExerciseRule> fitted_rule;
     {
         py::gil_scoped_release release;
         ScriptedProduct<Real> product(script, ctx, script_settings,
@@ -797,6 +822,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
             lsm_note = " | " + fit_exercise_policy(product, *sim_model, paths, seed_value, {},
                                                    workers > 0 ? &pool : nullptr)
                                    .note();
+        if (return_exercise_rule && product.has_exercise())
+            fitted_rule = std::make_shared<FittedExerciseRule>(FittedExerciseRule{product.exercise_policy(), lsm_note});
         mc = simulate_script(product, *sim_model, settings, workers > 0 ? &pool : nullptr);
         n_events = product.timeline().size();
         advice = scripting::advise(product.analysis(), kind, product.timeline().back(),
@@ -817,6 +844,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
     py::dict out = pricing_result_to_dict(res);
     out["warnings"] = advice_to_py(advice);
     out["historical_payments"] = historical_payments;
+    if (fitted_rule)
+        out["exercise_rule"] = fitted_rule;
     return out;
 }
 
@@ -920,6 +949,8 @@ void register_scripting(py::module_ &m)
           py::arg("n_paths"), py::arg("seed"), py::arg("sampler"),
           "Price an average-price Asian from ISO-8601 fixing dates via the "
           "timeline simulation engine (calendar / day-count layer).");
+    py::class_<FittedExerciseRule, std::shared_ptr<FittedExerciseRule>>(
+        m, "ExerciseRule", "The early-exercise rule a price_script run fitted (opaque).");
     m.def("price_script", &price_script, py::arg("script"), py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("vol"),
           py::arg("valuation_date"), py::arg("day_count") = "ACT/365F",
@@ -964,8 +995,13 @@ void register_scripting(py::module_ &m)
           py::arg("forward_dfs") = std::vector<double>{},
           py::arg("carry_times") = std::vector<double>{}, py::arg("carry_dfs") = std::vector<double>{},
           py::arg("milstein_before_dates") = false, py::arg("second_order_jumps_measured") = false,
+          py::arg("exercise_rule") = std::shared_ptr<FittedExerciseRule>{}, py::arg("return_exercise_rule") = false,
+          py::arg("exercise_variance_scheme") = "",
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
-          "timeline simulation engine. second_order_jumps_measured: a hard payoff "
+          "timeline simulation engine. return_exercise_rule: a price run returns the early-exercise "
+          "rule it fitted as 'exercise_rule', which an adjoint run of the same request takes as "
+          "exercise_rule instead of fitting its own; exercise_variance_scheme: the scheme an adjoint "
+          "run fits its rule under when it has to ('' : its own). second_order_jumps_measured: a hard payoff "
           "comparing the spot takes the bump on the GPU's hard adjoint for its "
           "second order (a library product whose jumps were measured to cost that "
           "adjoint less than its error, # greeks: unsmoothed; WP 26 § #744). "

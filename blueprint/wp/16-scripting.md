@@ -1121,9 +1121,33 @@ nothing to degree 4 (2.94 to 2.95 weekly, 2.96 to 2.97 daily, one seed). Kept:
 degree 4 on 50,000 paths, for a rule that reads `vol()` where the volatility is
 a state of its own (`ISimulationModel::stochastic_vol`); every other rule keeps
 degree 3 and 20,000. The daily pilot costs 9 CPU seconds against 3.5 for degree
-3 on 20,000, and 18 on 100,000; a page request with greeks fits two (the QE price
-run's and the Euler risk run's), on production's two cores, within the route's
-15 s.
+3 on 20,000, and 18 on 100,000; a page request with greeks fitted two (the QE price
+run's and the Euler risk run's) until the rule was shared, below.
+
+**One rule for the price and its greeks** (2026-12-19). Under SLV (504 steps a
+year) the two fits took a request with greeks over the 15 s engine budget. The
+adjoint run now prices under the rule the price run fitted: the greeks are
+those of the price shown, and the fit runs once. A run asked for its greeks
+alone (`greeks_only`) fits that same rule, under QE. SPY's daily American put
+of the page, 50,000 paths, two pinned cores, warm:
+
+| | Two fits | One fit |
+|---|---|---|
+| SLV with greeks | 18.2 s | 10.1 s |
+| Heston with greeks | 9.4 s | 5.0 s |
+
+The price is the same to the bit. The greeks move with the rule's noise and
+not on average (mean of seeds 1 to 11 and its error, against the 2D PDE
+400 x 200 x 800 on the request's market):
+
+| Delta | Two fits | One fit | Paired difference | PDE |
+|---|---|---|---|---|
+| SLV | -0.2881 +- 0.0009 | -0.2877 +- 0.0009 | 0.0004 +- 0.0015 | -0.2893 |
+| Heston | -0.2895 +- 0.0013 | -0.2896 +- 0.0008 | -0.0001 +- 0.0012 | -0.2900 |
+
+Set aside: factorising the dates' regressions in parallel (they do not depend
+on each other), same bits, gains 4 % of a fit on two cores. A fit is 60 % paths
+and script, 17 % packing, 14 % factorisations (SLV at 252 steps a year, two cores).
 
 **What remains.** The price stays about 0.2 under the PDE (0.20 weekly, 0.22 daily),
 0.4 % of it, more than the simulation's error: the bias of an estimated rule, always low. It is
@@ -1143,4 +1167,5 @@ forward curve, daily dates; mean of seeds 1 to 3, about +- 0.09; the 2D PDE
 Each seed-1 request is within two of its standard errors (0.11 to 0.18) of the
 PDE; the mean of three shows the bias, 0.3 to 0.4.
 
-Tests: `tests/testScriptVol.cpp`, `tests/gpu/testGpuVol.cpp`.
+Tests: `tests/testScriptVol.cpp`, `tests/gpu/testGpuVol.cpp`,
+`api/tests/test_shared_exercise_rule.py`.
