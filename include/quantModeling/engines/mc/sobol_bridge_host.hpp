@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "quantModeling/engines/mc/sobol_bridge.hpp"
+#include "quantModeling/engines/mc/sobol_stream_host.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 #include "quantModeling/utils/brownian_bridge.hpp"
 #include "quantModeling/utils/sobol.hpp"

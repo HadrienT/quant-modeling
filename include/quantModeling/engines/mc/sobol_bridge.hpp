@@ -58,6 +58,73 @@ namespace quantModeling::mc
         /// The principal-component construction instead of the bridge
         /// (row-major n x n, brownian_pca_matrix); null for the bridge.
         const double *pca = nullptr;
+
+        // The same bridge run forward in time (SobolStream; built by
+        // sobol_stream_tables). stream_levels == 0: not streamed.
+        int stream_levels = 0;               ///< pending W values a factor keeps, at most
+        const int *stream_begin = nullptr;   ///< n + 1: date s builds nodes stream_node[begin[s]..begin[s+1])
+        const int *stream_node = nullptr;    ///< bridge variates, the date's own last
+        const int *stream_pending = nullptr; ///< n: later dates already built before date s
+    };
+
+    /// Coordinate j of point p of replicate `rep`, as a gaussian.
+    QM_HOST_DEVICE inline double sobol_coordinate(const SobolBridgeView &v, uint64_t rep, uint32_t p, int j)
+    {
+        // Owen's padding (issue #707): past the table, a Philox uniform
+        // of (replicate, point, coordinate), as SobolSequence draws it.
+        if (j >= sobol_detail::kMaxDimension)
+            return inverse_normal_cdf(sobol_pad_uniform(v.pad_key[rep], p, static_cast<uint32_t>(j)));
+        const uint32_t bits = sobol_randomise(sobol_point_bits_aligned(v.V + 32L * j, p),
+                                              v.shift[rep * static_cast<uint64_t>(v.dim) + static_cast<uint64_t>(j)],
+                                              v.owen, v.owen_nested);
+        return inverse_normal_cdf(sobol_to_uniform(bits, 0u));
+    }
+
+    /**
+     * @brief sobol_bridged_gaussians, one draw at a time in time order
+     *        (issue #754): the same coordinates, weights and operations, so
+     *        the same gaussians, in O(log n) memory a factor instead of O(n).
+     *
+     * The bisection is a binary tree over the dates. Read forward, date s
+     * needs the nodes between it and the nearest later date already built:
+     * each takes its left end from W(s - 1), just read, and its right end
+     * from the last value pushed. What stays pending is the right ends of
+     * the open intervals, one a level of the tree -- 15 values for 15 000
+     * dates. state[k * stride]: per factor, W(s - 1) then the pending values.
+     *
+     * Each factor's draws must come in increasing date, every date once;
+     * the factors are independent of each other.
+     */
+    struct SobolStream
+    {
+        const SobolBridgeView *view = nullptr; ///< null: not streamed
+        uint64_t rep = 0;
+        uint32_t point = 0;
+        double *state = nullptr;
+        long stride = 1;
+
+        QM_HOST_DEVICE double draw(int d, int f) const
+        {
+            const SobolBridgeView &v = *view;
+            if (f >= v.factors) // a step's other draws (jumps): no bridge
+                return sobol_coordinate(v, rep, point,
+                                        v.n * v.factors + d * (v.stride - v.factors) + f - v.factors);
+            double *const row = state + static_cast<long>(f) * (v.stream_levels + 1) * stride;
+            const double prev = d > 0 ? row[0] : 0.0;
+            int pending = v.stream_pending[d];
+            double w = pending > 0 ? row[pending * stride] : 0.0;
+            const int end = v.stream_begin[d + 1];
+            for (int e = v.stream_begin[d]; e < end; ++e)
+            {
+                const int i = v.stream_node[e];
+                const double z = sobol_coordinate(v, rep, point, i * v.factors + f);
+                w = i == 0 ? v.std_dev[0] * z : v.left_weight[i] * prev + v.right_weight[i] * w + v.std_dev[i] * z;
+                if (e + 1 < end) // a later date: the right end of what follows
+                    row[++pending * stride] = w;
+            }
+            row[0] = w;
+            return (w - prev) * v.inv_sqrt_dt[d];
+        }
     };
 
     /**
@@ -67,16 +134,8 @@ namespace quantModeling::mc
     QM_HOST_DEVICE inline void sobol_bridged_gaussians(const SobolBridgeView &v, uint64_t rep, uint32_t p,
                                                        double *pt, long ps, double *out, long os)
     {
-        const uint32_t *sh = v.shift + rep * static_cast<uint64_t>(v.dim);
         auto coord = [&](int j)
-        {
-            // Owen's padding (issue #707): past the table, a Philox uniform
-            // of (replicate, point, coordinate), as SobolSequence draws it.
-            if (j >= sobol_detail::kMaxDimension)
-                return inverse_normal_cdf(sobol_pad_uniform(v.pad_key[rep], p, static_cast<uint32_t>(j)));
-            const uint32_t bits = sobol_randomise(sobol_point_bits_aligned(v.V + 32L * j, p), sh[j], v.owen, v.owen_nested);
-            return inverse_normal_cdf(sobol_to_uniform(bits, 0u));
-        };
+        { return sobol_coordinate(v, rep, p, j); };
         if (v.n == 0)
         {
             for (int j = 0; j < v.dim; ++j)

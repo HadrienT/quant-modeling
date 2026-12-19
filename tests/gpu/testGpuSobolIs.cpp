@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -226,6 +227,66 @@ namespace quantModeling
             EXPECT_EQ(again.npv(), gpu.npv());
             EXPECT_EQ(again.std_error(), gpu.std_error());
         }
+    }
+
+    // A long path's bridge runs forward as the kernel reads its draws (issue
+    // #754) instead of being stored: the same bits as from the scratch
+    // (QM_SOBOL_STREAM=0), and the CPU's price, under each model, with a
+    // control variate and with importance sampling.
+    TEST_F(GpuSobolIsTest, ALongPathsStreamedBridgeKeepsTheBits)
+    {
+        const ScriptedProduct<Real> product(
+            "2026-12-01\n    s = spot()\n2027-06-01\n    pays max(0.5 * (s + spot()) - 100, 0)\n", kCtx);
+        constexpr double kDt = 1.0 / 4200.0; // 4 200 dates or more: past the threshold with one factor
+        const auto long_path = [&](Dyn dyn) -> std::unique_ptr<ISimulationModel<Real>>
+        {
+            if (dyn == Dyn::LocalVol)
+                return std::make_unique<LocalVolSimModel<Real>>(100.0, 0.03, 0.01, kK, kT, skewed<Real>(0.22, 0.3), kDt);
+            if (dyn == Dyn::Heston)
+                return std::make_unique<BatesSimModel<Real>>(100.0, 0.03, 0.01, 0.04, 1.5, 0.05, 0.6, -0.7, 0.0, 0.0,
+                                                             0.0, kDt);
+            return std::make_unique<SLVSimModel<Real>>(100.0, 0.03, 0.01, 0.04, 1.5, 0.05, 0.6, -0.7, kK, kT,
+                                                       skewed<Real>(1.0, 0.4), kDt);
+        };
+        enum class Extra
+        {
+            None,
+            Control,
+            Importance,
+            Owen
+        };
+        for (const Dyn dyn : {Dyn::LocalVol, Dyn::Heston, Dyn::SLV})
+            for (const Extra extra : {Extra::None, Extra::Control, Extra::Importance, Extra::Owen})
+            {
+                if (extra != Extra::None && dyn != Dyn::LocalVol)
+                    continue;
+                PricingSettings set;
+                set.mc_paths = 8192;
+                set.mc_seed = 17;
+                set.mc_sampler = SamplerKind::Sobol;
+                set.mc_sobol_owen = extra == Extra::Owen;
+                set.mc_control_variate = extra == Extra::Control;
+                set.mc_importance_drift = extra == Extra::Importance;
+                const auto price = [&](ComputeDevice device)
+                {
+                    const auto m = long_path(dyn);
+                    set.mc_device = device;
+                    const SimulationMCResult r = simulate_script(product, *m, set);
+                    EXPECT_GE(m->sim_dim(), 4096u);
+                    return r;
+                };
+                const SimulationMCResult streamed = price(ComputeDevice::Gpu);
+                setenv("QM_SOBOL_STREAM", "0", 1);
+                const SimulationMCResult stored = price(ComputeDevice::Gpu);
+                unsetenv("QM_SOBOL_STREAM");
+                const SimulationMCResult cpu = price(ComputeDevice::Cpu);
+                const std::string what = "model " + std::to_string(static_cast<int>(dyn)) + ", extra " +
+                                         std::to_string(static_cast<int>(extra)) + ": " + streamed.diagnostics;
+                ASSERT_EQ(streamed.device, "gpu") << what;
+                EXPECT_EQ(streamed.npv(), stored.npv()) << what;
+                EXPECT_EQ(streamed.std_error(), stored.std_error()) << what;
+                EXPECT_NEAR(streamed.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << what;
+            }
     }
 
     TEST_F(GpuSobolIsTest, ImportanceSamplingTakesTheCpusDecisionAndNumbers)

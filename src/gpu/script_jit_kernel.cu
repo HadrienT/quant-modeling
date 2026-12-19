@@ -97,8 +97,10 @@ namespace
         PathUnit unit = fn;
         unit.antithetic = qm_spec_antithetic() != 0;
         unit.draws.base.given = nullptr;
+        unit.draws.base.stream = {};
         if (!qm_spec_sobol())
             unit.draws.sobol.dim = 0;
+        unit.draws.streamed = qm_spec_sobol() == 2;
         if (!qm_spec_stratified())
             unit.draws.base.strata = 0;
         if (!qm_spec_importance())

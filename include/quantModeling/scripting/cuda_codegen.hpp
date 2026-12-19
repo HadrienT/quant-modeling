@@ -113,6 +113,7 @@ namespace quantModeling::scripting
         int model_kind = 0; ///< DeviceModel::Kind
         int n_assets = 1;
         bool sobol = false;
+        bool sobol_streamed = false; ///< the bridge run forward (mc::SobolStream, issue #754)
         bool stratified = false;
         bool importance = false; ///< an importance-sampling drift
         bool antithetic = true;

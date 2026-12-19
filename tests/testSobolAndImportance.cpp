@@ -101,6 +101,59 @@ namespace quantModeling
         }
     }
 
+    // Run forward in time (issue #754), the bridge keeps O(log n) values a
+    // factor and gives the same gaussians to the bit: on one date, on grids
+    // that are no power of two, past the Sobol table, with other draws than
+    // the Brownian ones, and on a multilevel level's two nested grids.
+    TEST(SobolBridge, StreamedInTimeOrderItIsTheStoredBridge)
+    {
+        const auto expect_same_draws = [](const mc::SobolTables &t)
+        {
+            const mc::SobolStreamTables st = mc::sobol_stream_tables(t);
+            ASSERT_GT(st.levels, 0);
+            EXPECT_LE(st.levels, std::ceil(std::log2(static_cast<double>(t.n))) + 1) << t.n << " dates";
+            mc::SobolBridgeView v = t.view();
+            v.stream_levels = st.levels;
+            v.stream_begin = st.begin.data();
+            v.stream_node = st.node.data();
+            v.stream_pending = st.pending.data();
+            const auto dim = static_cast<std::size_t>(t.dim);
+            std::vector<double> pt(dim), stored(dim), state(static_cast<std::size_t>(t.factors * (st.levels + 1)));
+            for (int b = 0; b < t.replicates; ++b)
+                for (const uint32_t p : {0u, 1u, 4095u})
+                {
+                    mc::sobol_bridged_gaussians(v, static_cast<uint64_t>(b), p, pt.data(), 1, stored.data(), 1);
+                    const mc::SobolStream s{&v, static_cast<uint64_t>(b), p, state.data(), 1};
+                    for (int d = 0; d < t.n; ++d)
+                        for (int f = 0; f < t.stride; ++f)
+                            ASSERT_EQ(s.draw(d, f), stored[static_cast<std::size_t>(d * t.stride + f)])
+                                << t.n << " dates, point " << p << ", date " << d << ", draw " << f;
+                }
+        };
+        for (const int n : {1, 2, 3, 13, 250, 10700})
+            for (const bool owen : {false, true})
+            {
+                BrownianLayout layout;
+                for (int i = 0; i < n; ++i)
+                    layout.times.push_back((i > 0 ? layout.times.back() : 0.0) + 0.002 * (1 + i % 3));
+                layout.factors = 2;
+                layout.stride = n < 1000 ? 4 : 2;
+                expect_same_draws(mc::sobol_tables(layout.times.size() * layout.stride, 5, 2, layout, true, owen));
+            }
+        BrownianLayout fine, coarse;
+        fine.factors = fine.stride = coarse.factors = coarse.stride = 2;
+        for (int i = 0; i < 301; ++i)
+        {
+            const double t = i > 0 ? coarse.times.back() : 0.0, h = 0.003 * (1 + i % 2);
+            fine.times.push_back(t + 0.4 * h);
+            fine.times.push_back(t + h);
+            coarse.times.push_back(t + h);
+        }
+        const mc::CoupledSobolTables level = mc::coupled_sobol_tables(fine, coarse, {5, 6});
+        expect_same_draws(level.fine);
+        expect_same_draws(level.coarse);
+    }
+
     // ── Sobol under AAD: the GPU's per-path risk code = the tape ──────────
     namespace
     {

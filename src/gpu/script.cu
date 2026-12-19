@@ -3,10 +3,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 
 #include "quantModeling/engines/mc/script_adjoint.hpp"
 #include "quantModeling/engines/mc/script_path_host.hpp"
 #include "quantModeling/engines/mc/sobol_bridge.hpp"
+#include "quantModeling/engines/mc/sobol_stream_host.hpp"
 #include "quantModeling/gpu/script.hpp"
 #include "quantModeling/gpu/kernel_log.hpp"
 #include "quantModeling/scripting/cuda_codegen.hpp"
@@ -324,6 +326,23 @@ namespace quantModeling::gpu
             return (std::max<uint64_t>(n_blocks, 1) + n_launches - 1) / n_launches;
         }
 
+        /// Whether a price request runs its Sobol points' bridge forward
+        /// (issue #754): a long path's gaussians held in scratch leave a
+        /// launch a fraction of the card. The antithetic path would draw
+        /// the point a second time; the principal components need it whole.
+        /// From kStreamDraws draws a path on (32 KB a thread): below, the
+        /// scratch holds no launch under a wave of the card, and the kernels
+        /// stay what they were. The same bits either way; QM_SOBOL_STREAM=0
+        /// keeps the scratch for every path (a test's reference).
+        constexpr int kStreamDraws = 4096;
+
+        bool streams_sobol(const ScriptGpuRequest &req)
+        {
+            const char *on = std::getenv("QM_SOBOL_STREAM");
+            return !(on && std::string(on) == "0") && req.sobol && req.sobol->bridged() && req.sobol->pca.empty() &&
+                   !req.antithetic && !req.stratified && req.sobol->dim >= kStreamDraws;
+        }
+
         struct DrawSetup
         {
             UnitDraws draws;
@@ -335,9 +354,11 @@ namespace quantModeling::gpu
         /// block's Sobol scratch is 2 048 rows, not 256.
         /// `unit_width` (parallel units only, 0: kUnitsPerBlock): the threads
         /// a logical block takes (logical_block_units' width, issue #756).
+        /// `stream`: the kernel is linked to run the bridge forward
+        /// (CudaKernelSpec::sobol_streamed).
         DrawSetup draw_setup(const ScriptGpuRequest &req, const mc::ScriptPathView &v, DeviceArrays &mem, int device,
                              std::size_t other_bytes_per_block = 0, bool parallel_units = false,
-                             std::size_t unit_width = 0)
+                             std::size_t unit_width = 0, bool stream = false)
         {
             const std::size_t threads_per_block =
                 parallel_units ? (unit_width > 0 ? unit_width : static_cast<std::size_t>(LB::kUnitsPerBlock))
@@ -367,6 +388,7 @@ namespace quantModeling::gpu
             }
 
             std::size_t per_block = other_bytes_per_block;
+            std::size_t scratch_per_thread = 0;
             if (req.sobol)
             {
                 const mc::SobolTables &t = *req.sobol;
@@ -384,7 +406,19 @@ namespace quantModeling::gpu
                 sv.inv_sqrt_dt = mem.put(t.inv_sqrt_dt);
                 sv.pca = t.pca.empty() ? nullptr : mem.put(t.pca);
                 s.replicates = static_cast<uint64_t>(std::max(1, t.replicates));
-                per_block += sobol_bytes_per_block(req, threads_per_block);
+                if (stream)
+                {
+                    const mc::SobolStreamTables st = mc::sobol_stream_tables(t);
+                    sv.stream_levels = st.levels;
+                    sv.stream_begin = mem.put(st.begin);
+                    sv.stream_node = mem.put(st.node);
+                    sv.stream_pending = mem.put(st.pending);
+                    s.draws.streamed = true;
+                    scratch_per_thread = static_cast<std::size_t>(t.factors) * static_cast<std::size_t>(st.levels + 1);
+                }
+                else
+                    scratch_per_thread = sobol_rows_per_thread(t) * static_cast<std::size_t>(t.dim);
+                per_block += threads_per_block * scratch_per_thread * sizeof(double);
             }
             if (per_block > 0)
                 s.blocks_per_launch = launch_blocks(device, LB::count(req.n_units) * s.replicates, per_block,
@@ -392,9 +426,7 @@ namespace quantModeling::gpu
             if (req.sobol)
             {
                 s.draws.rows = static_cast<long>(s.blocks_per_launch * threads_per_block);
-                s.draws.scratch = mem.alloc<double>(static_cast<std::size_t>(s.draws.rows) *
-                                                    sobol_rows_per_thread(*req.sobol) *
-                                                    static_cast<std::size_t>(req.sobol->dim));
+                s.draws.scratch = mem.alloc<double>(static_cast<std::size_t>(s.draws.rows) * scratch_per_thread);
             }
             mem.flush();
             return s;
@@ -876,6 +908,7 @@ namespace quantModeling::gpu
             spec.model_kind = static_cast<int>(req.model->kind);
             spec.n_assets = req.model->n_assets;
             spec.sobol = req.sobol != nullptr;
+            spec.sobol_streamed = kernel == PathKernel::Price && streams_sobol(req);
             spec.stratified = req.stratified;
             spec.importance = !req.is_theta.empty();
             spec.antithetic = kernel == PathKernel::Price && req.antithetic;
@@ -970,7 +1003,7 @@ namespace quantModeling::gpu
                 DeviceArrays mem;
                 const mc::ScriptPathView v = device_view(req, mem, device);
                 const detail::StackLimitRestore release_stack;
-                const DrawSetup s = draw_setup(req, v, mem, device, 0, true);
+                const DrawSetup s = draw_setup(req, v, mem, device, 0, true, 0, !risk && streams_sobol(req));
                 detail::PathUnit unit = path_unit(req, mem, v, s.draws, risk);
                 void *fn = k.on(req, device);
                 uint64_t n_units = req.n_units, per_segment = bps;

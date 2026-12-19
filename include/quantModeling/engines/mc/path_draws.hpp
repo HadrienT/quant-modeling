@@ -7,6 +7,7 @@
 #include "quantModeling/engines/mc/logical_blocks.hpp"
 #include "quantModeling/core/platform.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/mc/sobol_bridge.hpp"
 #include "quantModeling/utils/inverse_normal.hpp"
 #include "quantModeling/utils/philox.hpp"
 
@@ -62,6 +63,10 @@ namespace quantModeling::mc
         /// given[j * given_stride], in the model's time order.
         const double *given = nullptr;
         long given_stride = 1;
+        /// The same draws built as they are read (issue #754), not stored:
+        /// for a path that reads each draw once, in time order. view null
+        /// otherwise; at() does not know it.
+        SobolStream stream;
 
         /// Importance sampling (Glasserman §4.6): Brownian factor f < n_theta
         /// gets the drift theta[f], i.e. draw (d, f) is shifted by
@@ -110,6 +115,8 @@ namespace quantModeling::mc
         /// increasing order (each model reads its draws in time order).
         QM_HOST_DEVICE double operator()(int d, int f)
         {
+            if (stream.view)
+                return stream.draw(d, f);
             if (given)
                 return at(d, f);
             const auto j = static_cast<uint32_t>(d * stride + f);

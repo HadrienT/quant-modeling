@@ -61,6 +61,9 @@ namespace quantModeling::gpu::detail
         mc::SobolBridgeView sobol; ///< dim == 0: Philox
         double *scratch = nullptr;
         long rows = 0;
+        /// The point's bridge run forward as the path reads it (issue #754):
+        /// the scratch then holds its pending values only.
+        bool streamed = false;
 
         /// The draws of unit u of replicate `rep` (Philox counter first + u).
         __device__ mc::PathDraws begin(uint64_t rep, uint64_t u, uint64_t first) const
@@ -70,6 +73,11 @@ namespace quantModeling::gpu::detail
             if (sobol.dim > 0)
             {
                 const long row = static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x;
+                if (streamed)
+                {
+                    d.stream = {&sobol, rep, sobol.first_point + static_cast<uint32_t>(u), scratch + row, rows};
+                    return d;
+                }
                 // The raw point is only kept for the principal components;
                 // the bridge and the plain point write the gaussians alone
                 // (issue #707: half the scratch, twice the threads a launch).

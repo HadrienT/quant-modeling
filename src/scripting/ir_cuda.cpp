@@ -638,7 +638,7 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         o << "\n// The request this kernel serves (CudaKernelSpec).\n";
         fn("qm_spec_kind", spec.model_kind);
         fn("qm_spec_n_assets", spec.n_assets);
-        fn("qm_spec_sobol", spec.sobol ? 1 : 0);
+        fn("qm_spec_sobol", spec.sobol ? (spec.sobol_streamed ? 2 : 1) : 0);
         fn("qm_spec_stratified", spec.stratified ? 1 : 0);
         fn("qm_spec_importance", spec.importance ? 1 : 0);
         fn("qm_spec_antithetic", spec.antithetic ? 1 : 0);
