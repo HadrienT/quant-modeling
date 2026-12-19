@@ -1721,7 +1721,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   valeur est haute. C'est une limite du modèle, pas une bonne nouvelle : le
   wrong-way risk d'une position collatéralisée est un **saut au défaut**.
 - **Ce que $b$ ne touche pas** : FCA, FBA, MVA, KVA gardent la courbe de
-  survie de marché ; pas d'allocation d'Euler sous wrong-way risk.
+  survie de marché ; pas d'allocation d'Euler sous wrong-way risk (done since,
+  2026-12-19, § « #154 C4 » at the end).
 
 ### 14.10 Lot X5b : la SIMM, aujourd'hui et sur chaque chemin
 
@@ -2933,7 +2934,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau |
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
 | C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre |
-| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage |
+| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done for `xva_report` (2026-12-19)**, § « #154 C4 » below; the reduction `simulate_netting_set` (CPU and card) keeps errors conditional on a(t) and no Euler share |
 | C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$ |
 | C6 | Estimer $b$ sur l'historique | voir D3 |
 
@@ -2999,5 +3000,19 @@ g_β = Σ D sign(μ̂) φ, g_γ = Σ_{σ̂² > 0} D z φ / (2σ̂), g_a = (1/N) 
 
 
 **One host round trip a date (#753, 2026-12-17).** The search's steps moved to card 0: `wrong_way_fold_kernel` folds each pass's partials in the host's block order, card by card, and takes the step (bracket check and start after the first pass, Newton kept in the bracket after the others); a date's Newton passes are queued in rounds of eight that do nothing once every subset is solved, and the host reads the search's state once a round. The bench's 198 dates take 198 host reads (counted), against ~1 200 synchronous passes before. The second card's partials and card 0's parameters go through mapped pinned host memory by DMA queued on each card's stream: the two V100s have no peer access (`nvidia-smi topo`: SYS, peer-to-peer not supported), and a first version with `cudaMemcpyPeerAsync`, which the driver stages through a host buffer, took 0.245 s on two cards. Same bits on one card or two and run after run; a(t) against the CPU unchanged (3.1e-13 to 4.6e-12 relative). Quiet cards: 0.229-0.235 s on one V100 (0.233 before), 0.201-0.204 s on two (0.164 before: the cards' event chain per pass costs more than the host fold of two partial arrays did when nothing else runs). The shared-card case, which this change is for, was not measured (loading the production cards on purpose was declined); memcheck clean.
-**Not done.** Routing the API through it (step 7): every `/xva` request carries the capital inputs (KVA, step 6, not on the card), the uncollateralised report and the historical risk simulation, so no request fits the on-card path yet and the API still runs the cube and `xva_report` (`device` / `device_note` unchanged); no displayed number moves. C4 (the calibration's noise in the CVA's error, Euler allocation under wrong-way risk) and C5 stay open.
+**Not done.** Routing the API through it (step 7): every `/xva` request carries the capital inputs (KVA, step 6, not on the card), the uncollateralised report and the historical risk simulation, so no request fits the on-card path yet and the API still runs the cube and `xva_report` (`device` / `device_note` unchanged); no displayed number moves. C5 stays open; C4 is done in `xva_report` only (next section).
+
+### § #154 C4 — the calibration's noise and the Euler allocation under wrong-way risk (2026-12-19)
+
+**Problem.** a(t) is solved on the paths the CVA is averaged on (mean_p q_i(p) = S(t_i), date after date), but the error was the dispersion of the path losses with a(t) taken as known. Measured over 24 seeds at 2 000 paths on a payer and a receiver swap, b = ±0.1, with and without a CSA, 28 figures (CVA, DVA, each trade's stand-alone, incremental and marginal CVA): dispersion over reported error from 0.35 to 1.97, 10 figures outside the band [0.56, 1.44] (three sampling standard deviations of a dispersion over 24 seeds). For b < 0 without a CSA the displayed error was half the real one; under a CSA nearly three times too large, the calibration cancelling noise that moves with the level of the survival.
+
+**The influence.** The delta method (Glasserman 2003 §4.1.4 eq. 4.26), as for P1. With L_p the path's loss, d_i = ∂L_p/∂q_i, h_i = λ_i Δt_i and y_i the multiplier of the constraint at date i, path p's share is L_p − Σ_i y_i (q_i(p) − S(t_i)), and stationarity in every a_i gives, backward from w_{n+1} = 0,
+
+  y_i = Σ_p (d_i q_i + w_{i+1}) h_i / Σ_p q_i h_i,  w_i = (d_i − y_i) q_i + w_{i+1}.
+
+One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is also ∂CVA/∂S(t_i) through a(t): a bump of the counterparty's curve with a(t) solved again moves the mean by Σ y_i ΔS(t_i), to 1e-6 (`WrongWayRisk.TheCalibrationsMultipliersAreTheDerivativesToTheMarketSurvival`). The shares have no mean (the calibration holds on the sample), so **no value moves**: of the 1.9 million figures dumped at %.17g against the base only the wrong-way errors differ, and the marginal CVA that was NaN. After: 0.68 to 1.26, every figure inside the band (`WrongWayRiskLong.TheErrorsHoldTheCalibrationsNoiseBetweenSeeds`; the CI runs the two worst cases at 500 paths).
+
+**The allocation.** Gregory §15.2.2: the marginal exposure is the derivative with respect to the trade's weight, and the shares add up. Under wrong-way risk without a CSA, trade j's is −LGD Σ_i E[D v_j 1{V > 0} S_I(t_{i−1}) (q_{i−1} − q_i)], the default probability of each scenario that of the whole set and held while the weight moves. It adds up to the CVA exactly and tends to the independent share as b → 0 (`WrongWayRisk.TheMarginalCvasAddUpToTheCva`). Moving the hazard with the weight too would not add up: b is per unit of currency, so the CVA is homogeneous of degree one in the trades and 1/b together, and those derivatives sum to CVA + b ∂CVA/∂b. Still none under a CSA (§15.2.2, note 5).
+
+**Not covered.** `simulate_netting_set` (CPU and card) keeps the errors conditional on a(t) (`XvaInputs::hazard_noise_in_errors = false` reproduces them) and returns no Euler share; the API does not route wrong-way requests through it yet (#281 step 7).
 

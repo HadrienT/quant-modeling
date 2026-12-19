@@ -9205,7 +9205,7 @@ export interface components {
             kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "cashflow";
             /**
              * Marginal Cva
-             * @description Euler share of the CVA; none under a CSA
+             * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
              */
             marginal_cva: number | null;
             /**

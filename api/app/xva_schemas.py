@@ -226,7 +226,8 @@ class XvaTrade(BaseModel):
     standalone_cva: float
     incremental_cva: float
     marginal_cva: Optional[float] = Field(
-        description="Euler share of the CVA; none under a CSA"
+        description="Euler share of the CVA (under wrong-way risk, with each "
+        "scenario's default probability held); none under a CSA"
     )
     standalone_cva_error: float = Field(
         description="Monte-Carlo standard error of the stand-alone CVA, path by path"

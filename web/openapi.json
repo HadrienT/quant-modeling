@@ -18059,7 +18059,7 @@
                 "type": "null"
               }
             ],
-            "description": "Euler share of the CVA; none under a CSA",
+            "description": "Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA",
             "title": "Marginal Cva"
           },
           "marginal_cva_error": {

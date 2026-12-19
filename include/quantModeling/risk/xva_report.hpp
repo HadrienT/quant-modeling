@@ -68,6 +68,16 @@ namespace quantModeling
          * keep the market survival curve.
          */
         Real wrong_way_b = 0.0;
+        /**
+         * @brief Whether the errors of the CVA, the DVA and the trades'
+         *        shares under wrong-way risk hold the noise of the
+         *        calibration of a(t), which is solved on the same paths
+         *        (hazard_calibration_influence(), #154 C4). false leaves
+         *        them conditional on the calibrated a(t), the errors
+         *        HullWhiteExposureEngine::simulate_netting_set reports. The
+         *        values do not depend on it.
+         */
+        bool hazard_noise_in_errors = true;
 
         // ── Margin and capital (lot X5) ─────────────────────────────────
 
@@ -124,8 +134,19 @@ namespace quantModeling
          *        netting set's CVA, the shares adding up to it exactly.
          *        NaN under a CSA: with a threshold or a minimum transfer
          *        amount the exposure is no longer homogeneous in the trades
-         *        and no exact allocation exists. NaN under wrong-way risk
-         *        too: the hazard depends on the value of the whole set.
+         *        and no exact allocation exists (Gregory, The xVA Challenge,
+         *        §15.2.2, note 5).
+         *
+         * It is the derivative of the exposure with respect to the trade's
+         * weight (§15.2.2), -LGD Σ_i E[D v_j 1{V > 0} PD_i], PD_i the
+         * first-to-default probability of the period. Under wrong-way risk
+         * PD_i is the path's own, λ = exp(a + b V) with V the whole set
+         * (#154 C4): the weight is moved with the counterparty's default
+         * probability of each scenario held, which is what keeps the shares
+         * adding up to the CVA. Moving the hazard with the weight as well
+         * would not: b is per unit of currency, so the CVA is homogeneous of
+         * degree one in the trades and 1/b together, and those derivatives
+         * add up to CVA + b ∂CVA/∂b.
          */
         Real marginal_cva = 0.0;
         /**
@@ -136,8 +157,9 @@ namespace quantModeling
          *        one is the error of the paired difference, path by path,
          *        not of two independent estimates. Under initial margin they
          *        are conditional on each subset's margin model, like the
-         *        MVA's. NaN where the value is (the marginal CVA under a CSA
-         *        or wrong-way risk).
+         *        MVA's; under wrong-way risk they hold the calibration's
+         *        noise (XvaInputs::hazard_noise_in_errors). NaN where the
+         *        value is (the marginal CVA under a CSA).
          */
         Real standalone_cva_error = std::numeric_limits<Real>::quiet_NaN();
         Real incremental_cva_error = std::numeric_limits<Real>::quiet_NaN();

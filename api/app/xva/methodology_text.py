@@ -139,6 +139,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "then the move of the value over ten days, which is no larger where "
             "the value is high. Funding, margin and capital adjustments keep the "
             "market survival curve.",
+            "Solving a(t) on the simulated scenarios adds noise of its own, and "
+            "cancels some: the standard errors shown count it, scenario by "
+            "scenario.",
         ],
     ),
     (
@@ -283,7 +286,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "of the netting set minus its CVA without the trade — the price to charge "
             "for adding it, positive when the trade reduces the risk. Marginal CVA: "
             "the Euler allocation, the trade's value on the paths where the netting "
-            "set is positive; the shares add up to the total. There is no exact "
+            "set is positive; the shares add up to the total. Under wrong-way risk "
+            "the default probability of each scenario, that of the whole set, is "
+            "held while the trade's size moves, so the shares still add up. There is no exact "
             "allocation under a CSA with a threshold or a minimum transfer amount.",
         ],
     ),
