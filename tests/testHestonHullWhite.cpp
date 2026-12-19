@@ -654,6 +654,66 @@ namespace quantModeling
         }
     }
 
+    TEST(HestonHullWhite, CalibrationRouteMatchesTheModelAtSpysFittedParameters)
+    {
+        // Issue 746 item 2, as the maintainer restated #714's SPY criterion on
+        // 2026-12-17: at the fitted parameters, what the calibration prices
+        // with minus the Monte-Carlo model is under 1 paired standard error
+        // + 1 bp of implied vol. SPY's stored surface of 2026-12-16 fitted by
+        // the exact route (issue 769), a = 0.03, sigma_r = 1 %, its historical
+        // rho_{S,r}, at rho_{v,r} = 0 and -0.29; the strikes are the fit's
+        // own at the expiries next to 1 and 2 years. The Monte Carlo is
+        // Rao-Blackwellised on the fit's flat curve. H1-HW's linear extension
+        // (issue 714), the calibration's route before, is printed beside: at
+        // 2^21 paths it misses the criterion on two of these cells, by up to
+        // 2.0 bp for a standard error of 0.07, where the exact route is
+        // within 0.15 bp (WP 34 "§ #746 item 2").
+        struct Fit
+        {
+            double rho_vr;
+            HestonParams h;
+        };
+        struct Expiry
+        {
+            double T;
+            std::vector<double> moneyness;
+        };
+        const double rate = 0.0497, dividend = 0.0107, rho_sr = 0.2765;
+        for (const Fit &fit : {Fit{0.0, {0.048372, 3.12039, 0.057771, 1.13706, -0.74504}},
+                               Fit{-0.29, {0.048362, 3.21547, 0.057545, 1.14988, -0.74060}}})
+        {
+            auto spec = hybrid(rho_sr, fit.rho_vr, fit.h.xi, 0.01);
+            spec.heston = fit.h;
+            spec.dividend = dividend;
+            spec.hw_mean_reversion = 0.03;
+            spec.max_dt = 1.0 / 96;
+            spec.curve_dfs.clear();
+            for (const double t : spec.curve_times)
+                spec.curve_dfs.push_back(std::exp(-rate * t));
+            const HullWhiteRatesForEquity rates{0.03, 0.01, rho_sr, fit.rho_vr};
+            for (const Expiry &e : {Expiry{0.925, {0.684, 0.827, 1.0, 1.1, 1.209, 1.330}},
+                                    Expiry{2.0, {0.577, 0.760, 1.0, 1.147, 1.316, 1.510}}})
+            {
+                const double P = std::exp(-rate * e.T), F = spec.spot * std::exp((rate - dividend) * e.T);
+                for (const double m : e.moneyness)
+                {
+                    const double K = m * F;
+                    const bool call = K >= F;
+                    const Estimate mc = conditional_price(spec, e.T, K, call, kPathsH1, 46);
+                    const double iv = black76_implied_vol(call ? mc.mean : mc.mean + P * (F - K), F, K, e.T, P);
+                    const double se = 1e4 * mc.se / black76_vega(F, K, e.T, iv, P);
+                    const double exact =
+                        1e4 * (black76_implied_vol(hhw_exact_cos_prices(F, {K}, e.T, P, fit.h, rates, true)[0], F, K, e.T, P) - iv);
+                    const double linear =
+                        1e4 * (black76_implied_vol(h1linear_hw_cos_prices(F, {K}, e.T, P, fit.h, rates, true)[0], F, K, e.T, P) - iv);
+                    std::cout << "[hhw] SPY rho_vr " << fit.rho_vr << " T " << e.T << " K/F " << m << ": exact - MC " << exact
+                              << " bp, linear - MC " << linear << " bp (se " << se << ")\n";
+                    EXPECT_LT(std::abs(exact), se + 1.0) << "rho_vr=" << fit.rho_vr << " T=" << e.T << " K/F=" << m;
+                }
+            }
+        }
+    }
+
     TEST(HestonHullWhite, H2HwRemovesH1HwsHighStrikeBiasAtHighEquityRatesCorrelation)
     {
         // Grzelak & Oosterlee 2011, section 4.3 and Table 4.1 (kappa 1.2,

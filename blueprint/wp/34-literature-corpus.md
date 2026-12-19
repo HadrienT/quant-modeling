@@ -1077,3 +1077,25 @@ small, as expected; it is the regime of the old warning that changes.
 **To time on a quiet machine**: `build/qm_heston_hull_white_h2 cost 18 1` (per maturity and per
 surface, every route) and `build/qm_heston_hull_white_h2 fit 18 1 <dumped surface>` (the whole
 calibration), also under `taskset -c 0,1` for the API container's two CPUs.
+
+## § #746 item 2 The calibration against the model at SPY's fit (2026-12-19)
+
+**Status:** *Done*. The criterion that replaces #714's (maintainer, 2026-12-17): **at the fitted
+parameters, the calibration's price minus the Monte-Carlo model's is under 1 paired standard error +
+1 bp of implied vol.** Held by `CalibrationRouteMatchesTheModelAtSpysFittedParameters`.
+
+**The exact route meets it; the linear stand-in did not**, contrary to what the decision assumed (2.2 bp at
+T = 2 is over 1 s.e. + 1 bp). SPY's surface of 2026-12-16 fitted by the exact route, Rao-Blackwellised
+Monte Carlo at dt = 1/96, 2^21 paths, six strikes per expiry, errors in bp:
+
+| rho_{v,r} | T | s.e. | exact | linear | linear, cells over |
+|---|---|---|---|---|---|
+| 0 | 0.925 | 0.10-0.44 | -0.5 to +0.1 | -0.7 to +1.0 | 0 |
+| 0 | 2 | 0.07-0.40 | -0.5 to +0.1 | -1.0 to +2.05 | 1 (K/F 1.316, s.e. 0.07) |
+| -0.29 | 0.925 | 0.09-0.43 | -0.4 to +0.2 | -0.7 to +0.8 | 0 |
+| -0.29 | 2 | 0.06-0.40 | -0.5 to +0.1 | -1.1 to +1.24 | 1 (K/F 1.147, s.e. 0.15) |
+
+Above the forward, where the standard error is 0.06 to 0.15 bp, the exact route is within 0.15 bp. At
+each route's own fit against the plain Monte Carlo (four seeds of 2^18 paths, s.e. 0.4 to 1.5 bp, 16 cells per
+rho_{v,r}), the linear stand-in is over on 4 and 2 cells; the exact route on one each, K/F 1.33 at T = 0.925
+(+2.6 and +2.3 bp for a s.e. of 1.2 and 1.1), the plain run's noise: +0.08 and +0.04 (0.10) above.
