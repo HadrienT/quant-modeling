@@ -44,6 +44,10 @@ namespace quantModeling
         /// has. The page's price and greeks runs share one fit.
         static constexpr int kVolDegree = 4;
         static constexpr int kVolPilotPaths = 50000;
+
+        /// The disjoint parts of the pilot the rule is also fitted on, to
+        /// measure what its own noise does to the greeks (issue #790).
+        static constexpr std::size_t kErrorGroups = 8;
     };
 
     struct LsmReport
@@ -96,11 +100,17 @@ namespace quantModeling
     /// `pool`: the pilot's paths on its threads (WP 26 §17), each path
     /// its own draws and slot, so the rule is the same bits on any number
     /// of threads; the regression stays on the caller.
+    /// `group_rules`: also the rules fitted on kErrorGroups disjoint parts of
+    /// the same pilot, for add_exercise_rule_error(); empty when no pilot path
+    /// reached an exercise date.
     inline LsmReport fit_exercise_policy(ScriptedProduct<Real> &product, ISimulationModel<Real> &model,
                                          int pricing_paths, std::uint64_t seed, const LsmSettings &settings = {},
-                                         ThreadPool *pool = nullptr)
+                                         ThreadPool *pool = nullptr,
+                                         std::vector<scripting::ExercisePolicy> *group_rules = nullptr)
     {
         LsmReport report;
+        if (group_rules)
+            group_rules->clear();
         if (!product.has_exercise())
             return report;
         const bool on_stochastic_vol =
@@ -208,101 +218,152 @@ namespace quantModeling
                                                                          : 2;
         report.degree = degree;
 
-        scripting::ExercisePolicy policy;
-        policy.issuer = product.issuer_exercise();
-        std::vector<double> Y = never;
-
         const std::size_t n_basis = scripting::monomials(report.regressors, degree).size();
-        std::vector<char> changes;
-        std::vector<double> fit_rows, fit_gains;
-        for (std::size_t e = n_events; e-- > 0;)
+        // The induction on one pilot path in `stride`, from `offset` on (1, 0:
+        // all of them). `dates` takes the report of each date, when asked for.
+        const auto induct = [&](std::size_t offset, std::size_t stride, std::vector<LsmReport::Date> *dates)
         {
-            const std::size_t first = begin[e], count = begin[e + 1] - first;
-            if (count == 0)
-                continue;
-            const std::uint32_t *path_of = member_path.data() + first;
-            const double *exercised_at = member_exercised.data() + first;
-            const auto regressors = [&](std::size_t m) -> const double *
-            { return member_regressors.data() + (first + m) * n; };
-            // "In the money" (Longstaff & Schwartz), for any script:
-            // exercising now changes the path's value. Where it does not,
-            // the gain is never - Y, <= 0 for the holder (continuing under
-            // the best rule is worth at least never exercising) and >= 0 for
-            // the issuer (at most never calling): those paths do not
-            // exercise, and fitting them only bends the polynomial where the
-            // decision is made (issue #228 for the holder; for the issuer,
-            // issue #639: fitted on every path, its rule left 0.08 to 0.33
-            // on Longstaff & Schwartz's Bermudan puts). Too few such paths
-            // for the basis: all of them.
-            changes.resize(count);
-            std::size_t in_money = 0;
-            for (std::size_t m = 0; m < count; ++m)
+            scripting::ExercisePolicy policy;
+            policy.issuer = product.issuer_exercise();
+            std::vector<double> Y = never;
+            std::vector<char> changes;
+            std::vector<std::size_t> members;
+            std::vector<double> fit_rows, fit_gains;
+            for (std::size_t e = n_events; e-- > 0;)
             {
-                const double ex = exercised_at[m], nv = never[path_of[m]];
-                changes[m] = std::abs(ex - nv) > 1e-12 * std::max({1.0, std::abs(ex), std::abs(nv)});
-                in_money += changes[m] ? 1 : 0;
-            }
-            const bool restrict = in_money >= 2 * n_basis && in_money < count;
-            // The fitted rows packed row-major.
-            fit_rows.clear();
-            fit_gains.clear();
-            for (std::size_t m = 0; m < count; ++m)
-                if (!restrict || changes[m])
-                {
-                    fit_rows.insert(fit_rows.end(), regressors(m), regressors(m) + n);
-                    fit_gains.push_back(exercised_at[m] - Y[path_of[m]]);
-                }
-            scripting::ExerciseRegression reg =
-                scripting::fit_exercise_regression(fit_rows.data(), fit_gains.size(), n, fit_gains.data(), degree);
-            if (restrict)
-            {
-                // The box the rule may exercise in: the in-the-money paths'
-                // regressors, unbounded on a side where no other path lies.
-                reg.lo.assign(n, std::numeric_limits<double>::infinity());
-                reg.hi.assign(n, -std::numeric_limits<double>::infinity());
-                for (std::size_t row = 0; row < fit_gains.size(); ++row)
-                    for (std::size_t i = 0; i < n; ++i)
-                    {
-                        reg.lo[i] = std::min(reg.lo[i], fit_rows[row * n + i]);
-                        reg.hi[i] = std::max(reg.hi[i], fit_rows[row * n + i]);
-                    }
-                std::vector<char> below(n, 0), above(n, 0);
+                members.clear();
+                for (std::size_t m = begin[e]; m < begin[e + 1]; ++m)
+                    if (stride == 1 || member_path[m] % stride == offset)
+                        members.push_back(m);
+                const std::size_t count = members.size();
+                if (count == 0)
+                    continue;
+                const auto path_of = [&](std::size_t m)
+                { return member_path[members[m]]; };
+                const auto exercised_at = [&](std::size_t m)
+                { return member_exercised[members[m]]; };
+                const auto regressors = [&](std::size_t m) -> const double *
+                { return member_regressors.data() + members[m] * n; };
+                // "In the money" (Longstaff & Schwartz), for any script:
+                // exercising now changes the path's value. Where it does not,
+                // the gain is never - Y, <= 0 for the holder (continuing under
+                // the best rule is worth at least never exercising) and >= 0 for
+                // the issuer (at most never calling): those paths do not
+                // exercise, and fitting them only bends the polynomial where the
+                // decision is made (issue #228 for the holder; for the issuer,
+                // issue #639: fitted on every path, its rule left 0.08 to 0.33
+                // on Longstaff & Schwartz's Bermudan puts). Too few such paths
+                // for the basis: all of them.
+                changes.resize(count);
+                std::size_t in_money = 0;
                 for (std::size_t m = 0; m < count; ++m)
-                    if (!changes[m])
+                {
+                    const double ex = exercised_at(m), nv = never[path_of(m)];
+                    changes[m] = std::abs(ex - nv) > 1e-12 * std::max({1.0, std::abs(ex), std::abs(nv)});
+                    in_money += changes[m] ? 1 : 0;
+                }
+                const bool restrict = in_money >= 2 * n_basis && in_money < count;
+                // The fitted rows packed row-major.
+                fit_rows.clear();
+                fit_gains.clear();
+                for (std::size_t m = 0; m < count; ++m)
+                    if (!restrict || changes[m])
+                    {
+                        fit_rows.insert(fit_rows.end(), regressors(m), regressors(m) + n);
+                        fit_gains.push_back(exercised_at(m) - Y[path_of(m)]);
+                    }
+                scripting::ExerciseRegression reg =
+                    scripting::fit_exercise_regression(fit_rows.data(), fit_gains.size(), n, fit_gains.data(), degree);
+                if (restrict)
+                {
+                    // The box the rule may exercise in: the in-the-money paths'
+                    // regressors, unbounded on a side where no other path lies.
+                    reg.lo.assign(n, std::numeric_limits<double>::infinity());
+                    reg.hi.assign(n, -std::numeric_limits<double>::infinity());
+                    for (std::size_t row = 0; row < fit_gains.size(); ++row)
                         for (std::size_t i = 0; i < n; ++i)
                         {
-                            if (regressors(m)[i] < reg.lo[i])
-                                below[i] = 1;
-                            if (regressors(m)[i] > reg.hi[i])
-                                above[i] = 1;
+                            reg.lo[i] = std::min(reg.lo[i], fit_rows[row * n + i]);
+                            reg.hi[i] = std::max(reg.hi[i], fit_rows[row * n + i]);
                         }
-                for (std::size_t i = 0; i < n; ++i)
-                {
-                    if (!below[i])
-                        reg.lo[i] = -std::numeric_limits<double>::infinity();
-                    if (!above[i])
-                        reg.hi[i] = std::numeric_limits<double>::infinity();
+                    std::vector<char> below(n, 0), above(n, 0);
+                    for (std::size_t m = 0; m < count; ++m)
+                        if (!changes[m])
+                            for (std::size_t i = 0; i < n; ++i)
+                            {
+                                if (regressors(m)[i] < reg.lo[i])
+                                    below[i] = 1;
+                                if (regressors(m)[i] > reg.hi[i])
+                                    above[i] = 1;
+                            }
+                    for (std::size_t i = 0; i < n; ++i)
+                    {
+                        if (!below[i])
+                            reg.lo[i] = -std::numeric_limits<double>::infinity();
+                        if (!above[i])
+                            reg.hi[i] = std::numeric_limits<double>::infinity();
+                    }
                 }
-            }
-            int exercised = 0;
-            for (std::size_t m = 0; m < count; ++m)
-            {
-                if (restrict && !changes[m])
-                    continue; // calling or exercising changes nothing there
-                const double g = reg.gain(regressors(m), n);
-                if (policy.issuer ? g < 0.0 : g > 0.0)
+                int exercised = 0;
+                for (std::size_t m = 0; m < count; ++m)
                 {
-                    Y[path_of[m]] = exercised_at[m];
-                    ++exercised;
+                    if (restrict && !changes[m])
+                        continue; // calling or exercising changes nothing there
+                    const double g = reg.gain(regressors(m), n);
+                    if (policy.issuer ? g < 0.0 : g > 0.0)
+                    {
+                        Y[path_of(m)] = exercised_at(m);
+                        ++exercised;
+                    }
                 }
+                policy.by_event[e] = reg;
+                if (dates)
+                    dates->push_back(
+                        {e, static_cast<int>(count), static_cast<double>(exercised) / static_cast<double>(count)});
             }
-            policy.by_event[e] = reg;
-            report.dates.push_back(
-                {e, static_cast<int>(count), static_cast<double>(exercised) / static_cast<double>(count)});
+            return policy;
+        };
+        scripting::ExercisePolicy policy = induct(0, 1, &report.dates);
+        if (group_rules)
+        {
+            group_rules->resize(LsmSettings::kErrorGroups);
+            run_in_chunks(parallel ? pool : nullptr, group_rules->size(), 1,
+                          [&](std::size_t first, std::size_t last)
+                          {
+                              for (std::size_t g = first; g < last; ++g)
+                                  (*group_rules)[g] = induct(g, LsmSettings::kErrorGroups, nullptr);
+                          });
         }
         std::reverse(report.dates.begin(), report.dates.end());
         product.set_exercise_policy(std::move(policy));
         return report;
+    }
+
+    /**
+     * @brief Add the exercise rule's own noise to the errors of risks computed
+     *        with the rule held fixed (issue #790, WP 16 §16).
+     *
+     * The price is flat around the best rule; a pathwise greek is not, and the
+     * rule is itself estimated. `group_risks` holds the same risks under the
+     * rules of G disjoint parts of the pilot, on common pricing paths. A rule
+     * fitted on G times as many paths has a variance G times smaller, so the
+     * rule's part is their sample variance over G (the method of random
+     * groups); it is independent of the pricing's, and the two add.
+     */
+    inline void add_exercise_rule_error(std::vector<Real> &std_errors, const std::vector<std::vector<Real>> &group_risks)
+    {
+        const std::size_t G = group_risks.size();
+        if (G < 2)
+            throw InvalidInput("the exercise rule's error needs two groups or more");
+        for (std::size_t k = 0; k < std_errors.size(); ++k)
+        {
+            double mean = 0.0, sum2 = 0.0;
+            for (const std::vector<Real> &risks : group_risks)
+                mean += risks.at(k) / static_cast<double>(G);
+            for (const std::vector<Real> &risks : group_risks)
+                sum2 += (risks[k] - mean) * (risks[k] - mean);
+            std_errors[k] = std::sqrt(std_errors[k] * std_errors[k] + sum2 / static_cast<double>((G - 1) * G));
+        }
     }
 
 } // namespace quantModeling

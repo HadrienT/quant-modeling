@@ -1149,6 +1149,41 @@ Set aside: factorising the dates' regressions in parallel (they do not depend
 on each other), same bits, gains 4 % of a fit on two cores. A fit is 60 % paths
 and script, 17 % packing, 14 % factorisations (SLV at 252 steps a year, two cores).
 
+**The rule's noise in the greeks' errors** (2026-12-19, issue #790). The
+pathwise greeks are computed with the rule held fixed, and so was their error.
+But the rule is estimated too. The price is flat around the best rule, the
+pathwise delta is not. SPY's daily put of the page, standard deviation of the
+delta over ten seeds:
+
+| | Pricing seeds, one rule | Ten rules, one pricing seed | Both (the page) | Error shown before |
+|---|---|---|---|---|
+| SLV | 0.0008 | 0.0030 | 0.0027 | 0.0012 |
+| Heston | 0.0009 | 0.0025 | 0.0030 | 0.0011 |
+
+The rule is now also fitted on eight disjoint parts of the same pilot, and the
+risks computed under each on an eighth of the paths, common to all. A rule
+fitted on eight times as many paths has an eighth of the variance, so the
+rule's part is the groups' variance over eight, added to the pricing's
+(`add_exercise_rule_error`). The price, its error and every risk keep their
+values. Ten other seeds, root mean square of the error shown:
+
+| Delta | Spread over seeds | Shown, rule held | Shown, rule counted |
+|---|---|---|---|
+| SLV | 0.0030 | 0.0013 | 0.0029 |
+| Heston | 0.0025 | 0.0010 | 0.0029 |
+
+Over the 52 Heston risks, the median ratio of the spread to the error goes
+from 5.4 to 0.9. The one-year pillars' error is now 1.6 to 2.6 times too
+large (an eighth of the pilot bends their last dates' rules more than
+in proportion). One request's estimate rests on eight groups and is itself
+known to about 27 %. On a weekly Bermudan put under Black-Scholes, where 400
+seeds are cheap, the ratio is 1.09, 1.08 and 0.97 at 8,000, 20,000 and 50,000
+paths, against 1.66, 1.72 and 1.58 with the rule held. The variance parameters' risks below Feller come from
+bumped prices, whose error already agreed with their spread: unchanged.
+
+Cost, warm, two pinned cores: SLV 10.7 to 12.7 s, Heston 5.1 to 6.0 s. This
+reports the noise; it does not lower it. A larger pilot would (#782).
+
 **What remains.** The price stays about 0.2 under the PDE (0.20 weekly, 0.22 daily),
 0.4 % of it, more than the simulation's error: the bias of an estimated rule, always low. It is
 the size Herrera & Paulot (2014, arXiv 1404.1180, §4.2) report for
@@ -1168,4 +1203,4 @@ Each seed-1 request is within two of its standard errors (0.11 to 0.18) of the
 PDE; the mean of three shows the bias, 0.3 to 0.4.
 
 Tests: `tests/testScriptVol.cpp`, `tests/gpu/testGpuVol.cpp`,
-`api/tests/test_shared_exercise_rule.py`.
+`api/tests/test_shared_exercise_rule.py`, `tests/testLsm.cpp` (`LsmRuleError`).

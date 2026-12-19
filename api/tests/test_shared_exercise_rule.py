@@ -69,6 +69,46 @@ def test_price_and_greeks_hold_the_same_rule(store, monkeypatch, model):  # noqa
     assert own["greeks"]["delta"] != both.greeks.delta
 
 
+@pytest.mark.parametrize("model", ["heston", "slv"])
+def test_the_greeks_errors_count_the_rules_own_noise(
+    store, monkeypatch, model  # noqa: F811
+):
+    """#790: the same values, each pathwise error at least what it was with the
+    rule held fixed, and the delta's larger."""
+    engine = ps.qm.price_script
+    shown = _price(model)
+    assert "errors include the rule's own" in "".join(
+        _greeks_diagnostics(engine, monkeypatch, model)
+    )
+    monkeypatch.setattr(
+        ps.qm,
+        "price_script",
+        lambda *args, **kw: engine(*args, **{**kw, "exercise_rule_error": False}),
+    )
+    held = _price(model)
+    assert (shown.npv, shown.mc_std_error) == (held.npv, held.mc_std_error)
+    assert [(r.label, r.value) for r in shown.risks] == [
+        (r.label, r.value) for r in held.risks
+    ]
+    for with_rule, without in zip(shown.risks, held.risks):
+        assert with_rule.std_error >= without.std_error
+    assert shown.greeks.delta_std_error > held.greeks.delta_std_error
+
+
+def _greeks_diagnostics(engine, monkeypatch, model):
+    seen = []
+
+    def spy(*args, **kw):
+        out = engine(*args, **kw)
+        seen.append(out["diagnostics"])
+        return out
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ps.qm, "price_script", spy)
+        _price(model)
+    return seen
+
+
 def test_an_unknown_scheme_for_the_rule_is_refused():
     with pytest.raises(Exception, match="exercise_variance_scheme"):
         ps.qm.price_script(

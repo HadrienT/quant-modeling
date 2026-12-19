@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <future>
 #include <map>
 #include <tuple>
 #include <memory>
@@ -216,6 +217,9 @@ struct FittedExerciseRule
 {
     quantModeling::scripting::ExercisePolicy policy;
     std::string note;
+    /// The rules of the pilot's disjoint parts (fit_exercise_policy), for the
+    /// rule's share of the greeks' errors.
+    std::vector<quantModeling::scripting::ExercisePolicy> groups;
 };
 
 static py::dict price_script(const std::string &script, double spot, double rate,
@@ -263,7 +267,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              const std::vector<double> &carry_dfs, bool milstein_before_dates,
                              bool second_order_jumps_measured,
                              const std::shared_ptr<FittedExerciseRule> &exercise_rule,
-                             bool return_exercise_rule, const std::string &exercise_variance_scheme)
+                             bool return_exercise_rule, const std::string &exercise_variance_scheme,
+                             bool exercise_rule_error)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -483,11 +488,14 @@ static py::dict price_script(const std::string &script, double spot, double rate
         // vanishes, the envelope argument). The bumped variance risks
         // (#311) keep it too.
         std::optional<scripting::ExercisePolicy> policy;
+        std::vector<scripting::ExercisePolicy> group_rules;
         {
             py::gil_scoped_release release;
             if (exercise_rule)
             {
                 policy = exercise_rule->policy;
+                if (exercise_rule_error)
+                    group_rules = exercise_rule->groups;
                 lsm_note = exercise_rule->note + ", shared with the price run";
             }
             else
@@ -510,11 +518,17 @@ static py::dict price_script(const std::string &script, double spot, double rate
                     if (pilot_workers > 0)
                         pilot_pool.start_on_demand(pilot_workers);
                     lsm_note = " | " + fit_exercise_policy(probe, *m, paths, seed_value, {},
-                                                           pilot_workers > 0 ? &pilot_pool : nullptr)
+                                                           pilot_workers > 0 ? &pilot_pool : nullptr,
+                                                           exercise_rule_error ? &group_rules : nullptr)
                                            .note();
                     policy = probe.exercise_policy();
                 }
             }
+            // The risks under each group's rule: an eighth of the paths each,
+            // so one more run's worth in all.
+            std::vector<std::vector<Real>> group_risks;
+            const std::size_t group_paths =
+                std::max<std::size_t>(static_cast<std::size_t>(paths) / LsmSettings::kErrorGroups, 1);
             // Multilevel (WP 26 §10.2): the price and its risks from the
             // same levels, on the GPU's per-path adjoint. Otherwise the
             // plain engine below, saying why.
@@ -585,13 +599,57 @@ static py::dict price_script(const std::string &script, double spot, double rate
                     threads > 0 ? threads - 1 : std::min<std::size_t>(available_cpus(), 16) - 1;
                 if (aad_workers > 0)
                     aad_pool.start_on_demand(aad_workers);
-                aad_res = simulate_aad(product, *sim_model, static_cast<std::size_t>(paths),
-                                       seed_value, first_aad_payoff,
-                                       rng == "philox" ? RngKind::Philox : RngKind::Pcg32, aad_sampler,
-                                       nullptr, aad_workers > 0 ? &aad_pool : nullptr);
+                const auto run = [&](std::size_t n)
+                {
+                    return simulate_aad(product, *sim_model, n, seed_value, first_aad_payoff,
+                                        rng == "philox" ? RngKind::Philox : RngKind::Pcg32, aad_sampler,
+                                        nullptr, aad_workers > 0 ? &aad_pool : nullptr);
+                };
+                aad_res = run(static_cast<std::size_t>(paths));
                 aad_events = product.timeline().size();
                 aad_advice = scripting::advise(product.analysis(), kind,
                                                product.timeline().back(), surface_T);
+                for (const scripting::ExercisePolicy &rule : group_rules)
+                {
+                    product.set_exercise_policy(rule);
+                    group_risks.push_back(run(group_paths).risks);
+                }
+            }
+            else if (aad_device == "gpu" && !group_rules.empty())
+            {
+                // Two at a time: a run this short is mostly its setup on the
+                // host (0.21 s each on SPY's SLV). Each keeps its own product
+                // and model; the values do not depend on the order.
+                group_risks.resize(group_rules.size());
+                const auto every = [&](std::size_t first, std::size_t stride)
+                {
+                    ScriptedProduct<Real> product(script, ctx, script_settings, fixings);
+                    auto sim_model = scripting::make_script_model<Real>(spec);
+                    for (std::size_t g = first; g < group_rules.size(); g += stride)
+                    {
+                        product.set_exercise_policy(group_rules[g]);
+                        std::string why;
+                        auto under =
+                            simulate_script_aad_gpu(product, *sim_model, group_paths, seed_value, why, aad_sampler);
+                        if (!under)
+                            throw InvalidInput("GPU: the exercise rule's error: " + why);
+                        group_risks[g] = std::move(under->risks);
+                    }
+                };
+                const std::size_t lanes = std::min<std::size_t>(threads > 0 ? threads : available_cpus(), 2);
+                std::future<void> other;
+                if (lanes == 2)
+                    other = std::async(std::launch::async, every, std::size_t{1}, lanes);
+                every(0, lanes);
+                if (other.valid())
+                    other.get();
+            }
+            // What the rule's own noise adds to the errors (issue #790).
+            if (!group_risks.empty())
+            {
+                add_exercise_rule_error(aad_res->risk_std_errors, group_risks);
+                lsm_note += "; the greeks' errors include the rule's own, from " + std::to_string(group_risks.size()) +
+                            " fits on disjoint parts of the pilot";
             }
         }
 
@@ -757,6 +815,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
     std::size_t n_events = 0;
     std::string lsm_note, control_note;
     std::shared_ptr<FittedExerciseRule> fitted_rule;
+    std::vector<scripting::ExercisePolicy> fitted_groups;
     {
         py::gil_scoped_release release;
         ScriptedProduct<Real> product(script, ctx, script_settings,
@@ -820,10 +879,11 @@ static py::dict price_script(const std::string &script, double spot, double rate
             pool.start_on_demand(workers);
         if (product.has_exercise())
             lsm_note = " | " + fit_exercise_policy(product, *sim_model, paths, seed_value, {},
-                                                   workers > 0 ? &pool : nullptr)
+                                                   workers > 0 ? &pool : nullptr,
+                                                   return_exercise_rule && exercise_rule_error ? &fitted_groups : nullptr)
                                    .note();
         if (return_exercise_rule && product.has_exercise())
-            fitted_rule = std::make_shared<FittedExerciseRule>(FittedExerciseRule{product.exercise_policy(), lsm_note});
+            fitted_rule = std::make_shared<FittedExerciseRule>(FittedExerciseRule{product.exercise_policy(), lsm_note, std::move(fitted_groups)});
         mc = simulate_script(product, *sim_model, settings, workers > 0 ? &pool : nullptr);
         n_events = product.timeline().size();
         advice = scripting::advise(product.analysis(), kind, product.timeline().back(),
@@ -996,12 +1056,14 @@ void register_scripting(py::module_ &m)
           py::arg("carry_times") = std::vector<double>{}, py::arg("carry_dfs") = std::vector<double>{},
           py::arg("milstein_before_dates") = false, py::arg("second_order_jumps_measured") = false,
           py::arg("exercise_rule") = std::shared_ptr<FittedExerciseRule>{}, py::arg("return_exercise_rule") = false,
-          py::arg("exercise_variance_scheme") = "",
+          py::arg("exercise_variance_scheme") = "", py::arg("exercise_rule_error") = false,
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. return_exercise_rule: a price run returns the early-exercise "
           "rule it fitted as 'exercise_rule', which an adjoint run of the same request takes as "
           "exercise_rule instead of fitting its own; exercise_variance_scheme: the scheme an adjoint "
-          "run fits its rule under when it has to ('' : its own). second_order_jumps_measured: a hard payoff "
+          "run fits its rule under when it has to ('' : its own); exercise_rule_error: an adjoint run "
+          "adds to each risk's error what the noise of the fitted rule does to it (one more run's worth of "
+          "paths; WP 16 § 16), and the price run that returns the rule must ask for it too. second_order_jumps_measured: a hard payoff "
           "comparing the spot takes the bump on the GPU's hard adjoint for its "
           "second order (a library product whose jumps were measured to cost that "
           "adjoint less than its error, # greeks: unsmoothed; WP 26 § #744). "
