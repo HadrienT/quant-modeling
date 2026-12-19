@@ -133,9 +133,10 @@ namespace quantModeling
             for (std::size_t p = 0; p < N; ++p)
             {
                 // λ_i Δt_i, from the survival itself; a path whose survival
-                // underflowed to zero weighs nothing.
+                // underflowed to zero weighs nothing. Two logarithms: the
+                // ratio overflows on a survival below 1e-308.
                 const Real q = survival.survival[p * n + i];
-                hazard[p] = q > 0.0 ? std::log(survival.before(p, i) / q) : 0.0;
+                hazard[p] = q > 0.0 ? std::log(survival.before(p, i)) - std::log(q) : 0.0;
                 d[p] = d[p] * q + carried[p];
                 on_mean += d[p] * hazard[p];
                 on_survival += q * hazard[p];

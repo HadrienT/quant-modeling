@@ -400,6 +400,36 @@ namespace quantModeling
         }
     }
 
+    // A path the hazard has all but killed keeps a survival far below the
+    // smallest normal number: 1 / q overflows there, and one such path among
+    // 50 000 turned the errors of the CVA and the DVA into NaN.
+    TEST(WrongWayRisk, APathWithNextToNoSurvivalLeavesTheErrorsFinite)
+    {
+        const auto influence = [](Real nearly_dead)
+        {
+            PathwiseSurvival q;
+            q.times = {1.0, 2.0};
+            q.paths = 3;
+            q.b = 1.0;
+            q.a = {0.0, 0.0};
+            q.survival = {0.95, 0.9, 0.97, nearly_dead, 0.9, 0.85};
+            return hazard_calibration_influence(q, inputs().counterparty,
+                                                [](std::size_t i, std::vector<Real> &d)
+                                                { d = {1.0 + i, 2.0, -0.5 * i}; });
+        };
+        const HazardCalibrationInfluence tiny = influence(1e-310), small = influence(1e-290);
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            ASSERT_TRUE(std::isfinite(tiny.to_survival[i])) << "date " << i;
+            EXPECT_NEAR(tiny.to_survival[i], small.to_survival[i], 1e-12) << "date " << i;
+        }
+        for (std::size_t p = 0; p < 3; ++p)
+        {
+            ASSERT_TRUE(std::isfinite(tiny.path[p])) << "path " << p;
+            EXPECT_NEAR(tiny.path[p], small.path[p], 1e-12) << "path " << p;
+        }
+    }
+
     TEST(WrongWayRisk, TheMarginalCvasAddUpToTheCva)
     {
         const HullWhiteCurveModel m = model();
