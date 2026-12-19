@@ -573,10 +573,20 @@ class UndefinedDays(BaseModel):
     messages: list[str]
 
 
+class ReportScript(BaseModel):
+    """The strategy as a script of quant-backtest B11: for a configuration
+    of the page, the script that is the same run to the bit."""
+
+    text: str
+    #: The wheel's fingerprint of it, the one a trial and a promotion carry.
+    fingerprint: str
+    #: Written by the engine from the script.
+    read_back: str
+
+
 class ReportIdentity(BaseModel):
-    #: The strategy script and its read-back, when the run came from one
-    #: (quant-backtest B11); the allocations of this page have none.
-    script: Optional[Any] = None
+    #: None only in a report recorded before issue #768.
+    script: Optional[ReportScript] = None
     data_fingerprint: Optional[str]
     conventions: dict[str, str]
     undefined_days: UndefinedDays

@@ -196,6 +196,13 @@ page's family selector and default family in issue #736, below).
   trial and `?up_to=`), and refuses when a row came after.
   On the page: *Run backtest*, the Overfitting tab's button and a confirmed
   script record; a load, a family switch, a tab and the Full report do not.
+- **The strategy in a report (issue #768).** `identity.script` holds the
+  configuration's script, its fingerprint and the engine's read-back
+  (`identity.strategy_document`), so a frozen report and the package that
+  carries it name the strategy as quant-trading does. Still open in #768: an
+  audit event for a promotion, which needs its own type in quant-platform's
+  contract (`qm.audit.backtest.v1` holds `backtest.run` only, and
+  `trading.strategy` is quant-trading's, on registration).
 - **Audit.** `backtest.run` carries `family_id` and `trial_ids`, the rows the
   run added (optional fields of the producer's payload, version 1). A failed run has a ledger row
   and no event: the platform-side check that rows and events agree is

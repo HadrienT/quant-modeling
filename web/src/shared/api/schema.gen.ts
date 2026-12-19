@@ -6071,13 +6071,25 @@ export interface components {
             };
             /** Data Fingerprint */
             data_fingerprint: string | null;
-            /** Script */
-            script?: unknown | null;
+            script?: components["schemas"]["ReportScript"] | null;
             /** Settings */
             settings: {
                 [key: string]: unknown;
             };
             undefined_days: components["schemas"]["UndefinedDays"];
+        };
+        /**
+         * ReportScript
+         * @description The strategy as a script of quant-backtest B11: for a configuration
+         *     of the page, the script that is the same run to the bit.
+         */
+        ReportScript: {
+            /** Fingerprint */
+            fingerprint: string;
+            /** Read Back */
+            read_back: string;
+            /** Text */
+            text: string;
         };
         /** ReportSection */
         ReportSection: {

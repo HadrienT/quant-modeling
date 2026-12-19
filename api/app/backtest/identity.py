@@ -69,6 +69,20 @@ def fingerprint(text: str) -> str:
     return str(checked["fingerprint"])
 
 
+def strategy_document(config: s.Configuration, window: s._Window) -> dict[str, str]:
+    """What a report's identity says of the strategy it is the report of
+    (issue #768): the script, its fingerprint and the engine's read-back. A
+    configuration is run by `run_allocation`, and this script is the same run
+    to the bit (B11 §7), so a frozen report names the strategy as the ledger,
+    the promotion package and quant-trading do."""
+    text = script(config, window)
+    return {
+        "text": text,
+        "fingerprint": fingerprint(text),
+        "read_back": str(qb.validate_strategy(text)["read_back"]),
+    }
+
+
 def universe_tickers(request: dict[str, Any]) -> list[str]:
     """The tickers a recorded request named, sorted: the order they were
     typed in is not another experiment. Empty when the script itself names

@@ -10482,12 +10482,13 @@
           },
           "script": {
             "anyOf": [
-              {},
+              {
+                "$ref": "#/components/schemas/ReportScript"
+              },
               {
                 "type": "null"
               }
-            ],
-            "title": "Script"
+            ]
           },
           "settings": {
             "additionalProperties": true,
@@ -10506,6 +10507,30 @@
           "settings"
         ],
         "title": "ReportIdentity",
+        "type": "object"
+      },
+      "ReportScript": {
+        "description": "The strategy as a script of quant-backtest B11: for a configuration\nof the page, the script that is the same run to the bit.",
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "read_back": {
+            "title": "Read Back",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "fingerprint",
+          "read_back"
+        ],
+        "title": "ReportScript",
         "type": "object"
       },
       "ReportSection": {

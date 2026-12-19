@@ -1,4 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
+import type * as RouterModule from "@tanstack/react-router";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -25,7 +26,7 @@ const router = vi.hoisted(() => ({
 	set: (_: Search) => {},
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
-	...(await original<typeof import("@tanstack/react-router")>()),
+	...(await original<typeof RouterModule>()),
 	Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 	useSearch: () => router.search,
 	useNavigate:

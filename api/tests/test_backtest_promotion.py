@@ -135,6 +135,9 @@ def test_the_package_passes_quant_trading_s_registration_checks(
     # The digests are recomputed from what the package carries.
     report = package["report"]
     assert "compute_ms" not in report
+    # The frozen report names the strategy the package promotes (issue #768).
+    assert report["identity"]["script"]["text"] == package["script"]
+    assert report["identity"]["script"]["fingerprint"] == package["fingerprint"]
     digest = hashlib.sha256(promotion.canonical_json(report)).hexdigest()
     assert package["report_sha256"] == digest
     assert (

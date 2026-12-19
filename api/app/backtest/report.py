@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional
 import numpy as np
 import quantbacktest as qb
 
-from . import engine
+from . import engine, identity
 from . import market as mkt
 from . import schemas as s
 
@@ -160,6 +160,9 @@ def run_report(
         mean_block_length=req.mean_block_length,
         seed=req.seed,
         newey_west_lags=req.newey_west_lags,
+        # The page runs configurations; the script each one is, so that the
+        # report names the strategy by itself (issue #768).
+        script=identity.strategy_document(req, req),
         data_fingerprint=fingerprint,
         trials=table,
         chosen_trial=chosen,

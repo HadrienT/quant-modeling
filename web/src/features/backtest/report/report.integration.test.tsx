@@ -159,6 +159,34 @@ describe("strategy report view", () => {
 	});
 });
 
+describe("the strategy of a report (issue 768)", () => {
+	const named: BacktestStrategyReport = {
+		...report,
+		identity: {
+			...report.identity,
+			script: {
+				text: 'strategy "minimum_variance 252d"\nuniverse all',
+				fingerprint: "c".repeat(64),
+				read_back: "Universe: every asset of the data.",
+			},
+		},
+	};
+
+	it("is shown as a script, with its fingerprint and read-back", () => {
+		renderView(named);
+		const panel = within(section("identity"));
+		expect(panel.getByText(/universe all/)).toBeInTheDocument();
+		expect(panel.getByText("c".repeat(64))).toBeInTheDocument();
+		expect(panel.getByText(/every asset of the data/)).toBeInTheDocument();
+	});
+
+	it("is in the export", () => {
+		const html = reportHtml(named, request, ["red"], new Date(0));
+		expect(html).toContain("c".repeat(64));
+		expect(html).toContain("universe all");
+	});
+});
+
 describe("report model", () => {
 	it("overlays what shares axes and keeps the crisis windows apart", () => {
 		const by = Object.fromEntries(report.sections.map((s) => [s.name, s]));
