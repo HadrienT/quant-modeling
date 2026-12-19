@@ -1,5 +1,5 @@
 """model='heston_hull_white' on the scripting endpoint (issue 616): Heston
-fitted to the ticker's surface under Hull-White rates (H1-HW), then the
+fitted to the ticker's surface under Hull-White rates, then the
 script priced by the C++ Monte-Carlo model. The real native module
 calibrates and prices; the database is a synthetic surface and a flat
 government curve."""
@@ -96,8 +96,9 @@ def test_prices_with_the_fit_and_every_parameter_source(store):
         names["rho_spot_rate"].value == 0.2 and names["rho_spot_rate"].source == "typed"
     )
     assert names["rho_variance_rate"].value == -0.1
-    assert _codes(r)["rho_variance_approximation"].code == "rho_variance_approximation"
-    assert "H1-HW" in names["v0"].source
+    # the fit prices the full coupling (#769): nothing to warn about
+    assert "rho_variance_approximation" not in _codes(r)
+    assert "under these rates" in names["v0"].source
     lo, hi = fit.rho_bounds
     assert lo <= names["rho"].value <= hi
     assert "heston_hull_white" in r.diagnostics
@@ -112,9 +113,7 @@ def test_without_history_the_default_is_zero_and_says_so(store):
     assert names["rho_spot_rate"].value == 0.0
     assert "no historical estimate" in names["rho_spot_rate"].source
     assert _codes(r)["rho_spot_rate_default"].severity == "warning"
-    assert "within about 2 bp" in names["rho_variance_rate"].source
-    # both correlations at 0: the approximation is exact, no warning
-    assert "rho_variance_approximation" not in _codes(r)
+    assert names["rho_variance_rate"].source.startswith("default 0")
 
 
 def test_the_historical_correlation_is_the_default(store, monkeypatch):
@@ -141,17 +140,8 @@ def test_asking_for_the_history_without_one_is_an_error(store):
         pricing_service.price_script(_req(hull_white={"rho_historical": True}))
 
 
-def test_a_nonzero_variance_rate_correlation_is_flagged():
-    assert heston_hull_white.rho_variance_warning(0.0, 1.0) is None
-    mild = heston_hull_white.rho_variance_warning(0.3, 0.4)
-    strong = heston_hull_white.rho_variance_warning(0.3, 0.9)
-    assert mild["severity"] == "info" and "95 %" in mild["message"]
-    assert strong["severity"] == "warning" and "7 bp" in strong["message"]
-    assert "H1-HW" in strong["message"]
-
-
 def test_zero_rate_vol_is_the_deterministic_rate_heston_fit(store):
-    # sigma_r -> 0: H1-HW is Heston's function, so the fit is calibrate_heston's.
+    # sigma_r -> 0: the characteristic function is Heston's, so the fit is calibrate_heston's.
     import quantmodeling as qm
 
     from app import stochastic_vol
@@ -225,7 +215,7 @@ def test_the_rho_sensitivity_uses_common_random_numbers(store, monkeypatch):
     )
     risk = _risk(r)
     assert risk.base_rho == pytest.approx(0.1)
-    assert "common random numbers" in risk.method and "H1-HW" in risk.method
+    assert "common random numbers" in risk.method and "re-fitted" in risk.method
     assert [s.label for s in risk.scenarios] == ["-0.2", "+0.2"]
     down, up = risk.scenarios
     assert down.rho == pytest.approx(-0.1) and up.rho == pytest.approx(0.3)
@@ -294,26 +284,59 @@ def test_a_failed_fit_is_reported_not_dropped():
     assert "change" not in rows[1]
 
 
-def test_the_approximation_warning_needs_both_a_feller_violation_and_a_rate_vol():
-    # Thresholds from WP 34 "§ #714": the linear stand-in is within 2.2 bp of
-    # the Monte Carlo at Feller ratio 0.25 (sigma_r 1 %) and 0.58 (5 %).
-    benchop = {"kappa": 0.5, "theta": 0.04, "xi": 1.0}  # ratio 0.04
-    table41 = {"kappa": 1.2, "theta": 0.06, "xi": 0.5}  # ratio 0.58
-    w = heston_hull_white.approximation_warning(benchop, 0.09)
-    assert w["code"] == "feller_rates_approximation" and w["severity"] == "warning"
-    assert "0.04" in w["message"] and "9.0 %" in w["message"]
-    assert "31 bp" in w["message"]
-    assert heston_hull_white.approximation_warning(benchop, 0.01) is None
-    assert heston_hull_white.approximation_warning(table41, 0.05) is None
+def _p3_forward():
+    """BENCHOP-SLV problem 3's discount and forward at T = 10 (Vasicek curve)."""
+    a, b, sigma, r0, T = 0.08, 0.10, 0.09, 0.10, 10.0
+    B = (1.0 - math.exp(-a * T)) / a
+    ln_a = (b - sigma**2 / (2 * a**2)) * (B - T) - sigma**2 * B * B / (4 * a)
+    df = math.exp(ln_a - B * r0)
+    return -math.log(df) / T, 100.0 / df
 
 
-def test_the_approximation_warning_reaches_the_response(store, monkeypatch):
-    monkeypatch.setattr(heston_hull_white, "FELLER_RATIO_WARNING", math.inf)
-    monkeypatch.setattr(heston_hull_white, "SIGMA_R_WARNING", 0.0)
-    r = pricing_service.price_script(_req())
-    assert _codes(r)["feller_rates_approximation"].severity == "warning"
+def test_the_fit_prices_the_model_where_the_affine_approximations_do_not():
+    """BENCHOP-SLV problem 3 with rates correlations (Feller ratio 0.04,
+    sigma_r 9 %), the regime feller_rates_approximation warned about: the
+    binding's default, the API calibration's, reprices the Monte Carlo
+    recorded in benchmarks/results/2026-12-17-664-h2-hw.txt to one standard
+    error + 5 bp of implied vol (#714's acceptance), and the linear
+    approximation does not."""
+    import quantmodeling as qm
+
+    rate, forward = _p3_forward()
+    heston = {"v0": 0.04, "kappa": 0.5, "theta": 0.04, "xi": 1.0, "rho": -0.9}
+    moneyness = (0.6, 1.0, 1.6)
+    # implied vols and standard errors (bp) of the recorded prices
+    for rho_sr, rho_vr, vols, ses in (
+        (-0.5, 0.5, (0.394473, 0.393340, 0.392233), (1.16, 0.87, 0.72)),
+        (0.5, -0.5, (0.446580, 0.438348, 0.432280), (2.20, 0.89, 0.72)),
+    ):
+        hw = dict(mean_reversion=0.08, sigma=0.09, rho=rho_sr, rho_variance=rho_vr)
+        args = ([forward * m for m in moneyness], [10.0] * 3, list(vols), 100.0, rate)
+        exact = qm.heston_iv_errors(*args, 0.0, heston, hw)
+        linear = qm.heston_iv_errors(
+            *args, 0.0, heston, hw, hull_white_approximation="linear"
+        )
+        for e, approx, se in zip(exact["iv_errors"], linear["iv_errors"], ses):
+            assert abs(e) < (se + 5.0) * 1e-4
+            assert abs(approx) > abs(e)
+        assert max(map(abs, linear["iv_errors"])) > 20e-4
 
 
-def test_no_approximation_warning_at_the_default_rate_vol(store):
-    r = pricing_service.price_script(_req())
-    assert "feller_rates_approximation" not in _codes(r)
+def test_the_approximation_is_named():
+    import quantmodeling as qm
+
+    hw = dict(mean_reversion=0.03, sigma=0.01, rho=0.2, rho_variance=0.0)
+    with pytest.raises(ValueError, match="hull_white_approximation"):
+        qm.calibrate_heston(
+            [100.0], [1.0], [0.2], 100.0, 0.03, 0.0, hw, hull_white_approximation="h3"
+        )
+
+
+def test_no_approximation_warning_in_the_regime_it_was_for(store):
+    # rate vol 3 %, rho_{v,r} != 0: both former warnings' conditions on the rates
+    r = pricing_service.price_script(
+        _req(hull_white={"sigma": 0.03, "rho": 0.2, "rho_variance": -0.1})
+    )
+    assert not {"feller_rates_approximation", "rho_variance_approximation"} & set(
+        _codes(r)
+    )

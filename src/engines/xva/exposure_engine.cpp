@@ -521,6 +521,22 @@ namespace quantModeling
                     "exposure engine: the pilot of " + std::to_string(pilot_count) +
                     " paths does not fit in what the cube leaves of the memory limit; reduce "
                     "the paths or raise memory_limit_bytes");
+            // What the fits work in, on top of the pilot's two matrices: the
+            // trades are fitted one after the other, and the cube is only
+            // allocated once the pilot is gone (#154 A7).
+            std::size_t working = 0;
+            for (const Trade &trade : trades_)
+                if (trade.value->needs_pilot())
+                    working = std::max(working, trade.value->fit_memory(pilot_count));
+            const std::size_t needed = 2 * pilot_count * n * sizeof(Real) + working;
+            if (needed > settings.memory_limit_bytes)
+                throw InvalidInput(
+                    "exposure engine: the pilot of " + std::to_string(pilot_count) + " paths x " +
+                    std::to_string(n) + " dates and the regressions fitted on it need " +
+                    std::to_string((needed >> 20) + 1) + " MiB, over the memory limit of " +
+                    std::to_string(settings.memory_limit_bytes >> 20) +
+                    " MiB; reduce the paths, the script's events or variables, or raise "
+                    "memory_limit_bytes");
             const PilotPaths pilot = draw_pilot(settings, dynamics, out.times, pilot_count);
             for (Trade &trade : trades_)
                 if (trade.value->needs_pilot())
@@ -528,7 +544,10 @@ namespace quantModeling
             out.pilot_paths = pilot.paths;
         }
         for (const Trade &trade : trades_)
+        {
             out.trade_values_today.push_back(trade.quantity * trade.value->value_today());
+            out.trade_values_today_error.push_back(std::abs(trade.quantity) * trade.value->value_today_error());
+        }
 
         // SIMM from the exposures the trades report: a cash flow worth
         // `amount` at tenor τ loses τ × amount × 1 bp when its zero rate

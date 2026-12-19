@@ -312,9 +312,10 @@ all three criteria hold, each read from the report the server runs again:
 
 Besides the criteria, the promotion refuses what quant-trading would refuse
 or what would make the figures stale (integrity checks, not thresholds): a
-run recorded in the family **after** the report (the DSR's N must count
-every trial attempted, Bailey and López de Prado 2014: run the report
-again); a report whose run no longer gives the recorded returns to the bit
+run recorded in the family **after** the last row the report counted (the
+DSR's N must count every trial attempted, Bailey and López de Prado 2014:
+open the report again; since issue #764 a report adds no row of its own, so
+the promotion names the trial and that last row, `up_to`); a report whose run no longer gives the recorded returns to the bit
 (revised data or another engine); a quantbacktest build whose sha is not 40
 lowercase hexadecimal digits (`-dirty`, `unknown`) or whose version is not
 `x.y.z`; a script over 64 KiB, that the engine does not validate with the

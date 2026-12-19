@@ -27,6 +27,7 @@
 #include "quantModeling/scripting/visitors/if_processor.hpp"
 #include "quantModeling/utils/stats.hpp"
 #include "quantModeling/scripting/visitors/script_analyzer.hpp"
+#include "quantModeling/scripting/visitors/smoothing_planner.hpp"
 #include "quantModeling/scripting/visitors/var_indexer.hpp"
 
 #include <algorithm>
@@ -142,6 +143,16 @@ namespace quantModeling
         /// second derivative cannot see. Another smoothing, so another
         /// (equally small) bias on the price: off by default.
         bool smooth_ramp = false;
+        /// Numerical smoothing as the level estimator of a multilevel run
+        /// (engines/mc/numerical_smoothing.hpp, issue #748): the payoff the
+        /// script stands for, knock-outs and lastStep*() as the thresholds
+        /// they replace, integrated along the path's terminal Brownian
+        /// direction between its roots. Same expectation, level by level.
+        /// Needs a hard script of a few levels known today (the planner
+        /// refuses the others: scripting/visitors/smoothing_planner.hpp) and
+        /// a model with log_spot_tangent() (local vol, CPU). A run that is
+        /// not multilevel does not read it.
+        bool numerical_smoothing = false;
         /// A historical event holding exercise() or call() is a right that
         /// was not used: the holder (or the issuer) would have booked the
         /// exercise as a closing trade. The whole event is then skipped by
@@ -319,6 +330,15 @@ namespace quantModeling
             const std::vector<std::vector<Time>> forward_mats =
                 scripting::ForwardLookupResolver(ctx).resolve(events_);
             defline_ = scripting::build_defline(events_, discount_mats, barriers, forward_mats);
+            if (settings.numerical_smoothing)
+            {
+                if (settings.fuzzy)
+                    throw InvalidInput("numerical smoothing integrates the hard payoff: not a fuzzy script");
+                std::vector<double> known(baseline_.size());
+                for (std::size_t v = 0; v < known.size(); ++v)
+                    known[v] = to_double(baseline_[v]);
+                smoothing_ = scripting::SmoothingPlanner::plan(events_, known, indexer.count());
+            }
 
             if (settings.fuzzy)
             {
@@ -596,6 +616,8 @@ namespace quantModeling
         const scripting::ir::Script &ir() const { return ir_; }
         /// Variable state every future path starts from (empty: all zero).
         const std::vector<T> &baseline() const { return baseline_; }
+
+        const SmoothingPlan *smoothing_plan() const override { return smoothing_ ? &*smoothing_ : nullptr; }
 
         const TimeLine &timeline() const override { return timeline_; }
         const std::vector<SampleDef> &defline() const override { return defline_; }
@@ -1466,6 +1488,7 @@ namespace quantModeling
         std::vector<scripting::Event> historical_events_; ///< replayed once, at construction
         TimeLine timeline_;
         std::vector<SampleDef> defline_;
+        std::optional<SmoothingPlan> smoothing_; ///< ScriptSettings::numerical_smoothing
         std::size_t n_underlyings_ = 1;
         scripting::ScriptAnalysis analysis_;
         std::vector<std::string> variable_names_;

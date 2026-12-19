@@ -110,6 +110,24 @@ namespace quantModeling
                                  const std::vector<Real> &strikes, Real discount_factor, bool is_call,
                                  const HestonCOSSettings &settings = {});
 
+    /// The series cos_prices sums, the same for every strike: the cumulants'
+    /// range and the number of terms, phi being read at omega(k), k < n_terms.
+    struct COSGrid
+    {
+        Real c1 = 0.0;         ///< the range is ln(F / K) + c1 -/+ half_width
+        Real half_width = 0.0; ///< L sqrt(c2 + sqrt(c4))
+        std::size_t n_terms = 0;
+        Real omega(std::size_t k) const;
+    };
+
+    /// The grid cos_prices builds from phi.
+    COSGrid cos_grid(const LogReturnCharacteristicFunction &phi, const HestonCOSSettings &settings = {});
+
+    /// cos_prices with phi already evaluated, phi[k] at grid.omega(k): for a
+    /// characteristic function that solves many u at once (issue 769).
+    std::vector<Real> cos_prices(const COSGrid &grid, const std::vector<std::complex<Real>> &phi, Real forward,
+                                 const std::vector<Real> &strikes, Real discount_factor, bool is_call);
+
 } // namespace quantModeling
 
 #endif

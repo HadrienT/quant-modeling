@@ -253,9 +253,21 @@ static py::dict calibrate_sabr_slice_impl(
 
 // The Hull-White rates of a Heston fit under stochastic rates (issue 616):
 // {mean_reversion, sigma, rho, rho_variance}; empty: deterministic rates.
+// `approximation`: what prices the quotes, "exact" (issue 769), "linear"
+// (issue 714), "h1" or "h2".
 static std::optional<quantModeling::HullWhiteRatesForEquity>
-hull_white_rates_from_py(const std::map<std::string, double> &hw)
+hull_white_rates_from_py(const std::map<std::string, double> &hw, const std::string &approximation)
 {
+    using quantModeling::HestonHullWhiteApproximation;
+    static const std::map<std::string, HestonHullWhiteApproximation> kNames{
+        {"exact", HestonHullWhiteApproximation::Exact},
+        {"linear", HestonHullWhiteApproximation::H1Linear},
+        {"h1", HestonHullWhiteApproximation::H1},
+        {"h2", HestonHullWhiteApproximation::H2}};
+    const auto name = kNames.find(approximation);
+    if (name == kNames.end())
+        throw std::invalid_argument("hull_white_approximation: 'exact', 'linear', 'h1' or 'h2', not '" +
+                                    approximation + "'");
     if (hw.empty())
         return std::nullopt;
     const auto get = [&](const char *k)
@@ -266,14 +278,15 @@ hull_white_rates_from_py(const std::map<std::string, double> &hw)
         return it->second;
     };
     return quantModeling::HullWhiteRatesForEquity{get("mean_reversion"), get("sigma"), get("rho"),
-                                                  get("rho_variance")};
+                                                  get("rho_variance"), name->second};
 }
 
 static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
                                       const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols,
                                       double spot, double rate, double dividend,
-                                      const std::map<std::string, double> &hull_white)
+                                      const std::map<std::string, double> &hull_white,
+                                      const std::string &hull_white_approximation)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -287,7 +300,7 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
     HestonCalibration res;
     {
         py::gil_scoped_release release;
-        const auto rates = hull_white_rates_from_py(hull_white);
+        const auto rates = hull_white_rates_from_py(hull_white, hull_white_approximation);
         res = rates ? calibrate_heston_hull_white(std::move(quotes), spot, rate, dividend, *rates)
                     : calibrate_heston(std::move(quotes), spot, rate, dividend);
     }
@@ -318,7 +331,8 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
 static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols, double spot, double rate,
                                       double dividend, const std::map<std::string, double> &heston,
-                                      const std::map<std::string, double> &hull_white)
+                                      const std::map<std::string, double> &hull_white,
+                                      const std::string &hull_white_approximation)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -343,7 +357,7 @@ static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const 
     {
         py::gil_scoped_release release;
         const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend, {},
-                                               hull_white_rates_from_py(hull_white));
+                                               hull_white_rates_from_py(hull_white, hull_white_approximation));
         errors = objective.implied_vol_errors(p);
     }
     double sum2 = 0.0, worst = 0.0;
@@ -767,16 +781,19 @@ void register_market(py::module_ &m)
     m.def("calibrate_heston", &calibrate_heston_impl, py::arg("strikes"),
           py::arg("ttms"), py::arg("implied_vols"), py::arg("spot"), py::arg("rate"),
           py::arg("dividend"), py::arg("hull_white") = std::map<std::string, double>{},
+          py::arg("hull_white_approximation") = "exact",
           "Fit Heston (v0, kappa, theta, xi, rho) to an implied-vol surface by "
           "Levenberg-Marquardt on COS prices (market/heston_calibration.hpp). "
           "iv_rmse / iv_worst are the exact implied-vol errors, in vol points. "
           "hull_white = {mean_reversion, sigma, rho, rho_variance}: Heston under "
-          "those Hull-White rates, each quote priced by Grzelak-Oosterlee's "
-          "H1-HW approximation, linear in v (calibrate_heston_hull_white); rho then stays "
-          "where the (S, v, r) correlation matrix is positive semi-definite.");
+          "those Hull-White rates (calibrate_heston_hull_white); rho then stays "
+          "where the (S, v, r) correlation matrix is positive semi-definite. "
+          "hull_white_approximation: what prices the quotes, 'exact' (the model's "
+          "own characteristic function, heston_hull_white_exact.hpp), or the affine "
+          "approximations 'linear', 'h1' and 'h2' (heston_hull_white_h1.hpp).");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
-          py::arg("hull_white") = std::map<std::string, double>{},
+          py::arg("hull_white") = std::map<std::string, double>{}, py::arg("hull_white_approximation") = "exact",
           "Implied-vol errors (model - market, vol points) of given Heston parameters on the surface "
           "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller.");
     m.def("rough_bergomi_iv_errors", &rough_bergomi_iv_errors_impl, py::arg("targets"), py::arg("xi_times"),

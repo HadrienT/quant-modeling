@@ -2,6 +2,7 @@
 #define QM_INSTRUMENTS_SIMULATABLE_HPP
 
 #include "quantModeling/core/sample.hpp"
+#include "quantModeling/core/smoothing_plan.hpp"
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
 
@@ -91,6 +92,15 @@ namespace quantModeling
          */
         virtual bool analytic_control(Real & /*mean*/) const { return false; }
         virtual Real control_value(const PayoffState * /*state*/) const { return 0.0; }
+
+        /**
+         * @brief Where the payoff jumps or has a corner, when the product
+         *        opts into the numerical smoothing of its multilevel levels
+         *        (engines/mc/numerical_smoothing.hpp, issue #748); null, the
+         *        default, for the payoff as it stands. Only the multilevel
+         *        estimators read it.
+         */
+        virtual const SmoothingPlan *smoothing_plan() const { return nullptr; }
     };
 
 } // namespace quantModeling

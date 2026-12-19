@@ -72,6 +72,7 @@ namespace quantModeling
         const scripting::ExerciseRegression &coefficients() const { return fit_; }
 
       private:
+        friend class BucketedRegressionDesign;
         scripting::ExerciseRegression fit_;
     };
 
@@ -110,14 +111,47 @@ namespace quantModeling
         const PolynomialRegression &bucket(std::size_t b) const { return buckets_[b]; }
 
       private:
+        friend class BucketedRegressionDesign;
         /// Upper edges of every bucket but the last, on the first regressor.
         std::vector<Real> edges_;
         std::vector<PolynomialRegression> buckets_;
     };
 
+    /**
+     * @brief BucketedRegression::fit() in two steps, for several targets on
+     *        the same rows (#154 B4): the sort, the buckets and the pivoted
+     *        QR of each depend on the rows alone and are computed once;
+     *        fit() solves for one target, with the coefficients
+     *        BucketedRegression::fit() gives, to the bit. The plain
+     *        regression: RegressionSettings::differential is ignored.
+     */
+    class BucketedRegressionDesign
+    {
+      public:
+        /// `rows` holds `count` rows of `n` regressors each.
+        BucketedRegressionDesign(const std::vector<Real> &rows, std::size_t n, std::size_t count,
+                                 const RegressionSettings &settings);
+        /// @param targets one per row.
+        BucketedRegression fit(const std::vector<Real> &targets) const;
+
+      private:
+        std::vector<std::size_t> order_;
+        std::vector<Real> edges_;
+        std::vector<scripting::ExerciseRegressionDesign> buckets_;
+    };
+
     /// What RegressionSettings' zeros stand for.
     /// @throws InvalidInput on a negative or oversized setting.
     RegressionSettings resolved(const RegressionSettings &settings);
+
+    /**
+     * @brief The memory, in bytes, that a plain BucketedRegression::fit() on
+     *        `count` rows of `n` regressors works in: the order of the rows
+     *        and one bucket at a time, its rows, its targets and its design
+     *        matrix, which the QR factorises in a copy. What a caller that
+     *        bounds its memory adds to its own arrays (#154 A7).
+     */
+    std::size_t regression_memory(std::size_t count, std::size_t n, const RegressionSettings &settings);
 
 } // namespace quantModeling
 

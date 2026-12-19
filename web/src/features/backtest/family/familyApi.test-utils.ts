@@ -6,7 +6,8 @@ import { server } from "@/shared/test/msw-server";
 /**
  * A small in-memory trial ledger behind MSW for the research family tests
  * (issue 736): families, the default pointer the API keeps per account, and
- * the `?family=` every strategy run carried.
+ * the `?family=` of every strategy run, recorded (`runs`) or only shown with
+ * `record=false` (`shown`, issue 764).
  */
 
 function family(id: string, name: string, extra: Partial<ResearchFamily> = {}) {
@@ -31,6 +32,7 @@ export function ledger() {
 		families: [] as ResearchFamily[],
 		defaultId: null as string | null,
 		runs: [] as (string | null)[],
+		shown: [] as (string | null)[],
 		opened: 0,
 	};
 	const mark = (f: ResearchFamily) => ({
@@ -81,6 +83,8 @@ export function ledger() {
 					kind: "strategy",
 					status: "completed",
 					strategy_fingerprint: "a".repeat(64),
+					tickers: ["GLD", "SPY"],
+					trial_fingerprint: "b".repeat(64),
 					script: "",
 					request_hash: "h".repeat(64),
 					window_start: "2020-01-02",
@@ -95,6 +99,8 @@ export function ledger() {
 					kind: "strategy",
 					status: "failed",
 					strategy_fingerprint: "a".repeat(64),
+					tickers: ["GLD", "SPY"],
+					trial_fingerprint: "b".repeat(64),
 					script: "",
 					request_hash: "g".repeat(64),
 					window_start: "2020-01-02",
@@ -107,11 +113,23 @@ export function ledger() {
 			] satisfies LedgerTrial[]),
 		),
 		http.post("*/api/backtest/strategy", ({ request }) => {
-			const id = new URL(request.url).searchParams.get("family");
-			state.runs.push(id);
+			const query = new URL(request.url).searchParams;
+			const id = query.get("family");
+			const added = query.get("record") !== "false";
+			(added ? state.runs : state.shown).push(id);
 			const f = state.families.find((x) => x.id === id);
-			if (f) f.trials += 1;
-			return HttpResponse.json(fixtures.strategy);
+			if (f && added) f.trials += 1;
+			return HttpResponse.json({
+				...fixtures.strategy,
+				family: f && {
+					family_id: f.id,
+					family_name: f.name,
+					trial_ids: added ? [f.trials] : [],
+					recorded: f.trials,
+					failed: f.failed,
+					added,
+				},
+			});
 		}),
 	);
 	return state;

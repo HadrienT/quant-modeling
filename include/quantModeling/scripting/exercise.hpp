@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <vector>
 
 namespace quantModeling::scripting
@@ -76,6 +77,30 @@ namespace quantModeling::scripting
     /// (no row copied): the same coefficients, to the bit.
     ExerciseRegression fit_exercise_regression(const double *rows, std::size_t m, std::size_t n,
                                                const double *targets, int degree);
+
+    /**
+     * @brief fit_exercise_regression() in two steps, for several targets on
+     *        the same rows: the standardisation and the pivoted QR of the
+     *        basis depend on the rows alone and are computed once, solve()
+     *        gives one target's coefficients -- those of
+     *        fit_exercise_regression(), to the bit, which is written with it.
+     */
+    class ExerciseRegressionDesign
+    {
+      public:
+        /// @param rows m rows of n regressors, row-major; copied.
+        ExerciseRegressionDesign(const double *rows, std::size_t m, std::size_t n, int degree);
+        ~ExerciseRegressionDesign();
+        ExerciseRegressionDesign(ExerciseRegressionDesign &&) noexcept;
+        ExerciseRegressionDesign &operator=(ExerciseRegressionDesign &&) noexcept;
+
+        /// `targets` holds one value per row.
+        ExerciseRegression solve(const double *targets) const;
+
+      private:
+        struct Factorisation;
+        std::unique_ptr<Factorisation> f_;
+    };
 
     /**
      * @brief The differential regression (Huge & Savine, Differential

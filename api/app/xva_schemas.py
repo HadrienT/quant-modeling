@@ -218,10 +218,16 @@ class XvaTrade(BaseModel):
     script: Optional[str] = Field(description="The text of a scripted trade")
     maturity: float = Field(description="Years to the trade's last payment")
     value_today: float
+    value_today_error: Optional[float] = Field(
+        description="Monte-Carlo standard error of the value today of a scripted "
+        "trade, which is simulated; none for a value in closed form or on a "
+        "lattice"
+    )
     standalone_cva: float
     incremental_cva: float
     marginal_cva: Optional[float] = Field(
-        description="Euler share of the CVA; none under a CSA"
+        description="Euler share of the CVA (under wrong-way risk, with each "
+        "scenario's default probability held); none under a CSA"
     )
     standalone_cva_error: float = Field(
         description="Monte-Carlo standard error of the stand-alone CVA, path by path"
@@ -517,6 +523,12 @@ class XvaResponse(BaseModel):
     portfolio_label: str
     lesson: str
     value_today: float
+    value_today_error: Optional[float] = Field(
+        description="Upper bound of the Monte-Carlo standard error of the value "
+        "today: the sum of the trades' errors, reached when they come from the "
+        "same random numbers, as several scripts' do; none when no trade's "
+        "value is simulated"
+    )
     trades: List[XvaTrade]
     #: Exposure after collateral when there is a CSA.
     exposure: PricingExposure

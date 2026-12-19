@@ -365,7 +365,7 @@ CHECK_SMOOTHING = True
 @lru_cache(maxsize=1)
 def templates() -> Dict[str, Template]:
     return {
-        p.stem: parse(p.stem, p.read_text(), CHECK_SMOOTHING)
+        p.stem: parse(p.stem, p.read_text(encoding="utf-8"), CHECK_SMOOTHING)
         for p in sorted(LIBRARY.glob("*.qms"))
     }
 

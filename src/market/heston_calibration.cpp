@@ -1,9 +1,11 @@
 #include "quantModeling/market/heston_calibration.hpp"
 
+#include "quantModeling/engines/analytic/heston_hull_white_exact.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -19,6 +21,15 @@ namespace quantModeling
         /// Scouting iterations per start, and starts kept to convergence.
         constexpr std::size_t kScoutIterations = 10;
         constexpr std::size_t kFinalists = 2;
+        /// The exact route's polish ends when no quote's gap between the
+        /// exact route and the stand-in moved by more than this between two
+        /// rounds, in vol: 0.001 bp.
+        constexpr Real kExactGapTol = 1e-7;
+        /// Rounds before the polish falls back on the exact route's own
+        /// Levenberg-Marquardt, stopped at a relative cost change of 1e-6
+        /// (5e-7 of the fit's RMSE). SPY and AAPL take one or two.
+        constexpr std::size_t kExactGapRounds = 6;
+        constexpr Real kExactPolishCostTol = 1e-6;
     } // namespace
 
     calibration::LevenbergMarquardtSettings heston_lm_settings()
@@ -72,13 +83,22 @@ namespace quantModeling
             }
     }
 
+    bool HestonSurfaceObjective::exact_route() const noexcept
+    {
+        // Without rates correlations H1-HW is exact, and in closed form.
+        return rates_ && rates_->approximation == HestonHullWhiteApproximation::Exact &&
+               (rates_->rho_spot != 0.0 || rates_->rho_variance != 0.0);
+    }
+
     std::vector<Real> HestonSurfaceObjective::model_prices(const HestonParams &p, bool calls_only) const
     {
         std::vector<Real> out(n_quotes_);
+        const bool exact = exact_route();
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
                 !rates_ ? heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_)
+                : exact ? hhw_exact_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
                 : rates_->approximation == HestonHullWhiteApproximation::H2
                     ? h2hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
                 : rates_->approximation == HestonHullWhiteApproximation::H1Linear
@@ -187,7 +207,7 @@ namespace quantModeling
     {
         HestonCalibration calibrate(const HestonSurfaceObjective &objective,
                                     const calibration::LevenbergMarquardtSettings &settings,
-                                    const HestonSurfaceObjective *polish = nullptr);
+                                    const std::vector<const HestonSurfaceObjective *> &polishes = {});
     } // namespace
 
     HestonCalibration calibrate_heston(
@@ -216,6 +236,9 @@ namespace quantModeling
         // characteristic function is in closed form, and Levenberg-Marquardt
         // then polishes its winner on the approximation and rho_{v,r} asked
         // for, which prices every quote of the result:
+        // - the exact route (#769) costs about twice the linear stand-in, so it
+        //   only corrects the stand-in's own optimum, through the gap between
+        //   the two (polish_on_the_gap());
         // - the linear stand-in costs about eight H1-HW evaluations per
         //   characteristic-function call (36 Riccati intervals against a
         //   closed form), and the two fits' optima differ by a few bp of vol
@@ -225,25 +248,122 @@ namespace quantModeling
         //   moves little with rho_{v,r} (SPY: kappa 3.05 -> 3.17, the other
         //   parameters by under 1 %), so the eight starts need not pay it
         //   (#746 item 3; measured in WP 34 "§ #746").
-        // The polish starts from the search's winner clamped into its own
-        // rho_{S,v} band, which depends on rho_{v,r}.
+        // Each polish starts from the previous stage's winner clamped into its
+        // own rho_{S,v} band, which depends on rho_{v,r}.
+        // With both correlations at 0 H1-HW is the model itself.
         HullWhiteRatesForEquity scout = rates;
         scout.approximation = HestonHullWhiteApproximation::H1;
         scout.rho_variance = 0.0;
-        if (rates.approximation == HestonHullWhiteApproximation::H1 && rates.rho_variance == 0.0)
+        if (rates.rho_variance == 0.0 &&
+            (rates.approximation == HestonHullWhiteApproximation::H1 ||
+             (rates.approximation == HestonHullWhiteApproximation::Exact && rates.rho_spot == 0.0)))
             return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, rates), settings);
-        const HestonSurfaceObjective polish(quotes, spot, rate, dividend, cos, rates);
-        return calibrate(HestonSurfaceObjective(std::move(quotes), spot, rate, dividend, cos, scout), settings,
-                         &polish);
+        const HestonSurfaceObjective search(quotes, spot, rate, dividend, cos, scout);
+        if (rates.approximation != HestonHullWhiteApproximation::Exact)
+        {
+            const HestonSurfaceObjective polish(std::move(quotes), spot, rate, dividend, cos, rates);
+            return calibrate(search, settings, {&polish});
+        }
+        HullWhiteRatesForEquity stand_in = rates;
+        stand_in.approximation = HestonHullWhiteApproximation::H1Linear;
+        const HestonSurfaceObjective linear(quotes, spot, rate, dividend, cos, stand_in);
+        const HestonSurfaceObjective exact(std::move(quotes), spot, rate, dividend, cos, rates);
+        return calibrate(search, settings, {&linear, &exact});
     }
 
     namespace
     {
+        /// A cheap objective plus a fixed correction of each residual.
+        class ShiftedObjective final : public calibration::ObjectiveFunction
+        {
+          public:
+            ShiftedObjective(const HestonSurfaceObjective &base, std::vector<Real> shift)
+                : base_(base), shift_(std::move(shift)) {}
+
+            std::size_t num_params() const override { return base_.num_params(); }
+            std::size_t num_residuals() const override { return base_.num_residuals(); }
+            std::vector<Real> residuals(const std::vector<Real> &params) const override
+            {
+                std::vector<Real> r = base_.residuals(params);
+                for (std::size_t i = 0; i < r.size(); ++i)
+                    r[i] += shift_[i];
+                return r;
+            }
+            std::vector<Real> weights() const override { return base_.weights(); }
+            std::vector<Real> lower_bounds() const override { return base_.lower_bounds(); }
+            std::vector<Real> upper_bounds() const override { return base_.upper_bounds(); }
+
+          private:
+            const HestonSurfaceObjective &base_;
+            std::vector<Real> shift_;
+        };
+
+        /**
+         * The fit on the exact route from the stand-in's optimum, at two or
+         * three exact surfaces instead of the twenty a finite-difference
+         * Jacobian asks for (#769). The gap exact - stand-in is a few bp and
+         * hardly moves with the parameters: hold it, refit stand-in + gap,
+         * measure the gap again there, until it stops moving. The fixed point
+         * has the exact route's residuals; its gradient differs from the
+         * exact fit's by the gap's own derivative only. False when the gap
+         * has not settled.
+         */
+        bool polish_on_the_gap(const HestonSurfaceObjective &stand_in, const HestonSurfaceObjective &exact,
+                               const calibration::LevenbergMarquardtSettings &settings,
+                               calibration::CalibrationReport &report)
+        {
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<Real> params = report.params, residuals;
+            const auto gap_at = [&](const std::vector<Real> &p)
+            {
+                residuals = exact.residuals(p);
+                std::vector<Real> gap = stand_in.residuals(p);
+                for (std::size_t i = 0; i < gap.size(); ++i)
+                    gap[i] = residuals[i] - gap[i];
+                return gap;
+            };
+            std::vector<Real> gap = gap_at(params);
+            std::size_t iterations = 0;
+            for (std::size_t round = 0; round < kExactGapRounds; ++round)
+            {
+                const calibration::CalibrationReport fit =
+                    calibration::levenberg_marquardt(ShiftedObjective(stand_in, gap), params, settings);
+                iterations += fit.iterations;
+                params = fit.params;
+                std::vector<Real> next = gap_at(params);
+                Real moved = 0.0;
+                for (std::size_t i = 0; i < gap.size(); ++i)
+                {
+                    if (!std::isfinite(next[i]))
+                        return false;
+                    moved = std::max(moved, std::fabs(next[i] - gap[i]));
+                }
+                gap = std::move(next);
+                if (moved > kExactGapTol)
+                    continue;
+                report.params = params;
+                report.iterations = iterations;
+                report.converged = fit.converged;
+                Real sq = 0.0;
+                report.worst_residual = 0.0;
+                for (const Real r : residuals)
+                {
+                    sq += r * r;
+                    report.worst_residual = std::max(report.worst_residual, std::fabs(r));
+                }
+                report.rmse = std::sqrt(sq / static_cast<Real>(residuals.size()));
+                report.wall_time_seconds =
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                return true;
+            }
+            return false;
+        }
+
         HestonCalibration calibrate(const HestonSurfaceObjective &search,
                                     const calibration::LevenbergMarquardtSettings &settings,
-                                    const HestonSurfaceObjective *polish)
+                                    const std::vector<const HestonSurfaceObjective *> &polishes)
         {
-            const HestonSurfaceObjective &objective = polish ? *polish : search;
+            const HestonSurfaceObjective &objective = polishes.empty() ? search : *polishes.back();
             const auto candidates = search.initial_guess_candidates();
 
             HestonCalibration result;
@@ -258,10 +378,11 @@ namespace quantModeling
             multi.finalists = kFinalists;
             multi.threads = std::max<std::size_t>(1, available_cpus());
             result.report = calibration::multi_start_levenberg_marquardt(search, candidates, settings, multi);
-            if (polish)
+            const HestonSurfaceObjective *previous = nullptr;
+            for (const HestonSurfaceObjective *polish : polishes)
             {
-                // The report is the polish's, its iterations and wall time
-                // those of both stages.
+                // The report is the last polish's, its iterations and wall
+                // time those of every stage.
                 const calibration::CalibrationReport searched = result.report;
                 calibration::LevenbergMarquardtSettings rest = settings;
                 rest.max_iterations = std::max<std::size_t>(
@@ -269,7 +390,15 @@ namespace quantModeling
                                                                      : 1);
                 // One start: the CPUs go to the Jacobian's five columns.
                 rest.jacobian_threads = std::min<std::size_t>(objective.num_params(), multi.threads);
-                result.report = calibration::levenberg_marquardt(*polish, searched.params, rest);
+                const bool on_the_gap = polish->exact_route() && previous != nullptr &&
+                                        polish_on_the_gap(*previous, *polish, rest, result.report);
+                previous = polish;
+                if (!on_the_gap)
+                {
+                    if (polish->exact_route())
+                        rest.cost_tol = std::max(rest.cost_tol, kExactPolishCostTol);
+                    result.report = calibration::levenberg_marquardt(*polish, searched.params, rest);
+                }
                 result.report.iterations += searched.iterations;
                 result.report.wall_time_seconds += searched.wall_time_seconds;
             }

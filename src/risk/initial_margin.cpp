@@ -152,6 +152,44 @@ namespace quantModeling
                                                    const std::vector<std::size_t> &trades,
                                                    const DimSettings &settings, ThreadPool *pool)
     {
+        return fit_paths(paths, mpor, trades, settings, pool, nullptr);
+    }
+
+    InitialMargin DynamicInitialMargin::fitted_margin(const ExposurePaths &paths, Time mpor,
+                                                      const std::vector<std::size_t> &trades,
+                                                      const DimSettings &settings, Real scaling)
+    {
+        InitialMargin out;
+        const DynamicInitialMargin model =
+            fit_paths(paths, mpor, trades, settings, nullptr, &out.margin).scaled(scaling);
+        const std::size_t n = paths.dates(), N = paths.paths, m = model.dates_.size();
+        out.paths = N;
+        out.today = model.today();
+        out.scaling = scaling;
+        out.expected.assign(m, 0.0);
+        out.discounted_expected.assign(m, 0.0);
+        for (std::size_t r = 0; r < m; ++r)
+        {
+            const Date &date = model.dates_[r];
+            out.times.push_back(paths.times[date.index]);
+            Real sum = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                Real &im = out.margin[p * m + r];
+                im = date.lagged != MarginPeriod::kToday ? scaling * im : out.today;
+                sum += paths.discount_weight[p * n + date.index] * im;
+            }
+            out.discounted_expected[r] = sum / static_cast<Real>(N);
+            out.expected[r] = out.discounted_expected[r] / paths.discount[date.index];
+        }
+        return out;
+    }
+
+    DynamicInitialMargin DynamicInitialMargin::fit_paths(const ExposurePaths &paths, Time mpor,
+                                                         const std::vector<std::size_t> &trades,
+                                                         const DimSettings &settings, ThreadPool *pool,
+                                                         std::vector<Real> *raw)
+    {
         if (!(settings.confidence > 0.5 && settings.confidence < 1.0))
             throw InvalidInput("initial margin: the confidence level must be in (0.5, 1)");
         if (settings.im_today && !(*settings.im_today >= 0.0))
@@ -179,9 +217,14 @@ namespace quantModeling
         const std::size_t m = pairs.size(), n = paths.dates();
         auto influence = std::make_shared<Influence>();
         influence->paths = N;
-        influence->unit.assign(N * m, 0.0);
-        influence->today.assign(N, 0.0);
-        influence->expected.assign(m, 0.0);
+        if (raw == nullptr)
+        {
+            influence->unit.assign(N * m, 0.0);
+            influence->today.assign(N, 0.0);
+            influence->expected.assign(m, 0.0);
+        }
+        else
+            raw->assign(N * m, 0.0);
         // The dates are independent: each task fits its own, with its own
         // scratch -- the worker count changes the time, not the bits.
         run_in_chunks(
@@ -189,8 +232,8 @@ namespace quantModeling
             [&](std::size_t begin, std::size_t end)
             {
                 std::vector<Real> rows(N), moves(N), targets(N), drift(N), variance(N);
-                std::vector<std::array<Real, kMaxTerms>> phis(N);
-                std::vector<std::size_t> bucket(N);
+                std::vector<std::array<Real, kMaxTerms>> phis(raw == nullptr ? N : 0);
+                std::vector<std::size_t> bucket(raw == nullptr ? N : 0);
                 std::vector<BucketSums> sums;
                 for (std::size_t d = begin; d < end; ++d)
                 {
@@ -206,14 +249,16 @@ namespace quantModeling
                     // The drift first, then the variance around it: once a
                     // swap's last coupon is fixed the move is all drift, and a
                     // variance of the raw move would size the margin on it.
-                    date.mean = BucketedRegression::fit(rows, 1, moves, settings.regression);
+                    // Both are on the same values: one factorisation (#154 B4).
+                    const BucketedRegressionDesign design(rows, 1, N, settings.regression);
+                    date.mean = design.fit(moves);
                     for (std::size_t p = 0; p < N; ++p)
                     {
                         drift[p] = date.mean(&rows[p]);
                         const Real r = moves[p] - drift[p];
                         targets[p] = r * r;
                     }
-                    date.variance = BucketedRegression::fit(rows, 1, targets, settings.regression);
+                    date.variance = design.fit(targets);
                     // Where the quadratic dips to zero or below (it does at the
                     // edges, and on 13 % of the paths at a swap's last quarter),
                     // the date's average residual variance stands in for it.
@@ -221,6 +266,19 @@ namespace quantModeling
                     for (std::size_t p = 0; p < N; ++p)
                         mean_square += targets[p] / static_cast<Real>(N);
                     date.average_variance = mean_square;
+                    if (raw != nullptr)
+                    {
+                        // margin()'s amount, from the drift already evaluated.
+                        for (std::size_t p = 0; p < N; ++p)
+                        {
+                            const Real fitted_variance = date.variance(&rows[p]);
+                            (*raw)[p * m + d] =
+                                std::abs(drift[p]) +
+                                model.quantile_ * std::sqrt(fitted_variance > 0.0 ? fitted_variance
+                                                                                  : date.average_variance);
+                        }
+                        continue;
+                    }
 
                     // The regression's noise, path by path (#154 P1). The
                     // estimate E[D IM] = (1/N) Σ D_p IM(v_p; β, γ, a) depends
@@ -327,7 +385,8 @@ namespace quantModeling
             for (std::size_t p = 0; p < N; ++p)
             {
                 const Real m0 = move(paths, model.trades_, *longest_from_today, today, p);
-                influence->today[p] = m0 * m0;
+                if (raw == nullptr)
+                    influence->today[p] = m0 * m0;
                 squares += m0 * m0;
             }
             const Time length = paths.times[longest_from_today->date];
@@ -336,10 +395,10 @@ namespace quantModeling
             // log today_ = log z + ½ log(mean of m²) + const: each path's
             // influence is ½ (m_p² - mean) / mean.
             const Real average = squares / static_cast<Real>(N);
-            for (std::size_t p = 0; p < N; ++p)
+            for (std::size_t p = 0; p < N && raw == nullptr; ++p)
                 influence->today[p] = average > 0.0 ? 0.5 * (influence->today[p] - average) / average : 0.0;
         }
-        for (std::size_t d = 0; d < m; ++d)
+        for (std::size_t d = 0; d < m && raw == nullptr; ++d)
             if (pairs[d].lagged == MarginPeriod::kToday)
             {
                 Real discount = 0.0;
@@ -355,9 +414,11 @@ namespace quantModeling
             model.scaling_ = *settings.im_today / model.today_;
             model.anchored_ = true;
         }
-        model.influence_ = std::move(influence);
+        if (raw == nullptr)
+            model.influence_ = std::move(influence);
         return model;
     }
+
     DynamicInitialMargin DynamicInitialMargin::scaled(Real scaling) const
     {
         if (!(scaling >= 0.0) || !std::isfinite(scaling))

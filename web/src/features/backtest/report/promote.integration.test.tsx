@@ -48,7 +48,8 @@ const inFamily: BacktestStrategyReport = {
 		not_aligned: 0,
 		other_trials: 0,
 		duplicates: 2,
-		up_to: 7,
+		up_to: 9,
+		added: false,
 		note: "",
 	},
 };
@@ -113,8 +114,9 @@ describe("promotion to quant-trading", () => {
 		server.use(
 			http.post(
 				"*/api/backtest/families/:f/trials/:t/promotion",
-				({ params }) => {
-					asked = `${params.f}/${params.t}`;
+				({ params, request }) => {
+					const upTo = new URL(request.url).searchParams.get("up_to");
+					asked = `${params.f}/${params.t} up to ${upTo}`;
 					return HttpResponse.json(refused);
 				},
 			),
@@ -124,7 +126,7 @@ describe("promotion to quant-trading", () => {
 			await screen.findByRole("button", { name: /Check and promote/ }),
 		);
 		expect(await screen.findByText(refused.refusal ?? "")).toBeInTheDocument();
-		expect(asked).toBe("f1/7");
+		expect(asked).toBe("f1/7 up to 9");
 		expect(screen.getAllByLabelText("Passed")).toHaveLength(1);
 		expect(screen.getAllByLabelText("Failed")).toHaveLength(1);
 		expect(create).not.toHaveBeenCalled();

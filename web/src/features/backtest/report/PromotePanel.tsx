@@ -139,7 +139,11 @@ function FamilyPromotion({ family }: { family: Family }) {
 					className="shrink-0 max-sm:h-control-lg"
 					disabled={promote.isPending}
 					onClick={() =>
-						promote.mutate({ familyId: family.family_id, trialId })
+						promote.mutate({
+							familyId: family.family_id,
+							trialId,
+							upTo: family.up_to,
+						})
 					}
 				>
 					<Send className="size-3.5" />
@@ -164,9 +168,9 @@ function FamilyPromotion({ family }: { family: Family }) {
 				<Outcome result={result} />
 			) : (
 				<p className="text-ink-secondary">
-					Report row {trialId} of the family “{family.family_name}”,{" "}
-					{family.columns} distinct trial(s). The check runs the report again,
-					which takes as long as the report did.
+					Trial #{trialId} of the family “{family.family_name}”, against its{" "}
+					{family.columns} distinct trial(s) up to row {family.up_to}. The check
+					runs the report again, which takes as long as the report did.
 				</p>
 			)}
 		</Frame>

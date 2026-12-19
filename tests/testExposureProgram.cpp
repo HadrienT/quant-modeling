@@ -662,6 +662,8 @@ namespace quantModeling
                 in.lgd_counterparty = lgd;
                 in.lgd_own = lgd;
                 in.wrong_way_b = b;
+                // The reduction takes a(t) as known in its errors.
+                in.hazard_noise_in_errors = false;
                 const XvaReport report = xva_report(cube, in);
                 const std::string what = (collateralised ? "CSA, b = " : "no CSA, b = ") + std::to_string(b);
 
@@ -748,6 +750,7 @@ namespace quantModeling
         in.own = own;
         in.initial_margin = dim;
         in.wrong_way_b = b;
+        in.hazard_noise_in_errors = false; // the reduction takes a(t) as known
         const XvaReport report = xva_report(cube, in);
 
         NettingSetRequest request;

@@ -1,5 +1,9 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useBacktestStrategy, useBacktestUniverse } from "@/shared/api";
+import {
+	useBacktestStrategy,
+	useBacktestUniverse,
+	useRunBacktestStrategy,
+} from "@/shared/api";
 import {
 	Disclaimer,
 	Segmented,
@@ -14,6 +18,7 @@ import { BacktestControls } from "./BacktestControls";
 import { CostPanel } from "./CostPanel";
 import { DataPanel } from "./DataPanel";
 import { FamilyPanel } from "./family/FamilyPanel";
+import { TrialStatus } from "./family/TrialStatus";
 import { useResearchFamily } from "./family/useResearchFamily";
 import { HedgingSection } from "./HedgingSection";
 import { RiskModelSection } from "./RiskModelSection";
@@ -71,7 +76,8 @@ export default function BacktestPage() {
 	const section: View =
 		VIEWS.find(([v]) => v === search.view)?.[0] ?? "strategy";
 	const last = universe.data?.last ?? "";
-	// Signed in, every run is recorded in a research family (issue 736).
+	// Signed in, every explicit run is recorded in a research family (issue
+	// 736); what the page shows by itself is not (issue 764).
 	const family = useResearchFamily();
 	const result = useBacktestStrategy(
 		universe.data && section === "strategy" && family.ready
@@ -79,6 +85,7 @@ export default function BacktestPage() {
 			: null,
 		family.id,
 	);
+	const record = useRunBacktestStrategy(family.id);
 	const data = result.data;
 
 	return (
@@ -130,15 +137,19 @@ export default function BacktestPage() {
 							key={search.c ?? "default"}
 							universe={universe.data}
 							view={view}
-							running={result.isFetching}
-							onRun={(next: BacktestView) =>
-								navigate({
+							running={result.isFetching || (!family.ready && !family.error)}
+							onRun={(next: BacktestView) => {
+								if (family.id) record(strategyRequest(next, last));
+								void navigate({
 									search: (prev) => ({ ...prev, c: encodeView(next) }),
-								})
-							}
+								});
+							}}
 						/>
 					)}
 					<FamilyPanel choice={family} />
+					{!result.error && !result.isPlaceholderData && (
+						<TrialStatus run={data?.family} />
+					)}
 					{result.error ? (
 						<ErrorState error={result.error} onRetry={() => result.refetch()} />
 					) : !data ? (

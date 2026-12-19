@@ -11,7 +11,11 @@ export function FamilyCounts({ report }: { report: BacktestStrategyReport }) {
 	if (!f) return null;
 	const rows: [string, number, string][] = [
 		["Recorded", f.recorded, "every run of the family, failed ones included"],
-		["Failed", f.failed, "no return series: counted, not a column"],
+		[
+			"Failed",
+			f.failed,
+			"shown, not in N: no Sharpe ratio was observed, so none could be selected",
+		],
 		[
 			"Not aligned",
 			f.not_aligned,
@@ -20,7 +24,7 @@ export function FamilyCounts({ report }: { report: BacktestStrategyReport }) {
 		[
 			"Other windows",
 			f.other_trials,
-			"distinct trials among them: in N, not in V (issue 739)",
+			"distinct trials run on another window: in N, not in V",
 		],
 		["Duplicates", f.duplicates, "equal to the bit to another column"],
 		["Columns", f.columns, "distinct trials the corrections use"],
