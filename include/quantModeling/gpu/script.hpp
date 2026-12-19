@@ -247,6 +247,9 @@ namespace quantModeling::gpu
         /// Which adjoint ran: the kernel generated from the IR, or the one
         /// written by hand (and why).
         std::string note;
+        /// The cards the run went to: gpus_used(req), or every card when
+        /// one alone would take more than one launch (issue #756).
+        int gpus = 1;
     };
 
     /// The per-path adjoint of a script: d price / d (every scalar parameter

@@ -320,6 +320,50 @@ namespace quantModeling
         }
     }
 
+    // Issue #756: a run below kMinBlocksPerDevice whose launches would queue
+    // on one card (here 40 blocks at 4 a launch) takes both cards, and its
+    // risks are the same bits as on one; a run that fits one launch keeps
+    // one card.
+    TEST_F(GpuRisksTest, AdjointQueuedLaunchesShareTheCards)
+    {
+        if (gpu::device_count() < 2)
+            GTEST_SKIP() << "needs two GPUs";
+        const ScriptedProduct<Real> product(library().front().source, kCtx);
+        auto model = local_vol<Real>();
+        model->init(product.timeline(), product.defline());
+        DeviceModel dm;
+        ASSERT_TRUE(model->describe_device(dm));
+        gpu::ScriptGpuRequest req;
+        req.program = &product.program();
+        req.ir = &product.ir();
+        req.model = &dm;
+        req.baseline = product.baseline();
+        for (const SampleDef &d : product.defline())
+            req.discount_mats.push_back(d.discount_mats);
+        req.antithetic = false;
+        req.n_units = 80000; // 40 logical blocks, two fold slices
+        req.seed = 3;
+        req.max_blocks_per_launch = 4;
+        req.devices = {0};
+        const auto one = gpu::simulate_script_adjoint(req);
+        EXPECT_EQ(one.gpus, 1);
+        req.devices = {0, 1};
+        const auto two = gpu::simulate_script_adjoint(req);
+        EXPECT_EQ(two.gpus, 2);
+        EXPECT_EQ(one.price.mean, two.price.mean);
+        ASSERT_EQ(one.risks.size(), two.risks.size());
+        for (std::size_t i = 0; i < one.risks.size(); ++i)
+        {
+            ASSERT_EQ(one.risks[i], two.risks[i]) << i;
+            ASSERT_EQ(one.risk_std_errors[i], two.risk_std_errors[i]) << i;
+        }
+        req.max_blocks_per_launch = 0;
+        const auto whole = gpu::simulate_script_adjoint(req);
+        EXPECT_EQ(whole.gpus, 1) << "one launch holds the run: kMinBlocksPerDevice's rule";
+        for (std::size_t i = 0; i < one.risks.size(); ++i)
+            ASSERT_EQ(one.risks[i], whole.risks[i]) << i;
+    }
+
     // ── the sparse gradient trail (issue #342) ─────────────────────────────
     namespace
     {

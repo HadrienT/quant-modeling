@@ -424,6 +424,7 @@ namespace quantModeling
                 if (rows)
                 {
                     gpu::ScriptAdjointGpuResult r = gpu::simulate_script_adjoint(req);
+                    note_.gpus = std::max(note_.gpus, r.gpus);
                     *rows = std::move(r.replicate_risks);
                     return r.replicate_prices;
                 }
@@ -918,11 +919,16 @@ namespace quantModeling
             res.risks.assign(res.risk_labels.size(), 0.0);
             res.risk_std_errors.assign(res.risk_labels.size(), 0.0);
             res.gpus = gpu::gpus_used(req);
-            const std::string card = gpu::devices_label(
-                std::vector<int>(req.devices.begin(), req.devices.begin() + res.gpus));
+            std::string card = gpu::devices_label(std::vector<int>(req.devices.begin(), req.devices.begin() + res.gpus));
             if (adjoint)
             {
                 gpu::ScriptAdjointGpuResult r = gpu::simulate_script_adjoint(req);
+                // the adjoint may take every card where its launches queue (#756)
+                if (r.gpus != res.gpus && r.gpus <= static_cast<int>(req.devices.size()))
+                {
+                    res.gpus = r.gpus;
+                    card = gpu::devices_label(std::vector<int>(req.devices.begin(), req.devices.begin() + res.gpus));
+                }
                 res.price = r.price.mean;
                 res.price_std_error = r.price.std_error();
                 const std::size_t n_labels = res.risks.size();

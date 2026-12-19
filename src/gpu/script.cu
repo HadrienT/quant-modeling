@@ -259,6 +259,67 @@ namespace quantModeling::gpu
             return t.pca.empty() ? 1u : 2u;
         }
 
+        /// A logical block's Sobol scratch: dim doubles a thread for its
+        /// gaussians, and as many for the raw point under the principal
+        /// components (UnitDraws::begin). 0 without Sobol.
+        std::size_t sobol_bytes_per_block(const ScriptGpuRequest &req, std::size_t threads_per_block)
+        {
+            if (!req.sobol)
+                return 0;
+            return threads_per_block * sobol_rows_per_thread(*req.sobol) * static_cast<std::size_t>(req.sobol->dim) *
+                   sizeof(double);
+        }
+
+        /// Logical blocks a launch of n_blocks takes on `device` when a block
+        /// needs per_block bytes (> 0), `max_per_launch` (0: none) the
+        /// request's own cap: from the memory, never a default.
+        uint64_t launch_blocks(int device, uint64_t n_blocks, std::size_t per_block, std::size_t threads_per_block,
+                               uint64_t max_per_launch)
+        {
+            // At most half of what is free (the cards are shared).
+            const std::size_t budget = detail::launch_budget(device, std::max<uint64_t>(n_blocks, 1) * per_block);
+            uint64_t per_launch = std::max<uint64_t>(1, budget / per_block);
+            // And at most kScratchBytes: one thread per unit (P1g) made a
+            // Sobol launch's scratch 4 096 rows a block (2 048 since 2026-11-16) -- 4.8 GB for the
+            // daily Asian's 1.16 M paths, whose allocation after the last
+            // call's free cost 89 ms of a 131 ms call (one V100,
+            // 2026-11-11). 1 GiB is still 60 blocks of 4 096 threads at
+            // 256 dimensions, more than the card holds at once; the
+            // result does not depend on the launch size.
+            constexpr std::size_t kScratchBytes = std::size_t{1} << 30;
+            // Unless the whole request fits one launch within the budget
+            // and 8 GiB: below one wave a launch takes as long whatever
+            // its block count (each thread's units run in sequence), so
+            // the cap's remainder doubled the time -- SLV's adjoint (a
+            // gradient row of 12 908 parameters per thread, 34 MB a block)
+            // ran 31 blocks, then 1 alone, 52 + 46 ms on one V100 for the
+            // phoenix autocall (lot B of #331, 2026-11-19). 8 GiB, not 4:
+            // the local-vol adjoint's trails take 4.7 GB for the phoenix on
+            // the page's grid (65 536 paths), which ran five launches of
+            // 56 blocks, 7.1 ms each, under 4 GiB and one of 256 blocks in
+            // 18.8 ms above it (one V100, 2026-11-23, issue #350).
+            constexpr std::size_t kOneLaunchBytes = std::size_t{8} << 30;
+            const bool one_launch = n_blocks <= per_launch && n_blocks * per_block <= kOneLaunchBytes;
+            // Nor does kScratchBytes take a launch below one wave of the
+            // card (its threads at full occupancy): the local-vol adjoint
+            // of the page's european call at 1 008 steps (241 MB a block,
+            // 32 blocks just above the budget) ran eight launches of 4
+            // blocks, 11.7 ms of adjoint and 11.1 ms of fold each, where
+            // the budget held 29 (one V100, 2026-12-02, issue #419). Two
+            // launches of 16 now: the page's call on AAPL went from 265.6
+            // to 163.1 ms, the same response to the bit.
+            if (!one_launch)
+                per_launch = std::min<uint64_t>(
+                    per_launch, std::max<uint64_t>({1, kScratchBytes / per_block, wave_blocks(device, threads_per_block)}));
+            if (max_per_launch > 0)
+                per_launch = std::min(per_launch, max_per_launch);
+            per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
+            // The fewest launches that cap allows, of equal size: a short
+            // last launch costs as long as a full one below a wave.
+            const uint64_t n_launches = (std::max<uint64_t>(n_blocks, 1) + per_launch - 1) / per_launch;
+            return (std::max<uint64_t>(n_blocks, 1) + n_launches - 1) / n_launches;
+        }
+
         struct DrawSetup
         {
             UnitDraws draws;
@@ -319,58 +380,11 @@ namespace quantModeling::gpu
                 sv.inv_sqrt_dt = mem.put(t.inv_sqrt_dt);
                 sv.pca = t.pca.empty() ? nullptr : mem.put(t.pca);
                 s.replicates = static_cast<uint64_t>(std::max(1, t.replicates));
-                // dim doubles a thread for its gaussians, and as many for the
-                // raw point under the principal components (UnitDraws::begin).
-                per_block += threads_per_block * sobol_rows_per_thread(t) * static_cast<std::size_t>(t.dim) *
-                             sizeof(double);
+                per_block += sobol_bytes_per_block(req, threads_per_block);
             }
             if (per_block > 0)
-            {
-                // Launch size from the memory a thread needs, never a default:
-                // at most half of what is free (the cards are shared).
-                const uint64_t n_blocks = LB::count(req.n_units) * s.replicates;
-                const std::size_t budget = detail::launch_budget(device, std::max<uint64_t>(n_blocks, 1) * per_block);
-                uint64_t per_launch = std::max<uint64_t>(1, budget / per_block);
-                // And at most kScratchBytes: one thread per unit (P1g) made a
-                // Sobol launch's scratch 4 096 rows a block (2 048 since 2026-11-16) -- 4.8 GB for the
-                // daily Asian's 1.16 M paths, whose allocation after the last
-                // call's free cost 89 ms of a 131 ms call (one V100,
-                // 2026-11-11). 1 GiB is still 60 blocks of 4 096 threads at
-                // 256 dimensions, more than the card holds at once; the
-                // result does not depend on the launch size.
-                constexpr std::size_t kScratchBytes = std::size_t{1} << 30;
-                // Unless the whole request fits one launch within the budget
-                // and 8 GiB: below one wave a launch takes as long whatever
-                // its block count (each thread's units run in sequence), so
-                // the cap's remainder doubled the time -- SLV's adjoint (a
-                // gradient row of 12 908 parameters per thread, 34 MB a block)
-                // ran 31 blocks, then 1 alone, 52 + 46 ms on one V100 for the
-                // phoenix autocall (lot B of #331, 2026-11-19). 8 GiB, not 4:
-                // the local-vol adjoint's trails take 4.7 GB for the phoenix on
-                // the page's grid (65 536 paths), which ran five launches of
-                // 56 blocks, 7.1 ms each, under 4 GiB and one of 256 blocks in
-                // 18.8 ms above it (one V100, 2026-11-23, issue #350).
-                constexpr std::size_t kOneLaunchBytes = std::size_t{8} << 30;
-                const bool one_launch = n_blocks <= per_launch && n_blocks * per_block <= kOneLaunchBytes;
-                // Nor does kScratchBytes take a launch below one wave of the
-                // card (its threads at full occupancy): the local-vol adjoint
-                // of the page's european call at 1 008 steps (241 MB a block,
-                // 32 blocks just above the budget) ran eight launches of 4
-                // blocks, 11.7 ms of adjoint and 11.1 ms of fold each, where
-                // the budget held 29 (one V100, 2026-12-02, issue #419). Two
-                // launches of 16 now: the page's call on AAPL went from 265.6
-                // to 163.1 ms, the same response to the bit.
-                if (!one_launch)
-                    per_launch = std::min<uint64_t>(
-                        per_launch, std::max<uint64_t>({1, kScratchBytes / per_block, wave_blocks(device, threads_per_block)}));
-                if (s.blocks_per_launch > 0)
-                    per_launch = std::min(per_launch, s.blocks_per_launch);
-                per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
-                // The fewest launches that cap allows, of equal size: a short
-                // last launch costs as long as a full one below a wave.
-                const uint64_t n_launches = (std::max<uint64_t>(n_blocks, 1) + per_launch - 1) / per_launch;
-                s.blocks_per_launch = (std::max<uint64_t>(n_blocks, 1) + n_launches - 1) / n_launches;
-            }
+                s.blocks_per_launch = launch_blocks(device, LB::count(req.n_units) * s.replicates, per_block,
+                                                    threads_per_block, s.blocks_per_launch);
             if (req.sobol)
             {
                 s.draws.rows = static_cast<long>(s.blocks_per_launch * threads_per_block);
@@ -1138,74 +1152,95 @@ namespace quantModeling::gpu
         const auto slice_begin = [&](uint64_t c)
         { return (c / per_rep) * bps + bps * (c % per_rep) / per_rep; };
 
+        // Per thread: the compiled adjoint's checkpoints (the model's
+        // state per drawing step, the script's variables and the payoff
+        // per date).
+        long trail_len = 0;
+        {
+            long drawing = 0;
+            for (int d : req.model->draws)
+                drawing += d ? 1 : 0;
+            // per date, what qm_drive saves: every slot past the
+            // model's (the variables, the payoff, and the last step's
+            // forward and variance when the script reads them)
+            // per drawing step: the model's state and the survivals'
+            // running products
+            trail_len = drawing * (layout.n_model + layout.n_surv) +
+                        static_cast<long>(req.program->n_events()) * (layout.n_state() - layout.n_model);
+        }
+        trail_len = std::max<long>(trail_len, 1);
+        // and its gradient trail's pairs, at most: every statement of a
+        // block runs at most once a run (the IR has no loops), so the
+        // bound holds by construction (issue #342)
+        long cap = 0;
+        {
+            long drawing = 0;
+            for (int d : req.model->draws)
+                drawing += d ? 1 : 0;
+            cap = drawing * compiled.grid_writes_step +
+                  static_cast<long>(req.program->n_events()) * compiled.grid_writes_event +
+                  compiled.grid_writes_init + layout.n_risks;
+        }
+        if (cap > INT32_MAX / 2)
+            throw InvalidInput("GPU: the per-path adjoint's gradient trail would be too long");
+        cap = std::max<long>(cap, 1);
+
+        // Launch size from the memory a unit needs (its checkpoints, its
+        // trail, a Sobol point), never a default; each batch's dense row
+        // on top. Phoenix autocall under SLV on the page's 100 x 129
+        // leverage grid (65 536 paths, 504 steps): ~21 KB a path in a
+        // single launch, where the dense row took 100 KB a thread at 8
+        // paths a thread.
+        const std::size_t per_unit = static_cast<std::size_t>(trail_len) * sizeof(double) +
+                                     static_cast<std::size_t>(cap) * (sizeof(std::int32_t) + sizeof(double)) +
+                                     sizeof(std::int32_t) + static_cast<std::size_t>(layout.n_pillars) * sizeof(double);
+        // The threads a logical block takes (issue #756): all its 2 048
+        // units, or, when a replicate's units fill part of its one block
+        // (the fine levels of a multilevel run: 1 024 points a
+        // replicate), those units rounded up to whole CUDA blocks -- the
+        // rest held no path, yet their trails took half the memory that
+        // bounds a launch. The units, their draws and the sums' order do
+        // not change: the same bits. SPY's corridor variance swap (page
+        // request, levels 0..6, two V100s, 2026-12-18): 32.35 -> 18.74 s
+        // warm, the page's default 2.34 -> 1.99 s, 30 375 numbers each
+        // the same bits.
+        const std::size_t width =
+            bps == 1 && req.n_units < static_cast<uint64_t>(LB::kUnitsPerBlock)
+                ? std::max<std::size_t>(LB::kThreadsPerBlock,
+                                        (static_cast<std::size_t>(req.n_units) + LB::kThreadsPerBlock - 1) /
+                                            LB::kThreadsPerBlock * LB::kThreadsPerBlock)
+                : static_cast<std::size_t>(LB::kUnitsPerBlock);
+        const std::size_t unit_warps = width / LB::kWarpSize; // 64 a full logical block
+        const std::size_t per_block =
+            width * per_unit + (unit_warps + LB::kWarpsPerBlock) * np * sizeof(double);
+
+        // The cards: kMinBlocksPerDevice's rule, and every card as soon as
+        // one card alone would need more than one launch. That rule weighs
+        // a card's start-up against blocks of a cheap kernel; the adjoint's
+        // trail, steps x grid nodes a path, holds a launch at a few blocks
+        // on the fine levels of a multilevel run, which then queue on one
+        // card: the corridor variance swap of SPY (page request, levels
+        // 0..6) ran 66 launches of at most 2 blocks, 24.8 of its 32.0 s of
+        // GPU, on card 0 while card 1 was idle 99 % of the time (issue #756,
+        // 2026-12-18). Both cards now: 32.35 -> 17.49 s warm (card 1 busy
+        // 92 %), and SPY's default request 2.34 -> 1.82 s, two V100s, the
+        // price and its 5 095 risks the same bits. The cards share whole
+        // slices, so the risks are the same bits on any number of them
+        // (ADR-G5).
+        const std::vector<int> devices = devices_of(req);
+        std::size_t n_cards = devices_used(devices.size(), bps * reps);
+        if (n_cards < devices.size() &&
+            launch_blocks(devices.front(), bps * reps,
+                          per_block + sobol_bytes_per_block(req, width), width, req.max_blocks_per_launch) < bps * reps)
+            n_cards = devices.size();
+        n_cards = std::min<std::size_t>(n_cards, static_cast<std::size_t>(n_slices));
+
         // Each device: its slices, folded as their batches arrive.
         auto job = [&](int device, uint64_t c0, uint64_t c1)
         {
             DeviceArrays mem;
             const mc::ScriptPathView v = device_view(req, mem, device);
             const detail::StackLimitRestore release_stack;
-            // Per thread: the compiled adjoint's checkpoints (the model's
-            // state per drawing step, the script's variables and the payoff
-            // per date).
-            long trail_len = 0;
-            {
-                long drawing = 0;
-                for (int d : req.model->draws)
-                    drawing += d ? 1 : 0;
-                // per date, what qm_drive saves: every slot past the
-                // model's (the variables, the payoff, and the last step's
-                // forward and variance when the script reads them)
-                // per drawing step: the model's state and the survivals'
-                // running products
-                trail_len = drawing * (layout.n_model + layout.n_surv) +
-                            static_cast<long>(req.program->n_events()) * (layout.n_state() - layout.n_model);
-            }
-            trail_len = std::max<long>(trail_len, 1);
-            // and its gradient trail's pairs, at most: every statement of a
-            // block runs at most once a run (the IR has no loops), so the
-            // bound holds by construction (issue #342)
-            long cap = 0;
-            {
-                long drawing = 0;
-                for (int d : req.model->draws)
-                    drawing += d ? 1 : 0;
-                cap = drawing * compiled.grid_writes_step +
-                      static_cast<long>(req.program->n_events()) * compiled.grid_writes_event +
-                      compiled.grid_writes_init + layout.n_risks;
-            }
-            if (cap > INT32_MAX / 2)
-                throw InvalidInput("GPU: the per-path adjoint's gradient trail would be too long");
-            cap = std::max<long>(cap, 1);
-
-            // Launch size from the memory a unit needs (its checkpoints, its
-            // trail, a Sobol point), never a default; each batch's dense row
-            // on top. Phoenix autocall under SLV on the page's 100 x 129
-            // leverage grid (65 536 paths, 504 steps): ~21 KB a path in a
-            // single launch, where the dense row took 100 KB a thread at 8
-            // paths a thread.
-            const std::size_t per_unit = static_cast<std::size_t>(trail_len) * sizeof(double) +
-                                         static_cast<std::size_t>(cap) * (sizeof(std::int32_t) + sizeof(double)) +
-                                         sizeof(std::int32_t) +
-                                         static_cast<std::size_t>(layout.n_pillars) * sizeof(double);
-            // The threads a logical block takes (issue #756): all its 2 048
-            // units, or, when a replicate's units fill part of its one block
-            // (the fine levels of a multilevel run: 1 024 points a
-            // replicate), those units rounded up to whole CUDA blocks -- the
-            // rest held no path, yet their trails took half the memory that
-            // bounds a launch. The units, their draws and the sums' order do
-            // not change: the same bits. SPY's corridor variance swap (page
-            // request, levels 0..6, two V100s, 2026-12-18): 32.35 -> 18.74 s
-            // warm, the page's default 2.34 -> 1.99 s, 30 375 numbers each
-            // the same bits.
-            const std::size_t width =
-                bps == 1 && req.n_units < static_cast<uint64_t>(LB::kUnitsPerBlock)
-                    ? std::max<std::size_t>(LB::kThreadsPerBlock,
-                                            (static_cast<std::size_t>(req.n_units) + LB::kThreadsPerBlock - 1) /
-                                                LB::kThreadsPerBlock * LB::kThreadsPerBlock)
-                    : static_cast<std::size_t>(LB::kUnitsPerBlock);
-            const std::size_t unit_warps = width / LB::kWarpSize; // 64 a full logical block
-            const std::size_t per_block =
-                width * per_unit + (unit_warps + LB::kWarpsPerBlock) * np * sizeof(double);
             const DrawSetup s = draw_setup(req, v, mem, device, per_block, true, width);
             const uint64_t span = slice_begin(c1) - slice_begin(c0);
             // (No host staging cap any more: the rows are folded on the card,
@@ -1371,9 +1406,8 @@ namespace quantModeling::gpu
                     price.begin() + static_cast<std::ptrdiff_t>(slice_begin(c + 1) - first));
             return slices;
         };
-        // as many cards as the blocks would use, sharing whole slices
-        const std::vector<FoldSlice> slices = detail::run_on_n_devices<FoldSlice>(
-            devices_of(req), devices_used(devices_of(req).size(), bps * reps), n_slices, job);
+        // n_cards of the devices (above), sharing whole slices
+        const std::vector<FoldSlice> slices = detail::run_on_n_devices<FoldSlice>(devices, n_cards, n_slices, job);
 
         // The slices merge in their order -- the same sums whatever the
         // number of devices. Pseudo-random: batches of one warp (512 paths),
@@ -1413,6 +1447,7 @@ namespace quantModeling::gpu
         }
 
         ScriptAdjointGpuResult res;
+        res.gpus = static_cast<int>(n_cards);
         res.note = std::string(capped ? "adjoint kernel (capped at 128 registers), " : "adjoint kernel, ") +
                    compiled.note;
         res.risks.assign(np, 0.0);
