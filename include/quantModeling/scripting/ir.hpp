@@ -98,6 +98,7 @@ namespace quantModeling::scripting::ir
         Spot,  ///< spot a of the date
         Df,    ///< discount slot a of the date
         Fwd,   ///< forward slot a of the date (fwd(DATE)): spot(0) grown at the rate less the dividend
+        Vol,   ///< the date's instantaneous volatility of spot 0 (vol(), issue #691)
         Surv,  ///< survival slot a of the date
         Num,   ///< the date's numeraire
         // ── inputs, path level ──────────────────────────────────────────────
@@ -250,6 +251,7 @@ namespace quantModeling::scripting::ir
             case Op::Spot:
             case Op::Df:
             case Op::Fwd:
+            case Op::Vol:
             case Op::Surv:
             case Op::Num:
             case Op::State:
@@ -384,6 +386,7 @@ namespace quantModeling::scripting::ir
         bool has_knock_out = false; ///< knockOutAbove / Below: the step into the date conditioned (#369), one asset
         bool has_exercise = false;  ///< exercise() / call() under a fitted rule (WP 26 §16); n_vars counts its flag
         bool has_forward = false;   ///< fwd(): the forward of spot(0), from the rate and the dividend
+        bool has_vol = false;       ///< vol(): the model's instantaneous volatility of spot(0), from the path's state
         /// Per event: the maturity of each of its fwd() slots, in slot order
         /// -- what the path's data rows tabulate (ir_path.cpp path_data), as
         /// the engine's discount lists do for df().
@@ -579,6 +582,7 @@ namespace quantModeling::scripting::ir
         const double *discounts = nullptr;
         const double *monitored = nullptr;
         const double *forwards = nullptr;
+        double inst_vol = 0.0;
         double numeraire = 1.0;
         const double *terms = nullptr;
         // path level
@@ -666,6 +670,9 @@ namespace quantModeling::scripting::ir
                     break;
                 case Op::Fwd:
                     r = f.forwards[in.a];
+                    break;
+                case Op::Vol:
+                    r = f.inst_vol;
                     break;
                 case Op::Surv:
                     r = f.monitored[in.a];
@@ -930,7 +937,7 @@ namespace quantModeling::scripting::ir
     /// event leaves them.
     inline void run_block(const Block &b, double *vars, const double *spots, const double *discounts,
                           double numeraire, double &payoff, const double *survivals, double *val,
-                          const double *terms = nullptr, const double *forwards = nullptr)
+                          const double *terms = nullptr, const double *forwards = nullptr, double inst_vol = 0.0)
     {
         Frame f;
         f.vars = vars;
@@ -939,6 +946,7 @@ namespace quantModeling::scripting::ir
         f.discounts = discounts;
         f.monitored = survivals;
         f.forwards = forwards;
+        f.inst_vol = inst_vol;
         f.numeraire = numeraire;
         f.terms = terms;
         run_block(b, f, val);

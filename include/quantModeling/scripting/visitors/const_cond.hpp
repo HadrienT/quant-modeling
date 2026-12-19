@@ -26,6 +26,7 @@ namespace quantModeling::scripting
             dynamic_cast<const NodeSpot *>(&node) ||
             dynamic_cast<const NodeDf *>(&node) ||
             dynamic_cast<const NodeFwd *>(&node) ||
+            dynamic_cast<const NodeVol *>(&node) ||
             dynamic_cast<const NodeStepQuantity *>(&node))
             return std::nullopt;
 

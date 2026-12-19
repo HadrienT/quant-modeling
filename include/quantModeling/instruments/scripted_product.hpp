@@ -290,6 +290,11 @@ namespace quantModeling
                     throw InvalidInput("ScriptedProduct: fwd() is not supported in a historical (pre-valuation) "
                                        "event (" +
                                        historical_events_[i].date.to_iso() + ")");
+            for (const scripting::Event &event : historical_events_)
+                if (scripting::reads_vol(event))
+                    throw InvalidInput("ScriptedProduct: vol() is not supported in a historical (pre-valuation) "
+                                       "event (" +
+                                       event.date.to_iso() + "): a past fixing is a price, not a volatility");
             const std::vector<std::vector<StepMonitor>> historical_barriers =
                 scripting::StepMonitorResolver().resolve(historical_events_);
             for (std::size_t i = 0; i < historical_barriers.size(); ++i)
@@ -839,7 +844,7 @@ namespace quantModeling
                 check_event_sizes(smp, i);
                 scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
                                      smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
-                                     smp.forwards.data());
+                                     smp.forwards.data(), &smp.inst_vol);
                 if (stopped && *stopped == n_events && m.exercised)
                     *stopped = i;
             }
@@ -944,7 +949,7 @@ namespace quantModeling
                 const double *discounts[W];
                 const double *survivals[W];
                 const double *forwards[W];
-                double numeraire[W];
+                double numeraire[W], inst_vol[W];
                 for (std::size_t i = 0; i < events_.size(); ++i)
                 {
                     for (int l = 0; l < W; ++l)
@@ -955,10 +960,11 @@ namespace quantModeling
                         survivals[l] = smp.monitored.data();
                         forwards[l] = smp.forwards.data();
                         numeraire[l] = smp.numeraire;
+                        inst_vol[l] = smp.inst_vol;
                     }
                     check_event_sizes((*paths[0])[i], i);
                     scripting::run_event_batch(view, program_.event_begin[i], program_.event_begin[i + 1], m, spots,
-                                               discounts, numeraire, lanes, survivals, forwards);
+                                               discounts, numeraire, lanes, survivals, forwards, inst_vol);
                 }
                 if (m.exercise_twice)
                     throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
@@ -1049,7 +1055,7 @@ namespace quantModeling
                 check_event_sizes(smp, i);
                 scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
                                      smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
-                                     smp.forwards.data());
+                                     smp.forwards.data(), &smp.inst_vol);
                 if (m.exercise_twice)
                     throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
             };
@@ -1347,6 +1353,8 @@ namespace quantModeling
             const std::int32_t max_fwd = program_.event_max_fwd[i];
             if (max_fwd >= 0 && static_cast<std::size_t>(max_fwd) >= smp.forwards.size())
                 throw InvalidInput("fwd(): the model did not fill this event's forwards");
+            if (program_.event_reads_vol[i] != 0 && !(to_double(smp.inst_vol) >= 0.0)) // NaN: Sample::allocate's mark
+                throw InvalidInput("vol(): the model gives no instantaneous volatility");
             const std::int32_t max_surv = program_.event_max_surv[i];
             if (max_surv >= 0 && static_cast<std::size_t>(max_surv) >= smp.monitored.size())
                 throw InvalidInput("survivalAbove/Below(): the model did not fill this event's survival "
@@ -1387,7 +1395,7 @@ namespace quantModeling
                 check_event_sizes(smp, i);
                 scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
                                      smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
-                                     smp.forwards.data());
+                                     smp.forwards.data(), &smp.inst_vol);
             }
             if (m.exercise_twice)
                 throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");

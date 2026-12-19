@@ -9,7 +9,9 @@
 # Exercise every business day, as a listed US equity option (issue 629); the
 # dates stop four days before the expiry so that none rolls past it,
 # decided by a least-squares regression of the
-# continuation value on the moneyness spot / s0. Exercising is ever worth it
+# continuation value on the moneyness spot / s0 and on vol(), the model's
+# instantaneous volatility, which the value of waiting depends on under a
+# stochastic volatility (issue 691). Exercising is ever worth it
 # only in the money and above the forward held to the expiry: the option is
 # worth at least (fwd(T) - K) df(T), what holding the stock to expiry and
 # paying the strike then is worth now, dividends forgone. Only there is it
@@ -24,7 +26,7 @@
     done = 0
 
 schedule(2027-01-05, 2027-12-31, 1D, US, F)
-    if spot() > strike * s0 and spot() - strike * s0 > (fwd(2028-01-04) - strike * s0) * df(2028-01-04) and exercise(spot() / s0) then
+    if spot() > strike * s0 and spot() - strike * s0 > (fwd(2028-01-04) - strike * s0) * df(2028-01-04) and exercise(spot() / s0, vol()) then
         pays spot() - strike * s0
         done = 1
     endIf

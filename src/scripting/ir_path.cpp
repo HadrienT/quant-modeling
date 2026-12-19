@@ -224,6 +224,8 @@ namespace quantModeling::scripting::ir
             l.pil_event_col0 = l.event_cols;
             l.event_cols += 2 * PathLayout::kPillarTerms * l.n_factor_cols;
         }
+        if (script.has_vol && (kind == DeviceModel::Kind::LocalVol || kind == DeviceModel::Kind::SLV))
+            l.vol_col = risk ? 0 : l.event_cols++;
         return l;
     }
 
@@ -259,6 +261,31 @@ namespace quantModeling::scripting::ir
                 default:
                     return N(d2);
             }
+        }
+    } // namespace
+
+    namespace
+    {
+        /// vol() (issue #691): the volatility of spot(0) at the date, from the
+        /// path's state as the CPU models fill Sample::inst_vol, operation
+        /// for operation.
+        std::int32_t instantaneous_vol(Builder &b, const PathLayout &l)
+        {
+            const auto sqrt_variance = [&](double floor)
+            { return b.value(Op::Sqrt, b.value(Op::Max, b.input(Op::State, l.n_assets), b.constant(floor))); };
+            switch (l.kind)
+            {
+                case DeviceModel::Kind::BlackScholes:
+                    return b.input(Op::Theta, l.th_vol);
+                case DeviceModel::Kind::LocalVol:
+                    return b.value(Op::GridVol, b.input(Op::State, 0), b.input(Op::Data, l.vol_col));
+                case DeviceModel::Kind::Heston:
+                    return sqrt_variance(mc::variance_floor());
+                case DeviceModel::Kind::SLV:
+                    return b.mul(b.value(Op::GridLev, b.input(Op::State, 0), b.input(Op::Data, l.vol_col)),
+                                 sqrt_variance(mc::variance_floor()));
+            }
+            throw InvalidInput("script IR: vol() under an unknown model");
         }
     } // namespace
 
@@ -313,6 +340,9 @@ namespace quantModeling::scripting::ir
                                 : b.mul(S, col);
                     break;
                 }
+                case Op::Vol:
+                    id = instantaneous_vol(b, l);
+                    break;
                 case Op::Surv:
                 {
                     const auto slot = static_cast<std::size_t>(in.a);
@@ -1172,6 +1202,10 @@ namespace quantModeling::scripting::ir
                 }
             }
         }
+
+        if (l.vol_col > 0) // vol()'s date, of a price program
+            for (std::size_t e = 0; e < script.n_events(); ++e)
+                d.event_rows[e * ecols + static_cast<std::size_t>(l.vol_col)] = event_time[e];
 
         if (l.n_pillars > 0) // the pillar shifts' coefficients (WP 32), the CPU model's CurveCarry terms
             pillar_rows(l, m, script, discount_mats, event_time, d);

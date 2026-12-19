@@ -49,6 +49,7 @@ namespace quantModeling::scripting
                 ++event_;
                 p_.event_begin.push_back(pc());
                 max_spot_ = max_df_ = max_surv_ = max_fwd_ = -1;
+                reads_vol_ = false;
                 slot_ = mode_ = 0; // an event\'s ifs reuse the previous event\'s slots
                 for (const ExprTree &statement : event.statements)
                     if (statement)
@@ -57,6 +58,7 @@ namespace quantModeling::scripting
                 p_.event_max_df.push_back(max_df_);
                 p_.event_max_surv.push_back(max_surv_);
                 p_.event_max_fwd.push_back(max_fwd_);
+                p_.event_reads_vol.push_back(reads_vol_ ? 1 : 0);
             }
             p_.event_begin.push_back(pc());
             return std::move(p_);
@@ -89,6 +91,12 @@ namespace quantModeling::scripting
             max_fwd_ = std::max(max_fwd_, static_cast<std::int32_t>(n.slot));
             p_.has_forward = true;
             emit(Op::Fwd, static_cast<std::int32_t>(n.slot)), push();
+        }
+        void visit(const NodeVol &) override
+        {
+            reads_vol_ = true;
+            p_.has_vol = true;
+            emit(Op::Vol), push();
         }
         // yf() is a number once resolved
         void visit(const NodeYf &n) override
@@ -346,6 +354,7 @@ namespace quantModeling::scripting
         std::int32_t max_df_ = -1;
         std::int32_t max_surv_ = -1;
         std::int32_t max_fwd_ = -1;
+        bool reads_vol_ = false; ///< the event reads vol()
     };
 
     inline Program compile_script(const std::vector<Event> &events, std::size_t n_vars, bool fuzzy,

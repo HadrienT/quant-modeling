@@ -122,6 +122,7 @@ namespace quantModeling::scripting
             bool found = false;
             void visit(const NodeSpot &) override { found = true; }
             void visit(const NodeFwd &) override { found = true; }
+            void visit(const NodeVol &) override { found = true; }
             void visit(const NodeStepQuantity &) override { found = true; }
         };
 
@@ -409,6 +410,7 @@ namespace quantModeling::scripting
             void visit(const NodeSpot &) override { unknown("it reads a spot still to be simulated"); }
             void visit(const NodeDf &) override { unknown("it reads df()"); }
             void visit(const NodeFwd &) override { unknown("it reads fwd()"); }
+            void visit(const NodeVol &) override { unknown("it reads vol()"); }
             void visit(const NodeStepQuantity &) override { unknown("it reads a model quantity"); }
 
           private:
@@ -531,6 +533,7 @@ namespace quantModeling::scripting
             void visit(const NodeSpot &) override { kind_ = -1; }
             void visit(const NodeDf &) override { kind_ = -1; }
             void visit(const NodeFwd &) override { kind_ = -1; }
+            void visit(const NodeVol &) override { kind_ = -1; }
             void visit(const NodeStepQuantity &) override { kind_ = -1; }
             void visit(const NodeVar &n) override
             {

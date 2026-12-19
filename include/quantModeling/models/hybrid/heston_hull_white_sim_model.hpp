@@ -541,6 +541,8 @@ namespace quantModeling
         const TimeLine &sim_timeline() const override { return sim_timeline_; }
         std::size_t sim_dim() const override { return kDraws * sim_timeline_.size(); }
 
+        bool stochastic_vol() const override { return true; }
+
         /// Brownian increments: the variance's, the rate's part independent
         /// of it, the spot's own; then x and ∫x given the rate's increment.
         BrownianLayout brownian_layout() const override { return BrownianLayout{sim_timeline_, 3, kDraws}; }

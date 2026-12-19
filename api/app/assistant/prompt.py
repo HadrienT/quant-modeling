@@ -154,8 +154,8 @@ EXAMPLES: dict[str, str] = {
     ),
     "Bermudan put, strike 100, monthly exercise": (
         "schedule(2026-11-19, 2027-10-19, 1M, TARGET, MF)\n"
-        "    if exercise(max(100 - spot(), 0), spot()) then\n"
-        "        pays max(100 - spot(), 0)\n"
+        "    if spot() < 100 and exercise(spot(), vol()) then\n"
+        "        pays 100 - spot()\n"
         "    endIf\n"
     ),
     "Issuer-callable note, 6% annual coupon, capital at risk below 70%": (
@@ -187,7 +187,7 @@ EXAMPLES: dict[str, str] = {
         "    done = 0\n"
         "\n"
         "schedule(2026-12-03, 2027-11-25, 1W, US, F)\n"
-        "    if spot() > 100 and spot() - 100 > (fwd(2027-12-02) - 100) * df(2027-12-02) and exercise(spot()) then\n"
+        "    if spot() > 100 and spot() - 100 > (fwd(2027-12-02) - 100) * df(2027-12-02) and exercise(spot(), vol()) then\n"
         "        pays spot() - 100\n"
         "        done = 1\n"
         "    endIf\n"
@@ -240,7 +240,7 @@ Statements (nothing else exists):
   knockOutBelow(L[, R])             this date (<= L for Below), paying the
                                     rebate R if given; see below
 
-Expressions: numbers, variables, spot(), df(DATE), fwd(DATE), yf(DATE, DATE),
+Expressions: numbers, variables, spot(), vol(), df(DATE), fwd(DATE), yf(DATE, DATE),
 fwdRate(DATE, DATE), survivalAbove(L),
 survivalBelow(L), lastStepCall(K), lastStepPut(K), lastStepDigital(K), parentheses, + - * / and ^ (right-associative), and the
 functions min(a,b) max(a,b) log exp sqrt abs smooth(x, half_width).
@@ -323,6 +323,15 @@ maturity, and put the last observation (and the payment) in the maturity event,
 written on a business day (see the Asian example). When the user wants dates to
 stay exactly as given, use convention U.
 
+vol() is the instantaneous volatility of the underlying at the event, as the
+model has it on that path (0.2 for 20 %): the constant under Black-Scholes,
+the local volatility at the spot under local vol, the square root of the
+variance under Heston, times the leverage under SLV. No argument; in a script
+on several underlyings it is spot(0)'s. It is a model quantity, not a realized
+volatility: never use it for a variance swap or a volatility target, which are
+written on the spots' log returns. Its use is as a regressor of exercise() and
+call(), below. Not available on a date before the valuation date.
+
 Early exercise: exercise(r1, ..., rn) and call(r1, ..., rn) are CONDITIONS
 (only after `if` or inside and / or / not), true on the path and date where
 the right is used. exercise() is the holder's right (a Bermudan or American
@@ -333,10 +342,12 @@ right is used at most once per path: after that, every exercise() is false.
 The decision is a Longstaff-Schwartz regression on the arguments (the
 "regressors"): give the exercise value and the variables the decision depends
 on, e.g. exercise(max(100 - spot(), 0), spot()) for a put, call(spot() / s0)
-for a note on one stock. With no argument, the spots are used. A script has
+for a note on one stock. Under a stochastic volatility the value of waiting
+also depends on the volatility, so an American or Bermudan option passes it
+too: exercise(spot() / s0, vol()). With no argument, the spots are used. A script has
 either exercise() or call(), not both, with the same number of regressors
 everywhere, and at most one per date. The price is a lower bound for the
-holder (an estimated rule) and runs on the CPU only.
+holder (an estimated rule); it runs on the CPU and the GPU.
 
 df(DATE) is the discount factor from the CURRENT event date to DATE (a literal
 ISO date on or after the event date). It is how a payoff refers to a later

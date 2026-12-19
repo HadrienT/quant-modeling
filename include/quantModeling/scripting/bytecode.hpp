@@ -97,7 +97,8 @@ namespace quantModeling::scripting
         // early exercise (WP 26 §15): pop a regressors; the decision of event
         // b under the fitted rule, 1 / 0 on the value stack (x != 0: on the
         // degree stack, a crisp degree)
-        Exercise
+        Exercise,
+        Vol ///< the current event's instantaneous volatility, Sample::inst_vol (vol(), issue #691)
     };
 
     struct Instr
@@ -343,7 +344,7 @@ namespace quantModeling::scripting
     template <class T>
     QM_HOST_DEVICE void run_event(const ProgramView &p, int begin, int end, Machine<T> &m, const T *spots,
                                   const T *discounts, const T &numeraire, const T *survivals = nullptr,
-                                  const T *forwards = nullptr)
+                                  const T *forwards = nullptr, const T *inst_vol = nullptr)
     {
         using namespace bytecode_detail;
         int sp = 0; // value stack
@@ -407,6 +408,9 @@ namespace quantModeling::scripting
                     break;
                 case Op::Fwd:
                     S[sp++] = forwards[in.a];
+                    break;
+                case Op::Vol:
+                    S[sp++] = *inst_vol;
                     break;
                 case Op::Surv:
                     S[sp++] = survivals[in.a];
@@ -836,7 +840,7 @@ namespace quantModeling::scripting
     inline void run_event_batch(const ProgramView &p, int begin, int end, BatchMachine &m,
                                 const double *const *spots, const double *const *discounts, const double *numeraire,
                                 unsigned lanes, const double *const *survivals = nullptr,
-                                const double *const *forwards = nullptr)
+                                const double *const *forwards = nullptr, const double *inst_vol = nullptr)
     {
         constexpr int W = kBatch;
         struct Frame
@@ -897,6 +901,11 @@ namespace quantModeling::scripting
                 case Op::Fwd:
                     for (int l = 0; l < W; ++l)
                         push[l] = forwards[l][in.a];
+                    ++sp;
+                    break;
+                case Op::Vol:
+                    for (int l = 0; l < W; ++l)
+                        push[l] = inst_vol[l];
                     ++sp;
                     break;
                 case Op::Surv:
@@ -1242,6 +1251,8 @@ namespace quantModeling::scripting
         /// Highest spot index / discount slot / survival slot event e reads
         /// (-1: none).
         std::vector<std::int32_t> event_max_spot, event_max_df, event_max_surv, event_max_fwd;
+        /// Whether event e reads vol() (Sample::inst_vol).
+        std::vector<std::uint8_t> event_reads_vol;
         int n_vars = 0;
         int max_stack = 0;
         int max_degrees = 0;
@@ -1254,6 +1265,9 @@ namespace quantModeling::scripting
         bool has_monitor = false;
         /// The script reads fwd(): the CPU runs it, the GPU kernels refuse it.
         bool has_forward = false;
+        /// The script reads vol(): the same, the CPU runs it and the GPU runs
+        /// it in the kernels compiled from the IR.
+        bool has_vol = false;
         /// Of those, a bridge survival (survivalAbove/Below), which no GPU
         /// kernel computes; a last-step expectation alone runs in the kernels
         /// compiled from the IR (WP 27 §14.9), not in the interpreted ones.
