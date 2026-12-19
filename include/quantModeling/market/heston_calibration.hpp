@@ -153,8 +153,9 @@ namespace quantModeling
      * the interval spot_variance_correlation_interval allows (less 1e-3).
      * The multi-start search runs on H1-HW at rho_{v,r} = 0 and
      * Levenberg-Marquardt polishes its winner on the linear stand-in, then,
-     * with rates.approximation = Exact (the default), on the exact route,
-     * which prices every quote of the result. With H1Linear it stops at the
+     * with rates.approximation = Exact (the default), on the stand-in plus
+     * its measured gap to the exact route, until that gap stops moving: the
+     * exact route prices every quote of the result. With H1Linear it stops at the
      * stand-in. The report's iterations and wall time cover every stage.
      */
     HestonCalibration calibrate_heston_hull_white(

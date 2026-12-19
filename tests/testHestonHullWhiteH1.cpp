@@ -167,6 +167,56 @@ namespace quantModeling
         }
     }
 
+    TEST(HestonHullWhiteH1, TheExactFitOnTheGapIsTheFullExactFit)
+    {
+        // Issue 769: the exact stage refits the linear stand-in plus its
+        // measured gap to the exact route. Its fixed point neglects the gap's
+        // derivative in the parameters, which costs nothing on a surface the
+        // model fits (the test above) but could on one it does not: here a
+        // smile the five parameters miss by tens of bp, as they do a real
+        // one. Against Levenberg-Marquardt run on the exact route itself to
+        // convergence, no vol of the fit moves by more than 0.2 bp (0.04 to
+        // 0.09 measured on SPY's and AAPL's stored surfaces of 2026-12-16,
+        // WP 34 "§ #769"; the fit's own acceptance is 1 bp).
+        const double spot = 100.0, rate = 0.045, dividend = 0.01;
+        for (const double rho_variance : {0.0, -0.29})
+        {
+            const HullWhiteRatesForEquity rates{0.03, 0.01, 0.28, rho_variance};
+            const HestonParams shape{0.048, 3.1, 0.058, 1.1, -0.74};
+            std::vector<HestonCalibrationQuote> quotes;
+            for (const double T : {0.1, 0.25, 0.5, 1.0, 2.0})
+            {
+                const double P = std::exp(-rate * T), F = spot * std::exp((rate - dividend) * T);
+                for (const double m : {-0.3, -0.15, 0.0, 0.1, 0.2})
+                {
+                    const double K = F * std::exp(m * std::sqrt(T));
+                    const double iv = black76_implied_vol(heston_cos_price(F, K, T, P, shape, true), F, K, T, P);
+                    quotes.push_back({K, T, iv + 0.006 * std::sin(20.0 * m + 3.0 * T), 1.0});
+                }
+            }
+            const HestonCalibration fit = calibrate_heston_hull_white(quotes, spot, rate, dividend, rates);
+            const HestonSurfaceObjective exact(quotes, spot, rate, dividend, {}, rates);
+            ASSERT_TRUE(exact.exact_route());
+            auto settings = heston_lm_settings();
+            settings.cost_tol = 1e-13;
+            settings.gradient_tol = 1e-12;
+            const auto full = calibration::levenberg_marquardt(exact, HestonSurfaceObjective::pack(fit.params), settings);
+            const auto best = exact.implied_vol_errors(HestonSurfaceObjective::unpack(full.params));
+            // The vols reported are the exact route's at the parameters returned.
+            const auto reported = exact.implied_vol_errors(fit.params);
+            double moved = 0.0;
+            for (std::size_t i = 0; i < quotes.size(); ++i)
+            {
+                EXPECT_DOUBLE_EQ(fit.iv_errors[i], reported[i]);
+                moved = std::max(moved, 1e4 * std::abs(reported[i] - best[i]));
+            }
+            std::cout << "[hhw] rho_vr " << rho_variance << ": rmse " << 1e4 * fit.iv_rmse << " bp, " << fit.report.iterations
+                      << " iterations; largest move to the full exact fit " << moved << " bp\n";
+            EXPECT_GT(1e4 * fit.iv_rmse, 10.0);
+            EXPECT_LT(moved, 0.2);
+        }
+    }
+
     TEST(HestonHullWhiteH1, CalibrationKeepsTheCorrelationMatrixPositive)
     {
         // rho_{S,r} = 0.8 and rho_{v,r} = 0.6 leave rho_{S,v} in

@@ -1067,9 +1067,16 @@ so it is the route below (`kHhwExactMinVolOfVol`), and the solver itself refuses
 `MeetsTheLinearStandInAsTheVolOfVolVanishes` holds both sides of the switch.
 
 **The calibration** runs in three stages: the multi-start on H1-HW at rho_{v,r} = 0, the polish on the
-linear stand-in, then the polish on the exact route. The last stops at a relative cost change of 1e-6
-(5e-7 of the RMSE, under 1e-4 bp): three iterations on SPY, kappa within 1e-4 of where 1e-9 stops up to
-ten iterations later. SPY's stored surface as of 2026-12-16, 104 quotes, sigma_r = 1 %: RMSE 51.89 ->
+linear stand-in, then the exact route. The last stage does not run Levenberg-Marquardt on the exact route,
+whose finite-difference Jacobian costs five more surfaces per iteration. It measures the gap
+exact - stand-in per quote, refits the stand-in plus that gap, and measures the gap again until no quote's
+moved by more than 0.001 bp: one or two rounds on SPY and AAPL, so two or three exact surfaces. The fixed
+point has the exact route's residuals and neglects only the gap's derivative in the parameters: no quote's
+vol is more than 0.09 bp from the exact route's own fit run to convergence, on either surface at
+rho_{v,r} = 0 and -0.29 (`TheExactFitOnTheGapIsTheFullExactFit` holds 0.2 bp on a synthetic surface missed
+by 37 bp). When the gap has not settled in six rounds the exact route's own Levenberg-Marquardt takes over:
+seen on SPY at rho_{v,r} = +0.5 only, where the stand-in's fit itself stalls on rho_{S,v}'s bound (#789).
+SPY's stored surface as of 2026-12-16, 104 quotes, sigma_r = 1 %: RMSE 51.89 ->
 51.86 bp at rho_{v,r} = 0 and 51.13 -> 51.11 at -0.29, kappa 3.110 -> 3.120 and 3.207 -> 3.215, the
 other parameters by under 0.1 %. AAPL: 76.84 -> 76.83 and 76.74 -> 76.72 bp. On the site's fits the gain is
 small, as expected; it is the regime of the old warning that changes.
