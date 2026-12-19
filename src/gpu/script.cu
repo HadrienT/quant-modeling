@@ -123,10 +123,12 @@ namespace quantModeling::gpu
         /// L2): row e = [exp(r t_e), exp(-r (T_i - t_e)) per df() slot, then
         /// exp((r - q) (T_j - t_e)) per fwd() slot from column fwd_col0, q
         /// spot(0)'s dividend yield -- what ir_path.cpp's path_data writes,
-        /// with the device's exp.
+        /// with the device's exp --, and t_e in column vol_col when a script
+        /// reads vol() on a grid (PathLayout::vol_col; -1: none).
         __global__ void event_rows_kernel(const Time *t, const int *event, int n_steps, double r,
                                           const int *disc_begin, const Time *disc_mats, int cols, double *rows,
-                                          double carry, const int *fwd_begin, const Time *fwd_mats, int fwd_col0)
+                                          double carry, const int *fwd_begin, const Time *fwd_mats, int fwd_col0,
+                                          int vol_col)
         {
             const int s = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (s >= n_steps)
@@ -142,6 +144,8 @@ namespace quantModeling::gpu
                 for (int i = fwd_begin[e]; i < fwd_begin[e + 1]; ++i)
                     row[fwd_col0 + i - fwd_begin[e]] = exp(carry * (fwd_mats[i] - ts));
             row[0] = exp(r * ts);
+            if (vol_col >= 0)
+                row[vol_col] = ts;
         }
 
         /// Check the request, select the device and copy the script and
@@ -751,7 +755,7 @@ namespace quantModeling::gpu
                 const unsigned threads = 256;
                 event_rows_kernel<<<static_cast<unsigned>((v.n_steps + threads - 1) / threads), threads>>>(
                     v.t, v.event, v.n_steps, v.r, v.disc_begin, v.disc_mats, l.event_cols, rows, carry, fwd_begin,
-                    fwd_mats, l.fwd_col0);
+                    fwd_mats, l.fwd_col0, l.vol_col);
                 detail::check(cudaGetLastError(), "event rows launch");
                 u.event_rows = rows;
             }
@@ -840,6 +844,10 @@ namespace quantModeling::gpu
                                        why + ")");
                 if (req.program && req.program->has_forward)
                     throw InvalidInput("GPU: fwd() needs the kernels compiled from the IR, and they are not "
+                                       "available here (" +
+                                       why + ")");
+                if (req.program && req.program->has_vol)
+                    throw InvalidInput("GPU: vol() needs the kernels compiled from the IR, and they are not "
                                        "available here (" +
                                        why + ")");
                 // Local vol on several assets is stepped by the IR alone (#644).

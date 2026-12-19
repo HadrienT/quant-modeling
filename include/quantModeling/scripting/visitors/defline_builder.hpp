@@ -10,6 +10,27 @@
 namespace quantModeling::scripting
 {
 
+    /// Whether a statement of the event reads vol().
+    inline bool reads_vol(const Event &event)
+    {
+        struct Finder
+        {
+            bool in(const Node &node) const
+            {
+                if (dynamic_cast<const NodeVol *>(&node))
+                    return true;
+                for (const ExprTree &child : node.arguments)
+                    if (child && in(*child))
+                        return true;
+                return false;
+            }
+        };
+        for (const ExprTree &statement : event.statements)
+            if (statement && Finder{}.in(*statement))
+                return true;
+        return false;
+    }
+
     /**
      * @brief Build the vector<SampleDef> the model reads to size its output
      *        (blueprint/wp/16-scripting.md §4.3) — the repo-specific stand-in
@@ -23,7 +44,8 @@ namespace quantModeling::scripting
      * from ForwardLookupResolver, for its `fwd()` calls.
      * `barriers` comes from StepMonitorResolver: the levels the event's
      * survivalAbove() / survivalBelow() calls ask the model to monitor
-     * since the previous event (WP 26 P2); empty means none.
+     * since the previous event (WP 26 P2); empty means none. `inst_vol` is
+     * set on the events that read vol() (issue #691).
      */
     inline std::vector<SampleDef>
     build_defline(const std::vector<Event> &events,
@@ -59,6 +81,7 @@ namespace quantModeling::scripting
                 defline[i].forward_mats = forward_mats[i];
             if (!barriers.empty())
                 defline[i].monitors = barriers[i];
+            defline[i].inst_vol = reads_vol(events[i]);
         }
         return defline;
     }

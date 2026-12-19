@@ -1,6 +1,7 @@
 #ifndef QM_SCRIPTING_EVALUATOR_HPP
 #define QM_SCRIPTING_EVALUATOR_HPP
 
+#include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/last_step_black.hpp"
@@ -212,6 +213,13 @@ namespace quantModeling::scripting
                                    "): the model did not fill this event's forwards -- ForwardLookupResolver must "
                                    "run, and the model must fill forwards");
             push(forwards[n.slot]);
+        }
+        void visit(const NodeVol &) override
+        {
+            const T &vol = (*scenario_)[event_index_].inst_vol;
+            if (!(to_double(vol) >= 0.0)) // NaN: Sample::allocate's mark
+                throw InvalidInput("vol(): the model gives no instantaneous volatility");
+            push(vol);
         }
         void visit(const NodeYf &n) override
         {

@@ -22,11 +22,28 @@ namespace quantModeling
     struct LsmSettings
     {
         /// Paths of the pilot that fits the exercise rule; 0 picks
-        /// max(20 000, a quarter of the pricing's paths), capped at 200 000.
+        /// max(20 000, a quarter of the pricing's paths), capped at 200 000;
+        /// at least kVolPilotPaths for a rule on a stochastic volatility.
         int pilot_paths = 0;
         /// Total degree of the polynomial basis; 0 picks 3 for one or two
-        /// regressors, 2 beyond.
+        /// regressors, 2 beyond; kVolDegree for a rule on two regressors
+        /// under a stochastic volatility.
         int degree = 0;
+
+        /// A rule that reads vol() where the volatility is a state of its own
+        /// (issue #691, WP 16 §16) learns a boundary in two variables, not
+        /// one: a higher degree lowers the projection's error and calls for
+        /// more pilot paths, or the regression's noise takes the gain back
+        /// (Feng & Oosterlee 2014, arXiv 1412.3623, §3.3; for polynomials
+        /// the paths needed grow exponentially in the degree, Glasserman &
+        /// Yu 2004, as quoted by Zhou et al. 2021, arXiv 2106.02263).
+        /// Measured by qm_lsm_vol_bench on SPY's put (WP 16 §16): at 20 000
+        /// paths degree 4 gains nothing on 3, at 50 000 a little (premium 2.84
+        /// against 2.81, 3.06 for the PDE). 100 000 would add 0.07 for 18
+        /// CPU seconds of pilot instead of 9, twice a request with greeks, on
+        /// the two cores production has.
+        static constexpr int kVolDegree = 4;
+        static constexpr int kVolPilotPaths = 50000;
     };
 
     struct LsmReport
@@ -86,9 +103,14 @@ namespace quantModeling
         LsmReport report;
         if (!product.has_exercise())
             return report;
-        const int n_pilot = settings.pilot_paths > 0
-                                ? settings.pilot_paths
-                                : std::min(200000, std::max(20000, pricing_paths / 4));
+        const bool on_stochastic_vol =
+            model.stochastic_vol() && std::any_of(product.defline().begin(), product.defline().end(),
+                                                  [](const SampleDef &def)
+                                                  { return def.inst_vol; });
+        const int n_pilot =
+            settings.pilot_paths > 0
+                ? settings.pilot_paths
+                : std::min(200000, std::max(on_stochastic_vol ? LsmSettings::kVolPilotPaths : 20000, pricing_paths / 4));
         report.pilot_paths = n_pilot;
 
         model.init(product.timeline(), product.defline());
@@ -180,7 +202,10 @@ namespace quantModeling
             std::vector<double>().swap(pilot[p].regressors);
         }
 
-        const int degree = settings.degree > 0 ? settings.degree : (report.regressors <= 2 ? 3 : 2);
+        const int degree = settings.degree > 0                           ? settings.degree
+                           : on_stochastic_vol && report.regressors <= 2 ? LsmSettings::kVolDegree
+                           : report.regressors <= 2                      ? 3
+                                                                         : 2;
         report.degree = degree;
 
         scripting::ExercisePolicy policy;

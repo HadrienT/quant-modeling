@@ -162,6 +162,12 @@ namespace quantModeling::scripting::ir
         /// The date row's first fwd() column: tau = T - t (risk), or
         /// e^((r - q) tau) (price), q spot(0)'s dividend yield.
         int fwd_col0 = 1;
+        /// The date row's column holding the date's time t, which vol() reads
+        /// the local vol or the leverage at (issue #691): column 0 of a risk
+        /// program, a column of its own, the last, of a price one (its column
+        /// 0 is the numeraire). -1: no vol(), or a model whose vol is a
+        /// parameter or the state's variance alone.
+        int vol_col = -1;
     };
 
     /// The layout of a script on a model kind; `max_df` from the script's

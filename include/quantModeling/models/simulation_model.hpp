@@ -208,6 +208,12 @@ namespace quantModeling
         /// it.
         virtual bool exact_between_dates() const { return false; }
 
+        /// Whether Sample::inst_vol is a state of its own -- a stochastic
+        /// volatility -- and not a constant or a function of the spot and the
+        /// date: a script's exercise rule that reads vol() then has two
+        /// variables to learn instead of one (fit_exercise_policy, #691).
+        virtual bool stochastic_vol() const { return false; }
+
         /// Valid after init(). Models without Brownian increments to reorder
         /// (or not yet described) keep the default: no bridge.
         virtual BrownianLayout brownian_layout() const { return {}; }

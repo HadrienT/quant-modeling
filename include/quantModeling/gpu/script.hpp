@@ -65,6 +65,9 @@ namespace quantModeling::gpu
         // from the IR compute fwd() (WP 16 §15)
         if (p.has_forward && !script_jit_enabled())
             return "fwd() runs in the GPU kernels compiled from the IR, and compilation is off (QM_SCRIPT_JIT=0)";
+        // nor the model's volatility at a date (vol(), issue #691)
+        if (p.has_vol && !script_jit_enabled())
+            return "vol() runs in the GPU kernels compiled from the IR, and compilation is off (QM_SCRIPT_JIT=0)";
         // the interpreted kernels have no exercise rule: only the kernels
         // compiled from the IR decide (WP 26 §16)
         if (p.has_exercise && !script_jit_enabled())

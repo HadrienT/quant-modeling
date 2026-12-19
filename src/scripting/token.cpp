@@ -51,6 +51,8 @@ namespace quantModeling::scripting
                 return "'df'";
             case TokenKind::Fwd:
                 return "'fwd'";
+            case TokenKind::Vol:
+                return "'vol'";
             case TokenKind::Yf:
                 return "'yf'";
             case TokenKind::FwdRate:

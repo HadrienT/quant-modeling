@@ -174,6 +174,8 @@ namespace quantModeling
                     const Time mat = def.forward_mats[m];
                     smp.forwards[m] = S * exp((r_ - q_) * (mat - st.t));
                 }
+                if (def.inst_vol) // the diffusion's, jumps aside
+                    smp.inst_vol = sigma_;
             }
         }
 

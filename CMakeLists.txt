@@ -427,6 +427,10 @@ if(QM_BUILD_CLI)
   add_executable(qm_lsm_pilot_bench benchmarks/lsm_pilot.cpp)
   target_link_libraries(qm_lsm_pilot_bench PRIVATE quantModeling)
   target_compile_definitions(qm_lsm_pilot_bench PRIVATE QM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  # Issue #691: the American put's rule under Heston with and without vol()
+  # among its regressors, against the 2D PDE.
+  add_executable(qm_lsm_vol_bench benchmarks/lsm_stochastic_vol.cpp)
+  target_link_libraries(qm_lsm_vol_bench PRIVATE quantModeling)
   # Issue #686: a daily Bermudan's time error against the floor of steps
   # after each exercise date.
   add_executable(qm_pde_exercise_floor benchmarks/pde_exercise_floor.cpp)
@@ -523,6 +527,7 @@ if(QM_BUILD_TESTS)
     tests/testScriptFuzzy.cpp
     tests/testScriptParity.cpp
     tests/testScriptForward.cpp
+    tests/testScriptVol.cpp
     tests/testScriptSeasoned.cpp
     tests/testSimulationEngine.cpp
     tests/testBSAna.cpp
@@ -705,6 +710,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuPaths.cpp
       tests/gpu/testGpuScripts.cpp
       tests/gpu/testGpuForward.cpp
+      tests/gpu/testGpuVol.cpp
       tests/gpu/testGpuForwardCurve.cpp
       tests/gpu/testGpuScriptJit.cpp
       tests/gpu/testGpuParallelUnits.cpp

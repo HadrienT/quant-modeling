@@ -141,6 +141,7 @@ namespace quantModeling::scripting::ir
                     case Op::Spot:
                     case Op::Df:
                     case Op::Fwd:
+                    case Op::Vol:
                     case Op::Surv:
                     case Op::Num:
                         script_level();
@@ -333,7 +334,7 @@ namespace quantModeling::scripting::ir
                     else if (in.op == Op::Theta && in.a < n_risks_ && !theta_.count(in.a))
                         theta_[in.a] = next_++;
                     else if (in.op == Op::VarIn || in.op == Op::PayIn || in.op == Op::Spot || in.op == Op::Df || in.op == Op::Fwd ||
-                             in.op == Op::Num || in.op == Op::Surv)
+                             in.op == Op::Vol || in.op == Op::Num || in.op == Op::Surv)
                         script_level();
                 }
                 for (const Out &o : src_.outs)

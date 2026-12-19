@@ -295,6 +295,18 @@ the generated tangent and adjoint hold the decision fixed, like the tape.
 Local-vol AAD risks of a monthly Bermudan put: 44.6 s on two CPUs, 2.0 s on
 a V100.
 
+**Update (2026-12-19, issue #691): `vol()`.** The instruction `Vol` pushes the
+model's instantaneous volatility at the event (`Sample::inst_vol`), so that a
+script can hand it to the regression: `exercise(spot() / s0, vol())`. It is one
+more value the model writes in the sample, read by one more load, like `Fwd`.
+In the IR it is a load too (`ir::Op::Vol`), which `bind_to_path` replaces by
+the expression of the path's own state -- σ under Black-Scholes, the local-vol
+grid at (S, t), sqrt(max(v, floor)) under Heston, that times the leverage under
+SLV -- so the generated tangent and adjoint differentiate it with the IR's
+existing rules: there is no hand-written derivative for it. As a regressor it
+carries none, since the comparison that uses it has none. The interpreted GPU
+kernels do not read it, as they do not read `Fwd` or `Exercise`.
+
 ## I.9 Ce que cela garantit, et ce que cela rapporte
 
 - **Les mêmes bits que l'arbre.** Le bytecode exécute les mêmes opérations

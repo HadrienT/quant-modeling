@@ -133,6 +133,8 @@ namespace quantModeling
         const TimeLine &sim_timeline() const override { return sim_timeline_; }
         std::size_t sim_dim() const override { return sim_dim_; }
 
+        bool stochastic_vol() const override { return true; }
+
         /// Every fine-grid step draws: spot and the variance shock's independent part.
         BrownianLayout brownian_layout() const override
         {

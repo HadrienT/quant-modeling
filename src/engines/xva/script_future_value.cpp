@@ -51,9 +51,14 @@ namespace quantModeling
                                                                     "its value takes at most " +
                                        std::to_string(kMaxRegressors - 1));
                 for (const SampleDef &def : defline_)
+                {
                     if (!def.forward_mats.empty())
                         throw InvalidInput("script future value: forward() is not available on the "
                                            "exposure engine, which simulates rates only");
+                    if (def.inst_vol)
+                        throw InvalidInput("script future value: vol() is not available on the "
+                                           "exposure engine, which simulates rates only");
+                }
 
                 // The script's own pricing: an equity nobody reads next to
                 // the same Hull-White rates. It fits the exercise rule and
