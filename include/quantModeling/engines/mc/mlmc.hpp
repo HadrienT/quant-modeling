@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/mc/numerical_smoothing.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/simulation_model.hpp"
@@ -34,6 +35,11 @@
  * increments couples without knowing it). Levels draw from independent PCG32
  * streams keyed by (seed, level); a level's later samples continue its
  * stream, so a run is reproducible.
+ *
+ * A product with a smoothing plan (ISimulatableProduct::smoothing_plan, issue
+ * #748) has each of P_l and P_{l-1} replaced by its numerically smoothed
+ * estimator on the same draws (numerical_smoothing.hpp): the same
+ * expectations, so the same telescoping sum, and much quieter corrections.
  *
  * The estimator is the payoff of the product's first label. Its cost unit is
  * a model step: a level-l sample costs the fine and the coarse grids' steps.
@@ -139,7 +145,8 @@ namespace quantModeling
 
         /// A model at one refinement, initialised on the product.
         inline std::unique_ptr<ISimulationModel<Real>> at_refinement(const ISimulationModel<Real> &base, int r,
-                                                                     const ISimulatableProduct<Real> &product)
+                                                                     const ISimulatableProduct<Real> &product,
+                                                                     const std::vector<SampleDef> &defline)
         {
             std::unique_ptr<ISimulationModel<Real>> m = base.clone();
             // Multilevel couples a fine and a coarse grid on summed Brownian
@@ -149,8 +156,13 @@ namespace quantModeling
             if (!m->set_refinement(r))
                 throw InvalidInput("multilevel Monte Carlo: the model does not refine its time grid (it has no "
                                    "time-step bias to remove, or does not support it yet)");
-            m->init(product.timeline(), product.defline());
+            m->init(product.timeline(), defline);
             return m;
+        }
+        inline std::unique_ptr<ISimulationModel<Real>> at_refinement(const ISimulationModel<Real> &base, int r,
+                                                                     const ISimulatableProduct<Real> &product)
+        {
+            return at_refinement(base, r, product, product.defline());
         }
 
         /**
@@ -169,14 +181,22 @@ namespace quantModeling
                 : product_(product), level_(level), rng_(seed, static_cast<std::uint64_t>(level))
             {
                 state_ = product.make_payoff_state();
-                fine_ = at_refinement(base, refinement_of(level), product);
+                // Smoothed: the paths of the payoff the knock-outs and the
+                // lastStep*() stand for, no step conditioned.
+                const SmoothingPlan *plan = product.smoothing_plan();
+                const std::vector<SampleDef> defline = plan ? hard_defline(product.defline()) : product.defline();
+                fine_ = at_refinement(base, refinement_of(level), product, defline);
                 allocate_scenario(fine_path_, product.defline(), product.n_underlyings());
                 gauss_fine_.resize(fine_->sim_dim());
                 cost_ = static_cast<double>(fine_->sim_dim());
+                if (plan)
+                    smooth_fine_.emplace(product.defline(), *fine_, *plan);
                 if (level == 0)
                     return;
 
-                coarse_ = at_refinement(base, refinement_of(level - 1), product);
+                coarse_ = at_refinement(base, refinement_of(level - 1), product, defline);
+                if (plan)
+                    smooth_coarse_.emplace(product.defline(), *coarse_, *plan);
                 allocate_scenario(coarse_path_, product.defline(), product.n_underlyings());
                 gauss_coarse_.resize(coarse_->sim_dim());
                 cost_ += static_cast<double>(coarse_->sim_dim());
@@ -217,7 +237,7 @@ namespace quantModeling
                 // lastStep* -- on the first fine sub-step of each of its
                 // steps. That sub-step's part of the coarse draw is
                 // weight * z (factor 0), its share of the step weight^2.
-                if (coarse_conditioning && factors_ == 1)
+                if (coarse_conditioning && factors_ == 1 && !plan)
                 {
                     first_fine_.assign(lc.times.size(), lf.times.size());
                     for (std::size_t k = lf.times.size(); k-- > 0;)
@@ -231,11 +251,24 @@ namespace quantModeling
                 }
             }
 
-            double cost() const { return cost_; }
+            /// Model steps a sample. Smoothed, a sample's root searches set
+            /// them: the mean over the samples so far, and before the first
+            /// one the cost of a hard path times the evaluations expected.
+            double cost() const
+            {
+                if (!smooth_fine_)
+                    return cost_;
+                const double steps = smooth_fine_->work().steps() + (smooth_coarse_ ? smooth_coarse_->work().steps() : 0.0);
+                return smooth_fine_->work().samples > 0
+                           ? steps / static_cast<double>(smooth_fine_->work().samples)
+                           : cost_ * smooth_fine_->expected_evaluations();
+            }
+
+            /// What the smoothed samples cost (null: not smoothed).
+            const SmoothingWork *smoothing_work() const { return smooth_fine_ ? &smooth_fine_->work() : nullptr; }
 
             void run(long long n, MlmcLevel &acc)
             {
-                acc.cost = cost_;
                 for (long long p = 0; p < n; ++p)
                 {
                     for (double &z : gauss_fine_)
@@ -245,6 +278,7 @@ namespace quantModeling
                     acc.sum += y;
                     acc.sum2 += y * y;
                 }
+                acc.cost = cost();
             }
 
             /// The fine level's draws, time order (BrownianLayout): fill
@@ -256,9 +290,7 @@ namespace quantModeling
             /// summed increments above level 0.
             double evaluate()
             {
-                fine_->generate_path(gauss_fine_, fine_path_);
-                payoffs(fine_path_);
-                double y = out_.at(0);
+                double y = level_value(*fine_, smooth_fine_, gauss_fine_, fine_path_);
                 if (level_ > 0)
                 {
                     std::fill(gauss_coarse_.begin(), gauss_coarse_.end(), 0.0);
@@ -281,9 +313,7 @@ namespace quantModeling
                             const std::size_t k = first_fine_[cs];
                             half_[cs] = k < coarse_of_.size() ? weight_[k] * gauss_fine_[k * stride_] : 0.0;
                         }
-                    coarse_->generate_path(gauss_coarse_, coarse_path_);
-                    payoffs(coarse_path_);
-                    y -= out_.at(0);
+                    y -= level_value(*coarse_, smooth_coarse_, gauss_coarse_, coarse_path_);
                 }
                 return y;
             }
@@ -293,6 +323,20 @@ namespace quantModeling
             bool concurrent() const { return state_ != nullptr; }
 
           private:
+            double level_value(const ISimulationModel<Real> &model, std::optional<PathSmoother> &smoother,
+                               const std::vector<double> &draws, Scenario<Real> &path)
+            {
+                const auto priced = [&](const Scenario<Real> &p)
+                {
+                    payoffs(p);
+                    return out_.at(0);
+                };
+                if (smoother)
+                    return (*smoother)(draws, path, priced);
+                model.generate_path(draws, path);
+                return priced(path);
+            }
+
             void payoffs(const Scenario<Real> &path)
             {
                 if (state_)
@@ -307,6 +351,7 @@ namespace quantModeling
             Pcg32 rng_;
             NormalBoxMuller bm_;
             std::unique_ptr<ISimulationModel<Real>> fine_, coarse_;
+            std::optional<PathSmoother> smooth_fine_, smooth_coarse_; ///< with a smoothing plan
             Scenario<Real> fine_path_, coarse_path_;
             std::vector<double> gauss_fine_, gauss_coarse_;
             std::vector<Real> out_;

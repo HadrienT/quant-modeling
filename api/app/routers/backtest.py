@@ -33,7 +33,9 @@ POST /api/backtest/families/{id}/trials/{trial}/promotion
 The strategy, script, report and validation routes take `?family=<id>`: the
 run is then recorded in the trial ledger (issue #623, `backtest/ledger.py`),
 failed or not; the report receives the table of every trial of the family,
-and the validation's deflated Sharpe ratio counts it (issue #737).
+and the validation's deflated Sharpe ratio counts it (issue #737). The strategy
+and report routes take `&record=false` to show a run without making it a trial
+(issue #764): the ledger is read and not written.
 
 It validates, reads, calls the `quantbacktest` wheel and returns: the engine
 lives in the quant-backtest repository and nothing is computed here
@@ -115,8 +117,21 @@ FamilyQuery = Query(
 )
 
 
-def _family(family_id: Optional[str], user: Optional[str]) -> Optional[lg.Family]:
-    """The open family a run is recorded in, checked before anything runs."""
+RecordQuery = Query(
+    True,
+    alias="record",
+    description="With `family`: whether this run is a trial. False shows it "
+    "without writing to the ledger; `family.trial_ids` then names the row an "
+    "earlier identical run left, if there is one, and a report counts the "
+    "family's trials only in that case.",
+)
+
+
+def _family(
+    family_id: Optional[str], user: Optional[str], record: bool = True
+) -> Optional[lg.Family]:
+    """The family a run is recorded in, open, or the one it is read against,
+    open or closed; checked before anything runs."""
     if family_id is None:
         return None
     if user is None:
@@ -128,7 +143,7 @@ def _family(family_id: Optional[str], user: Optional[str]) -> Optional[lg.Family
         found = lg.get_ledger().owned_family(family_id, family.owner_key(user))
     except lg.UnknownFamily as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if found.closed:
+    if record and found.closed:
         raise HTTPException(
             status_code=409,
             detail=f"The research family {found.name!r} is closed: it takes no new "
@@ -150,10 +165,11 @@ async def backtest_universe() -> UniverseResponse:
 async def backtest_strategy(
     req: StrategyRequest,
     family_id: Optional[str] = FamilyQuery,
+    recorded: bool = RecordQuery,
     user: Optional[str] = Depends(optional_user),
 ) -> StrategyResponse:
-    found = _family(family_id, user)
-    response = await _guarded(family.run_strategy, req, found)
+    found = _family(family_id, user, recorded)
+    response = await _guarded(family.run_strategy, req, found, recorded)
     emit(record.EVENT_TYPE, record.payload("strategy", req, response))
     return response
 
@@ -196,12 +212,13 @@ class ReportUnavailable(HTTPException):
 async def backtest_report(
     req: StrategyRequest,
     family_id: Optional[str] = FamilyQuery,
+    recorded: bool = RecordQuery,
     user: Optional[str] = Depends(optional_user),
 ) -> StrategyReportResponse:
     if not report.available():
         raise ReportUnavailable()
-    found = _family(family_id, user)
-    response = await _guarded(family.run_report, req, found)
+    found = _family(family_id, user, recorded)
+    response = await _guarded(family.run_report, req, found, recorded)
     emit(record.EVENT_TYPE, record.payload("report", req, response))
     return response
 
@@ -410,7 +427,15 @@ async def backtest_close_family(
     },
 )
 async def backtest_promotion(
-    family_id: str, trial_id: int, user: str = Depends(require_user)
+    family_id: str,
+    trial_id: int,
+    up_to: Optional[int] = Query(
+        None,
+        ge=1,
+        description="The last ledger row the report counted (its "
+        "`family.up_to`); the trial's own row when omitted.",
+    ),
+    user: str = Depends(require_user),
 ) -> promotion.PromotionResponse:
     """The `quant-trading.promotion.v1` package of a report of the family
     (quant-trading docs/contract.md §3.5), built only when every criterion
@@ -424,6 +449,6 @@ async def backtest_promotion(
     if owner is None:
         raise HTTPException(status_code=404, detail="No such research family.")
     try:
-        return await _guarded(promotion.promote, family_id, trial_id, owner)
+        return await _guarded(promotion.promote, family_id, trial_id, owner, up_to)
     except promotion.NotPromotable as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

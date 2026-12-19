@@ -61,7 +61,9 @@ namespace quantModeling
         ExposureGridSettings grid;
         /// The cube takes trades × paths × dates × 8 bytes (twice that with
         /// cash flows). Above this limit simulate() refuses to run instead of
-        /// exhausting a machine whose memory is shared.
+        /// exhausting a machine whose memory is shared. The pilot of the
+        /// trades valued by regression counts against it too, with what
+        /// their fits work in (FutureValue::fit_memory).
         std::size_t memory_limit_bytes = std::size_t{4} << 30;
         /**
          * @brief When set, the scenarios are drawn under the **historical**

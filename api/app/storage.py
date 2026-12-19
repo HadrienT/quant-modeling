@@ -44,7 +44,7 @@ class LocalJsonStorage:
         if not p.exists():
             return None
         with self._lock:
-            return json.loads(p.read_text())
+            return json.loads(p.read_text(encoding="utf-8"))
 
     def write_json(self, key: str, value: dict) -> None:
         p = self._path(key)

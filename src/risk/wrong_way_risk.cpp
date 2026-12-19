@@ -115,4 +115,44 @@ namespace quantModeling
         return out;
     }
 
+    HazardCalibrationInfluence
+    hazard_calibration_influence(const PathwiseSurvival &survival, const CreditCurve &counterparty,
+                                 const std::function<void(std::size_t i, std::vector<Real> &d)> &slope)
+    {
+        const std::size_t n = survival.dates(), N = survival.paths;
+        HazardCalibrationInfluence out;
+        out.to_survival.assign(n, 0.0);
+        out.path.assign(N, 0.0);
+        if (survival.a.empty())
+            return out;
+        std::vector<Real> d(N), carried(N, 0.0), hazard(N);
+        for (std::size_t i = n; i-- > 0;)
+        {
+            slope(i, d);
+            Real on_mean = 0.0, on_survival = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                // λ_i Δt_i, from the survival itself; a path whose survival
+                // underflowed to zero weighs nothing. Two logarithms: the
+                // ratio overflows on a survival below 1e-308.
+                const Real q = survival.survival[p * n + i];
+                hazard[p] = q > 0.0 ? std::log(survival.before(p, i)) - std::log(q) : 0.0;
+                d[p] = d[p] * q + carried[p];
+                on_mean += d[p] * hazard[p];
+                on_survival += q * hazard[p];
+            }
+            // No default in the period: the paths say nothing about a_i.
+            const Real y = on_survival > 0.0 ? on_mean / on_survival : 0.0;
+            out.to_survival[i] = y;
+            const Real target = counterparty.survival(survival.times[i]);
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                const Real q = survival.survival[p * n + i];
+                carried[p] = d[p] - y * q;
+                out.path[p] -= y * (q - target);
+            }
+        }
+        return out;
+    }
+
 } // namespace quantModeling

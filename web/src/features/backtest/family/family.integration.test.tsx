@@ -6,6 +6,7 @@ import {
 	makeQueryClient,
 	setAuthToken,
 	useBacktestStrategy,
+	useRunBacktestStrategy,
 } from "@/shared/api";
 import { __TOKEN_KEY, SessionProvider } from "@/shared/session";
 import { server } from "@/shared/test/msw-server";
@@ -13,6 +14,7 @@ import { TooltipProvider } from "@/shared/ui";
 import { DEFAULT_VIEW, strategyRequest } from "../state";
 import { ledger } from "./familyApi.test-utils";
 import { FamilyPanel } from "./FamilyPanel";
+import { TrialStatus } from "./TrialStatus";
 import { useResearchFamily } from "./useResearchFamily";
 
 /**
@@ -20,16 +22,24 @@ import { useResearchFamily } from "./useResearchFamily";
  * runs in its default family, opened by the API, or in one it opened and
  * picked; a closed default is replaced; a visitor runs outside any family.
  * The API is a small in-memory ledger: what is checked is the `?family=` each
- * run carries and what the panel shows.
+ * run carries, that only an explicit run is recorded (issue 764), and what
+ * the panel shows.
  */
 
 function Page() {
 	const choice = useResearchFamily();
-	useBacktestStrategy(
-		choice.ready ? strategyRequest(DEFAULT_VIEW, "2024-12-31") : null,
-		choice.id,
+	const request = strategyRequest(DEFAULT_VIEW, "2024-12-31");
+	const shown = useBacktestStrategy(choice.ready ? request : null, choice.id);
+	const run = useRunBacktestStrategy(choice.id);
+	return (
+		<>
+			<FamilyPanel choice={choice} />
+			<TrialStatus run={shown.data?.family} />
+			<button type="button" onClick={() => run(request)}>
+				Run
+			</button>
+		</>
 	);
-	return <FamilyPanel choice={choice} />;
 }
 
 function wrap() {
@@ -55,6 +65,7 @@ describe("research family, visitor", () => {
 		const api = ledger();
 		wrap();
 		await waitFor(() => expect(api.runs).toEqual([null]));
+		expect(api.shown).toEqual([]);
 		expect(
 			screen.queryByRole("region", { name: "Research family" }),
 		).toBeNull();
@@ -71,15 +82,25 @@ describe("research family, signed in", () => {
 		setAuthToken("mock.jwt.token");
 	});
 
-	it("runs in the default family the API opens, and counts the run", async () => {
+	it("records in the default family what is run, not what is shown", async () => {
 		const api = ledger();
+		const user = userEvent.setup();
 		wrap();
 		const select = await screen.findByLabelText("Runs are recorded in");
 		expect(select).toHaveValue("f1");
 		expect(
 			within(select).getByRole("option", { name: "Default family (default)" }),
 		).toBeInTheDocument();
+		// The page load shows the run and writes nothing.
+		expect(await screen.findByText(/Not recorded/)).toBeInTheDocument();
+		expect(api.shown).toEqual(["f1"]);
+		expect(api.runs).toEqual([]);
+		expect(screen.getByText("0 trials · 0 failed")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Run" }));
 		await waitFor(() => expect(api.runs).toEqual(["f1"]));
+		expect(await screen.findByText(/Recorded as trial/)).toBeInTheDocument();
+		expect(api.shown).toEqual(["f1"]); // not fetched again beside the run
 		// The run moved the family's count: the panel reads it again.
 		expect(await screen.findByText("1 trials · 0 failed")).toBeInTheDocument();
 		expect(api.opened).toBe(1);
@@ -100,7 +121,9 @@ describe("research family, signed in", () => {
 		await waitFor(() =>
 			expect(screen.getByLabelText("Runs are recorded in")).toHaveValue("f2"),
 		);
-		await waitFor(() => expect(api.runs).toEqual(["f1", "f2"]));
+		// The switch shows the run against the new family, and records nothing.
+		await waitFor(() => expect(api.shown).toEqual(["f1", "f2"]));
+		expect(api.runs).toEqual([]);
 		expect(screen.getByText(/Does 12-1 pay\?/)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Trials" }));
@@ -108,6 +131,8 @@ describe("research family, signed in", () => {
 			await screen.findByText("Row 2 failed: No price for ZZZ."),
 		).toBeInTheDocument();
 		expect(screen.getAllByText("aaaaaaaaaaaa")).toHaveLength(2);
+		// The script's fingerprint does not name the assets (issue 765).
+		expect(screen.getAllByText("GLD SPY")).toHaveLength(2);
 	});
 
 	it("replaces a closed default with a new one, and keeps the closed one", async () => {
@@ -121,7 +146,9 @@ describe("research family, signed in", () => {
 		await waitFor(() =>
 			expect(screen.getByLabelText("Runs are recorded in")).toHaveValue("f2"),
 		);
-		await waitFor(() => expect(api.runs).toEqual(["f1", "f2"]));
+		// The switch shows the run against the new family, and records nothing.
+		await waitFor(() => expect(api.shown).toEqual(["f1", "f2"]));
+		expect(api.runs).toEqual([]);
 		expect(screen.getByText("Closed families (1)")).toBeInTheDocument();
 		expect(screen.getByText(/answered/)).toBeInTheDocument();
 	});

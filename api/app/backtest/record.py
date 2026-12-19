@@ -148,6 +148,7 @@ KINDS: dict[str, tuple[type[BaseModel], Callable, Callable]] = {
 def payload(kind: str, req: BaseModel, response: Any) -> BacktestRunPayload:
     request = req.model_dump(mode="json")
     family = getattr(response, "family", None)
+    reused = isinstance(family, s.ReportTrials) and not family.added
     return BacktestRunPayload(
         kind=kind,
         request=request,
@@ -160,7 +161,11 @@ def payload(kind: str, req: BaseModel, response: Any) -> BacktestRunPayload:
         code=CodeVersion.current(),
         ip_hash=current_ip_hash(),
         family_id=family.family_id if family is not None else None,
-        trial_ids=list(family.trial_ids) if family is not None else None,
+        trial_ids=(
+            None if family is None else list(family.trial_ids) if family.added else []
+        ),
+        chosen_trial_id=family.trial_ids[0] if reused else None,
+        ledger_up_to=family.up_to if reused else None,
     )
 
 
@@ -192,6 +197,26 @@ class BacktestReplayResponse(BaseModel):
     current_engine: BacktestEngine
     recorded_code: valuation_replay.CodeBuild
     current_code: valuation_replay.CodeBuild
+    #: Why a figure moved, when the cause is known: a change of what N counts.
+    explanation: str | None = None
+
+
+def _trials_explanation(recorded: Any, response: Any) -> str | None:
+    """A validation recorded before #739 counted the table's columns alone.
+    Its replay reads the same rows and adds the family's trials on another
+    window to N: say so, rather than leave an unexplained difference
+    (issue #767, maintainer decision)."""
+    deflated = getattr(response, "deflated_sharpe", None)
+    if deflated is None or recorded is None or not deflated.other_trials:
+        return None
+    if int(recorded) != deflated.variance_trials:
+        return None
+    return (
+        f"N, the number of trials, went from {int(recorded)} to {deflated.trials}: "
+        f"{deflated.other_trials} trial(s) of the family on other windows were "
+        "added to N by issue #739, after this run was recorded. The deflated "
+        "Sharpe ratio is lower for it; the ledger's rows are the same."
+    )
 
 
 def _same(a: float | None, b: float | None) -> bool:
@@ -213,16 +238,22 @@ def replay(event: dict[str, Any]) -> BacktestReplayResponse:
             f"the recorded request is no longer valid for a {kind} backtest: {exc}"
         ) from exc
 
-    if kind == "report" and body.get("family_id") and body.get("trial_ids"):
+    chosen = body.get("chosen_trial_id") or next(
+        iter(body.get("trial_ids") or []), None
+    )
+    if kind == "report" and body.get("family_id") and chosen:
         # The report received its family's trials: read the ledger as it was
-        # when the report ran (append-only, so its rows up to the report's
-        # own are unchanged), recording nothing.
+        # when the report ran (append-only, so the rows it read are
+        # unchanged), recording nothing.
         from . import family, report
 
         if not report.available():
             raise valuation_replay.NotAValuation(report.unavailable_reason())
         response = report.run_report(
-            req, family.replay_trials(body["family_id"], int(body["trial_ids"][0]))
+            req,
+            family.replay_trials(
+                body["family_id"], int(chosen), body.get("ledger_up_to")
+            ),
         )
     elif kind == "validation" and body.get("family_id") and body.get("trial_ids"):
         # The deflated Sharpe ratio counted the family's ledger up to the
@@ -281,4 +312,5 @@ def replay(event: dict[str, Any]) -> BacktestReplayResponse:
         current_engine=current_engine,
         recorded_code=recorded_code,
         current_code=current_code,
+        explanation=_trials_explanation(recorded.get("trials"), response),
     )

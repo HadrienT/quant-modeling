@@ -30,27 +30,42 @@ import type {
  * nothing is retried, since a refusal of the engine is an answer.
  *
  * The strategy, script, report and validation runs take the research family
- * they are recorded in (`family`, issue 736; null: outside any family, as a
- * visitor's run). The family is part of the key, and every such run, failed
- * or not, refreshes the account's families, whose counts it moved.
+ * they are made in (`family`, issue 736; null: outside any family, as a
+ * visitor's run), which is part of the key.
+ *
+ * A run is a trial of the family only when the user asked for it (issue 764).
+ * What a page load, a family switch or a tab shows (`useBacktestStrategy`,
+ * `useBacktestReport`) goes with `record=false` and writes nothing; what
+ * records is `useRunBacktestStrategy`, `useBacktestScript` (its request is
+ * set by a click) and the `refetch` of `useBacktestValidation`.
  */
 
-/** `?family=` when the run is made in a research family. */
+/** `?family=` when the run is made in a research family: a trial of it. */
 function inFamily(family: string | null) {
 	return family ? { family } : {};
 }
 
-/** After a run in a family: its counts moved, failed runs included. */
+/** A run shown against a family's ledger without becoming a trial. */
+function readFamily(family: string | null) {
+	return family ? { family, record: false } : {};
+}
+
+/** After a trial in a family, failed ones included: its counts moved, and so
+ * did the N of its reports, which are read again (they write nothing). */
 function useRecorded(family: string | null) {
 	const client = useQueryClient();
 	return async <T>(run: () => Promise<T>): Promise<T> => {
 		try {
 			return await run();
 		} finally {
-			if (family)
+			if (family) {
 				void client.invalidateQueries({
 					queryKey: queryKeys.backtest.families(),
 				});
+				void client.invalidateQueries({
+					queryKey: queryKeys.backtest.reports(),
+				});
+			}
 		}
 	};
 }
@@ -67,13 +82,27 @@ export function useBacktestUniverse() {
 	});
 }
 
+function postStrategy(
+	body: BacktestStrategyRequest,
+	query: { family?: string; record?: boolean },
+	signal?: AbortSignal,
+) {
+	return call<BacktestStrategy>(signal, (s) =>
+		api.POST("/api/backtest/strategy", {
+			params: { query },
+			body,
+			signal: s,
+		}),
+	);
+}
+
 /** A strategy with its comparison points, metrics and intervals (null:
- * the universe, which gives the last day of data, is not loaded yet). */
+ * the universe, which gives the last day of data, is not loaded yet). Shown,
+ * not recorded. */
 export function useBacktestStrategy(
 	request: BacktestStrategyRequest | null,
 	family: string | null = null,
 ) {
-	const recorded = useRecorded(family);
 	return useQuery<BacktestStrategy, ApiError>({
 		queryKey: queryKeys.backtest.strategy(request, family),
 		enabled: request != null,
@@ -81,16 +110,38 @@ export function useBacktestStrategy(
 		retry: false,
 		placeholderData: keepPreviousData,
 		queryFn: ({ signal }) =>
-			recorded(() =>
-				call<BacktestStrategy>(signal, (s) =>
-					api.POST("/api/backtest/strategy", {
-						params: { query: inFamily(family) },
-						body: request as BacktestStrategyRequest,
-						signal: s,
-					}),
-				),
+			postStrategy(
+				request as BacktestStrategyRequest,
+				readFamily(family),
+				signal,
 			),
 	});
+}
+
+/** Run a strategy as a trial of the family: the explicit act the ledger
+ * counts. The result lands where `useBacktestStrategy` reads it, in flight
+ * included, so a page that moves to this request does not run it twice. Its
+ * failure is that query's error. */
+export function useRunBacktestStrategy(family: string | null) {
+	const client = useQueryClient();
+	const recorded = useRecorded(family);
+	return (request: BacktestStrategyRequest) => {
+		const queryKey = queryKeys.backtest.strategy(request, family);
+		const run = () =>
+			client.fetchQuery<BacktestStrategy, ApiError>({
+				queryKey,
+				staleTime: 0,
+				retry: false,
+				// No signal: leaving the page does not take the trial back.
+				queryFn: () => recorded(() => postStrategy(request, inFamily(family))),
+			});
+		// A fetch in flight for this key would be joined, not replaced, and
+		// the run would not be recorded.
+		const started = client.isFetching({ queryKey, exact: true })
+			? client.cancelQueries({ queryKey, exact: true }).then(run)
+			: run();
+		started.catch(() => {});
+	};
 }
 
 /** A strategy script the user confirmed, run with the strategy route's
@@ -119,12 +170,12 @@ export function useBacktestScript(
 }
 
 /** The strategy report of the same request (quant-backtest B14; null: not
- * asked for). An engine without it answers 501, `report_unavailable`. */
+ * asked for), on every trial of the family when the request is one of them.
+ * Shown, not recorded. An engine without it answers 501, `report_unavailable`. */
 export function useBacktestReport(
 	request: BacktestStrategyRequest | null,
 	family: string | null = null,
 ) {
-	const recorded = useRecorded(family);
 	return useQuery<BacktestStrategyReport, ApiError>({
 		queryKey: queryKeys.backtest.report(request, family),
 		enabled: request != null,
@@ -132,19 +183,19 @@ export function useBacktestReport(
 		retry: false,
 		placeholderData: keepPreviousData,
 		queryFn: ({ signal }) =>
-			recorded(() =>
-				call<BacktestStrategyReport>(signal, (s) =>
-					api.POST("/api/backtest/report", {
-						params: { query: inFamily(family) },
-						body: request as BacktestStrategyRequest,
-						signal: s,
-					}),
-				),
+			call<BacktestStrategyReport>(signal, (s) =>
+				api.POST("/api/backtest/report", {
+					params: { query: readFamily(family) },
+					body: request as BacktestStrategyRequest,
+					signal: s,
+				}),
 			),
 	});
 }
 
-/** A grid of configurations against overfitting (null: not asked for). */
+/** A grid of configurations against overfitting (null: not asked for). In a
+ * family every configuration is a trial: it runs on `refetch` only, never by
+ * being shown. */
 export function useBacktestValidation(
 	request: BacktestValidationRequest | null,
 	family: string | null = null,
@@ -152,10 +203,11 @@ export function useBacktestValidation(
 	const recorded = useRecorded(family);
 	return useQuery<BacktestValidation, ApiError>({
 		queryKey: queryKeys.backtest.validation(request, family),
-		enabled: request != null,
+		enabled: request != null && family == null,
 		staleTime: Infinity,
 		retry: false,
-		placeholderData: keepPreviousData,
+		// In a family, the last grid of another one would pass for this one's.
+		placeholderData: family == null ? keepPreviousData : undefined,
 		queryFn: ({ signal }) =>
 			recorded(() =>
 				call<BacktestValidation>(signal, (s) =>
@@ -227,21 +279,24 @@ export function useStartRiskModel() {
 }
 
 /** Promote a report of a research family to quant-trading (ADR-012): the
- * server runs the report again on the family's ledger, checks the criteria
+ * trial it is the report of and the last ledger row it counted; the server runs the report again on the family's ledger, checks the criteria
  * and returns the package to download, or the checks that refuse it. A
  * mutation: it is asked for, never run on its own. */
 export function usePromoteStrategy() {
 	return useMutation<
 		BacktestPromotion,
 		ApiError,
-		{ familyId: string; trialId: number }
+		{ familyId: string; trialId: number; upTo: number }
 	>({
-		mutationFn: ({ familyId, trialId }) =>
+		mutationFn: ({ familyId, trialId, upTo }) =>
 			call<BacktestPromotion>(undefined, (s) =>
 				api.POST(
 					"/api/backtest/families/{family_id}/trials/{trial_id}/promotion",
 					{
-						params: { path: { family_id: familyId, trial_id: trialId } },
+						params: {
+							path: { family_id: familyId, trial_id: trialId },
+							query: { up_to: upTo },
+						},
 						signal: s,
 					},
 				),

@@ -77,7 +77,7 @@ BAKED_DIR_ENV = "QM_KERNEL_BAKED_DIR"
 def page_requests() -> Tuple[str, List[dict]]:
     """(the page's default product, its requests: product, model, default,
     body), in the page's order."""
-    data = json.loads(PAGE_REQUESTS.read_text())
+    data = json.loads(PAGE_REQUESTS.read_text(encoding="utf-8"))
     return data["default_product"], data["requests"]
 
 

@@ -6,6 +6,7 @@ import { CostPanel } from "../CostPanel";
 import { DataPanel } from "../DataPanel";
 import { InferencePanel } from "../InferencePanel";
 import { PerformancePanel } from "../PerformancePanel";
+import { TrialStatus } from "../family/TrialStatus";
 import type { RunFamily } from "../family/useResearchFamily";
 import { type BacktestView, INITIAL_CAPITAL } from "../state";
 import { StrategyChat } from "./StrategyChat";
@@ -27,21 +28,32 @@ export function ScriptSection({
 	last: string;
 	family: RunFamily;
 }) {
-	const [request, setRequest] = useState<BacktestScriptRequest | null>(null);
-	const result = useBacktestScript(family.ready ? request : null, family.id);
+	// The family of the run is the one picked when Run was pressed: picking
+	// another afterwards does not run the script again in it (issue 764).
+	const [asked, setAsked] = useState<{
+		request: BacktestScriptRequest;
+		family: string | null;
+	} | null>(null);
+	const result = useBacktestScript(
+		asked?.request ?? null,
+		asked?.family ?? null,
+	);
 	const end = view.end || last;
 	const run = (proposal: ProposedScript) =>
-		setRequest({
-			script: proposal.script,
-			tickers: proposal.universe === "all" ? view.tickers : [],
-			start: view.start,
-			end,
-			initial_capital: INITIAL_CAPITAL,
-			bootstrap_replications: view.replications,
-			mean_block_length: view.blockLength,
-			seed: view.seed,
-			newey_west_lags: view.lags,
-			factor_dataset: view.factors,
+		setAsked({
+			family: family.id,
+			request: {
+				script: proposal.script,
+				tickers: proposal.universe === "all" ? view.tickers : [],
+				start: view.start,
+				end,
+				initial_capital: INITIAL_CAPITAL,
+				bootstrap_replications: view.replications,
+				mean_block_length: view.blockLength,
+				seed: view.seed,
+				newey_west_lags: view.lags,
+				factor_dataset: view.factors,
+			},
 		});
 	const data = result.data;
 
@@ -57,7 +69,7 @@ export function ScriptSection({
 				500 members of each day. The window, the tickers and the bootstrap
 				settings are set in the Strategy section.
 			</p>
-			<StrategyChat onRun={run} running={result.isFetching} />
+			<StrategyChat onRun={run} running={result.isFetching || !family.ready} />
 			{result.error ? (
 				<ErrorState error={result.error} onRetry={() => result.refetch()} />
 			) : result.isFetching && !data ? (
@@ -72,6 +84,7 @@ export function ScriptSection({
 								{data.warm_up}
 							</span>
 						</p>
+						<TrialStatus run={data.family} />
 						<Tabs defaultValue="performance">
 							<TabsList>
 								<TabsTrigger value="performance">Performance</TabsTrigger>

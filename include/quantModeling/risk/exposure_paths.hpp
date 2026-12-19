@@ -75,6 +75,11 @@ namespace quantModeling
 
         /// Value today of each trade, times its quantity.
         std::vector<Real> trade_values_today;
+        /// Monte-Carlo standard error of each, times |quantity|: 0 for a value
+        /// in closed form or on a lattice, a script's own pricing error
+        /// otherwise (#154 A6). Empty on a cube that was not simulated (a
+        /// netting set reduced from another one).
+        std::vector<Real> trade_values_today_error;
         /// Per trade: value at (path, date) of the cash flows strictly after
         /// that date, times the quantity.
         std::vector<std::vector<Real>> trade_values;

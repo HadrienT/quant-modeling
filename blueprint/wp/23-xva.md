@@ -1721,7 +1721,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   valeur est haute. C'est une limite du modèle, pas une bonne nouvelle : le
   wrong-way risk d'une position collatéralisée est un **saut au défaut**.
 - **Ce que $b$ ne touche pas** : FCA, FBA, MVA, KVA gardent la courbe de
-  survie de marché ; pas d'allocation d'Euler sous wrong-way risk.
+  survie de marché ; pas d'allocation d'Euler sous wrong-way risk (done since,
+  2026-12-19, § « #154 C4 » at the end).
 
 ### 14.10 Lot X5b : la SIMM, aujourd'hui et sur chaque chemin
 
@@ -2564,8 +2565,8 @@ Limites, dites dans les avertissements de la réponse :
 Restent ouverts : les scripts de taux dans le registre ; pour les actions,
 plusieurs sous-jacents par netting set, les options non européennes et le
 smile entre options ; SA-CVA avec les classes change et action ; le côté euro
-en cotations ; la marge initiale dans les sensibilités ; un jour sans mark
-coupe la chaîne du P&L quotidien de la position.
+en cotations ; la marge initiale dans les sensibilités. (A day without a mark
+no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
 
 ### 14.17 L'adjoint à deux facteurs (commencé le 2026-10-12)
 
@@ -2849,8 +2850,8 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A3 | État d'exercice du bermudan calculé une fois par chemin (`evaluate_path`) au lieu d'être recalculé à chaque date | **Done (2026-11-16)**: `HullWhiteBermudanValue::evaluate_path` finds the exercise date once a path, the same evaluations as `value()`/`cashflow()` (same bits, `ExposureRegression.ABermudansWholePathIsItsDateByDateValues`). A 1Y-into-9Y payer Bermudan, nine dates, 40 000 paths, one thread: 9.0–9.3 s → 3.9 s, of which most is now the pilot's fit (160 000 paths) |
 | A4 | Bermudan réglé en espèces ; régresseurs autres que l'état (taux swap résiduel) | couverture des produits ; qualité de la continuation |
 | A5 | Scripts : rendre l'état « exercé » de l'évaluateur visible comme régime automatique | aujourd'hui le script doit poser lui-même un drapeau, sinon son exposition après exercice est fausse |
-| A6 | Scripts : erreur Monte-Carlo de la valeur d'aujourd'hui ; `forward()` ; scripts actions (le modèle joint existe depuis le lot X14, pour les options européennes) | la valeur d'aujourd'hui d'un script est un prix simulé, sans son erreur |
-| A7 | Scripts : mémoire de la passe pilote (chemins × événements × variables) hors de la limite du moteur | un script long à sept variables et 200 000 chemins pilotes prend plusieurs centaines de Mo que le moteur ne compte pas |
+| A6 | Scripts : erreur Monte-Carlo de la valeur d'aujourd'hui ; `forward()` ; scripts actions (le modèle joint existe depuis le lot X14, pour les options européennes) | la valeur d'aujourd'hui d'un script est un prix simulé, sans son erreur. **First part done (2026-12-19)**: `FutureValue::value_today_error()`, `ExposurePaths::trade_values_today_error`, `value_today_error` of `/xva` per trade and for the netting set (the sum of the trades' errors, an upper bound: two scripts share their random numbers), shown as ± on the page. With `exercise()` it is the error of the price under the fitted rule. `ExposureScript.TodaysValueCarriesItsMonteCarloError` holds it to the dispersion over 24 seeds against the swap's closed form. Open: `forward()`, equity scripts |
+| A7 | Scripts : mémoire de la passe pilote (chemins × événements × variables) hors de la limite du moteur | un script long à sept variables et 200 000 chemins pilotes prend plusieurs centaines de Mo que le moteur ne compte pas. **Done (2026-12-19)**: `FutureValue::fit_memory(paths)` says what a trade's fit works in (a script's flows by date and variables by event, one date's sample and regression; `regression_memory()`), and `HullWhiteExposureEngine::simulate` holds the pilot's two matrices plus the largest fit to `memory_limit_bytes` before it draws the pilot (the trades are fitted one after the other, and the cube is allocated once the pilot is gone). Peak resident memory of five scripts at 20 000 pilot paths, counted / measured: 65 / 64, 67 / 68, 142 / 141, 111 / 116, 147 / 147 MiB; the pilot's matrices alone, the old count, 30 to 79 MiB. `ExposureScript.TheFitsMemoryCountsAgainstTheEnginesLimit` |
 | A8 | Pilote sous la mesure historique : la règle de couverture (3 σ du pilote pour 4 σ des scénarios) est une heuristique | à valider sur des dynamiques extrêmes |
 | A9 | Courbe de forwards en dents de scie sur les données DTCC (lissage, ou ajustement de la courbe aux transactions) | visible dans Market et dans tout profil d'exposition |
 
@@ -2861,7 +2862,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | B1 | DIM : régresser aussi la **dérive** du mouvement | **Done (2026-11-16, maintainer's decision)**: the move's conditional mean is regressed, then its residual's variance; IM = \|μ\| + z σ. Backtest on fresh paths (10Y payer + 5Y receiver, 20 000 paths): 0.86 % up / 1.02 % down over the profile (0.91 / 1.07 before). On a book under CSA with IM: expected IM +0.7 %, MVA −0.8 %, IM today unchanged |
 | B2 | DIM : cas dégénéré après le dernier fixing (mouvement tout en portage) | **Done (2026-11-16)**: with the drift in the margin, and the date's average residual variance standing in where the quadratic is not positive (13 % of the paths at the last quarter), the worst date after the last fixing is exceeded 1.08 % of the time (13 to 40 % before) |
 | B3 | DIM dans la mesure historique du rapport (PFE sous marge initiale) | le modèle s'y applique déjà (`DynamicInitialMargin::margin`), le rapport ne le fait pas |
-| B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale |
+| B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale. **Done (2026-12-19), same bits**: a subset's margin is another function of another value, so there is nothing to cache between subsets in general; what each refit repeated is gone instead. `DynamicInitialMargin::fitted_margin()` reads each path's margin off the fit (no second evaluation, none of P1's noise, which no subset's figure used); the drift and the variance share one pivoted QR per bucket (`BucketedRegressionDesign`, `scripting::ExerciseRegressionDesign`), one factorisation per date instead of two; with two trades the netting set without one is the other alone, two subsets instead of four. `InitialMargin.TheMarginAloneIsTheFittedModelsToTheBit`. The times are to be measured on a quiet machine (`qm_gpu_exposure_bench`, host route) |
 | B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap |
 | B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit) |
 | B7 | FVA sur le collatéral non décalé ; FVA asymétrique récursif (Brigo et al.) ; option du collatéral le moins cher | le financement utilise l'exposition collatéralisée à la MPoR |
@@ -2933,7 +2934,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau |
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
 | C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre |
-| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage |
+| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done for `xva_report` (2026-12-19)**, § « #154 C4 » below; the reduction `simulate_netting_set` (CPU and card) keeps errors conditional on a(t) and no Euler share |
 | C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$ |
 | C6 | Estimer $b$ sur l'historique | voir D3 |
 
@@ -2999,5 +3000,19 @@ g_β = Σ D sign(μ̂) φ, g_γ = Σ_{σ̂² > 0} D z φ / (2σ̂), g_a = (1/N) 
 
 
 **One host round trip a date (#753, 2026-12-17).** The search's steps moved to card 0: `wrong_way_fold_kernel` folds each pass's partials in the host's block order, card by card, and takes the step (bracket check and start after the first pass, Newton kept in the bracket after the others); a date's Newton passes are queued in rounds of eight that do nothing once every subset is solved, and the host reads the search's state once a round. The bench's 198 dates take 198 host reads (counted), against ~1 200 synchronous passes before. The second card's partials and card 0's parameters go through mapped pinned host memory by DMA queued on each card's stream: the two V100s have no peer access (`nvidia-smi topo`: SYS, peer-to-peer not supported), and a first version with `cudaMemcpyPeerAsync`, which the driver stages through a host buffer, took 0.245 s on two cards. Same bits on one card or two and run after run; a(t) against the CPU unchanged (3.1e-13 to 4.6e-12 relative). Quiet cards: 0.229-0.235 s on one V100 (0.233 before), 0.201-0.204 s on two (0.164 before: the cards' event chain per pass costs more than the host fold of two partial arrays did when nothing else runs). The shared-card case, which this change is for, was not measured (loading the production cards on purpose was declined); memcheck clean.
-**Not done.** Routing the API through it (step 7): every `/xva` request carries the capital inputs (KVA, step 6, not on the card), the uncollateralised report and the historical risk simulation, so no request fits the on-card path yet and the API still runs the cube and `xva_report` (`device` / `device_note` unchanged); no displayed number moves. C4 (the calibration's noise in the CVA's error, Euler allocation under wrong-way risk) and C5 stay open.
+**Not done.** Routing the API through it (step 7): every `/xva` request carries the capital inputs (KVA, step 6, not on the card), the uncollateralised report and the historical risk simulation, so no request fits the on-card path yet and the API still runs the cube and `xva_report` (`device` / `device_note` unchanged); no displayed number moves. C5 stays open; C4 is done in `xva_report` only (next section).
+
+### § #154 C4 — the calibration's noise and the Euler allocation under wrong-way risk (2026-12-19)
+
+**Problem.** a(t) is solved on the paths the CVA is averaged on (mean_p q_i(p) = S(t_i), date after date), but the error was the dispersion of the path losses with a(t) taken as known. Measured over 24 seeds at 2 000 paths on a payer and a receiver swap, b = ±0.1, with and without a CSA, 28 figures (CVA, DVA, each trade's stand-alone, incremental and marginal CVA): dispersion over reported error from 0.35 to 1.97, 10 figures outside the band [0.56, 1.44] (three sampling standard deviations of a dispersion over 24 seeds). For b < 0 without a CSA the displayed error was half the real one; under a CSA nearly three times too large, the calibration cancelling noise that moves with the level of the survival.
+
+**The influence.** The delta method (Glasserman 2003 §4.1.4 eq. 4.26), as for P1. With L_p the path's loss, d_i = ∂L_p/∂q_i, h_i = λ_i Δt_i and y_i the multiplier of the constraint at date i, path p's share is L_p − Σ_i y_i (q_i(p) − S(t_i)), and stationarity in every a_i gives, backward from w_{n+1} = 0,
+
+  y_i = Σ_p (d_i q_i + w_{i+1}) h_i / Σ_p q_i h_i,  w_i = (d_i − y_i) q_i + w_{i+1}.
+
+One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is also ∂CVA/∂S(t_i) through a(t): a bump of the counterparty's curve with a(t) solved again moves the mean by Σ y_i ΔS(t_i), to 1e-6 (`WrongWayRisk.TheCalibrationsMultipliersAreTheDerivativesToTheMarketSurvival`). The shares have no mean (the calibration holds on the sample), so **no value moves**: of the 1.9 million figures dumped at %.17g against the base only the wrong-way errors differ, and the marginal CVA that was NaN. After: 0.68 to 1.26, every figure inside the band (`WrongWayRiskLong.TheErrorsHoldTheCalibrationsNoiseBetweenSeeds`; the CI runs the two worst cases at 500 paths).
+
+**The allocation.** Gregory §15.2.2: the marginal exposure is the derivative with respect to the trade's weight, and the shares add up. Under wrong-way risk without a CSA, trade j's is −LGD Σ_i E[D v_j 1{V > 0} S_I(t_{i−1}) (q_{i−1} − q_i)], the default probability of each scenario that of the whole set and held while the weight moves. It adds up to the CVA exactly and tends to the independent share as b → 0 (`WrongWayRisk.TheMarginalCvasAddUpToTheCva`). Moving the hazard with the weight too would not add up: b is per unit of currency, so the CVA is homogeneous of degree one in the trades and 1/b together, and those derivatives sum to CVA + b ∂CVA/∂b. Still none under a CSA (§15.2.2, note 5).
+
+**Not covered.** `simulate_netting_set` (CPU and card) keeps the errors conditional on a(t) (`XvaInputs::hazard_noise_in_errors = false` reproduces them) and returns no Euler share; the API does not route wrong-way requests through it yet (#281 step 7).
 

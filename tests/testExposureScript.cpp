@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -228,6 +229,97 @@ namespace quantModeling
         const std::size_t n = serial.dates();
         for (std::size_t i = 0; i < n && serial.times[i] < 2.0 - 1e-9; ++i)
             EXPECT_EQ(serial.trade_cashflows[0][i], 0.0);
+    }
+
+    TEST(ExposureScript, TheFitsMemoryCountsAgainstTheEnginesLimit)
+    {
+        // Seven variables carried over forty quarterly events: the fit keeps
+        // every pilot path's flows by date and its variables after each
+        // event, more than the pilot's own state and deflator.
+        const HullWhiteCurveModel m = model();
+        constexpr std::size_t kEvents = 40, kVariables = 7, kPilot = 4000;
+        std::string script;
+        for (std::size_t e = 1; e <= kEvents; ++e)
+        {
+            script += (kToday + static_cast<int>(91 * e)).to_iso() + "\n";
+            for (std::size_t v = 0; v < kVariables; ++v)
+                script += "    v" + std::to_string(v) + " = df(" +
+                          (kToday + static_cast<int>(91 * (e + v + 1))).to_iso() + ")\n";
+            script += "    pays v0 - v6\n";
+        }
+        ScriptExposureSettings quick;
+        quick.pricing_paths = 1000; // today's value is not what is tested
+        const auto run = [&](std::size_t limit)
+        {
+            HullWhiteExposureEngine engine(m);
+            engine.add(make_script_future_value(script, ctx(), m, quick));
+            ExposureSimulationSettings s;
+            s.paths = 100;
+            s.pilot_paths = kPilot;
+            s.memory_limit_bytes = limit;
+            return engine.simulate(s);
+        };
+        const ExposurePaths free_run = run(std::size_t{4} << 30);
+        const std::size_t n = free_run.dates(), cell = sizeof(Real);
+        const std::size_t pilot = 2 * kPilot * n * cell;
+        const std::size_t kept = kPilot * (n + kEvents * kVariables) * cell;
+        ASSERT_GT(kept, pilot);
+        // Room for the cube, the pilot and what the fit keeps, but not for
+        // its regressions: refused before a path is drawn. Counting the
+        // pilot's matrices alone, as until 2026-12-19, it ran.
+        EXPECT_THROW(run(pilot + kept), InvalidInput);
+        // And what it is said to need is enough, with the same numbers.
+        std::unique_ptr<FutureValue> trade = make_script_future_value(script, ctx(), m, quick);
+        trade->bind(free_run.times);
+        const std::size_t needed = pilot + trade->fit_memory(kPilot);
+        EXPECT_GT(needed, pilot + kept);
+        EXPECT_LT(needed, 2 * (pilot + kept)); // a bound, not a blank cheque
+        EXPECT_THROW(run(needed - 1), InvalidInput);
+        EXPECT_EQ(run(needed).trade_values, free_run.trade_values);
+    }
+
+    TEST(ExposureScript, TodaysValueCarriesItsMonteCarloError)
+    {
+        // A swap starting in one year, whose closed form is the oracle of
+        // both the value and its error.
+        const HullWhiteCurveModel m = model();
+        const std::string script = swap_script(m, 1, 4, 0.035);
+        const Real exact =
+            value_swap(make_swap(1.0, 3.0, 0.035, 1, 1, 100.0, true), MultiCurve{m.discount(), m.projection()}).npv;
+        Real sum = 0.0, sum2 = 0.0, reported = 0.0;
+        constexpr int kSeeds = 24;
+        for (int seed = 1; seed <= kSeeds; ++seed)
+        {
+            ScriptExposureSettings s;
+            s.pricing_paths = 4000;
+            s.seed = static_cast<std::uint64_t>(seed);
+            const auto trade = make_script_future_value(script, ctx(), m, s);
+            ASSERT_GT(trade->value_today_error(), 0.0);
+            const Real gap = trade->value_today() - exact;
+            sum += gap;
+            sum2 += gap * gap;
+            reported += trade->value_today_error() / kSeeds;
+        }
+        const Real mean = sum / kSeeds;
+        const Real dispersion = std::sqrt((sum2 - kSeeds * mean * mean) / (kSeeds - 1));
+        // Three sampling standard deviations of a dispersion over 24 seeds,
+        // 1 / sqrt(2 x 23) = 15 %: [0.56, 1.44], as in testXvaReport.cpp.
+        EXPECT_GT(dispersion / reported, 0.56);
+        EXPECT_LT(dispersion / reported, 1.44);
+        EXPECT_LT(std::abs(mean), 4.0 * reported / std::sqrt(Real{kSeeds}));
+
+        // On the cube: the script's error for the position held, zero for a
+        // value in closed form.
+        HullWhiteExposureEngine engine(m);
+        engine.add(make_script_future_value(script, ctx(), m), -2.0);
+        engine.add(make_swap(1.0, 3.0, 0.035, 1, 1, 100.0, true));
+        ExposureSimulationSettings few = settings(200);
+        few.pilot_paths = 2000;
+        const ExposurePaths paths = engine.simulate(few);
+        ASSERT_EQ(paths.trade_values_today_error.size(), 2u);
+        EXPECT_EQ(paths.trade_values_today_error[0],
+                  2.0 * make_script_future_value(script, ctx(), m)->value_today_error());
+        EXPECT_EQ(paths.trade_values_today_error[1], 0.0);
     }
 
     TEST(ExposureScript, RejectsWhatTheEngineCannotSimulate)

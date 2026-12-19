@@ -8,6 +8,12 @@ import { DeltaBadge, Metric, MetricRow, NumberCell } from "@/shared/ui";
  */
 export function PnlSummary({ snap }: { snap: PortfolioSnapshot }) {
 	const ccy = snap.base_currency;
+	// The oldest mark a position's day P&L is measured from, when the previous
+	// business day had none: the total then covers more than a day.
+	const since = snap.positions
+		.map((p) => p.day_pnl_since)
+		.filter((d) => d != null)
+		.sort()[0];
 	return (
 		<div className="flex flex-col gap-2">
 			<MetricRow className="xl:grid-cols-3 2xl:grid-cols-6">
@@ -21,7 +27,11 @@ export function PnlSummary({ snap }: { snap: PortfolioSnapshot }) {
 					label="Day P&L"
 					unit={ccy}
 					value={<DeltaBadge value={snap.day_pnl} className="text-xl" />}
-					footnote="since the previous business day's close"
+					footnote={
+						since
+							? `covers several days: some positions since ${since}`
+							: "since the previous business day's close"
+					}
 				/>
 				<Metric
 					label="Unrealised"

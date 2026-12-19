@@ -226,6 +226,45 @@ def test_a_closed_family_takes_no_grid_and_its_validation_replays(store, client,
     assert replayed.recorded_headline["trials"] == len(VALIDATION["grid"]) + 1
 
 
+def test_the_replay_of_a_validation_before_739_says_why_n_moved(store, client, sink):
+    """Issue #767, decision 4. An event recorded before #739 carries the N of
+    the columns alone, and the deflated Sharpe ratio on it."""
+    alice = _bearer("alice")
+    fid = _family(client, alice)
+    later = client.post(
+        f"/api/backtest/strategy?family={fid}",
+        json={**STRATEGY, "start": "2018-01-02"},
+        headers=alice,
+    )
+    assert later.status_code == 200, later.text
+    grid = client.post(
+        f"/api/backtest/validation?family={fid}", json=VALIDATION, headers=alice
+    )
+    assert grid.status_code == 200, grid.text
+    *_, event = [e for e in sink.events if e.type == "backtest.run"]
+    event = event.model_dump(mode="json")
+
+    today = record.replay(event)
+    assert today.outcome == ReplayOutcome.REPRODUCED and today.explanation is None
+
+    n = len(VALIDATION["grid"])
+    body = grid.json()
+    table = np.column_stack(
+        [_column(fid, i, body["dates"]) for i in body["family"]["trial_ids"]]
+    )
+    before = qb.deflated_sharpe(table)
+    assert before["trials"] == n
+    event["payload"]["headline"]["trials"] = float(n)
+    event["payload"]["headline"]["deflated_sharpe_ratio"] = before[
+        "deflated_sharpe_ratio"
+    ]
+    replayed = record.replay(event)
+    assert replayed.outcome == ReplayOutcome.NOT_REPRODUCED
+    assert f"went from {n} to {n + 1}" in replayed.explanation
+    assert "1 trial(s) of the family on other windows" in replayed.explanation
+    assert "#739" in replayed.explanation
+
+
 def test_without_a_family_the_response_says_what_was_counted(store, client):
     r = client.post("/api/backtest/validation", json=VALIDATION)
     assert r.status_code == 200, r.text
