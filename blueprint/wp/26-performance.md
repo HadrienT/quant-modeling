@@ -4726,3 +4726,32 @@ Local vol (each asset on the Dupire surface of its stored chain, the vol directi
 | volga[2] | 65 ± 13 | 51 / 51 | 74.1 ± 6.0 | | −0.18 |
 
 **Verdict.** Under both models every gamma, vanna and volga of the page is within one run's error of the hard price's second difference (|page − ref| ≤ 0.92 of one run's spread), and the reported error is that spread within 25 %: the issue's acceptance holds, and the page now carries the himalaya's second order. The one figure at the edge is AAPL's vanna, above the price's by about 0.06 to 0.08 in both models (0.52 and 0.92 of a run's error; 2 to 3.4 standard errors of the 16-seed mean): the vanna differentiates the hard vega, whose miss was the largest of the first order (5.2 %, § #721), and AAPL's reference vanna is near zero, so the miss shows relatively. It is within what one run can resolve; a run with many more paths would see it, which the method line states (it differentiates the hard adjoint).
+
+## § #754. A long path's Sobol bridge run forward, not stored (2026-12-19)
+
+**Status: studied, not adopted.** The bits are the same and the scratch falls by a factor of 1,000, but the price is no faster at 30,240 draws a path and 29 % slower at 15,120. Nothing of the production kernels changed; the prototype and its tests are on the branch `batch18/sobol-bridge-scratch-prototype`.
+
+**The premise** (§ #707, issue #754). The bisection bridge needs a whole Sobol point before the first increment, so a thread keeps its path's gaussians in global scratch: 30,276 doubles (242 KB) for SLV over 15 years, 496 MB a logical block of 2,048 threads, about a third of a wave of the card a launch. Taken away, the launches would fill the card and the price would follow.
+
+**The method tried.** Any order of construction is allowed as long as each value is drawn given the two closest dates already known (Glasserman 2003, §3.1.1, `glasserman-monte-carlo-methods-financial-engineering`). The bisection is a binary tree over the dates; walked forward, date s needs the nodes between s and the nearest later date already built, each with its left end W(s - 1), just used, and its right end the last value built ahead. What is kept is the stack of those values, one a level of the tree: 30 doubles a thread (14 levels and W(s - 1), two factors) instead of 30,276. Each variate keeps its Sobol coordinate, weights and operations, so the gaussians are the same bits: checked draw by draw on the host (1 to 10,700 dates, jumps' extra draws, digital shift and Owen, past the Sobol table, a multilevel level's two grids), and on the GPU against the stored bridge (local vol, Heston, SLV; spot control, importance sampling, Owen).
+
+**Measured** (Andersen case II call, SLV on leverage 1, 15 years, 800,000 paths asked, price only, two V100s, warm kernels, three runs a side interleaved; the cards otherwise idle, the host at load 20; the price and its error the same 17 digits on both sides):
+
+| Draws a path | Stored bridge | Run forward |
+|---|---|---|
+| 15,120 (504 steps a year) | 1.76 - 1.82 s | 2.28 - 2.30 s |
+| 30,240 (1,008 steps a year, the halved run) | 4.58 - 4.61 s | 4.64 - 4.70 s |
+
+**Why** (ncu, one launch at 15,120 draws, `qm_script_plain_r64`):
+
+| | Stored | Run forward |
+|---|---|---|
+| Threads a launch | 63,488 | 524,288 |
+| Paths a second, one card | 284,000 | 213,000 |
+| Instructions a warp | 17.8 M | 18.4 M |
+| Warp cycles an instruction | 13.4 | 24.1 |
+| Local-memory loads / stores a warp | 76 k / 45 k | 212 k / 76 k |
+
+The launch does fill the card, but the work is the same (+3 % instructions) and each instruction waits longer. The bridge's state, the Sobol point and the inverse normal now live across the path's step in one loop, under the kernel's 64-register cap, and spill: 2.8 times the local loads, with the device memory twice as busy (45 % of its peak against 24 %). The stored bridge runs two tight loops one after the other, and at 15,120 draws its launch already holds 0.7 of a wave. Memory bounded the launch, not the throughput.
+
+**What is left.** Streaming pays only if the spills go: a 128-register build of the streamed kernel (half the threads resident), or the bridge advanced a few dates at a time into a short buffer, which keeps the two tight loops apart. Both start from the prototype and are to be timed at 30,240 draws first, the only size where the stored bridge is short of threads. Independently of speed, the prototype would let a long path run when another process leaves little memory on the card.
