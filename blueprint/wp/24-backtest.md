@@ -166,6 +166,20 @@ page's family selector and default family in issue #736, below).
   the validation figures and the page says the run is the only trial. The
   table's fingerprint enters the data fingerprint; the replay of a report
   reads the ledger up to the report's own row, so later trials do not move it.
+- **What N counts (issue #767, maintainer decisions of 2026-12-18).**
+  *Failed runs* are not in N: no Sharpe ratio was observed, so nothing could
+  be selected; the report and the validation show how many there were. *The
+  same strategy on another window* is one more trial, choosing the window
+  being a selection. That holds also when the two runs are equal to the bit
+  on the report's periods (one start date, a later end): one column, so V
+  does not count one Sharpe ratio twice, and one more in `other_trials`, so N
+  does not depend on which of the two windows the report is on. *The
+  effective number of trials* (ONC) stays on the columns and the note under
+  the counts says so: it clusters the correlation matrix of the trials'
+  returns (López de Prado and Lewis 2019, §8.1), which needs common dates.
+  *The Harvey-Liu haircut* takes the same N as the deflated Sharpe ratio in
+  the engine: `report.py` already hands it `other_trials`, so it follows the
+  pin of the wheel that uses them.
 - **Audit.** `backtest.run` carries `family_id` and `trial_ids` (optional
   fields of the producer's payload, version 1). A failed run has a ledger row
   and no event: the platform-side check that rows and events agree is
@@ -209,7 +223,7 @@ runs in one, but a visitor's run still has no family.
   is bounded at 96 configurations.
 - **What is counted apart.** A failed run is a row of the family (ADR-014)
   without returns: no Sharpe ratio was seen, so none was selected and none
-  spreads V; it has no column and is counted in `deflated_sharpe.ledger`
+  spreads V; it has no column, is not in N and is counted in `deflated_sharpe.ledger`
   (`failed`). So are runs on a window that does not cover the grid's dates
   (`not_aligned`: their Sharpe ratios are on another sample) and runs equal
   to the bit to another column (`duplicates`: the same test twice; a grid run
@@ -231,7 +245,9 @@ runs in one, but a visitor's run still has no family.
 - **Replay.** The `backtest.run` event carries the grid's `trial_ids`;
   the replay reads the ledger up to the last of them (append-only, so the
   same rows), records nothing, and reproduces the figures after later trials
-  and after the family is closed.
+  and after the family is closed. An event recorded before issue #739 has the
+  N of the columns alone: its replay differs, and `explanation` in the replay's
+  answer says that N went from x to y and why (issue #767).
 - **Script runs.** `POST /api/backtest/script?family=` (issue #622's route)
   records one trial, named by the engine's fingerprint of the script
   (`validate_strategy`); a configuration's script has the same fingerprint,

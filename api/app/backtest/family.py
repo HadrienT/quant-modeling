@@ -27,10 +27,18 @@ series). A trial on another window was still a trial of the selection: its
 distinct series (`other_trials`) add to N, the number of trials of Bailey
 and López de Prado (2014, eq. 2), through `strategy_report(other_trials=)`,
 but not to V, the variance of the Sharpe ratios, which the engine estimates
-on the table's columns, one sample (issue #739, maintainer decision). Two trials whose columns are equal to the bit are one test on these
-periods and are kept once (`duplicates`), so that running the same request
-twice does not pass for two strategies. The response states each of these
-counts beside the number of columns.
+on the table's columns, one sample (issue #739, maintainer decision).
+
+Two trials whose columns are equal to the bit are one column
+(`duplicates`), so that running the same request twice does not pass for two
+strategies. When the two were recorded on different windows (the same
+strategy run to a later end date, cut to this run's periods), the second is
+still one more trial, choosing the window being a selection (issue #767,
+maintainer decision): it adds to N as any trial on another window, and not
+to V, where it would count one Sharpe ratio twice. A failed run adds to
+neither: no Sharpe ratio was observed, so none could be selected (issue
+#767); it is counted and shown. The response states each of these counts
+beside the number of columns.
 """
 
 from __future__ import annotations
@@ -186,9 +194,10 @@ class Table:
     duplicates: int
     failed: int
     recorded: int
-    #: Distinct series among the `not_aligned` runs: the trials on another
-    #: window that add to N (issue #739). A run repeated on the same window
-    #: has the same series and is one trial, as on the table's dates.
+    #: The trials on another window that add to N (issue #739): the distinct
+    #: series among the `not_aligned` runs, and among the `duplicates` those
+    #: recorded on another window than the column they equal (issue #767). A
+    #: run repeated on the same window has the same series and is one trial.
     other_trials: int = 0
     #: Per column, the ledger rows it holds (several when duplicates), first
     #: recorded first.
@@ -232,6 +241,7 @@ def table(
     chosen = -1
     not_aligned = duplicates = 0
     elsewhere: set[str] = set()
+    held: set[str] = set()  # the series the columns are cut from
     for t in completed:
         series = stored[t.series_digest]
         rows = np.searchsorted(series.dates, dates)
@@ -247,10 +257,15 @@ def table(
         if key in seen:
             duplicates += 1
             index = seen[key]
+            if t.series_digest not in held:
+                # Equal on these periods, recorded on another window: the
+                # same strategy, one more choice of window (issue #767).
+                elsewhere.add(t.series_digest)
             holders[index].append(t.id)
         else:
             index = seen[key] = len(columns)
             columns.append(column)
+            held.add(t.series_digest)
             holders.append([t.id])
             titles.append(title(t.script))
             tickers.append(tuple(universe_tickers(t.request)))
@@ -273,33 +288,60 @@ def table(
 
 
 def _elsewhere(t: Table) -> str:
-    """What the runs on another window weigh in N and V (issue #739)."""
+    """What the trials on another window weigh in N and V (issue #739),
+    whether or not their series covers the run's periods (issue #767)."""
+    if not t.other_trials:
+        return ""
     return (
-        f"{t.other_trials} distinct trial(s), counted in N, the number of "
-        "trials, but not in V, the variance of the trials' Sharpe ratios, "
-        "estimated on the table's columns only"
+        f" On another window: {t.other_trials} distinct trial(s), counted in N, "
+        "the number of trials, but not in V, the variance of the trials' Sharpe "
+        "ratios, estimated on the table's columns only."
     )
+
+
+def _failed(t: Table) -> str:
+    """Failed runs are shown and not counted in N (issue #767, maintainer
+    decision)."""
+    return (
+        f"{t.failed} failed run(s), not counted in N: no Sharpe ratio was "
+        "observed, so none could be selected"
+    )
+
+
+#: The effective number of trials clusters the correlation matrix of the
+#: trials' returns (López de Prado and Lewis 2019, §8.1; kbase
+#: `lopezdeprado-lewis-2019-detection-false-investment-strategies`), which
+#: needs them on the same dates: the maintainer's decision on #767 keeps it
+#: on the columns and has the report say so.
+_EFFECTIVE = (
+    " The effective number of trials (ONC, López de Prado and Lewis 2019) is "
+    "estimated on the {n} column(s) only: it clusters the correlations of the "
+    "trials' returns, which need common dates."
+)
 
 
 def note(t: Table, family: lg.Family) -> str:
     n = t.returns.shape[1]
     out = (
         f"Research family “{family.name}”: {t.recorded} run(s) recorded, "
-        f"{n} distinct trial(s) on this run's periods handed to the report"
+        f"N = {n + t.other_trials} trial(s), {n} distinct trial(s) on this run's "
+        "periods handed to the report"
     )
     apart = []
     if t.failed:
-        apart.append(f"{t.failed} failed run(s), without returns")
+        apart.append(_failed(t))
     if t.not_aligned:
         apart.append(
             f"{t.not_aligned} run(s) on a window that does not cover this run's "
-            f"periods ({_elsewhere(t)})"
+            "periods"
         )
     if t.duplicates:
         apart.append(f"{t.duplicates} run(s) equal to the bit to another trial")
     if apart:
-        out += "; left out of the table: " + ", ".join(apart)
-    out += "."
+        out += "; left out of the table: " + "; ".join(apart)
+    out += "." + _elsewhere(t)
+    if n > 1:
+        out += _EFFECTIVE.format(n=n)
     if n == 1:
         out += (
             " With one trial the engine computes no correction for the search: "
@@ -466,10 +508,10 @@ def validation_trials(
     decision), V staying that of the columns, so that it does not mix the
     sampling noise of windows of other lengths. A failed run counts in
     the family (ADR-014) but has no returns: no Sharpe ratio was seen, so
-    none was selected or spreads V; it is counted in the response, not as a
-    column. Two trials equal to the bit on these dates are one test, kept
-    once (Bailey and López de Prado's N counts independent trials; the
-    engine's `effective_trials` (B15) goes further, by clustering, in the
+    none was selected or spreads V; it is counted in the response, neither a
+    column nor in N (issue #767). Two trials equal to the bit on these dates
+    are one column, kept once (Bailey and López de Prado's N counts
+    independent trials; the engine's `effective_trials` (B15) goes further, by clustering, in the
     report)."""
     t = table(ledger, family_id, run_ids[-1], None, dates)
     grid_index = {trial_id: j for j, trial_id in enumerate(run_ids)}
@@ -495,20 +537,17 @@ def validation_trials(
     )
     apart = []
     if t.failed:
-        apart.append(
-            f"{t.failed} failed run(s), without returns, so without a Sharpe "
-            "ratio to select"
-        )
+        apart.append(_failed(t))
     if t.not_aligned:
         apart.append(
             f"{t.not_aligned} run(s) on a window that does not cover this grid's "
-            f"dates ({_elsewhere(t)})"
+            "dates"
         )
     if t.duplicates:
         apart.append(f"{t.duplicates} run(s) equal to the bit to another column")
     if apart:
-        words += "; no column for " + ", ".join(apart)
-    words += ". The audit-trail journal is not read in a family."
+        words += "; no column for " + "; ".join(apart)
+    words += "." + _elsewhere(t) + " The audit-trail journal is not read in a family."
     return engine.TrialTable(
         returns=t.returns,
         grid_columns=grid_columns,

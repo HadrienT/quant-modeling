@@ -305,9 +305,10 @@ class ReportTrials(FamilyRun):
     chosen_trial: int
     #: Completed runs whose series does not cover every period of this run.
     not_aligned: int
-    #: Distinct series among them: trials on another window, handed to the
-    #: report as `other_trials`, so counted in N but not in the variance of
-    #: the Sharpe ratios (issue #739).
+    #: Distinct trials on another window, among these and among the
+    #: `duplicates` (a longer window, equal on these periods), handed to the
+    #: report as `other_trials`: counted in N but not in the variance of the
+    #: Sharpe ratios (issues #739, #767).
     other_trials: int = 0
     #: Completed runs equal to the bit to another column on these periods.
     duplicates: int
@@ -441,13 +442,14 @@ class DeflatedLedger(BaseModel):
     #: Every row of the family up to `up_to`, failed runs and this grid's
     #: columns included.
     recorded: int
-    #: Failed runs: counted in the family, without returns, so without a
-    #: Sharpe ratio to select or to spread (no column).
+    #: Failed runs: shown, not in N (issue #767). Without returns there is no
+    #: Sharpe ratio to select or to spread.
     failed: int
     #: Completed runs whose series does not cover every date of the grid.
     not_aligned: int
-    #: Distinct series among them: the trials on another window counted in N
-    #: (`DeflatedSharpe.other_trials`, issue #739).
+    #: Distinct trials on another window, among these and among the
+    #: `duplicates` (a longer window, equal on these dates): counted in N
+    #: (`DeflatedSharpe.other_trials`, issues #739, #767).
     other_trials: int = 0
     #: Completed runs equal to the bit to another column on the grid's dates.
     duplicates: int
@@ -480,9 +482,9 @@ class DeflatedSharpe(BaseModel):
     journal_trials: int = 0
     #: Columns from earlier trials of the family (0 outside one).
     family_trials: int = 0
-    #: Trials of the family on a window that does not cover the grid's
-    #: dates: they add to N but have no column, so no Sharpe ratio on these
-    #: dates and no part in V (issue #739; 0 outside a family).
+    #: Trials of the family on another window: they add to N but have no
+    #: column of their own and no part in V (issues #739, #767; 0 outside a
+    #: family).
     other_trials: int = 0
     #: The trials V, the variance of the Sharpe ratios, and so
     #: `sharpe_deviation` are estimated on: the columns, all on the grid's

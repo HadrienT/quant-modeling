@@ -1803,6 +1803,8 @@ export interface components {
             drifted_inputs: components["schemas"]["DriftedTable"][];
             /** Event Id */
             event_id: string;
+            /** Explanation */
+            explanation?: string | null;
             /** Kind */
             kind: string;
             outcome: components["schemas"]["ReplayOutcome"];

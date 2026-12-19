@@ -501,6 +501,17 @@
             "title": "Event Id",
             "type": "string"
           },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"

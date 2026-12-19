@@ -410,6 +410,39 @@ def test_the_table_is_each_trial_on_the_run_s_periods():
     assert "5 run(s) recorded" in words and "2 distinct trial(s)" in words
     assert "1 failed run(s)" in words and "equal to the bit" in words
     assert "1 distinct trial(s), counted in N" in words and "not in V" in words
+    # What N is, what it leaves out, and what stays on the columns (#767).
+    assert "N = 3 trial(s)" in words
+    assert "1 failed run(s), not counted in N" in words
+    assert "effective number of trials (ONC" in words
+    assert "estimated on the 2 column(s) only" in words
+
+
+def test_the_same_strategy_to_a_later_end_date_is_one_more_trial():
+    """Issue #767, decision 3. From one start date, a run to a later end
+    equals the shorter run to the bit on the shorter's periods: one column,
+    but two windows were tried, whichever of the two the report is on."""
+    lg = ledger.get_ledger()
+    f = lg.open_family("alice", "End dates", "")
+    dates = _days("2020-01-02", 300)
+    returns = np.random.default_rng(3).normal(0, 0.01, 300)
+    short, long = slice(0, 200), slice(0, 300)
+    ids = lg.record(
+        f.id,
+        "alice",
+        [
+            _trial(dates=dates[long], returns=returns[long]),
+            _trial(dates=dates[short], returns=returns[short]),
+            # The shorter window again: the same trial, not a third.
+            _trial(dates=dates[short], returns=returns[short].copy()),
+        ],
+    )
+    on_short = family.table(lg, f.id, ids[-1], ids[-1], dates[short])
+    on_long = family.table(lg, f.id, ids[-1], ids[0], dates[long])
+    for t in (on_short, on_long):
+        assert t.returns.shape[1] == 1 and t.other_trials == 1
+        assert t.recorded == t.returns.shape[1] + t.not_aligned + t.duplicates
+    assert (on_short.duplicates, on_short.not_aligned) == (2, 0)
+    assert (on_long.duplicates, on_long.not_aligned) == (0, 2)
 
 
 # ── The strategy's identity ──────────────────────────────────────────────────

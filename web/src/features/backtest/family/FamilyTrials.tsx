@@ -105,8 +105,9 @@ export function FamilyTrials({ family }: { family: ResearchFamily }) {
 			)}
 			{rows.some((t) => t.status === "failed") && (
 				<p className="text-2xs text-ink-muted">
-					A failed run counts as a trial: it was tried, and leaving it out would
-					understate the search.
+					A failed run stays in the ledger and is shown with the report's
+					counts, but is not in N: no Sharpe ratio was observed, so none could
+					be selected.
 				</p>
 			)}
 		</div>
