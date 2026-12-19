@@ -4274,12 +4274,12 @@ Under Black-Scholes the smoothed digital is the closed form (zero variance).
 
 **Decision.**
 1. **Adopted: the analytic preintegration for the models whose variance does not depend on the spot's orthogonal Brownian motion** (Heston, Bates, rough Bergomi; Black-Scholes as the limit), for the price and above all for the greeks of digitals, knock-outs and autocalls: one path a path, finite-variance pathwise greeks where #369 and `lastStepDigital` have none. Issue #747.
-2. **Adopted: numerical smoothing as the multilevel level estimator under local vol for products with few indicators per path** (digitals and daily knock-outs: one or two roots whatever the number of dates). MLQMC cost ÷25 (digital) and ÷6.8 to ÷8.1 (up-and-out) against the library's conditioned writings, β = 1 (log-Euler) and 2 (Milstein before dates), kurtosis bounded. Issue #748.
+2. **Adopted: numerical smoothing as the multilevel level estimator under local vol for products with few indicators per path** (digitals and daily knock-outs: one or two roots whatever the number of dates). MLQMC cost ÷25 (digital) and ÷6.8 to ÷8.1 (up-and-out) against the library's conditioned writings, β = 1 (log-Euler) and 2 (Milstein before dates), kurtosis bounded. Issue #748; the CPU side is in the library since 2026-12-19, opt-in (§ #748).
 3. **Not adopted: the phoenix and other many-indicator autocalls under local vol and Heston.** Eight roots a path cost 67 path evaluations and the price gains nothing at equal cost (MLMC ×2.2 to ×3.2, MLQMC ×1.4 to ×1.6 dearer than #370 L3 from 0.05 % on, Heston RQMC ×1.2). #370 L3 stays the autocall's price route; its greeks under Heston are covered by direction 1 (delta variance ÷200).
 4. **SLV** (`auto`'s model for these products on SPY) is neither affine nor measured: its leverage depends on S, so it needs the Newton route of direction 2 with the variance path held fixed. It is the follow-up step of #747, to be measured first.
 5. **#370 L4 (the coupon by Russian roulette in the greeks' run)** is made unnecessary under Heston by direction 1, which removes the coupon's smoothing without a roulette; under local vol and Black-Scholes the phoenix's greeks already come from the conditioned writing with only the coupon smoothed.
 
-**Caveats.** The prototype is the CPU, one surface (the skewed 5 × 3, not SPY's grid), one Heston parameter set, equal time steps; its times are not the library's kernels'. The Newton route's GPU cost (a Newton loop of varying length per path, 17 path replays regenerated from the Sobol index) is the open question of #748, measured there before any switch. The quadrature's bias (6e-7 relative for the up-and-out at 8 nodes) is the only approximation: #748 makes it unbiased with a correction on a fraction of the paths (64 nodes against 8), so the precision rule holds.
+**Caveats.** The prototype is the CPU, one surface (the skewed 5 × 3, not SPY's grid), one Heston parameter set, equal time steps; its times are not the library's kernels'. The Newton route's GPU cost (a Newton loop of varying length per path, 17 path replays regenerated from the Sobol index) is the open question of #748, measured there before any switch. The quadrature's bias (6e-7 relative for the up-and-out at 8 nodes) is the only approximation: § #748 makes it exactly unbiased (the hard payoff of the path's own draw, with the rule's polynomial as control variate), so the precision rule holds.
 
 Run (CPU, 5 threads by default, `QM_NS_THREADS`): `qm_numerical_smoothing_study mlmc ko euler 100000 4`, `... mlqmc phoenix before 12 6`, `... rqmc heston digital 0 14`, `... delta heston ko 200000`, `... bias phoenix 20000`, `... check lv phoenix 200000` (each prints its table; `QM_NS_NODES`, `QM_NS_TOL`, `QM_NS_ADAPTIVE`). The equal-error extrapolation: `benchmarks/numerical_smoothing_equal_error.py <output> "<### header>" 0.002 0.0001`. Output of the runs of 2026-12-17: `benchmarks/results/2026-12-17-374-numerical-smoothing.txt`.
 
@@ -4726,3 +4726,74 @@ Local vol (each asset on the Dupire surface of its stored chain, the vol directi
 | volga[2] | 65 ± 13 | 51 / 51 | 74.1 ± 6.0 | | −0.18 |
 
 **Verdict.** Under both models every gamma, vanna and volga of the page is within one run's error of the hard price's second difference (|page − ref| ≤ 0.92 of one run's spread), and the reported error is that spread within 25 %: the issue's acceptance holds, and the page now carries the himalaya's second order. The one figure at the edge is AAPL's vanna, above the price's by about 0.06 to 0.08 in both models (0.52 and 0.92 of a run's error; 2 to 3.4 standard errors of the 16-seed mean): the vanna differentiates the hard vega, whose miss was the largest of the first order (5.2 %, § #721), and AAPL's reference vanna is near zero, so the miss shows relatively. It is within what one run can resolve; a run with many more paths would see it, which the method line states (it differentiates the hard adjoint).
+
+## § #748. Numerical smoothing as the level estimator of digitals and daily knock-outs, CPU side (2026-12-19)
+
+**Status: CPU side done (design items 1 to 4), opt-in, read by nothing on the site. GPU side not started: the adoption depends on it, and #748 holds it.** A script that does not opt in keeps its bits (checked: `qm_mlmc_conditional_bench 4000 3 before` prints the same output before and after).
+
+**What exists.** `ScriptSettings::numerical_smoothing` makes `ScriptedProduct` carry a `SmoothingPlan` (`core/smoothing_plan.hpp`): the levels where its payoff jumps or has a corner, read off the script by `scripting/visitors/smoothing_planner.hpp`, with `knockOutAbove/Below` and `lastStep*()` as the thresholds they replace. The planner refuses, with the reason, a script whose levels are not few and known today (running extrema, averages, levels on a fixing to come, flags tested on many dates, rebates, several assets). Only the multilevel level samplers read the plan (`mlmc_detail::LevelSampler`, hence MLMC and MLQMC); a plain run ignores it. The model provides `log_spot_tangent()` (local vol: log-Euler and Milstein); the others are refused. The engine knows levels, not products.
+
+**The estimator** (`engines/mc/numerical_smoothing.hpp`), checked against Bayer, Ben Hammouda & Tempone (`arxiv-2003.05708`):
+
+| Step | Paper | Here |
+|---|---|---|
+| split | W = t y / √T + B (eq. 2.6) | the same, on the normalised draws: y = d·z, z_B = z − y d, d_k = √(Δt_k/T). Valid for i.i.d. draws, bridged Sobol points and a finer level's sums alike |
+| roots | Newton, under monotonicity and growth conditions (2.3, 2.4) | Newton on the path and its tangent, bracketed on [−12, 12] because the conditions are not guaranteed for a discretised local vol; one root per barrier side for all its dates, that of max_d (ln S_d − ln L_d). Tolerance 1e-6 |
+| preintegration (2.10) | Gauss-Laguerre in y on each side of the root (2.11) | Gauss-Legendre in u = N(y), 8 nodes a piece: a constant piece is exact with one node, no piece is infinite, several roots are only more pieces. A piece whose first and last nodes pay the same is taken as constant |
+| coupling (3.1) | fine and coarse share y and B | the same, each its own roots |
+| what is left | error II, O(M_Lag^{−s/2}) + O(TOL_Newton) (3.4), kept small by tuning | removed, see below |
+
+**Unbiased: a departure from the issue's design.** #748 planned the 64-node rule less the 8-node one on a fraction of the paths. That leaves the 64-node rule's error and whatever the root search got wrong. Instead, the Gauss-Legendre rule on a piece *is* the exact integral of q, the polynomial through its node values, and the path's own y has not been used: it is a draw of N(0, 1) independent of B. So the sample is
+
+  Σ rules + P(y) − q(N(y)),
+
+the hard payoff with q as its control variate. Its expectation given B is the integral of the hard payoff whatever the nodes, the Newton tolerance or a missed root: each level's expectation is exactly E[P_l − P_{l−1}], and the sum telescopes to E[P_L]. It costs one path evaluation a sample. Shown without Monte Carlo by `GivenTheBridgeTheSampleAveragesToTheHardPayoffWhateverTheNodes`: bridge by bridge the sample averages to the hard payoff within 1e-10, with 8 nodes, with 2, and with a plan whose levels were deleted (where the rule alone is off by more than 0.1).
+
+**Measured** (`qm_mlmc_numerical_smoothing_bench mlmc 100000 4`, the skewed 5 × 3 surface, daily dates, levels 0..4, smoothed against conditioned on the same draws; z is the paired difference in standard errors; cost = (Σ √(V_l C_l))² in model steps, which the machine's load does not change):
+
+| Product, scheme | z, levels 0..4 | z, sum | V_0 conditioned → smoothed | β | kurtosis of the corrections | path evaluations a sample | cost | gain |
+|---|---|---|---|---|---|---|---|---|
+| digital, log-Euler | -0.80 / 0.43 / 1.35 / 0.00 / -0.82 | -0.73 | 2,014 → 3.18 | 0.45 → **1.00** | 76-190 → 3-3 | 7.0 | 1,348,000 → 83,480 | ÷16.15 |
+| digital, Milstein | -0.89 / 0.02 / -0.98 / -1.31 / 2.90 | -0.89 | 2,014 → 2.18 | 1.47 → **2.01** | 106-551 → 6-7 | 7.0 | 538,500 → 5,494 | ÷98.02 |
+| up-and-out, log-Euler | -1.40 / 0.36 / -1.09 / -0.39 / -0.35 | -1.45 | 55.5 → 2.66 | 0.51 → **0.99** | 99-341 → 4-4 | 18.6 | 47,560 → 29,130 | ÷1.63 |
+| up-and-out, Milstein | -1.33 / -0.11 / 0.40 / 0.40 / -1.02 | -1.33 | 55.3 → 2.65 | 1.47 → **2.00** | 96-317 → 4-4 | 18.6 | 35,140 → 24,670 | ÷1.42 |
+| double knock-out, log-Euler | -0.09 / -0.82 / 0.77 / -0.04 / -0.15 | -0.10 | 51 → 4.17 | 0.45 → **1.00** | 73-253 → 15-20 | 21.0 | 46,750 → 53,130 | ÷0.88 |
+| double knock-out, Milstein | -0.30 / -0.43 / -0.71 / 0.91 / 0.64 | -0.33 | 51.3 → 4.15 | 1.52 → **2.00** | 73-262 → 17-21 | 21.0 | 33,990 → 44,600 | ÷0.76 |
+| double no-touch, log-Euler | 0.00 / -0.51 / 0.60 / 0.59 / -1.93 | -0.05 | 1,942 → 334 | 0.41 → **1.00** | 42-125 → 14-15 | 10.1 | 1,854,000 → 1,888,000 | ÷0.98 |
+| double no-touch, Milstein | -0.19 / 0.67 / 0.46 / 1.81 / 1.37 | -0.05 | 1,941 → 331 | 1.42 → **2.00** | 43-128 → 14-20 | 10.1 | 1,324,000 → 1,620,000 | ÷0.82 |
+
+With QMC (`mlqmc 4096 4`: 32 digitally shifted replicates, V per point; the two estimates have separate error bars here):
+
+| Product, scheme | z, levels 0..4 | z, sum | V_0 conditioned → smoothed | V_4 | cost | gain |
+|---|---|---|---|---|---|---|
+| digital, log-Euler | 0.44 / -0.05 / 1.12 / -0.95 / -1.05 | 0.06 | 11.8 → 0.0162 | 3.64 → 0.052 | 202,400 → 12,080 | ÷16.75 |
+| digital, Milstein | 0.09 / -0.09 / -0.14 / -0.37 / -0.91 | 0.04 | 6.88 → 0.0122 | 0.00381 → 2.8e-05 | 3,949 → 121 | ÷32.55 |
+| up-and-out, log-Euler | -1.83 / -1.40 / -0.51 / 0.68 / -0.91 | -2.13 | 3.21 → 0.132 | 0.0673 → 0.00015 | 11,130 → 3,046 | ÷3.66 |
+| up-and-out, Milstein | -1.60 / -0.09 / 0.33 / -0.68 / -0.37 | -1.59 | 3.07 → 0.133 | 0.00828 → 3.4e-05 | 5,759 → 2,191 | ÷2.63 |
+| double knock-out, log-Euler | -1.65 / -1.80 / 0.07 / 0.77 / -1.14 | -1.92 | 6.08 → 0.288 | 0.0674 → 0.00063 | 14,050 → 9,785 | ÷1.44 |
+| double knock-out, Milstein | -1.43 / -0.38 / 0.75 / -1.63 / -0.96 | -1.49 | 6 → 0.294 | 0.00751 → 8e-05 | 8,432 → 5,722 | ÷1.47 |
+| double no-touch, log-Euler | -1.33 / 1.14 / 0.47 / 0.66 / -0.82 | -1.10 | 289 → 16.3 | 5.81 → 0.063 | 772,700 → 284,500 | ÷2.72 |
+| double no-touch, Milstein | -1.07 / 1.38 / 0.31 / -1.56 / -1.34 | -0.95 | 278 → 16.3 | 0.466 → 0.0028 | 388,300 → 163,300 | ÷2.38 |
+
+**Acceptance on the CPU.**
+- *Unbiased within 2 standard errors at every level and for the sum: 94 of the 96 comparisons*, where 4 to 5 beyond 2 are expected by chance from an unbiased estimator. So the criterion is not met to the letter on the first runs. The two beyond were repeated on fresh seeds, with more paths, and the differences shrink to nothing resolved:
+  - the up-and-out's QMC sum (log-Euler, −2.13, led by level 0 at −9.2e-3 ± 5.0e-3). Level 0 again: −4.8e-3 ± 2.2e-3 (z −2.16, 16,384 points), then −2.0e-4 ± 8.8e-4 (z −0.23) and −3.6e-4 ± 1.0e-3 (z −0.36) with 65,536 points: the first repeat is past 2 again, the three together are −6.3e-4 ± 6.3e-4 (z −1.0). The four barrier rows share level 0's Sobol shifts, which is why their z there have the same sign.
+  - the digital's level 4 (Milstein, +2.90: +4.8e-4 ± 1.7e-4). Again: +1.4e-4 ± 0.8e-4 (z 1.67, 400,000 paths) and +0.4e-4 ± 0.6e-4 (z 0.63, 800,000). The two repeats together are at z 1.5; with the first run, 2.3. The conditioned correction's kurtosis (380 to 680) makes its error bar the weak side here. The smoothed level alone is 5.13e-4 ± 1.3e-5 on 30 PCG32 seeds and 4.97e-4 ± 1.3e-5 on 30 Mersenne Twister seeds, and its spread over the seeds is the reported error (variance ratio 1.2 ± 0.26 and 1.3 ± 0.26).
+- *β ≥ 0.9 in log-Euler and ≥ 1.8 with Milstein before the dates: met*, 0.99 to 1.00 and 2.00 to 2.01 (plain Monte Carlo, as #748 measured them; with QMC the variance of 32 replicates is too noisy a β to judge).
+
+**What it is worth.** In model steps and with plain Monte Carlo, the up-and-out gains little (÷1.4 to ÷1.6) and the double barriers *lose* (×1.02 to ×1.3): a smoothed sample costs 10 to 21 path evaluations, and level 0, which dominates, is only 6 to 21 times quieter. The corrections are 20 to 134 times quieter. With QMC every product gains, ÷1.4 to ÷3.7 on the barriers and ÷17 to ÷33 on the digital. The prototype's ÷6.8 to ÷8.1 for the up-and-out was in seconds and in its own path code, so it is not comparable with a step count; the step count says the GPU's "3 × faster" is not won in advance for the barriers. Time, on an idle machine: `qm_mlmc_numerical_smoothing_bench time 2000 4 3`.
+
+**Edge cases tested** (`NumericalSmoothing.*`, 20 tests): no root in the range, a barrier breached whatever y, a strike root beyond the barrier's, corridors whose roots cross, vol 1e-4, a spot on the barrier, several payment dates, models and scripts that must be refused, an explicit GPU refused and Auto priced on the CPU.
+
+**Not done: the GPU side** (item 5), and what it needs precisely:
+1. `log_spot_tangent`'s step in the device's local-vol kernel (σ, ∂σ/∂S and, on a Milstein step, ∂²σ/∂S²).
+2. The projection z → (y, z_B) after the Brownian bridge, and 7 to 21 replays of the path with the increments regenerated from the Sobol index (storing them is the alternative to measure).
+3. The Newton loop: its length varies by path, so lanes wait for the slowest. Measure the divergence, and a fixed iteration count: the correction keeps any such count unbiased.
+4. The monitors read off the spot (`fill_hard_monitors`) in place of the conditional steps, and the sample's correction term.
+5. The plan passed to the compiled script kernel; `GpuQmcLevel` refuses it today.
+6. CPU = GPU within 1e-12 on the same draws; unbiased at every level on SPY's grid; β there.
+7. `qm_gpu_mlqmc_conditional_bench` with the smoothed writing: at least 3 × less time to the 0.2 % target on SPY's grid, otherwise "not adopted" here with the numbers; then `scripts/page_budget.py`.
+
+Also not done: the greeks (item 6): the level samplers carry `Real` only, so differentiating the sample needs the AAD route to run multilevel levels first. The opt-in is not exposed in the Python binding or the API, since nothing should use it before the GPU's measurement.
+
+Output of the runs: `benchmarks/results/2026-12-19-748-numerical-smoothing.txt`.

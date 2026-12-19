@@ -372,6 +372,52 @@ namespace quantModeling
             }
         }
 
+        /// The step generate_path() takes without step monitors -- log-Euler,
+        /// or Milstein where the settings say so -- with its forward tangent,
+        /// through sigma(S), dsigma/dS and, on a Milstein step, d2sigma/dS2.
+        bool log_spot_tangent(std::span<const double> gaussians, std::span<const double> direction,
+                              std::span<double> log_spot, std::span<double> dlog_spot) const override
+        {
+            if constexpr (!std::is_same_v<T, Real>)
+                return false;
+            else
+            {
+                const mc::GridView<Real> g = grid();
+                double S = s0_, dL = 0.0; // dL = d ln S / dy
+                Time t_prev = 0.0;
+                std::size_t done = 0;
+                for (std::size_t k = 0; k < sim_timeline_.size() && done < log_spot.size(); ++k)
+                {
+                    const Time t = sim_timeline_[k], dt = t - t_prev;
+                    t_prev = t;
+                    const double sdt = std::sqrt(dt), z = gaussians[k], dz = direction[k];
+                    const std::ptrdiff_t event = event_index_of_step_[k];
+                    const double mu = (carry_ ? carry_->step_rate(k, r_) : r_) - q_;
+                    double slope = 0.0;
+                    const double sig = mc::local_vol_with_slope(g, S, t, slope);
+                    const double dS = S * dL, dsig = slope * dS;
+                    double inc = (mu - 0.5 * sig * sig) * dt + sig * sdt * z;
+                    double dinc = -sig * dsig * dt + sdt * (dsig * z + sig * dz);
+                    if (milstein_ || (milstein_before_dates_ && event < 0))
+                    {
+                        const double half_dt = 0.5 * dt, w = z * z - 1.0, b = sig * S * slope;
+                        const double db = (dsig * S + sig * dS) * slope + sig * S * vol_curvature(g, S, t) * dS;
+                        inc += half_dt * b * w;
+                        dinc += half_dt * (db * w + 2.0 * b * z * dz);
+                    }
+                    S *= std::exp(inc);
+                    dL += dinc;
+                    if (event >= 0 && static_cast<std::size_t>(event) < log_spot.size())
+                    {
+                        log_spot[static_cast<std::size_t>(event)] = std::log(S);
+                        dlog_spot[static_cast<std::size_t>(event)] = dL;
+                        done = static_cast<std::size_t>(event) + 1;
+                    }
+                }
+                return true;
+            }
+        }
+
         std::unique_ptr<ISimulationModel<T>> clone() const override
         {
             return std::make_unique<LocalVolSimModel<T>>(*this);
@@ -468,6 +514,23 @@ namespace quantModeling
                     out.push_back(left);
             }
             std::sort(out.begin(), out.end());
+            return out;
+        }
+
+        /// d2sigma/dS2 of local_vol_with_slope's lookup (0 where its slope
+        /// is), for log_spot_tangent's Milstein steps.
+        static double vol_curvature(const mc::GridView<Real> &g, double S, double t)
+        {
+            int idx[4], j0, j1;
+            double d2w[4];
+            g.strike_hermite_curvature(S, idx, d2w);
+            t = std::clamp(t, g.T_grid[0], g.T_grid[g.nT - 1]);
+            mc::bracket(g.T_grid, g.nT, t, j0, j1);
+            const double dT = g.T_grid[j1] - g.T_grid[j0];
+            const double wT = (dT > 1e-12) ? (t - g.T_grid[j0]) / dT : 0.0;
+            double out = 0.0;
+            for (int k = 0; k < 4; ++k)
+                out += d2w[k] * ((1.0 - wT) * g.at(idx[k], j0) + wT * g.at(idx[k], j1));
             return out;
         }
 

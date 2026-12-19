@@ -408,6 +408,10 @@ if(QM_BUILD_CLI)
   # against the hard payoff and the conditioned knock-outs, a study (WP 26).
   add_executable(qm_numerical_smoothing_study benchmarks/numerical_smoothing_study.cpp)
   target_link_libraries(qm_numerical_smoothing_study PRIVATE quantModeling)
+  # Issue #748: the library's numerically smoothed levels against the
+  # conditioned writings on the same draws (variances, beta, cost).
+  add_executable(qm_mlmc_numerical_smoothing_bench benchmarks/mlmc_numerical_smoothing.cpp)
+  target_link_libraries(qm_mlmc_numerical_smoothing_bench PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -484,6 +488,7 @@ if(QM_BUILD_TESTS)
     tests/testLocalVolStepAad.cpp
     tests/testLocalVolSimModel.cpp
     tests/testMlmc.cpp
+    tests/testNumericalSmoothing.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp

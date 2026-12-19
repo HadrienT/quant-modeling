@@ -184,6 +184,23 @@ namespace quantModeling
             return false;
         }
 
+        /**
+         * @brief Numerical smoothing (engines/mc/numerical_smoothing.hpp,
+         *        issue #748): ln S of asset 0 at the first `log_spot.size()`
+         *        events on the path of `gaussians`, and its derivatives when
+         *        the gaussians move along `direction`
+         *        (d ln S / dy of the path of gaussians + y direction, at
+         *        y = 0). Both spans have the same size. After init().
+         *
+         * False when the model does not provide it, the default. The spots
+         * are generate_path()'s, to rounding.
+         */
+        virtual bool log_spot_tangent(std::span<const double> /*gaussians*/, std::span<const double> /*direction*/,
+                                      std::span<double> /*log_spot*/, std::span<double> /*dlog_spot*/) const
+        {
+            return false;
+        }
+
         /// Whether the model simulates the product's dates exactly, with no
         /// time step between them (Black-Scholes): its discretisation bias
         /// is then 0 (WP 26 §9.4). False by default -- a model that steps on

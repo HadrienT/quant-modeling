@@ -135,6 +135,14 @@ namespace quantModeling
                                       reps_[r]->add(n);
                               });
                 points_ += n;
+                // Smoothed samples' cost is measured (LevelSampler::cost);
+                // summed in replicate order, the same on any pool.
+                if (reps_.front()->sampler.smoothing_work() != nullptr)
+                {
+                    cost_ = 0.0;
+                    for (const auto &rep : reps_)
+                        cost_ += rep->sampler.cost() / static_cast<double>(reps_.size());
+                }
             }
 
             long long points() const override { return points_; }

@@ -307,6 +307,8 @@ namespace quantModeling
                         const MlqmcSettings &s, int max_gpus, Note &note, Risks *risks = nullptr)
                 : product_(product), mats_(discount_lists(product)), devices_(gpu::devices_for(max_gpus)), note_(note), risks_(risks), level_(level)
             {
+                if (product.smoothing_plan() != nullptr)
+                    throw InvalidInput("numerical smoothing runs on the CPU only (issue #748)");
                 if (risks_)
                 {
                     risks_->replicates = s.replicates;
