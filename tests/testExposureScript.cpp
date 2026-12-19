@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -228,6 +229,53 @@ namespace quantModeling
         const std::size_t n = serial.dates();
         for (std::size_t i = 0; i < n && serial.times[i] < 2.0 - 1e-9; ++i)
             EXPECT_EQ(serial.trade_cashflows[0][i], 0.0);
+    }
+
+    TEST(ExposureScript, TheFitsMemoryCountsAgainstTheEnginesLimit)
+    {
+        // Seven variables carried over forty quarterly events: the fit keeps
+        // every pilot path's flows by date and its variables after each
+        // event, more than the pilot's own state and deflator.
+        const HullWhiteCurveModel m = model();
+        constexpr std::size_t kEvents = 40, kVariables = 7, kPilot = 4000;
+        std::string script;
+        for (std::size_t e = 1; e <= kEvents; ++e)
+        {
+            script += (kToday + static_cast<int>(91 * e)).to_iso() + "\n";
+            for (std::size_t v = 0; v < kVariables; ++v)
+                script += "    v" + std::to_string(v) + " = df(" +
+                          (kToday + static_cast<int>(91 * (e + v + 1))).to_iso() + ")\n";
+            script += "    pays v0 - v6\n";
+        }
+        ScriptExposureSettings quick;
+        quick.pricing_paths = 1000; // today's value is not what is tested
+        const auto run = [&](std::size_t limit)
+        {
+            HullWhiteExposureEngine engine(m);
+            engine.add(make_script_future_value(script, ctx(), m, quick));
+            ExposureSimulationSettings s;
+            s.paths = 100;
+            s.pilot_paths = kPilot;
+            s.memory_limit_bytes = limit;
+            return engine.simulate(s);
+        };
+        const ExposurePaths free_run = run(std::size_t{4} << 30);
+        const std::size_t n = free_run.dates(), cell = sizeof(Real);
+        const std::size_t pilot = 2 * kPilot * n * cell;
+        const std::size_t kept = kPilot * (n + kEvents * kVariables) * cell;
+        ASSERT_GT(kept, pilot);
+        // Room for the cube, the pilot and what the fit keeps, but not for
+        // its regressions: refused before a path is drawn. Counting the
+        // pilot's matrices alone, as until 2026-12-19, it ran.
+        EXPECT_THROW(run(pilot + kept), InvalidInput);
+        // And what it is said to need is enough, with the same numbers.
+        std::unique_ptr<FutureValue> trade = make_script_future_value(script, ctx(), m, quick);
+        trade->bind(free_run.times);
+        const std::size_t needed = pilot + trade->fit_memory(kPilot);
+        EXPECT_GT(needed, pilot + kept);
+        EXPECT_LT(needed, 2 * (pilot + kept)); // a bound, not a blank cheque
+        EXPECT_THROW(run(needed - 1), InvalidInput);
+        EXPECT_EQ(run(needed).trade_values, free_run.trade_values);
     }
 
     TEST(ExposureScript, RejectsWhatTheEngineCannotSimulate)

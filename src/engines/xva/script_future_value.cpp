@@ -102,6 +102,18 @@ namespace quantModeling
 
             bool needs_pilot() const override { return true; }
 
+            /// The flows of every path by date and its variables after each
+            /// event, kept for the whole fit; then one date's future flows
+            /// and sample (the state, every variable and the target, in
+            /// vectors that grow by doubling) and its regression.
+            std::size_t fit_memory(std::size_t paths) const override
+            {
+                const std::size_t width = 1 + variables_;
+                const std::size_t kept = fits_.size() + events_.size() * variables_;
+                return paths * (kept + 1 + 2 * (width + 1)) * sizeof(Real) +
+                       regression_memory(paths, width, regression_);
+            }
+
             void fit(const PilotPaths &pilot) override
             {
                 const std::size_t n = pilot.dates(), N = pilot.paths, E = events_.size();

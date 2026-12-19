@@ -239,6 +239,18 @@ namespace quantModeling
         /// the main simulation, when needs_pilot().
         virtual void fit(const PilotPaths & /*pilot*/) {}
 
+        /**
+         * @brief The most memory, in bytes, fit() holds at once on a pilot of
+         *        `paths` paths on the bound grid, the pilot's own two
+         *        matrices apart (#154 A7). Called after bind().
+         *
+         * A script keeps every path's flows by date and its variables after
+         * each event: several times the pilot for a long script, which the
+         * engine adds to the pilot before it draws it
+         * (ExposureSimulationSettings::memory_limit_bytes).
+         */
+        virtual std::size_t fit_memory(std::size_t /*paths*/) const { return 0; }
+
         /// Most regressors one date can have.
         static constexpr std::size_t kMaxRegressors = quantModeling::kMaxRegressors;
 

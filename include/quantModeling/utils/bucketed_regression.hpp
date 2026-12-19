@@ -119,6 +119,15 @@ namespace quantModeling
     /// @throws InvalidInput on a negative or oversized setting.
     RegressionSettings resolved(const RegressionSettings &settings);
 
+    /**
+     * @brief The memory, in bytes, that a plain BucketedRegression::fit() on
+     *        `count` rows of `n` regressors works in: the order of the rows
+     *        and one bucket at a time, its rows, its targets and its design
+     *        matrix, which the QR factorises in a copy. What a caller that
+     *        bounds its memory adds to its own arrays (#154 A7).
+     */
+    std::size_t regression_memory(std::size_t count, std::size_t n, const RegressionSettings &settings);
+
 } // namespace quantModeling
 
 #endif // QM_UTILS_BUCKETED_REGRESSION_HPP

@@ -13,6 +13,35 @@ namespace quantModeling
         constexpr std::size_t kRowsPerTerm = 10;
         constexpr int kMaxDegree = 6;
         constexpr int kMaxBuckets = 64;
+
+        /// Fewer points than the basis can be trusted with: a lower degree,
+        /// down to the mean of the targets.
+        int trusted_degree(std::size_t count, std::size_t n, int degree)
+        {
+            while (degree > 0 && count < kRowsPerTerm * scripting::monomials(n, degree).size())
+                --degree;
+            return degree;
+        }
+
+        /// As many buckets as asked, unless they would be too thin for the
+        /// polynomial each one carries.
+        std::size_t bucket_count(std::size_t count, std::size_t n, const RegressionSettings &s)
+        {
+            const std::size_t terms = scripting::monomials(n, s.degree).size();
+            return std::clamp<std::size_t>(count / (kRowsPerTerm * terms), 1, static_cast<std::size_t>(s.buckets));
+        }
+
+        /// The rows by increasing first regressor. Ties keep the order of the
+        /// paths: the fit does not depend on the sorting algorithm.
+        std::vector<std::size_t> by_first_regressor(const std::vector<Real> &rows, std::size_t n, std::size_t count)
+        {
+            std::vector<std::size_t> order(count);
+            for (std::size_t r = 0; r < count; ++r)
+                order[r] = r;
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+                             { return rows[a * n] < rows[b * n]; });
+            return order;
+        }
     } // namespace
 
     RegressionSettings resolved(const RegressionSettings &settings)
@@ -27,6 +56,23 @@ namespace quantModeling
             throw InvalidInput("regression: the weight of the differentials must be finite and >= 0");
         return {settings.degree > 0 ? settings.degree : 2, settings.buckets > 0 ? settings.buckets : 4,
                 settings.differential};
+    }
+
+    std::size_t regression_memory(std::size_t count, std::size_t n, const RegressionSettings &settings)
+    {
+        if (count == 0)
+            return 0;
+        const RegressionSettings s = resolved(settings);
+        const std::size_t terms = scripting::monomials(n, s.degree).size();
+        const std::size_t buckets = bucket_count(count, n, s);
+        const std::size_t points = (count + buckets - 1) / buckets;
+        // One bucket: its rows as gathered (a vector that grows by doubling)
+        // and as the table and the flat matrix fit() makes of them, its
+        // targets, the design matrix and the QR's copy of it, and the
+        // right-hand sides.
+        const std::size_t table = sizeof(std::vector<double>) + n * sizeof(Real);
+        const std::size_t per_point = (2 * n + 2 + n + 2 * terms + 2) * sizeof(Real) + table;
+        return count * sizeof(std::size_t) + points * per_point;
     }
 
     PolynomialRegression PolynomialRegression::fit(const std::vector<Real> &rows, std::size_t n,
@@ -49,10 +95,7 @@ namespace quantModeling
         const bool differential = lambda > 0.0;
         if (differential && derivatives.size() != count)
             throw InvalidInput("regression: one derivative per row is needed");
-        // Fewer points than the basis can be trusted with: a lower degree,
-        // down to the mean of the targets.
-        while (degree > 0 && count < kRowsPerTerm * scripting::monomials(n, degree).size())
-            --degree;
+        degree = trusted_degree(count, n, degree);
         std::vector<std::vector<double>> table(count, std::vector<double>(n));
         for (std::size_t r = 0; r < count; ++r)
             std::copy_n(rows.begin() + static_cast<std::ptrdiff_t>(r * n), n, table[r].begin());
@@ -112,18 +155,8 @@ namespace quantModeling
         if (n == 0 || n > kMaxRegressors || rows.size() != count * n)
             throw InvalidInput("regression: inconsistent regressors");
 
-        // As many buckets as asked, unless they would be too thin for the
-        // polynomial each one carries.
-        const std::size_t terms = scripting::monomials(n, s.degree).size();
-        const std::size_t buckets = std::clamp<std::size_t>(count / (kRowsPerTerm * terms), 1,
-                                                            static_cast<std::size_t>(s.buckets));
-        std::vector<std::size_t> order(count);
-        for (std::size_t r = 0; r < count; ++r)
-            order[r] = r;
-        // Ties keep the order of the paths: the fit does not depend on the
-        // sorting algorithm.
-        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
-                         { return rows[a * n] < rows[b * n]; });
+        const std::size_t buckets = bucket_count(count, n, s);
+        const std::vector<std::size_t> order = by_first_regressor(rows, n, count);
         std::vector<Real> bucket_rows, bucket_targets, bucket_derivatives;
         for (std::size_t b = 0; b < buckets; ++b)
         {
