@@ -278,8 +278,8 @@ Measured against the Monte-Carlo model (`heston_hull_white`, QE, dt = 1/48,
 |---|---|---|---|
 | Table 4.1, rho_{x,r} = 0.2, K = 40 to 260 | 0.3-0.5 | -5.7 to +7.2 | -0.0 to +0.6 |
 | Table 4.1, rho_{x,r} = 0.8, K = 40 to 260 | 0.3-1.2 | -18.9 to +24.5 | -4.3 to +2.7 |
-| BENCHOP-SLV 3, rho_{S,r} -0.5, rho_{v,r} +0.5 | 0.7-1.2 | -152 to -117 | -319 to -276 |
-| BENCHOP-SLV 3, rho_{S,r} +0.5, rho_{v,r} -0.5 | 0.7-2.2 | +84 to +115 | -168 to -157 |
+| BENCHOP-SLV 3, rho_{S,r} -0.5, rho_{v,r} +0.5 (corrected, "§ #770") | 0.4 | -151 to -114 | -318 to -274 |
+| BENCHOP-SLV 3, rho_{S,r} +0.5, rho_{v,r} -0.5 (corrected, "§ #770") | 0.6-0.8 | +84 to +116 | -167 to -156 |
 | #616's case (sigma_r 3 %, rho_{S,r} 0.3), xi 0.5, rho_{v,r} -0.5 | 0.4-0.5 | -4.5 to +33.8 | -18.4 to -15.0 |
 | same, xi 1, rho_{v,r} -0.5 | 0.7-0.8 | +16.7 to +44.4 | -21.3 to -10.6 |
 | same, rho_{v,r} +0.5, xi 0.5 or 1 | 0.3-1.2 | +5.3 to +41.8 | no price |
@@ -755,8 +755,8 @@ recorded Monte Carlo as §9 (raw output in
 |---|---|---|---|
 | Table 4.1, rho_{x,r} = 0.2, K = 40 to 260 | 0.3-0.5 | -5.7 to +7.2 | -0.3 to +0.5 |
 | Table 4.1, rho_{x,r} = 0.8, K = 40 to 260 | 0.3-1.2 | -18.9 to +24.5 | -2.1 to +1.2 |
-| BENCHOP-SLV 3, rho_{S,r} -0.5, rho_{v,r} +0.5 | 0.7-1.2 | -152 to -117 | -30.6 to -23.4 |
-| BENCHOP-SLV 3, rho_{S,r} +0.5, rho_{v,r} -0.5 | 0.7-2.2 | +84 to +115 | +7.2 to +21.6 |
+| BENCHOP-SLV 3, rho_{S,r} -0.5, rho_{v,r} +0.5 (corrected, "§ #770") | 0.4 | -151 to -114 | -29.6 to -21.1 |
+| BENCHOP-SLV 3, rho_{S,r} +0.5, rho_{v,r} -0.5 (corrected, "§ #770") | 0.6-0.8 | +84 to +116 | +7.5 to +23.0 |
 | #616's case (sigma_r 3 %), xi 0.5, rho_{v,r} -0.5 or +0.5 | 0.3-0.6 | -4.5 to +33.8 | -3.7 to +3.1 |
 | same, xi 1, rho_{v,r} -0.5 or +0.5 | 0.5-1.2 | +5.3 to +44.4 | -1.7 to +7.4 |
 | SPY-like (sigma_r 1 %), xi 0.5 and 1, T = 2 and 10, rho_{v,r} -0.5, 0, +0.5 | 0.2-1.7 | -10.0 to +23.3 | -1.7 to +2.1 |
@@ -866,10 +866,14 @@ Oosterlee write the same backward PDE for the forward characteristic function
 sqrt(v) terms so that it is non-trivial to find the solution") and linearise it; here it is
 solved numerically instead. Written g = exp(A_c + C_c v) h with (A_c, C_c) Heston's closed
 form, h solves a PDE whose potential is s sqrt(v) [rho_vr xi (iu - 1) C_c + iu (iu - 1)
-rho_sr]: h = 1 when both correlations are 0. At v = 0 no boundary condition is needed (the
-drift kappa theta points inward, every sqrt(v) term vanishes: Andersen, Itkin & Kazbek 2026,
-`arxiv-2606.27335` §2.2 eq. 18; Haentjens & in 't Hout 2011, `arxiv-1111.4087`, solve the
-full 3D HHW PDE with Feller violated). Crank-Nicolson, 20 steps graded towards tau = 0,
+rho_sr]: h = 1 when both correlations are 0. At v = 0 the PDE itself is kept, every sqrt(v)
+term and the diffusion gone: in 't Hout & Toivanen 2015 (`arxiv-1504.01022` §2.2) recall the
+proof that the Heston PDE is fulfilled at v = 0 and that a violated Feller condition is not
+critical in the numerical solution; Lucic 2008 (SSRN 1191962, §2): the origin is then
+instantaneously reflecting; Haentjens & in 't Hout 2011, `arxiv-1111.4087`, solve the
+full 3D HHW PDE with Feller violated. (A first version cited Andersen, Itkin & Kazbek 2026,
+`arxiv-2606.27335` §2.2, for this; that paper states it only where Feller holds, and asks for
+an absorbing or reflecting choice otherwise: corrected in #769.) Crank-Nicolson, 20 steps graded towards tau = 0,
 power-4 grid in v on [0, 8] (the sinh grid of in 't Hout & Foulon, `arxiv-0811.3427`,
 converges more slowly here), Richardson on M = 50 and 100 cells. Discretisation checks: on
 pure Heston (no control) second-order convergence to the closed form, 0.005 bp at M = 800;
@@ -959,12 +963,55 @@ go.
 1. The recorded C++ Monte Carlo (QE, dt = 1/48) looks ~2.4 bp high at BENCHOP-SLV 3's
    at-the-money cell (rho_{S,r} -0.5): recorded minus E +3.10 +- 0.87 bp, independent MC
    (dt 1/800) minus E +0.73 +- 0.56, a 2.3-sigma difference; the mirror case's +1.18 against
-   -0.13 is within noise. Consistent with QE's own bias near v = 0 at Feller 0.04 (§10). The
-   §9/§11 tables' BENCHOP cells carry it.
+   -0.13 is within noise. **Resolved (#770): that run's noise, not a bias of the QE step**;
+   the §9 and §11 tables are corrected ("§ #770").
 2. The prototype's linear stand-in, converged in its mesh and tables, differs from §11's
    recorded C++ errors by 0.56 to 0.79 bp on BENCHOP-SLV 3's mirror case (+6.70 / +14.24 /
    +20.83 against +7.29 / +14.88 / +21.64) and by at most 0.06 bp everywhere else. That case
    has the largest uncapped b(t) near t = 0 (from 2.5, the tangent at v0); the C++'s 12/24
-   interval mesh there is the first suspect. Not investigated further (no binding exposes it).
+   interval mesh there was the first suspect. **Resolved (#770): the C++ is right, the
+   prototype was off.** In C++, 12/24 intervals against 16384 plain ones move both BENCHOP
+   cases by at most 0.025 bp (`HestonHullWhiteH1Linear.MeshResolvesTheRegressionNearTimeZero`,
+   bound 0.03). In Python the mesh is converged too; its COS interval is not, +-10 standard
+   deviations of a variance proxy, which cuts this case's fat left tail: at 28 it gives
+   +7.25 / +14.85 / +21.58, within 0.06 bp of the C++
+   (`results/linear_reference_check.txt`). The prototype's E column carries the same
+   truncation on that case (about 0.15 bp).
 3. Full-truncation Euler is +11 to +13 bp biased at dt = 1/50 on BENCHOP-SLV 3's variance:
    any Euler-based reference there needs dt <= 1/400.
+
+## § #770 BENCHOP-SLV 3's Monte-Carlo reference, corrected (2026-12-19)
+
+**Status:** *Done*. Nothing in the library was wrong; the recorded reference was.
+
+**Is the QE step (dt = 1/48) 2.4 bp high at the at-the-money cell? No.** The same scheme,
+Rao-Blackwellised given the variance's draws with its four controls (§ #722), has a fifth of the
+plain run's standard error. Price minus the exact route ("§ #769"; 800 cells, 320 steps), rho_{S,r}
+-0.5, K = F, 1 bp = 0.0104:
+
+| Estimator | paths | minus exact |
+|---|---|---|
+| recorded, plain, seed 3 | 2^21 | +0.0321 (0.0091) |
+| plain, 24 other seeds | 24 x 2^20 | +0.0049 (0.0037) |
+| Rao-Blackwellised, dt 1/48, five seeds | 5 x 2^20 | +0.0012 (0.0017) |
+| Rao-Blackwellised, dt 1/192 | 2^20 | +0.0030 (0.0040) |
+| conditional T-forward MC, Euler dt 1/1600, four seeds | 4 x 2^21 | +0.0070 (0.0029) |
+
+The coupled level differences say the same: -0.0012, -0.0040 and -0.0015 (0.0018 each) from dt 1/48
+to 1/384. The recorded value reproduces and its standard error is the spread seen across seeds: seed
+3 is a 3.5-sigma draw, one of the 21 cells. The Euler reference stays +0.7 (0.3) bp off at 1/1600 as
+it was at 1/800: at a Feller ratio nu = 0.04 its weak order is nu - eps (Mickel & Neuenkirch, § #722), so
+a smaller step buys little, and the Rao-Blackwellised QE is the better reference here.
+
+The corrected prices (2^20 paths, seed 77) replace the recorded ones in the tables of §9 and §11 and in the
+tests; the exact route is within 0.4 bp on the first case and 1.2 bp (1.6 s.e.) on its mirror:
+
+| K | rho_{S,r} -0.5, rho_{v,r} +0.5 | rho_{S,r} +0.5, rho_{v,r} -0.5 |
+|---|---|---|
+| 75.297 | 60.00598 (0.00298) | 63.80149 (0.00586) |
+| 125.496 | 46.56526 (0.00386) | 51.15449 (0.00703) |
+| 200.793 | 34.08399 (0.00430) | 38.93709 (0.00751) |
+
+**Is the linear stand-in's 12/24-interval mesh 0.6 to 0.8 bp off on the mirror case? No**: 0.025 bp;
+the prototype's COS interval was too short (anomaly 2 above). Raw numbers:
+`benchmarks/results/2026-12-19-770-hhw-reference.txt`.
