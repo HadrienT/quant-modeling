@@ -2604,6 +2604,9 @@ def price_script(
                 past_rights_unexercised=getattr(req, "historical_fixings", None)
                 is not None,
                 variance_scheme=scheme,
+                # An early exercise's greeks: their error counts the fitted
+                # rule's own noise (#790).
+                exercise_rule_error=req.greeks_method == "aad",
                 knock_outs_as_thresholds=req.knock_outs_as_thresholds,
                 **carry_kwargs,
                 # The market's forward curve (WP 32 F5): every date of the

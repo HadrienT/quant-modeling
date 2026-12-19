@@ -554,4 +554,104 @@ namespace quantModeling
         }
     }
 
+    // ── the exercise rule's own noise in the greeks' errors (issue #790) ──
+
+    TEST(LsmRuleError, TheGroupRulesLeaveTheRuleAloneAndDoNotDependOnTheThreads)
+    {
+        const std::string script = "schedule(2024-07-03, 2025-05-28, 1W, US, F)\n    if spot() < 100 and exercise(spot() / 100) then\n"
+                                   "        pays 100 - spot()\n        done = 1\n    endIf\n"
+                                   "2025-06-03\n    if done = 0 then\n        pays max(100 - spot(), 0)\n    endIf\n";
+        ThreadPool pool;
+        pool.start(3);
+        const auto fit = [&](ThreadPool *p, std::vector<scripting::ExercisePolicy> *groups)
+        {
+            ScriptedProduct<Real> product(script, ctx());
+            auto model = make_script_model<Real>(black_scholes(100.0, 0.05, 0.25));
+            fit_exercise_policy(product, *model, 8192, 7, {}, p, groups);
+            return product.exercise_policy();
+        };
+        std::vector<scripting::ExercisePolicy> serial, threaded;
+        const auto alone = fit(nullptr, nullptr), with = fit(nullptr, &serial);
+        fit(&pool, &threaded);
+        ASSERT_FALSE(alone.empty());
+        for (const auto &[event, reg] : alone.by_event)
+            EXPECT_EQ(reg.beta, with.by_event.at(event).beta);
+        ASSERT_EQ(serial.size(), LsmSettings::kErrorGroups);
+        ASSERT_EQ(threaded.size(), serial.size());
+        for (std::size_t g = 0; g < serial.size(); ++g)
+        {
+            ASSERT_EQ(serial[g].by_event.size(), alone.by_event.size());
+            for (const auto &[event, reg] : serial[g].by_event)
+            {
+                EXPECT_EQ(reg.beta, threaded[g].by_event.at(event).beta);
+                EXPECT_NE(reg.beta, alone.by_event.at(event).beta); // its own paths
+            }
+        }
+    }
+
+    TEST(LsmRuleError, AddsTheVarianceOfTheMeanOfTheGroups)
+    {
+        std::vector<Real> errors{3.0, 0.5};
+        add_exercise_rule_error(errors, {{1.0, 2.0}, {9.0, 2.0}}); // variance 32 over 2 groups
+        EXPECT_DOUBLE_EQ(errors[0], 5.0);
+        EXPECT_DOUBLE_EQ(errors[1], 0.5);
+        EXPECT_THROW(add_exercise_rule_error(errors, {{1.0, 2.0}}), InvalidInput);
+    }
+
+    /// The delta's error must be the spread a user sees when changing the seed,
+    /// which draws both the pricing paths and the pilot. 40 seeds know a
+    /// spread to 11 % (1 / sqrt(2 * 39)): the band is three of those.
+    /// Over 400 seeds the ratio is 1.09, 1.08 and 0.97 at 8,000, 20,000 and
+    /// 50,000 paths; 1.66, 1.72 and 1.58 with the rule held fixed.
+    TEST(LsmRuleError, TheDeltasErrorIsItsSpreadOverSeeds)
+    {
+        const std::string script = "schedule(2024-07-03, 2025-05-28, 1W, US, F)\n    if spot() < 100 and exercise(spot() / 100) then\n"
+                                   "        pays 100 - spot()\n        done = 1\n    endIf\n"
+                                   "2025-06-03\n    if done = 0 then\n        pays max(100 - spot(), 0)\n    endIf\n";
+        const ScriptModelSpec spec = black_scholes(100.0, 0.05, 0.25);
+        constexpr std::size_t paths = 8000;
+        std::vector<double> deltas;
+        double held = 0.0, full = 0.0;
+        constexpr int seeds = 40;
+        ThreadPool pool;
+        pool.start(3);
+        for (int seed = 1; seed <= seeds; ++seed)
+        {
+            ScriptedProduct<Real> probe(script, ctx());
+            auto pilot = make_script_model<Real>(spec);
+            std::vector<scripting::ExercisePolicy> groups;
+            LsmSettings ls;
+            ls.pilot_paths = static_cast<int>(paths);
+            fit_exercise_policy(probe, *pilot, static_cast<int>(paths), static_cast<std::uint64_t>(seed), ls, &pool, &groups);
+            ScriptedProduct<aad::Number> product(script, ctx());
+            auto model = make_script_model<aad::Number>(spec);
+            const auto run = [&](const scripting::ExercisePolicy &rule, std::size_t n)
+            {
+                product.set_exercise_policy(rule);
+                return simulate_aad(product, *model, n, static_cast<std::uint64_t>(seed), first_aad_payoff,
+                                    RngKind::Philox, SamplerKind::PseudoRandom, nullptr, &pool);
+            };
+            AADSimulResults r = run(probe.exercise_policy(), paths);
+            const auto spot = static_cast<std::size_t>(
+                std::find(r.risk_labels.begin(), r.risk_labels.end(), "spot") - r.risk_labels.begin());
+            ASSERT_LT(spot, r.risks.size());
+            deltas.push_back(r.risks[spot]);
+            held += r.risk_std_errors[spot] * r.risk_std_errors[spot] / seeds;
+            std::vector<std::vector<Real>> under;
+            for (const auto &rule : groups)
+                under.push_back(run(rule, paths / groups.size()).risks);
+            add_exercise_rule_error(r.risk_std_errors, under);
+            full += r.risk_std_errors[spot] * r.risk_std_errors[spot] / seeds;
+        }
+        double mean = 0.0, sum2 = 0.0;
+        for (const double d : deltas)
+            mean += d / seeds;
+        for (const double d : deltas)
+            sum2 += (d - mean) * (d - mean);
+        const double spread = std::sqrt(sum2 / (seeds - 1));
+        RecordProperty("spread_over_held", std::to_string(spread / std::sqrt(held)));
+        RecordProperty("spread_over_full", std::to_string(spread / std::sqrt(full)));
+        EXPECT_NEAR(spread / std::sqrt(full), 1.0, 0.34) << "held rule: " << spread / std::sqrt(held);
+        EXPECT_GT(spread / std::sqrt(held), 1.34) << "the rule's noise is no longer visible: the test proves nothing";
+    }
 } // namespace quantModeling
