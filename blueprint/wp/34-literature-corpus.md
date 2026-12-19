@@ -1081,7 +1081,16 @@ SPY's stored surface as of 2026-12-16, 104 quotes, sigma_r = 1 %: RMSE 51.89 ->
 other parameters by under 0.1 %. AAPL: 76.84 -> 76.83 and 76.74 -> 76.72 bp. On the site's fits the gain is
 small, as expected; it is the regime of the old warning that changes.
 
-**To time on a quiet machine**: `build/qm_heston_hull_white_h2 cost 18 1` (per maturity and per
+**Time** (2026-12-19, quiet machine, two pinned cores, the page's request cold, the server's data reads
+included; before is Levenberg-Marquardt on the exact route):
+
+| Request | Total before | Total now | of which calibration, before and now |
+|---|---|---|---|
+| SPY 2027-12-17 | 18.4-18.6 s | 15.0-15.1 s | 13.5-13.6 -> 9.9-10.2 s |
+| SPY 2031-12-19 | 19.6 s | 17.0 s | 13.0 -> 10.1 s |
+| AAPL 2027-12-17 | 4.7 s | 5.2 s | 3.2 -> 3.7 s (one run each) |
+
+The price moves by 0.001 on 628 and 633. To time it again: `build/qm_heston_hull_white_h2 cost 18 1` (per maturity and per
 surface, every route) and `build/qm_heston_hull_white_h2 fit 18 1 <dumped surface>` (the whole
 calibration), also under `taskset -c 0,1` for the API container's two CPUs.
 

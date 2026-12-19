@@ -4781,7 +4781,16 @@ With QMC (`mlqmc 4096 4`: 32 digitally shifted replicates, V per point; the two 
   - the digital's level 4 (Milstein, +2.90: +4.8e-4 ± 1.7e-4). Again: +1.4e-4 ± 0.8e-4 (z 1.67, 400,000 paths) and +0.4e-4 ± 0.6e-4 (z 0.63, 800,000). The two repeats together are at z 1.5; with the first run, 2.3. The conditioned correction's kurtosis (380 to 680) makes its error bar the weak side here. The smoothed level alone is 5.13e-4 ± 1.3e-5 on 30 PCG32 seeds and 4.97e-4 ± 1.3e-5 on 30 Mersenne Twister seeds, and its spread over the seeds is the reported error (variance ratio 1.2 ± 0.26 and 1.3 ± 0.26).
 - *β ≥ 0.9 in log-Euler and ≥ 1.8 with Milstein before the dates: met*, 0.99 to 1.00 and 2.00 to 2.01 (plain Monte Carlo, as #748 measured them; with QMC the variance of 32 replicates is too noisy a β to judge).
 
-**What it is worth.** In model steps and with plain Monte Carlo, the up-and-out gains little (÷1.4 to ÷1.6) and the double barriers *lose* (×1.02 to ×1.3): a smoothed sample costs 10 to 21 path evaluations, and level 0, which dominates, is only 6 to 21 times quieter. The corrections are 20 to 134 times quieter. With QMC every product gains, ÷1.4 to ÷3.7 on the barriers and ÷17 to ÷33 on the digital. The prototype's ÷6.8 to ÷8.1 for the up-and-out was in seconds and in its own path code, so it is not comparable with a step count; the step count says the GPU's "3 × faster" is not won in advance for the barriers. Time, on an idle machine: `qm_mlmc_numerical_smoothing_bench time 2000 4 3`.
+**What it is worth.** In model steps and with plain Monte Carlo, the up-and-out gains little (÷1.4 to ÷1.6) and the double barriers *lose* (×1.02 to ×1.3): a smoothed sample costs 10 to 21 path evaluations, and level 0, which dominates, is only 6 to 21 times quieter. The corrections are 20 to 134 times quieter. With QMC every product gains, ÷1.4 to ÷3.7 on the barriers and ÷17 to ÷33 on the digital. The prototype's ÷6.8 to ÷8.1 for the up-and-out was in seconds and in its own path code, so it is not comparable with a step count; the step count says the GPU's "3 × faster" is not won in advance for the barriers. 
+
+In seconds, with plain Monte Carlo (cost of the levels 0 to 4 at a fixed variance, conditioned / smoothed; two pinned cores, quiet machine, 2026-12-19, `qm_mlmc_numerical_smoothing_bench time 2000 4 3`): the smoothed sample costs less than its step count says, so every product gains.
+
+| Product | Log-Euler | Milstein before the dates |
+|---|---|---|
+| digital | 20.3 | 106.8 |
+| up-and-out | 3.13 | 2.82 |
+| double knock-out | 1.91 | 1.63 |
+| double no-touch | 2.16 | 1.87 |
 
 **Edge cases tested** (`NumericalSmoothing.*`, 20 tests): no root in the range, a barrier breached whatever y, a strike root beyond the barrier's, corridors whose roots cross, vol 1e-4, a spot on the barrier, several payment dates, models and scripts that must be refused, an explicit GPU refused and Auto priced on the CPU.
 
