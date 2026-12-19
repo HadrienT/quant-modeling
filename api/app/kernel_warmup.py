@@ -446,10 +446,18 @@ def compile_page() -> dict:
 # ── at API start ────────────────────────────────────────────────────────────
 
 
+#: A cached kernel of an older build that nobody used for this long is removed
+#: at start instead of compiled again (issue #786). A script priced after that
+#: compiles on its first request, about three seconds a kernel; the Pricing
+#: page's are in the image.
+MAX_AGE_DAYS = 14
+
+
 def warm_once() -> dict:
     """The kernels the cache holds from an older build (the scripts users
     wrote, the image's previous kernels) compiled again on the CPU, each
-    read from the image's own (QM_KERNEL_BAKED_DIR) when it has it. Nothing
+    read from the image's own (QM_KERNEL_BAKED_DIR) when it has it, except
+    those unused for MAX_AGE_DAYS, which are removed. Nothing
     is priced and no GPU memory is taken. Returns {"rebuilt": {...},
     "seconds": s}."""
     import quantmodeling as qm
@@ -458,7 +466,7 @@ def warm_once() -> dict:
     done = {"rebuilt": {}, "seconds": 0.0}
     if not qm.gpu_devices():
         return done
-    done["rebuilt"] = dict(qm.rebuild_script_kernels())
+    done["rebuilt"] = dict(qm.rebuild_script_kernels(max_age_days=MAX_AGE_DAYS))
     done["seconds"] = time.perf_counter() - started
     return done
 
@@ -467,11 +475,14 @@ def _run() -> None:
     try:
         done = warm_once()
         _log.info(
-            "kernel warm-up: %s stale kernels rebuilt (%s current, %s failed), "
+            "kernel warm-up: %s stale kernels rebuilt (%s current, %s failed, "
+            "%s unused for %d days removed), "
             "the image's kernels in %s, %.1f s",
             done["rebuilt"].get("rebuilt", 0),
             done["rebuilt"].get("current", 0),
             done["rebuilt"].get("failed", 0),
+            done["rebuilt"].get("dropped", 0),
+            MAX_AGE_DAYS,
             os.environ.get(BAKED_DIR_ENV) or "(none)",
             done["seconds"],
         )

@@ -21,13 +21,23 @@ def test_warm_once_rebuilds_on_the_cpu_and_prices_nothing(monkeypatch):
     # stale kernels on the CPU (each read from the image's when it has it,
     # QM_KERNEL_BAKED_DIR) and never prices.
     monkeypatch.setattr(qm, "gpu_devices", lambda: ["a card"])
-    monkeypatch.setattr(qm, "rebuild_script_kernels", lambda: {"rebuilt": 1})
+    asked = {}
+
+    def rebuild(**kw):
+        asked.update(kw)
+        return {"rebuilt": 1}
+
+    monkeypatch.setattr(qm, "rebuild_script_kernels", rebuild)
 
     def no_pricing(*a, **kw):
         raise AssertionError("the warm-up priced")
 
     monkeypatch.setattr(qm, "price_script", no_pricing)
     assert kernel_warmup.warm_once()["rebuilt"] == {"rebuilt": 1}
+    # Issue #786: without a limit the cache is compiled again in full at each
+    # kernel change, scripts nobody prices any more included.
+    assert asked == {"max_age_days": kernel_warmup.MAX_AGE_DAYS}
+    assert kernel_warmup.MAX_AGE_DAYS > 0
 
 
 def test_a_cpu_only_server_warms_nothing(monkeypatch):
