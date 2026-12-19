@@ -62,7 +62,7 @@ def test_every_benchmark_that_prices_a_ticker_calls_it():
         p.name
         for p in sorted((ROOT / "benchmarks").glob("*.py"))
         if p.name not in frozen
-        and reads.search(p.read_text())
-        and "production_market()" not in p.read_text()
+        and reads.search(p.read_text(encoding="utf-8"))
+        and "production_market()" not in p.read_text(encoding="utf-8")
     ]
     assert missing == []

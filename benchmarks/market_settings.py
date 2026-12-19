@@ -27,7 +27,7 @@ VARIABLES = ("QM_OPTION_DATA", "QM_VOL_SURFACE")
 
 def production_settings(text: str | None = None) -> dict[str, str]:
     """The defaults of `- NAME=${NAME:-value}` in the production compose file."""
-    text = COMPOSE.read_text() if text is None else text
+    text = COMPOSE.read_text(encoding="utf-8") if text is None else text
     out = {}
     for name in VARIABLES:
         found = re.findall(rf"^\s*-\s*{name}=\$\{{{name}:-(\w+)\}}\s*$", text, re.M)
