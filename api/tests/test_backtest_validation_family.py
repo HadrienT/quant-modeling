@@ -361,5 +361,9 @@ def test_the_report_counts_a_trial_on_another_window_in_n(store, client, sink):
     validation = next(x for x in body["sections"] if x["name"] == "validation")
     figures = validation["figures"]
     assert figures["trials"]["value"] == columns + 1
-    assert "1 trials on other windows" in figures["trials"]["convention"]
+    assert "1 trial on other windows" in figures["trials"]["convention"]
+    # The Harvey-Liu haircut is on the same N (issue #767).
+    for how in ("bonferroni", "holm", "bhy"):
+        haircut = figures[f"haircut_sharpe_ratio_{how}"]
+        assert f"{columns + 1} tests" in haircut["method"]
     assert "not in the dispersion" in figures["expected_maximum_sharpe"]["method"]

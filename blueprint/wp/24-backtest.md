@@ -400,7 +400,8 @@ until the last factor day, and `conventions.factors` says so when that is
 before the end asked (measured: a run asked until 2026-12-15 ends on
 2026-10-30). The engine reads the return of day `d` on day `d`, as a close; a
 decision reading only the values public on its date needs an availability date
-per value, which its input contract does not take yet (quant-backtest#68). The
+per value: the engine takes one (quant-backtest#68), but the stored vintages
+start in October 2026, and what to assume before is open (issue #783). The
 convention states it rather than hide it. A trading day French has no value for
 is named as missing data, not left to stop the run.
 
