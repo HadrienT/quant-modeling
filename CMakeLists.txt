@@ -169,6 +169,7 @@ target_sources(quantModeling
         src/models/equity/heston.cpp
         src/engines/analytic/heston_cos.cpp
         src/engines/analytic/heston_hull_white_h1.cpp
+        src/engines/analytic/heston_hull_white_exact.cpp
         src/engines/mc/heston_qe.cpp
         src/engines/mc/rough_bergomi_hybrid.cpp
         src/engines/mc/rough_bergomi_surface.cpp
@@ -603,6 +604,7 @@ if(QM_BUILD_TESTS)
     tests/testHybrid.cpp
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
+    tests/testHestonHullWhiteExact.cpp
     tests/testHybridCurveAdjoints.cpp
     tests/testHybridCarryCurve.cpp
     tests/testCurveAwareBSSimModel.cpp

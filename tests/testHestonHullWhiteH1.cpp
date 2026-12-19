@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/analytic/heston_hull_white_exact.hpp"
 #include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
 #include "quantModeling/market/heston_calibration.hpp"
 #include "quantModeling/models/equity/heston.hpp"
@@ -123,9 +124,10 @@ namespace quantModeling
         // back; the deterministic-rate fit (calibrate_heston) of the same
         // surface puts the bond's variance into Heston's and misses the
         // long end.
-        // Both approximations the calibration offers, each on a surface it
-        // made itself (the linear stand-in is the default since issue 714).
-        for (const auto approximation : {HestonHullWhiteApproximation::H1, HestonHullWhiteApproximation::H1Linear})
+        // Every route the calibration ends on, each on a surface it made
+        // itself (the exact one is the default since issue 769).
+        for (const auto approximation : {HestonHullWhiteApproximation::H1, HestonHullWhiteApproximation::H1Linear,
+                                         HestonHullWhiteApproximation::Exact})
         {
             const double spot = 100.0, rate = 0.035, dividend = 0.01;
             const HestonParams truth{0.045, 1.8, 0.05, 0.6, -0.65};
@@ -139,7 +141,9 @@ namespace quantModeling
                     strikes.push_back(F * std::exp(m * std::sqrt(T)));
                 const auto calls = approximation == HestonHullWhiteApproximation::H1
                                        ? h1hw_cos_prices(F, strikes, T, P, truth, rates, true)
-                                       : h1linear_hw_cos_prices(F, strikes, T, P, truth, rates, true);
+                                   : approximation == HestonHullWhiteApproximation::H1Linear
+                                       ? h1linear_hw_cos_prices(F, strikes, T, P, truth, rates, true)
+                                       : hhw_exact_cos_prices(F, strikes, T, P, truth, rates, true);
                 for (std::size_t k = 0; k < strikes.size(); ++k)
                     quotes.push_back({strikes[k], T, black76_implied_vol(calls[k], F, strikes[k], T, P), 1.0});
             }

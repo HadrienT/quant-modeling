@@ -1,12 +1,14 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/core/date.hpp"
+#include "quantModeling/engines/analytic/heston_hull_white_exact.hpp"
 #include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/valuation_context.hpp"
 #include "quantModeling/models/device_model.hpp"
+#include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -614,7 +616,7 @@ namespace quantModeling
         EXPECT_LT(move_h1, 0.0);
         EXPECT_GT(move_h1 / move_mc, 0.75);
         EXPECT_LT(move_h1 / move_mc, 1.0);
-        // The linear stand-in (issue 714), the calibration's default:
+        // The linear stand-in (issue 714):
         // measured 2026-12-17, -0.944 (95 % of the move, the independent
         // Euler's -0.939 +- 0.026), prices within 0.07 % (40.966 / 40.022).
         const double move_hl = hl[1] - hl[0];
@@ -625,6 +627,31 @@ namespace quantModeling
         EXPECT_GT(move_hl / move_mc, move_h1 / move_mc);
         EXPECT_GT(move_hl / move_mc, 0.9);
         EXPECT_LT(move_hl / move_mc, 1.0);
+    }
+
+    TEST(HestonHullWhite, QeStepPricesBenchopSlv3WithRatesCorrelations)
+    {
+        // Issue 770: the reference recorded at BENCHOP-SLV 3's at-the-money
+        // cell (QE, dt = 1/48, rho_{S,r} -0.5) is 3.1 bp above the exact
+        // route (heston_hull_white_exact.hpp). It is that run's noise, not
+        // the step's bias: Rao-Blackwellised, the same scheme is +0.0012
+        // +- 0.0017 (0.1 +- 0.2 bp) off it over five seeds of 2^20 paths
+        // (WP 34 "§ #770"). Bound: three standard errors (about 3 and 6 bp
+        // here), noise only.
+        for (const double rho_sr : {-0.5, 0.5})
+        {
+            auto spec = benchop(100.0, 1.0 / 48);
+            spec.hw_rho = rho_sr;
+            spec.hw_rho_variance = -rho_sr;
+            const double T = 10.0, P = orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, T), F = 100.0 / P;
+            const Estimate mc = conditional_price(spec, T, F, true, kPathsBenchop, 21);
+            const double exact =
+                hhw_exact_cos_prices(F, {F}, T, P, spec.heston, {0.08, 0.09, rho_sr, -rho_sr}, true)[0];
+            std::cout << "[hhw] BENCHOP-SLV 3, rho_sr " << rho_sr << ": QE " << mc.mean << " +- " << mc.se << ", exact "
+                      << exact << "\n";
+            EXPECT_NEAR(mc.mean, exact, 3.0 * mc.se) << "rho_sr=" << rho_sr;
+            EXPECT_LT(mc.se, 5e-4 * exact);
+        }
     }
 
     TEST(HestonHullWhite, H2HwRemovesH1HwsHighStrikeBiasAtHighEquityRatesCorrelation)
