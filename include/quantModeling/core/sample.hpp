@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace quantModeling
@@ -82,8 +83,9 @@ namespace quantModeling
         std::vector<Time> forward_mats;    ///< F(t, T) for these maturities T
         std::vector<StepMonitor> monitors; ///< survivals and last-step expectations (StepQuantity)
         /// Ask for Sample::inst_vol: the instantaneous volatility of asset 0
-        /// at this date, on the path's state (engines/mc/path_distribution.hpp).
-        /// Off for pricing; a model that does not fill it leaves it untouched.
+        /// at this date, on the path's state: a script's vol() (WP 16 §16) and
+        /// engines/mc/path_distribution.hpp. A model that does not fill it
+        /// leaves it untouched (allocate() marks it NaN).
         bool inst_vol = false;
     };
 
@@ -112,6 +114,8 @@ namespace quantModeling
             discounts.resize(def.discount_mats.size());
             forwards.resize(def.forward_mats.size());
             monitored.resize(def.monitors.size());
+            if (def.inst_vol) // a model without one leaves it: the reader refuses NaN
+                inst_vol = T(std::numeric_limits<double>::quiet_NaN());
         }
 
         void initialize()

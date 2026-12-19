@@ -38,6 +38,10 @@ const ROWS: Array<{ term: string; body: string }> = [
 		term: "df(date)",
 		body: "discount factor from the current event date to a later date.",
 	},
+	{
+		term: "vol()",
+		body: "the model's instantaneous volatility of spot() at the event: what exercise() should also see under a stochastic volatility.",
+	},
 ];
 
 export function LanguageReference() {

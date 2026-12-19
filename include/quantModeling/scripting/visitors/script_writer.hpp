@@ -119,6 +119,7 @@ namespace quantModeling::scripting
             }
             void visit(const NodeDf &n) override { out += "df(" + n.date.to_iso() + ")"; }
             void visit(const NodeFwd &n) override { out += "fwd(" + n.date.to_iso() + ")"; }
+            void visit(const NodeVol &) override { out += "vol()"; }
             void visit(const NodeYf &n) override { out += "yf(" + n.from.to_iso() + ", " + n.to.to_iso() + ")"; }
             void visit(const NodeStepQuantity &n) override
             {

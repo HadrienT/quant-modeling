@@ -185,6 +185,8 @@ namespace quantModeling
                 smp.forwards.resize(def.forward_mats.size());
                 for (std::size_t k = 0; k < def.forward_mats.size(); ++k)
                     smp.forwards[k] = S[0] * exp((r_ - q_[0]) * (def.forward_mats[k] - st.t));
+                if (def.inst_vol) // of asset 0, as spot() is
+                    smp.inst_vol = sigma_[0];
             }
         }
 

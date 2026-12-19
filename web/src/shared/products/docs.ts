@@ -150,7 +150,7 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Monte-Carlo (payoff script, Longstaff-Schwartz)",
 				detail:
-					"The exercise rule is a least-squares regression of the continuation value on the moneyness $S/S_0$, date by date, fitted on independent pilot paths; the price is the payoff under that rule on fresh paths, under the model the site chooses on the market. Exercise is considered only in the money, the only place it can be optimal. Greeks hold the rule fixed (at the optimal boundary its own sensitivity vanishes).",
+					"The exercise rule is a least-squares regression of the continuation value on the moneyness $S/S_0$ and the model's instantaneous volatility, date by date (under a stochastic volatility the value of waiting depends on both; polynomials in the two, as Feng and Oosterlee 2014), fitted on independent pilot paths; the price is the payoff under that rule on fresh paths, under the model the site chooses on the market. Exercise is considered only in the money, the only place it can be optimal. Greeks hold the rule fixed (at the optimal boundary its own sensitivity vanishes).",
 			},
 			{
 				engine: "PDE (1D, the script's exercise dates)",

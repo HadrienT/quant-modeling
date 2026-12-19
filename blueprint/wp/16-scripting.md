@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done. Continued by WP 26 (bytecode, batched interpreter) and WP 27 (the IR). |
+| **Status** | Done. Continued by WP 26 (bytecode, batched interpreter) and WP 27 (the IR). `vol()` added 2026-12-19 (§16, #691). |
 | **Dépend de** | l'architecture timeline / scénario et la couche dates, livrées sur `feature/dated-mc` — voir [§0](#0-lacquis-sur-lequel-on-branche) |
 | **Bloque** | l'AAD sur payoff quelconque, le moteur d'exposition xVA ([`etc/roadmap.md`](../../etc/roadmap.md) §4c) |
 | **Branche** | `core/scripting` |
@@ -988,9 +988,8 @@ rappelable < note simple < note putable.
 différentie le prix à décision figée (argument d'enveloppe : à la frontière
 optimale, la sensibilité de la décision s'annule).
 
-**Limites.** Arbre d'évaluation seulement : le bytecode et donc le GPU n'ont
-pas d'instruction d'exercice (refus explicite en `device = gpu`, CPU en
-`auto`). Pas de borne haute (Andersen-Broadie). Le pilote coûte
+**Limites.** *(The bytecode and the GPU price it since 2026-11-17, WP 26 §15
+and §16.)* Pas de borne haute (Andersen-Broadie). Le pilote coûte
 O(chemins × dates²) évaluations d'événements.
 
 ### ADR-S7 — Exercice anticipé comme condition du langage
@@ -1058,3 +1057,90 @@ under Black-Scholes, local vol, Heston, SLV and three assets, the adjoint's
 risks against the tape (the dividend risk among them), the interpreter's
 refusal. The assistant's prompt documents the
 three functions with two examples its tests validate against the parser.
+
+## 16. The volatility as a regressor: `vol()` (2026-12-19, issue #691)
+
+**The problem.** The library's American put regressed on `spot() / s0` alone.
+Under a stochastic volatility the value of waiting depends on the volatility
+as much as on the spot. On SPY's put under the page's Heston that rule kept
+half of the early-exercise premium of weekly dates and a third of that of
+daily ones, so the daily Bermudan was worth *less* than the weekly one it
+contains.
+
+**The function** (maintainer's decision, 2026-12-18). `vol()` is the model's
+instantaneous volatility of the underlying at the event, on the path's state;
+the product passes it explicitly: `exercise(spot() / s0, vol())`.
+
+| Model | `vol()` |
+|---|---|
+| Black-Scholes; Merton, Kou | the constant sigma (the diffusion's, jumps aside) |
+| local vol | sigma(S, t), the grid the next step reads |
+| Heston, Bates, Heston-Hull-White | sqrt(v+) |
+| SLV | L(S, t) sqrt(v+) |
+| SABR | alpha F^(beta - 1) |
+| rough Bergomi | sqrt(v) |
+| equity with Hull-White rates | the spot's own sigma |
+| several underlyings (Black-Scholes, local vol) | asset 0's, as `spot()` is `spot(0)` |
+| short rates, Schwartz-Smith, the exposure engine | refused, with an error |
+
+A historical event refuses it: no model gave the volatility of a past date. A
+variable named `vol` stays a variable; only `vol(` is the function.
+
+- **A constant regressor.** Under Black-Scholes the standardised column is
+  zero and the column-pivoting QR drops it (rank threshold 1e-10): the rule and
+  the price are those of the spot alone
+  (`ScriptVol.AConstantVolLeavesTheRegressionAsItWas`).
+- **The adjoint.** A payoff that reads `vol()` differentiates it like any other
+  value (the tape on the CPU, the IR's own rules on the GPU). As a regressor it
+  carries no derivative: the decision is a comparison, held fixed in the greeks
+  (`ScriptVol.TheExerciseDecisionCarriesNoDerivative`).
+- **Where it runs.** Tree evaluator, bytecode, IR, generated GPU kernels. The
+  interpreted GPU kernels refuse it, as they refuse `fwd()` and `exercise()`.
+  A script that does not call it generates the same kernel source and keeps its
+  bits.
+
+**Degree and pilot.** Feng & Oosterlee (2014, arXiv 1412.3623, §4.1) regress on
+the total-degree polynomials of log-spot and variance, cross terms included,
+the basis used here. A richer basis lowers the projection's error and raises
+the regression's noise (their §3.3), so degree and pilot go together. Measured
+with `qm_lsm_vol_bench` (1,048,576 Sobol paths, SPY's put of the issue, premium
+over the European on the same points, +- 0.03 a run; means of three seeds), against the 2D PDE (400 x 200 x 400): 3.044 weekly, 3.061 daily.
+
+| Rule | Pilot paths | Weekly | Daily |
+|---|---|---|---|
+| spot, degree 3 (before) | 20,000 | 1.50 | 0.93 |
+| spot and `vol()`, degree 3 | 20,000 | 2.76 | 2.72 |
+| | 50,000 | 2.82 | 2.81 |
+| | 100,000 | 2.83 | 2.83 |
+| spot and `vol()`, degree 4 | 20,000 | 2.74 | 2.72 |
+| | **50,000** | **2.85** | **2.84** |
+| | 100,000 | 2.87 | 2.91 |
+
+Degree 2 stays at 2.6 whatever the pilot; degrees 5 and 6 at 200,000 paths add
+nothing to degree 4 (2.94 to 2.95 weekly, 2.96 to 2.97 daily, one seed). Kept:
+degree 4 on 50,000 paths, for a rule that reads `vol()` where the volatility is
+a state of its own (`ISimulationModel::stochastic_vol`); every other rule keeps
+degree 3 and 20,000. The daily pilot costs 9 CPU seconds against 3.5 for degree
+3 on 20,000, and 18 on 100,000; a page request with greeks fits two (the QE price
+run's and the Euler risk run's), on production's two cores, within the route's
+15 s.
+
+**What remains.** The price stays about 0.2 under the PDE (0.20 weekly, 0.22 daily),
+0.4 % of it, more than the simulation's error: the bias of an estimated rule, always low. It is
+the size Herrera & Paulot (2014, arXiv 1404.1180, §4.2) report for
+Longstaff-Schwartz against finite differences. Before, it was 1.5 weekly and 2.1 daily. Weekly and daily are now equal within the noise;
+the PDE puts 0.02 between them, less than one run's error.
+
+On SPY's page request itself (50,000 paths, market of 2026-12-18, the page's
+forward curve, daily dates; mean of seeds 1 to 3, about +- 0.09; the 2D PDE
+400 x 200 x 400 on the same curve, dates and leverage):
+
+| | Weekly, spot | Daily, spot | Weekly, `vol()` | Daily, `vol()` | PDE weekly | PDE daily |
+|---|---|---|---|---|---|---|
+| Heston | 41.92 | 41.26 | 43.37 | 43.46 | 43.71 | 43.75 |
+| SLV | 41.77 | 41.09 | 43.25 | 43.32 | 43.67 | 43.72 |
+
+Each seed-1 request is within two of its standard errors (0.11 to 0.18) of the
+PDE; the mean of three shows the bias, 0.3 to 0.4.
+
+Tests: `tests/testScriptVol.cpp`, `tests/gpu/testGpuVol.cpp`.

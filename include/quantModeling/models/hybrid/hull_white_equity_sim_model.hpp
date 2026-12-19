@@ -322,6 +322,8 @@ namespace quantModeling
                 // digital reads lastStepDigital under every model).
                 if (!defline_[i].monitors.empty())
                     mc::fill_last_step(defline_[i], smp, S, T(0.0));
+                if (defline_[i].inst_vol) // the spot's own, not its forward's
+                    smp.inst_vol = sigma_s_;
                 const T half_y = 0.5 * sr2 * at_a(st.y_unit, st.d_y_unit);
                 // P(t, m | x) = P(0, m) / P(0, t) exp(−G x − ½ G² y(t))
                 const auto zcb = [&](const Maturity &m)

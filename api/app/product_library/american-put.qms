@@ -11,7 +11,10 @@
 # last days' early exercise is worth 0.02 bp of the spot at the money), decided
 # by a least-squares regression of the continuation value on the moneyness
 # spot / s0 (the strike moves with s0, the spot alone would not say how deep
-# in the money a path is). Only in the money is exercising ever worth it, so
+# in the money a path is) and on vol(), the model's instantaneous volatility:
+# under a stochastic volatility the value of waiting depends on it as much as
+# on the spot, and a rule blind to it loses most of the early-exercise premium
+# (issue 691). Only in the money is exercising ever worth it, so
 # only there is it considered: fitting the out-of-the-money paths too bends
 # the rule where it matters and prices too low. The price is a lower bound:
 # the rule is estimated.
@@ -22,7 +25,7 @@
     done = 0
 
 schedule(2027-01-05, 2027-12-31, 1D, US, F)
-    if spot() < strike * s0 and exercise(spot() / s0) then
+    if spot() < strike * s0 and exercise(spot() / s0, vol()) then
         pays strike * s0 - spot()
         done = 1
     endIf

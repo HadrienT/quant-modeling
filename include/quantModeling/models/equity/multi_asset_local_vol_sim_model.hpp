@@ -157,6 +157,8 @@ namespace quantModeling
                 smp.forwards.resize(def.forward_mats.size());
                 for (std::size_t j = 0; j < def.forward_mats.size(); ++j)
                     smp.forwards[j] = S[0] * exp((r_ - q_[0]) * (def.forward_mats[j] - t));
+                if (def.inst_vol) // of asset 0, as spot() is
+                    smp.inst_vol = mc::local_vol_bilinear(grid(0), S[0], t);
             }
         }
 
