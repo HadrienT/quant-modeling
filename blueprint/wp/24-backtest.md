@@ -382,7 +382,7 @@ short selling and borrowing (the borrow rate is a maintainer's choice, kept in
 
 | Table | Read from | Point in time | Names in a script |
 |---|---|---|---|
-| Factor returns | `factors.french_daily`, first vintage of each day, percent → decimal (`market.factor_series`) | a return is read on its own day (the engine's contract); the run ends on the last factor day | `mkt_rf`, `smb`, `hml`, `rf` (three-factor), `umd`, `smb_ff5`, `hml_ff5`, `rmw`, `cma` (five-factor) |
+| Factor returns | `factors.french_daily`, every vintage, percent → decimal (`market.factor_series`) | each value from the day it became available (below) | `mkt_rf`, `smb`, `hml`, `rf` (three-factor), `umd`, `smb_ff5`, `hml_ff5`, `rmw`, `cma` (five-factor) |
 | Fundamentals | `fundamentals.items`, filings made by the run's end (`market.fundamentals`) | each value from its `filed` date, as `(asset, filing date, value)` triplets; the engine reads the latest filing on or before the day | `book_equity`, `shares_outstanding` (every 10-K and 10-Q), `gross_profit`, `total_assets` (annual reports) — B12 §3 |
 
 Only the tables a script names are read (`script.named_tables`, from the
@@ -390,20 +390,33 @@ canonical form, so a comment cannot hide a call); each gets a fingerprint in
 `data.fingerprints` (`script_factors`, `fundamentals`), so the `backtest.run`
 replay names a revised table, and a convention in the response.
 
-**The factors' publication lag.** French rebuilds his library about once a
-month, one to two months behind: in `factors.french_daily` the values through
-2026-09-30 were first stored on 2026-10-31, those through 2026-10-30 on
-2026-12-12 (weekly ingestion: upper bounds of the publication date). A
-regression window through a day without a factor value is undefined, and the
-engine stops on it (`on_undefined: fail`): a script that reads factors runs
-until the last factor day, and `conventions.factors` says so when that is
-before the end asked (measured: a run asked until 2026-12-15 ends on
-2026-10-30). The engine reads the return of day `d` on day `d`, as a close; a
-decision reading only the values public on its date needs an availability date
-per value: the engine takes one (quant-backtest#68), but the stored vintages
-start in October 2026, and what to assume before is open (issue #783). The
-convention states it rather than hide it. A trading day French has no value for
-is named as missing data, not left to stop the run.
+**The factors' publication lag** (issue #783, decided on 2026-12-19). French
+rebuilds his library about once a month, one to two months behind. A factor is
+handed to the engine with the day each value became available
+(quant-backtest#68), and a decision only reads what was available on its day:
+
+- **from the second vintage stored on**, the day it was stored (`observed_at`);
+  a revised day keeps both values, each read from its own day;
+- **for the first load** (2026-10-11, with the history since 1926), the end of
+  the value's month plus 43 days, an **assumption**: the longest lag of the
+  three vintages stored (41, 31 and 43 days), so that no value is read early on
+  what was seen. Three vintages are a thin basis: measure it again as more come
+  (`market.FACTOR_PUBLICATION_LAG_DAYS`).
+
+A run no longer stops on the last factor day: later decisions reuse the last
+window, and `conventions.factors` says from when. The script is read 74 days
+earlier than its warm-up, since a window ends that much before the decision. A
+trading day French has no value for is still named as missing data: the engine
+would otherwise leave it out of the regressions unseen. Runs recorded before
+this change with a regression in the script replay differently.
+
+Measured on live data (10 large caps, 3 held, monthly, 2012-01-03 to
+2026-10-30), each value read on its own day, then from its publication:
+
+| Script | Sharpe ratio | Annual return | Decisions moved |
+|---|---|---|---|
+| lowest beta to `mkt_rf`, 126 days | 0.93 → 0.82 | 15.3 % → 13.6 % | 76 of 178 |
+| lowest idiosyncratic volatility, 63 days | 0.77 → 0.69 | 14.4 % → 12.5 % | 148 of 178 |
 
 **Which figure a filing gives** (`market.filing_values`, selection only): the
 row of its latest period end (a filing reports comparatives); for
@@ -423,10 +436,10 @@ profitability 1.0 s; on the S&P 500 universe since 2015, reading the two
 profitability tables takes 3.5 s of a 23 s run (12-1 momentum on the same
 universe: 25 s).
 
-**Tests** (`api/tests/test_backtest_script.py`, fake stores): the run ends on
-the last factor day and says so; a factor value after a decision date cannot
-move that decision, and does move a later one; a day without a factor is
-named; a fundamental script holds the most profitable stock of the latest
+**Tests** (`api/tests/test_backtest_script.py`, fake stores): a run goes
+past the last factor day and says so; a factor value cannot move a decision
+taken before its publication, assumed or stored, and does move a later one; a
+day without a factor is named; a fundamental script holds the most profitable stock of the latest
 10-K; a filing cannot move a decision before its filing date, and does after;
 the selection rules of a filing; unknown factor and fundamental names refused;
 an optional run against data-ingest, skipped without `PGHOST`.

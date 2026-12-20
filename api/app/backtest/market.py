@@ -225,49 +225,88 @@ SCRIPT_FACTORS = {
 }
 
 
+#: Days after the end of a value's month when it is taken as published, for the
+#: values of the first load (`factors.french_daily` starts on 2026-10-11 with a
+#: century of history): the longest lag measured on the vintages stored so far,
+#: 41, 31 and 43 days, so that no value is read early on what was seen
+#: (decision of 2026-12-19, issue #783). To measure again as vintages come.
+FACTOR_PUBLICATION_LAG_DAYS = 43
+
+
+@dataclass(frozen=True)
+class FactorSeries:
+    """The values of one factor and the day each became available. A day French
+    revised is there once per value; `dates` is sorted."""
+
+    dates: np.ndarray
+    values: np.ndarray  # decimal per day
+    available_from: np.ndarray
+
+    @property
+    def table(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """As `quantbacktest.run_strategy(factors=...)` reads it."""
+        return self.dates, self.values, self.available_from
+
+
+def assumed_publication(day: date) -> date:
+    """The end of the value's month plus the lag: French publishes a month at a
+    time."""
+    next_month = (day.replace(day=1) + timedelta(days=32)).replace(day=1)
+    return next_month + timedelta(days=FACTOR_PUBLICATION_LAG_DAYS - 1)
+
+
 def factor_series(
     names: Sequence[str], start: date, end: date
-) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """name → (dates, daily returns as decimals) of each named factor between
-    two dates, first vintage stored for each date. Read and converted from
-    percent, nothing else: a day French has no value for is absent."""
+) -> dict[str, FactorSeries]:
+    """name → every value stored of each named factor between two dates, with
+    the day it became available: the day it was stored, or, for the first load,
+    the day assumed by `assumed_publication`. Read and converted from percent,
+    nothing else: a day French has no value for is absent."""
     by_dataset: dict[str, dict[str, str]] = {}
     for name in names:
         dataset, column = SCRIPT_FACTORS[name]
         by_dataset.setdefault(dataset, {})[column] = name
-    out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    out: dict[str, FactorSeries] = {}
     for dataset, columns in sorted(by_dataset.items()):
-        rows: dict[str, list[tuple[date, float]]] = {n: [] for n in columns.values()}
-        for day, column, value in db.french_first_vintage(dataset, start, end):
+        # (day, available from) → value. Two versions stored on one day (the
+        # ingestion run twice) are one for a decision: the last stored.
+        rows: dict[str, dict[tuple[date, date], float]] = {
+            n: {} for n in columns.values()
+        }
+        for day, column, value, stored, first_load in db.french_vintages(
+            dataset, start, end
+        ):
             if column in columns:
-                rows[columns[column]].append((day, value))
-        for name, values in rows.items():
-            if not values:
+                available = assumed_publication(day) if first_load else stored
+                rows[columns[column]][day, available] = value
+        for name, found in rows.items():
+            if not found:
                 raise MissingData(f"No {name} factor return between {start} and {end}.")
-            values.sort()
-            out[name] = (
-                np.array([d for d, _ in values], dtype="datetime64[D]"),
-                np.array([v for _, v in values]) / 100.0,  # percent → decimal
+            values = [
+                (day, available, found[day, available])
+                for day, available in sorted(found)
+            ]
+            out[name] = FactorSeries(
+                dates=np.array([d for d, _, _ in values], dtype="datetime64[D]"),
+                values=np.array([v for _, _, v in values]) / 100.0,  # percent → decimal
+                available_from=np.array(
+                    [a for _, a, _ in values], dtype="datetime64[D]"
+                ),
             )
     return out
 
 
-def on_dates(
-    name: str, series: tuple[np.ndarray, np.ndarray], dates: np.ndarray
-) -> np.ndarray:
-    """A factor on the run's days. Every day must have its value: a hole
-    would leave every regression window through it undefined, and the engine
-    would stop there, so a missing day is named instead."""
-    days, values = series
-    rows = np.searchsorted(days, dates)
-    rows[rows == len(days)] = 0
-    absent = dates[days[rows] != dates]
+def check_no_hole(name: str, series: FactorSeries, dates: np.ndarray) -> None:
+    """Every trading day the factor covers must have its value. The engine
+    leaves a day without one out of the regressions and reaches further back,
+    so a hole would pass unseen: it is named instead."""
+    covered = dates[(dates >= series.dates[0]) & (dates <= series.dates[-1])]
+    absent = covered[~np.isin(covered, series.dates)]
     if len(absent):
         raise MissingData(
             f"No {name} factor return on {absent[0]} ({len(absent)} trading "
             "day(s) without one)."
         )
-    return values[rows]
 
 
 #: The fundamentals a script may name, as quant-backtest B12 §3 defines them

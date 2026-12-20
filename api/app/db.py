@@ -1142,6 +1142,27 @@ def french_first_vintage(
         return [(d, f, float(v)) for d, f, v in cur.fetchall()]
 
 
+def french_vintages(
+    dataset: str, start: date, end: date
+) -> List[Tuple[date, str, float, date, bool]]:
+    """(date, factor, value in percent, day it was stored, whether that was the
+    first load of the dataset) of every vintage of one of Kenneth French's
+    daily datasets: a day he revised has a row per value. The first load holds
+    a century of history, so its day says nothing of when a value was
+    published."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT date, factor, value, (observed_at AT TIME ZONE 'UTC')::date, "
+            "observed_at = (SELECT min(observed_at) FROM factors.french_daily "
+            "WHERE dataset = %s) "
+            "FROM factors.french_daily "
+            "WHERE dataset = %s AND date BETWEEN %s AND %s "
+            "ORDER BY date, factor, observed_at",
+            (dataset, dataset, start, end),
+        )
+        return [(d, f, float(v), o, bool(i)) for d, f, v, o, i in cur.fetchall()]
+
+
 def filing_items(
     tickers: Sequence[str], items: Sequence[str], end: date
 ) -> List[Tuple[str, str, date, int, float, str, date, str]]:

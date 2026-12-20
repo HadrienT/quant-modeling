@@ -138,51 +138,110 @@ LOW_BETA = (
 )
 
 
-def test_a_factor_script_ends_on_the_last_factor_day_and_says_so(store):
-    """The fake library ends on 2020-10-30, two months before the end asked:
-    the run stops there (a window through a day without a factor value has
-    no beta, and the engine would stop on it) and the response says so."""
-    r = run(script=LOW_BETA)
-    assert r.data.last == date(2020, 10, 30)
-    assert "They end on 2020-10-30" in r.conventions["factors"]
-    assert "not on 2020-12-31 as asked" in r.conventions["factors"]
-    assert "script_factors" in r.data.fingerprints
-    # A run that ends before the factors do says nothing of an end.
-    r = run(script=LOW_BETA, end="2020-06-30")
-    assert r.data.last == date(2020, 6, 30)
-    assert "They end on" not in r.conventions["factors"]
-
-
-def test_a_factor_return_after_a_decision_cannot_move_it(store, monkeypatch):
-    from api.app import db
-
-    cut = date(2018, 6, 29)
-    before = run(script=LOW_BETA)
-    published = db.french_first_vintage
-
-    def revised(dataset, start, end):
-        return [
-            (d, f, v * -3.0 + 1.0 if d > cut else v)
-            for d, f, v in published(dataset, start, end)
-        ]
-
-    monkeypatch.setattr(db, "french_first_vintage", revised)
-    after = run(script=LOW_BETA)
-    pairs = list(
-        zip(
+def _moved(before, after) -> list[date]:
+    """The decisions two runs take differently."""
+    assert before.allocations.dates == after.allocations.dates
+    return [
+        day
+        for day, w0, w1 in zip(
             before.allocations.dates,
             before.allocations.weights,
             after.allocations.weights,
         )
-    )
-    assert [w0 for d, w0, _ in pairs if d <= cut] == [
-        w1 for d, _, w1 in pairs if d <= cut
+        if w0 != w1
     ]
-    # Not a vacuous check: the revised returns do move a later decision.
-    assert any(w0 != w1 for d, w0, w1 in pairs if d > cut)
+
+
+def test_the_assumed_publication_is_the_end_of_the_month_plus_43_days():
+    from api.app.backtest import market
+
+    for day, published in [
+        (date(2026, 8, 3), date(2026, 10, 13)),
+        (date(2026, 8, 31), date(2026, 10, 13)),
+        (date(2020, 12, 1), date(2021, 2, 12)),
+        (date(2020, 2, 29), date(2020, 4, 12)),
+    ]:
+        assert market.assumed_publication(day) == published
+
+
+def test_a_factor_script_runs_past_the_last_factor_day_and_says_so(store):
+    """The fake library ends on 2020-10-30, two months before the end asked:
+    the later decisions reuse the last window published (issue #783)."""
+    r = run(script=LOW_BETA)
+    assert r.data.last == date(2020, 12, 31)
+    said = r.conventions["factors"]
+    assert "end of their month plus 43 days" in said
+    assert "the last value is of 2020-10-30, available from 2020-12-13" in said
+    assert "script_factors" in r.data.fingerprints
+
+
+def test_a_factor_return_is_not_read_before_its_publication(store, monkeypatch):
+    """No look-ahead: the returns of June 2018 are taken as published on
+    2018-08-12. Changing everything from June on leaves every decision before
+    that day as it was, and moves later ones."""
+    from api.app import db
+
+    cut, published_on = date(2018, 6, 1), date(2018, 8, 12)
+    before = run(script=LOW_BETA)
+    published = db.french_vintages
+
+    def revised(dataset, start, end):
+        return [
+            (d, f, v * -3.0 + 1.0 if d >= cut else v, *rest)
+            for d, f, v, *rest in published(dataset, start, end)
+        ]
+
+    monkeypatch.setattr(db, "french_vintages", revised)
+    after = run(script=LOW_BETA)
+    moved = _moved(before, after)
+    assert moved and min(moved) >= published_on
+    # Decisions were taken in between: the test is not vacuous.
+    assert any(cut < d < published_on for d in before.allocations.dates)
     assert before.data.fingerprints["script_factors"] != (
         after.data.fingerprints["script_factors"]
     )
+
+
+def test_a_revision_is_read_from_the_day_it_was_stored(store, monkeypatch):
+    """From the second vintage on, `observed_at` dates the value, and the value
+    it replaces stays the one read before."""
+    from api.app import db
+
+    stored = date(2019, 3, 9)
+    before = run(script=LOW_BETA)
+    published = db.french_vintages
+
+    def revised(dataset, start, end):
+        rows = published(dataset, start, end)
+        return rows + [
+            (d, f, v * -3.0 + 1.0, stored, False)
+            for d, f, v, *_ in rows
+            if date(2018, 6, 1) <= d < date(2019, 1, 1)
+        ]
+
+    monkeypatch.setattr(db, "french_vintages", revised)
+    moved = _moved(before, run(script=LOW_BETA))
+    assert moved and min(moved) >= stored
+
+
+def test_two_versions_stored_on_one_day_are_the_last_one(monkeypatch):
+    """The ingestion run twice on a day French revised: the engine takes one
+    value per day and availability."""
+    from api.app import db
+    from api.app.backtest import market
+
+    day, stored = date(2026, 11, 2), date(2026, 12, 12)
+    monkeypatch.setattr(
+        db,
+        "french_vintages",
+        lambda *a: [
+            (day, "Mkt-RF", 1.0, stored, False),
+            (day, "Mkt-RF", 2.0, stored, False),
+        ],
+    )
+    series = market.factor_series(["mkt_rf"], day, day)["mkt_rf"]
+    assert list(series.values) == [0.02]
+    assert list(series.available_from) == [np.datetime64(stored)]
 
 
 def test_a_trading_day_without_a_factor_return_is_named(store, monkeypatch):
@@ -190,10 +249,10 @@ def test_a_trading_day_without_a_factor_return_is_named(store, monkeypatch):
     from api.app.backtest import market
 
     hole = date(2017, 3, 15)
-    published = db.french_first_vintage
+    published = db.french_vintages
     monkeypatch.setattr(
         db,
-        "french_first_vintage",
+        "french_vintages",
         lambda *a: [row for row in published(*a) if row[0] != hole],
     )
     with pytest.raises(
@@ -457,8 +516,10 @@ def test_against_data_ingest_when_it_is_reachable():
         end=date.today().isoformat(),
         bootstrap_replications=50,
     )
-    factors = market.factor_series(["mkt_rf"], date(2015, 1, 2), date.today())
-    assert r.data.last <= factors["mkt_rf"][0][-1].astype(object)
+    # Values are read from their publication, so the run goes past the last one.
+    series = market.factor_series(["mkt_rf"], date(2015, 1, 2), date.today())["mkt_rf"]
+    assert (series.available_from > series.dates).all()
+    assert r.data.last > series.dates[-1].astype(object)
     r = run(
         script=PROFITABILITY,
         tickers=tickers,
