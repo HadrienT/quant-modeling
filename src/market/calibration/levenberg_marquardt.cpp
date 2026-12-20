@@ -101,6 +101,62 @@ namespace quantModeling::calibration
             return J;
         }
 
+        /**
+         * The damped step in the box: the minimiser of the local quadratic
+         * model g.d + d'H d / 2 over the parameters not in `fixed`, the fixed
+         * ones staying where they are. A parameter the step takes past a bound
+         * is put on that bound and the others are solved again knowing it, so
+         * that they do not compensate a move that is not made (#789). At most
+         * one solve per parameter; a single solve of the whole system when no
+         * bound is met.
+         */
+        std::vector<Real> step_in_the_box(const Eigen::MatrixXd &H, const Eigen::VectorXd &g,
+                                          const std::vector<Real> &params,
+                                          const std::vector<Real> &lower, const std::vector<Real> &upper,
+                                          std::vector<char> fixed)
+        {
+            const std::size_t n = params.size();
+            std::vector<Real> candidate = params;
+            for (;;)
+            {
+                std::vector<Eigen::Index> free;
+                Eigen::VectorXd moved = Eigen::VectorXd::Zero(static_cast<Eigen::Index>(n));
+                for (std::size_t j = 0; j < n; ++j)
+                {
+                    if (fixed[j])
+                        moved(static_cast<Eigen::Index>(j)) = candidate[j] - params[j];
+                    else
+                        free.push_back(static_cast<Eigen::Index>(j));
+                }
+                if (free.empty())
+                    return candidate;
+
+                Eigen::VectorXd delta;
+                if (free.size() == n)
+                    delta = H.ldlt().solve(-g);
+                else
+                {
+                    const Eigen::VectorXd rhs = -(g + H * moved);
+                    delta = Eigen::MatrixXd(H(free, free)).ldlt().solve(Eigen::VectorXd(rhs(free)));
+                }
+
+                bool met_a_bound = false;
+                for (std::size_t i = 0; i < free.size(); ++i)
+                {
+                    const auto j = static_cast<std::size_t>(free[i]);
+                    const Real raw = params[j] + delta(static_cast<Eigen::Index>(i));
+                    candidate[j] = clamp_to_bounds(raw, lower[j], upper[j]);
+                    if (candidate[j] != raw && std::isfinite(raw))
+                    {
+                        fixed[j] = 1;
+                        met_a_bound = true;
+                    }
+                }
+                if (!met_a_bound)
+                    return candidate;
+            }
+        }
+
     } // namespace
 
     CalibrationReport levenberg_marquardt(
@@ -153,7 +209,20 @@ namespace quantModeling::calibration
             const Eigen::MatrixXd JTJ = Jw.transpose() * Jw;
             const Eigen::VectorXd JTr = Jw.transpose() * rw;
 
-            if (JTr.lpNorm<Eigen::Infinity>() < settings.gradient_tol)
+            // A parameter on a bound that the descent direction would cross is
+            // held there for this iteration; its gradient is not zero at the
+            // constrained optimum, so convergence is read on the others
+            // (first-order conditions of a box-constrained minimum).
+            std::vector<char> held(n, 0);
+            Real projected_gradient = 0.0;
+            for (std::size_t j = 0; j < n; ++j)
+            {
+                const Real gj = JTr(static_cast<Eigen::Index>(j));
+                held[j] = (params[j] <= lower[j] && gj > 0.0) || (params[j] >= upper[j] && gj < 0.0);
+                if (!held[j])
+                    projected_gradient = std::max(projected_gradient, std::abs(gj));
+            }
+            if (projected_gradient < settings.gradient_tol)
             {
                 converged = true;
                 break;
@@ -170,16 +239,10 @@ namespace quantModeling::calibration
                 for (Eigen::Index j = 0; j < augmented.rows(); ++j)
                     augmented(j, j) += lambda * diag(j);
 
-                const Eigen::VectorXd delta = augmented.ldlt().solve(-JTr);
-
-                std::vector<Real> candidate(n);
+                const std::vector<Real> candidate = step_in_the_box(augmented, JTr, params, lower, upper, held);
                 Real step_inf = 0.0;
                 for (std::size_t j = 0; j < n; ++j)
-                {
-                    const Real raw = params[j] + delta(static_cast<Eigen::Index>(j));
-                    candidate[j] = clamp_to_bounds(raw, lower[j], upper[j]);
                     step_inf = std::max(step_inf, std::abs(candidate[j] - params[j]));
-                }
 
                 const std::vector<Real> r_candidate = objective.residuals(candidate);
                 const Real candidate_cost = weighted_cost(r_candidate, w);

@@ -116,6 +116,23 @@ def test_without_history_the_default_is_zero_and_says_so(store):
     assert names["rho_variance_rate"].source.startswith("default 0")
 
 
+def test_a_fit_that_did_not_converge_says_so(store, monkeypatch):
+    import dataclasses
+
+    from app import heston_hull_white
+
+    assert "heston_hull_white_fit" not in _codes(pricing_service.price_script(_req()))
+    real = heston_hull_white.calibrate
+    monkeypatch.setattr(
+        heston_hull_white,
+        "calibrate",
+        lambda *a: dataclasses.replace(real(*a), converged=False),
+    )
+    warning = _codes(pricing_service.price_script(_req()))["heston_hull_white_fit"]
+    assert warning.severity == "warning"
+    assert "before converging" in warning.message
+
+
 def test_the_historical_correlation_is_the_default(store, monkeypatch):
     seen = []
     monkeypatch.setattr(xva_equity, "_correlation", _history(-0.27, -0.4, -0.13, seen))

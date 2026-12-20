@@ -17,7 +17,7 @@ namespace quantModeling::calibration
         Real initial_lambda = 1e-3;
         Real lambda_up = 10.0;
         Real lambda_down = 0.1;
-        Real gradient_tol = 1e-10; ///< convergence on ||J^T W r||_inf
+        Real gradient_tol = 1e-10; ///< convergence on ||J^T W r||_inf over the parameters not held on a bound
         Real step_tol = 1e-12;     ///< convergence on ||delta params||_inf, relative to ||params||_inf
         Real cost_tol = 1e-14;     ///< convergence on relative cost decrease
         Real fd_step = 1e-6;       ///< relative step for the finite-difference Jacobian
@@ -46,12 +46,17 @@ namespace quantModeling::calibration
     /**
      * Levenberg-Marquardt on a weighted nonlinear least-squares ObjectiveFunction.
      *
-     * Box constraints are enforced by clamping every accepted step to
-     * [lower_bounds(), upper_bounds()] (projected LM). That is a simplification
-     * — a proper active-set or interior treatment would handle bounds more
-     * carefully — but it is standard practice for the parameter counts this
-     * framework targets (a handful of smile parameters per slice, not
-     * thousands), and it composes with any objective without extra machinery.
+     * Box constraints [lower_bounds(), upper_bounds()] are handled by an
+     * active set (#789). A parameter on a bound with its gradient pointing
+     * outwards is held there for the iteration and the normal equations are
+     * solved on the others; one that the step would take past a bound is put
+     * on it and the others are solved again. Convergence is read on the
+     * gradient of the parameters not held, the first-order condition of a
+     * box-constrained minimum. Clamping the free step instead (projected LM,
+     * this function until #789) leaves the other parameters compensating a
+     * move that is not made: a Heston-Hull-White fit with rho on its bound
+     * stopped at the iteration cap, 15 bp of vol away from its optimum on one
+     * quote. With no bound met the iterates are those of plain LM.
      *
      * The Jacobian is central (or forward) finite differences; there is no analytic
      * gradient path yet because nothing in the tree is differentiable end to

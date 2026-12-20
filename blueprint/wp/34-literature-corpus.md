@@ -1075,7 +1075,8 @@ point has the exact route's residuals and neglects only the gap's derivative in 
 vol is more than 0.09 bp from the exact route's own fit run to convergence, on either surface at
 rho_{v,r} = 0 and -0.29 (`TheExactFitOnTheGapIsTheFullExactFit` holds 0.2 bp on a synthetic surface missed
 by 37 bp). When the gap has not settled in six rounds the exact route's own Levenberg-Marquardt takes over:
-seen on SPY at rho_{v,r} = +0.5 only, where the stand-in's fit itself stalls on rho_{S,v}'s bound (#789).
+it was seen on SPY at rho_{v,r} = +0.5 only, where the stand-in's fit stalled on rho_{S,v}'s bound, and no
+longer since #789 ("§ #789").
 SPY's stored surface as of 2026-12-16, 104 quotes, sigma_r = 1 %: RMSE 51.89 ->
 51.86 bp at rho_{v,r} = 0 and 51.13 -> 51.11 at -0.29, kappa 3.110 -> 3.120 and 3.207 -> 3.215, the
 other parameters by under 0.1 %. AAPL: 76.84 -> 76.83 and 76.74 -> 76.72 bp. On the site's fits the gain is
@@ -1093,6 +1094,42 @@ included; before is Levenberg-Marquardt on the exact route):
 The price moves by 0.001 on 628 and 633. To time it again: `build/qm_heston_hull_white_h2 cost 18 1` (per maturity and per
 surface, every route) and `build/qm_heston_hull_white_h2 fit 18 1 <dumped surface>` (the whole
 calibration), also under `taskset -c 0,1` for the API container's two CPUs.
+
+## § #789 Bounds in Levenberg-Marquardt: an active set (2026-12-20)
+
+**Status:** *Done* for the optimiser. The issue's 0.1 bp on the exact route is missed by one case, SPY at
+rho_{v,r} = +0.5 (0.43 bp), for a reason that is not the optimiser's (below).
+
+`levenberg_marquardt()` solved for every parameter, then clamped the step to the box. With one parameter on
+its bound the others compensated a move that was not made, and the convergence test read the full gradient,
+which is not zero at a constrained optimum. Even a linear fit stopped away from its constrained minimum
+(`MeetsTheFirstOrderConditionsOfABoxConstrainedMinimum`). Now a parameter on a bound whose gradient points
+outwards is held there, the normal equations are solved on the others, a parameter the step takes past a
+bound is put on it and the others solved again, and convergence is read on the gradient of the parameters not
+held. When no bound is met the iterates are the old ones to the bit.
+
+SPY, stored surface of 2026-12-16, 104 quotes, a = 0.03, sigma_r = 1 %, rho_{S,r} = 0.2765,
+rho_{v,r} = +0.5 (the data now gives 67.9 bp where the issue reads 73.1): 101 iterations, not converged, in
+29.2 s before; 21 iterations, converged, in 4.2 s now (five processes at once in both runs), implied-vol RMSE
+67.881 -> 67.832 bp, one quote's vol moving by 21 bp. The other 29 Heston and Heston-Hull-White fits of the
+comparison (SPY, AAPL, GOOGL, MSFT, TSLA, NVDA; rho_{v,r} = -0.5, -0.29, 0, +0.5 and deterministic rates) and
+the six rough Bergomi fits are identical to the bit, and so is every slice of the production eSSVI surface.
+The raw SVI slices move (`QM_VOL_SURFACE=svi`, the rollback, and the slices eSSVI leaves out): most stop at
+their 200-iteration cap before and after, a separate matter.
+
+**100 more iterations from the returned fit**, largest move of one quote's vol in bp:
+
+| Surface | rho_{v,r} | linear stand-in | exact route |
+|---|---|---|---|
+| SPY | -0.29 / 0 / +0.5 | 0.0003 / 0.0004 / 0.003 | 0.04 / 0.07 / **0.43** |
+| AAPL | -0.29 / 0 / +0.5 | 0.001 / 0.0004 / 0.0006 | 0.08 / 0.07 / 0.08 |
+| TSLA | -0.29 / 0 / +0.5 | 0.004 / 0.004 / 0.003 | 0.06 / 0.04 / 0.04 |
+
+The stand-in's column is the optimiser alone. The exact route's is the gap's own derivative, which "§ #769"
+neglects. One Levenberg-Marquardt step on the exact route would leave 0.24 bp on the SPY case and costs 1.3
+to 2.8 s on two cores for a 6 to 7 s fit, so it is not taken.
+
+The API says so when this fit has not converged (warning `heston_hull_white_fit`); it did not before.
 
 ## § #746 item 2 The calibration against the model at SPY's fit (2026-12-19)
 
