@@ -117,16 +117,16 @@ def test_the_page_names_the_tables_a_script_reads():
     assert script.page_support(canonical) == []
 
 
-def test_a_group_and_an_unknown_universe_are_refused():
+def test_a_group_the_page_does_not_hold_and_an_unknown_universe_are_refused():
     text = (
         'strategy "x"\nuniverse russell\nschedule rebalance monthly\n'
         "signal m = momentum(lookback=12m, skip=1m)\n"
-        "score s = rank(m) within sector\n"
+        "score s = rank(m) within industry\n"
         "portfolio long_short(s, long=top 20%)\n"
     )
     reasons = script.page_support(json.loads(script.validate(text)["canonical"]))
     assert any('"russell"' in r for r in reasons)
-    assert any("sector" in r and "groups" in r for r in reasons)
+    assert any(r.startswith("industry is not a group this page reads") for r in reasons)
 
 
 # ── Factor returns (issue #734) ──────────────────────────────────────────────
@@ -499,6 +499,172 @@ def test_each_filing_gives_its_latest_period_and_annual_tables_read_10_k_only():
     assert list(assets) == [0, 1] and list(values) == [13.1, 13.1]
 
 
+# ── Sectors (issue #734) ─────────────────────────────────────────────────────
+
+
+class Sectors:
+    """`prices.sp500_sectors` for the four stocks: one row per spell, with no
+    hole, a NULL sector where the sources say nothing. AAA moves as Alphabet
+    did on the GICS revision of 2018-09-24, DDD as the REITs on that of
+    2016-09-19; BBB's SIC is unknown before its first 10-K under its CIK."""
+
+    def __init__(self):
+        rev16, rev18 = date(2016, 9, 19), date(2018, 9, 24)
+        gics0 = date(2007, 3, 6)
+        self.rows = {
+            "gics": [
+                ("AAA", gics0, rev18, "Information Technology", None),
+                ("AAA", rev18, None, "Communication Services", None),
+                ("BBB", gics0, None, "Information Technology", None),
+                ("CCC", gics0, None, "Communication Services", None),
+                ("DDD", gics0, rev16, "Financials", None),
+                ("DDD", rev16, None, "Real Estate", None),
+            ],
+            "sic": [
+                ("AAA", date(1996, 1, 2), None, "BusEq", "Softw"),
+                ("BBB", date(1996, 1, 2), date(2017, 2, 10), None, None),
+                ("BBB", date(2017, 2, 10), None, "BusEq", "Chips"),
+                ("CCC", date(1996, 1, 2), None, "Telcm", "Telcm"),
+                ("DDD", date(1996, 1, 2), None, "Money", "Banks"),
+            ],
+        }
+
+    def read(self, scheme, tickers, start, end):
+        return sorted(
+            row
+            for row in self.rows[scheme]
+            if row[0] in tickers
+            and row[1] <= end
+            and (row[2] is None or row[2] > start)
+        )
+
+
+@pytest.fixture
+def sectors(store, monkeypatch):
+    from api.app import db
+
+    fake = Sectors()
+    monkeypatch.setattr(db, "sp500_sectors", fake.read)
+    return fake
+
+
+WITHIN_SECTOR = (
+    'strategy "Momentum within sectors"\nuniverse all\n'
+    "schedule rebalance monthly\n"
+    "signal m = momentum(lookback=3m, skip=0d)\n"
+    "signal d = demean(m) within sector\n"
+    "portfolio long_short(d, long=top 2)\n"
+)
+
+
+def test_the_groups_are_a_table_of_dates_and_assets_and_follow_a_change(sectors):
+    """Alphabet left Information Technology for Communication Services on
+    2018-09-24 (the index applied the revision after the close of Friday
+    2018-09-21): the row of the 21st is the old sector, that of the 24th
+    the new one."""
+    from api.app.backtest import market
+
+    m = market.market(
+        ("AAA", "BBB", "CCC", "DDD"), date(2015, 1, 1), date(2020, 12, 31)
+    )
+    g = market.groups("sector", m)
+    assert g.codes.shape == m.close.shape and g.codes.dtype == np.int64
+    assert g.labels == (
+        "Communication Services",
+        "Financials",
+        "Information Technology",
+        "Real Estate",
+    )
+    row = {d: i for i, d in enumerate(m.dates.astype(object))}
+    label = lambda day, j: g.labels[g.codes[row[day], j]]  # noqa: E731
+    assert label(date(2018, 9, 21), 0) == "Information Technology"
+    assert label(date(2018, 9, 24), 0) == "Communication Services"
+    assert label(date(2016, 9, 16), 3) == "Financials"
+    assert label(date(2016, 9, 19), 3) == "Real Estate"
+    # A spell the sources say nothing of is in no group: -1, never the next
+    # sector carried back.
+    sic = market.groups("ff49", m)
+    assert (sic.codes[m.dates < np.datetime64("2017-02-10"), 1] == -1).all()
+    assert sic.labels[sic.codes[row[date(2017, 2, 10)], 1]] == "Chips"
+
+
+def test_a_sector_script_runs_and_says_what_it_read(sectors):
+    r = run(script=WITHIN_SECTOR)
+    said = r.conventions["groups"]
+    assert "prices.sp500_sectors" in said
+    assert "sector: the GICS sector" in said
+    assert "known on 100.0% of the days and stocks" in said
+    assert "late, never early" in said and "not shown" in said
+    assert "groups" in r.data.fingerprints
+    # BBB's SIC is unknown until 2017-02-10, inside the run.
+    r = run(script=WITHIN_SECTOR.replace("within sector", "within ff49"))
+    assert "Fama-French 49 industry" in r.conventions["groups"]
+    assert "known on 100.0%" not in r.conventions["groups"]
+
+
+def test_a_sector_change_cannot_move_a_decision_before_its_day(sectors):
+    """No look-ahead: CCC moved to Information Technology from the cut on
+    moves no decision before the cut, and moves one after."""
+    cut = date(2018, 3, 1)
+    before = run(script=WITHIN_SECTOR)
+    rows = sectors.rows["gics"]
+    sectors.rows["gics"] = [r for r in rows if r[0] != "CCC"] + [
+        ("CCC", date(2007, 3, 6), cut, "Communication Services", None),
+        ("CCC", cut, None, "Information Technology", None),
+    ]
+    after = run(script=WITHIN_SECTOR)
+    moved = _moved(before, after)
+    assert moved and min(moved) >= cut
+    assert any(d < cut for d in before.allocations.dates)
+    assert before.data.fingerprints["groups"] != after.data.fingerprints["groups"]
+
+
+def test_a_missing_classification_is_an_explicit_error(store, monkeypatch):
+    from api.app import db
+    from api.app.backtest import market
+
+    monkeypatch.setattr(db, "sp500_sectors", lambda *a: [])
+    with pytest.raises(market.MissingData, match="holds no gics classification"):
+        run(script=WITHIN_SECTOR)
+
+
+def test_the_corpus_scripts_with_groups_run_or_are_refused_by_the_engine(
+    filings, sectors
+):
+    """Acceptance of #734: each script of the engine's corpus that reads a
+    group runs on the page, or is refused for another reason with the
+    engine's located error (a short leg: short selling is not offered)."""
+    import quantbacktest as qb
+
+    with_groups = [
+        c
+        for c in qb.strategy_corpus()
+        if qb.validate_strategy(c["script"], allow_short=True, allow_borrowing=True)[
+            "ok"
+        ]
+        and script.named_groups(
+            json.loads(
+                qb.validate_strategy(
+                    c["script"], allow_short=True, allow_borrowing=True
+                )["canonical"]
+            )
+        )
+    ]
+    assert with_groups
+    ran = 0
+    for case in with_groups:
+        checked = script.validate(case["script"])
+        if not checked["ok"]:
+            assert checked["errors"][0]["line"] > 0
+            assert case["allow_short"] or case["allow_borrowing"], case["sentence"]
+            continue
+        assert script.page_support(json.loads(checked["canonical"])) == []
+        r = run(script=case["script"])
+        assert "groups" in r.conventions
+        ran += 1
+    assert ran
+
+
 def test_against_data_ingest_when_it_is_reachable():
     """Optional: the real tables, skipped without PGHOST (no database in CI)."""
     import os
@@ -530,6 +696,23 @@ def test_against_data_ingest_when_it_is_reachable():
     # Exxon tags no cost of goods sold, so no gross profit: 4 of the 5
     # (fundamentals.item_coverage: 63% of the members have the item).
     assert "4 of the 5 tickers have a filing" in r.conventions["fundamentals"]
+
+
+def test_alphabet_s_sector_against_data_ingest_when_it_is_reachable():
+    """Optional: the real `prices.sp500_sectors`, skipped without PGHOST or
+    before data-ingest's sp500-sectors source has written it."""
+    import os
+
+    if not os.getenv("PGHOST"):
+        pytest.skip("PGHOST is not set: no data-ingest database")
+    from api.app import db
+
+    rows = db.sp500_sectors("gics", ["GOOGL"], date(2018, 9, 21), date(2018, 9, 24))
+    if not rows:
+        pytest.skip("prices.sp500_sectors holds no gics row yet")
+    spells = {(r[1], r[3]) for r in rows}
+    assert (date(2018, 9, 24), "Communication Services") in spells
+    assert any(s == "Information Technology" for _, s in spells)
 
 
 def test_short_selling_is_not_offered_on_this_page():

@@ -224,13 +224,12 @@ _BEHAVIOUR = (
 
 def page_runs() -> str:
     """What this page hands the engine and what it refuses, written from the
-    page's own tables (`script.NEEDS`, `script.GROUPS`, `market.SCRIPT_*`), so
+    page's own tables (`script.NEEDS`, `market.SCRIPT_*`), so
     that the model is told exactly what `page_support` checks."""
     users = {
         table: [f"{op}()" for op, t in sorted(page.NEEDS.items()) if t == table]
         for table in set(page.NEEDS.values())
     }
-    users[page.GROUPS] = list(page.GROUP_FORMS)
     not_read = "; ".join(
         f"{table} ({', '.join(forms)})" for table, forms in sorted(users.items())
     )
@@ -242,7 +241,13 @@ def page_runs() -> str:
         "  five-factor ones smb_ff5 and hml_ff5: take every factor of a\n"
         "  regression from one model), and the figures of the SEC filings, named\n"
         f"  {', '.join(mkt.SCRIPT_FUNDAMENTALS)} (what value, market_equity and\n"
-        "  profitability read). Factor returns are read from the day French\n"
+        "  profitability read), and the sector of each stock at the time, as\n"
+        f"  groups named {', '.join(mkt.SCRIPT_GROUPS)} (`rank(x) within sector`,\n"
+        "  neutralize(x, by=sector)): sector and gics are the GICS sector, ff12\n"
+        "  and ff49 the Fama-French sectors and industries of the SIC code of\n"
+        "  each 10-K; no other group name. The overlay neutral(sector, by=sector)\n"
+        "  needs a short leg, which this page does not allow. Factor returns are\n"
+        "  read from the day French\n"
         "  published them, one to two months late: a regression window ends\n"
         "  that much before the decision.\n"
         f"  It does NOT read {not_read}, and does not allow short selling or\n"

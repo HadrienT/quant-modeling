@@ -135,7 +135,9 @@ def test_a_quote_ignores_case_and_spacing():
     assert provenance_errors(GOOD, SENTENCE.upper().replace(" ", "  ")) == []
 
 
-def test_a_table_the_page_does_not_read_is_an_error_at_its_line():
+def test_a_group_the_page_does_not_hold_is_an_error_at_its_line():
+    """Issue #734: sectors are read (`sector`, `gics`, `ff12`, `ff49`); another
+    group name is refused at the line that names it."""
     script = (
         'strategy "Value within sectors"\n'
         'universe all  # user: universe="my stocks"\n'
@@ -144,10 +146,12 @@ def test_a_table_the_page_does_not_read_is_an_error_at_its_line():
         "score s = rank(bm) within sector\n"
         "portfolio long_short(s, long=top 10%)\n"
     )
-    result = check_strategy(script, "Value within sectors on my stocks, priced today")
+    said = "Value within sectors on my stocks, priced today"
+    assert check_strategy(script, said).ok
+    result = check_strategy(script.replace("within sector", "within industry"), said)
     assert not result.ok
     (error,) = result.errors
-    assert error["line"] == 5 and "groups such as sectors" in error["message"]
+    assert error["line"] == 5 and "not a group this page reads" in error["message"]
 
 
 def test_fundamentals_and_factors_are_read_and_an_unknown_name_is_located():
@@ -174,8 +178,8 @@ def test_fundamentals_and_factors_are_read_and_an_unknown_name_is_located():
 
 
 def test_the_prompt_s_page_paragraph_is_what_page_support_checks():
-    """The list of what the page refuses is written from `script.NEEDS` and
-    `script.GROUPS`, and names every factor and fundamental the page reads:
+    """The list of what the page refuses is written from `script.NEEDS`, and
+    names every factor, fundamental and group the page reads:
     the prompt cannot promise a table the run refuses, nor hide one it reads."""
     from api.app.backtest import market as mkt
     from api.app.backtest import script as page
@@ -185,9 +189,8 @@ def test_the_prompt_s_page_paragraph_is_what_page_support_checks():
     refused = paragraph[paragraph.index("It does NOT read") :]
     for operator, table in page.NEEDS.items():
         assert f"{table} (" in refused and f"{operator}()" in refused, operator
-    assert page.GROUPS in refused
     readable = paragraph[: paragraph.index("It does NOT read")]
-    for name in (*mkt.SCRIPT_FACTORS, *mkt.SCRIPT_FUNDAMENTALS):
+    for name in (*mkt.SCRIPT_FACTORS, *mkt.SCRIPT_FUNDAMENTALS, *mkt.SCRIPT_GROUPS):
         assert name in readable, name
     for operator in (
         "factor",
