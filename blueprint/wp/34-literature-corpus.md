@@ -1071,7 +1071,8 @@ linear stand-in, then the exact route. The last stage does not run Levenberg-Mar
 whose finite-difference Jacobian costs five more surfaces per iteration. It measures the gap
 exact - stand-in per quote, refits the stand-in plus that gap, and measures the gap again until no quote's
 moved by more than 0.001 bp: one or two rounds on SPY and AAPL, so two or three exact surfaces. The fixed
-point has the exact route's residuals and neglects only the gap's derivative in the parameters: no quote's
+point has the exact route's residuals and neglected only the gap's derivative in the parameters (added since,
+"§ #789"): no quote's
 vol is more than 0.09 bp from the exact route's own fit run to convergence, on either surface at
 rho_{v,r} = 0 and -0.29 (`TheExactFitOnTheGapIsTheFullExactFit` holds 0.2 bp on a synthetic surface missed
 by 37 bp). When the gap has not settled in six rounds the exact route's own Levenberg-Marquardt takes over:
@@ -1097,8 +1098,7 @@ calibration), also under `taskset -c 0,1` for the API container's two CPUs.
 
 ## § #789 Bounds in Levenberg-Marquardt: an active set (2026-12-20)
 
-**Status:** *Done* for the optimiser. The issue's 0.1 bp on the exact route is missed by one case, SPY at
-rho_{v,r} = +0.5 (0.43 bp), for a reason that is not the optimiser's (below).
+**Status:** *Done*: the optimiser (#795), then the gap's slope in the exact stage, which closes the issue's 0.1 bp.
 
 `levenberg_marquardt()` solved for every parameter, then clamped the step to the box. With one parameter on
 its bound the others compensated a move that was not made, and the convergence test read the full gradient,
@@ -1117,17 +1117,23 @@ the six rough Bergomi fits are identical to the bit, and so is every slice of th
 The raw SVI slices move (`QM_VOL_SURFACE=svi`, the rollback, and the slices eSSVI leaves out): most stop at
 their 200-iteration cap before and after, a separate matter.
 
-**100 more iterations from the returned fit**, largest move of one quote's vol in bp:
+**The exact stage.** The optimiser is within 0.004 bp of the stand-in's own optimum, but the exact route's fit
+was still 0.43 bp from its own on SPY at rho_{v,r} = +0.5: "§ #769" held the gap exact - stand-in constant
+during a refit, and the gradient then misses slope(gap)^T r, large where the residuals r are (72 bp there) and
+felt where the valley is flat. The gap is now linear in the parameters. Its slope is measured once, at the
+stand-in's optimum, by one-sided differences of 1 % on the PDE's coarser grid without Richardson (a fifth of the
+cells x steps): it corrects a correction. Largest move of one quote's vol to the exact route's own converged
+fit, in bp:
 
-| Surface | rho_{v,r} | linear stand-in | exact route |
-|---|---|---|---|
-| SPY | -0.29 / 0 / +0.5 | 0.0003 / 0.0004 / 0.003 | 0.04 / 0.07 / **0.43** |
-| AAPL | -0.29 / 0 / +0.5 | 0.001 / 0.0004 / 0.0006 | 0.08 / 0.07 / 0.08 |
-| TSLA | -0.29 / 0 / +0.5 | 0.004 / 0.004 / 0.003 | 0.06 / 0.04 / 0.04 |
+| Surface | rho_{v,r} | gap constant | slope, full grid | **slope, coarse grid** |
+|---|---|---|---|---|
+| SPY | -0.5 / -0.29 / 0 / +0.5 | 0.016 / 0.034 / 0.066 / 0.430 | 0.002 / 0.004 / 0.006 / 0.007 | 0.004 / 0.005 / 0.011 / 0.014 |
+| AAPL | same | 0.086 / 0.077 / 0.070 / 0.078 | 0.001 / 0.003 / 0.001 / 0.001 | 0.004 / 0.004 / 0.005 / 0.006 |
+| TSLA | same | 0.073 / 0.061 / 0.048 / 0.036 | 0.005 / 0.006 / 0.004 / 0.001 | 0.005 / 0.004 / 0.006 / 0.004 |
 
-The stand-in's column is the optimiser alone. The exact route's is the gap's own derivative, which "§ #769"
-neglects. One Levenberg-Marquardt step on the exact route would leave 0.24 bp on the SPY case and costs 1.3
-to 2.8 s on two cores for a 6 to 7 s fit, so it is not taken.
+Bumps of 0.1 % to 3 % keep every case under 0.032 bp; at 10 % the worst is 0.064. On SPY the refitted gap is the
+predicted one to 0.001 bp at the first round, so the slope mostly pays for itself. Whole calibration on two
+cores, range of three runs: SPY 6.1-7.8 s before, 6.1-7.6 s after; AAPL 3.4-3.9 s before, 3.6-4.1 s after.
 
 The API says so when this fit has not converged (warning `heston_hull_white_fit`); it did not before.
 

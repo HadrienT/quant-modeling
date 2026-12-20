@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/analytic/heston_cos.hpp"
+#include "quantModeling/engines/analytic/heston_hull_white_exact.hpp"
 #include "quantModeling/engines/analytic/heston_hull_white_h1.hpp"
 #include "quantModeling/market/calibration/levenberg_marquardt.hpp"
 #include "quantModeling/market/calibration/objective_function.hpp"
@@ -48,10 +49,12 @@ namespace quantModeling
         /// route rates.approximation names (heston_hull_white_h1.hpp) on the same forward
         /// and discount factor; rho_{S,v} is then bounded to the interval
         /// that keeps the (S, v, r) correlation matrix positive semi-definite.
+        /// `pde`: the grid of the exact route.
         HestonSurfaceObjective(std::vector<HestonCalibrationQuote> quotes, Real spot,
                                Real rate, Real dividend,
                                const HestonCOSSettings &cos = {},
-                               std::optional<HullWhiteRatesForEquity> rates = std::nullopt);
+                               std::optional<HullWhiteRatesForEquity> rates = std::nullopt,
+                               const HestonHullWhitePdeSettings &pde = {});
 
         std::size_t num_params() const override { return 5; }
         std::size_t num_residuals() const override { return n_quotes_; }
@@ -97,6 +100,7 @@ namespace quantModeling
         std::size_t n_quotes_;
         HestonCOSSettings cos_;
         std::optional<HullWhiteRatesForEquity> rates_;
+        HestonHullWhitePdeSettings pde_;
     };
 
     struct HestonCalibration
@@ -154,7 +158,8 @@ namespace quantModeling
      * The multi-start search runs on H1-HW at rho_{v,r} = 0 and
      * Levenberg-Marquardt polishes its winner on the linear stand-in, then,
      * with rates.approximation = Exact (the default), on the stand-in plus
-     * its measured gap to the exact route, until that gap stops moving: the
+     * its gap to the exact route, measured with its slope in the parameters,
+     * until the gap is the one predicted: the
      * exact route prices every quote of the result. With H1Linear it stops at the
      * stand-in. The report's iterations and wall time cover every stage.
      */
