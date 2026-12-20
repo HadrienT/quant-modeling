@@ -169,17 +169,22 @@ namespace quantModeling
 
     TEST(HestonHullWhiteH1, TheExactFitOnTheGapIsTheFullExactFit)
     {
-        // Issue 769: the exact stage refits the linear stand-in plus its
-        // measured gap to the exact route. Its fixed point neglects the gap's
-        // derivative in the parameters, which costs nothing on a surface the
-        // model fits (the test above) but could on one it does not: here a
-        // smile the five parameters miss by tens of bp, as they do a real
-        // one. Against Levenberg-Marquardt run on the exact route itself to
-        // convergence, no vol of the fit moves by more than 0.2 bp (0.04 to
-        // 0.09 measured on SPY's and AAPL's stored surfaces of 2026-12-16,
-        // WP 34 "§ #769"; the fit's own acceptance is 1 bp).
+        // Issue 769: the exact stage refits the linear stand-in plus its gap
+        // to the exact route, measured with its slope in the parameters (#789).
+        // Held constant, the gap leaves the fit off the exact route's optimum
+        // where the model misses the surface: here a smile the five
+        // parameters miss by tens of bp, as they do a real one. Against
+        // Levenberg-Marquardt run on the exact route itself to convergence,
+        // no vol of the fit moves by more than the issue's 0.1 bp, and 0.02
+        // away from rho_{v,r} = +0.5, whose valley is flatter. Measured here:
+        // under 0.002 and 0.045 bp; 0.07, 0.05 and 0.21 with the gap held
+        // constant. On stored surfaces: WP 34 "§ #789".
         const double spot = 100.0, rate = 0.045, dividend = 0.01;
-        for (const double rho_variance : {0.0, -0.29})
+        struct Case
+        {
+            double rho_variance, tolerance_bp;
+        };
+        for (const auto [rho_variance, tolerance_bp] : {Case{0.0, 0.02}, Case{-0.29, 0.02}, Case{0.5, 0.1}})
         {
             const HullWhiteRatesForEquity rates{0.03, 0.01, 0.28, rho_variance};
             const HestonParams shape{0.048, 3.1, 0.058, 1.1, -0.74};
@@ -200,6 +205,8 @@ namespace quantModeling
             auto settings = heston_lm_settings();
             settings.cost_tol = 1e-13;
             settings.gradient_tol = 1e-12;
+            settings.central_differences = true;
+            settings.fd_step = 1e-5;
             const auto full = calibration::levenberg_marquardt(exact, HestonSurfaceObjective::pack(fit.params), settings);
             const auto best = exact.implied_vol_errors(HestonSurfaceObjective::unpack(full.params));
             // The vols reported are the exact route's at the parameters returned.
@@ -213,7 +220,7 @@ namespace quantModeling
             std::cout << "[hhw] rho_vr " << rho_variance << ": rmse " << 1e4 * fit.iv_rmse << " bp, " << fit.report.iterations
                       << " iterations; largest move to the full exact fit " << moved << " bp\n";
             EXPECT_GT(1e4 * fit.iv_rmse, 10.0);
-            EXPECT_LT(moved, 0.2);
+            EXPECT_LT(moved, tolerance_bp);
         }
     }
 
