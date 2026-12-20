@@ -698,7 +698,11 @@ namespace quantModeling
     // hazard. Held to the CPU engine (itself held to xva_report() at 1e-9,
     // ExposureProgram.TheWrongWayRiskOfTheNettingSetIsThatOfTheReport) at
     // the price tolerance; the same bits on one launch or several, one card
-    // or two, and from one run to the next.
+    // or two, and from one run to the next. #781: the errors carry the
+    // calibration's noise (its backward pass on the device, the multipliers
+    // folded over every card), and without a CSA each trade's Euler share
+    // of the wrong-way CVA, both as on the CPU; without the noise, the
+    // plain errors.
     TEST_F(GpuExposureTest, TheWrongWayRiskOnTheDeviceIsTheCpus)
     {
         const HullWhiteCurveModel m = model();
@@ -711,17 +715,23 @@ namespace quantModeling
             bool collateralised;
             MarginPeriodCashflows cashflows;
             Real b;
+            bool noise;
         };
-        for (const Case c : {Case{false, MarginPeriodCashflows::Paid, 2e-6}, Case{false, MarginPeriodCashflows::Paid, -1e-6},
-                             Case{true, MarginPeriodCashflows::Paid, 2e-6},
-                             Case{true, MarginPeriodCashflows::OnlyBankPays, 4e-6},
-                             Case{true, MarginPeriodCashflows::Withheld, 0.0}})
+        for (const Case c : {Case{false, MarginPeriodCashflows::Paid, 2e-6, true},
+                             Case{false, MarginPeriodCashflows::Paid, 2e-6, false},
+                             Case{false, MarginPeriodCashflows::Paid, -1e-6, true},
+                             Case{false, MarginPeriodCashflows::Paid, 0.0, true},
+                             Case{true, MarginPeriodCashflows::Paid, 2e-6, true},
+                             Case{true, MarginPeriodCashflows::OnlyBankPays, 4e-6, true},
+                             Case{true, MarginPeriodCashflows::Withheld, 0.0, true}})
         {
             NettingSetRequest r = request(c.collateralised, c.cashflows);
             r.trades = {0, 2, 3, 1};
             r.contributions = true;
             r.wrong_way = wrong_way(c.b);
-            const std::string what = std::string(c.collateralised ? "CSA" : "no CSA") + ", b = " + std::to_string(c.b);
+            r.wrong_way->hazard_noise_in_errors = c.noise;
+            const std::string what = std::string(c.collateralised ? "CSA" : "no CSA") + ", b = " + std::to_string(c.b) +
+                                     (c.noise ? "" : ", no noise");
             const NettingSetExposure cpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), r);
             ExposureSimulationSettings launches = settings(paths, ComputeDevice::Gpu);
             launches.gpu_blocks_per_launch = 1; // several launches
@@ -743,11 +753,26 @@ namespace quantModeling
                 EXPECT_NEAR(g.incremental_cva, e.incremental_cva, rel * scale) << what << ", trade " << j;
                 EXPECT_NEAR(g.standalone_cva_error, e.standalone_cva_error, rel * scale) << what << ", trade " << j;
                 EXPECT_NEAR(g.incremental_cva_error, e.incremental_cva_error, rel * scale) << what << ", trade " << j;
-                if (c.b != 0.0 || c.collateralised)
+                if (c.collateralised)
                 {
                     EXPECT_TRUE(std::isnan(g.marginal_cva)) << what;
                 }
+                else
+                {
+                    EXPECT_NEAR(g.marginal_cva, e.marginal_cva, rel * scale) << what << ", trade " << j;
+                    EXPECT_NEAR(g.marginal_cva_error, e.marginal_cva_error, rel * scale) << what << ", trade " << j;
+                }
             }
+            if (!c.collateralised)
+            {
+                // The shares add up to the netting set's wrong-way CVA.
+                Real total = 0.0;
+                for (const TradeContribution &g : gpu.contributions)
+                    total += g.marginal_cva;
+                EXPECT_NEAR(total, gpu.wrong_way_positive.value, 1e-12 * scale) << what;
+            }
+            std::printf("[ wrong-way ] %s: CVA error card %.17g, CPU %.17g\n", what.c_str(),
+                        gpu.wrong_way_positive.error, cpu.wrong_way_positive.error);
             // a(t) is no price: the CPU's bisection stops within 1e-13 of the
             // root of its sum over the paths, Newton on the root of the
             // device's sum, summed in another order. Their gap is the
@@ -780,12 +805,22 @@ namespace quantModeling
                 EXPECT_EQ(other.wrong_way_positive.value, gpu.wrong_way_positive.value) << what;
                 EXPECT_EQ(other.wrong_way_positive.error, gpu.wrong_way_positive.error) << what;
                 EXPECT_EQ(other.wrong_way_negative.value, gpu.wrong_way_negative.value) << what;
+                EXPECT_EQ(other.wrong_way_negative.error, gpu.wrong_way_negative.error) << what;
                 EXPECT_EQ(other.wrong_way_a, gpu.wrong_way_a) << what;
                 ASSERT_EQ(other.contributions.size(), gpu.contributions.size());
                 for (std::size_t j = 0; j < gpu.contributions.size(); ++j)
                 {
-                    EXPECT_EQ(other.contributions[j].standalone_cva, gpu.contributions[j].standalone_cva) << what;
-                    EXPECT_EQ(other.contributions[j].incremental_cva, gpu.contributions[j].incremental_cva) << what;
+                    const TradeContribution &o = other.contributions[j], &g = gpu.contributions[j];
+                    EXPECT_EQ(o.standalone_cva, g.standalone_cva) << what;
+                    EXPECT_EQ(o.incremental_cva, g.incremental_cva) << what;
+                    EXPECT_EQ(o.standalone_cva_error, g.standalone_cva_error) << what;
+                    EXPECT_EQ(o.incremental_cva_error, g.incremental_cva_error) << what;
+                    EXPECT_EQ(std::isnan(o.marginal_cva), std::isnan(g.marginal_cva)) << what;
+                    if (!std::isnan(g.marginal_cva))
+                    {
+                        EXPECT_EQ(o.marginal_cva, g.marginal_cva) << what;
+                        EXPECT_EQ(o.marginal_cva_error, g.marginal_cva_error) << what;
+                    }
                 }
             };
             same_bits(engine.simulate_netting_set(launches, r));
