@@ -20,13 +20,14 @@ scripts are checked with both off, so the engine refuses a short leg with its
 position.
 
 Factors are published late: French's library is rebuilt about once a month,
-one to two months behind. Every regression window through a day without a
-factor value is undefined, so the run ends on the last day the factors cover
-and the response says so (`conventions["factors"]`). The engine reads a
-factor return on its own day, as it reads a close. It can also take the date
-each value was published (quant-backtest#68), but `factors.french_daily` was
-first loaded in October 2026 with a century of history: what to assume before
-that is open (issue #783).
+one to two months behind. Each value is handed over with the day it became
+available (quant-backtest#68), and a decision only reads those available on its
+day: a regression window ends one to two months earlier, and the decisions after
+the last value stored reuse the last window, which the response says
+(`conventions["factors"]`). `factors.french_daily` was first loaded in October
+2026 with a century of history: the values of that load are taken as published
+at the end of their month plus 43 days (`market.assumed_publication`, issue
+#783).
 """
 
 from __future__ import annotations
@@ -84,6 +85,10 @@ FUNDAMENTAL_CALLS: dict[str, Any] = {
     "value": ("book_equity", "shares_outstanding"),
     "profitability": ("gross_profit", "total_assets"),
 }
+
+#: How much earlier a script with factors is read: the oldest the last value
+#: available can be on a day, a whole month and the publication lag.
+FACTOR_WARM_UP = timedelta(days=31 + mkt.FACTOR_PUBLICATION_LAG_DAYS)
 
 #: The script's own limit (contract §5: at most 64 KiB).
 MAX_SCRIPT = 65_536
@@ -243,7 +248,7 @@ class _ScriptTables:
     fingerprints (named in the `backtest.run` replay when revised) and what
     the response says of them."""
 
-    factors: dict[str, np.ndarray]
+    factors: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]
     fundamentals: dict[str, mkt.Events]
     fingerprints: dict[str, str]
     conventions: dict[str, str]
@@ -251,34 +256,31 @@ class _ScriptTables:
     @staticmethod
     def read(
         market: mkt.Market,
-        factors: dict[str, tuple[np.ndarray, np.ndarray]],
+        factors: dict[str, mkt.FactorSeries],
         fundamental_names: set[str],
-        asked_end: date,
-        factor_end: date,
     ) -> "_ScriptTables":
-        on_days = {
-            name: mkt.on_dates(name, series, market.dates)
-            for name, series in sorted(factors.items())
-        }
+        for name, series in sorted(factors.items()):
+            mkt.check_no_hole(name, series, market.dates)
+        factor_tables = {n: series.table for n, series in sorted(factors.items())}
         fingerprints: dict[str, str] = {}
         conventions: dict[str, str] = {}
-        if on_days:
+        if factor_tables:
             fingerprints["script_factors"] = qb.fingerprint(
-                np.column_stack(list(on_days.values()))
+                *(
+                    array
+                    for dates, values, available in factor_tables.values()
+                    for array in (dates, available, values)
+                )
             )
             conventions["factors"] = (
-                f"Factor returns ({', '.join(on_days)}) from Kenneth French's daily "
-                "library, first version stored of each day, in decimals. A factor "
-                "return is read on its own day, as a close is; French publishes "
-                "his library about once a month, one to two months behind, so "
-                "these values were made public later (issue #783)."
-                + (
-                    f" They end on {factor_end}: the run ends there, not on "
-                    f"{asked_end} as asked, since a regression window through a "
-                    "day without a factor value is undefined."
-                    if factor_end < asked_end
-                    else ""
-                )
+                f"Factor returns ({', '.join(factor_tables)}) from Kenneth French's "
+                "daily library, in decimals, every version stored. French publishes "
+                "a month at a time, one to two months behind, and a decision only "
+                "reads the values available on its day. Assumption: the values of "
+                "our first load (October 2026, with the history since 1926) are "
+                "taken as published at the end of their month plus "
+                f"{mkt.FACTOR_PUBLICATION_LAG_DAYS} days, the longest lag measured; "
+                "later ones from the day they were stored."
             )
         tables: dict[str, mkt.Events] = {}
         if fundamental_names:
@@ -305,7 +307,7 @@ class _ScriptTables:
                 "in 2009 and cover today's S&P 500 members only (data-ingest#60): "
                 "a fundamental signal on them carries a survivorship bias."
             )
-        return _ScriptTables(on_days, tables, fingerprints, conventions)
+        return _ScriptTables(factor_tables, tables, fingerprints, conventions)
 
 
 def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
@@ -329,18 +331,13 @@ def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
         )
     first = _first(req.start, checked["warm_up"])
     factor_names, fundamental_names = named_tables(canonical)
-    end = req.end
+    if factor_names:
+        # A regression's window ends on the last value published by then.
+        first -= FACTOR_WARM_UP
     factors = mkt.factor_series(sorted(factor_names), first, req.end)
-    if factors:
-        end = min(req.end, min(days[-1] for days, _ in factors.values()).astype(object))
-        if end <= req.start:
-            raise mkt.MissingData(
-                f"The factor returns end on {end}, before the start {req.start}: "
-                "French's library is published one to two months late."
-            )
-    inputs = engine.read_from(first, req.start, end, universe, req.tickers)
+    inputs = engine.read_from(first, req.start, req.end, universe, req.tickers)
     market = inputs.market
-    extra = _ScriptTables.read(market, factors, fundamental_names, req.end, end)
+    extra = _ScriptTables.read(market, factors, fundamental_names)
     inputs = dataclasses.replace(
         inputs, fingerprints={**inputs.fingerprints, **extra.fingerprints}
     )
@@ -359,6 +356,12 @@ def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
         allow_borrowing=ALLOW_BORROWING,
         **tables,
     )
+    if "factors" in extra.conventions:
+        # The engine's own sentence says the last value read and from when the
+        # regressions are stale.
+        extra.conventions[
+            "factors"
+        ] += f" In the engine's words: {result['conventions']['factors']}."
     result["conventions"] = {**result["conventions"], **extra.conventions}
     response = engine.respond(req, inputs, benchmark, benchmark_print, result, began)
     first_decision = result.get("first_decision")

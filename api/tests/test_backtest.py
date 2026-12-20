@@ -90,6 +90,13 @@ class Store:
             for name in names
         ]
 
+    def french_vintages(self, dataset, start, end):
+        """The same values, all of the first load."""
+        return [
+            (day, name, value, date(2026, 10, 11), True)
+            for day, name, value in self.french(dataset, start, end)
+        ]
+
     @staticmethod
     def _calendar(start, end):
         return [start + timedelta(days=i) for i in range((end - start).days + 1)]
@@ -103,6 +110,7 @@ def store(monkeypatch):
     monkeypatch.setattr(db, "splits", lambda tickers, start, end: [])
     monkeypatch.setattr(db, "fred_first_vintage", fake.fred)
     monkeypatch.setattr(db, "french_first_vintage", fake.french)
+    monkeypatch.setattr(db, "french_vintages", fake.french_vintages)
     market._markets._store.clear()
     yield fake
     market._markets._store.clear()
