@@ -145,8 +145,110 @@ namespace quantModeling::calibration
         const auto report = levenberg_marquardt(fit, {1.0});
 
         ASSERT_EQ(report.params.size(), 1u);
-        EXPECT_LE(report.params[0], 5.0 + 1e-9);
-        EXPECT_GE(report.params[0], 1e-4 - 1e-9);
+        EXPECT_EQ(report.params[0], 5.0);
+        EXPECT_TRUE(report.converged);
+    }
+
+    // ── #789: bounds met by the optimum ────────────────────────────────────
+    namespace
+    {
+        /// y = p0 + p1 x + p2 x^2 on [0, 1], strongly correlated columns, in a
+        /// box: a convex problem, so the first-order conditions identify its
+        /// one minimum.
+        struct BoxedQuadraticFit final : public ObjectiveFunction
+        {
+            std::vector<Real> x, y, lo, hi;
+
+            BoxedQuadraticFit(std::vector<Real> lower, std::vector<Real> upper)
+                : lo(std::move(lower)), hi(std::move(upper))
+            {
+                for (int i = 0; i <= 20; ++i)
+                {
+                    const Real xi = 0.05 * static_cast<Real>(i);
+                    x.push_back(xi);
+                    y.push_back(1.0 - 2.0 * xi + 3.0 * xi * xi + 0.02 * std::sin(9.0 * xi));
+                }
+            }
+            std::size_t num_params() const override { return 3; }
+            std::size_t num_residuals() const override { return x.size(); }
+            std::vector<Real> residuals(const std::vector<Real> &p) const override
+            {
+                std::vector<Real> r(x.size());
+                for (std::size_t i = 0; i < x.size(); ++i)
+                    r[i] = p[0] + p[1] * x[i] + p[2] * x[i] * x[i] - y[i];
+                return r;
+            }
+            std::vector<Real> jacobian(const std::vector<Real> &) const override
+            {
+                std::vector<Real> J;
+                for (const Real xi : x)
+                    J.insert(J.end(), {1.0, xi, xi * xi});
+                return J;
+            }
+            std::vector<Real> lower_bounds() const override { return lo; }
+            std::vector<Real> upper_bounds() const override { return hi; }
+
+            /// J^T r, the gradient of half the cost.
+            std::vector<Real> gradient(const std::vector<Real> &p) const
+            {
+                const std::vector<Real> r = residuals(p);
+                std::vector<Real> g(3, 0.0);
+                for (std::size_t i = 0; i < x.size(); ++i)
+                {
+                    g[0] += r[i];
+                    g[1] += r[i] * x[i];
+                    g[2] += r[i] * x[i] * x[i];
+                }
+                return g;
+            }
+        };
+    } // namespace
+
+    TEST(LevenbergMarquardt, MeetsTheFirstOrderConditionsOfABoxConstrainedMinimum)
+    {
+        constexpr Real inf = 1e9;
+        struct Case
+        {
+            std::vector<Real> lower, upper, start;
+            std::size_t on_a_bound;
+        };
+        // The free optimum is near (1, -2, 3).
+        const std::vector<Case> cases = {
+            {{-inf, -inf, -inf}, {inf, inf, 2.0}, {0.0, 0.0, 0.0}, 1},
+            {{-inf, -inf, -inf}, {inf, inf, 2.0}, {0.0, 0.0, 2.0}, 1},  // starts on the bound
+            {{-inf, -1.0, -inf}, {inf, inf, inf}, {5.0, 5.0, -5.0}, 1}, // a lower bound
+            {{-inf, -1.0, -inf}, {0.5, inf, inf}, {0.0, 0.0, 0.0}, 1},  // only the second bound is met
+            {{-inf, -inf, -inf}, {0.5, -1.0, inf}, {0.0, -3.0, 0.0}, 2},
+            {{-inf, -2.5, -inf}, {inf, inf, 4.0}, {0.0, -2.5, 4.0}, 0}, // starts on two bounds, leaves both
+        };
+        for (std::size_t c = 0; c < cases.size(); ++c)
+        {
+            SCOPED_TRACE(c);
+            const BoxedQuadraticFit fit(cases[c].lower, cases[c].upper);
+            const CalibrationReport r = levenberg_marquardt(fit, cases[c].start);
+            EXPECT_TRUE(r.converged);
+            // Linear residuals: a handful of damped Newton steps, bounds or not.
+            EXPECT_LE(r.iterations, 15u);
+            const std::vector<Real> g = fit.gradient(r.params);
+            std::size_t on_a_bound = 0;
+            for (std::size_t j = 0; j < 3; ++j)
+            {
+                SCOPED_TRACE(j);
+                if (r.params[j] == cases[c].lower[j])
+                {
+                    ++on_a_bound;
+                    EXPECT_GT(g[j], 0.0);
+                }
+                else if (r.params[j] == cases[c].upper[j])
+                {
+                    ++on_a_bound;
+                    EXPECT_LT(g[j], 0.0);
+                }
+                else
+                    EXPECT_NEAR(g[j], 0.0, 1e-7);
+            }
+            EXPECT_EQ(on_a_bound, cases[c].on_a_bound);
+        }
     }
 
     TEST(LevenbergMarquardt, ReducesCostFromABadInitialGuess)

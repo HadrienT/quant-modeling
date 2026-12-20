@@ -240,6 +240,10 @@ namespace quantModeling
         const CorrelationInterval band = spot_variance_correlation_interval(0.8, 0.6);
         EXPECT_GE(fit.params.rho, band.lo);
         EXPECT_LE(fit.params.rho, band.hi);
+        // On the edge (the bound is 1e-3 inside the band), and at an optimum
+        // there: the fit ends by its tolerance, not by the cap (#789).
+        EXPECT_NEAR(fit.params.rho, band.lo, 1.1e-3);
+        EXPECT_TRUE(fit.report.converged);
         EXPECT_THROW(calibrate_heston_hull_white(quotes, spot, rate, dividend, {0.05, 0.01, 1.0, 0.0}), InvalidInput);
     }
 

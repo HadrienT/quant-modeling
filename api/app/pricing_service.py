@@ -2992,6 +2992,18 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
         raise ValueError(
             f"model='heston_hull_white' cannot be calibrated: {exc}"
         ) from exc
+    if not fit.converged:
+        warnings.append(
+            {
+                "code": "heston_hull_white_fit",
+                "severity": "warning",
+                "message": (
+                    f"The Heston-Hull-White fit to the {market.ticker} surface stopped "
+                    "before converging: its parameters, and the price, could still "
+                    "move with more iterations."
+                ),
+            }
+        )
     hw_params = {**hw_params, "rho": rho_sr, "rho_variance": rho_vr}
     if rates_fit is not None and rates_fit.calibrated:
         rates_source = (

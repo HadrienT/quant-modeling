@@ -91,6 +91,8 @@ class HestonHullWhiteFit:
     iv_worst: float
     n_quotes: int
     n_maturities: int
+    #: False: the optimiser stopped at its iteration cap, not at an optimum.
+    converged: bool
     feller: bool
     mean_reversion: float
     sigma: float
@@ -245,6 +247,7 @@ def _calibrate(
         iv_worst=float(fit["iv_worst"]),
         n_quotes=int(fit["n_quotes"]),
         n_maturities=int(fit["n_maturities"]),
+        converged=bool(fit["converged"]),
         feller=bool(fit["feller"]),
         mean_reversion=a,
         sigma=sigma,
