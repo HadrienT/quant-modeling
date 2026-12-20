@@ -9,15 +9,21 @@ methods; the response is the strategy route's, plus the script's identity
 
 What the page hands the engine: prices as quoted, dividends and splits, the
 cash rate, the S&P 500 membership at each date, and, when the script names
-them (issue #734), Kenneth French's daily factor returns and the figures of
-the 10-K and 10-Q filings (`market.SCRIPT_FACTORS`, `market.SCRIPT_FUNDAMENTALS`).
-Groups such as sectors and futures curves are not read: data-ingest holds no
-sector classification (data-ingest#89) and no margin history for its futures
-(data-ingest#64). A script that needs them is refused before it runs, with
-what it needs, by `page_support`. Short selling and borrowing are not offered
-on this page either (the borrow rate is the maintainer's choice, #734):
-scripts are checked with both off, so the engine refuses a short leg with its
-position.
+them (issue #734), Kenneth French's daily factor returns, the figures of the
+10-K and 10-Q filings and the sector of each stock at the time
+(`market.SCRIPT_FACTORS`, `market.SCRIPT_FUNDAMENTALS`, `market.SCRIPT_GROUPS`:
+`sector` is the GICS sector, `ff12` and `ff49` the Fama-French sectors and
+industries of the SIC code of each 10-K). Futures curves are not read:
+data-ingest holds no margin history for its futures (data-ingest#64). A script
+that needs them, or names a group the page does not hold, is refused before it
+runs, with what it needs, by `page_support`. Short selling and borrowing are
+not offered on this page either (a real borrow-fee source first, decision of
+2026-12-17 on #734, data-ingest#91): scripts are checked with both off, so the
+engine refuses a short leg with its position.
+
+Sectors are point in time: a decision reads the classification in force at its
+day's close (quant-backtest#69), from data-ingest's spells, which date a change
+late, never early (`conventions["groups"]`).
 
 Factors are published late: French's library is rebuilt about once a month,
 one to two months behind. Each value is handed over with the day it became
@@ -64,13 +70,6 @@ WHY = {
     "history (data-ingest#64)",
     "named universes": "only sp500_members and all are read",
 }
-#: What groups (`within sector`, `neutral(sector)`, `neutralize(x, by=...)`)
-#: need: no group but the universe is read.
-GROUPS = "groups such as sectors"
-#: How a script names a group, as the assistant's prompt shows them.
-GROUP_FORMS = ("`within sector`", "neutral(sector)", "neutralize(x, by=sector)")
-WHY[GROUPS] = "the database holds no sector classification (data-ingest#89)"
-
 #: Operators that read factor returns, and the argument that names them.
 FACTOR_CALLS = {
     "factor": "name",
@@ -118,6 +117,16 @@ def _strings(node: Any) -> list[str]:
     return []
 
 
+def named_groups(canonical: dict) -> set[str]:
+    """The groups the script reads (`within`, `neutral(sector, by=...)`,
+    `neutralize(x, by=...)`), by name; the universe is not one."""
+    return {
+        node["group"]
+        for node in _nodes(canonical)
+        if isinstance(node.get("group"), str) and node["group"] != "universe"
+    }
+
+
 def named_tables(canonical: dict) -> tuple[set[str], set[str]]:
     """The factors and the fundamentals the script reads, by name."""
     factors: set[str] = set()
@@ -155,9 +164,6 @@ def page_support(canonical: dict) -> list[str]:
         call = node.get("call")
         if call in NEEDS:
             missing.setdefault(NEEDS[call], set()).add(f"{call}()")
-        group = node.get("group")
-        if isinstance(group, str) and group != "universe":
-            missing.setdefault(GROUPS, set()).add(group)
     for table, users in sorted(missing.items()):
         reasons.append(
             f"{', '.join(sorted(users))} needs {table}, which this page does not "
@@ -175,6 +181,13 @@ def page_support(canonical: dict) -> list[str]:
         reasons.append(
             f"{', '.join(unknown)} is not a fundamental this page reads: the "
             f"fundamentals are {', '.join(mkt.SCRIPT_FUNDAMENTALS)}"
+        )
+    unknown = sorted(named_groups(canonical) - set(mkt.SCRIPT_GROUPS))
+    if unknown:
+        reasons.append(
+            f"{', '.join(unknown)} is not a group this page reads: the groups "
+            "are sector (GICS, also named gics), ff12 and ff49 (the Fama-French "
+            "sectors and industries of the SIC code of each 10-K)"
         )
     portfolio = canonical.get("portfolio", {}).get("call")
     if universe == "sp500_members" and portfolio in s.SP500_REFUSED_METHODS:
@@ -250,15 +263,18 @@ class _ScriptTables:
 
     factors: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]
     fundamentals: dict[str, mkt.Events]
+    groups: dict[str, np.ndarray]
     fingerprints: dict[str, str]
     conventions: dict[str, str]
 
     @staticmethod
     def read(
-        market: mkt.Market,
+        inputs: engine._Inputs,
         factors: dict[str, mkt.FactorSeries],
         fundamental_names: set[str],
+        group_names: set[str],
     ) -> "_ScriptTables":
+        market = inputs.market
         for name, series in sorted(factors.items()):
             mkt.check_no_hole(name, series, market.dates)
         factor_tables = {n: series.table for n, series in sorted(factors.items())}
@@ -307,7 +323,81 @@ class _ScriptTables:
                 "in 2009 and cover today's S&P 500 members only (data-ingest#60): "
                 "a fundamental signal on them carries a survivorship bias."
             )
-        return _ScriptTables(factor_tables, tables, fingerprints, conventions)
+        groups = {name: mkt.groups(name, market) for name in sorted(group_names)}
+        if groups:
+            fingerprints["groups"] = qb.fingerprint(
+                *(
+                    array
+                    for g in groups.values()
+                    for array in (g.codes, np.array(g.labels, dtype=str))
+                )
+            )
+            conventions["groups"] = _groups_convention(inputs, groups)
+        return _ScriptTables(
+            factor_tables,
+            tables,
+            {name: g.codes for name, g in groups.items()},
+            fingerprints,
+            conventions,
+        )
+
+
+#: What each scheme of `prices.sp500_sectors` is, and what can be wrong with
+#: it (data-ingest, sources/sp500_sectors.py and docs/sources.md).
+_SCHEMES = {
+    "gics": (
+        "the GICS sector the index itself uses (11 sectors, 10 before "
+        "2016-09-19, known from 2007-03-06), read from the history of "
+        "Wikipedia's list of S&P 500 companies: a change is dated by the first "
+        "revision of the article that shows it, so it is read days or weeks "
+        "late, never early, except the three revisions of the GICS structure "
+        "(2016-09-19, 2018-09-24, 2023-03-20), dated the day the index applied "
+        "them. An editor's mistake present from a stock's first revision is "
+        "kept. GICS belongs to MSCI and S&P Dow Jones Indices: it is read here "
+        "for internal use and its values are not shown"
+    ),
+    "sic": (
+        "the SIC code in the header of each 10-K on EDGAR (known from 1996), in "
+        "force from the day of the filing, mapped to the 12 sectors and 49 "
+        "industries of Kenneth French's data library. SIC is coarse and does "
+        "not agree with GICS by design; it is unknown before a change of "
+        "registrant and for most members of the 1990s"
+    ),
+}
+
+
+def _groups_convention(inputs: engine._Inputs, groups: dict[str, mkt.Groups]) -> str:
+    """The source, the scheme, the point-in-time rule and the coverage of
+    each group a script names."""
+    market = inputs.market
+    held = ~np.isnan(market.close[inputs.start_index :])
+    if inputs.universe is not None:
+        held &= inputs.universe[inputs.start_index :]
+    parts = []
+    for name, g in groups.items():
+        scheme, column = mkt.SCRIPT_GROUPS[name]
+        known = (g.codes[inputs.start_index :] >= 0) & held
+        share = known.sum() / max(held.sum(), 1)
+        what = {
+            ("gics", "sector"): "GICS sector",
+            ("sic", "sector"): "Fama-French 12 sector",
+            ("sic", "industry"): "Fama-French 49 industry",
+        }[scheme, column]
+        parts.append(
+            f"{name}: the {what} of each stock as it was classified at the time "
+            f"({len(g.labels)} groups over the run), known on {share:.1%} of the "
+            "days and stocks the run may hold"
+        )
+    schemes = sorted({mkt.SCRIPT_GROUPS[name][0] for name in groups})
+    return (
+        f"Groups from prices.sp500_sectors (data-ingest's sp500-sectors). "
+        f"{'; '.join(parts)}. A decision reads the classification in force at "
+        "its day's close, a spell holding from its first day to the day before "
+        "the next (quant-backtest#69). A stock outside the S&P 500 that day, or "
+        "on a day the sources say nothing of, is in no group and takes no part "
+        "in an operation within groups (rank, demean, neutralize...): no sector "
+        "is carried back. " + " ".join(f"{s.upper()}: {_SCHEMES[s]}." for s in schemes)
+    )
 
 
 def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
@@ -337,7 +427,9 @@ def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
     factors = mkt.factor_series(sorted(factor_names), first, req.end)
     inputs = engine.read_from(first, req.start, req.end, universe, req.tickers)
     market = inputs.market
-    extra = _ScriptTables.read(market, factors, fundamental_names)
+    extra = _ScriptTables.read(
+        inputs, factors, fundamental_names, named_groups(canonical)
+    )
     inputs = dataclasses.replace(
         inputs, fingerprints={**inputs.fingerprints, **extra.fingerprints}
     )
@@ -352,6 +444,7 @@ def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
         universes=None if membership is None else {"sp500_members": membership},
         factors=extra.factors or None,
         fundamentals=extra.fundamentals or None,
+        groups=extra.groups or None,
         allow_short=ALLOW_SHORT,
         allow_borrowing=ALLOW_BORROWING,
         **tables,

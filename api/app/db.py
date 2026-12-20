@@ -23,6 +23,8 @@ Tables it reads:
   fundamentals.items          (cik, tickers, item, period_start, period_end,
                                 duration_days, value, concept, form, filed, accession)
   factors.french_daily        (dataset, factor, date, value, observed_at)  K. French's library
+  prices.sp500_sectors        (scheme, ticker, valid_from, valid_to, sector, industry,
+                                sic, evidence, source, as_of)  sector of each member at the time
   rates.dtcc_swap_rates       (date, product, currency, tenor_years, rate,
                                 rate_p25, rate_p75, trades)  par swap rates of the day's trades
   rates.dtcc_swaptions        (dissemination_id, report_date, action_type, event_type,
@@ -1161,6 +1163,32 @@ def french_vintages(
             (dataset, dataset, start, end),
         )
         return [(d, f, float(v), o, bool(i)) for d, f, v, o, i in cur.fetchall()]
+
+
+def sp500_sectors(
+    scheme: str, tickers: Sequence[str], start: date, end: date
+) -> List[Tuple[str, date, Optional[date], Optional[str], Optional[str]]]:
+    """The spells of `prices.sp500_sectors` of one scheme (`gics` or `sic`) in
+    force at some point between two dates, for these tickers: (ticker, valid
+    from, valid to or None, sector, industry), a spell holding from its first
+    day to the day before `valid_to`. `sector` is None where the sources say
+    nothing (data-ingest never carries today's sector back). The table is
+    replaced as a whole by each run of `sp500-sectors`, so it holds one
+    version. Empty when the table does not exist yet: the caller says so."""
+    with _cursor() as cur:
+        cur.execute("SELECT to_regclass('prices.sp500_sectors') IS NOT NULL")
+        (exists,) = cur.fetchone()
+        if not exists:
+            return []
+        cur.execute(
+            "SELECT ticker, valid_from, valid_to, sector, industry "
+            "FROM prices.sp500_sectors "
+            "WHERE scheme = %s AND ticker = ANY(%s) AND valid_from <= %s "
+            "AND (valid_to IS NULL OR valid_to > %s) "
+            "ORDER BY ticker, valid_from",
+            (scheme, list(tickers), end, start),
+        )
+        return cur.fetchall()
 
 
 def filing_items(
