@@ -1137,6 +1137,52 @@ cores, range of three runs: SPY 6.1-7.8 s before, 6.1-7.6 s after; AAPL 3.4-3.9 
 
 The API says so when this fit has not converged (warning `heston_hull_white_fit`); it did not before.
 
+## § #794 Raw SVI slices: the quasi-explicit reduction (2026-12-21)
+
+**Status:** *Done*. `calibrate_svi_slice()` no longer runs five-parameter Levenberg-Marquardt.
+
+**Observed.** On the stored chains of 2026-12-16 (`QM_OPTION_DATA=chain_iv QM_VOL_SURFACE=svi`), 95 of the
+140 slices of SPY, AAPL, GOOGL, MSFT, TSLA and NVDA ended not converged, most at the 200-iteration cap: raw
+SVI's a, b and sigma trade off along a flat valley when the quoted range shows little curvature, so the slice
+returned depended on the path. The 15 starts were also ranked by unweighted RMSE while each minimised a
+weighted cost.
+
+**Method.** De Marco & Martini's quasi-explicit reduction (Zeliade 2009; cited by Bossu 2014, "Focus on SVI
+model fitting", kbase `bossu-2014-advanced-equity-derivatives-volatility`; the same two-step routine in Teng &
+Li 2025 §4.3, kbase `arxiv-2512.00448`): with y = (k - m)/sigma, w = a + d y + c sqrt(y^2 + 1) is linear in
+(a, c = b sigma, d = rho b sigma). For fixed (m, sigma):
+- the weighted implied-vol cost is minimised over (a, c, d) by Gauss-Newton on sqrt(w/T), each step a linear
+  least squares in total variance with weights weight/(2 T v0)^2 (the first step, at the market's variances, is
+  the usual vega reweighting), solved exactly on the polytope of the old bounds (a in its box, 0 <= c <= b_max
+  sigma, |d| <= 0.999 c) by enumerating its faces (42 small KKT solves), with backtracking so the cost never rises;
+- the profile is minimised over (m, ln sigma) by Nelder-Mead from the three best points of a 5 x 4 grid.
+
+The parameter domain is the old one exactly: Zeliade's own set adds the slope bound c + |d| <= 4 sigma
+(Rogers-Tehranchi), which would change which slices are admissible; it is not added here. The cost and the
+bounds are the objective's, and candidates are ranked by that cost, arbitrage-free ones first.
+
+**Measured** (same chains, same quotes and weights, cost recomputed in Python from each slice's quotes):
+
+| | before | after |
+|---|---|---|
+| slices not converged | 95 of 140 | **0** |
+| weighted cost lower / equal / higher than before | | **89 / 51 / 0** (best -16 %, median -0.4 %) |
+| butterfly arbitrage-free | 140 | 140 |
+| slices in the surface | 68 | 68 (the same) |
+| mean implied-vol RMSE | 39.3 bp | 38.6 bp |
+| `calibrate_vol_surface`, SPY, svi / essvi | 3.68 / 4.10 s | **1.65 / 1.80 s** |
+| `calibrate_vol_surface`, TSLA, svi / essvi | 0.45 / 0.46 s | 0.32 / 0.35 s |
+
+Largest move of a slice's vol on its own quotes: 351 bp on SPY's 7-day slice (outside the surface), 121 bp on
+the SPY slice at T = 0.427 that the issue saw move by 57 bp when only the bounds' handling changed; both towards
+a lower cost. Under eSSVI (production) the raw slices still give the short slices' reports and the calendar
+flags, so those move too; the eSSVI surface itself does not read them.
+
+**Tests** (`testSVICalibration.cpp`): the linear fit beats 200,000 feasible points of its polytope; on a
+noisy flat-valley slice the search converges, Levenberg-Marquardt started at its result and from each of the
+old 15 starts finds no lower cost (1e-9 relative); the fit does not depend on the quotes' order (1e-7 in vol);
+the noiseless slice is now recovered to 1e-6 in vol, where the old test allowed 2e-3.
+
 ## § #746 item 2 The calibration against the model at SPY's fit (2026-12-19)
 
 **Status:** *Done*. The criterion that replaces #714's (maintainer, 2026-12-17): **at the fitted
