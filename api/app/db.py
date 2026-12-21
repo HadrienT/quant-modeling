@@ -1114,6 +1114,25 @@ def splits(
         return cur.fetchall()
 
 
+def sp500_delistings(
+    tickers: Sequence[str],
+) -> List[Tuple[str, date, Optional[date], str, Optional[str]]]:
+    """(ticker, date removed from the index, Form 25 filing date, status,
+    reason) of the rows of `prices.sp500_delistings` that end a listing:
+    status `delisted` or `deregistered` (data-ingest
+    `sources/sp500_delistings.py`). A ticker reused by a later company can
+    have several rows."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT ticker, date_removed, filed, status, reason "
+            "FROM prices.sp500_delistings "
+            "WHERE ticker = ANY(%s) AND status IN ('delisted', 'deregistered') "
+            "ORDER BY ticker, date_removed",
+            (list(tickers),),
+        )
+        return cur.fetchall()
+
+
 def fred_first_vintage(
     series_id: str, start: date, end: date
 ) -> List[Tuple[date, float]]:

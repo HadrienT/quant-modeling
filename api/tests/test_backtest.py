@@ -44,6 +44,16 @@ class Store:
         self.calls: list[tuple] = []
         #: (ticker, day) without a quote.
         self.holes: set[tuple[str, date]] = set()
+        #: Rows of prices.sp500_delistings: (ticker, removed, filed, status, reason).
+        self.exits: list[tuple] = []
+
+    def stop(self, ticker: str, after: date) -> None:
+        """No quote of `ticker` after `after`, as a company that stopped
+        trading."""
+        self.holes |= {(ticker, d) for d in self.days if d > after}
+
+    def delistings(self, tickers):
+        return [row for row in self.exits if row[0] in tickers]
 
     def bars(self, tickers, start, end):
         self.calls.append((tuple(tickers), start, end))
@@ -108,6 +118,7 @@ def store(monkeypatch):
     monkeypatch.setattr(db, "raw_daily_bars", fake.bars)
     monkeypatch.setattr(db, "dividends", fake.dividends)
     monkeypatch.setattr(db, "splits", lambda tickers, start, end: [])
+    monkeypatch.setattr(db, "sp500_delistings", fake.delistings)
     monkeypatch.setattr(db, "fred_first_vintage", fake.fred)
     monkeypatch.setattr(db, "french_first_vintage", fake.french)
     monkeypatch.setattr(db, "french_vintages", fake.french_vintages)
@@ -201,6 +212,71 @@ def test_a_missing_quote_stays_missing(store):
     assert np.isfinite(table.close[row, 0])
     assert np.isnan(table.close).sum() == 1
     assert (np.diff(table.dates) > np.timedelta64(0, "D")).all()
+
+
+def test_a_company_that_stopped_trading_is_delisted_the_next_day(store):
+    """#799: the first day out follows the last quote, and the Form 25 reason
+    gives the kind of the delisting return."""
+    last = store.days[450]
+    store.stop("AAA", last)
+    store.stop("CCC", store.days[460])
+    store.exits = [
+        (
+            "AAA",
+            last + timedelta(days=3),
+            last + timedelta(days=9),
+            "delisted",
+            "exchange",
+        ),
+        ("CCC", store.days[461], None, "deregistered", None),
+    ]
+    table = market.market(("AAA", "BBB", "CCC"), store.days[300], store.days[500])
+    columns, days, kinds = table.delistings
+    assert columns.tolist() == [0, 2]
+    assert days.astype(object).tolist() == [
+        last + timedelta(days=1),
+        store.days[460] + timedelta(days=1),
+    ]
+    assert kinds.tolist() == ["performance", "other"]
+
+
+@pytest.mark.parametrize(
+    "reason, kind",
+    [("substituted", "merger"), ("bank_failure", "performance"), ("redeemed", "other")],
+)
+def test_the_form_25_reason_gives_the_kind(store, reason, kind):
+    last = store.days[450]
+    store.stop("AAA", last)
+    store.exits = [("AAA", last, last, "delisted", reason)]
+    table = market.market(("AAA", "BBB"), store.days[300], store.days[500])
+    assert table.delistings[2].tolist() == [kind]
+
+
+def test_a_reused_ticker_does_not_inherit_an_earlier_exit(store):
+    """A row more than a month from the last quote is another company's."""
+    store.stop("AAA", store.days[450])
+    store.exits = [("AAA", store.days[100], store.days[100], "delisted", "exchange")]
+    table = market.market(("AAA", "BBB"), store.days[300], store.days[500])
+    assert len(table.delistings[0]) == 0
+
+
+def test_a_column_quoted_on_the_last_day_is_not_delisted(store):
+    """The window ends before the exit: the run does not see it."""
+    store.stop("AAA", store.days[450])
+    store.exits = [("AAA", store.days[451], None, "delisted", "exchange")]
+    table = market.market(("AAA", "BBB"), store.days[300], store.days[450])
+    assert len(table.delistings[0]) == 0
+
+
+def test_a_delisting_reaches_the_engine_and_its_rule_is_stated(store):
+    before = run()
+    store.stop("AAA", date(2019, 3, 1))
+    store.exits = [("AAA", date(2019, 3, 4), None, "delisted", "exchange")]
+    market._markets._store.clear()
+    after = run()
+    assert "Shumway" in after.conventions["corporate_actions"]
+    assert after.data.fingerprints["market"] != before.data.fingerprints["market"]
+    assert "no delisting given" in before.conventions["corporate_actions"]
 
 
 def test_the_book_opens_on_the_start_date_already_invested(store):
