@@ -87,8 +87,8 @@ const MONTH_STEPS = [1, 3, 6, 12, 24, 60, 120, 240, 600, 1200];
 
 /**
  * Ticks of a calendar axis whose scale is `yearFraction`: whole days ("17
- * Dec") on a short window, first days of months ("Oct 2026") or of years
- * ("2026") on a longer one, at most `max` of them. Each label is the tick's
+ * Dec") on a short window, first days of months ("Oct 2026", "Nov") or of
+ * years ("2026") on a longer one, at most `max` of them. Each label is the tick's
  * own date (issue 812: a linear scale's ticks fall between the days, and two
  * days of December 2026 all read "2027").
  */
@@ -131,12 +131,16 @@ export function dateTicks(
 	const to = end.getUTCFullYear() * 12 + end.getUTCMonth();
 	const count = (n: number) => Math.floor(to / n) - Math.ceil(from / n) + 1;
 	const step = MONTH_STEPS.find((n) => count(n) <= max) ?? 1200;
-	for (let m = Math.ceil(from / step) * step; m <= to; m += step)
-		add(Date.UTC(Math.floor(m / 12), m % 12, 1), (d) =>
-			d.getUTCMonth() === 0
-				? String(d.getUTCFullYear())
-				: `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`,
-		);
+	const origin = Math.ceil(from / step) * step;
+	for (let m = origin; m <= to; m += step)
+		add(Date.UTC(Math.floor(m / 12), m % 12, 1), (d) => {
+			const year = String(d.getUTCFullYear());
+			if (d.getUTCMonth() === 0) return year;
+			const month = MONTHS[d.getUTCMonth()]!;
+			// Months apart by one or a quarter: the year once, then at each
+			// January, or the labels run into each other on a phone.
+			return m === origin || step > 3 ? `${month} ${year}` : month;
+		});
 	return done();
 }
 

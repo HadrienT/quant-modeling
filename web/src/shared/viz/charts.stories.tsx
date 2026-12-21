@@ -4,11 +4,13 @@ import {
 	ConvergenceChart,
 	DistributionChart,
 	GreekProfileChart,
+	GrowthChart,
 	PayoffChart,
 	RatesCurveChart,
 	SmileChart,
 	StressMatrix,
 	SurfaceHeatmap,
+	WeightsChart,
 } from "./index";
 
 const meta: Meta = { title: "Viz/2D charts" };
@@ -167,6 +169,58 @@ export const Stress: Story = {
 					value: (2 - ri) * 4000 + (ci - 2) * 1500,
 				})),
 			)}
+		/>
+	),
+};
+
+/** Business days from `first`, for the calendar axes. */
+const days = (first: string, n: number) =>
+	Array.from({ length: Math.ceil(n * 1.5) + 2 }, (_, i) =>
+		new Date(Date.parse(first) + i * 86_400_000).toISOString().slice(0, 10),
+	)
+		.filter((d) => ![0, 6].includes(new Date(d).getUTCDay()))
+		.slice(0, n);
+
+const growth = (first: string, n: number) => {
+	const dates = days(first, n);
+	return (
+		<GrowthChart
+			dates={dates}
+			series={[
+				{
+					label: "Strategy",
+					values: dates.map((_, i) => 1e6 + 4000 * i + 9000 * Math.sin(i / 9)),
+				},
+				{
+					label: "Cash",
+					values: dates.map((_, i) => 1e6 + 150 * i),
+					dashed: true,
+				},
+			]}
+			yLabel="Equity ($)"
+		/>
+	);
+};
+
+/** Issue 812: two days, ticks 2,000 apart around a million. */
+export const GrowthTwoDays: Story = { render: () => growth("2026-12-17", 2) };
+export const GrowthFiveMonths: Story = {
+	render: () => growth("2026-07-10", 110),
+};
+export const GrowthSixYears: Story = {
+	render: () => growth("2020-01-02", 1500),
+};
+
+export const WeightsTwoWeeks: Story = {
+	render: () => (
+		<WeightsChart
+			dates={["2026-12-07", "2026-12-14"]}
+			end="2026-12-18"
+			labels={["SPY", "TLT"]}
+			weights={[
+				[0.6, 0.4],
+				[0.5, 0.5],
+			]}
 		/>
 	),
 };

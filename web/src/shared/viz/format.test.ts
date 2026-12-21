@@ -120,10 +120,10 @@ describe("dateTicks", () => {
 	it("puts first days of months, then of years, on longer windows", () => {
 		expect(labels("2026-07-10", "2026-12-18")).toEqual([
 			"Aug 2026",
-			"Sep 2026",
-			"Oct 2026",
-			"Nov 2026",
-			"Dec 2026",
+			"Sep",
+			"Oct",
+			"Nov",
+			"Dec",
 		]);
 		expect(labels("2024-01-02", "2025-12-31")).toEqual([
 			"Jul 2024",
@@ -147,7 +147,10 @@ describe("dateTicks", () => {
 			const { values, format } = dateTicks(first, last);
 			expect(values.length, last).toBeGreaterThanOrEqual(2);
 			expect(values.length, last).toBeLessThanOrEqual(6);
-			expect(new Set(values.map(format)).size, last).toBe(values.length);
+			const shown = values.map(format);
+			expect(shown[0], last).toMatch(/^\d+ [A-Z][a-z]{2}$|\d{4}$/);
+			for (let i = 1; i < shown.length; i++)
+				expect(shown[i], last).not.toBe(shown[i - 1]);
 			expect(values[0]!).toBeGreaterThanOrEqual(yearFraction(first));
 			expect(values[values.length - 1]!).toBeLessThanOrEqual(
 				yearFraction(last),
