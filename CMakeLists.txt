@@ -599,6 +599,7 @@ if(QM_BUILD_TESTS)
     tests/testCollateral.cpp
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
+    tests/testCapitalFutureDelta.cpp
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
