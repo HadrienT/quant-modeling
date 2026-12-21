@@ -27,6 +27,27 @@ namespace quantModeling
                                                        scaling);
         }
 
+        /// The margin model of the netting set fitted on the pricing cube:
+        /// the regression, anchored on today's SIMM when the margin comes
+        /// from SIMM.
+        DynamicInitialMargin netting_set_margin_model(const ExposurePaths &paths, const XvaInputs &in,
+                                                      const std::vector<std::size_t> &trades, ThreadPool *pool)
+        {
+            DimSettings settings = *in.initial_margin;
+            if (in.margin_model != XvaInputs::MarginModel::Regression)
+            {
+                if (paths.simm.empty())
+                    throw InvalidInput("xVA report: a SIMM margin needs a simulation that computed "
+                                       "SIMM (settings.simm = true)");
+                if (trades.size() != paths.trades())
+                    throw InvalidInput("xVA report: the simulation's SIMM is that of all its "
+                                       "trades, not of a subset");
+                // Today's margin is the rule's, not the model's.
+                settings.im_today = paths.simm_today.total();
+            }
+            return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings, pool);
+        }
+
         /// The cube of one netting set: collateralised when there is a CSA
         /// (with the initial margin on both sides when `margin` is given),
         /// the given trades otherwise.
@@ -487,21 +508,7 @@ namespace quantModeling
         Real margin_scaling = 1.0;
         if (in.initial_margin)
         {
-            DimSettings settings = *in.initial_margin;
-            const bool simm = in.margin_model != XvaInputs::MarginModel::Regression;
-            if (simm)
-            {
-                if (paths.simm.empty())
-                    throw InvalidInput("xVA report: a SIMM margin needs a simulation that computed "
-                                       "SIMM (settings.simm = true)");
-                if (trades.size() != paths.trades())
-                    throw InvalidInput("xVA report: the simulation's SIMM is that of all its "
-                                       "trades, not of a subset");
-                // Today's margin is the rule's, not the model's.
-                settings.im_today = paths.simm_today.total();
-            }
-            const DynamicInitialMargin model =
-                DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings, pool);
+            const DynamicInitialMargin model = netting_set_margin_model(paths, in, trades, pool);
             // The factor the shares of each trade are computed with.
             margin_scaling = model.scaling();
             margin = in.margin_model == XvaInputs::MarginModel::SimmPerPath
@@ -786,6 +793,38 @@ namespace quantModeling
             report.contributions.push_back(c);
         }
         return report;
+    }
+
+    ExposureStatistics historical_exposure(const ExposurePaths &pricing, const ExposurePaths &real_world,
+                                           const XvaInputs &in, ThreadPool *pool)
+    {
+        if (pricing.measure != ExposureMeasure::RiskNeutral)
+            throw InvalidInput("historical exposure: the margin model is fitted on a risk-neutral "
+                               "simulation; the first cube ran under the historical measure");
+        if (real_world.measure != ExposureMeasure::Historical)
+            throw InvalidInput("historical exposure: the scenarios must be drawn under the historical "
+                               "measure");
+        if (real_world.times != pricing.times || real_world.trades() != pricing.trades())
+            throw InvalidInput("historical exposure: both simulations must have the same grid and "
+                               "the same trades");
+        if (in.initial_margin && !in.csa)
+            throw InvalidInput("historical exposure: initial margin needs a collateral agreement");
+        std::vector<std::size_t> trades = in.trades;
+        if (trades.empty())
+        {
+            trades.resize(real_world.trades());
+            std::iota(trades.begin(), trades.end(), std::size_t{0});
+        }
+        if (!in.initial_margin)
+            return exposure_statistics(netting_set_cube(real_world, in, trades), {}, in.pfe_confidence,
+                                       in.quantile_levels);
+        // The margin is a function of the netting set's value at the lagged
+        // date, fitted where the model prices; a historical scenario reaches
+        // values the pricing paths cover, and the function is read there.
+        const DynamicInitialMargin model = netting_set_margin_model(pricing, in, trades, pool);
+        const InitialMargin margin = model.margin(real_world, MarginPaths::Independent);
+        return exposure_statistics(netting_set_cube(real_world, in, trades, &margin), {}, in.pfe_confidence,
+                                   in.quantile_levels);
     }
 
 } // namespace quantModeling

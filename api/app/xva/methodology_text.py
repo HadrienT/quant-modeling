@@ -277,6 +277,11 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "the estimation window, and θ drives the result (a long-run rate below "
             "today's makes payer swaps lose value on average). They are shown with "
             "their standard errors and can be set by hand.",
+            "Under a CSA the risk measures carry the same collateral as the price: "
+            "variation margin and, when initial margin is exchanged, the margin "
+            "model fitted on the pricing scenarios, read on each historical scenario "
+            "at that scenario's value. What the PFE then shows is what the margin "
+            "leaves of the move over the margin period of risk.",
         ],
     ),
     (

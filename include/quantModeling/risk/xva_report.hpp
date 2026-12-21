@@ -276,6 +276,35 @@ namespace quantModeling
     XvaReport xva_report(const ExposurePaths &paths, const XvaInputs &inputs,
                          ThreadPool *pool = nullptr);
 
+    /**
+     * @brief The risk measures of the netting set (EE, PFE, EPE, EEPE) on
+     *        scenarios drawn under the historical measure, under the same
+     *        CSA as the report and, when the inputs carry one, the same
+     *        initial margin (blueprint/wp/23-xva.md §20, #154 B3).
+     *
+     * The initial margin is the dynamic model the report uses, fitted on the
+     * pricing cube (DynamicInitialMargin::fit: the conditional drift and
+     * spread of the move over the MPoR as functions of the value at the
+     * lagged date), and read on each historical scenario at that scenario's
+     * value: the margin a counterparty would post in that state of the
+     * world, as the bank's margin model computes it whatever measure the
+     * scenario was drawn under. Gregory, The xVA Challenge (4th ed.) §9.4:
+     * PFE under initial margin is what the margin leaves of the move over
+     * the MPoR, a small fraction of the PFE under variation margin alone.
+     * With MarginModel::SimmPerPath the historical scenarios carry no SIMM,
+     * and the margin there is the regression anchored on today's SIMM
+     * (MarginModel::RegressionOnSimm).
+     *
+     * @param pricing    the risk-neutral cube the report is computed on.
+     * @param real_world the same trades and grid under the historical
+     *                   measure (ExposureSimulationSettings::historical).
+     * @throws InvalidInput on cubes under the wrong measures, on different
+     *         grids or trades, on initial margin without a CSA, or on what
+     *         collateralise / exposure_statistics reject.
+     */
+    ExposureStatistics historical_exposure(const ExposurePaths &pricing, const ExposurePaths &real_world,
+                                           const XvaInputs &inputs, ThreadPool *pool = nullptr);
+
 } // namespace quantModeling
 
 #endif // QM_RISK_XVA_REPORT_HPP
