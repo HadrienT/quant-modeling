@@ -3,7 +3,7 @@
 // the 2D PDE of the same Bermudan.
 //
 //     build-cuda/qm_lsm_vol_bench [paths=1048576] [seeds=3] [pilots=20000]
-//                                 [degrees=3] [device=gpu] [pde=1]
+//                                 [degrees=3] [device=gpu] [pde=1] [regressors]
 //
 // `pilots` and `degrees` take comma-separated lists. The setting is the
 // issue's: SPY's page request of 2026-12-15 (Heston calibrated on the page,
@@ -13,6 +13,11 @@
 // A price is compared with the PDE through its premium over the European put
 // priced on the same paths: the European's error, common to both, leaves the
 // difference. `se` is the replicates' of that premium.
+//
+// QM_LSM_THREADS (default 4): the threads of the pilot and the CPU pricing.
+// QM_LSM_FIT_ONLY=1: time the fits and price nothing. QM_LSM_GROUPS=1: also
+// fit the groups' rules of the greeks' errors, as a page request does.
+// QM_LSM_VOL_ONLY=1: skip the rows of the spot alone.
 
 #include "quantModeling/engines/mc/lsm.hpp"
 #include "quantModeling/engines/mc/lsm_dual.hpp"
@@ -23,6 +28,8 @@
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <ctime>
 #include <cstdio>
@@ -80,6 +87,18 @@ namespace
         return s.str();
     }
 
+    int threads()
+    {
+        const char *env = std::getenv("QM_LSM_THREADS");
+        return env ? std::max(1, std::atoi(env)) : 4;
+    }
+
+    bool flag(const char *name)
+    {
+        const char *env = std::getenv(name);
+        return env && std::atoi(env) != 0;
+    }
+
     std::vector<int> list(const char *text)
     {
         std::vector<int> out;
@@ -96,7 +115,7 @@ namespace
         s.mc_seed = seed;
         s.mc_sampler = SamplerKind::Sobol;
         s.mc_device = device;
-        s.mc_threads = 4;
+        s.mc_threads = threads();
         return s;
     }
 } // namespace
@@ -183,17 +202,23 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    pool.start(3);
-    std::printf("%-6s %-9s %3s %7s %4s %10s %10s %8s %8s %9s\n", "dates", "rule", "deg", "pilot", "seed", "price",
-                "premium", "se", "ex@mid", "pilot cpu");
+    if (threads() > 1)
+        pool.start(static_cast<std::size_t>(threads() - 1));
+    const bool fit_only = flag("QM_LSM_FIT_ONLY"), with_groups = flag("QM_LSM_GROUPS"),
+               vol_only = flag("QM_LSM_VOL_ONLY");
+    std::printf("%-6s %-9s %3s %7s %4s %10s %10s %8s %8s %9s %9s\n", "dates", "rule", "deg", "pilot", "seed", "price",
+                "premium", "se", "ex@mid", "fit cpu", "fit wall");
     for (int seed = 1; seed <= seeds; ++seed)
     {
         ScriptedProduct<Real> european(put("", ""), ctx());
         auto eu_model = scripting::make_script_model<Real>(heston());
-        const SimulationMCResult eu = simulate_script(european, *eu_model, settings(paths, seed, device));
+        const SimulationMCResult eu = simulate_script(european, *eu_model, settings(fit_only ? 1024 : paths, seed, device), &pool);
         std::printf("European, seed %d: %.4f, se %.4f\n", seed, eu.npv(), eu.std_error());
         for (const char *tenor : {"1W", "1D"})
             for (const bool vol : {false, true})
+            {
+                if (!vol && vol_only)
+                    continue;
                 for (const int degree : degrees)
                     for (const int pilot : pilots)
                     {
@@ -206,10 +231,14 @@ int main(int argc, char **argv)
                         ls.degree = degree;
                         ls.pilot_paths = pilot;
                         const std::clock_t start = std::clock(); // CPU seconds, every thread's
+                        const auto wall_start = std::chrono::steady_clock::now();
+                        std::vector<scripting::ExercisePolicy> groups;
                         const LsmReport rep =
-                            fit_exercise_policy(product, *model, paths, static_cast<std::uint64_t>(seed), ls, &pool);
+                            fit_exercise_policy(product, *model, paths, static_cast<std::uint64_t>(seed), ls, &pool,
+                                                with_groups ? &groups : nullptr);
+                        const std::chrono::duration<double> wall = std::chrono::steady_clock::now() - wall_start;
                         const double pilot_cpu = static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
-                        const SimulationMCResult r = simulate_script(product, *model, settings(paths, seed, device));
+                        const SimulationMCResult r = simulate_script(product, *model, settings(fit_only ? 1024 : paths, seed, device), &pool);
                         double mean = 0.0, sq = 0.0;
                         const std::size_t B = std::min(r.replicates.size(), eu.replicates.size());
                         for (std::size_t b = 0; b < B; ++b)
@@ -217,11 +246,12 @@ int main(int argc, char **argv)
                         for (std::size_t b = 0; b < B; ++b)
                             sq += std::pow(r.replicates[b] - eu.replicates[b] - mean, 2);
                         const double se = B > 1 ? std::sqrt(sq / static_cast<double>(B * (B - 1))) : 0.0;
-                        std::printf("%-6s %-9s %3d %7d %4d %10.4f %10.4f %8.4f %8.4f %9.2f  %s\n", tenor,
+                        std::printf("%-6s %-9s %3d %7d %4d %10.4f %10.4f %8.4f %8.4f %9.2f %9.2f  %s\n", tenor,
                                     vol ? "S, vol()" : "S", rep.degree, pilot, seed, r.npv(), r.npv() - eu.npv(), se,
-                                    rep.dates[rep.dates.size() / 2].exercised, pilot_cpu, r.device.c_str());
+                                    rep.dates[rep.dates.size() / 2].exercised, pilot_cpu, wall.count(), r.device.c_str());
                         std::fflush(stdout);
                     }
+            }
     }
     return 0;
 }

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 
 namespace quantModeling::scripting
 {
@@ -260,6 +261,252 @@ namespace quantModeling::scripting
         const Eigen::VectorXd b = Eigen::Map<const Eigen::VectorXd>(targets, f_->qr.rows());
         scripting::solve(f_->qr, b, r);
         return r;
+    }
+
+    namespace
+    {
+        constexpr std::size_t kLeaf = BlockedExerciseRegression::kLeafRows;
+        constexpr std::size_t kLanes = 8;
+        static_assert(kLeaf % kLanes == 0);
+
+        /// x . y over a leaf, in kLanes partial sums the compiler keeps in
+        /// vector registers without being allowed to reassociate anything.
+        double leaf_dot(const double *__restrict x, const double *__restrict y)
+        {
+            double lane[kLanes] = {};
+            for (std::size_t r = 0; r < kLeaf; r += kLanes)
+                for (std::size_t l = 0; l < kLanes; ++l)
+                    lane[l] += x[r + l] * y[r + l];
+            return ((lane[0] + lane[4]) + (lane[2] + lane[6])) + ((lane[1] + lane[5]) + (lane[3] + lane[7]));
+        }
+
+        /// Folds a leaf of kLeaf rows (columns of kLeaf, zeros below its
+        /// last row) into the k x k upper triangle R (by columns): R
+        /// becomes the triangle of [R; leaf], the leaf is destroyed. The
+        /// reflection of column j touches row j of R and the leaf alone.
+        void fold_leaf(double *__restrict R, double *__restrict leaf, std::size_t k)
+        {
+            for (std::size_t j = 0; j < k; ++j)
+            {
+                double *__restrict v = leaf + j * kLeaf;
+                const double below = leaf_dot(v, v);
+                if (below == 0.0)
+                    continue; // nothing to eliminate
+                double &diagonal = R[j * k + j];
+                const double alpha = diagonal;
+                const double norm = std::sqrt(alpha * alpha + below);
+                // Reflected to the side opposite to alpha: no cancellation.
+                const double beta = alpha > 0.0 ? -norm : norm;
+                const double pivot = alpha - beta;
+                // H = I - tau v v', v = (1, leaf_j / pivot): the leaf's
+                // column stays unscaled, the factors carry its scale.
+                const double tau = -pivot / beta;
+                diagonal = beta;
+                for (std::size_t c = j + 1; c < k; ++c)
+                {
+                    double *__restrict y = leaf + c * kLeaf;
+                    double &top = R[c * k + j];
+                    const double w = tau * (top + leaf_dot(v, y) / pivot);
+                    top -= w;
+                    const double a = w / pivot;
+                    for (std::size_t r = 0; r < kLeaf; ++r)
+                        y[r] -= a * v[r];
+                }
+            }
+        }
+    } // namespace
+
+    void BlockedExerciseRegression::Block::reset(std::size_t n, std::size_t capacity)
+    {
+        rows = 0;
+        stride = capacity;
+        regressors.resize(n * capacity);
+        targets.resize(capacity);
+        gains.resize(capacity);
+    }
+
+    BlockedExerciseRegression::BlockedExerciseRegression(std::size_t n, int degree)
+    {
+        fit_.degree = degree;
+        fit_.terms = monomials(n, degree);
+        // basis() multiplies by the last factor last: a monomial is the one
+        // with that factor taken away times that regressor, the same
+        // products in the same order.
+        parent_.assign(fit_.terms.size(), 0);
+        factor_.assign(fit_.terms.size(), 0);
+        for (std::size_t t = 1; t < fit_.terms.size(); ++t)
+        {
+            std::vector<int> e = fit_.terms[t];
+            std::size_t i = n;
+            while (e[i - 1] == 0)
+                --i;
+            --e[i - 1];
+            factor_[t] = i - 1;
+            parent_[t] = static_cast<std::size_t>(std::find(fit_.terms.begin(), fit_.terms.end(), e) -
+                                                  fit_.terms.begin());
+        }
+    }
+
+    void BlockedExerciseRegression::moments(Block &block) const
+    {
+        const std::size_t n = block.stride > 0 ? block.regressors.size() / block.stride : 0;
+        block.mean.assign(n, 0.0);
+        block.squares.assign(n, 0.0);
+        block.lo.assign(n, std::numeric_limits<double>::infinity());
+        block.hi.assign(n, -std::numeric_limits<double>::infinity());
+        if (block.rows == 0)
+            return;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            // About the first row: a constant regressor has its own value
+            // for mean, and no spread.
+            const double *x = block.regressors.data() + i * block.stride;
+            const double origin = x[0];
+            double sum = 0.0, sum2 = 0.0;
+            for (std::size_t r = 0; r < block.rows; ++r)
+            {
+                const double d = x[r] - origin;
+                sum += d;
+                sum2 += d * d;
+                block.lo[i] = std::min(block.lo[i], x[r]);
+                block.hi[i] = std::max(block.hi[i], x[r]);
+            }
+            const auto m = static_cast<double>(block.rows);
+            block.mean[i] = origin + sum / m;
+            block.squares[i] = std::max(sum2 - sum * (sum / m), 0.0);
+        }
+    }
+
+    void BlockedExerciseRegression::standardise(const std::vector<Block> &blocks)
+    {
+        std::vector<double> mean, squares;
+        double count = 0.0;
+        for (const Block &b : blocks)
+        {
+            if (b.rows == 0)
+                continue;
+            const auto m = static_cast<double>(b.rows);
+            if (count == 0.0)
+                mean = b.mean, squares = b.squares;
+            else
+                // Chan, Golub & LeVeque (1983): two samples' moments merged.
+                for (std::size_t i = 0; i < mean.size(); ++i)
+                {
+                    const double d = b.mean[i] - mean[i];
+                    squares[i] += b.squares[i] + d * d * (count * m / (count + m));
+                    mean[i] += d * (m / (count + m));
+                }
+            count += m;
+        }
+        if (count == 0.0)
+            throw InvalidInput("exercise regression: need as many targets as rows, and at least one");
+        fit_.mean = mean;
+        fit_.scale.assign(mean.size(), 1.0);
+        for (std::size_t i = 0; i < mean.size(); ++i)
+        {
+            const double sd = std::sqrt(squares[i] / count);
+            if (sd > 1e-12 * (1.0 + std::abs(mean[i])))
+                fit_.scale[i] = sd;
+        }
+    }
+
+    void BlockedExerciseRegression::leaf(const Block &block, std::size_t first, std::size_t count, double *phi) const
+    {
+        const std::size_t n = fit_.mean.size(), T = fit_.terms.size();
+        // z after the T + 1 columns of [Phi | y].
+        double *z = phi + (T + 1) * kLeaf;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const double *x = block.regressors.data() + i * block.stride + first;
+            double *zi = z + i * kLeaf;
+            for (std::size_t r = 0; r < count; ++r)
+                zi[r] = (x[r] - fit_.mean[i]) / fit_.scale[i];
+            std::fill(zi + count, zi + kLeaf, 0.0);
+        }
+        std::fill(phi, phi + count, 1.0);
+        std::fill(phi + count, phi + kLeaf, 0.0);
+        for (std::size_t t = 1; t < T; ++t)
+        {
+            const double *__restrict from = phi + parent_[t] * kLeaf;
+            const double *__restrict by = z + factor_[t] * kLeaf;
+            double *__restrict to = phi + t * kLeaf;
+            for (std::size_t r = 0; r < kLeaf; ++r)
+                to[r] = from[r] * by[r];
+        }
+    }
+
+    void BlockedExerciseRegression::reduce(Block &block) const
+    {
+        const std::size_t T = fit_.terms.size(), k = T + 1;
+        block.triangle.assign(k * k, 0.0);
+        block.leaf_storage.resize((k + fit_.mean.size()) * kLeaf);
+        double *phi = block.leaf_storage.data();
+        for (std::size_t first = 0; first < block.rows; first += kLeaf)
+        {
+            const std::size_t count = std::min(kLeaf, block.rows - first);
+            leaf(block, first, count, phi);
+            double *y = phi + T * kLeaf;
+            std::copy_n(block.targets.data() + first, count, y);
+            std::fill(y + count, y + kLeaf, 0.0);
+            fold_leaf(block.triangle.data(), phi, k);
+        }
+    }
+
+    void BlockedExerciseRegression::solve(const std::vector<Block> &blocks)
+    {
+        const std::size_t T = fit_.terms.size(), k = T + 1;
+        std::vector<double> R(k * k, 0.0), rows(k * kLeaf);
+        // The triangles folded in block order, as many at a time as a leaf
+        // holds (their rows below the diagonal are zero).
+        std::size_t filled = 0;
+        std::fill(rows.begin(), rows.end(), 0.0);
+        const auto fold = [&]
+        {
+            fold_leaf(R.data(), rows.data(), k);
+            std::fill(rows.begin(), rows.end(), 0.0);
+            filled = 0;
+        };
+        for (const Block &b : blocks)
+        {
+            if (b.rows == 0)
+                continue;
+            for (std::size_t r = 0; r < k; ++r)
+            {
+                for (std::size_t c = r; c < k; ++c)
+                    rows[c * kLeaf + filled] = b.triangle[c * k + r];
+                if (++filled == kLeaf)
+                    fold();
+            }
+        }
+        if (filled > 0)
+            fold();
+        const Eigen::Map<const Eigen::MatrixXd> folded(R.data(), static_cast<Eigen::Index>(k),
+                                                       static_cast<Eigen::Index>(k));
+        const auto t = static_cast<Eigen::Index>(T);
+        const Eigen::MatrixXd A = folded.topLeftCorner(t, t);
+        const Eigen::VectorXd b = folded.col(t).head(t);
+        scripting::solve(A, b, fit_);
+    }
+
+    void BlockedExerciseRegression::gains(Block &block) const
+    {
+        const std::size_t T = fit_.terms.size();
+        block.leaf_storage.resize((T + 1 + fit_.mean.size()) * kLeaf);
+        double *phi = block.leaf_storage.data();
+        for (std::size_t first = 0; first < block.rows; first += kLeaf)
+        {
+            const std::size_t count = std::min(kLeaf, block.rows - first);
+            leaf(block, first, count, phi);
+            double *__restrict g = block.gains.data() + first;
+            std::fill(g, g + count, 0.0);
+            for (std::size_t t = 0; t < T; ++t)
+            {
+                const double beta = fit_.beta[t];
+                const double *__restrict column = phi + t * kLeaf;
+                for (std::size_t r = 0; r < count; ++r)
+                    g[r] += beta * column[r];
+            }
+        }
     }
 
     ExerciseRegression fit_differential_regression(const std::vector<std::vector<double>> &rows,
