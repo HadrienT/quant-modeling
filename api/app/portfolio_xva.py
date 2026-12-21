@@ -256,10 +256,6 @@ def _equity_option(
     )
 
 
-#: Library swaptions settled in cash at exercise (issue #803).
-CASH_SETTLED_SWAPTIONS = ("european-swaption", "bermudan-swaption")
-
-
 def _script_trade(
     inst: Instrument,
     spec: ScriptSpec,
@@ -297,13 +293,12 @@ def _script_trade(
             return None, f"{name}: expired, nothing is left to simulate.", None
         events = qm.validate_script(script, d.isoformat(), "ACT/365F")["events"]
         note = None
-        if spec.product in CASH_SETTLED_SWAPTIONS:
-            # issue #803: the library's swaptions pay the swap's value on the
-            # exercise date; the rate trade's swaption is physically settled
+        if portfolio_scripts.cash_settled(spec):
+            # booked before issue #809, whose script pays at the exercise
             note = (
-                f"{name}: the library's swaption is cash-settled on its exercise "
-                "date, so its exposure stops there; a physically settled one "
-                "(booked as a rate trade) carries the swap entered to its end."
+                f"{name}: booked as a cash-settled swaption, so its exposure "
+                "stops on its exercise date. Rebook it for the physically settled "
+                "one, which carries the swap entered to its end."
             )
         return (
             xva._Spec(

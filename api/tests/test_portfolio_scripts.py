@@ -23,7 +23,7 @@ import pytest
 import quantmodeling as qm
 from api.app import portfolio_scripts as ps
 from api.app import portfolio_valuation as pv
-from api.app import portfolio_xva
+from api.app import portfolio_xva, product_templates
 from api.app.portfolio_schemas import DerivativeSpec, Instrument
 from api.tests.test_portfolio_valuation import CLOSES, END, market  # noqa: F401
 
@@ -205,6 +205,84 @@ def test_the_swaptions_closed_form_is_its_scripts_monte_carlo(sofr):
         historical_fixings=fixings,
     )
     assert abs(m.value - mc["npv"]) < 4 * mc["mc_std_error"]
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_european_past_its_exercise_is_the_swap_it_entered_or_nothing(sofr, side):
+    # issue #809; the flat curve's forward annual rate is e^4% - 1 = 4.08 %
+    spec = ps.book(
+        "european-swaption", {"strike": 0.03, "side": side}, date(2025, 1, 6)
+    )
+    x = ps.exercise_date(spec)
+    before, after = _mark(spec, x - timedelta(days=1)), _mark(spec, x)
+    n = spec.terms["notional"]
+    paid = ps._curve_dates(spec.script)
+    assert spec.expiry == paid[-1] and not ps.cash_settled(spec)
+    if side < 0:  # out of the money on its date: not entered
+        assert after.value == 0.0
+        return
+    df = [math.exp(-FLAT * (d - x).days / 365) for d in [x] + paid]
+    acc = [(b - a).days / 365 for a, b in zip([x] + paid[:-1], paid)]
+    swap = n * (1 - df[-1] - 0.03 * sum(a * p for a, p in zip(acc, df[1:])))
+    assert after.value == pytest.approx(swap, abs=1e-6 * n)
+    # deep in the money, the option was already worth the swap
+    assert before.value == pytest.approx(after.value, abs=2e-3 * n)
+    # and a coupon later, what it paid stays in the mark
+    later = _mark(spec, paid[0])
+    kept = {p.name: p.value for p in later.model.params}["flows already paid"]
+    coupon = n * (1 / df[1] - 1 - 0.03 * acc[0])
+    assert kept == pytest.approx(coupon, rel=1e-6)
+
+
+def test_a_bermudan_is_not_exercised_by_its_past_dates(sofr):
+    # in the money on its first dates, unused: no coupon, only the dates left
+    spec = ps.book("bermudan-swaption", {"strike": 0.03}, date(2024, 1, 8))
+    d = date(2026, 3, 2)
+    fix = ps.curve_fixer(lambda when: _History().curve("USD", when)[1:])
+    script, paid = ps.season(spec.script, d, fix)
+    assert paid and all(ps._paid_amount(spec, w, ev, _Sofr()) == 0.0 for w, ev in paid)
+    assert _mark(spec, d).value > 0
+    assert "entered = 0" in ps.for_exposure(spec.script, d, fix)
+
+
+class _Sofr:
+    rates_history = _History()
+
+
+@pytest.mark.parametrize("product", ["european-swaption", "bermudan-swaption"])
+def test_the_booked_swaption_is_worth_the_librarys(product):
+    """The swap entered, paid coupon by coupon, against its value paid at the
+    exercise: the same price (product_templates.physically_settled); the
+    Bermudan's rule sees the coupons its exercise leads to, and its price
+    stays under the lattice."""
+    spec = ps.book(product, {"strike": 0.042}, date(2026, 3, 2))
+    d = date(2026, 3, 1)
+    curve = (None, TIMES, [math.exp(-FLAT * t) for t in TIMES], 0.05, None, None)
+    booked = ps._hw_price(spec.script, d, curve, 0.01, 100_000)
+    cash = product_templates.render(product, {"strike": 0.042}, date(2026, 3, 2), 0)
+    library = ps._hw_price(cash, d, curve, 0.01, 100_000)
+    se = math.hypot(booked["mc_std_error"], library["mc_std_error"])
+    assert abs(booked["npv"] - library["npv"]) < 4 * se
+    probe = "".join(
+        f"{x}\n    x = 0\n" for x in [ps.exercise_date(spec)] + ps._curve_dates(cash)
+    )
+    t = [e["t"] for e in qm.validate_script(probe, d.isoformat())["events"]]
+    exact = qm.hull_white_swap_on_dates(
+        TIMES,
+        curve[2],
+        0.05,
+        0.01,
+        [(a, b, b - a) for a, b in zip(t[:-1], t[1:])],
+        0.042,
+        True,
+        spec.terms["notional"],
+        t[:1] if product == "european-swaption" else t[:-1],
+    )
+    if product == "european-swaption":
+        assert abs(booked["npv"] - exact["european"]) < 4 * booked["mc_std_error"]
+    else:
+        assert booked["npv"] < exact["bermudan"] + 3 * booked["mc_std_error"]
+        assert booked["npv"] > 0.985 * exact["bermudan"] - 3 * booked["mc_std_error"]
 
 
 def test_the_exposure_engine_sees_nothing_in_the_past(sofr):

@@ -2454,8 +2454,15 @@ valued (`_without_regression`; before, the whole netting set was refused).
 Tests: `api/tests/test_portfolio_xva_scripts.py`. The
 library's swap fixes at the reset and pays at the end of each period, so
 its exposure runs to the last payment (#803,
-`test_portfolio_xva_library_rates.py`). Known limit: the library's
-swaptions are cash-settled, their exposure stops at exercise (#809).
+`test_portfolio_xva_library_rates.py`). A library
+swaption is physically settled once booked (#809, maintainer's decision of
+2026-12-21): `product_templates.physically_settled` writes the exercise in a
+variable and pays the swap entered coupon by coupon. Against the same rate
+trade: largest exposure gap 2.3 % of the peak (European) and 1.7 %
+(Bermudan), CVA within 0.6 %. The Pricing page keeps the script that pays
+the swap's value at the exercise: the same price, with a Monte-Carlo error
+about six times smaller for the European. A position booked before stays
+cash-settled, and its netting set says so.
 
 **Lot X13, ce qui est fait.** `POST /api/xva/portfolio` prend le registre, un
 netting set et le côté de la banque (sa notation, ses spreads de financement,

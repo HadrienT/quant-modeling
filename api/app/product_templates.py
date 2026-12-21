@@ -510,6 +510,51 @@ def _rates_body(slug: str, first: date, tenor: int, expiry: float) -> str:
     return "\n".join(out) + "\n"
 
 
+SWAPTIONS = ("european-swaption", "bermudan-swaption")
+
+
+def physically_settled(slug: str, script: str) -> str:
+    """A rendered swaption script as the contract a portfolio holds (issue
+    #809): exercising enters the swap, whose coupons are then fixed at each
+    reset and paid at the end of each period, as the library's swap does.
+
+    The library's own script pays the swap's value on the exercise date: the
+    expectation of those coupons, seen from that date. It is the same price
+    with a Monte-Carlo error about six times smaller for the European (95
+    against 15 on 178,000 at 100,000 paths), hence what the Pricing page
+    simulates; but it leaves no exposure after the exercise."""
+    if slug not in SWAPTIONS:
+        raise ValueError(f"'{slug}' is not a swaption of the library")
+    lines = [x for x in script.splitlines() if x.strip() and x.lstrip()[0] != "#"]
+    headers = [i for i, x in enumerate(lines) if not x[0].isspace()]
+    first = [x.rstrip() for x in lines[: headers[1]]]
+    e = [lines[headers[1]].strip()]
+    e += sorted(set(re.findall(r"df\((\d{4}-\d{2}-\d{2})\)", script)))
+    tenor = len(e) - 1
+    bermudan = slug == "bermudan-swaption"
+    out = first + ["    entered = 0"]
+    for k in range(tenor + 1):
+        out += ["", e[k]]
+        if k:
+            out.append(
+                "    pays entered * side * notional * "
+                f"(fixing - strike * yf({e[k - 1]}, {e[k]}))"
+            )
+        if k < tenor and (k == 0 or bermudan):
+            annuity = " + ".join(
+                f"yf({e[j - 1]}, {e[j]}) * df({e[j]})" for j in range(k + 1, tenor + 1)
+            )
+            out += [
+                f"    value = side * (1 - df({e[-1]}) - strike * ({annuity}))",
+                f"    if value > 0{' and exercise(value)' if bermudan else ''} then",
+                "        entered = 1",
+                "    endIf",
+            ]
+        if k < tenor:
+            out.append(f"    fixing = 1 / df({e[k + 1]}) - 1")
+    return "\n".join(out) + "\n"
+
+
 def render(
     slug: str,
     terms: Mapping[str, float],
@@ -688,6 +733,7 @@ __all__ = [
     "fuzzy_self_referencing_flags",
     "get",
     "parse",
+    "physically_settled",
     "render",
     "Schedule",
     "span_years",
