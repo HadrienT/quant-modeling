@@ -102,14 +102,32 @@ class _Inputs:
             cash_rate=self.cash_rate,
             dividends=m.dividends,
             splits=m.splits,
+            delistings=m.delistings,
             start_index=self.start_index,
             **({} if self.universe is None else {"universe": self.universe}),
         )
 
 
 def _fingerprint(m: mkt.Market) -> str:
+    """Without delistings, the fingerprint is the one recorded before they
+    were read (#799), so earlier runs still replay."""
+    columns, days, kinds = m.delistings
+    exits = (
+        # The kinds as bytes: the fingerprint reads numeric buffers.
+        (columns, days, np.frombuffer(",".join(kinds).encode(), dtype=np.uint8))
+        if len(columns)
+        else ()
+    )
     return qb.fingerprint(
-        m.dates, m.close, m.open, m.high, m.low, m.volume, *m.dividends, *m.splits
+        m.dates,
+        m.close,
+        m.open,
+        m.high,
+        m.low,
+        m.volume,
+        *m.dividends,
+        *m.splits,
+        *exits,
     )
 
 

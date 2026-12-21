@@ -66,6 +66,12 @@ Tout le reste est là-bas, et y est canonique :
   held only from the day it joins to the day it leaves, with no look-ahead in
   the composition. Survivorship remains (a delisted company has no prices:
   271 of the 499 members of January 2010 have one), and the page says so.
+  A company that has prices and stops trading inside the window is delisted
+  (#799, 2026-12-21): `market._delistings` reads `prices.sp500_delistings`,
+  dates the exit the day after the last quote and takes its kind from the
+  Form 25 reason, and the engine closes a position still held at the last
+  close, minus 30 % for a delisting for performance (quant-backtest B17,
+  ADR-021).
   Risk parity (107 s on 532 names over fourteen years) and the validation
   grid are refused there; equal weights, minimum variance and maximum Sharpe
   take 13 to 22 s end to end on the development server. The holdings chart

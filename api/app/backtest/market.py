@@ -55,6 +55,12 @@ class Market:
     volume: np.ndarray
     dividends: Events  # (column, ex-date, amount per share)
     splits: Events  # (column, date, new shares per old)
+    #: (column, first day out, kind): see `_delistings`.
+    delistings: Events = (
+        np.zeros(0, dtype=np.int64),
+        np.zeros(0, dtype="datetime64[D]"),
+        np.zeros(0, dtype="<U11"),
+    )
 
 
 def _events(rows: Sequence[tuple], column: dict[str, int]) -> Events:
@@ -62,6 +68,73 @@ def _events(rows: Sequence[tuple], column: dict[str, int]) -> Events:
         np.array([column[t] for t, _, _ in rows], dtype=np.int64),
         np.array([d for _, d, _ in rows], dtype="datetime64[D]"),
         np.array([v for _, _, v in rows], dtype=np.float64),
+    )
+
+
+#: Form 25 reasons (data-ingest `sources/sp500_delistings.py`, SEC Rule
+#: 12d2-2) into the kinds of the engine's delisting return (quant-backtest
+#: ADR-021, Shumway 1997): removed by the exchange (12d2-2(b)) or a bank failure
+#: on the FDIC list → `performance`; the security substituted or extinguished
+#: in a merger (12d2-2(a)(3), (a)(4)) → `merger`; any other end of listing →
+#: `other`. `symbol_change`, `reorganised` and `still_trading` rows are not
+#: read (`db.sp500_delistings`).
+DELISTING_KINDS = {
+    "exchange": "performance",
+    "bank_failure": "performance",
+    "substituted": "merger",
+    "extinguished": "merger",
+}
+#: How far, in calendar days, the last quote of a column may lie from the
+#: index removal or the Form 25 filing of a row for that row to describe it.
+#: Measured on 2026-12-21 over the 21 ending rows whose ticker has prices: the
+#: five exits the prices cover (AES, AVB, EA, KVUE, TECH) are at most 4 days
+#: from their last quote; the other 16 rows are tickers reused by a later
+#: company, more than a year away. A month lies between the two.
+DELISTING_MATCH_DAYS = 31
+
+
+def _delistings(
+    dates: np.ndarray, close: np.ndarray, tickers: tuple[str, ...]
+) -> Events:
+    """The columns that stop quoting inside the window because their company
+    stopped trading. The date is the first day of the calendar after the
+    column's last quote, the day the engine closes a position still held
+    (quant-backtest `docs/contract.md`, `delistings`). A column quoted on the
+    window's last day has no delisting in it. A row of
+    `prices.sp500_delistings` applies when the last quote lies within
+    `DELISTING_MATCH_DAYS` of its index removal or its filing, so a ticker
+    reused by a later company does not inherit the earlier one's exit."""
+    quoted = ~np.isnan(close)
+    out: list[tuple[int, np.datetime64, str]] = []
+    rows = db.sp500_delistings(tickers) if len(dates) else []
+    by_ticker: dict[str, list[tuple]] = {}
+    for row in rows:
+        by_ticker.setdefault(row[0], []).append(row)
+    slack = np.timedelta64(DELISTING_MATCH_DAYS, "D")
+    for col, ticker in enumerate(tickers):
+        days = np.flatnonzero(quoted[:, col])
+        if not len(days) or days[-1] == len(dates) - 1 or ticker not in by_ticker:
+            continue
+        last = dates[days[-1]]
+        for _, removed, filed, _status, reason in by_ticker[ticker]:
+            near = [
+                d
+                for d in (removed, filed)
+                if d is not None and abs(np.datetime64(d, "D") - last) <= slack
+            ]
+            if near:
+                out.append(
+                    (
+                        col,
+                        last + np.timedelta64(1, "D"),
+                        DELISTING_KINDS.get(reason or "", "other"),
+                    )
+                )
+                break
+    return (
+        np.array([c for c, _, _ in out], dtype=np.int64),
+        np.array([d for _, d, _ in out], dtype="datetime64[D]"),
+        np.array([k for _, _, k in out], dtype="<U11"),
     )
 
 
@@ -103,6 +176,7 @@ def market(tickers: Sequence[str], start: date, end: date) -> Market:
         volume=fields[4],
         dividends=_events(db.dividends(tickers, start, end), column),
         splits=_events(db.splits(tickers, start, end), column),
+        delistings=_delistings(dates, fields[3], tickers),
     )
     _markets.set(key, result)
     return result
