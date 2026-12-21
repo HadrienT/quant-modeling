@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 #include "quantModeling/pricers/context.hpp"
@@ -196,7 +197,15 @@ namespace quantModeling
                                      const PricingSettings &settings, const std::vector<double> *theta,
                                      ThreadPool *pool = nullptr)
     {
-        model.init(product.timeline(), product.defline());
+        // The product's payoff integrated along the spot's own Brownian motion
+        // (preintegration.hpp, #747), when it opted in and the model can.
+        const bool pre = theta == nullptr && preintegrates(product, model);
+        if (!pre)
+            model.init(product.timeline(), product.defline());
+        const std::string pre_note = pre ? " + analytic preintegration"
+                                     : product.preintegration_plan() != nullptr
+                                         ? " (no analytic preintegration: the model's log-spot is not affine)"
+                                         : "";
 
         const std::size_t dim = model.sim_dim();
         // Sobol is the default (WP 26 P1c); beyond the Joe-Kuo table's
@@ -216,14 +225,16 @@ namespace quantModeling
 
         // ── Generic control variates (blueprint/wp/19-gpu.md §2.5) ─────────
         mc::SpotControlSet controls;
-        if (settings.mc_spot_control)
+        if (pre)
+            controls.why_none = "the payoff is preintegrated";
+        else if (settings.mc_spot_control)
             controls = mc::choose_spot_controls(product.timeline(), product.defline(), model);
         // The product's own analytic control (WP 26 P2), after the spots:
         // one more regressor with its closed-form mean.
         int product_control = -1;
         {
             Real mean = 0.0;
-            if (settings.mc_control_variate && product.analytic_control(mean) &&
+            if (!pre && settings.mc_control_variate && product.analytic_control(mean) &&
                 controls.sel.n < mc::SpotControls::kMax)
             {
                 product_control = controls.sel.n++;
@@ -246,6 +257,7 @@ namespace quantModeling
             std::vector<T> pay;
             std::vector<double> gauss, point;
             double path_weight = 1.0;
+            std::optional<Preintegrator<T>> pre;
             std::optional<BridgedGaussians> bridge;
             mc::PathDraws draws;
             std::vector<Real> out;
@@ -263,7 +275,7 @@ namespace quantModeling
         };
         // P1a: several paths per call of the product, where it can (one
         // payoff, double, no control variates); the same bits as path by path.
-        const int batch = std::is_same_v<T, Real> && settings.mc_batch && n_labels == 1 && !cv
+        const int batch = std::is_same_v<T, Real> && settings.mc_batch && n_labels == 1 && !cv && !pre
                               ? product.batch_width()
                               : 0;
         bool parallel = pool != nullptr && pool->num_threads() > 0 && std::is_same_v<T, Real> &&
@@ -280,12 +292,17 @@ namespace quantModeling
             else
             {
                 w.clone = model.clone();
-                w.clone->init(product.timeline(), product.defline());
+                if (!pre)
+                    w.clone->init(product.timeline(), product.defline());
+                else if (!preintegrates(product, *w.clone))
+                    throw InvalidInput("analytic preintegration: a clone of the model refuses what the model takes");
                 w.model = w.clone.get();
             }
             w.state = i == 0 ? std::move(first_state) : product.make_payoff_state();
             allocate_scenario(w.path, product.defline(), w.model->n_underlyings());
             w.pay.resize(n_labels);
+            if (pre)
+                w.pre.emplace(product, *w.model, w.state.get());
             w.gauss.assign(std::max<std::size_t>(dim, 1), 0.0);
             w.out.resize(n_labels);
             w.out_cv.resize(cv ? n_labels : 0);
@@ -327,6 +344,11 @@ namespace quantModeling
         /// The worker's path from its draws, then its payoffs.
         auto evaluate = [&](Worker &w)
         {
+            if (w.pre)
+            {
+                w.pay[0] = (*w.pre)(std::span<const double>(w.gauss.data(), dim));
+                return;
+            }
             w.model->generate_path(std::span<const double>(w.gauss.data(), dim), w.path);
             if (w.state)
                 product.payoffs_with_state(w.path, w.pay, *w.state);
@@ -532,7 +554,7 @@ namespace quantModeling
                               std::to_string(B) + " batches of " + std::to_string(per_batch) + " points, dim=" +
                               std::to_string(dim) + ")" +
                               (bridged ? (settings.mc_brownian_pca ? " + principal components" : " + Brownian bridge") : "") + (settings.mc_sobol_owen ? (settings.mc_sobol_owen_nested ? " + Owen scrambling (a coin per node)" : " + Owen scrambling") : "") +
-                              (cv ? cv_label() : "") + cv_off + threads_note();
+                              (cv ? cv_label() : "") + cv_off + pre_note + threads_note();
             return res;
         }
 
@@ -756,7 +778,7 @@ namespace quantModeling
                         " strata)";
                 cv_note = cv ? cv_label() + " (within-stratum slope)" : "";
             }
-            res.diagnostics = note + (anti ? " + antithetic" : "") + cv_note + cv_off + threads_note();
+            res.diagnostics = note + (anti ? " + antithetic" : "") + cv_note + cv_off + pre_note + threads_note();
             return res;
         }
 
@@ -806,7 +828,7 @@ namespace quantModeling
         res.n_paths = requested;
         res.diagnostics = std::string("SimulationMCEngine + pseudo-random") +
                           (inv_normal ? " (inverse normal)" : " (Box-Muller)") +
-                          (antithetic ? " + antithetic" : "") + cv_note + cv_off;
+                          (antithetic ? " + antithetic" : "") + cv_note + cv_off + pre_note;
         return res;
     }
 
@@ -843,6 +865,13 @@ namespace quantModeling
         if (!settings.mc_importance_drift)
             return simulate_impl<T>(product, model, settings, nullptr, pool);
 
+        // Preintegrated (#747): the direction a drift would push is integrated.
+        if (preintegrates(product, model))
+        {
+            SimulationMCResult res = simulate_impl<T>(product, model, settings, nullptr, pool);
+            res.diagnostics += " (no importance sampling: the payoff is preintegrated)";
+            return res;
+        }
         model.init(product.timeline(), product.defline());
         const mc::ImportanceDrift drift = mc::find_importance_drift(product, model);
         if (drift.theta.empty())

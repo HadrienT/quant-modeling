@@ -37,6 +37,7 @@
 #include <type_traits>
 #include <optional>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -153,6 +154,17 @@ namespace quantModeling
         /// a model with log_spot_tangent() (local vol, CPU). A run that is
         /// not multilevel does not read it.
         bool numerical_smoothing = false;
+        /// Analytic preintegration of the plain runs, simulate() and
+        /// simulate_aad() (engines/mc/preintegration.hpp, issue #747): each
+        /// path's payoff replaced by its expectation over the terminal value
+        /// of the spot's own Brownian motion, in closed form between the
+        /// roots of the script's levels. Same price; and pathwise greeks that
+        /// see the jumps, with no smoothing width. The hard script: knock-outs
+        /// and lastStep*() stand for their thresholds. A script outside the
+        /// planner's rules (preintegration_refusal() says why), a model whose
+        /// log-spot is not affine (local vol, SLV) and the other engines
+        /// (GPU, multilevel, second order) price as without it. CPU only.
+        bool preintegration = false;
         /// A historical event holding exercise() or call() is a right that
         /// was not used: the holder (or the issuer) would have booked the
         /// exercise as a closing trade. The whole event is then skipped by
@@ -343,6 +355,24 @@ namespace quantModeling
                 for (std::size_t v = 0; v < known.size(); ++v)
                     known[v] = to_double(baseline_[v]);
                 smoothing_ = scripting::SmoothingPlanner::plan(events_, known, indexer.count());
+            }
+            if (settings.preintegration)
+            {
+                if (settings.fuzzy)
+                    preintegration_refusal_ = "a fuzzy script is smoothed already";
+                else
+                    try
+                    {
+                        std::vector<double> known(baseline_.size());
+                        for (std::size_t v = 0; v < known.size(); ++v)
+                            known[v] = to_double(baseline_[v]);
+                        preintegration_ =
+                            scripting::SmoothingPlanner::plan(events_, known, indexer.count(), kMaxPreintegrationRoots);
+                    }
+                    catch (const InvalidInput &e)
+                    {
+                        preintegration_refusal_ = e.what();
+                    }
             }
 
             if (settings.fuzzy)
@@ -623,6 +653,20 @@ namespace quantModeling
         const std::vector<T> &baseline() const { return baseline_; }
 
         const SmoothingPlan *smoothing_plan() const override { return smoothing_ ? &*smoothing_ : nullptr; }
+
+        /// Roots a path the preintegration takes. A root is a closed form
+        /// and a piece two runs of the script's active events, so the
+        /// limit is well above the numerical smoothing's; the bound keeps a
+        /// barrier written as an if on every date, whose cost is quadratic
+        /// in the dates, on today's route.
+        static constexpr std::size_t kMaxPreintegrationRoots = 16;
+        const SmoothingPlan *preintegration_plan() const override
+        {
+            return preintegration_ ? &*preintegration_ : nullptr;
+        }
+        /// Why ScriptSettings::preintegration was not taken (empty: it was,
+        /// or was not asked).
+        const std::string &preintegration_refusal() const { return preintegration_refusal_; }
 
         const TimeLine &timeline() const override { return timeline_; }
         const std::vector<SampleDef> &defline() const override { return defline_; }
@@ -913,6 +957,23 @@ namespace quantModeling
                 return;
             }
             payoffs_compiled(path, out, static_cast<MachineBuffers &>(state));
+        }
+
+        void payoffs_of_events(const Scenario<T> &path, std::span<const std::size_t> events, std::vector<T> &out,
+                               typename ISimulatableProduct<T>::PayoffState *state) const override
+        {
+            if (runs_bytecode())
+            {
+                run_compiled(path, out, state ? *static_cast<MachineBuffers *>(state) : buffers_, events.size(),
+                             [&](std::size_t k)
+                             { return events[k]; });
+                return;
+            }
+            scripting::Evaluator<T> &evaluator = state ? *static_cast<TreeState *>(state)->evaluator : *evaluator_;
+            evaluator.initialize();
+            for (const std::size_t i : events)
+                run_event(path, i, evaluator);
+            out.assign(1, evaluator.payoff());
         }
 
         /// The batched interpreter's buffers (P1a): kBatch lanes of
@@ -1404,6 +1465,15 @@ namespace quantModeling
 
         void payoffs_compiled(const Scenario<T> &path, std::vector<T> &out, MachineBuffers &b) const
         {
+            run_compiled(path, out, b, events_.size(), [](std::size_t k)
+                         { return k; });
+        }
+
+        /// The events event(0), ..., event(n - 1) of a path, in order.
+        template <class EventAt>
+        void run_compiled(const Scenario<T> &path, std::vector<T> &out, MachineBuffers &b, std::size_t n,
+                          EventAt event) const
+        {
             start_variables(b.vars);
             scripting::Machine<T> m{b.vars.data(), b.stack.data(), b.degrees.data(), b.if_slots.data(),
                                     b.if_mode.data(), T(0)};
@@ -1411,8 +1481,9 @@ namespace quantModeling
             const scripting::ExerciseView rule = exercise_view();
             if (has_exercise_)
                 m.exercise = &rule;
-            for (std::size_t i = 0; i < events_.size(); ++i)
+            for (std::size_t k = 0; k < n; ++k)
             {
+                const std::size_t i = event(k);
                 const Sample<T> &smp = path[i];
                 check_event_sizes(smp, i);
                 scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
@@ -1496,7 +1567,9 @@ namespace quantModeling
         std::vector<scripting::Event> historical_events_; ///< replayed once, at construction
         TimeLine timeline_;
         std::vector<SampleDef> defline_;
-        std::optional<SmoothingPlan> smoothing_; ///< ScriptSettings::numerical_smoothing
+        std::optional<SmoothingPlan> smoothing_;      ///< ScriptSettings::numerical_smoothing
+        std::optional<SmoothingPlan> preintegration_; ///< ScriptSettings::preintegration
+        std::string preintegration_refusal_;
         std::size_t n_underlyings_ = 1;
         scripting::ScriptAnalysis analysis_;
         std::vector<std::string> variable_names_;

@@ -6,7 +6,9 @@
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
 
+#include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -101,6 +103,25 @@ namespace quantModeling
          *        estimators read it.
          */
         virtual const SmoothingPlan *smoothing_plan() const { return nullptr; }
+
+        /**
+         * @brief The same, when the product opts into the analytic
+         *        preintegration of its plain runs, prices and adjoint risks
+         *        (engines/mc/preintegration.hpp, issue #747). The engines
+         *        read it when the model has an affine log-spot, and run as
+         *        without it otherwise.
+         */
+        virtual const SmoothingPlan *preintegration_plan() const { return nullptr; }
+
+        /// payoffs() of a path on which only `events` (increasing) do
+        /// something: the others are neither read nor run. `state` as
+        /// payoffs_with_state's, or null for payoffs(). Provided by a
+        /// product with a preintegration_plan().
+        virtual void payoffs_of_events(const Scenario<T> & /*path*/, std::span<const std::size_t> /*events*/,
+                                       std::vector<T> & /*out*/, PayoffState * /*state*/) const
+        {
+            throw InvalidInput("payoffs_of_events: this product has no preintegration plan");
+        }
     };
 
 } // namespace quantModeling
