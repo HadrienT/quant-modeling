@@ -1244,9 +1244,23 @@ value of the rule it gives). Neither regressor closes the gap: 0.01 to 0.05 of
 0.2, within two errors of the mean of three seeds, for up to 2.5 times the pilot's
 time with the longer script; not adopted. The PDE's own refinement moves its
 premium up, not down, so the gap is the rule's, and the basis is not what limits
-it at 50,000 pilot paths. What is left: Andersen-Broadie's dual bound under
-Heston, to measure how far the rule is from the optimum, and a larger pilot,
-whose cost is the regression's backward induction as much as the paths.
+it at 50,000 pilot paths. The dual bound (Andersen & Broadie 2004, `lsm_dual_bound`, its control
+variates on) of the `S, vol()` rule at degree 4, 2,000 outer paths x 2,000
+sub-paths, seed 1, 16 threads:
+
+| | Duality gap | Price + gap (upper bound) | PDE | Time |
+|---|---|---|---|---|
+| Weekly | 0.313 +- 0.019 | 47.88 | 47.76 | 184 s |
+| Daily | 0.471 +- 0.028 | 48.03 | 47.78 | 1,359 s |
+
+(price: the European 44.72 plus the premium of the table above.) The bound
+brackets the PDE, and the gap is larger than the 0.2 the price misses: the
+deficit is the rule's sub-optimality, within what the dual allows, not a defect
+of the simulation. The gap itself is loose (the sub-simulations' noise, which
+the maximum picks up, inflates it), and at 3 to 23 minutes it is a check, not a
+page figure. What is left is a better rule from a larger pilot, whose cost is
+the regression's backward induction as much as the paths.
 `qm_lsm_vol_bench` takes the second rule's regressors as its seventh argument,
 `QM_LSM_PRELUDE` statements run on each exercise date before the decision (';'
-for a new line) and `QM_LSM_PDE_SCALE` scales the PDE grid.
+for a new line), `QM_LSM_PDE_SCALE` scales the PDE grid and
+`QM_LSM_DUAL=outer,inner,threads` prints the dual bound instead of the table.

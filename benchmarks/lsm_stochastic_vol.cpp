@@ -15,6 +15,7 @@
 // difference. `se` is the replicates' of that premium.
 
 #include "quantModeling/engines/mc/lsm.hpp"
+#include "quantModeling/engines/mc/lsm_dual.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/valuation_context.hpp"
@@ -154,6 +155,34 @@ int main(int argc, char **argv)
     }
 
     ThreadPool pool;
+    // QM_LSM_DUAL="outer,inner[,threads]": instead of the table, Andersen &
+    // Broadie's dual bound of the `vol()` rule (degree degrees[0], pilot
+    // pilots[0], seed 1) on each tenor, against the PDE above (issue #782).
+    if (const char *dual = std::getenv("QM_LSM_DUAL"))
+    {
+        const std::vector<int> d = list(dual);
+        const int threads = d.size() > 2 ? d[2] : 8;
+        pool.start(static_cast<std::size_t>(threads));
+        std::printf("%-6s %10s %8s %10s %8s %10s %8s %8s\n", "dates", "primal", "se", "gap", "se", "dual", "se",
+                    "seconds");
+        for (const char *tenor : {"1W", "1D"})
+        {
+            ScriptedProduct<Real> product(put(tenor, with_vol), ctx());
+            auto model = scripting::make_script_model<Real>(heston());
+            LsmSettings ls;
+            ls.degree = degrees.front();
+            ls.pilot_paths = pilots.front();
+            fit_exercise_policy(product, *model, paths, 1, ls, &pool);
+            LsmDualSettings ds;
+            ds.outer_paths = d.at(0);
+            ds.inner_paths = d.at(1);
+            const LsmDualBound b = lsm_dual_bound(product, *model, ds, 1, &pool);
+            std::printf("%-6s %10.4f %8.4f %10.4f %8.4f %10.4f %8.4f %8.1f\n", tenor, b.primal, b.primal_std_error,
+                        b.gap, b.gap_std_error, b.dual, b.dual_std_error, b.seconds);
+            std::fflush(stdout);
+        }
+        return 0;
+    }
     pool.start(3);
     std::printf("%-6s %-9s %3s %7s %4s %10s %10s %8s %8s %9s\n", "dates", "rule", "deg", "pilot", "seed", "price",
                 "premium", "se", "ex@mid", "pilot cpu");
