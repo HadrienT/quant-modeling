@@ -226,10 +226,15 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "simulation, which the rule allows; and the stressed calibration the "
             "rule adds (CRE53.7) is not run.",
             "KVA = −Σ E[D × capital](t) × survival of both parties × cost of capital "
-            "× Δt (Green, Kenyon & Dennis, 2014). An option keeps today's moneyness "
-            "in its supervisory delta, and after its last exercise date it is "
-            "carried as its underlying swap. Market-risk capital of the hedges and "
-            "the leverage ratio are not included.",
+            "× Δt (Green, Kenyon & Dennis, 2014). A European option's supervisory "
+            "delta (CRE52.40) is taken on each path at that path's underlying "
+            "price — the forward swap rate under a swaption, the spot under an "
+            "equity option — with the time left to its exercise; after its "
+            "exercise date it is carried as its underlying where it ended in the "
+            "money and is gone where it did not. A Bermudan keeps today's "
+            "moneyness and, after its last exercise date, is carried as its "
+            "underlying swap. Market-risk capital of the hedges and the leverage "
+            "ratio are not included.",
         ],
     ),
     (

@@ -242,6 +242,14 @@ namespace quantModeling
                     deviation_.push_back(std::sqrt(model_.forward_variance(t, expiry_)));
             }
 
+            /// CRE52.40: the spot (the asset's price, or the exchange rate).
+            bool has_underlying_price() const override { return true; }
+            Real underlying_price(std::size_t i, const CrossCurrencyPath &path) const override
+            {
+                return path.spot[i];
+            }
+            Real underlying_price_today() const override { return model_.spot(); }
+
             void evaluate_path(const CrossCurrencyPath &path, std::size_t dates, Real *values,
                                Real *cashflows) const override
             {
@@ -391,6 +399,13 @@ namespace quantModeling
                         cashflows[i] *= path.spot[i];
             }
 
+            bool has_underlying_price() const override { return trade_->has_underlying_price(); }
+            Real underlying_price(std::size_t i, const CrossCurrencyPath &path) const override
+            {
+                return trade_->underlying_price(i, foreign_ ? path.foreign : path.domestic);
+            }
+            Real underlying_price_today() const override { return trade_->underlying_price_today(); }
+
             /// The one-currency engine's own flat terms; the trade must be
             /// bound to the grid.
             bool describe(xva::TwoFactorTerms &terms) const override
@@ -498,7 +513,14 @@ namespace quantModeling
         const std::size_t n = out.times.size(), N = settings.paths, K = trades_.size();
         const Time horizon = out.times.back();
 
-        const std::size_t matrices = K * (settings.keep_cashflows ? 2 : 1) + 1 + (scenarios ? 3 : 0);
+        // The options whose underlying price is kept (#154 B5).
+        std::vector<std::size_t> options;
+        if (settings.option_underlying)
+            for (std::size_t k = 0; k < K; ++k)
+                if (trades_[k].value->has_underlying_price())
+                    options.push_back(k);
+        const std::size_t matrices =
+            K * (settings.keep_cashflows ? 2 : 1) + 1 + (scenarios ? 3 : 0) + options.size();
         if (N > settings.memory_limit_bytes / sizeof(Real) / n / matrices)
             throw InvalidInput("two-currency engine: " + std::to_string(K) + " trades x " +
                                std::to_string(N) + " paths x " + std::to_string(n) +
@@ -546,6 +568,12 @@ namespace quantModeling
         if (scenarios != nullptr)
             for (std::vector<Real> *matrix : {&scenarios->domestic, &scenarios->foreign, &scenarios->spot})
                 matrix->assign(N * n, 0.0);
+        if (settings.option_underlying)
+        {
+            out.option_underlying.assign(K, {});
+            for (const std::size_t k : options)
+                out.option_underlying[k].resize(N * n);
+        }
 
         const auto run_chunk = [&](std::size_t first, std::size_t last)
         {
@@ -581,6 +609,12 @@ namespace quantModeling
                         scenarios->spot[row + i] = spot[i];
                     }
                 const CrossCurrencyPath path{x_d.data(), x_f.data(), spot.data()};
+                for (const std::size_t k : options)
+                {
+                    std::vector<Real> &stored = out.option_underlying[k];
+                    for (std::size_t i = 0; i < n; ++i)
+                        stored[row + i] = trades_[k].value->underlying_price(i, path);
+                }
                 for (std::size_t k = 0; k < K; ++k)
                 {
                     const Real quantity = trades_[k].quantity;

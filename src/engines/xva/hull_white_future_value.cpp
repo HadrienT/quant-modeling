@@ -177,6 +177,22 @@ namespace quantModeling
                 return a;
             }
 
+            /// The fixed rate that makes the coupons after grid[i] worth
+            /// nothing on the path: K + side × V / A (the strike when no
+            /// fixed coupon is left).
+            Real forward_rate(std::size_t i, const Real *state) const
+            {
+                const Real a = annuity(i, state);
+                if (!(a > 0.0))
+                    return swap_.fixed_rate;
+                return swap_.fixed_rate + (swap_.payer ? 1.0 : -1.0) * value(i, state) / a;
+            }
+
+            Real par_rate_today() const
+            {
+                return value_swap(swap_, MultiCurve{model_.discount(), model_.projection()}).par_rate;
+            }
+
             Real fixed_rate() const { return swap_.fixed_rate; }
             bool payer() const { return swap_.payer; }
             Real annuity_today() const
@@ -525,6 +541,16 @@ namespace quantModeling
                 add_vega(price, underlying_.annuity_today(), underlying_.value_today(), expiry_, vols);
                 return true;
             }
+
+            /// CRE52.40: the forward swap rate of the swap it exercises into.
+            /// From the expiry on, the in-progress coupons of the swap count
+            /// in its value: the rate is only read at the expiry itself.
+            bool has_underlying_price() const override { return true; }
+            Real underlying_price(std::size_t i, const Real *state) const override
+            {
+                return underlying_.forward_rate(i, state);
+            }
+            Real underlying_price_today() const override { return underlying_.par_rate_today(); }
 
             /// Before the expiry an option; after it the swap, or nothing.
             std::size_t regime(std::size_t i, const Real *state) const override

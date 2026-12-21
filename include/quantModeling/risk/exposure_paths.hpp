@@ -86,6 +86,12 @@ namespace quantModeling
         /// Per trade: cash flow at (path, date), > 0 received. Empty unless
         /// the simulation was asked to keep them.
         std::vector<std::vector<Real>> trade_cashflows;
+        /// Per trade: the underlying price P of an option's SA-CCR
+        /// supervisory delta (CRE52.40) at (path, date), for one unit; empty
+        /// for a trade with none, and for every trade unless the simulation
+        /// was asked for them (ExposureSimulationSettings::option_underlying,
+        /// #154 B5).
+        std::vector<std::vector<Real>> option_underlying;
 
         /**
          * @brief ISDA SIMM of **all the trades together**, on each path at
