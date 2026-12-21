@@ -1,0 +1,145 @@
+"""The reader of option strategies (quant-backtest B18): the history chain,
+its forwards and the settlements, reshaped for `qb.option_strategy`, on a
+synthetic Black-76 market whose rows stand for the database's."""
+
+import math
+from datetime import date, timedelta
+
+import numpy as np
+import pytest
+
+from app import db
+from app.backtest import market, options
+
+pytest.importorskip("quantbacktest", reason="run scripts/install_quantbacktest.sh")
+
+START = date(2024, 1, 2)
+VOL, RATE = 0.2, 0.03
+SCRIPT = """strategy "Put-write"
+underlying SPX
+schedule roll at_expiry
+options short put(expiry=first_after, days=0, strike=atm_below)
+size collateral(100%)
+costs fill(half_spread=50%)
+"""
+
+
+def _call(forward, strike, ttm, discount):
+    sd = VOL * math.sqrt(ttm)
+    d1 = math.log(forward / strike) / sd + 0.5 * sd
+    n = lambda x: 0.5 * math.erfc(-x / math.sqrt(2.0))  # noqa: E731
+    return discount * (forward * n(d1) - strike * n(d1 - sd))
+
+
+class Store:
+    def __init__(self, days=70):
+        self.days = [START + timedelta(days=k) for k in range(days)]
+        self.level = {
+            d: 4000.0 * (1 + 0.05 * math.sin(k / 9)) for k, d in enumerate(self.days)
+        }
+        self.expiries = [START + timedelta(days=n) for n in (30, 60, 90)]
+        self.asked: dict = {}
+
+    def closes(self, ticker, start, end):
+        assert ticker == "^GSPC"
+        return [(d, self.level[d]) for d in self.days if start <= d <= end]
+
+    def _terms(self, start, end, horizon):
+        for d in self.days:
+            if not start <= d <= end:
+                continue
+            for e in self.expiries:
+                if d < e <= d + timedelta(days=horizon):
+                    ttm = (e - d).days / 365.0
+                    discount = math.exp(-RATE * ttm)
+                    yield d, e, self.level[d] / discount, discount, ttm
+
+    def terms(self, source, ticker, root, start, end, horizon):
+        self.asked["terms"] = (source, ticker, root)
+        return [t[:4] for t in self._terms(start, end, horizon)]
+
+    def quotes(self, source, ticker, root, start, end, horizon, band):
+        self.asked["band"] = (horizon, band)
+        rows = []
+        for d, e, forward, discount, ttm in self._terms(start, end, horizon):
+            for strike in range(3000, 5001, 25):
+                if abs(math.log(strike / forward)) > band:
+                    continue
+                call = _call(forward, strike, ttm, discount)
+                put = call - discount * (forward - strike)
+                for is_call, price in ((True, call), (False, put)):
+                    price = max(price, 1e-9)
+                    half = min(0.05 + 0.01 * price, 0.4 * price)
+                    rows.append(
+                        (d, e, is_call, float(strike), price - half, price + half)
+                    )
+        rows.sort(key=lambda r: (r[0], r[1], not r[2], r[3]))
+        return rows
+
+    def settlements(self, trading_class):
+        return [(e, self.level[e]) for e in self.expiries if e in self.level]
+
+
+@pytest.fixture
+def store(monkeypatch):
+    fake = Store()
+    monkeypatch.setattr(db, "index_closes", fake.closes)
+    monkeypatch.setattr(db, "option_history_terms", fake.terms)
+    monkeypatch.setattr(db, "option_history_quotes", fake.quotes)
+    monkeypatch.setattr(db, "final_settlements", fake.settlements)
+    monkeypatch.setattr(
+        db,
+        "fred_first_vintage",
+        lambda s, a, b: [(a + timedelta(days=k), 3.0) for k in range((b - a).days + 1)],
+    )
+    return fake
+
+
+def test_a_put_write_runs_on_the_history_and_adds_up(store):
+    inputs = options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+    assert store.asked["terms"] == ("thetadata", "^SPX", "SPX")
+    assert store.asked["band"] == (
+        options.MAX_EXPIRY_DAYS,
+        options.MAX_ABS_LOG_MONEYNESS,
+    )
+    assert (
+        inputs.facts["settlement"] == "cash_am" and inputs.facts["multiplier"] == 100.0
+    )
+    result = options.run_option_script(SCRIPT, inputs)
+    parts = result["pnl_parts"]
+    total = (
+        parts["premiums"]
+        + parts["settlements"]
+        + parts["interest"]
+        + parts["open_value"]
+        - parts["costs"]
+    )
+    assert result["equity"][-1] - 1e6 == pytest.approx(total, abs=1e-6)
+    assert result["journal"]["event"].count("settled") == 2
+    assert "50% of the quoted half-spread" in result["conventions"]
+
+
+def test_the_weeklies_settle_on_the_close_and_read_no_settlement(store):
+    inputs = options.option_inputs("SPXW", "optionsdx", START, store.days[-1], 1e6)
+    assert inputs.settlements is None and inputs.facts["settlement"] == "cash_pm"
+
+
+def test_the_fingerprint_follows_the_data(store):
+    a = options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+    store.level[store.days[5]] += 1.0
+    b = options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+    assert a.fingerprint != b.fingerprint
+
+
+@pytest.mark.parametrize(
+    "root, source", [("XSP", "thetadata"), ("SPX", "github-mirror")]
+)
+def test_a_root_or_source_out_of_scope_is_refused(store, root, source):
+    with pytest.raises(ValueError):
+        options.option_inputs(root, source, START, store.days[-1], 1e6)
+
+
+def test_no_forward_is_missing_data(store, monkeypatch):
+    monkeypatch.setattr(db, "option_history_terms", lambda *a: [])
+    with pytest.raises(market.MissingData, match="chain_history_iv_expiries"):
+        options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
