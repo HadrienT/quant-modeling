@@ -7561,6 +7561,305 @@
         "title": "NettingSet",
         "type": "object"
       },
+      "OptionJournal": {
+        "properties": {
+          "cost": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Cost",
+            "type": "array"
+          },
+          "date": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Date",
+            "type": "array"
+          },
+          "delta": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Delta",
+            "type": "array"
+          },
+          "event": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Event",
+            "type": "array"
+          },
+          "expiry": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Expiry",
+            "type": "array"
+          },
+          "mid": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Mid",
+            "type": "array"
+          },
+          "price": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Price",
+            "type": "array"
+          },
+          "quantity": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Quantity",
+            "type": "array"
+          },
+          "strike": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Strike",
+            "type": "array"
+          },
+          "type": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Type",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "expiry",
+          "type",
+          "strike",
+          "quantity",
+          "price",
+          "mid",
+          "cost",
+          "delta",
+          "event"
+        ],
+        "title": "OptionJournal",
+        "type": "object"
+      },
+      "OptionStrategyData": {
+        "properties": {
+          "fingerprints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fingerprints",
+            "type": "object"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "root",
+          "fingerprints"
+        ],
+        "title": "OptionStrategyData",
+        "type": "object"
+      },
+      "OptionStrategyRequest": {
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "initial_equity": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Equity",
+            "type": "number"
+          },
+          "max_abs_log_moneyness": {
+            "default": 0.25,
+            "description": "Strikes read, |ln(K / F)| at most this.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Max Abs Log Moneyness",
+            "type": "number"
+          },
+          "max_expiry_days": {
+            "default": 70,
+            "description": "Expiries read, calendar days.",
+            "maximum": 400.0,
+            "minimum": 7.0,
+            "title": "Max Expiry Days",
+            "type": "integer"
+          },
+          "root": {
+            "default": "SPX",
+            "description": "SPX: AM-settled monthlies; SPXW: PM-settled weeklies.",
+            "enum": [
+              "SPX",
+              "SPXW"
+            ],
+            "title": "Root",
+            "type": "string"
+          },
+          "script": {
+            "description": "A strategy script over options (underlying, schedule, options, size, costs): the grammar of `GET /api/backtest/grammar`.",
+            "maxLength": 4000,
+            "title": "Script",
+            "type": "string"
+          },
+          "source": {
+            "default": "thetadata",
+            "description": "Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06. One source per run.",
+            "enum": [
+              "optionsdx",
+              "thetadata"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "script",
+          "start",
+          "end"
+        ],
+        "title": "OptionStrategyRequest",
+        "type": "object"
+      },
+      "OptionStrategyResponse": {
+        "properties": {
+          "cash": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Cash",
+            "type": "array"
+          },
+          "collateral": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Collateral",
+            "type": "array"
+          },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          },
+          "conventions": {
+            "title": "Conventions",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/OptionStrategyData"
+          },
+          "dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineBuild"
+          },
+          "equity": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Equity",
+            "type": "array"
+          },
+          "journal": {
+            "$ref": "#/components/schemas/OptionJournal"
+          },
+          "marks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Marks",
+            "type": "object"
+          },
+          "options_value": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Options Value",
+            "type": "array"
+          },
+          "parity_checks": {
+            "title": "Parity Checks",
+            "type": "integer"
+          },
+          "pnl_parts": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "equity - initial equity = premiums + settlements + interest + open_value - costs.",
+            "title": "Pnl Parts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "dates",
+          "equity",
+          "cash",
+          "options_value",
+          "collateral",
+          "journal",
+          "pnl_parts",
+          "marks",
+          "parity_checks",
+          "conventions",
+          "data",
+          "engine",
+          "compute_ms"
+        ],
+        "title": "OptionStrategyResponse",
+        "type": "object"
+      },
       "Overfitting": {
         "properties": {
           "logits": {
@@ -16138,6 +16437,16 @@
             "title": "Kind",
             "type": "string"
           },
+          "options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionStrategyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "progress": {
             "title": "Progress",
             "type": "number"
@@ -19408,6 +19717,51 @@
           }
         },
         "summary": "Backtest Hedging",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/options": {
+      "post": {
+        "description": "A strategy script over SPX options on the end-of-day history\n(quant-backtest B18): a task, polled at `/tasks/{id}`.",
+        "operationId": "backtest_options",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionStrategyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many long runs queued."
+          }
+        },
+        "summary": "Backtest Options",
         "tags": [
           "backtest"
         ]

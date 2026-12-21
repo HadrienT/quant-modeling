@@ -3,13 +3,25 @@ its forwards and the settlements, reshaped for `qb.option_strategy`, on a
 synthetic Black-76 market whose rows stand for the database's."""
 
 import math
+import os
+import time
 from datetime import date, timedelta
 
-import numpy as np
 import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from app import db
-from app.backtest import market, options
+os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
+
+from api.app import db  # noqa: E402
+from api.app.audit.sinks import (  # noqa: E402
+    InMemorySink,
+    reset_sink_for_testing,
+    set_sink_for_testing,
+)
+from api.app.backtest import market, options, record  # noqa: E402
+from api.app.main import app  # noqa: E402
+from api.app.replay import ReplayOutcome  # noqa: E402
 
 pytest.importorskip("quantbacktest", reason="run scripts/install_quantbacktest.sh")
 
@@ -143,3 +155,64 @@ def test_no_forward_is_missing_data(store, monkeypatch):
     monkeypatch.setattr(db, "option_history_terms", lambda *a: [])
     with pytest.raises(market.MissingData, match="chain_history_iv_expiries"):
         options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+
+
+@pytest.fixture
+def sink():
+    memory = InMemorySink()
+    set_sink_for_testing(memory)
+    yield memory
+    reset_sink_for_testing()
+
+
+REQUEST = dict(
+    script=SCRIPT, root="SPX", source="thetadata", start="2024-01-02", end="2024-03-10"
+)
+
+
+def _wait(client, task_id: str, timeout: float = 60.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        body = client.get(f"/api/backtest/tasks/{task_id}").json()
+        if body["status"] not in ("queued", "running"):
+            return body
+        time.sleep(0.05)
+    raise AssertionError("the task did not finish")
+
+
+def test_the_route_runs_a_task_records_it_and_it_replays(store, sink):
+    client = TestClient(app)
+    response = client.post("/api/backtest/options", json=REQUEST)
+    assert response.status_code == 202
+    body = _wait(client, response.json()["id"])
+    assert body["status"] == "done", body["error"]
+    result = body["options"]
+    assert result["journal"]["event"].count("settled") == 2
+    assert result["data"]["fingerprints"]["options"]
+    (event,) = [e for e in sink.events if e.type == "backtest.run"]
+    payload = event.model_dump(mode="json")["payload"]
+    assert payload["kind"] == "options" and "pnl.premiums" in payload["headline"]
+    replayed = record.replay(event.model_dump(mode="json"))
+    assert replayed.outcome == ReplayOutcome.REPRODUCED
+    assert replayed.differences == []
+
+
+def test_an_engine_refusal_is_shown_as_it_is(store):
+    client = TestClient(app)
+    no_fill = SCRIPT.replace("costs fill(half_spread=50%)\n", "")
+    body = _wait(
+        client,
+        client.post(
+            "/api/backtest/options", json={**REQUEST, "script": no_fill}
+        ).json()["id"],
+    )
+    assert body["status"] == "failed" and body["error"]
+
+
+def test_requests_are_checked():
+    with pytest.raises(ValidationError, match="at most 2 years"):
+        options.OptionStrategyRequest(
+            **{**REQUEST, "start": "2020-01-02", "end": "2023-01-02"}
+        )
+    with pytest.raises(ValidationError, match="end must be after start"):
+        options.OptionStrategyRequest(**{**REQUEST, "end": "2024-01-01"})

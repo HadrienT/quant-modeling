@@ -18,15 +18,20 @@ Missing data is an error (`MissingData`), never a fallback.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Optional
+from typing import Literal, Optional
 
 import numpy as np
 import quantbacktest as qb
+from pydantic import BaseModel, Field, model_validator
 
 from .. import db
+from ..tasks import Cancelled, Task
 from . import market as mkt
+from . import schemas as s
+from .hedging import UserError
 
 #: The European, cash-settled roots lots 1 to 4 trade (B18 §5.10, decision
 #: 3), with their ticker in `options.chain_history`, their settlement and the
@@ -153,4 +158,163 @@ def run_option_script(script: str, inputs: OptionInputs, **callbacks) -> dict:
         script=script,
         facts=inputs.facts,
         **callbacks,
+    )
+
+
+# ── The route's request and response ────────────────────────────────────────
+
+#: The longest window a run reads. The filtered SPXW chain is about two
+#: million quotes a year, read as Python rows before they become arrays; two
+#: years keep a run under a gigabyte of memory.
+MAX_YEARS = 2
+
+
+class OptionStrategyRequest(BaseModel):
+    script: str = Field(
+        ...,
+        max_length=4000,
+        description="A strategy script over options (underlying, schedule, "
+        "options, size, costs): the grammar of `GET /api/backtest/grammar`.",
+    )
+    root: Literal["SPX", "SPXW"] = Field(
+        "SPX", description="SPX: AM-settled monthlies; SPXW: PM-settled weeklies."
+    )
+    source: Literal["optionsdx", "thetadata"] = Field(
+        "thetadata",
+        description="Whose end-of-day chains: OptionsDX 2010-2023, ThetaData "
+        "from 2023-06. One source per run.",
+    )
+    start: date
+    end: date
+    initial_equity: float = Field(1e6, gt=0)
+    max_expiry_days: int = Field(
+        MAX_EXPIRY_DAYS, ge=7, le=400, description="Expiries read, calendar days."
+    )
+    max_abs_log_moneyness: float = Field(
+        MAX_ABS_LOG_MONEYNESS,
+        gt=0.0,
+        le=1.0,
+        description="Strikes read, |ln(K / F)| at most this.",
+    )
+
+    @model_validator(mode="after")
+    def _window(self) -> "OptionStrategyRequest":
+        if self.end <= self.start:
+            raise ValueError("end must be after start")
+        if (self.end - self.start).days > 366 * MAX_YEARS:
+            raise ValueError(f"a run covers at most {MAX_YEARS} years")
+        return self
+
+
+class OptionJournal(BaseModel):
+    date: list[date]
+    expiry: list[date]
+    type: list[str]
+    strike: list[float]
+    quantity: list[float]
+    price: list[float]
+    mid: list[Optional[float]]
+    cost: list[float]
+    delta: list[Optional[float]]
+    event: list[str]
+
+
+class OptionStrategyData(BaseModel):
+    source: str
+    root: str
+    fingerprints: dict[str, str]
+
+
+class OptionStrategyResponse(BaseModel):
+    dates: list[date]
+    equity: list[float]
+    cash: list[float]
+    options_value: list[float]
+    collateral: list[float]
+    journal: OptionJournal
+    pnl_parts: dict[str, float] = Field(
+        ...,
+        description="equity - initial equity = premiums + settlements + "
+        "interest + open_value - costs.",
+    )
+    marks: dict[str, Optional[float]]
+    parity_checks: int
+    conventions: str
+    data: OptionStrategyData
+    engine: s.EngineBuild
+    compute_ms: float
+
+
+def _floats(values) -> list[Optional[float]]:
+    return [
+        None if not np.isfinite(v) else float(v)
+        for v in np.asarray(values, dtype=float)
+    ]
+
+
+def _dates(values) -> list[date]:
+    return [d.astype(object) for d in np.asarray(values, dtype="datetime64[D]")]
+
+
+def run_option_strategy(
+    req: OptionStrategyRequest, task: Optional[Task] = None
+) -> OptionStrategyResponse:
+    """The run, a pure function of its request and the stored data. With a
+    task, progress is reported to it and its cancellation stops the engine."""
+    from .engine import build
+
+    started = time.perf_counter()
+    report = task.report if task is not None else (lambda *_a, **_k: False)
+    report(0.0, f"Reading the {req.root} chains of {req.source}")
+    inputs = option_inputs(
+        req.root,
+        req.source,
+        req.start,
+        req.end,
+        req.initial_equity,
+        req.max_expiry_days,
+        req.max_abs_log_moneyness,
+    )
+    report(0.1, "Running the option book")
+    try:
+        raw = run_option_script(
+            req.script,
+            inputs,
+            progress=lambda f: report(0.1 + 0.9 * float(f), "Running the option book"),
+            cancel=lambda: bool(task and task.cancel_requested),
+        )
+    except qb.Cancelled as exc:
+        raise Cancelled() from exc
+    except qb.Error as exc:
+        raise UserError(str(exc)) from exc
+    j = raw["journal"]
+    return OptionStrategyResponse(
+        dates=_dates(raw["dates"]),
+        equity=[float(v) for v in raw["equity"]],
+        cash=[float(v) for v in raw["cash"]],
+        options_value=[float(v) for v in raw["options_value"]],
+        collateral=[float(v) for v in raw["collateral"]],
+        journal=OptionJournal(
+            date=_dates(j["date"]),
+            expiry=_dates(j["expiry"]),
+            type=list(j["type"]),
+            strike=[float(v) for v in j["strike"]],
+            quantity=[float(v) for v in j["quantity"]],
+            price=[float(v) for v in j["price"]],
+            mid=_floats(j["mid"]),
+            cost=[float(v) for v in j["cost"]],
+            delta=_floats(j["delta"]),
+            event=list(j["event"]),
+        ),
+        pnl_parts={k: float(v) for k, v in raw["pnl_parts"].items()},
+        marks={k: (None if v is None else float(v)) for k, v in raw["marks"].items()},
+        parity_checks=int(raw["parity_checks"]),
+        conventions=str(raw["conventions"]),
+        data=OptionStrategyData(
+            source=req.source,
+            root=req.root,
+            fingerprints={"options": inputs.fingerprint},
+        ),
+        engine=build(),
+        compute_ms=(time.perf_counter() - started) * 1e3,
     )

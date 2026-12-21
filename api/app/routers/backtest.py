@@ -66,6 +66,11 @@ from ..backtest import (
 )
 from ..backtest import ledger as lg
 from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
+from ..backtest.options import (
+    OptionStrategyRequest,
+    OptionStrategyResponse,
+    run_option_strategy,
+)
 from ..backtest.risk_model import RiskModelRequest, RiskModelResponse, run_risk_model
 from ..backtest.schemas import (
     FamilyClose,
@@ -253,6 +258,7 @@ class TaskStatus(BaseModel):
     error: Optional[str] = None
     hedging: Optional[HedgingResponse] = None
     risk_model: Optional[RiskModelResponse] = None
+    options: Optional[OptionStrategyResponse] = None
 
 
 def _status(task: tasks.Task) -> TaskStatus:
@@ -266,6 +272,7 @@ def _status(task: tasks.Task) -> TaskStatus:
         error=task.error,
         hedging=task.result if task.kind == "hedging" else None,
         risk_model=task.result if task.kind == "risk_model" else None,
+        options=task.result if task.kind == "options" else None,
     )
 
 
@@ -299,6 +306,28 @@ async def backtest_risk_model(req: RiskModelRequest) -> TaskStatus:
     try:
         task = tasks.submit(
             "risk_model", lambda t: run_risk_model(req, t), on_done=record_it
+        )
+    except tasks.QueueFull as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    return _status(task)
+
+
+@router.post(
+    "/options",
+    response_model=TaskStatus,
+    status_code=202,
+    responses={429: {"description": "Too many long runs queued."}},
+)
+async def backtest_options(req: OptionStrategyRequest) -> TaskStatus:
+    """A strategy script over SPX options on the end-of-day history
+    (quant-backtest B18): a task, polled at `/tasks/{id}`."""
+
+    def record_it(response: OptionStrategyResponse) -> None:
+        emit(record.EVENT_TYPE, record.payload("options", req, response))
+
+    try:
+        task = tasks.submit(
+            "options", lambda t: run_option_strategy(req, t), on_done=record_it
         )
     except tasks.QueueFull as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
