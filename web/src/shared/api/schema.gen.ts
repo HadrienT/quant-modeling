@@ -9147,6 +9147,17 @@ export interface components {
              * @description Why this device, in plain terms
              */
             device_reason: string;
+            /**
+             * Evaluation
+             * @description How the figures were read off the paths. reduction: on the GPUs that drew them, the paths never coming back. cube: on the CPU, from the value of every trade at every date of every path. The same figures to 1e-9 on the same paths
+             * @enum {string}
+             */
+            evaluation: "reduction" | "cube";
+            /**
+             * Evaluation Reason
+             * @description Why this route, in plain terms
+             */
+            evaluation_reason: string;
             exposure: components["schemas"]["PricingExposure"];
             exposure_uncollateralised: components["schemas"]["PricingExposure"] | null;
             /**

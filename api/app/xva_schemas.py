@@ -558,6 +558,13 @@ class XvaResponse(BaseModel):
         "the same bits for any count"
     )
     device_reason: str = Field(description="Why this device, in plain terms")
+    evaluation: Literal["reduction", "cube"] = Field(
+        description="How the figures were read off the paths. reduction: on the "
+        "GPUs that drew them, the paths never coming back. cube: on the CPU, from "
+        "the value of every trade at every date of every path. The same figures "
+        "to 1e-9 on the same paths"
+    )
+    evaluation_reason: str = Field(description="Why this route, in plain terms")
     compute_ms: float
     warnings: List[str]
     methodology: List[MethodologySection]

@@ -121,6 +121,9 @@ namespace quantModeling::gpu
          * and DVA). Empty for zeros.
          */
         std::vector<Real> positive_weights, negative_weights;
+        /// Weights u_r of a second sum over the positive parts, Σ_r u_r D
+        /// max(V, 0) (the unilateral CVA). Empty for zeros.
+        std::vector<Real> unilateral_weights;
         /**
          * @brief Keep the distribution (lot G3, blueprint/wp/23-xva.md §20):
          *        every path's value V and discount weight at every reporting
@@ -255,7 +258,8 @@ namespace quantModeling::gpu
         std::vector<std::vector<SortedExposures>> sorted;
         /// Per reporting date: statistics of D max(V, 0), D min(V, 0), D V.
         std::vector<ExposureDateStats> dates;
-        /// `positive` and `negative`: the two weighted sums; `value` unused.
+        /// `positive` and `negative`: the two weighted sums; `value`: the
+        /// sum of `unilateral_weights`.
         ExposureDateStats weighted;
         /// With NettingSetGpuRequest::contributions, 2K: at 2j the weighted
         /// sums of trade j alone; at 2j + 1 the netting set's minus those of

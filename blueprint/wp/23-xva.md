@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin per path, wrong-way risk (steps 1 to 4, G8 done) and the capital with its KVA (step 6). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (SIMM per path, trades valued by regression, routing the API) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), and the API's requests that fit (step 7). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (SIMM per path, trades valued by regression, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -3002,7 +3002,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | T2 | ~~Convention de prime des swaptions au-delà de deux ans (issue #142)~~ **fait** : la prime est lue comme payée à l'échéance, la grille va jusqu'à 10 ans | sur les transactions USD d'août à octobre 2026 d'échéance ≥ 5 ans, 72 % sont au niveau que donne la prime actualisée, 6 % au niveau d'une prime payée comptant, 18 % au double (straddles non reconnus, surtout bilatéraux : à traiter) |
 | T3 | Calage Heston / rough Bergomi dégénéré sur SPY (issue #146) | la page Scripting valorise sous un modèle qui ne redonne pas un forward |
 | T4 | Grecques de la swaption dans le workbench de pricing | **Done (2026-11-17)**: DV01, its gamma and the vega of the model priced (normal vol, lognormal vol, SABR α or Hull-White σ), by central differences on the whole chain, strike held, Bermudan included (`SwaptionResult.risk`, and `greeks` per unit). Checked against the ATM Bachelier closed form and payer − receiver = the forward swap. Cost: +7 ms European, +145 ms Bermudan |
-| T5 | Temps de réponse de l'API xVA avec régression et marge initiale (5 à 15 s) ; sans régression, 7,6 s à 50 000 chemins après le lot X7 | à surveiller avant la page `/xva` ; voir G1 et G2 |
+| T5 | Temps de réponse de l'API xVA avec régression et marge initiale (5 à 15 s) ; sans régression, 7,6 s à 50 000 chemins après le lot X7 | à surveiller avant la page `/xva` ; voir G1 et G2. **Without initial margin, done (2026-12-21, #281 step 7)**: 0.1 to 1.1 s at 10 000 to 50 000 paths |
 
 ### § #154 P1 — the regression margin's noise in its error (2026-12-17)
 
@@ -3041,7 +3041,7 @@ g_β = Σ D sign(μ̂) φ, g_γ = Σ_{σ̂² > 0} D z φ / (2σ̂), g_a = (1/N) 
 
 
 **One host round trip a date (#753, 2026-12-17).** The search's steps moved to card 0: `wrong_way_fold_kernel` folds each pass's partials in the host's block order, card by card, and takes the step (bracket check and start after the first pass, Newton kept in the bracket after the others); a date's Newton passes are queued in rounds of eight that do nothing once every subset is solved, and the host reads the search's state once a round. The bench's 198 dates take 198 host reads (counted), against ~1 200 synchronous passes before. The second card's partials and card 0's parameters go through mapped pinned host memory by DMA queued on each card's stream: the two V100s have no peer access (`nvidia-smi topo`: SYS, peer-to-peer not supported), and a first version with `cudaMemcpyPeerAsync`, which the driver stages through a host buffer, took 0.245 s on two cards. Same bits on one card or two and run after run; a(t) against the CPU unchanged (3.1e-13 to 4.6e-12 relative). Quiet cards: 0.229-0.235 s on one V100 (0.233 before), 0.201-0.204 s on two (0.164 before: the cards' event chain per pass costs more than the host fold of two partial arrays did when nothing else runs). The shared-card case, which this change is for, was not measured (loading the production cards on purpose was declined); memcheck clean.
-**Not done.** Routing the API through it (step 7): every `/xva` request carries the capital inputs (KVA, step 6, not on the card), the uncollateralised report and the historical risk simulation, so no request fits the on-card path yet and the API still runs the cube and `xva_report` (`device` / `device_note` unchanged); no displayed number moves. C5 stays open; C4 is done in `xva_report` only (next section).
+**Since done.** The API's route goes through it (step 7, below).
 
 ### § #154 C4 — the calibration's noise and the Euler allocation under wrong-way risk (2026-12-19)
 
@@ -3057,7 +3057,7 @@ One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is a
 
 **The reduction (#781).** `simulate_netting_set` gives the same figures, CPU and card: `NettingSetWrongWay::hazard_noise_in_errors` (true by default) adds the calibration's noise to the errors of the wrong-way CVA, DVA and each subset's rows, and without a CSA each trade's Euler share comes with its own noise (`ExposureProgram.TheWrongWayRiskOfTheNettingSetIsThatOfTheReport`, both settings). On the card the survivals are rebuilt from the exponents the calibration kept, the backward pass runs date by date over every card's paths, and each date's multipliers are one fold on card 0 in fixed card and block order, mirrored to the others without a host synchronisation: the same bits on one card or two, within 1e-15 relative of the CPU (`GpuExposureTest.TheWrongWayRiskOnTheDeviceIsTheCpus`). The memory it adds is (m + 3) values per noisy sum and path, refused (`GpuUnavailable`) past half of what is free.
 
-**Not covered.** The API does not route wrong-way requests through `simulate_netting_set` yet (#281 step 7).
+**Not covered.** At the time, the API's route: since done (#281 step 7).
 
 ### § #281 step 6 — the regulatory capital and the KVA in the reduction, on the card (2026-12-21)
 
@@ -3069,7 +3069,7 @@ One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is a
 - *Internal models method.* The EAD is 1.4 × Effective EPE (CRE53), a function of the expected exposures the launch reduces anyway: no kernel work.
 - *Errors.* By batch means over the batches `xva_report()` uses (`error_batches()`, consecutive paths). `batch_sum_kernel` sums each batch cut at the logical blocks, a fixed tree per piece, folded in path order: the same bits for any launch size and one card or two. The same sums give the EPE and the Effective EPE their errors, which the reduction left at zero before.
 
-**Oracle.** `CapitalReduction.*`: the path table against `projected_capital()` at 1e-12, then `simulate_netting_set` against `xva_report` at 1e-9, open, under a CSA and under a dynamic initial margin, by both methods, errors included. `GpuExposureTest.TheCapitalOfEveryPathIsTheCpus`: card against CPU at the price tolerance, the same bits over several launches and on one card or two, every other figure of the launch unchanged to the bit. compute-sanitizer memcheck clean.
+**Oracle.** `CapitalReduction.*`: the path table against `projected_capital()` at 1e-12, then `simulate_netting_set` against `xva_report` at 1e-9, open, under a CSA and under a dynamic initial margin, by both methods, errors included. `GpuExposureTest.TheCapitalOfEveryPathIsTheCpus`: card against CPU at the price tolerance, the same bits over several launches and on one card or two, every other figure of the launch unchanged to the bit. compute-sanitizer: memcheck clean on that test; racecheck, which takes too long on it, clean on a one-swap request of the API under a CSA with wrong-way risk (step 7), which runs the same kernels.
 
 **Measured** (`qm_gpu_exposure_bench`, both cards idle, ten trades of which two swaptions, CSA, 198 dates, 50 000 paths, contributions and running costs in the same launch):
 
@@ -3080,3 +3080,25 @@ One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is a
 | reduced on two V100, without / with the capital | 0.072 s / 0.077 s |
 
 The KVA differs from the report's by 1.6e-15 relative, its error by 1.3e-11 (a difference of batch means). The CVA of the bench keeps its bits.
+
+### § #281 step 7 — the API's requests on the card (2026-12-21)
+
+**Route.** `xva_netting_set` (`bindings/python/bind_xva.cpp`) asks `reduced_xva_report()` (`engines/xva/netting_set_report.hpp`) first, for the netting set, for the same paths without the CSA (on the collateralised grid, the lagged dates kept) and for the historical scenarios. It is one route for the whole request: if any of the three cannot be reduced, everything is read off the cube as before. The response says which with `evaluation` (`reduction` or `cube`) and `evaluation_reason`, shown on the page next to the device's reason.
+
+| goes through the reduction | stays on the cube, and what the reason says |
+|---|---|
+| swaps, European swaptions and fixed cash flows in one currency; with or without a CSA, either treatment of the margin period's flows; wrong-way risk; SA-CCR or the internal models method; the historical profiles | initial margin (by regression or SIMM); a trade valued by regression; a second currency or a share; the CPU requested; no card, or not enough of its memory |
+
+*Initial margin* is not a matter of memory: the report fits the margin on its own paths, and once more for each of the 2K subsets of the trades' shares. The reduction takes a model fitted on a pilot, another estimate of the same margin: the bench's CVA moves from -10 133.54 to -10 151.60, less than one standard error (25.5) but far beyond the tolerance of this step.
+
+**What the reduction was missing.** The unilateral CVA with its error (`unilateral_weights`: one more sum over the positive parts), the trades' values today, the rule of thumb (`cva_rule_of_thumb()`, shared with the report), and a way to ask for the card or nothing (`device_only`): the CPU's own reduction would draw a cube per report where the old route draws one.
+
+**Oracle.** Every field of `XvaReport` is compared, errors, PFE, quantiles and contributions included, at 1e-9 (`expect_same_report()`): `NettingSetReport.TheReportOfTheReductionIsTheReportOfTheCube` on the CPU and `GpuExposureTest.TheReportReducedOnTheDeviceIsTheReportOfTheCpusCube` (card against the CPU's cube, then two cards against one with a tolerance of zero), seven cases. `test_the_figures_reduced_on_the_card_are_those_of_the_cube` compares every number of the JSON response between `device: "cpu"` and `auto`, and two runs of `auto` to the bit. The replay's tolerance is 1e-12 relative on its six figures, which the two routes meet.
+
+**Measured** (the library call of the API, ten trades of which two swaptions, SA-CCR, historical scenarios, both cards idle, best of six; before: the cube's route in one run of the previously installed module, same CVA and KVA to the ten digits printed):
+
+| | 10 000 paths | 50 000 paths |
+|---|---|---|
+| no CSA | 2.85 → 0.11 s | 15.2 → 0.37 s |
+| CSA | 9.07 → 0.26 s | 47.0 → 0.74 s |
+| CSA and wrong-way risk | 25.3 → 0.48 s | 120.6 → 1.09 s |

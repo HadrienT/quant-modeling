@@ -259,6 +259,9 @@ namespace quantModeling
     std::vector<Real> running_cost_weights(const std::vector<Time> &times, const CreditCurve &counterparty,
                                            const CreditCurve &own, Real rate);
 
+    /// XvaReport::cva_rule_of_thumb of an exposure profile: -spread × EPE × T.
+    Real cva_rule_of_thumb(const ExposureStatistics &exposure, const XvaInputs &in);
+
     /**
      * @brief The capital projection of a netting set and its cost, as
      *        xva_report() computes them (§11.7): projected_capital() on all

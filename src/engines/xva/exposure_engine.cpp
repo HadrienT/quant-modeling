@@ -927,7 +927,7 @@ namespace quantModeling
 
         NettingSetExposure result;
         result.paths = settings.paths;
-        std::vector<Real> on_positive, on_negative;
+        std::vector<Real> on_positive, on_negative, on_unilateral;
         std::vector<Real> on_borrowed, on_lent, on_collateral, on_margin;
         std::vector<Real> on_wrong_way_positive, on_wrong_way_negative, on_capital;
         const auto ask_weights = [&](const std::vector<Time> &times)
@@ -958,6 +958,12 @@ namespace quantModeling
                 if (on_positive.size() != times.size() || on_negative.size() != times.size())
                     throw InvalidInput("exposure engine: the weights need one value per reporting date");
             }
+            if (request.unilateral_weights)
+            {
+                request.unilateral_weights(times, on_unilateral);
+                if (on_unilateral.size() != times.size())
+                    throw InvalidInput("exposure engine: the unilateral weights need one value per reporting date");
+            }
             if (request.running_weights)
             {
                 request.running_weights(times, on_borrowed, on_lent, on_collateral);
@@ -983,8 +989,19 @@ namespace quantModeling
             ExposurePaths head;
             const Dynamics dynamics = prepare(settings, head);
             xva::ExposureProgram program;
-            if (on_device(settings, program, result.device_note))
+            if (!on_device(settings, program, result.device_note))
             {
+                if (request.device_only)
+                    throw gpu::GpuUnavailable(result.device_note);
+            }
+            else
+            {
+                for (const Trade &trade : trades_)
+                {
+                    result.trade_values_today.push_back(trade.quantity * trade.value->value_today());
+                    result.trade_values_today_error.push_back(std::abs(trade.quantity) *
+                                                              trade.value->value_today_error());
+                }
                 const std::size_t n = head.times.size();
                 Real value_today = 0.0;
                 for (const std::size_t k : set)
@@ -1047,6 +1064,7 @@ namespace quantModeling
                 ask_weights(s.times);
                 netting.positive_weights = on_positive;
                 netting.negative_weights = on_negative;
+                netting.unilateral_weights = on_unilateral;
                 netting.funding_positive_weights = on_borrowed;
                 netting.funding_negative_weights = on_lent;
                 netting.collateral_weights = on_collateral;
@@ -1118,7 +1136,7 @@ namespace quantModeling
                     catch (const gpu::GpuUnavailable &e)
                     {
                         // The sorted paths did not fit: the profiles alone.
-                        if (!netting.distribution)
+                        if (!netting.distribution || request.device_only)
                             throw;
                         no_distribution = e.what();
                         netting.distribution = false;
@@ -1127,7 +1145,7 @@ namespace quantModeling
                 }
                 catch (const gpu::GpuUnavailable &e)
                 {
-                    if (settings.device == ComputeDevice::Gpu)
+                    if (settings.device == ComputeDevice::Gpu || request.device_only)
                         throw;
                     result.device_note = e.what();
                 }
@@ -1265,6 +1283,8 @@ namespace quantModeling
                                                 profile.weighted.positive.std_error()};
                     result.weighted_negative = {profile.weighted.negative.mean,
                                                 profile.weighted.negative.std_error()};
+                    if (request.unilateral_weights)
+                        result.weighted_unilateral = to_estimate(profile.weighted.value);
                     // #781: with the calibration's noise, each wrong-way
                     // value keeps its plain mean and takes its error from
                     // the paths' sum plus their noise, as on the CPU.
@@ -1345,11 +1365,15 @@ namespace quantModeling
         }
 
         // On the CPU: the cube, then the post-processing of risk/.
+        if (request.device_only)
+            throw gpu::GpuUnavailable("exposure engine: a run on the device alone was asked of the CPU");
         settings.device = ComputeDevice::Cpu;
         settings.keep_cashflows = request.csa && collateral.cashflows != MarginPeriodCashflows::Paid;
         settings.option_underlying = request.capital && request.capital->option_underlying &&
                                      request.capital->inputs.method == ExposureMethod::SaCcr;
         const ExposurePaths cube = simulate(settings, pool);
+        result.trade_values_today = cube.trade_values_today;
+        result.trade_values_today_error = cube.trade_values_today_error;
         ExposurePaths netted;
         std::optional<InitialMargin> dynamic;
         if (request.margin_model)
@@ -1405,6 +1429,23 @@ namespace quantModeling
             }
             result.weighted_positive = {positive.mean, positive.std_error()};
             result.weighted_negative = {negative.mean, negative.std_error()};
+        }
+        if (request.unilateral_weights)
+        {
+            const std::size_t m = netted.dates();
+            WelfordAccumulator unilateral;
+            for (std::size_t p = 0; p < netted.paths; ++p)
+            {
+                Real loss = 0.0;
+                for (std::size_t r = 0; r < m; ++r)
+                {
+                    const Real v = netted.discount_weight[p * m + r] * netted.trade_values[0][p * m + r];
+                    if (v > 0.0)
+                        loss += on_unilateral[r] * v;
+                }
+                unilateral.add(loss);
+            }
+            result.weighted_unilateral = to_estimate(unilateral);
         }
         // U: the value after variation margin, without the initial margin,
         // what is funded and what capital starts from.

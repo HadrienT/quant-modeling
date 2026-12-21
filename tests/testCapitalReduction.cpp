@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/xva/exposure_engine.hpp"
+#include "quantModeling/engines/xva/netting_set_report.hpp"
+#include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/capital.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 
@@ -193,5 +195,49 @@ namespace quantModeling
         EXPECT_THROW(engine.simulate_netting_set(settings(64), profiles), InvalidInput);
         request.capital->inputs.trades.pop_back();
         EXPECT_THROW(engine.simulate_netting_set(settings(64), request), InvalidInput);
+    }
+
+    // #281 step 7: every figure of the report, read off the reduction.
+    TEST(NettingSetReport, TheReportOfTheReductionIsTheReportOfTheCube)
+    {
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        for (const book::ReportCase &c : book::report_cases(trades))
+        {
+            SCOPED_TRACE(c.name);
+            ExposureSimulationSettings s = settings(2000);
+            // Without a CSA too: the grid of the collateralised report.
+            s.grid.margin_period_of_risk = csa().margin_period_of_risk;
+            const XvaReport want = book::report_on_cube(engine, s, c.inputs);
+            EXPECT_LT(want.kva, 0.0);
+            const NettingSetExposure reduced = engine.simulate_netting_set(s, netting_set_request(c.inputs));
+            book::expect_same_report(xva_report(reduced, c.inputs), want, 1e-9);
+            EXPECT_EQ(reduced.trade_values_today, engine.simulate(s).trade_values_today);
+        }
+    }
+
+    TEST(NettingSetReport, WhatNeedsTheCubeSaysWhy)
+    {
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        XvaInputs in = book::report_cases(trades)[1].inputs;
+        in.initial_margin = DimSettings{};
+        EXPECT_NE(reduction_obstacle(in).find("initial margin"), std::string::npos);
+        EXPECT_THROW(netting_set_request(in), InvalidInput);
+        const ReducedXvaReport margined = reduced_xva_report(engine, settings(64), in);
+        EXPECT_FALSE(margined.report.has_value());
+        EXPECT_EQ(margined.reason, reduction_obstacle(in));
+
+        // Never the CPU by itself.
+        in.initial_margin.reset();
+        EXPECT_EQ(reduction_obstacle(in), "");
+        const ReducedXvaReport cpu = reduced_xva_report(engine, settings(64), in);
+        EXPECT_FALSE(cpu.report.has_value());
+        EXPECT_FALSE(cpu.reason.empty());
+        NettingSetRequest request = netting_set_request(in);
+        request.device_only = true;
+        EXPECT_THROW(engine.simulate_netting_set(settings(64), request), gpu::GpuUnavailable);
     }
 } // namespace quantModeling

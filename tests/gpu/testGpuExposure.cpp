@@ -8,6 +8,7 @@
 
 #include "quantModeling/engines/analytic/swap.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
+#include "quantModeling/engines/xva/netting_set_report.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/risk/xva_report.hpp"
@@ -755,6 +756,37 @@ namespace quantModeling
                     same_bits(two);
                 }
             }
+    }
+
+    // #281 step 7: the report the API answers with, reduced on the card,
+    // against xva_report() on the CPU's cube.
+    TEST_F(GpuExposureTest, TheReportReducedOnTheDeviceIsTheReportOfTheCpusCube)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        for (const book::ReportCase &c : book::report_cases(trades))
+        {
+            SCOPED_TRACE(c.name);
+            ExposureSimulationSettings s = settings(2 * 2048 + 777, ComputeDevice::Cpu);
+            s.grid.margin_period_of_risk = csa().margin_period_of_risk;
+            const XvaReport want = book::report_on_cube(engine, s, c.inputs);
+            s.option_underlying = true;
+            s.device = ComputeDevice::Auto;
+            const ReducedXvaReport got = reduced_xva_report(engine, s, c.inputs);
+            ASSERT_TRUE(got.report.has_value()) << got.reason;
+            EXPECT_EQ(got.gpus, 1);
+            EXPECT_EQ(got.trade_values_today.size(), trades.size());
+            book::expect_same_report(*got.report, want, 1e-9);
+            if (gpu::device_count() >= 2)
+            {
+                s.max_gpus = 2;
+                const ReducedXvaReport two = reduced_xva_report(engine, s, c.inputs);
+                ASSERT_TRUE(two.report.has_value()) << two.reason;
+                book::expect_same_report(*two.report, *got.report, 0.0);
+            }
+        }
     }
 
     TEST_F(GpuExposureTest, WhatTheDeviceCannotValueStaysOnTheCpuAndSaysSo)

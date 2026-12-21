@@ -230,6 +230,10 @@ namespace quantModeling
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive,
                            std::vector<Real> &on_negative)>
             weights;
+        /// Optional weights u_r of a second sum over the positive parts,
+        /// Σ_r u_r D max(V, 0), one value per reporting date: with -LGD
+        /// (S_C(t_{r-1}) - S_C(t_r)), the unilateral CVA (#281 step 7).
+        std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive)> unilateral_weights;
         /// The PFE's quantile, and more quantiles of V(t) to report (each in
         /// (0, 1), increasing), as exposure_statistics() takes them.
         Real pfe_confidence = 0.95;
@@ -305,6 +309,11 @@ namespace quantModeling
         /// Regulatory capital and its cost (#281 step 6). Under the pricing
         /// measure only, and with initial margin as a model, not as profiles.
         std::optional<NettingSetCapital> capital;
+        /// On a device or not at all, distribution included: throws
+        /// gpu::GpuUnavailable where the run would otherwise fall back to the
+        /// CPU's cube or come back without the PFE. For a caller that has its
+        /// own use of the cube (engines/xva/netting_set_report.hpp).
+        bool device_only = false;
     };
 
     /// The exposure of a netting set, reduced over the paths.
@@ -315,6 +324,11 @@ namespace quantModeling
         ExposureStatistics statistics;
         /// The two weighted sums of NettingSetRequest::weights.
         Estimate weighted_positive, weighted_negative;
+        /// The sum of NettingSetRequest::unilateral_weights.
+        Estimate weighted_unilateral;
+        /// Quantity × value today of each trade of the engine, netted here or
+        /// not, and its Monte-Carlo error (0 for a closed form).
+        std::vector<Real> trade_values_today, trade_values_today_error;
         /// With NettingSetRequest::contributions: one row per netted trade,
         /// the CVA fields read off the positive sums (the wrong-way ones
         /// with NettingSetRequest::wrong_way).

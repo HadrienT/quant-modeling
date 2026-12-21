@@ -264,6 +264,10 @@ namespace quantModeling::gpu
             Real *discounted_ead;
             const Real *capital_weights;
             int capital_sum;
+            /// #281 step 7: the second weighted positive sum (null for
+            /// zeros), written to `unilateral_sum`.
+            const Real *unilateral_weights;
+            int unilateral_sum;
             const int *capital_option_trade, *capital_exercise_date;
             int capital_options;
             Real *capital_at_exercise;
@@ -352,7 +356,7 @@ namespace quantModeling::gpu
 
             const int m = ns.plan.reporting_dates;
             const Strided<Real> out{discounted + local, rows}, sums{weighted + local, rows};
-            Real positive = 0.0, negative = 0.0;
+            Real positive = 0.0, negative = 0.0, unilateral = 0.0;
             // The running costs: funding on U (after variation margin,
             // before initial margin), collateral on C.
             Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0;
@@ -431,6 +435,8 @@ namespace quantModeling::gpu
                 }
                 if (ns.positive_weights != nullptr && v > 0.0)
                     positive += ns.positive_weights[r] * v;
+                if (ns.unilateral_weights != nullptr && v > 0.0)
+                    unilateral += ns.unilateral_weights[r] * v;
                 if (ns.negative_weights != nullptr && v < 0.0)
                     negative += ns.negative_weights[r] * v;
                 if (ns.wrong_way)
@@ -461,6 +467,8 @@ namespace quantModeling::gpu
             sums[1] = negative;
             if (ns.capital)
                 sums[ns.capital_sum] = capital;
+            if (ns.unilateral_weights != nullptr)
+                sums[ns.unilateral_sum] = unilateral;
             // The wrong-way sums go after every other one: the netting
             // set's pair, then each subset's.
             const int ww_at = 2 + (ns.contributions ? 4 * ns.n_trades : 0) + (ns.euler ? ns.n_trades : 0) +
@@ -633,6 +641,7 @@ namespace quantModeling::gpu
             const Real *margin; // D IM, date-major like `discounted`, or null
             uint64_t ww_pairs;  // the wrong-way sums' pairs
             const Real *ead;    // D EAD, date-major like `discounted`, or null
+            const Real *unilateral; // the second positive sum per path, or null
 
             __device__ ExposureSample operator()(uint64_t segment, uint64_t u) const
             {
@@ -643,7 +652,8 @@ namespace quantModeling::gpu
                 }
                 uint64_t q = segment - m;
                 if (q < pairs)
-                    return {weighted[2 * q * rows + u], weighted[(2 * q + 1) * rows + u], 0.0};
+                    return {weighted[2 * q * rows + u], weighted[(2 * q + 1) * rows + u],
+                            q == 0 && unilateral != nullptr ? unilateral[u] : 0.0};
                 q -= pairs;
                 if (q < shares)
                     return {weighted[(2 * pairs + q) * rows + u], 0.0, 0.0};
@@ -1802,7 +1812,7 @@ namespace quantModeling::gpu
         { return v.empty() || v.size() == m; };
         if (!per_reporting_date(netting.initial_margin_received) ||
             !per_reporting_date(netting.initial_margin_posted) || !per_reporting_date(netting.positive_weights) ||
-            !per_reporting_date(netting.negative_weights) || !per_reporting_date(netting.funding_positive_weights) ||
+            !per_reporting_date(netting.negative_weights) || !per_reporting_date(netting.unilateral_weights) || !per_reporting_date(netting.funding_positive_weights) ||
             !per_reporting_date(netting.funding_negative_weights) || !per_reporting_date(netting.collateral_weights))
             throw InvalidInput("exposure on GPU: margins and weights need one value per reporting date");
         const std::size_t K = netting.trades.size();
@@ -1871,9 +1881,11 @@ namespace quantModeling::gpu
                     req.program->trades[static_cast<std::size_t>(k)].annuity_begin < 0)
                     throw InvalidInput("exposure on GPU: an option of the capital table has no underlying price");
         }
-        // The capital's sum comes last: the other sums stay where they are.
+        // The unilateral sum, then the capital's, come last: the other sums
+        // stay where they are.
+        const bool unilateral = !netting.unilateral_weights.empty();
         const std::size_t sums = 2 + 2 * subsets + shares + (running ? 4 : 0) + (dynamic_margin ? 1 : 0) +
-                                 2 * ww_pairs + (capital ? 1 : 0);
+                                 2 * ww_pairs + (unilateral ? 1 : 0) + (capital ? 1 : 0);
 
         const uint64_t N = req.paths;
         const uint64_t n_blocks = L::count(N);
@@ -1963,7 +1975,8 @@ namespace quantModeling::gpu
             const DeviceArray<unsigned char> is_call_date(plan.is_call_date);
             const DeviceArray<Real> im_received(netting.initial_margin_received),
                 im_posted(netting.initial_margin_posted), positive_weights(netting.positive_weights),
-                negative_weights(netting.negative_weights), subset_held_today(netting.subset_held_today),
+                negative_weights(netting.negative_weights), unilateral_weights(netting.unilateral_weights),
+                subset_held_today(netting.subset_held_today),
                 funding_positive_weights(netting.funding_positive_weights),
                 funding_negative_weights(netting.funding_negative_weights),
                 collateral_weights(netting.collateral_weights), margin_weights(netting.margin_weights);
@@ -1988,6 +2001,9 @@ namespace quantModeling::gpu
             ns.im_posted = im_posted.get();
             ns.positive_weights = positive_weights.get();
             ns.negative_weights = negative_weights.get();
+            const std::size_t unilateral_sum = sums - 1 - (capital ? 1 : 0);
+            ns.unilateral_weights = unilateral_weights.get();
+            ns.unilateral_sum = static_cast<int>(unilateral_sum);
             ns.contributions = netting.contributions;
             ns.euler = netting.euler;
             ns.subset_held_today = subset_held_today.get();
@@ -2069,7 +2085,8 @@ namespace quantModeling::gpu
             ns.capital_at_exercise = trades_base + rows * (trade_cells + survival_cells);
             const ReduceUnit unit{discounted.get(), weighted.get(), m,       rows,
                                   1 + subsets,     shares,         running, discounted_margin.get(),
-                                  ww_pairs,        discounted_ead.get()};
+                                  ww_pairs,        discounted_ead.get(),
+                                  unilateral ? weighted.get() + unilateral_sum * rows : nullptr};
             // (the wrong-way pairs come last, after the margin's segments)
             for (uint64_t b = first; b < last; b += per_launch)
             {

@@ -128,6 +128,7 @@ target_sources(quantModeling
         src/utils/bucketed_regression.cpp
         src/ml/mlp.cpp
         src/engines/xva/exposure_engine.cpp
+        src/engines/xva/netting_set_report.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/xva_risks.cpp

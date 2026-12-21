@@ -513,6 +513,15 @@ namespace quantModeling
         return weights;
     }
 
+    Real cva_rule_of_thumb(const ExposureStatistics &exposure, const XvaInputs &in)
+    {
+        const Time maturity = exposure.times.back();
+        const Real average_hazard = -std::log(in.counterparty.survival(maturity)) / maturity;
+        return cva_spread_approximation(in.lgd_counterparty * average_hazard,
+                                        expected_positive_exposure(exposure.times, exposure.discounted_ee),
+                                        maturity);
+    }
+
     std::pair<CapitalProfile, Estimate> capital_and_cost(const ExposurePaths &netting_set,
                                                          const std::vector<Time> &grid,
                                                          const CapitalInputs &inputs, const InitialMargin *margin,
@@ -720,11 +729,7 @@ namespace quantModeling
             report.kva_error = cost.error;
         }
 
-        const Time maturity = profile.times.back();
-        const Real average_hazard = -std::log(in.counterparty.survival(maturity)) / maturity;
-        report.cva_rule_of_thumb = cva_spread_approximation(
-            in.lgd_counterparty * average_hazard,
-            expected_positive_exposure(profile.times, profile.discounted_ee), maturity);
+        report.cva_rule_of_thumb = cva_rule_of_thumb(report.exposure, in);
 
         // Euler allocation of the uncollateralised CVA: the trade's
         // contribution to EE*, integrated against the same default weights --

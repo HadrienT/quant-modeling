@@ -576,6 +576,8 @@
 		"device": "cpu",
 		"gpus": 0,
 		"device_reason": "The CPU was requested.",
+		"evaluation": "cube",
+		"evaluation_reason": "The figures were read on the CPU from the value of every trade on every path: the CPU was requested.",
 		"compute_ms": 518.644,
 		"warnings": [
 			"Counterparty and own credit curves are rating proxies built from bond spreads (ICE BofA indices), not CDS quotes of a name.",
@@ -1819,6 +1821,8 @@
 		"device": "cpu",
 		"gpus": 0,
 		"device_reason": "The CPU was requested.",
+		"evaluation": "cube",
+		"evaluation_reason": "The figures were read on the CPU from the value of every trade on every path: the CPU was requested.",
 		"compute_ms": 1411.53,
 		"warnings": [
 			"Counterparty and own credit curves are rating proxies built from bond spreads (ICE BofA indices), not CDS quotes of a name.",
@@ -2452,6 +2456,8 @@
 		"device": "cpu",
 		"gpus": 0,
 		"device_reason": "On the CPU: the two-currency exposure engine runs on the CPU.",
+		"evaluation": "cube",
+		"evaluation_reason": "The figures were read on the CPU from the value of every trade on every path: a second currency or a share is simulated on the CPU.",
 		"compute_ms": 1016.23,
 		"warnings": [
 			"The three correlations \u2014 between dollar and euro rates, and of each with the exchange rate \u2014 are historical estimates on weekly changes: no freely published price implies them.",

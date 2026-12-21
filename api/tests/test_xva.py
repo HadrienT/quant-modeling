@@ -1068,6 +1068,88 @@ def test_the_response_says_where_the_paths_ran_and_why(store):
     assert r.status_code == 422
 
 
+#: What says where and how long, and not what was found.
+_ROUTE_FIELDS = {
+    "device",
+    "gpus",
+    "device_reason",
+    "evaluation",
+    "evaluation_reason",
+    "compute_ms",
+}
+
+
+def _expect_same_figures(got, want, path="response"):
+    """Every figure of two responses, to 1e-9 of its value (a millionth of a
+    currency unit for one that is zero to rounding), everything else equal."""
+    if isinstance(want, dict):
+        assert set(got) == set(want), path
+        for key in want:
+            if path != "response" or key not in _ROUTE_FIELDS:
+                _expect_same_figures(got[key], want[key], f"{path}.{key}")
+    elif isinstance(want, list):
+        assert len(got) == len(want), path
+        for k, (a, b) in enumerate(zip(got, want)):
+            _expect_same_figures(a, b, f"{path}[{k}]")
+    elif isinstance(want, float) and got is not None:
+        assert got == pytest.approx(want, rel=1e-9, abs=1e-6), path
+    else:
+        assert got == want, path
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "portfolio": "single_swap",
+            "borrowing_spread": 0.012,
+            "lending_spread": 0.007,
+        },
+        {"portfolio": "sold_swaption"},
+        {"portfolio": "bought_swaption", "csa": {"cashflows": "withheld"}},
+        {"portfolio": "balanced", "csa": {"threshold_counterparty": 50_000}},
+        {"portfolio": "balanced", "wrong_way_risk": 10.0},
+        {
+            "portfolio": "balanced",
+            "wrong_way_risk": 10.0,
+            "csa": {"collateral_rate_spread": 0.002},
+        },
+        {"portfolio": "balanced", "capital": {"method": "internal_model"}},
+    ],
+)
+def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
+    """#281 step 7: which route read the figures off the paths, never what
+    they are."""
+    import quantmodeling as qm
+
+    cpu = run(device="cpu", **body)
+    assert cpu["evaluation"] == "cube"
+    assert "the CPU was requested" in cpu["evaluation_reason"]
+    auto = run(**body)
+    assert auto["evaluation"] == ("reduction" if qm.gpu_devices() else "cube"), auto[
+        "evaluation_reason"
+    ]
+    _expect_same_figures(auto, cpu)
+    # The same bits at every run.
+    again = run(**body)
+    assert {k: v for k, v in again.items() if k != "compute_ms"} == {
+        k: v for k, v in auto.items() if k != "compute_ms"
+    }
+
+
+def test_a_request_the_card_does_not_reduce_says_why(store):
+    margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
+    assert margin["evaluation"] == "cube"
+    bermudan = run(portfolio="bermudan")
+    assert bermudan["evaluation"] == "cube"
+    import quantmodeling as qm
+
+    if qm.gpu_devices():
+        assert margin["device"] == "gpu"  # the cube itself is drawn there
+        assert "initial margin" in margin["evaluation_reason"]
+        assert "regression" in bermudan["evaluation_reason"]
+
+
 # ── Decision D4: scripted trades in the portfolios, and their capital ────────
 
 

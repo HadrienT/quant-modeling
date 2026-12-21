@@ -17858,6 +17858,20 @@
             "title": "Device Reason",
             "type": "string"
           },
+          "evaluation": {
+            "description": "How the figures were read off the paths. reduction: on the GPUs that drew them, the paths never coming back. cube: on the CPU, from the value of every trade at every date of every path. The same figures to 1e-9 on the same paths",
+            "enum": [
+              "reduction",
+              "cube"
+            ],
+            "title": "Evaluation",
+            "type": "string"
+          },
+          "evaluation_reason": {
+            "description": "Why this route, in plain terms",
+            "title": "Evaluation Reason",
+            "type": "string"
+          },
           "exposure": {
             "$ref": "#/components/schemas/PricingExposure"
           },
@@ -18010,6 +18024,8 @@
           "device",
           "gpus",
           "device_reason",
+          "evaluation",
+          "evaluation_reason",
           "compute_ms",
           "warnings",
           "methodology"
