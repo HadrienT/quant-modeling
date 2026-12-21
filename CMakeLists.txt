@@ -605,6 +605,7 @@ if(QM_BUILD_TESTS)
     tests/testExposureProgram.cpp
     tests/testXvaRisks.cpp
     tests/testXvaMarketRisks.cpp
+    tests/testSaCvaFxEquity.cpp
     tests/testXvaReport.cpp
     tests/testHistoricalMeasure.cpp
     tests/testSaCcr.cpp

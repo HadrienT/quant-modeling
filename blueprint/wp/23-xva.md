@@ -2104,6 +2104,24 @@ contrepartie BBB financière : delta de taux 14 700, vega 25 200, spread
 117 100, **157 000 au total** — le spread de la contrepartie domine, comme
 attendu. Le BA-CVA du même swap vaut 100 600.
 
+**SA-CVA, FX and equity classes** (issue #173, `sa_cva::capital`). The
+foreign-exchange (MAR50.59 to 50.62) and equity (MAR50.70 to 50.73) delta and
+vega classes are in the library: one risk factor per bucket (a currency other
+than the reporting one; an equity bucket of Table 11), risk weights 11 % (FX
+delta), 100 % (FX vega), Table 12 (equity delta), 78 % / 100 % (equity vega,
+large caps / others), cross-bucket correlations 60 % (FX) and 15 / 45 / 75 /
+0 % (equity, MAR50.71). These two classes take eligible-hedge sensitivities:
+$WS_k = RW_k\,(s_k^{CVA} - s_k^{hdg})$ (MAR50.51, 50.52) and
+$K_b = \sqrt{WS_b^2 + R\,(WS_b^{hdg})^2}$ with $R = 0.01$ (MAR50.53), then
+$K = m_{CVA}\sqrt{\sum_b K_b^2 + \sum_{b\neq c}\gamma_{bc}S_bS_c}$ with $S_b$
+clamped to $[-K_b, K_b]$. The aggregation formulas are images in the corpus copy
+of MAR50 (only their prose is transcribed); the published formulas are used.
+Tests: `tests/testSaCvaFxEquity.cpp` (hand-worked cases, a perfect hedge leaves
+$\sqrt{R}$ of it, sign symmetry, homogeneity, order invariance, monotonicity).
+Not yet wired: the exposure engine does not produce the CVA's sensitivities to
+the FX spot and vol or to the equity spot and vol, so the API still reports
+`sa_cva_unavailable` for a two-currency or rate-plus-equity netting set.
+
 **Ce que la mesure a appris sur la tape.**
 
 - Le netting set n'a pas besoin de la valeur de chaque transaction : les flux
@@ -2564,7 +2582,9 @@ Limites, dites dans les avertissements de la réponse :
 
 Restent ouverts : les scripts de taux dans le registre ; pour les actions,
 plusieurs sous-jacents par netting set, les options non européennes et le
-smile entre options ; SA-CVA avec les classes change et action ; le côté euro
+smile entre options ; les sensibilités du CVA au change et aux actions qui
+alimenteraient les classes change et action du SA-CVA (le calcul du capital
+est fait, #173) ; le côté euro
 en cotations ; la marge initiale dans les sensibilités. (A day without a mark
 no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
 
