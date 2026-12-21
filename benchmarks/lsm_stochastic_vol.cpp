@@ -97,7 +97,9 @@ int main(int argc, char **argv)
     const std::vector<int> degrees = list(argc > 4 ? argv[4] : "3");
     const ComputeDevice device = argc > 5 && std::string(argv[5]) == "cpu" ? ComputeDevice::Cpu : ComputeDevice::Gpu;
     const bool pde = argc <= 6 || std::atoi(argv[6]) != 0;
-    const std::string s_only = "spot() / 688.57", with_vol = s_only + ", vol()";
+    const std::string s_only = "spot() / 688.57";
+    // argv[7]: the regressors of the second rule (default "spot() / 688.57, vol()").
+    const std::string with_vol = argc > 7 ? std::string(argv[7]) : s_only + ", vol()";
 
     const auto reference = [&](const std::string &tenor, int nx, int nv, int nt)
     {
@@ -123,11 +125,17 @@ int main(int argc, char **argv)
     // both the PDE and the simulation.
     if (pde)
     {
-        const double eu = reference("", 400, 200, 400);
-        std::printf("PDE 400x200x400: European %.4f", eu);
+        // QM_LSM_PDE_SCALE (default 1): the grid's sizes times this, to read the
+        // PDE's own convergence.
+        const char *scale_env = std::getenv("QM_LSM_PDE_SCALE");
+        const double scale = scale_env ? std::atof(scale_env) : 1.0;
+        const int nx = static_cast<int>(400 * scale), nv = static_cast<int>(200 * scale),
+                  nt = static_cast<int>(400 * scale);
+        const double eu = reference("", nx, nv, nt);
+        std::printf("PDE %dx%dx%d: European %.4f", nx, nv, nt, eu);
         for (const char *tenor : {"1W", "1D"})
         {
-            const double v = reference(tenor, 400, 200, 400);
+            const double v = reference(tenor, nx, nv, nt);
             std::printf(", %s %.4f (premium %.4f)", tenor, v, v - eu);
         }
         std::printf("\n");

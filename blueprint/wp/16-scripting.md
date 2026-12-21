@@ -1204,3 +1204,40 @@ PDE; the mean of three shows the bias, 0.3 to 0.4.
 
 Tests: `tests/testScriptVol.cpp`, `tests/gpu/testGpuVol.cpp`,
 `api/tests/test_shared_exercise_rule.py`, `tests/testLsm.cpp` (`LsmRuleError`).
+
+**Where the pilot's time goes, and one regressor tried** (2026-12-21, issue #782).
+`qm_lsm_vol_bench`, the issue's put, 50,000 pilot paths, degree 4, four
+threads (timers around each stage, removed after):
+
+| Dates | Paths generated (thread-s) | Script's pilot (thread-s) | Regression (wall s, one thread) |
+|---|---|---|---|
+| weekly, `S, vol()` | 1.66 | 0.48 | 0.52 |
+| daily, `S, vol()` | 2.44 | 2.15 | 2.65 |
+
+The paths are a quarter of the daily pilot's CPU time, the regression's
+backward induction (a pivoted QR per date, one thread) is the largest share of
+its wall time on two cores. Moving the paths alone to the GPU, the issue's first
+lead, would save at most ~1.2 s of the ~5 s wall on production's two cores.
+
+A third regressor, the log-moneyness over the volatility (`log(spot()/s0)/vol()`,
+the variable the Black-Scholes boundary is nearly flat in), degree 3 (20
+monomials, against 15 at degree 4 on two), 1,048,576 pricing paths, mean of seeds
+1 to 3 (each +-0.03), premium over the European:
+
+| | Weekly | Daily |
+|---|---|---|
+| `S, vol()`, degree 4 | 2.849 | 2.843 |
+| `S, vol(), log(S)/vol()`, degree 3 | 2.866 | 2.889 |
+| `S, vol(), log(S)/vol()`, degree 2 | 2.730 | 2.786 |
+| PDE 200 x 100 x 200 / 400 x 200 x 400 | 3.022 / 3.044 | 3.045 / 3.061 |
+
+It gains 0.02 to 0.05 of the 0.2 gap for 25 % more pilot time: not adopted. The
+PDE's own refinement moves the premium up, not down, so the gap is the rule's.
+Glasserman (2003, §8.6.1, Tables 8.1-8.2) finds the basis decides the low
+estimator's bias in two dimensions and Andersen & Broadie get it nearly exact
+with the European's value among the regressors: a European-value regressor
+(a Black-Scholes put at the expected remaining variance, which the scripts
+cannot write today: no normal distribution function) is the lead left, with
+Andersen-Broadie's dual bound under Heston to measure the gap. `qm_lsm_vol_bench`
+takes the second rule's regressors as its seventh argument and
+`QM_LSM_PDE_SCALE` scales the PDE grid.
