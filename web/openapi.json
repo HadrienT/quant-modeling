@@ -17722,7 +17722,7 @@
           },
           "device": {
             "default": "auto",
-            "description": "Where the paths are valued. auto: the GPU when the server has one and every trade has a closed form, the CPU otherwise; the response says which and why. gpu refuses to fall back",
+            "description": "Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back",
             "enum": [
               "auto",
               "cpu",
@@ -17868,6 +17868,20 @@
           "device_reason": {
             "description": "Why this device, in plain terms",
             "title": "Device Reason",
+            "type": "string"
+          },
+          "evaluation": {
+            "description": "How the figures were read off the paths. reduction: on the GPUs that drew them, the paths never coming back. cube: on the CPU, from the value of every trade at every date of every path. The same figures to 1e-9 on the same paths",
+            "enum": [
+              "reduction",
+              "cube"
+            ],
+            "title": "Evaluation",
+            "type": "string"
+          },
+          "evaluation_reason": {
+            "description": "Why this route, in plain terms",
+            "title": "Evaluation Reason",
             "type": "string"
           },
           "exposure": {
@@ -18022,6 +18036,8 @@
           "device",
           "gpus",
           "device_reason",
+          "evaluation",
+          "evaluation_reason",
           "compute_ms",
           "warnings",
           "methodology"

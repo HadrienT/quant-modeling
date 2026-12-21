@@ -4,6 +4,7 @@
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
+#include "quantModeling/engines/xva/simm_program.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
@@ -166,7 +167,192 @@ namespace quantModeling
         EXPECT_LT(exercised_paths, 108u);
     }
 
-    TEST(ExposureProgram, ATradeValuedByRegressionHasNoProgram)
+    // #281 step 5: the fitted rule and the swaps it exercises into, as the
+    // Bermudan itself evaluates them, settled either way.
+    TEST(ExposureProgram, ABermudanFittedOnItsPilotGivesItsOwnValuesAndCashFlows)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        std::vector<std::unique_ptr<FutureValue>> trades;
+        // A swap on each side: the entered swaps do not take the place of a
+        // trade of the netting set.
+        for (int copy = 0; copy < 2; ++copy)
+        {
+            BermudanSwaption physical{swap(m, 1.0, 5.0, true), {1.0, 2.0, 3.0}};
+            BermudanSwaption cash{swap(m, 1.0, 6.0, false, 0.002), {1.0, 3.0, 4.0}};
+            cash.cash_settled = true;
+            const auto add = [&](const auto &instrument)
+            {
+                if (copy == 0)
+                    engine.add(instrument);
+                else
+                    trades.push_back(make_hull_white_future_value(instrument, m));
+            };
+            add(swap(m, 0.0, 4.0, true));
+            add(physical);
+            add(cash);
+            add(swap(m, 0.0, 7.0, false));
+        }
+        ExposureSimulationSettings s;
+        s.pilot_paths = 20000;
+        const PilotPaths pilot = engine.simulate_pilot(s);
+        xva::ExposureProgram program;
+        for (const auto &trade : trades)
+        {
+            trade->bind(pilot.times);
+            EXPECT_TRUE(trade->has_program());
+            if (trade->needs_pilot())
+            {
+                EXPECT_FALSE(trade->compile(program)); // not before the fit
+                trade->fit(pilot);
+            }
+            ASSERT_TRUE(trade->compile(program));
+        }
+        ASSERT_EQ(program.trades.size(), trades.size());
+        ASSERT_EQ(program.today.size(), trades.size());
+        ASSERT_EQ(program.entered.size(), 6u);
+        const xva::ProgramView view = program.view();
+        const std::size_t n = pilot.dates();
+        std::vector<Real> values(n), flows(n);
+        std::vector<std::size_t> outcomes(4, 0);
+        for (std::size_t p = 0; p < 400; ++p)
+        {
+            const Real *state = pilot.state_row(p);
+            for (std::size_t k = 0; k < trades.size(); ++k)
+            {
+                const xva::ProgramTrade &trade = program.trades[k];
+                const auto workspace = trades[k]->make_workspace();
+                trades[k]->evaluate_path(state, n, values.data(), flows.data(), workspace.get());
+                const int exercised = xva::program_exercised(view, trade, state);
+                if (k == 1)
+                    ++outcomes[static_cast<std::size_t>(exercised)];
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const int date = static_cast<int>(i);
+                    EXPECT_NEAR(xva::program_value(view, trade, date, state, exercised), values[i],
+                                1e-12 * (1.0 + std::abs(values[i])))
+                        << "trade " << k << ", date " << i;
+                    EXPECT_NEAR(xva::program_cashflow(view, trade, date, state, exercised), flows[i],
+                                1e-12 * (1.0 + std::abs(flows[i])))
+                        << "trade " << k << ", date " << i;
+                }
+            }
+        }
+        // Every outcome happened: never exercised, and on each date.
+        for (const std::size_t count : outcomes)
+            EXPECT_GT(count, 5u);
+    }
+
+    // #281 step 4 (lot G5): the SIMM a kernel reads off the program is the one
+    // of the trades' own sensitivities(), options before and after their
+    // expiry included.
+    TEST(ExposureProgram, TheSimmOfTheProgramIsThatOfTheTradesSensitivities)
+    {
+        const HullWhiteCurveModel m = model();
+        std::vector<std::unique_ptr<FutureValue>> trades;
+        trades.push_back(make_future_value(swap(m, 0.0, 10.0, true), m));
+        trades.push_back(make_future_value(swap(m, 1.0, 6.0, false, 0.004, 0.001), m));
+        trades.push_back(make_future_value(Swaption{swap(m, 2.0, 5.0, true, 0.002), 2.0}, m));
+        trades.push_back(make_future_value(Swaption{swap(m, 3.0, 4.0, false, -0.001), 3.0}, m));
+        trades.push_back(make_cash_flow_future_value(0.4, 2.5e5, m));
+        const std::vector<Real> quantity{1.0, 2.0, 1.0, -1.5, 1.0};
+        std::vector<Time> events;
+        for (const auto &trade : trades)
+            for (const Time t : trade->event_times())
+                events.push_back(t);
+        const std::vector<Time> grid = exposure_grid(10.0, events);
+        xva::ExposureProgram program;
+        for (std::size_t k = 0; k < trades.size(); ++k)
+        {
+            trades[k]->bind(grid);
+            ASSERT_TRUE(trades[k]->compile(program));
+            program.trades.back().quantity = quantity[k];
+        }
+        const xva::ProgramView view = program.view();
+        const xva::SimmMaturities maturities(program, grid);
+        const simm::MarginTable table = simm::margin_table();
+
+        std::vector<Real> state(grid.size()), want, got;
+        for (std::uint64_t p = 0; p < 64; ++p)
+        {
+            PhiloxGaussianSource gaussian(7, p);
+            Real x = 0.0;
+            Time previous = 0.0;
+            for (std::size_t i = 0; i < grid.size(); ++i)
+            {
+                x += kSigma * std::sqrt(grid[i] - previous) * gaussian.next();
+                state[i] = x;
+                previous = grid[i];
+            }
+            for (std::size_t i = 0; i < grid.size(); ++i)
+            {
+                simm::Sensitivities s;
+                for (std::size_t k = 0; k < trades.size(); ++k)
+                {
+                    std::vector<BondExposure> bonds;
+                    std::vector<VolExposure> vols;
+                    ASSERT_TRUE(trades[k]->sensitivities(i, state.data(), bonds, vols));
+                    for (const BondExposure &b : bonds)
+                        if (b.maturity > grid[i])
+                            s.add_delta(b.maturity - grid[i],
+                                        -(b.maturity - grid[i]) * quantity[k] * b.amount * 1e-4);
+                    for (const VolExposure &v : vols)
+                        s.add_vega(v.expiry - grid[i], quantity[k] * v.vega_times_vol);
+                }
+                want.push_back(simm::interest_rate_margin(s).total());
+                got.push_back(xva::program_simm(
+                    view, maturities.view(), table, static_cast<int>(i), state.data(),
+                    [&](int k)
+                    { return xva::program_exercised(view, view.trades[k], state.data()); }));
+            }
+        }
+        const Real largest = *std::max_element(want.begin(), want.end());
+        EXPECT_GT(largest, 1e5);
+        // A risk's tolerance (tests/support/cpu_gpu_tolerance.hpp): the
+        // volatility implied by an option's time value amplifies the rounding
+        // of its price. The worst here is about 1e-12.
+        for (std::size_t j = 0; j < want.size(); ++j)
+            ASSERT_NEAR(got[j], want[j], 1e-10 * largest) << j;
+    }
+
+    // The regressions are fitted once for the same pilot, and again when the
+    // seed, the grid or the trades change: the figures are those of an engine
+    // of its own every time.
+    TEST(ExposureProgram, AnEngineUsedAgainGivesTheFiguresOfAFreshOne)
+    {
+        const HullWhiteCurveModel m = model();
+        const auto fill = [&](HullWhiteExposureEngine &engine)
+        {
+            engine.add(BermudanSwaption{swap(m, 1.0, 5.0, true), {1.0, 2.0, 3.0}});
+            engine.add(swap(m, 0.0, 4.0, false));
+        };
+        HullWhiteExposureEngine reused(m);
+        fill(reused);
+        ExposureSimulationSettings first;
+        first.paths = 200;
+        first.pilot_paths = 4000;
+        ExposureSimulationSettings seed = first, grid = first, historical = first, pilot = first;
+        seed.seed = 7;
+        grid.grid.margin_period_of_risk = 0.04;
+        historical.historical = HistoricalRateDynamics{0.25, 0.03, 0.012};
+        pilot.pilot_paths = 5000;
+        for (const ExposureSimulationSettings &s : {first, first, seed, grid, historical, first, pilot, first})
+        {
+            HullWhiteExposureEngine fresh(m);
+            fill(fresh);
+            const ExposurePaths want = fresh.simulate(s), got = reused.simulate(s);
+            EXPECT_EQ(got.trade_values, want.trade_values);
+            EXPECT_EQ(got.pilot_paths, want.pilot_paths);
+            EXPECT_EQ(reused.pilot_dispersion(), fresh.pilot_dispersion());
+        }
+        HullWhiteExposureEngine fresh(m);
+        fill(fresh);
+        fresh.add(swap(m, 0.0, 9.0, true));
+        reused.add(swap(m, 0.0, 9.0, true));
+        EXPECT_EQ(reused.simulate(first).trade_values, fresh.simulate(first).trade_values);
+    }
+
+    TEST(ExposureProgram, ATradeNotFittedHasNoProgram)
     {
         const HullWhiteCurveModel m = model();
         const auto bermudan =

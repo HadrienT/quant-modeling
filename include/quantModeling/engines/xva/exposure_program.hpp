@@ -3,9 +3,11 @@
 
 #include "quantModeling/core/platform.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/utils/bucketed_table.hpp"
 
 #include <cmath>
 #include <cstddef>
+#include <type_traits>
 #include <vector>
 
 /**
@@ -25,6 +27,11 @@
  *  - a **Gaussian integral** of exponentials over a set of intervals of the
  *    state at a later date, and a **gate** read at that date: an option
  *    before its expiry, and what it became after.
+ *
+ * An option with several exercise dates has no closed form: its value while
+ * it is held is a regression on the state, fitted before (lot X4), and its
+ * exercise values are trades of the first two kinds. Its terms are those
+ * regressions and those trades (#281 step 5, lot G4).
  *
  * FutureValue::compile() writes a trade in those terms; the functions below
  * evaluate them, on the host and on the device alike (QM_HOST_DEVICE). The
@@ -131,7 +138,44 @@ namespace quantModeling::xva
         int option_date_begin = 0;
         int bond_begin = 0, bond_end = 0;
         int interval_begin = 0, interval_end = 0;
-        int padding = 0;
+        /// An option whose underlying price P is asked for (the supervisory
+        /// delta of CRE52.40, #154 B5): first of its ProgramAnnuity, one per
+        /// date up to the expiry included; -1 for a trade with none.
+        int annuity_begin = -1;
+        /// The fixed rate of the swap it exercises into, and +1 when that
+        /// swap pays it, -1 when it receives it.
+        Real underlying_rate = 0.0, underlying_side = 1.0;
+        /// An option exercised on one of several dates into the trade it
+        /// names, valued by regression while it is held: its range of
+        /// ExposureProgram::exercises (empty for any other trade), and the
+        /// first of its ProgramContinuation, one per grid date.
+        int exercise_begin = 0, exercise_end = 0;
+        int continuation_begin = 0;
+        /// 1: exercising pays the entered trade's value on that date, and
+        /// nothing is held after; 0: the trade itself is held.
+        int cash_settled = 0;
+    };
+
+    /// An exercise date (a grid index) and what it enters into, an index
+    /// into ExposureProgram::entered.
+    struct ProgramExercise
+    {
+        int date = 0;
+        int entered = 0;
+    };
+
+    /// The fitted value of holding on at one grid date, as a function of the
+    /// state: a range of ExposureProgram::buckets (none: worth 0).
+    struct ProgramContinuation
+    {
+        int bucket_begin = 0, buckets = 0;
+    };
+
+    /// The bonds of the underlying swap's annuity at one date, as a range of
+    /// ExposureProgram::annuity_exps.
+    struct ProgramAnnuity
+    {
+        int exp_begin = 0, exp_end = 0;
     };
 
     using ProgramExp = BasicProgramExp<Real>;
@@ -155,6 +199,14 @@ namespace quantModeling::xva
         const ProgramInterval *intervals = nullptr;
         int n_trades = 0;
         int n_dates = 0;
+        /// Null where nobody asks for program_underlying_price().
+        const ProgramAnnuity *annuities = nullptr;
+        const BasicProgramExp<T> *annuity_exps = nullptr;
+        /// The options with several exercise dates (T = Real alone).
+        const ProgramTrade *entered = nullptr;
+        const ProgramExercise *exercises = nullptr;
+        const ProgramContinuation *continuations = nullptr;
+        BucketView buckets = {};
     };
 
     using ProgramView = BasicProgramView<Real>;
@@ -224,6 +276,13 @@ namespace quantModeling::xva
         std::vector<ProgramOptionDate> option_dates;
         std::vector<ProgramOptionBond> option_bonds;
         std::vector<ProgramInterval> intervals;
+        std::vector<ProgramAnnuity> annuities;
+        std::vector<ProgramExp> annuity_exps;
+        /// What the exercises enter into: not trades of the netting set.
+        std::vector<ProgramTrade> entered;
+        std::vector<ProgramExercise> exercises;
+        std::vector<ProgramContinuation> continuations;
+        BucketTable buckets;
 
         /// The sources, index for index with the arrays above; never sent to
         /// a device.
@@ -248,7 +307,13 @@ namespace quantModeling::xva
                     option_bonds.data(),
                     intervals.data(),
                     static_cast<int>(trades.size()),
-                    static_cast<int>(dates)};
+                    static_cast<int>(dates),
+                    annuities.data(),
+                    annuity_exps.data(),
+                    entered.data(),
+                    exercises.data(),
+                    continuations.data(),
+                    bucket_view(buckets)};
         }
     };
 
@@ -361,12 +426,36 @@ namespace quantModeling::xva
         return program_option_integral(p, trade, p.option_dates[trade.option_date_begin + i], state[i]);
     }
 
-    /// What the option became at its expiry: true when it was exercised, and
-    /// for a trade that is not an option.
-    template <class T, class State>
-    QM_HOST_DEVICE inline bool program_exercised(const BasicProgramView<T> &p, const ProgramTrade &trade,
-                                                 const State &state)
+    /// The value of holding on to an option with several exercise dates.
+    QM_HOST_DEVICE inline Real program_continuation(const ProgramView &p, const ProgramTrade &trade, int i, Real x)
     {
+        const ProgramContinuation &c = p.continuations[trade.continuation_begin + i];
+        return bucketed_value(p.buckets, c.bucket_begin, c.buckets, x);
+    }
+
+    /**
+     * What the option became: 0 when the path never exercises it, 1 for a
+     * European one that ends exercised and for a trade that is not an option,
+     * 1 + k for one exercised on its k-th date -- the first where the entered
+     * trade is worth something and at least what holding on is (Longstaff &
+     * Schwartz's rule, as it was fitted). Read once per path.
+     */
+    template <class T, class State>
+    QM_HOST_DEVICE inline int program_exercised(const BasicProgramView<T> &p, const ProgramTrade &trade,
+                                                const State &state)
+    {
+        if constexpr (std::is_same_v<T, Real>)
+            if (trade.exercise_begin < trade.exercise_end)
+            {
+                for (int k = trade.exercise_begin; k < trade.exercise_end; ++k)
+                {
+                    const ProgramExercise &e = p.exercises[k];
+                    const Real value = program_linear_value(p, p.entered[e.entered], e.date, state);
+                    if (value > 0.0 && value >= program_continuation(p, trade, e.date, state[e.date]))
+                        return 1 + k - trade.exercise_begin;
+                }
+                return 0;
+            }
         return trade.expiry < 0 || program_linear_value(p, trade, trade.expiry, state) > 0.0;
     }
 
@@ -375,8 +464,20 @@ namespace quantModeling::xva
     /// once per path (it only matters from the expiry on).
     template <class T, class State>
     QM_HOST_DEVICE inline T program_value(const BasicProgramView<T> &p, const ProgramTrade &trade, int i,
-                                          const State &state, bool exercised)
+                                          const State &state, int exercised)
     {
+        if constexpr (std::is_same_v<T, Real>)
+            if (trade.exercise_begin < trade.exercise_end)
+            {
+                if (exercised > 0 && p.exercises[trade.exercise_begin + exercised - 1].date <= i)
+                    return trade.cash_settled != 0
+                               ? 0.0
+                               : program_linear_value(
+                                     p, p.entered[p.exercises[trade.exercise_begin + exercised - 1].entered], i, state);
+                // An option not exercised is worth at least nothing; the
+                // polynomial, far out of the money, can say otherwise.
+                return program_positive(program_continuation(p, trade, i, state[i]));
+            }
         if (i < trade.expiry)
             return program_option_value(p, trade, i, state);
         if (exercised)
@@ -384,11 +485,40 @@ namespace quantModeling::xva
         return T(0.0);
     }
 
+    /// The forward swap rate K + side × V / A of the swap the option
+    /// exercises into, at grid date i <= expiry (K when no fixed coupon is
+    /// left): FutureValue::underlying_price().
+    template <class State>
+    QM_HOST_DEVICE inline Real program_underlying_price(const ProgramView &p, const ProgramTrade &trade, int i,
+                                                        const State &state)
+    {
+        using std::exp;
+        const ProgramAnnuity &bonds = p.annuities[trade.annuity_begin + i];
+        Real annuity = 0.0;
+        for (int j = bonds.exp_begin; j < bonds.exp_end; ++j)
+            annuity += p.annuity_exps[j].amount * exp(-p.annuity_exps[j].G * state[i]);
+        if (!(annuity > 0.0))
+            return trade.underlying_rate;
+        return trade.underlying_rate + trade.underlying_side * program_linear_value(p, trade, i, state) / annuity;
+    }
+
     /// Cash flow of one unit of the trade at grid date i.
     template <class T, class State>
     QM_HOST_DEVICE inline T program_cashflow(const BasicProgramView<T> &p, const ProgramTrade &trade, int i,
-                                             const State &state, bool exercised)
+                                             const State &state, int exercised)
     {
+        if constexpr (std::is_same_v<T, Real>)
+            if (trade.exercise_begin < trade.exercise_end)
+            {
+                if (exercised == 0)
+                    return 0.0;
+                // The entered trade's flows after the exercise date, or its
+                // value on it when it is settled in cash.
+                const ProgramExercise &e = p.exercises[trade.exercise_begin + exercised - 1];
+                if (trade.cash_settled != 0)
+                    return e.date == i ? program_linear_value(p, p.entered[e.entered], i, state) : 0.0;
+                return e.date < i ? program_linear_cashflow(p, p.entered[e.entered], i, state) : 0.0;
+            }
         if (trade.expiry >= 0 && (i <= trade.expiry || !exercised))
             return T(0.0);
         return program_linear_cashflow(p, trade, i, state);

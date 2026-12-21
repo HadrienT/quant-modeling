@@ -18,6 +18,8 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
+#include "quantModeling/engines/xva/netting_set_report.hpp"
+#include "quantModeling/gpu/device.hpp"
 #include "quantModeling/engines/xva/xva_market_risks.hpp"
 #include "quantModeling/market/historical_rate_dynamics.hpp"
 #include "quantModeling/engines/xva/script_future_value.hpp"
@@ -728,6 +730,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     std::size_t pilot_paths = 0;
     std::optional<qm_::simm::Margin> simm_today;
     std::string ran_on, device_note;
+    // How the figures were read off the paths, and why not on the card.
+    std::string evaluation = "cube", evaluation_note;
     int gpus = 0;
     {
         py::gil_scoped_release release;
@@ -738,42 +742,113 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             threads > 0 ? threads - 1 : std::min<std::size_t>(qm_::available_cpus(), 16) - 1;
         if (workers > 0)
             pool.start(workers);
-        const qm_::ExposurePaths cube =
-            two_currency_engine ? two_currency_engine->simulate(settings, workers > 0 ? &pool : nullptr)
-                                : engine.simulate(settings, workers > 0 ? &pool : nullptr);
-        values_today = cube.trade_values_today;
-        values_today_error = cube.trade_values_today_error;
-        pilot_paths = cube.pilot_paths;
-        ran_on = cube.device;
-        gpus = cube.gpus;
-        device_note = cube.device_note;
-        if (settings.simm)
-            simm_today = cube.simm_today;
-        if (inputs.capital && !cube.option_underlying.empty())
-            inputs.capital->option_underlying =
-                option_underlying_paths(inputs.capital->trades, regulatory_index, cube);
-        report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr);
+        // The same paths without the CSA: what the collateral is worth.
+        std::optional<qm_::XvaInputs> open;
         if (inputs.csa)
         {
-            // The same paths without the CSA: what the collateral is worth.
-            qm_::XvaInputs open = inputs;
-            open.csa.reset();
-            open.initial_margin.reset();
-            if (open.capital)
-                open.capital->margin.reset();
-            uncollateralised = qm_::xva_report(cube, open, workers > 0 ? &pool : nullptr);
+            open = inputs;
+            open->csa.reset();
+            open->initial_margin.reset();
+            if (open->capital)
+                open->capital->margin.reset();
         }
-        if (historical)
+        const auto real_world_settings = [&]
         {
             // The risk measures do not need the margin of every scenario.
-            settings.simm = false;
-            settings.option_underlying = false;
-            settings.historical =
+            qm_::ExposureSimulationSettings s = settings;
+            s.simm = false;
+            s.option_underlying = false;
+            s.historical =
                 qm_::HistoricalRateDynamics{std::get<0>(*historical), std::get<1>(*historical), std::get<2>(*historical)};
-            const qm_::ExposurePaths real_world = engine.simulate(settings, workers > 0 ? &pool : nullptr);
-            // Under the same CSA and initial margin as the report (#154 B3).
-            risk = qm_::historical_exposure(cube, real_world, inputs, workers > 0 ? &pool : nullptr);
-        }
+            return s;
+        };
+        // On the card when everything asked for is reduced there (#281 step
+        // 7): the paths never come back, and the figures are those of the
+        // cube's report. All of it or none: a request is one route.
+        const auto on_the_card = [&]
+        {
+            if (settings.device == qm_::ComputeDevice::Cpu)
+            {
+                evaluation_note = "the CPU was requested";
+                return false;
+            }
+            if (two_currency_engine)
+            {
+                evaluation_note = "a second currency or a share is simulated on the CPU";
+                return false;
+            }
+            qm_::ReducedXvaReport netted = qm_::reduced_xva_report(engine, settings, inputs);
+            evaluation_note = netted.reason;
+            if (!netted.report)
+                return false;
+            if (open)
+            {
+                qm_::ReducedXvaReport without = qm_::reduced_xva_report(engine, settings, *open);
+                evaluation_note = without.reason;
+                if (!without.report)
+                    return false;
+                uncollateralised = std::move(without.report);
+            }
+            if (historical)
+            {
+                qm_::NettingSetRequest scenarios;
+                scenarios.csa = inputs.csa;
+                scenarios.collateral = inputs.collateral;
+                scenarios.pfe_confidence = inputs.pfe_confidence;
+                scenarios.quantile_levels = inputs.quantile_levels;
+                scenarios.device_only = true;
+                try
+                {
+                    risk = engine.simulate_netting_set(real_world_settings(), scenarios).statistics;
+                }
+                catch (const qm_::gpu::GpuUnavailable &e)
+                {
+                    evaluation_note = e.what();
+                    return false;
+                }
+            }
+            report = std::move(netted.report);
+            values_today = std::move(netted.trade_values_today);
+            values_today_error = std::move(netted.trade_values_today_error);
+            ran_on = "gpu";
+            pilot_paths = netted.pilot_paths;
+            gpus = netted.gpus;
+            evaluation = "reduction";
+            return true;
+        };
+        const auto on_the_cube = [&]
+        {
+            const qm_::ExposurePaths cube =
+                two_currency_engine ? two_currency_engine->simulate(settings, workers > 0 ? &pool : nullptr)
+                                    : engine.simulate(settings, workers > 0 ? &pool : nullptr);
+            values_today = cube.trade_values_today;
+            values_today_error = cube.trade_values_today_error;
+            pilot_paths = cube.pilot_paths;
+            ran_on = cube.device;
+            gpus = cube.gpus;
+            device_note = cube.device_note;
+            if (settings.simm)
+                simm_today = cube.simm_today;
+            if (inputs.capital && !cube.option_underlying.empty())
+                inputs.capital->option_underlying =
+                    option_underlying_paths(inputs.capital->trades, regulatory_index, cube);
+            report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr);
+            if (open)
+            {
+                if (open->capital)
+                    open->capital->option_underlying = inputs.capital->option_underlying;
+                uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr);
+            }
+            if (historical)
+            {
+                const qm_::ExposurePaths real_world =
+                    engine.simulate(real_world_settings(), workers > 0 ? &pool : nullptr);
+                // Under the same CSA and initial margin as the report (#154 B3).
+                risk = qm_::historical_exposure(cube, real_world, inputs, workers > 0 ? &pool : nullptr);
+            }
+        };
+        if (!on_the_card())
+            on_the_cube();
     }
 
     py::dict out = report_dict(*report);
@@ -787,6 +862,10 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     out["device"] = ran_on;
     out["gpus"] = gpus;
     out["device_note"] = device_note;
+    // "reduction": every figure reduced on the card that drew the paths;
+    // "cube": read off the matrix of the trades' values on the host, and why.
+    out["evaluation"] = evaluation;
+    out["evaluation_note"] = evaluation_note;
     // Today's SIMM and its three parts, when the margin comes from it.
     if (simm_today)
     {

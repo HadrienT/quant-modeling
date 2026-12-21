@@ -108,7 +108,25 @@ namespace quantModeling::simm
     /// a vanilla option (§11a); t in years of 365 days.
     Real scaling_function(Time expiry_years);
 
+    /// The parameters of one currency as plain arrays, for the formulas of
+    /// risk/simm_math.hpp: built once, read by the host and by a kernel.
+    struct MarginTable
+    {
+        Time vertex_years[vertices];
+        Real correlation[vertices][vertices];
+        Real risk_weight[vertices];
+        Real delta_concentration_threshold;
+        Real vega_concentration_threshold;
+        Real vega_risk_weight;
+        /// Φ⁻¹(99.5 %)² - 1 (§11), and HVR².
+        Real lambda_scale;
+        Real squared_volatility_ratio;
+    };
+
+    MarginTable margin_table(const CurrencyParameters &currency = regular_well_traded());
+
     /// @throws InvalidInput on a non-finite sensitivity.
+    Margin interest_rate_margin(const Sensitivities &s, const MarginTable &table);
     Margin interest_rate_margin(const Sensitivities &s,
                                 const CurrencyParameters &currency = regular_well_traded());
 

@@ -3,16 +3,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iostream>
 #include <string>
 #include <vector>
 
 #include "quantModeling/engines/analytic/swap.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
+#include "quantModeling/engines/xva/netting_set_report.hpp"
+#include "quantModeling/engines/xva/regression_future_value.hpp"
+#include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 
 #include "../support/cpu_gpu_tolerance.hpp"
+#include "../support/xva_book.hpp"
+#include "../support/xva_report_oracle.hpp"
 
 // Lot X7 of blueprint/wp/23-xva.md §14.11: the exposure engine and the
 // collateral on the device. The CPU engine is the oracle -- same Philox
@@ -662,28 +668,268 @@ namespace quantModeling
         EXPECT_NEAR(on_gpu.today(), on_cpu.today(), 1e-9 * on_cpu.today());
     }
 
+    // #281 step 6: each path's SA-CCR EAD in the kernel (its options at the
+    // path's own moneyness), the internal models method off the profiles,
+    // the KVA with its batch error: the CPU's, which is xva_report()'s
+    // (tests/testCapitalReduction.cpp).
+    TEST_F(GpuExposureTest, TheCapitalOfEveryPathIsTheCpus)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        const std::size_t paths = 3 * 2048 + 999;
+        const CreditCurve counterparty(0.02), own(0.01);
+        constexpr Real rel = test_support::kCpuGpuPriceRel;
+        for (const ExposureMethod method : {ExposureMethod::SaCcr, ExposureMethod::InternalModel})
+            for (const int c : {0, 1, 2, 3}) // open, CSA, CSA and initial margin, everything on a CSA
+            {
+                SCOPED_TRACE(c + 10 * static_cast<int>(method));
+                NettingSetRequest r = request(c > 0, MarginPeriodCashflows::Withheld);
+                r.trades = {0, 1, 2, 3};
+                r.capital = NettingSetCapital{};
+                r.capital->inputs = book::capital(trades, method);
+                r.capital->weights = [&](const std::vector<Time> &times, std::vector<Real> &on_capital)
+                { on_capital = running_cost_weights(times, counterparty, own, 0.12); };
+                if (c > 0)
+                    r.capital->inputs.margin = book::agreement(csa());
+                if (c == 2)
+                    r.margin_model =
+                        engine.fit_initial_margin(settings(paths, ComputeDevice::Cpu), *r.csa, r.trades, {}, 3000);
+                if (c == 3)
+                {
+                    r.contributions = true;
+                    r.wrong_way = wrong_way(1e-6);
+                }
+
+                const NettingSetExposure cpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), r);
+                ExposureSimulationSettings launches = settings(paths, ComputeDevice::Gpu);
+                launches.gpu_blocks_per_launch = 1; // several launches
+                const NettingSetExposure gpu = engine.simulate_netting_set(launches, r);
+                ASSERT_EQ(gpu.device, "gpu") << gpu.device_note;
+                expect_same_profiles(gpu, cpu);
+                EXPECT_GT(cpu.statistics.epe_error, 0.0);
+                EXPECT_NEAR(gpu.statistics.epe_error, cpu.statistics.epe_error, rel * cpu.statistics.epe);
+                EXPECT_NEAR(gpu.statistics.eepe_error, cpu.statistics.eepe_error, rel * cpu.statistics.eepe);
+
+                ASSERT_TRUE(gpu.capital && cpu.capital);
+                const CapitalProfile &g = *gpu.capital, &e = *cpu.capital;
+                ASSERT_EQ(g.times, e.times);
+                EXPECT_NEAR(g.ead_today, e.ead_today, rel * e.ead_today);
+                EXPECT_NEAR(g.default_capital_today, e.default_capital_today, rel * e.default_capital_today);
+                EXPECT_NEAR(g.cva_capital_today, e.cva_capital_today, rel * e.cva_capital_today);
+                for (std::size_t i = 0; i < e.times.size(); ++i)
+                {
+                    const Real scale = 1.0 + e.expected_ead[i];
+                    EXPECT_NEAR(g.expected_ead[i], e.expected_ead[i], rel * scale) << "date " << i;
+                    EXPECT_NEAR(g.expected_ead_error[i], e.expected_ead_error[i], rel * scale) << "date " << i;
+                    EXPECT_NEAR(g.discounted_capital[i], e.discounted_capital[i], rel * scale) << "date " << i;
+                }
+                EXPECT_LT(e.expected_ead.back(), e.expected_ead.front());
+                EXPECT_LT(cpu.weighted_capital.value, 0.0);
+                EXPECT_NEAR(gpu.weighted_capital.value, cpu.weighted_capital.value,
+                            rel * std::abs(cpu.weighted_capital.value));
+                EXPECT_NEAR(gpu.weighted_capital.error, cpu.weighted_capital.error,
+                            rel * std::abs(cpu.weighted_capital.value));
+
+                // Asking for it leaves the rest alone, to the bit.
+                NettingSetRequest without = r;
+                without.capital.reset();
+                const NettingSetExposure plain = engine.simulate_netting_set(launches, without);
+                EXPECT_FALSE(plain.capital.has_value());
+                EXPECT_EQ(plain.statistics.discounted_ee, gpu.statistics.discounted_ee);
+                EXPECT_EQ(plain.weighted_positive.value, gpu.weighted_positive.value);
+                EXPECT_EQ(plain.wrong_way_positive.value, gpu.wrong_way_positive.value);
+
+                // The same bits on one launch or several, one card or two.
+                const auto same_bits = [&gpu](const NettingSetExposure &other)
+                {
+                    EXPECT_EQ(other.capital->expected_ead, gpu.capital->expected_ead);
+                    EXPECT_EQ(other.capital->expected_ead_error, gpu.capital->expected_ead_error);
+                    EXPECT_EQ(other.weighted_capital.value, gpu.weighted_capital.value);
+                    EXPECT_EQ(other.weighted_capital.error, gpu.weighted_capital.error);
+                    EXPECT_EQ(other.statistics.epe_error, gpu.statistics.epe_error);
+                    EXPECT_EQ(other.statistics.eepe_error, gpu.statistics.eepe_error);
+                };
+                same_bits(engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu), r));
+                if (gpu::device_count() >= 2)
+                {
+                    const NettingSetExposure two =
+                        engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu, 2), r);
+                    EXPECT_EQ(two.gpus, 2);
+                    same_bits(two);
+                }
+            }
+    }
+
+    // #281 step 7: the report the API answers with, reduced on the card,
+    // against xva_report() on the CPU's cube.
+    TEST_F(GpuExposureTest, TheReportReducedOnTheDeviceIsTheReportOfTheCpusCube)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        for (const book::ReportCase &c : book::report_cases(trades))
+        {
+            SCOPED_TRACE(c.name);
+            ExposureSimulationSettings s = settings(2 * 2048 + 777, ComputeDevice::Cpu);
+            s.grid.margin_period_of_risk = csa().margin_period_of_risk;
+            const XvaReport want = book::report_on_cube(engine, s, c.inputs);
+            s.option_underlying = true;
+            s.device = ComputeDevice::Auto;
+            const ReducedXvaReport got = reduced_xva_report(engine, s, c.inputs);
+            ASSERT_TRUE(got.report.has_value()) << got.reason;
+            EXPECT_EQ(got.gpus, 1);
+            EXPECT_EQ(got.trade_values_today.size(), trades.size());
+            book::expect_same_report(*got.report, want, 1e-9);
+            if (gpu::device_count() >= 2)
+            {
+                s.max_gpus = 2;
+                const ReducedXvaReport two = reduced_xva_report(engine, s, c.inputs);
+                ASSERT_TRUE(two.report.has_value()) << two.reason;
+                book::expect_same_report(*two.report, *got.report, 0.0);
+            }
+        }
+    }
+
+    // #281 step 5: Bermudans fitted on the host's pilot and evaluated on the
+    // card: the cube, then the whole report, against the CPU's.
+    TEST_F(GpuExposureTest, TheBermudansOnTheDeviceAreTheCpus)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        BermudanSwaption physical{book::swap(m, 1.0, 7.0, true, 0.001), {1.0, 2.0, 3.0, 4.0}};
+        BermudanSwaption cash{book::swap(m, 2.0, 6.0, false), {2.0, 4.0}};
+        cash.cash_settled = true;
+        engine.add(physical);
+        engine.add(cash, -1.5);
+        trades.push_back(book::regulatory(m, physical.swap, 4.0, 1.0));
+        trades.push_back(book::regulatory(m, cash.swap, 4.0, -1.5));
+
+        for (const bool historical : {false, true})
+        {
+            ExposureSimulationSettings s = settings(2048 + 333, ComputeDevice::Cpu);
+            if (historical)
+                s.historical = HistoricalRateDynamics{0.25, 0.03, 0.012};
+            const ExposurePaths cpu = engine.simulate(s);
+            s.device = ComputeDevice::Gpu;
+            const ExposurePaths card = engine.simulate(s);
+            EXPECT_EQ(card.device, "gpu");
+            EXPECT_EQ(card.pilot_paths, cpu.pilot_paths);
+            for (std::size_t k = 0; k < cpu.trades(); ++k)
+            {
+                EXPECT_LT(gap(card.trade_values[k], cpu.trade_values[k]), kValueTolerance) << "trade " << k;
+                EXPECT_LT(gap(card.trade_cashflows[k], cpu.trade_cashflows[k]), kValueTolerance) << "trade " << k;
+            }
+        }
+
+        std::vector<book::ReportCase> cases = book::report_cases(trades);
+        cases.resize(5); // the whole book
+        for (const book::ReportCase &c : cases)
+        {
+            SCOPED_TRACE(c.name);
+            ExposureSimulationSettings s = settings(2 * 2048 + 777, ComputeDevice::Cpu);
+            s.grid.margin_period_of_risk = csa().margin_period_of_risk;
+            const XvaReport want = book::report_on_cube(engine, s, c.inputs);
+            s.option_underlying = true;
+            s.device = ComputeDevice::Auto;
+            s.max_gpus = 0;
+            const ReducedXvaReport got = reduced_xva_report(engine, s, c.inputs);
+            ASSERT_TRUE(got.report.has_value()) << got.reason;
+            EXPECT_GE(got.pilot_paths, 20000u);
+            book::expect_same_report(*got.report, want, 1e-9);
+            s.gpu_blocks_per_launch = 1;
+            s.max_gpus = 1;
+            const ReducedXvaReport one = reduced_xva_report(engine, s, c.inputs);
+            ASSERT_TRUE(one.report.has_value()) << one.reason;
+            book::expect_same_report(*one.report, *got.report, 0.0);
+        }
+    }
+
+    // #281 step 4, lots S7 and G5: ISDA SIMM of the netting set on every path
+    // at every date, from the sensitivities the kernel reads off the program.
+    // Held to the CPU's, which takes them from FutureValue::sensitivities():
+    // same bits on one launch or several, one card or two.
+    TEST_F(GpuExposureTest, TheSimmOfEveryPathOnTheDeviceIsTheCpus)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        book::fill(engine, m);
+        engine.add(make_cash_flow_future_value(0.4, 2.5e5, m));
+        ExposureSimulationSettings s = settings(3 * 2048 + 333, ComputeDevice::Cpu);
+        s.simm = true;
+        const ExposurePaths cpu = engine.simulate(s);
+        s.device = ComputeDevice::Gpu;
+        const ExposurePaths card = engine.simulate(s);
+        ASSERT_EQ(card.device, "gpu");
+        EXPECT_EQ(card.simm_today.total(), cpu.simm_today.total());
+        ASSERT_EQ(card.simm.size(), cpu.simm.size());
+        // SIMM is made of risks, so the risks' tolerance: an option's vega is
+        // taken to the volatility its time value implies, which multiplies by
+        // 1 + d² the rounding of a price that is a sum of bonds of the size of
+        // the notional. Swaps alone, with no volatility to imply, are held to
+        // the prices' tolerance.
+        const auto expect_same = [](const char *book, const std::vector<Real> &got, const std::vector<Real> &want,
+                                    Real rel)
+        {
+            const Real largest = *std::max_element(want.begin(), want.end()), worst = gap(got, want);
+            std::cout << "[ simm ] " << book << ": largest " << largest << ", worst gap card - CPU "
+                      << worst / largest << " relative\n";
+            EXPECT_GT(largest, 1e5);
+            EXPECT_LE(worst, rel * largest) << book;
+        };
+        expect_same("swaps and swaptions", card.simm, cpu.simm, test_support::kCpuGpuRiskRel);
+        HullWhiteExposureEngine linear(m);
+        linear.add(book::swap(m, 0.0, 10.0, true));
+        linear.add(book::swap(m, 1.0, 6.0, false, 0.004), 2.0);
+        ExposureSimulationSettings swaps = s;
+        const ExposurePaths linear_card = linear.simulate(swaps);
+        swaps.device = ComputeDevice::Cpu;
+        expect_same("swaps", linear_card.simm, linear.simulate(swaps).simm, test_support::kCpuGpuPriceRel);
+
+        // The cube beside it does not know SIMM was asked for.
+        ExposureSimulationSettings without = s;
+        without.simm = false;
+        EXPECT_EQ(engine.simulate(without).trade_values, card.trade_values);
+
+        s.gpu_blocks_per_launch = 1;
+        EXPECT_EQ(engine.simulate(s).simm, card.simm);
+        s.max_gpus = 0;
+        EXPECT_EQ(engine.simulate(s).simm, card.simm);
+
+        // The whole report under that margin, from the card's cube.
+        XvaInputs in = book::report_cases(book::fill(engine, m))[2].inputs;
+        in.capital.reset();
+        in.initial_margin = DimSettings{};
+        in.margin_model = XvaInputs::MarginModel::SimmPerPath;
+        in.initial_margin_spread = 0.003;
+        ExposureSimulationSettings margined = settings(2048 + 100, ComputeDevice::Cpu);
+        margined.simm = true;
+        margined.grid.margin_period_of_risk = in.csa->margin_period_of_risk;
+        const XvaReport want = book::report_on_cube(engine, margined, in);
+        margined.device = ComputeDevice::Gpu;
+        book::expect_same_report(book::report_on_cube(engine, margined, in), want, 1e-9);
+        EXPECT_LT(want.mva, 0.0);
+    }
+
     TEST_F(GpuExposureTest, WhatTheDeviceCannotValueStaysOnTheCpuAndSaysSo)
     {
         const HullWhiteCurveModel m = model();
         HullWhiteExposureEngine engine(m);
         fill(engine, m);
 
-        // SIMM on every path: computed on the CPU.
-        ExposureSimulationSettings with_simm = settings(500, ComputeDevice::Auto);
-        with_simm.simm = true;
-        const ExposurePaths margined = engine.simulate(with_simm);
-        EXPECT_EQ(margined.device, "cpu");
-        EXPECT_NE(margined.device_note.find("SIMM"), std::string::npos);
-        with_simm.device = ComputeDevice::Gpu;
-        EXPECT_THROW(engine.simulate(with_simm), InvalidInput);
-
         // Left free, a book the device can value goes there.
         const ExposurePaths automatic = engine.simulate(settings(500, ComputeDevice::Auto));
         EXPECT_EQ(automatic.device, "gpu");
         EXPECT_TRUE(automatic.device_note.empty());
 
-        // A Bermudan is valued by regression.
-        engine.add(BermudanSwaption{swap(m, 1.0, 5.0, true), {1.0, 2.0, 3.0}});
+        // A regression of cash flows the card does not know how to replay.
+        engine.add(make_regression_future_value(
+            make_hull_white_future_value(Swaption{swap(m, 1.0, 5.0, true), 1.0}, m), {}));
         const ExposurePaths regressed = engine.simulate(settings(500, ComputeDevice::Auto));
         EXPECT_EQ(regressed.device, "cpu");
         EXPECT_NE(regressed.device_note.find("regression"), std::string::npos);

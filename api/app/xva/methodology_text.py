@@ -312,9 +312,17 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "values agree to about fourteen digits; the last ones differ because a "
             "graphics card does not compute an exponential exactly as a processor "
             "does. The result is the same, bit for bit, on one card or on two.",
-            "A Bermudan or a scripted trade is valued by regression, and SIMM on "
-            "every path needs the sensitivities of each scenario: both stay on the "
-            "CPU. The response says where the paths ran and why.",
+            "When every trade is valued there and no initial margin is asked for, "
+            "the figures themselves — exposure, adjustments, each trade's share, "
+            "capital — are reduced on the card, and the paths never come back. "
+            "Otherwise the value of every trade on every path is read on the CPU. "
+            "Both routes give the same figures on the same paths, to a billionth of "
+            "their value; the response says which one was taken.",
+            "A Bermudan is valued there too: the regressions of its value and its "
+            "exercise rule are fitted on the CPU, on paths of their own, and the card "
+            "evaluates them. So does SIMM on every path, from the sensitivities of "
+            "each scenario. A scripted trade, whose cash flows the script replays, "
+            "stays on the CPU. The response says where the paths ran and why.",
         ],
     ),
     (

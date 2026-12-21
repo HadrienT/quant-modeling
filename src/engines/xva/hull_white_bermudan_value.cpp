@@ -1,4 +1,5 @@
 #include "quantModeling/engines/analytic/hull_white_swaption.hpp"
+#include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 
 #include <algorithm>
@@ -170,6 +171,43 @@ namespace quantModeling
                     if (cashflows != nullptr)
                         cashflows[i] = exercised ? exercised_flow(k, i, state) : 0.0;
                 }
+            }
+
+            bool has_program() const override { return true; }
+
+            /// The swaps an exercise enters into, the rule's regressions and
+            /// the dates: what value(), cashflow() and exercised_by() read.
+            bool compile(xva::ExposureProgram &program) const override
+            {
+                if (!fitted_)
+                    return false;
+                xva::ProgramTrade trade;
+                trade.cash_settled = cash_settled_ ? 1 : 0;
+                trade.exercise_begin = static_cast<int>(program.exercises.size());
+                for (std::size_t k = 0; k < tails_.size(); ++k)
+                {
+                    // Each swap in its own terms, then moved from the trades
+                    // of the netting set to what the exercises enter into.
+                    const std::size_t trades = program.trades.size();
+                    if (!tails_[k]->compile(program))
+                        throw InvalidInput("Bermudan future value: the swap exercised into has no program");
+                    program.exercises.push_back({static_cast<int>(exercise_index_[k]),
+                                                 static_cast<int>(program.entered.size())});
+                    program.entered.push_back(program.trades.back());
+                    program.trades.resize(trades);
+                    program.today.resize(trades);
+                }
+                trade.exercise_end = static_cast<int>(program.exercises.size());
+                trade.continuation_begin = static_cast<int>(program.continuations.size());
+                for (const BucketedRegression &c : continuation_)
+                {
+                    program.continuations.push_back(
+                        {static_cast<int>(program.buckets.edge.size()), static_cast<int>(c.buckets())});
+                    append_buckets(program.buckets, c);
+                }
+                program.trades.push_back(trade);
+                program.today.push_back({});
+                return true;
             }
 
             /// The exercised swap's, the exercise date held fixed.

@@ -110,7 +110,11 @@ namespace quantModeling::gpu
             explicit DeviceProgram(const xva::ExposureProgram &p)
                 : trades(p.trades), dates(p.date_records), exps(p.exps), coupons(p.coupons),
                   accrued(p.accrued), paid(p.paid), option_dates(p.option_dates),
-                  option_bonds(p.option_bonds), intervals(p.intervals),
+                  option_bonds(p.option_bonds), intervals(p.intervals), annuities(p.annuities),
+                  annuity_exps(p.annuity_exps), entered(p.entered), exercises(p.exercises),
+                  continuations(p.continuations), b_edge(p.buckets.edge), b_center(p.buckets.center),
+                  b_scale(p.buckets.scale), b_beta(p.buckets.beta), b_degree(p.buckets.degree),
+                  b_term_first(p.buckets.term_first), b_terms(p.buckets.terms), b_power(p.buckets.power),
                   n_trades(static_cast<int>(p.trades.size())), n_dates(static_cast<int>(p.dates))
             {
             }
@@ -127,7 +131,14 @@ namespace quantModeling::gpu
                         option_bonds.get(),
                         intervals.get(),
                         n_trades,
-                        n_dates};
+                        n_dates,
+                        annuities.get(),
+                        annuity_exps.get(),
+                        entered.get(),
+                        exercises.get(),
+                        continuations.get(),
+                        {b_edge.get(), b_center.get(), b_scale.get(), b_degree.get(), b_term_first.get(),
+                         b_terms.get(), b_power.get(), b_beta.get()}};
             }
 
             DeviceArray<xva::ProgramTrade> trades;
@@ -139,6 +150,13 @@ namespace quantModeling::gpu
             DeviceArray<xva::ProgramOptionDate> option_dates;
             DeviceArray<xva::ProgramOptionBond> option_bonds;
             DeviceArray<xva::ProgramInterval> intervals;
+            DeviceArray<xva::ProgramAnnuity> annuities;
+            DeviceArray<xva::ProgramExp> annuity_exps;
+            DeviceArray<xva::ProgramTrade> entered;
+            DeviceArray<xva::ProgramExercise> exercises;
+            DeviceArray<xva::ProgramContinuation> continuations;
+            DeviceArray<Real> b_edge, b_center, b_scale, b_beta;
+            DeviceArray<int> b_degree, b_term_first, b_terms, b_power;
             int n_trades, n_dates;
         };
 
@@ -196,7 +214,7 @@ namespace quantModeling::gpu
             for (int k = 0; k < p.n_trades; ++k)
             {
                 const xva::ProgramTrade &trade = p.trades[k];
-                const bool exercised = xva::program_exercised(p, trade, x);
+                const int exercised = xva::program_exercised(p, trade, x);
                 const size_t row = (static_cast<size_t>(k) * count + local) * n;
                 for (int i = 0; i < n; ++i)
                     values[row + i] = trade.quantity * xva::program_value(p, trade, i, x, exercised);
@@ -204,6 +222,24 @@ namespace quantModeling::gpu
                     for (int i = 0; i < n; ++i)
                         cashflows[row + i] = trade.quantity * xva::program_cashflow(p, trade, i, x, exercised);
             }
+        }
+
+        /// SIMM of the trades taken together (#281 step 4, lot G5), from the
+        /// states the cube's launch has just left on the device: a kernel of
+        /// its own, so that a cube without it compiles and runs as before.
+        __global__ void simm_kernel(xva::ProgramView p, xva::SimmMaturitiesView maturity, simm::MarginTable table,
+                                    uint32_t count, size_t rows, Real *state, int *exercised, Real *margin)
+        {
+            const uint32_t local = blockIdx.x * blockDim.x + threadIdx.x;
+            if (local >= count)
+                return;
+            const Strided<Real> x{state + local, rows};
+            const Strided<int> once{exercised + local, rows};
+            for (int k = 0; k < p.n_trades; ++k)
+                once[k] = xva::program_exercised(p, p.trades[k], x);
+            Real *out = margin + static_cast<size_t>(local) * p.n_dates;
+            for (int i = 0; i < p.n_dates; ++i)
+                out[i] = xva::program_simm(p, maturity, table, i, x, [&](int k) { return once[k]; });
         }
 
         struct NettingView
@@ -250,6 +286,22 @@ namespace quantModeling::gpu
             /// Scratch: the netting set's survival at each reporting date,
             /// for the Euler shares.
             Real *wrong_way_survival;
+            /// #281 step 6: the SA-CCR capital, its per-date output (D EAD,
+            /// date-major like `discounted`), the weights of its sum (null
+            /// for zeros), which goes to `capital_sum`, and the options read
+            /// on the path: trade, exercise date, and scratch for P there.
+            bool capital;
+            CapitalPathView capital_view;
+            Real *discounted_ead;
+            const Real *capital_weights;
+            int capital_sum;
+            /// #281 step 7: the second weighted positive sum (null for
+            /// zeros), written to `unilateral_sum`.
+            const Real *unilateral_weights;
+            int unilateral_sum;
+            const int *capital_option_trade, *capital_exercise_date;
+            int capital_options;
+            Real *capital_at_exercise;
         };
 
         /**
@@ -313,7 +365,7 @@ namespace quantModeling::gpu
             for (int j = 0; j < ns.n_trades; ++j)
             {
                 const xva::ProgramTrade &trade = p.trades[ns.trades[j]];
-                const bool exercised = xva::program_exercised(p, trade, x);
+                const int exercised = xva::program_exercised(p, trade, x);
                 for (int i = 0; i < n; ++i)
                 {
                     const Real v = trade.quantity * xva::program_value(p, trade, i, x, exercised);
@@ -335,7 +387,7 @@ namespace quantModeling::gpu
 
             const int m = ns.plan.reporting_dates;
             const Strided<Real> out{discounted + local, rows}, sums{weighted + local, rows};
-            Real positive = 0.0, negative = 0.0;
+            Real positive = 0.0, negative = 0.0, unilateral = 0.0;
             // The running costs: funding on U (after variation margin,
             // before initial margin), collateral on C.
             Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0;
@@ -343,6 +395,16 @@ namespace quantModeling::gpu
             Real ww_positive = 0.0, ww_negative = 0.0, ww_before = 1.0;
             int ww_next = 0;
             const Strided<Real> margin_out{ns.discounted_margin + local, rows};
+            // SA-CCR: P of each option on its exercise date, read at every
+            // later date.
+            Real capital = 0.0;
+            const Strided<Real> ead_out{ns.discounted_ead + local, rows},
+                at_exercise{ns.capital_at_exercise + local, rows};
+            if (ns.capital)
+                for (int o = 0; o < ns.capital_options; ++o)
+                    if (ns.capital_exercise_date[o] >= 0)
+                        at_exercise[o] = xva::program_underlying_price(p, p.trades[ns.capital_option_trade[o]],
+                                                                       ns.capital_exercise_date[o], x);
             for (int r = 0; r < m; ++r)
             {
                 const int i = ns.plan.reporting[r];
@@ -351,6 +413,7 @@ namespace quantModeling::gpu
                                            : value[i];
                 Real exposure = variation;
                 const Real w = d.weight_scale[i] * exp(d.weight_G[i] * x[i]);
+                Real margin_held = 0.0;
                 if (ns.dynamic_margin)
                 {
                     // Received and posted alike, from the value when the
@@ -358,6 +421,7 @@ namespace quantModeling::gpu
                     const int lagged = ns.margin.lagged[r];
                     const Real im = initial_margin_at(ns.margin, r, lagged < 0 ? 0.0 : value[lagged]);
                     exposure = net_of_initial_margin(exposure, im, im);
+                    margin_held = im;
                     margin_out[r] = w * im;
                     if (ns.margin_weights != nullptr)
                         margin_cost += ns.margin_weights[r] * (w * im);
@@ -365,6 +429,21 @@ namespace quantModeling::gpu
                 else if (ns.im_received != nullptr || ns.im_posted != nullptr)
                     exposure = net_of_initial_margin(exposure, ns.im_received != nullptr ? ns.im_received[r] : 0.0,
                                                      ns.im_posted != nullptr ? ns.im_posted[r] : 0.0);
+                if (ns.capital)
+                {
+                    const Real ead =
+                        w * capital_path_ead(ns.capital_view, r, variation, margin_held,
+                                             [&](const CapitalPathOption &o)
+                                             {
+                                                 return o.mode == CapitalPathOption::Exercised
+                                                            ? at_exercise[o.option]
+                                                            : xva::program_underlying_price(
+                                                                  p, p.trades[ns.capital_option_trade[o.option]], i, x);
+                                             });
+                    ead_out[r] = ead;
+                    if (ns.capital_weights != nullptr)
+                        capital += ns.capital_weights[r] * ead;
+                }
                 if (ns.running)
                 {
                     const Real u = w * variation;
@@ -387,6 +466,8 @@ namespace quantModeling::gpu
                 }
                 if (ns.positive_weights != nullptr && v > 0.0)
                     positive += ns.positive_weights[r] * v;
+                if (ns.unilateral_weights != nullptr && v > 0.0)
+                    unilateral += ns.unilateral_weights[r] * v;
                 if (ns.negative_weights != nullptr && v < 0.0)
                     negative += ns.negative_weights[r] * v;
                 if (ns.wrong_way)
@@ -415,6 +496,10 @@ namespace quantModeling::gpu
             }
             sums[0] = positive;
             sums[1] = negative;
+            if (ns.capital)
+                sums[ns.capital_sum] = capital;
+            if (ns.unilateral_weights != nullptr)
+                sums[ns.unilateral_sum] = unilateral;
             // The wrong-way sums go after every other one: the netting
             // set's pair, then each subset's.
             const int ww_at = 2 + (ns.contributions ? 4 * ns.n_trades : 0) + (ns.euler ? ns.n_trades : 0) +
@@ -585,6 +670,9 @@ namespace quantModeling::gpu
             uint64_t shares; // the Euler shares
             bool running;    // the funding and collateral sums
             const Real *margin; // D IM, date-major like `discounted`, or null
+            uint64_t ww_pairs;  // the wrong-way sums' pairs
+            const Real *ead;    // D EAD, date-major like `discounted`, or null
+            const Real *unilateral; // the second positive sum per path, or null
 
             __device__ ExposureSample operator()(uint64_t segment, uint64_t u) const
             {
@@ -595,7 +683,8 @@ namespace quantModeling::gpu
                 }
                 uint64_t q = segment - m;
                 if (q < pairs)
-                    return {weighted[2 * q * rows + u], weighted[(2 * q + 1) * rows + u], 0.0};
+                    return {weighted[2 * q * rows + u], weighted[(2 * q + 1) * rows + u],
+                            q == 0 && unilateral != nullptr ? unilateral[u] : 0.0};
                 q -= pairs;
                 if (q < shares)
                     return {weighted[(2 * pairs + q) * rows + u], 0.0, 0.0};
@@ -620,10 +709,69 @@ namespace quantModeling::gpu
                     q -= m + 1;
                     at += 1;
                 }
+                // The SA-CCR EAD per reporting date, last.
+                if (q >= ww_pairs)
+                    return {ead[(q - ww_pairs) * rows + u], 0.0, 0.0};
                 // The wrong-way pairs: the netting set's, then each subset's.
                 return {weighted[(at + 2 * q) * rows + u], weighted[(at + 2 * q + 1) * rows + u], 0.0};
             }
         };
+
+        /// Consecutive paths of one batch inside one logical block.
+        struct BatchPiece
+        {
+            uint64_t first;
+            uint32_t count;
+            uint32_t batch;
+        };
+
+        /// The batches cut at the logical blocks' boundaries, in path order:
+        /// a piece always runs in one launch, whatever the launches.
+        std::vector<BatchPiece> batch_pieces(uint64_t paths, uint64_t batches)
+        {
+            std::vector<BatchPiece> pieces;
+            if (batches == 0)
+                return pieces;
+            const uint64_t size = paths / batches;
+            uint64_t at = 0;
+            for (uint64_t b = 0; b < batches; ++b)
+            {
+                const uint64_t end = b + 1 < batches ? (b + 1) * size : paths;
+                while (at < end)
+                {
+                    const uint64_t stop = std::min(end, (at / L::kUnitsPerBlock + 1) * L::kUnitsPerBlock);
+                    pieces.push_back({at, static_cast<uint32_t>(stop - at), static_cast<uint32_t>(b)});
+                    at = stop;
+                }
+            }
+            return pieces;
+        }
+
+        /// CUDA block (q, piece): Σ over the piece's paths of max(discounted
+        /// value, 0) at reporting date q < m, or of the paths' `extra` sum at
+        /// q = m. A fixed tree inside a piece: the same bits in any launch.
+        __global__ void __launch_bounds__(L::kThreadsPerBlock)
+            batch_sum_kernel(const Real *discounted, size_t rows, uint32_t m, const Real *extra,
+                             const BatchPiece *pieces, uint32_t n_pieces, uint64_t first_path, Real *out)
+        {
+            const uint32_t q = blockIdx.x / n_pieces;
+            const BatchPiece piece = pieces[blockIdx.x % n_pieces];
+            const Real *values = (q < m ? discounted + static_cast<size_t>(q) * rows : extra) + (piece.first - first_path);
+            Real sum = 0.0;
+            for (uint32_t u = threadIdx.x; u < piece.count; u += L::kThreadsPerBlock)
+                sum += q < m ? fmax(values[u], 0.0) : values[u];
+            __shared__ Real tree[L::kThreadsPerBlock];
+            tree[threadIdx.x] = sum;
+            __syncthreads();
+            for (unsigned half = L::kThreadsPerBlock / 2; half > 0; half /= 2)
+            {
+                if (threadIdx.x < half)
+                    tree[threadIdx.x] += tree[threadIdx.x + half];
+                __syncthreads();
+            }
+            if (threadIdx.x == 0)
+                out[blockIdx.x] = tree[0];
+        }
 
         void require(const ExposureGpuRequest &req)
         {
@@ -725,7 +873,7 @@ namespace quantModeling::gpu
             for (int j = 0; j < n_trades; ++j)
             {
                 const xva::ProgramTrade &trade = p.trades[trades[j]];
-                const bool exercised = xva::program_exercised(p, trade, x);
+                const int exercised = xva::program_exercised(p, trade, x);
                 for (int i = 0; i < n; ++i)
                 {
                     const Real v = trade.quantity * xva::program_value(p, trade, i, x, exercised);
@@ -1630,6 +1778,9 @@ namespace quantModeling::gpu
         const bool flows = !target.cashflows.empty();
         if (target.discount_weight == nullptr || target.values.size() != K || (flows && target.cashflows.size() != K))
             throw InvalidInput("exposure on GPU: the cube needs one matrix per trade");
+        const bool simm = target.simm != nullptr;
+        if (simm && (target.simm_maturities == nullptr || target.simm_maturities->times.size() != n))
+            throw InvalidInput("exposure on GPU: SIMM needs the bonds' maturities, on the program's grid");
         const uint64_t N = req.paths;
 
         const auto job = [&](int device, uint64_t first, uint64_t last)
@@ -1638,13 +1789,20 @@ namespace quantModeling::gpu
             detail::check(cudaSetDevice(device), "cudaSetDevice");
             const DeviceProgram program(*req.program);
             const DeviceDynamics dynamics(*req.dynamics);
-            // State, weight, and the values (and flows) of every trade.
-            const std::size_t matrices = 2 + K * (flows ? 2 : 1);
+            // State, weight, the values (and flows) of every trade, and SIMM.
+            const std::size_t matrices = 2 + K * (flows ? 2 : 1) + (simm ? 1 : 0);
+            const std::size_t path_bytes = matrices * n * sizeof(Real) + (simm ? K * sizeof(int) : 0);
             const uint64_t per_launch =
-                blocks_per_launch(device, matrices * n * sizeof(Real), last - first, req.max_blocks_per_launch);
+                blocks_per_launch(device, path_bytes, last - first, req.max_blocks_per_launch);
             const std::size_t rows = static_cast<std::size_t>(per_launch) * L::kUnitsPerBlock;
             const DeviceArray<Real> state(rows * n), weight(rows * n), values(K * rows * n),
-                cashflows(flows ? K * rows * n : 0);
+                cashflows(flows ? K * rows * n : 0), margin(simm ? rows * n : 0);
+            const DeviceArray<int> exercised(simm ? K * rows : 0);
+            const std::vector<Time> none;
+            const DeviceArray<Time> times(simm ? target.simm_maturities->times : none),
+                exp_to(simm ? target.simm_maturities->exps : none),
+                accrued_to(simm ? target.simm_maturities->accrued : none),
+                option_bond_to(simm ? target.simm_maturities->option_bonds : none);
             for (uint64_t b = first; b < last; b += per_launch)
             {
                 // Never past `last`: the blocks after it are another device's.
@@ -1656,8 +1814,20 @@ namespace quantModeling::gpu
                                                                      state.get(), weight.get(), values.get(),
                                                                      cashflows.get());
                 detail::check(cudaGetLastError(), "kernel launch");
+                if (simm)
+                {
+                    simm_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(
+                        program.view(), {times.get(), exp_to.get(), accrued_to.get(), option_bond_to.get()},
+                        target.simm_table, static_cast<uint32_t>(count), rows, state.get(), exercised.get(),
+                        margin.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                }
                 const std::size_t cells = static_cast<std::size_t>(count) * n;
                 const std::size_t at = static_cast<std::size_t>(first_path) * n;
+                if (simm)
+                    detail::check(cudaMemcpy(target.simm + at, margin.get(), cells * sizeof(Real),
+                                             cudaMemcpyDeviceToHost),
+                                  "cudaMemcpy");
                 detail::check(cudaMemcpy(target.discount_weight + at, weight.get(), cells * sizeof(Real),
                                          cudaMemcpyDeviceToHost),
                               "cudaMemcpy");
@@ -1695,7 +1865,7 @@ namespace quantModeling::gpu
         { return v.empty() || v.size() == m; };
         if (!per_reporting_date(netting.initial_margin_received) ||
             !per_reporting_date(netting.initial_margin_posted) || !per_reporting_date(netting.positive_weights) ||
-            !per_reporting_date(netting.negative_weights) || !per_reporting_date(netting.funding_positive_weights) ||
+            !per_reporting_date(netting.negative_weights) || !per_reporting_date(netting.unilateral_weights) || !per_reporting_date(netting.funding_positive_weights) ||
             !per_reporting_date(netting.funding_negative_weights) || !per_reporting_date(netting.collateral_weights))
             throw InvalidInput("exposure on GPU: margins and weights need one value per reporting date");
         const std::size_t K = netting.trades.size();
@@ -1749,8 +1919,26 @@ namespace quantModeling::gpu
         const bool running = !netting.funding_positive_weights.empty() ||
                              !netting.funding_negative_weights.empty() || !netting.collateral_weights.empty();
         const std::size_t ww_pairs = wrong_way ? 1 + subsets : 0;
-        const std::size_t sums =
-            2 + 2 * subsets + shares + (running ? 4 : 0) + (dynamic_margin ? 1 : 0) + 2 * ww_pairs;
+        const bool capital = netting.capital;
+        if (capital)
+        {
+            const CapitalPathTable &t = netting.capital_table;
+            if (margined)
+                throw InvalidInput("exposure on GPU: capital takes the initial margin as a model, not as profiles");
+            if (t.dates() != m || t.option_first.size() != m + 1 || !per_reporting_date(netting.capital_weights))
+                throw InvalidInput("exposure on GPU: the capital table needs one date per reporting date");
+            if (netting.capital_option_trade.size() != netting.capital_exercise_date.size())
+                throw InvalidInput("exposure on GPU: each option of the capital table needs its exercise date");
+            for (const int k : netting.capital_option_trade)
+                if (k < 0 || static_cast<std::size_t>(k) >= req.program->trades.size() ||
+                    req.program->trades[static_cast<std::size_t>(k)].annuity_begin < 0)
+                    throw InvalidInput("exposure on GPU: an option of the capital table has no underlying price");
+        }
+        // The unilateral sum, then the capital's, come last: the other sums
+        // stay where they are.
+        const bool unilateral = !netting.unilateral_weights.empty();
+        const std::size_t sums = 2 + 2 * subsets + shares + (running ? 4 : 0) + (dynamic_margin ? 1 : 0) +
+                                 2 * ww_pairs + (unilateral ? 1 : 0) + (capital ? 1 : 0);
 
         const uint64_t N = req.paths;
         const uint64_t n_blocks = L::count(N);
@@ -1760,7 +1948,14 @@ namespace quantModeling::gpu
         // and, with the dynamic margin, D IM per date and the MVA's sum.
         // and, with wrong-way risk, the pairs of its sums.
         const std::size_t segments =
-            m + 1 + subsets + shares + (running ? 2 : 0) + (dynamic_margin ? m + 1 : 0) + ww_pairs;
+            m + 1 + subsets + shares + (running ? 2 : 0) + (dynamic_margin ? m + 1 : 0) + ww_pairs +
+            (capital ? m : 0);
+
+        // The batches' sums, per piece and per row (the reporting dates, then
+        // the capital's sum).
+        const std::vector<BatchPiece> pieces = batch_pieces(N, netting.batches);
+        const std::size_t batch_rows = m + (capital ? 1 : 0);
+        std::vector<Real> piece_sums(pieces.size() * batch_rows);
 
         // Wrong-way risk: a(t) of the netting set and of each subset, solved
         // on all the paths before the launch that reduces them.
@@ -1833,7 +2028,8 @@ namespace quantModeling::gpu
             const DeviceArray<unsigned char> is_call_date(plan.is_call_date);
             const DeviceArray<Real> im_received(netting.initial_margin_received),
                 im_posted(netting.initial_margin_posted), positive_weights(netting.positive_weights),
-                negative_weights(netting.negative_weights), subset_held_today(netting.subset_held_today),
+                negative_weights(netting.negative_weights), unilateral_weights(netting.unilateral_weights),
+                subset_held_today(netting.subset_held_today),
                 funding_positive_weights(netting.funding_positive_weights),
                 funding_negative_weights(netting.funding_negative_weights),
                 collateral_weights(netting.collateral_weights), margin_weights(netting.margin_weights);
@@ -1858,6 +2054,9 @@ namespace quantModeling::gpu
             ns.im_posted = im_posted.get();
             ns.positive_weights = positive_weights.get();
             ns.negative_weights = negative_weights.get();
+            const std::size_t unilateral_sum = sums - 1 - (capital ? 1 : 0);
+            ns.unilateral_weights = unilateral_weights.get();
+            ns.unilateral_sum = static_cast<int>(unilateral_sum);
             ns.contributions = netting.contributions;
             ns.euler = netting.euler;
             ns.subset_held_today = subset_held_today.get();
@@ -1891,25 +2090,56 @@ namespace quantModeling::gpu
             ns.wrong_way_terms = noisy != nullptr ? noisy->terms.get() : nullptr;
             ns.wrong_way_x = noisy != nullptr ? noisy->x.get() : nullptr;
 
+            const CapitalPathTable &ct = netting.capital_table;
+            const DeviceArray<Real> c_unmargined(ct.add_on_unmargined), c_margined(ct.add_on_margined),
+                c_rate_unmargined(ct.rate_unmargined), c_rate_margined(ct.rate_margined), c_factor(ct.set_factor),
+                c_weights(netting.capital_weights);
+            const DeviceArray<int> c_first(ct.option_first), c_trade(netting.capital_option_trade),
+                c_exercise(netting.capital_exercise_date);
+            const DeviceArray<CapitalPathOption> c_options(ct.options);
+            ns.capital = capital;
+            ns.capital_view = {c_unmargined.get(),      c_margined.get(),      c_first.get(),
+                               c_options.get(),         c_rate_unmargined.get(), c_rate_margined.get(),
+                               c_factor.get(),          static_cast<int>(ct.set_factor.size()),
+                               ct.margined,             ct.largest_uncalled};
+            ns.capital_weights = c_weights.get();
+            ns.capital_sum = static_cast<int>(sums) - 1;
+            ns.capital_option_trade = c_trade.get();
+            ns.capital_exercise_date = c_exercise.get();
+            const std::size_t capital_options = netting.capital_option_trade.size();
+            ns.capital_options = static_cast<int>(capital_options);
+
             // Per path: the four blocks of n dates, the discount weight of
             // each reporting date and each trade's values (and flows) with
             // lot G1, the discounted values, the sums.
             const std::size_t trade_cells = per_trade ? K * n * (trade_flows ? 2 : 1) : 0;
-            const std::size_t scratch_cells = 4 * n + (per_trade ? m : 0) + trade_cells + (ww_euler ? m : 0);
-            const std::size_t bytes_per_path = (scratch_cells + m * (dynamic_margin ? 2 : 1) + sums) * sizeof(Real);
+            const std::size_t survival_cells = ww_euler ? m : 0;
+            const std::size_t scratch_cells =
+                4 * n + (per_trade ? m : 0) + trade_cells + survival_cells + capital_options;
+            const std::size_t bytes_per_path =
+                (scratch_cells + m * (1 + (dynamic_margin ? 1 : 0) + (capital ? 1 : 0)) + sums) * sizeof(Real);
             const uint64_t per_launch =
                 blocks_per_launch(device, bytes_per_path, last - first, req.max_blocks_per_launch);
             const std::size_t rows = static_cast<std::size_t>(per_launch) * L::kUnitsPerBlock;
             const DeviceArray<Real> scratch(rows * scratch_cells), discounted(rows * m), weighted(rows * sums),
-                discounted_margin(dynamic_margin ? rows * m : 0);
+                discounted_margin(dynamic_margin ? rows * m : 0), discounted_ead(capital ? rows * m : 0);
             ns.discounted_margin = discounted_margin.get();
+            ns.discounted_ead = discounted_ead.get();
+            const DeviceArray<BatchPiece> device_pieces(pieces);
+            // A launch of B logical blocks holds at most B + batches pieces.
+            const std::size_t launch_pieces =
+                pieces.empty() ? 0 : std::min<std::size_t>(pieces.size(), per_launch + netting.batches);
+            const DeviceArray<Real> piece_out(launch_pieces * batch_rows);
             // The trades' blocks follow the five of the kernel's scratch.
             Real *const trades_base = scratch.get() + rows * (4 * n + (per_trade ? m : 0));
             ns.trade_values = per_trade ? trades_base : nullptr;
             ns.trade_flows = trade_flows ? trades_base + rows * K * n : nullptr;
             ns.wrong_way_survival = ww_euler ? trades_base + rows * trade_cells : nullptr;
+            ns.capital_at_exercise = trades_base + rows * (trade_cells + survival_cells);
             const ReduceUnit unit{discounted.get(), weighted.get(), m,       rows,
-                                  1 + subsets,     shares,         running, discounted_margin.get()};
+                                  1 + subsets,     shares,         running, discounted_margin.get(),
+                                  ww_pairs,        discounted_ead.get(),
+                                  unilateral ? weighted.get() + unilateral_sum * rows : nullptr};
             // (the wrong-way pairs come last, after the margin's segments)
             for (uint64_t b = first; b < last; b += per_launch)
             {
@@ -1934,6 +2164,28 @@ namespace quantModeling::gpu
                     for (uint64_t j = 0; j < launch_blocks; ++j)
                         partials[static_cast<std::size_t>(b + j) * segments + s] =
                             reduced[s * static_cast<std::size_t>(launch_blocks) + static_cast<std::size_t>(j)];
+                if (!pieces.empty())
+                {
+                    const auto from = [&](uint64_t path)
+                    {
+                        return static_cast<std::size_t>(
+                            std::lower_bound(pieces.begin(), pieces.end(), path,
+                                             [](const BatchPiece &piece, uint64_t v) { return piece.first < v; }) -
+                            pieces.begin());
+                    };
+                    const std::size_t begin = from(first_path), n_pieces = from(first_path + count) - begin;
+                    batch_sum_kernel<<<static_cast<unsigned>(n_pieces * batch_rows), L::kThreadsPerBlock>>>(
+                        discounted.get(), rows, static_cast<uint32_t>(m), weighted.get() + (sums - 1) * rows,
+                        device_pieces.get() + begin, static_cast<uint32_t>(n_pieces), first_path, piece_out.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    std::vector<Real> home(n_pieces * batch_rows);
+                    detail::check(cudaMemcpy(home.data(), piece_out.get(), home.size() * sizeof(Real),
+                                             cudaMemcpyDeviceToHost),
+                                  "cudaMemcpy");
+                    for (std::size_t q = 0; q < batch_rows; ++q)
+                        for (std::size_t k = 0; k < n_pieces; ++k)
+                            piece_sums[(begin + k) * batch_rows + q] = home[q * n_pieces + k];
+                }
             }
             if (netting.distribution)
             {
@@ -2030,6 +2282,22 @@ namespace quantModeling::gpu
                 out.wrong_way_subsets.push_back(fold(first + 1 + q));
             if (netting.wrong_way_b != 0.0)
                 out.wrong_way_a = tables.a;
+        }
+        if (capital)
+            for (std::size_t r = 0; r < m; ++r)
+                out.capital_dates.push_back(fold(segments - m + r));
+        if (!pieces.empty())
+        {
+            // In path order.
+            out.batch_positive.assign(netting.batches, std::vector<Real>(m, 0.0));
+            out.batch_capital.assign(capital ? netting.batches : 0, 0.0);
+            for (std::size_t k = 0; k < pieces.size(); ++k)
+            {
+                for (std::size_t r = 0; r < m; ++r)
+                    out.batch_positive[pieces[k].batch][r] += piece_sums[k * batch_rows + r];
+                if (capital)
+                    out.batch_capital[pieces[k].batch] += piece_sums[k * batch_rows + m];
+            }
         }
         out.sorted = std::move(sorted);
         return out;

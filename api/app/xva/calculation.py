@@ -413,6 +413,8 @@ def compute(
         device=result["device"],
         gpus=result["gpus"],
         device_reason=_device_reason(req.device, result),
+        evaluation=result["evaluation"],
+        evaluation_reason=_evaluation_reason(result),
         compute_ms=(time.perf_counter() - started) * 1000.0,
         warnings=warnings,
         methodology=methodology(
@@ -465,18 +467,38 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
     )
 
 
+#: What lets a card value the trades, without and with one fitted on a pilot.
+_VALUED_BY_CARD = {
+    False: "Every trade has a closed form",
+    True: "Every trade has a closed form or a regression fitted beforehand",
+}
+
+
 def _device_reason(requested: str, result: dict) -> str:
     """Why the paths ran where they did, for the reader of the response."""
     if result["device"] == "gpu":
         cards = result["gpus"]
         return (
-            f"Every trade has a closed form: the paths were valued on "
+            f"{_VALUED_BY_CARD[result['pilot_paths'] > 0]}: the paths were valued on "
             f"{cards} GPU{'s' if cards > 1 else ''}, with the scenarios the CPU "
             "would have drawn."
         )
     if requested == "cpu":
         return "The CPU was requested."
     return f"On the CPU: {result['device_note']}."
+
+
+def _evaluation_reason(result: dict) -> str:
+    """Which route read the figures off the paths, and why."""
+    if result["evaluation"] == "reduction":
+        return (
+            "Every figure was reduced on the GPU that drew the paths, without "
+            "bringing them back."
+        )
+    return (
+        "The figures were read on the CPU from the value of every trade on every "
+        f"path: {result['evaluation_note']}."
+    )
 
 
 #: The tenors at which SA-CVA asks for the sensitivity to the counterparty's

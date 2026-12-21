@@ -1078,21 +1078,131 @@ def test_the_response_says_where_the_paths_ran_and_why(store):
         assert auto["adjustments"] == cpu["adjustments"]
     assert store["events"][-1][1].engine.device == auto["device"]
 
-    # A Bermudan is valued by regression: on the CPU, whatever the server.
+    # A Bermudan's regression is fitted on the CPU and evaluated on the card.
     bermudan = run(portfolio="bermudan")
-    assert bermudan["device"] == "cpu"
-    assert bermudan["device_reason"].startswith("On the CPU: ")
+    assert bermudan["device"] == auto["device"]
+    assert bermudan["pilot_paths"] >= 20_000
     if cards:
-        assert "regression" in bermudan["device_reason"]
+        assert "fitted" in bermudan["device_reason"]
+
+    # A script is replayed: on the CPU, whatever the server.
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["device"] == "cpu"
+    assert scripted["device_reason"].startswith("On the CPU: ")
+    if cards:
+        assert "regression" in scripted["device_reason"]
 
     # Asked for by name, the GPU is not replaced by the CPU.
     r = client.post(
         "/api/xva/netting-set",
-        json={"paths": PATHS, "portfolio": "bermudan", "device": "gpu"},
+        json={"paths": PATHS, "portfolio": "scripted_swap", "device": "gpu"},
     )
     assert r.status_code == 422 and "GPU requested" in r.text
     r = client.post("/api/xva/netting-set", json={"paths": PATHS, "device": "tpu"})
     assert r.status_code == 422
+
+
+#: What says where and how long, and not what was found.
+_ROUTE_FIELDS = {
+    "device",
+    "gpus",
+    "device_reason",
+    "evaluation",
+    "evaluation_reason",
+    "compute_ms",
+}
+
+
+def _expect_same_figures(got, want, path="response"):
+    """Every figure of two responses, to 1e-9 of its value (a millionth of a
+    currency unit for one that is zero to rounding), everything else equal."""
+    if isinstance(want, dict):
+        assert set(got) == set(want), path
+        for key in want:
+            if path != "response" or key not in _ROUTE_FIELDS:
+                _expect_same_figures(got[key], want[key], f"{path}.{key}")
+    elif isinstance(want, list):
+        assert len(got) == len(want), path
+        for k, (a, b) in enumerate(zip(got, want)):
+            _expect_same_figures(a, b, f"{path}[{k}]")
+    elif isinstance(want, float) and got is not None:
+        assert got == pytest.approx(want, rel=1e-9, abs=1e-6), path
+    else:
+        assert got == want, path
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "portfolio": "single_swap",
+            "borrowing_spread": 0.012,
+            "lending_spread": 0.007,
+        },
+        {"portfolio": "sold_swaption"},
+        {"portfolio": "bought_swaption", "csa": {"cashflows": "withheld"}},
+        {"portfolio": "balanced", "csa": {"threshold_counterparty": 50_000}},
+        {"portfolio": "balanced", "wrong_way_risk": 10.0},
+        {
+            "portfolio": "balanced",
+            "wrong_way_risk": 10.0,
+            "csa": {"collateral_rate_spread": 0.002},
+        },
+        {"portfolio": "balanced", "capital": {"method": "internal_model"}},
+        {"portfolio": "bermudan"},
+        {"portfolio": "cancellable", "csa": {"threshold_counterparty": 50_000}},
+    ],
+)
+def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
+    """#281 step 7: which route read the figures off the paths, never what
+    they are."""
+    import quantmodeling as qm
+
+    cpu = run(device="cpu", **body)
+    assert cpu["evaluation"] == "cube"
+    assert "the CPU was requested" in cpu["evaluation_reason"]
+    auto = run(**body)
+    assert auto["evaluation"] == ("reduction" if qm.gpu_devices() else "cube"), auto[
+        "evaluation_reason"
+    ]
+    _expect_same_figures(auto, cpu)
+    # The same bits at every run.
+    again = run(**body)
+    assert {k: v for k, v in again.items() if k != "compute_ms"} == {
+        k: v for k, v in auto.items() if k != "compute_ms"
+    }
+
+
+def test_the_simm_of_every_path_on_the_card_is_the_cpus(store):
+    """#281 step 4: the card draws the cube and its SIMM, the CPU reads the
+    report off them."""
+    import quantmodeling as qm
+
+    body = {
+        "portfolio": "balanced",
+        "csa": {"initial_margin": True, "initial_margin_model": "simm"},
+        "borrowing_spread": 0.005,
+    }
+    cpu = run(device="cpu", **body)
+    auto = run(**body)
+    assert auto["device"] == ("gpu" if qm.gpu_devices() else "cpu")
+    assert auto["evaluation"] == "cube"
+    assert auto["initial_margin"]["model"] == "simm"
+    assert auto["initial_margin"]["today"] > 0
+    _expect_same_figures(auto, cpu)
+
+
+def test_a_request_the_card_does_not_reduce_says_why(store):
+    margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
+    assert margin["evaluation"] == "cube"
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["evaluation"] == "cube"
+    import quantmodeling as qm
+
+    if qm.gpu_devices():
+        assert margin["device"] == "gpu"  # the cube itself is drawn there
+        assert "initial margin" in margin["evaluation_reason"]
+        assert "regression" in scripted["evaluation_reason"]
 
 
 # ── Decision D4: scripted trades in the portfolios, and their capital ────────
