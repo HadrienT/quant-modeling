@@ -717,10 +717,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             settings.historical =
                 qm_::HistoricalRateDynamics{std::get<0>(*historical), std::get<1>(*historical), std::get<2>(*historical)};
             const qm_::ExposurePaths real_world = engine.simulate(settings, workers > 0 ? &pool : nullptr);
-            risk = inputs.csa ? qm_::exposure_statistics(
-                                    qm_::collateralise(real_world, *inputs.csa, {}, inputs.collateral), {},
-                                    pfe_confidence)
-                              : qm_::exposure_statistics(real_world, {}, pfe_confidence);
+            // Under the same CSA and initial margin as the report (#154 B3).
+            risk = qm_::historical_exposure(cube, real_world, inputs, workers > 0 ? &pool : nullptr);
         }
     }
 
