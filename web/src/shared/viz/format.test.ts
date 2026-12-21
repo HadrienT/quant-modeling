@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+	compactTick,
+	dateTicks,
 	logTicks,
 	niceDomain,
 	percentTick,
 	stepFormat,
 	tickStep,
+	yearFraction,
 } from "./format";
 
 describe("niceDomain", () => {
@@ -94,5 +97,79 @@ describe("logTicks", () => {
 
 	it("labels the two ends of a domain narrower than one step", () => {
 		expect(logTicks([3e-3, 4e-3])).toEqual([3e-3, 4e-3]);
+	});
+});
+
+describe("dateTicks", () => {
+	const labels = (first: string, last: string) => {
+		const { values, format } = dateTicks(first, last);
+		return values.map(format);
+	};
+
+	// issue 812: every tick of this window read "2027".
+	it("puts whole days on a window of days, each one once", () => {
+		expect(labels("2026-12-17", "2026-12-18")).toEqual(["17 Dec", "18 Dec"]);
+		expect(labels("2026-12-30", "2027-01-02")).toEqual([
+			"30 Dec",
+			"31 Dec",
+			"1 Jan",
+			"2 Jan",
+		]);
+	});
+
+	it("puts first days of months, then of years, on longer windows", () => {
+		expect(labels("2026-07-10", "2026-12-18")).toEqual([
+			"Aug 2026",
+			"Sep 2026",
+			"Oct 2026",
+			"Nov 2026",
+			"Dec 2026",
+		]);
+		expect(labels("2024-01-02", "2025-12-31")).toEqual([
+			"Jul 2024",
+			"2025",
+			"Jul 2025",
+		]);
+		expect(labels("2008-01-02", "2026-12-18")).toEqual([
+			"2010",
+			"2015",
+			"2020",
+			"2025",
+		]);
+	});
+
+	it("keeps two to six distinct ticks inside any window", () => {
+		const first = "2026-02-27";
+		for (let days = 1; days < 12_000; days += 7) {
+			const last = new Date(Date.parse(first) + days * 86_400_000)
+				.toISOString()
+				.slice(0, 10);
+			const { values, format } = dateTicks(first, last);
+			expect(values.length, last).toBeGreaterThanOrEqual(2);
+			expect(values.length, last).toBeLessThanOrEqual(6);
+			expect(new Set(values.map(format)).size, last).toBe(values.length);
+			expect(values[0]!).toBeGreaterThanOrEqual(yearFraction(first));
+			expect(values[values.length - 1]!).toBeLessThanOrEqual(
+				yearFraction(last),
+			);
+		}
+	});
+
+	it("has no tick without dates", () => {
+		expect(dateTicks("", "").values).toEqual([]);
+	});
+});
+
+describe("compactTick", () => {
+	it("tells apart ticks 2,000 apart around a million (issue 812)", () => {
+		const labels = [998_000, 1_000_000, 1_002_000, 1_004_000].map((v) =>
+			compactTick(v, 2000),
+		);
+		expect(labels).toEqual(["998K", "1.000M", "1.002M", "1.004M"]);
+	});
+
+	it("keeps a coarse axis short", () => {
+		expect(compactTick(1_500_000, 500_000)).toBe("1.5M");
+		expect(compactTick(0, 500_000)).toBe("0");
 	});
 });

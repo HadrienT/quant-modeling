@@ -2,7 +2,7 @@ import { LinePath } from "@visx/shape";
 import { curveLinear } from "@visx/curve";
 import { Cartesian } from "../Cartesian";
 import { ChartFrame } from "../ChartFrame";
-import { niceDomain, tickDate, yearFraction } from "../format";
+import { compactTick, dateTicks, niceDomain, yearFraction } from "../format";
 import { useChartTheme } from "../theme";
 
 export type GrowthSeries = {
@@ -13,10 +13,6 @@ export type GrowthSeries = {
 	dashed?: boolean;
 };
 
-const COMPACT = new Intl.NumberFormat("en-US", {
-	notation: "compact",
-	maximumFractionDigits: 2,
-});
 /**
  * Values through calendar time on common dates: the subject and its
  * comparison points, on a linear scale. `marks` are dates drawn as a rug
@@ -44,6 +40,7 @@ export function GrowthChart({
 }) {
 	const t = useChartTheme();
 	const x = dates.map(yearFraction);
+	const ticks = dateTicks(dates[0] ?? "", dates[dates.length - 1] ?? "");
 	const all = series.flatMap((s) =>
 		s.values.filter((v): v is number => v != null),
 	);
@@ -83,8 +80,9 @@ export function GrowthChart({
 				xDomain={[x[0] ?? 0, x[x.length - 1] ?? 1]}
 				yDomain={niceDomain(all)}
 				yLabel={yLabel}
-				xFormat={tickDate}
-				yFormat={(v) => COMPACT.format(v)}
+				xTickValues={ticks.values}
+				xFormat={ticks.format}
+				yFormat={compactTick}
 			>
 				{({ xScale, yScale, innerHeight }) => (
 					<>

@@ -1,7 +1,7 @@
 import { Cartesian } from "../Cartesian";
 import { ChartFrame } from "../ChartFrame";
 import { useChartTheme } from "../theme";
-import { tickDate, yearFraction } from "../format";
+import { dateTicks, yearFraction } from "../format";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -32,6 +32,7 @@ export function WeightsChart({
 }) {
 	const t = useChartTheme();
 	const x = [...dates.map(yearFraction), yearFraction(end)];
+	const ticks = dateTicks(dates[0] ?? "", end);
 	const color = (k: number) => t.series[k % t.series.length]!;
 
 	return (
@@ -55,7 +56,8 @@ export function WeightsChart({
 				xDomain={[x[0] ?? 0, x[x.length - 1] ?? 1]}
 				yDomain={[0, 1]}
 				yFormat={pct}
-				xFormat={tickDate}
+				xTickValues={ticks.values}
+				xFormat={ticks.format}
 			>
 				{({ xScale, yScale }) => (
 					<>

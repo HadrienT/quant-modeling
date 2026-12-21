@@ -78,13 +78,93 @@ export function yearFraction(iso: string): number {
 	return year + (Date.parse(iso) - start) / (end - start);
 }
 
-/** A year with a fraction as a tick label: the year, or the month in it. */
-export function tickDate(v: number): string {
-	const year = Math.floor(v + 1e-9);
-	const month = Math.round((v - year) * 12);
-	if (month === 0) return String(year);
-	if (month === 12) return String(year + 1);
-	return `${MONTHS[month]} ${year}`;
+const DAY_MS = 86_400_000;
+
+/** Steps between date ticks, from a day up to a century: in days, then in
+ * months. Weeks and fortnights count from the window's first day. */
+const DAY_STEPS = [1, 2, 7, 14];
+const MONTH_STEPS = [1, 3, 6, 12, 24, 60, 120, 240, 600, 1200];
+
+/**
+ * Ticks of a calendar axis whose scale is `yearFraction`: whole days ("17
+ * Dec") on a short window, first days of months ("Oct 2026") or of years
+ * ("2026") on a longer one, at most `max` of them. Each label is the tick's
+ * own date (issue 812: a linear scale's ticks fall between the days, and two
+ * days of December 2026 all read "2027").
+ */
+export function dateTicks(
+	first: string,
+	last: string,
+	max = 6,
+): { values: number[]; format: (v: number) => string } {
+	const labels = new Map<number, string>();
+	const lo = Date.parse(first);
+	const hi = Date.parse(last);
+	const done = () => ({
+		values: [...labels.keys()],
+		format: (v: number) => labels.get(v) ?? "",
+	});
+	const add = (ms: number, label: (d: Date) => string) => {
+		const d = new Date(ms);
+		labels.set(yearFraction(d.toISOString().slice(0, 10)), label(d));
+	};
+	if (!(hi >= lo)) return done();
+
+	const days = Math.round((hi - lo) / DAY_MS);
+	const dayStep = DAY_STEPS.find((n) => Math.floor(days / n) + 1 <= max);
+	if (dayStep) {
+		for (let k = 0; k <= days; k += dayStep)
+			add(
+				lo + k * DAY_MS,
+				(d) => `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`,
+			);
+		return done();
+	}
+
+	// Months counted from year 0, so that a step of 3 falls on quarters.
+	const start = new Date(lo);
+	const end = new Date(hi);
+	const from =
+		start.getUTCFullYear() * 12 +
+		start.getUTCMonth() +
+		(start.getUTCDate() > 1 ? 1 : 0);
+	const to = end.getUTCFullYear() * 12 + end.getUTCMonth();
+	const count = (n: number) => Math.floor(to / n) - Math.ceil(from / n) + 1;
+	const step = MONTH_STEPS.find((n) => count(n) <= max) ?? 1200;
+	for (let m = Math.ceil(from / step) * step; m <= to; m += step)
+		add(Date.UTC(Math.floor(m / 12), m % 12, 1), (d) =>
+			d.getUTCMonth() === 0
+				? String(d.getUTCFullYear())
+				: `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`,
+		);
+	return done();
+}
+
+/**
+ * An amount in compact notation (1.25M) with the decimals its tick step
+ * needs, at least up to the usual two: ticks 2,000 apart around a million
+ * read 1.000M, 1.002M (issue 812).
+ */
+export function compactTick(v: number, step: number): string {
+	const size = Math.abs(v);
+	const unit =
+		size >= 1e12
+			? 1e12
+			: size >= 1e9
+				? 1e9
+				: size >= 1e6
+					? 1e6
+					: size >= 1e3
+						? 1e3
+						: 1;
+	const needed =
+		step > 0 ? Math.max(0, Math.ceil(-Math.log10(step / unit) - 1e-9)) : 2;
+	const digits = Math.min(12, needed);
+	return new Intl.NumberFormat("en-US", {
+		notation: "compact",
+		minimumFractionDigits: digits > 2 ? digits : 0,
+		maximumFractionDigits: Math.max(2, digits),
+	}).format(size < step / 2 ? 0 : v);
 }
 
 /**
