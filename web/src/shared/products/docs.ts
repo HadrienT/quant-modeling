@@ -558,7 +558,7 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Monte-Carlo (the script)",
 				detail:
-					"The swap is a script of the library. Each year the floating leg pays $\\text{fwdRate}(T_{j-1},T_j)\\,\\tau_j$, compounded SOFR worth $1/P(T_{j-1},T_j)-1$ at the period's start, against the fixed rate, both discounted by $\\text{df}(T_j)$. It is simulated under Hull-White on the SOFR curve (exact transitions, no time-step bias), with $(a,\\sigma)$ calibrated to the traded swaptions; its value does not depend on them. The tape gives its risk to each par swap rate the curve was built from, and to all of them together (the DV01), each with its Monte-Carlo error.",
+					"The swap is a script of the library. Each year the floating leg is fixed at the period's start at compounded SOFR, $1/P(T_{j-1},T_j)-1$ (that is $\\text{fwdRate}(T_{j-1},T_j)\\,\\tau_j$), and paid at its end $T_j$ against the fixed coupon, so that each flow falls on its own date. It is simulated under Hull-White on the SOFR curve (exact transitions, no time-step bias), with $(a,\\sigma)$ calibrated to the traded swaptions; its value does not depend on them. The tape gives its risk to each par swap rate the curve was built from, and to all of them together (the DV01), each with its Monte-Carlo error.",
 			},
 			{
 				engine: "Analytic (the curve)",

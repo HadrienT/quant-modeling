@@ -464,16 +464,20 @@ def _rates_body(slug: str, first: date, tenor: int, expiry: float) -> str:
     t = get(slug)
     head = [first.isoformat()] + [f"    {p.name} = {_fmt(p.default)}" for p in t.params]
     if slug == "interest-rate-swap":
+        # Fixed at the reset, paid at the end of the period (issue #803): the
+        # exposure engine sees each flow on its own date.
         d = [_weekday(_add_years(first, i)) for i in range(tenor + 1)]
-        out, lines = head, []
-        for i in range(tenor):
-            s, e = d[i].isoformat(), d[i + 1].isoformat()
-            pay = f"    pays side * notional * (fwdRate({s}, {e}) - fixed_rate) * yf({s}, {e}) * df({e})"
-            if i == 0:
-                out.append(pay)
-            else:
-                lines += ["", s, pay]
-        return "\n".join(out + lines) + "\n"
+        out = head + [f"    fixing = 1 / df({d[1].isoformat()}) - 1"]
+        for i in range(1, tenor + 1):
+            s, e = d[i - 1].isoformat(), d[i].isoformat()
+            out += [
+                "",
+                e,
+                f"    pays side * notional * (fixing - fixed_rate * yf({s}, {e}))",
+            ]
+            if i < tenor:
+                out.append(f"    fixing = 1 / df({d[i + 1].isoformat()}) - 1")
+        return "\n".join(out) + "\n"
     x = _weekday(_add_years(first, expiry))
     e = [_weekday(_add_years(x, j)) for j in range(tenor + 1)]
     end = e[-1].isoformat()

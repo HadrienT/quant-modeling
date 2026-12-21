@@ -15,6 +15,7 @@ what cannot be held is refused at booking.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -209,12 +210,20 @@ def test_the_swaptions_closed_form_is_its_scripts_monte_carlo(sofr):
 def test_the_exposure_engine_sees_nothing_in_the_past(sofr):
     spec = ps.book("interest-rate-swap", {"fixed_rate": 0.045}, date(2025, 1, 6))
     d = date(2026, 3, 2)
-    script = ps.for_exposure(spec.script, d)
+    fix = ps.curve_fixer(lambda when: _History().curve("USD", when)[1:])
+    script = ps.for_exposure(spec.script, d, fix)
     events = qm.validate_script(script, d.isoformat())["events"]
     assert all(date.fromisoformat(e["date"]) > d for e in events)
     assert "fixed_rate = 0.045" in script  # the terms carried forward
+    # the coupon in progress was fixed on the curve of its reset (#803)
+    reset = max(e for e in ps.event_dates(spec.script, spec.start) if e <= d)
+    end = min(e for e in ps.event_dates(spec.script, spec.start) if e > d)
+    fixing = float(re.findall(r"^    fixing = ([-0-9.e]+)$", script, re.M)[-1])
+    assert fixing == pytest.approx(
+        math.exp(FLAT * (end - reset).days / 365) - 1, rel=1e-6
+    )
     inst = Instrument(id="s", label="swap", spec=spec)
-    made, note, option = portfolio_xva._script_trade(inst, spec, 1.0, d)
+    made, note, option = portfolio_xva._script_trade(inst, spec, 1.0, d, _History())
     assert made.kind == "script" and note is None and option is None
 
 
