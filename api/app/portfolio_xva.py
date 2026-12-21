@@ -256,14 +256,23 @@ def _equity_option(
     )
 
 
+#: Library swaptions settled in cash at exercise (issue #803).
+CASH_SETTLED_SWAPTIONS = ("european-swaption", "bermudan-swaption")
+
+
 def _script_trade(
-    inst: Instrument, spec: ScriptSpec, quantity: float, d: date
+    inst: Instrument,
+    spec: ScriptSpec,
+    quantity: float,
+    d: date,
+    history: Optional[portfolio_rates.RatesHistory] = None,
 ) -> Tuple[Optional[xva._Spec], Optional[str], Optional[DerivativeSpec]]:
     """A script position as the engine takes it: a European of the library
     is the equity option its first date struck (portfolio_scripts.
     struck_option); a script on the SOFR curve is a scripted trade, valued
     on every path by the engine's own regression (seen from `d`: its past
-    events taken out, their terms carried); anything else is left out, and
+    events taken out, their terms and the rates they fixed carried, each
+    read on the curve of its reset); anything else is left out, and
     said."""
     name = inst.label or inst.id
     option = portfolio_scripts.struck_option(spec)
@@ -278,10 +287,24 @@ def _script_trade(
             None,
         )
     if spec.curve == "sofr":
-        script = portfolio_scripts.for_exposure(spec.script, d)
+        history = history or portfolio_rates.RatesHistory()
+        script = portfolio_scripts.for_exposure(
+            spec.script,
+            d,
+            portfolio_scripts.curve_fixer(lambda when: history.curve("USD", when)[1:]),
+        )
         if script is None or d >= spec.expiry:
             return None, f"{name}: expired, nothing is left to simulate.", None
         events = qm.validate_script(script, d.isoformat(), "ACT/365F")["events"]
+        note = None
+        if spec.product in CASH_SETTLED_SWAPTIONS:
+            # issue #803: the library's swaptions pay the swap's value on the
+            # exercise date; the rate trade's swaption is physically settled
+            note = (
+                f"{name}: the library's swaption is cash-settled on its exercise "
+                "date, so its exposure stops there; a physically settled one "
+                "(booked as a rate trade) carries the swap entered to its end."
+            )
         return (
             xva._Spec(
                 name,
@@ -292,7 +315,7 @@ def _script_trade(
                 quantity=quantity,
                 script=script,
             ),
-            None,
+            note,
             None,
         )
     if spec.curve:
@@ -332,7 +355,7 @@ def trades(
         if h is None or abs(h.quantity) < portfolio_ledger.QTY_EPS:
             continue
         if isinstance(inst.spec, ScriptSpec):
-            spec, note, option = _script_trade(inst, inst.spec, h.quantity, d)
+            spec, note, option = _script_trade(inst, inst.spec, h.quantity, d, history)
             if option is not None:
                 options.append((spec, option))
             elif spec is not None:

@@ -50,7 +50,7 @@ import math
 import re
 from datetime import date, timedelta
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
@@ -182,13 +182,48 @@ def _blocks(script: str) -> List[Tuple[str, List[str]]]:
     return out
 
 
-def season(script: str, d: date) -> Tuple[str, List[Tuple[date, str]]]:
+#: A top-level assignment of an event: `name = expression`.
+_ASSIGN = re.compile(r"^    (\w+) = (.+?)\s*$")
+
+#: fix(when, script): the value a one-event script dated `when` pays, read
+#: on the curve of `when` (curve_fixer).
+Fixer = Callable[[date, str], float]
+
+
+def _fixed_state(
+    header: str, body: List[str], constants: List[str], fix: Optional[Fixer]
+) -> List[str]:
+    """The assignments of a past event that read the curve -- a floating
+    rate fixed at its reset -- as literals, each read on the curve of the
+    event's own date: the state the events after it read."""
+    out: List[str] = []
+    for b in body:
+        m = _ASSIGN.match(b)
+        if m is None or _CONSTANT.match(b) or not _READS_CURVE.search(b):
+            continue
+        if "exercise(" in b or "call(" in b:
+            continue
+        if fix is None:
+            raise ValueError(
+                f"the past event of {header} fixes '{m[1]}' on the curve: seasoning "
+                "it needs the curve of that date"
+            )
+        probe = "\n".join([header] + constants + out + [f"    pays {m[2]}"]) + "\n"
+        out.append(f"    {m[1]} = {fix(date.fromisoformat(header), probe)!r}")
+    return out
+
+
+def season(
+    script: str, d: date, fix: Optional[Fixer] = None
+) -> Tuple[str, List[Tuple[date, str]]]:
     """A rates script as it stands on `d`: each past dated event that reads
     the curve or decides an exercise is taken out -- a coupon already fixed,
     a right not used -- its constant assignments (the terms) kept on its
-    date. Returns the script and the events taken out that paid something
-    (date, the event as a script with the terms before it), whose amounts
-    the mark adds back."""
+    date, and what it fixed on the curve (a floating rate at its reset)
+    kept as a literal read on the curve of that date by `fix` (issue #803).
+    Returns the script and the events taken out that paid something (date,
+    the event as a script with the terms before it), whose amounts the mark
+    adds back."""
     kept: List[str] = []
     paid: List[Tuple[date, str]] = []
     constants: List[str] = []
@@ -204,6 +239,7 @@ def season(script: str, d: date) -> Tuple[str, List[Tuple[date, str]]]:
                         "\n".join([header] + constants + body) + "\n",
                     )
                 )
+            consts += _fixed_state(header, body, constants + consts, fix)
             if consts:
                 kept.append("\n".join([header] + consts))
             constants += consts
@@ -220,10 +256,12 @@ def season(script: str, d: date) -> Tuple[str, List[Tuple[date, str]]]:
     return "\n\n".join(kept) + "\n", paid
 
 
-def for_exposure(script: str, d: date) -> Optional[str]:
+def for_exposure(script: str, d: date, fix: Optional[Fixer] = None) -> Optional[str]:
     """The script with nothing on or before `d`, for the exposure engine
-    (which replays no fixing): the terms of the past events carried into the
-    first future one. None when nothing is left."""
+    (which replays no fixing): the terms of the past events, and the rates
+    they fixed (season), carried into the first future one. None when
+    nothing is left."""
+    script, _ = season(script, d, fix)
     head: List[str] = []
     out: List[str] = []
     for header, body in _blocks(script):
@@ -237,6 +275,35 @@ def for_exposure(script: str, d: date) -> Optional[str]:
             )
         out.append("\n".join([header] + (head if not out else []) + body))
     return "\n\n".join(out) + "\n" if out else None
+
+
+_FIXED: Dict[Tuple[str, date, tuple, tuple], float] = {}
+
+
+def curve_fixer(curve_of: Callable[[date], Tuple[Any, Any]]) -> Fixer:
+    """A Fixer on `curve_of(when)` = (times, discount factors) of the curve
+    of `when`: the one-event script valued the day before on that curve
+    with no rate volatility (its flow deterministic), grown back over the
+    day -- as a past coupon is (_paid_amount)."""
+
+    def fix(when: date, script: str) -> float:
+        times, dfs = curve_of(when)
+        key = (script, when, tuple(times), tuple(dfs))
+        if key not in _FIXED:
+            res = _hw_price(
+                script,
+                when - timedelta(days=1),
+                (None, times, dfs, 0.03, None, None),
+                1e-12,
+                1_000,
+            )
+            [day] = qm.rate_curve_discount_factors(
+                list(times), list(dfs), [1.0 / 365.0]
+            )
+            _FIXED[key] = float(res["npv"]) / day
+        return _FIXED[key]
+
+    return fix
 
 
 # ── Marks ────────────────────────────────────────────────────────────────────
@@ -395,7 +462,9 @@ def _paid_amount(spec: ScriptSpec, when: date, event: str, md: Any) -> float:
 def _mark_rates(spec: ScriptSpec, d: date, md: Any) -> Mark:
     curve = _curve_of(spec, d, md)
     obs, times, dfs, a, sigma, source = curve
-    script, taken_out = season(spec.script, d)
+    script, taken_out = season(
+        spec.script, d, curve_fixer(lambda when: _curve_of(spec, when, md)[1:3])
+    )
     fixings = {
         e.isoformat(): [1.0] for e in event_dates(spec.script, spec.start) if e <= d
     }
@@ -631,6 +700,7 @@ __all__ = [
     "BookingError",
     "book",
     "event_dates",
+    "curve_fixer",
     "for_exposure",
     "not_converted",
     "struck_option",
