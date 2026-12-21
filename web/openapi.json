@@ -17710,7 +17710,7 @@
           },
           "device": {
             "default": "auto",
-            "description": "Where the paths are valued. auto: the GPU when the server has one and every trade has a closed form, the CPU otherwise; the response says which and why. gpu refuses to fall back",
+            "description": "Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back",
             "enum": [
               "auto",
               "cpu",

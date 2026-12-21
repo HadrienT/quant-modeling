@@ -362,6 +362,7 @@ namespace quantModeling
         if (!std::isfinite(quantity))
             throw InvalidInput("exposure engine: the quantity must be finite");
         trades_.push_back({std::move(trade), quantity});
+        bound_.clear();
         return trades_.size() - 1;
     }
 
@@ -389,8 +390,15 @@ namespace quantModeling
         out.paths = settings.paths;
         const std::size_t n = out.times.size();
 
-        for (Trade &trade : trades_)
-            trade.value->bind(out.times);
+        // Binding forgets the regressions: once per grid.
+        if (bound_ != out.times)
+        {
+            fitted_.reset();
+            bound_.clear();
+            for (Trade &trade : trades_)
+                trade.value->bind(out.times);
+            bound_ = out.times;
+        }
 
         // Exact transitions of x under the T*-forward measure, and the
         // discount weight P(0, T*) / P(t, T* | x) = P(0, t) exp(G x + G² y / 2),
@@ -474,8 +482,8 @@ namespace quantModeling
         return dynamics;
     }
 
-    bool HullWhiteExposureEngine::on_device(const ExposureSimulationSettings &settings,
-                                            xva::ExposureProgram &program, std::string &note) const
+    bool HullWhiteExposureEngine::device_can_run(const ExposureSimulationSettings &settings,
+                                                 std::string &note) const
     {
         if (settings.device == ComputeDevice::Cpu)
             return false;
@@ -487,17 +495,10 @@ namespace quantModeling
         else if (settings.simm)
             why = "SIMM on every path is computed on the CPU";
         else
-        {
-            program = {};
             for (std::size_t k = 0; k < trades_.size() && why.empty(); ++k)
-            {
-                if (trades_[k].value->compile(program))
-                    program.trades.back().quantity = trades_[k].quantity;
-                else
+                if (!trades_[k].value->has_program())
                     why = "trade " + std::to_string(k) +
-                          " is valued by regression, which runs on the CPU";
-            }
-        }
+                          " is valued by regression on cash flows only the CPU can replay";
         if (why.empty())
             return true;
         if (settings.device == ComputeDevice::Gpu)
@@ -508,6 +509,18 @@ namespace quantModeling
         }
         note = why;
         return false;
+    }
+
+    xva::ExposureProgram HullWhiteExposureEngine::compiled() const
+    {
+        xva::ExposureProgram program;
+        for (std::size_t k = 0; k < trades_.size(); ++k)
+        {
+            if (!trades_[k].value->compile(program))
+                throw InvalidInput("exposure engine: trade " + std::to_string(k) + " did not compile");
+            program.trades.back().quantity = trades_[k].quantity;
+        }
+        return program;
     }
 
     std::size_t HullWhiteExposureEngine::pilot_paths(const ExposureSimulationSettings &settings)
@@ -586,6 +599,64 @@ namespace quantModeling
         return draw_pilot(settings, dynamics, out.times, pilot_paths(settings));
     }
 
+    std::size_t HullWhiteExposureEngine::fit_regressions(const ExposureSimulationSettings &settings,
+                                                         const Dynamics &dynamics, const std::vector<Time> &times,
+                                                         std::size_t matrices)
+    {
+        const bool regression = std::any_of(trades_.begin(), trades_.end(), [](const Trade &trade)
+                                            { return trade.value->needs_pilot(); });
+        if (!regression)
+        {
+            pilot_dispersion_ = 0.0;
+            return 0;
+        }
+        const std::size_t n = times.size();
+        const std::size_t limit_cells = settings.memory_limit_bytes / sizeof(Real);
+        const std::size_t pilot_count = pilot_paths(settings);
+        if (pilot_count > (limit_cells / n - std::min(limit_cells / n, settings.paths * matrices)) / 2)
+            throw InvalidInput(
+                "exposure engine: the pilot of " + std::to_string(pilot_count) +
+                " paths does not fit in what the cube leaves of the memory limit; reduce "
+                "the paths or raise memory_limit_bytes");
+        // What the fits work in, on top of the pilot's two matrices: the
+        // trades are fitted one after the other, and the cube is only
+        // allocated once the pilot is gone (#154 A7).
+        std::size_t working = 0;
+        for (const Trade &trade : trades_)
+            if (trade.value->needs_pilot())
+                working = std::max(working, trade.value->fit_memory(pilot_count));
+        const std::size_t needed = 2 * pilot_count * n * sizeof(Real) + working;
+        if (needed > settings.memory_limit_bytes)
+            throw InvalidInput(
+                "exposure engine: the pilot of " + std::to_string(pilot_count) + " paths x " +
+                std::to_string(n) + " dates and the regressions fitted on it need " +
+                std::to_string((needed >> 20) + 1) + " MiB, over the memory limit of " +
+                std::to_string(settings.memory_limit_bytes >> 20) +
+                " MiB; reduce the paths, the script's events or variables, or raise "
+                "memory_limit_bytes");
+        // The trades may still hold the regressions of this very pilot (the
+        // netting set's report, then the same without its CSA).
+        PilotKey key;
+        key.paths = pilot_count;
+        key.seed = settings.seed;
+        key.dispersion = settings.pilot_dispersion;
+        if (settings.historical)
+            key.historical = std::array<Real, 3>{settings.historical->mean_reversion,
+                                                 settings.historical->long_run_rate, settings.historical->sigma};
+        if (fitted_ && fitted_->first == key)
+        {
+            pilot_dispersion_ = fitted_->second;
+            return pilot_count;
+        }
+        fitted_.reset();
+        const PilotPaths pilot = draw_pilot(settings, dynamics, times, pilot_count);
+        for (Trade &trade : trades_)
+            if (trade.value->needs_pilot())
+                trade.value->fit(pilot);
+        fitted_.emplace(key, pilot_dispersion_);
+        return pilot.paths;
+    }
+
     ExposurePaths HullWhiteExposureEngine::simulate(const ExposureSimulationSettings &settings,
                                                     ThreadPool *pool)
     {
@@ -618,41 +689,7 @@ namespace quantModeling
                 " MiB; reduce the paths or raise memory_limit_bytes");
 
         // ── Pilot: fit the trades valued by regression (lot X4) ──────────
-        pilot_dispersion_ = 0.0;
-        const bool regression =
-            std::any_of(trades_.begin(), trades_.end(),
-                        [](const Trade &trade)
-                        { return trade.value->needs_pilot(); });
-        if (regression)
-        {
-            const std::size_t pilot_count = pilot_paths(settings);
-            if (pilot_count > (limit_cells / n - std::min(limit_cells / n, N * matrices)) / 2)
-                throw InvalidInput(
-                    "exposure engine: the pilot of " + std::to_string(pilot_count) +
-                    " paths does not fit in what the cube leaves of the memory limit; reduce "
-                    "the paths or raise memory_limit_bytes");
-            // What the fits work in, on top of the pilot's two matrices: the
-            // trades are fitted one after the other, and the cube is only
-            // allocated once the pilot is gone (#154 A7).
-            std::size_t working = 0;
-            for (const Trade &trade : trades_)
-                if (trade.value->needs_pilot())
-                    working = std::max(working, trade.value->fit_memory(pilot_count));
-            const std::size_t needed = 2 * pilot_count * n * sizeof(Real) + working;
-            if (needed > settings.memory_limit_bytes)
-                throw InvalidInput(
-                    "exposure engine: the pilot of " + std::to_string(pilot_count) + " paths x " +
-                    std::to_string(n) + " dates and the regressions fitted on it need " +
-                    std::to_string((needed >> 20) + 1) + " MiB, over the memory limit of " +
-                    std::to_string(settings.memory_limit_bytes >> 20) +
-                    " MiB; reduce the paths, the script's events or variables, or raise "
-                    "memory_limit_bytes");
-            const PilotPaths pilot = draw_pilot(settings, dynamics, out.times, pilot_count);
-            for (Trade &trade : trades_)
-                if (trade.value->needs_pilot())
-                    trade.value->fit(pilot);
-            out.pilot_paths = pilot.paths;
-        }
+        out.pilot_paths = fit_regressions(settings, dynamics, out.times, matrices);
         for (const Trade &trade : trades_)
         {
             out.trade_values_today.push_back(trade.quantity * trade.value->value_today());
@@ -736,9 +773,9 @@ namespace quantModeling
             }
         };
 
-        xva::ExposureProgram program;
-        if (on_device(settings, program, out.device_note))
+        if (device_can_run(settings, out.device_note))
         {
+            const xva::ExposureProgram program = compiled();
             gpu::ExposureGpuRequest request;
             request.program = &program;
             request.dynamics = &dynamics.main;
@@ -988,14 +1025,15 @@ namespace quantModeling
         {
             ExposurePaths head;
             const Dynamics dynamics = prepare(settings, head);
-            xva::ExposureProgram program;
-            if (!on_device(settings, program, result.device_note))
+            if (!device_can_run(settings, result.device_note))
             {
                 if (request.device_only)
                     throw gpu::GpuUnavailable(result.device_note);
             }
             else
             {
+                result.pilot_paths = fit_regressions(settings, dynamics, head.times, 0);
+                const xva::ExposureProgram program = compiled();
                 for (const Trade &trade : trades_)
                 {
                     result.trade_values_today.push_back(trade.quantity * trade.value->value_today());
@@ -1372,6 +1410,7 @@ namespace quantModeling
         settings.option_underlying = request.capital && request.capital->option_underlying &&
                                      request.capital->inputs.method == ExposureMethod::SaCcr;
         const ExposurePaths cube = simulate(settings, pool);
+        result.pilot_paths = cube.pilot_paths;
         result.trade_values_today = cube.trade_values_today;
         result.trade_values_today_error = cube.trade_values_today_error;
         ExposurePaths netted;

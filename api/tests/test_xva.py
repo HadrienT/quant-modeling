@@ -1051,17 +1051,24 @@ def test_the_response_says_where_the_paths_ran_and_why(store):
         assert auto["adjustments"] == cpu["adjustments"]
     assert store["events"][-1][1].engine.device == auto["device"]
 
-    # A Bermudan is valued by regression: on the CPU, whatever the server.
+    # A Bermudan's regression is fitted on the CPU and evaluated on the card.
     bermudan = run(portfolio="bermudan")
-    assert bermudan["device"] == "cpu"
-    assert bermudan["device_reason"].startswith("On the CPU: ")
+    assert bermudan["device"] == auto["device"]
+    assert bermudan["pilot_paths"] >= 20_000
     if cards:
-        assert "regression" in bermudan["device_reason"]
+        assert "fitted" in bermudan["device_reason"]
+
+    # A script is replayed: on the CPU, whatever the server.
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["device"] == "cpu"
+    assert scripted["device_reason"].startswith("On the CPU: ")
+    if cards:
+        assert "regression" in scripted["device_reason"]
 
     # Asked for by name, the GPU is not replaced by the CPU.
     r = client.post(
         "/api/xva/netting-set",
-        json={"paths": PATHS, "portfolio": "bermudan", "device": "gpu"},
+        json={"paths": PATHS, "portfolio": "scripted_swap", "device": "gpu"},
     )
     assert r.status_code == 422 and "GPU requested" in r.text
     r = client.post("/api/xva/netting-set", json={"paths": PATHS, "device": "tpu"})
@@ -1115,6 +1122,8 @@ def _expect_same_figures(got, want, path="response"):
             "csa": {"collateral_rate_spread": 0.002},
         },
         {"portfolio": "balanced", "capital": {"method": "internal_model"}},
+        {"portfolio": "bermudan"},
+        {"portfolio": "cancellable", "csa": {"threshold_counterparty": 50_000}},
     ],
 )
 def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
@@ -1140,14 +1149,14 @@ def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
 def test_a_request_the_card_does_not_reduce_says_why(store):
     margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
     assert margin["evaluation"] == "cube"
-    bermudan = run(portfolio="bermudan")
-    assert bermudan["evaluation"] == "cube"
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["evaluation"] == "cube"
     import quantmodeling as qm
 
     if qm.gpu_devices():
         assert margin["device"] == "gpu"  # the cube itself is drawn there
         assert "initial margin" in margin["evaluation_reason"]
-        assert "regression" in bermudan["evaluation_reason"]
+        assert "regression" in scripted["evaluation_reason"]
 
 
 # ── Decision D4: scripted trades in the portfolios, and their capital ────────

@@ -48,6 +48,8 @@ namespace quantModeling
         std::string reason;
         /// Quantity × value of each trade of the engine, and its error.
         std::vector<Real> trade_values_today, trade_values_today_error;
+        /// Paths of the pilot of the trades valued by regression (0: none).
+        std::size_t pilot_paths = 0;
         int gpus = 0;
     };
 

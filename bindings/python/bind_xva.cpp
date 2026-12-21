@@ -811,6 +811,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             values_today = std::move(netted.trade_values_today);
             values_today_error = std::move(netted.trade_values_today_error);
             ran_on = "gpu";
+            pilot_paths = netted.pilot_paths;
             gpus = netted.gpus;
             evaluation = "reduction";
             return true;

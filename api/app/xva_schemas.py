@@ -174,7 +174,7 @@ class XvaRequest(BaseModel):
     device: Literal["auto", "cpu", "gpu"] = Field(
         default="auto",
         description="Where the paths are valued. auto: the GPU when the server "
-        "has one and every trade has a closed form, the CPU otherwise; the "
+        "has one and no trade is a script, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
     )
 

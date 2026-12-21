@@ -13,11 +13,13 @@
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -120,8 +122,10 @@ namespace quantModeling
         std::optional<Real> pilot_dispersion;
         /**
          * @brief Where the paths are valued (blueprint/wp/23-xva.md §14.11,
-         *        lot X7). On the GPU every trade must have a closed form
-         *        (FutureValue::compile): a trade valued by regression, and
+         *        lot X7). On the GPU every trade must be written in the terms of
+         *        FutureValue::compile(): closed forms, and Bermudans, whose
+         *        regressions are fitted on the CPU's pilot and evaluated on
+         *        the card (#281 step 5). A trade replayed by a script, and
          *        SIMM on every path, stay on the CPU.
          *
          * Auto takes the GPU when a device is present and the simulation can
@@ -329,6 +333,8 @@ namespace quantModeling
         /// Quantity × value today of each trade of the engine, netted here or
         /// not, and its Monte-Carlo error (0 for a closed form).
         std::vector<Real> trade_values_today, trade_values_today_error;
+        /// Paths of the pilot of the trades valued by regression (0: none).
+        std::size_t pilot_paths = 0;
         /// With NettingSetRequest::contributions: one row per netted trade,
         /// the CVA fields read off the positive sums (the wrong-way ones
         /// with NettingSetRequest::wrong_way).
@@ -512,11 +518,19 @@ namespace quantModeling
         PilotPaths draw_pilot(const ExposureSimulationSettings &settings, const Dynamics &dynamics,
                               const std::vector<Time> &times, std::size_t paths);
 
-        /// True when the run goes to the device, with the trades compiled in
-        /// `program`. Otherwise `note` says why — or, for a run that insisted
-        /// on the GPU, the reason is thrown.
-        bool on_device(const ExposureSimulationSettings &settings, xva::ExposureProgram &program,
-                       std::string &note) const;
+        /// Fits the trades valued by regression on a pilot of their own,
+        /// unless they still hold that very fit; `matrices`: how many
+        /// matrices of paths × dates the caller will add to it under the
+        /// memory limit. Returns the pilot's paths, 0 without such a trade.
+        std::size_t fit_regressions(const ExposureSimulationSettings &settings, const Dynamics &dynamics,
+                                    const std::vector<Time> &times, std::size_t matrices);
+
+        /// True when the run can go to the device. Otherwise `note` says why
+        /// — or, for a run that insisted on the GPU, the reason is thrown.
+        bool device_can_run(const ExposureSimulationSettings &settings, std::string &note) const;
+
+        /// The trades in the device's terms: bound, and fitted.
+        xva::ExposureProgram compiled() const;
 
         /// What a run of xva_risks() or xva_values() is set up with
         /// (src/engines/xva/xva_risks.cpp).
@@ -527,6 +541,19 @@ namespace quantModeling
         const HullWhiteCurveModel &model_;
         std::vector<Trade> trades_;
         Real pilot_dispersion_ = 0.0;
+        /// The grid the trades are bound to; empty after add().
+        std::vector<Time> bound_;
+        /// What the pilot the trades are fitted on was drawn with, on that
+        /// grid, and its dispersion.
+        struct PilotKey
+        {
+            std::size_t paths = 0;
+            std::uint64_t seed = 0;
+            std::optional<Real> dispersion;
+            std::optional<std::array<Real, 3>> historical;
+            bool operator==(const PilotKey &) const = default;
+        };
+        std::optional<std::pair<PilotKey, Real>> fitted_;
     };
 
 } // namespace quantModeling

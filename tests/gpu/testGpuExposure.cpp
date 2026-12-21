@@ -9,12 +9,15 @@
 #include "quantModeling/engines/analytic/swap.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/engines/xva/netting_set_report.hpp"
+#include "quantModeling/engines/xva/regression_future_value.hpp"
+#include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 
 #include "../support/cpu_gpu_tolerance.hpp"
 #include "../support/xva_book.hpp"
+#include "../support/xva_report_oracle.hpp"
 
 // Lot X7 of blueprint/wp/23-xva.md §14.11: the exposure engine and the
 // collateral on the device. The CPU engine is the oracle -- same Philox
@@ -789,6 +792,62 @@ namespace quantModeling
         }
     }
 
+    // #281 step 5: Bermudans fitted on the host's pilot and evaluated on the
+    // card: the cube, then the whole report, against the CPU's.
+    TEST_F(GpuExposureTest, TheBermudansOnTheDeviceAreTheCpus)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        BermudanSwaption physical{book::swap(m, 1.0, 7.0, true, 0.001), {1.0, 2.0, 3.0, 4.0}};
+        BermudanSwaption cash{book::swap(m, 2.0, 6.0, false), {2.0, 4.0}};
+        cash.cash_settled = true;
+        engine.add(physical);
+        engine.add(cash, -1.5);
+        trades.push_back(book::regulatory(m, physical.swap, 4.0, 1.0));
+        trades.push_back(book::regulatory(m, cash.swap, 4.0, -1.5));
+
+        for (const bool historical : {false, true})
+        {
+            ExposureSimulationSettings s = settings(2048 + 333, ComputeDevice::Cpu);
+            if (historical)
+                s.historical = HistoricalRateDynamics{0.25, 0.03, 0.012};
+            const ExposurePaths cpu = engine.simulate(s);
+            s.device = ComputeDevice::Gpu;
+            const ExposurePaths card = engine.simulate(s);
+            EXPECT_EQ(card.device, "gpu");
+            EXPECT_EQ(card.pilot_paths, cpu.pilot_paths);
+            for (std::size_t k = 0; k < cpu.trades(); ++k)
+            {
+                EXPECT_LT(gap(card.trade_values[k], cpu.trade_values[k]), kValueTolerance) << "trade " << k;
+                EXPECT_LT(gap(card.trade_cashflows[k], cpu.trade_cashflows[k]), kValueTolerance) << "trade " << k;
+            }
+        }
+
+        std::vector<book::ReportCase> cases = book::report_cases(trades);
+        cases.resize(5); // the whole book
+        for (const book::ReportCase &c : cases)
+        {
+            SCOPED_TRACE(c.name);
+            ExposureSimulationSettings s = settings(2 * 2048 + 777, ComputeDevice::Cpu);
+            s.grid.margin_period_of_risk = csa().margin_period_of_risk;
+            const XvaReport want = book::report_on_cube(engine, s, c.inputs);
+            s.option_underlying = true;
+            s.device = ComputeDevice::Auto;
+            s.max_gpus = 0;
+            const ReducedXvaReport got = reduced_xva_report(engine, s, c.inputs);
+            ASSERT_TRUE(got.report.has_value()) << got.reason;
+            EXPECT_GE(got.pilot_paths, 20000u);
+            book::expect_same_report(*got.report, want, 1e-9);
+            s.gpu_blocks_per_launch = 1;
+            s.max_gpus = 1;
+            const ReducedXvaReport one = reduced_xva_report(engine, s, c.inputs);
+            ASSERT_TRUE(one.report.has_value()) << one.reason;
+            book::expect_same_report(*one.report, *got.report, 0.0);
+        }
+    }
+
     TEST_F(GpuExposureTest, WhatTheDeviceCannotValueStaysOnTheCpuAndSaysSo)
     {
         const HullWhiteCurveModel m = model();
@@ -809,8 +868,9 @@ namespace quantModeling
         EXPECT_EQ(automatic.device, "gpu");
         EXPECT_TRUE(automatic.device_note.empty());
 
-        // A Bermudan is valued by regression.
-        engine.add(BermudanSwaption{swap(m, 1.0, 5.0, true), {1.0, 2.0, 3.0}});
+        // A regression of cash flows the card does not know how to replay.
+        engine.add(make_regression_future_value(
+            make_hull_white_future_value(Swaption{swap(m, 1.0, 5.0, true), 1.0}, m), {}));
         const ExposurePaths regressed = engine.simulate(settings(500, ComputeDevice::Auto));
         EXPECT_EQ(regressed.device, "cpu");
         EXPECT_NE(regressed.device_note.find("regression"), std::string::npos);

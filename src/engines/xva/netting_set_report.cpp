@@ -135,6 +135,7 @@ namespace quantModeling
             out.report = xva_report(reduced, in);
             out.trade_values_today = reduced.trade_values_today;
             out.trade_values_today_error = reduced.trade_values_today_error;
+            out.pilot_paths = reduced.pilot_paths;
             out.gpus = reduced.gpus;
         }
         catch (const gpu::GpuUnavailable &e)

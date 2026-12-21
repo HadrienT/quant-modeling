@@ -8,6 +8,7 @@
 
 #include "support/cpu_gpu_tolerance.hpp"
 #include "support/xva_book.hpp"
+#include "support/xva_report_oracle.hpp"
 
 #include <algorithm>
 #include <cmath>

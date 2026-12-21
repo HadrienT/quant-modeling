@@ -111,7 +111,10 @@ namespace quantModeling::gpu
                 : trades(p.trades), dates(p.date_records), exps(p.exps), coupons(p.coupons),
                   accrued(p.accrued), paid(p.paid), option_dates(p.option_dates),
                   option_bonds(p.option_bonds), intervals(p.intervals), annuities(p.annuities),
-                  annuity_exps(p.annuity_exps),
+                  annuity_exps(p.annuity_exps), entered(p.entered), exercises(p.exercises),
+                  continuations(p.continuations), b_edge(p.buckets.edge), b_center(p.buckets.center),
+                  b_scale(p.buckets.scale), b_beta(p.buckets.beta), b_degree(p.buckets.degree),
+                  b_term_first(p.buckets.term_first), b_terms(p.buckets.terms), b_power(p.buckets.power),
                   n_trades(static_cast<int>(p.trades.size())), n_dates(static_cast<int>(p.dates))
             {
             }
@@ -130,7 +133,12 @@ namespace quantModeling::gpu
                         n_trades,
                         n_dates,
                         annuities.get(),
-                        annuity_exps.get()};
+                        annuity_exps.get(),
+                        entered.get(),
+                        exercises.get(),
+                        continuations.get(),
+                        {b_edge.get(), b_center.get(), b_scale.get(), b_degree.get(), b_term_first.get(),
+                         b_terms.get(), b_power.get(), b_beta.get()}};
             }
 
             DeviceArray<xva::ProgramTrade> trades;
@@ -144,6 +152,11 @@ namespace quantModeling::gpu
             DeviceArray<xva::ProgramInterval> intervals;
             DeviceArray<xva::ProgramAnnuity> annuities;
             DeviceArray<xva::ProgramExp> annuity_exps;
+            DeviceArray<xva::ProgramTrade> entered;
+            DeviceArray<xva::ProgramExercise> exercises;
+            DeviceArray<xva::ProgramContinuation> continuations;
+            DeviceArray<Real> b_edge, b_center, b_scale, b_beta;
+            DeviceArray<int> b_degree, b_term_first, b_terms, b_power;
             int n_trades, n_dates;
         };
 
@@ -201,7 +214,7 @@ namespace quantModeling::gpu
             for (int k = 0; k < p.n_trades; ++k)
             {
                 const xva::ProgramTrade &trade = p.trades[k];
-                const bool exercised = xva::program_exercised(p, trade, x);
+                const int exercised = xva::program_exercised(p, trade, x);
                 const size_t row = (static_cast<size_t>(k) * count + local) * n;
                 for (int i = 0; i < n; ++i)
                     values[row + i] = trade.quantity * xva::program_value(p, trade, i, x, exercised);
@@ -334,7 +347,7 @@ namespace quantModeling::gpu
             for (int j = 0; j < ns.n_trades; ++j)
             {
                 const xva::ProgramTrade &trade = p.trades[ns.trades[j]];
-                const bool exercised = xva::program_exercised(p, trade, x);
+                const int exercised = xva::program_exercised(p, trade, x);
                 for (int i = 0; i < n; ++i)
                 {
                     const Real v = trade.quantity * xva::program_value(p, trade, i, x, exercised);
@@ -842,7 +855,7 @@ namespace quantModeling::gpu
             for (int j = 0; j < n_trades; ++j)
             {
                 const xva::ProgramTrade &trade = p.trades[trades[j]];
-                const bool exercised = xva::program_exercised(p, trade, x);
+                const int exercised = xva::program_exercised(p, trade, x);
                 for (int i = 0; i < n; ++i)
                 {
                     const Real v = trade.quantity * xva::program_value(p, trade, i, x, exercised);

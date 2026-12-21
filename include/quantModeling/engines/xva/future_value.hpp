@@ -198,13 +198,17 @@ namespace quantModeling
          *        evaluates (engines/xva/exposure_program.hpp). Called after
          *        bind(), for one unit of the trade.
          *
-         * The default says the trade has no such form: a value read from a
-         * regression or replayed by a script stays on the CPU.
+         * The default says the trade has no such form: a value replayed by
+         * a script stays on the CPU.
          *
          * @return false, leaving the program untouched, when the trade cannot
          *         be written that way.
          */
         virtual bool compile(xva::ExposureProgram & /*program*/) const { return false; }
+
+        /// Whether compile() can be asked for, once fit() has run for a
+        /// trade that needs a pilot: known before the pilot is drawn.
+        virtual bool has_program() const { return !needs_pilot(); }
 
         // ── Sensitivities (lot X5b) ─────────────────────────────────────
 

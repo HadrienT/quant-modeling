@@ -467,12 +467,19 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
     )
 
 
+#: What lets a card value the trades, without and with one fitted on a pilot.
+_VALUED_BY_CARD = {
+    False: "Every trade has a closed form",
+    True: "Every trade has a closed form or a regression fitted beforehand",
+}
+
+
 def _device_reason(requested: str, result: dict) -> str:
     """Why the paths ran where they did, for the reader of the response."""
     if result["device"] == "gpu":
         cards = result["gpus"]
         return (
-            f"Every trade has a closed form: the paths were valued on "
+            f"{_VALUED_BY_CARD[result['pilot_paths'] > 0]}: the paths were valued on "
             f"{cards} GPU{'s' if cards > 1 else ''}, with the scenarios the CPU "
             "would have drawn."
         )

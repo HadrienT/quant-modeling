@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -235,6 +236,30 @@ namespace quantModeling
         const std::size_t b = static_cast<std::size_t>(
             std::upper_bound(edges_.begin(), edges_.end(), regressors[0]) - edges_.begin());
         return buckets_[b](regressors);
+    }
+
+    void append_buckets(BucketTable &t, const BucketedRegression &regression)
+    {
+        for (std::size_t b = 0; b < regression.buckets(); ++b)
+        {
+            const scripting::ExerciseRegression &c = regression.bucket(b).coefficients();
+            if (!c.beta.empty() && c.mean.size() != 1)
+                throw InvalidInput("regression: only one of a single regressor is evaluated from a table");
+            if (c.degree > 6)
+                throw InvalidInput("regression: a table is evaluated for degrees up to 6");
+            t.edge.push_back(b < regression.edges().size() ? regression.edges()[b]
+                                                           : std::numeric_limits<Real>::infinity());
+            t.center.push_back(c.beta.empty() ? 0.0 : c.mean[0]);
+            t.scale.push_back(c.beta.empty() ? 1.0 : c.scale[0]);
+            t.degree.push_back(c.beta.empty() ? 0 : c.degree);
+            t.term_first.push_back(static_cast<int>(t.beta.size()));
+            t.terms.push_back(static_cast<int>(c.beta.size()));
+            for (std::size_t k = 0; k < c.beta.size(); ++k)
+            {
+                t.power.push_back(c.terms[k][0]);
+                t.beta.push_back(c.beta[k]);
+            }
+        }
     }
 
 } // namespace quantModeling
