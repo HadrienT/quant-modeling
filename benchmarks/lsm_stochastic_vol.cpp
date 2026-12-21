@@ -61,9 +61,20 @@ namespace
         std::ostringstream s;
         s.precision(17);
         if (!tenor.empty())
-            s << "schedule(2026-12-16, 2027-12-11, " << tenor << ", US, F)\n    if spot() < " << kSpot
+        {
+            // QM_LSM_PRELUDE: statements run on each exercise date before the
+            // decision (variables a regressor reads), ';' for a new line.
+            std::string prelude = std::getenv("QM_LSM_PRELUDE") ? std::getenv("QM_LSM_PRELUDE") : "";
+            for (char &c : prelude)
+                if (c == ';')
+                    c = '\n';
+            s << "schedule(2026-12-16, 2027-12-11, " << tenor << ", US, F)\n";
+            if (!prelude.empty())
+                s << prelude << "\n";
+            s << "    if spot() < " << kSpot
               << " and exercise(" << regressors << ") then\n        pays " << kSpot
               << " - spot()\n        done = 1\n    endIf\n";
+        }
         s << kExpiry << "\n    if done = 0 then\n        pays max(" << kSpot << " - spot(), 0)\n    endIf\n";
         return s.str();
     }
