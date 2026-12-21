@@ -201,6 +201,36 @@ namespace quantModeling
             return false;
         }
 
+        /**
+         * @brief Analytic preintegration (engines/mc/preintegration.hpp,
+         *        issue #747): get ready to write the path along the spot's
+         *        own Brownian motion W_perp, the part independent of
+         *        everything else the model draws.
+         *
+         * After every init() (on the tape before the mark, under AAD). False
+         * when, given the other draws, ln S is not affine in W_perp -- a
+         * volatility that depends on the spot -- or when the spot has no such
+         * part (|rho| = 1): the default.
+         */
+        virtual bool prepare_affine_log_spot() { return false; }
+
+        /**
+         * @brief One path of `gaussians` (sim_dim() of them) with the terminal
+         *        value y = W_perp(T) / sqrt(T) left free: ln S = log_spot[e] +
+         *        slope[e] y at event e, `y` receiving the draws' own value,
+         *        independent of log_spot and slope.
+         *
+         * The law of generate_path()'s path, not its values: under Heston's
+         * Euler scheme the two gaussians of a step are read as W_perp's and
+         * the variance's, where generate_path() reads the spot's and the
+         * rest of the variance's. After prepare_affine_log_spot().
+         */
+        virtual void affine_log_spot(std::span<const double> /*gaussians*/, std::span<T> /*log_spot*/,
+                                     std::span<T> /*slope*/, double & /*y*/) const
+        {
+            throw InvalidInput("affine_log_spot: this model's log-spot is not affine in a Brownian motion of its own");
+        }
+
         /// Whether the model simulates the product's dates exactly, with no
         /// time step between them (Black-Scholes): its discretisation bias
         /// is then 0 (WP 26 §9.4). False by default -- a model that steps on
