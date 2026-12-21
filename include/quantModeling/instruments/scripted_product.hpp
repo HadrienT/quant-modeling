@@ -1071,13 +1071,18 @@ namespace quantModeling
          * @param variables  when not null: timeline().size() rows of
          *                   variable_names().size() values, row by row — the
          *                   state after each event.
+         * @param exercised  when not null: timeline().size() values, whether
+         *                   the right of exercise() / call() has been used
+         *                   by the end of each event.
          */
         void replay(const Scenario<T> &path, std::vector<T> &cumulative,
-                    std::vector<T> *variables = nullptr) const
+                    std::vector<T> *variables = nullptr, std::vector<char> *exercised = nullptr) const
         {
             cumulative.resize(events_.size());
             if (variables != nullptr)
                 variables->clear();
+            if (exercised != nullptr)
+                exercised->assign(events_.size(), 0);
             evaluator_->initialize();
             for (std::size_t i = 0; i < events_.size(); ++i)
             {
@@ -1086,6 +1091,8 @@ namespace quantModeling
                 if (variables != nullptr)
                     variables->insert(variables->end(), evaluator_->variables().begin(),
                                       evaluator_->variables().end());
+                if (exercised != nullptr)
+                    (*exercised)[i] = evaluator_->exercised() ? 1 : 0;
             }
         }
 

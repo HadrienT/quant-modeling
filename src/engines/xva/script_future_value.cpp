@@ -66,6 +66,7 @@ namespace quantModeling
                 HullWhiteEquitySimModel<Real> pricing(1.0, 0.0, 0.2, model_, 0.0);
                 if (product.has_exercise())
                 {
+                    exercises_ = true;
                     fit_exercise_policy(product, pricing, settings.pricing_paths, settings.seed);
                     policy_ = product.exercise_policy();
                 }
@@ -117,7 +118,7 @@ namespace quantModeling
             std::size_t fit_memory(std::size_t paths) const override
             {
                 const std::size_t width = 1 + variables_;
-                const std::size_t kept = fits_.size() + events_.size() * variables_;
+                const std::size_t kept = fits_.size() + events_.size() * columns();
                 return paths * (kept + 1 + 2 * (width + 1)) * sizeof(Real) +
                        regression_memory(paths, width, regression_);
             }
@@ -129,8 +130,8 @@ namespace quantModeling
                     throw InvalidInput("script future value: the pilot paths are not on the grid");
 
                 // Every pilot path once: its cash flows by date, and its
-                // variables after each event.
-                std::vector<Real> flows(N * n, 0.0), variables(N * E * variables_);
+                // state (its variables, whether it has exercised) after each event.
+                std::vector<Real> flows(N * n, 0.0), variables(N * E * columns());
                 Scratch scratch(*this);
                 for (std::size_t p = 0; p < N; ++p)
                 {
@@ -139,7 +140,7 @@ namespace quantModeling
                         flows[p * n + event_date_[e]] +=
                             scratch.cumulative[e] - (e == 0 ? 0.0 : scratch.cumulative[e - 1]);
                     std::copy(scratch.variables.begin(), scratch.variables.end(),
-                              variables.begin() + static_cast<std::ptrdiff_t>(p * E * variables_));
+                              variables.begin() + static_cast<std::ptrdiff_t>(p * E * columns()));
                 }
 
                 // What each variable is after each event: the same on every
@@ -148,12 +149,12 @@ namespace quantModeling
                 // a number (a regressor).
                 std::vector<std::vector<std::size_t>> flags(E), numbers(E);
                 for (std::size_t e = 0; e < E; ++e)
-                    for (std::size_t v = 0; v < variables_; ++v)
+                    for (std::size_t v = 0; v < columns(); ++v)
                     {
                         std::vector<Real> seen;
                         for (std::size_t p = 0; p < N && seen.size() <= kMaxStates; ++p)
                         {
-                            const Real x = variables[(p * E + e) * variables_ + v];
+                            const Real x = variables[(p * E + e) * columns() + v];
                             if (std::find(seen.begin(), seen.end(), x) == seen.end())
                                 seen.push_back(x);
                         }
@@ -187,7 +188,7 @@ namespace quantModeling
                         for (std::size_t p = 0; p < N; ++p)
                         {
                             const Real *vars =
-                                e == kNone ? nullptr : variables.data() + (p * E + e) * variables_;
+                                e == kNone ? nullptr : variables.data() + (p * E + e) * columns();
                             key.clear();
                             for (const std::size_t v : f.flags)
                                 key.push_back(vars[v]);
@@ -231,7 +232,9 @@ namespace quantModeling
                 }
                 ScriptedProduct<Real> product;
                 Scenario<Real> scenario;
-                std::vector<Real> cumulative, variables;
+                /// `variables`: a row of columns() values per event.
+                std::vector<Real> cumulative, variables, named;
+                std::vector<char> exercised;
             };
 
             std::unique_ptr<Workspace> make_workspace() const override
@@ -260,7 +263,7 @@ namespace quantModeling
                     const Fit &f = fits_[i];
                     const std::size_t e = last_event_[i];
                     const Real *vars =
-                        e == kNone ? nullptr : scratch.variables.data() + e * variables_;
+                        e == kNone ? nullptr : scratch.variables.data() + e * columns();
                     for (std::size_t k = 0; k < f.flags.size(); ++k)
                         key[k] = vars[f.flags[k]];
                     z[0] = state[i];
@@ -293,6 +296,11 @@ namespace quantModeling
             /// A variable with at most this many values on the pilot paths is
             /// a state, not a number.
             static constexpr std::size_t kMaxStates = 4;
+
+            /// What the regression sees of a path's past: the script's
+            /// variables and, for a script with exercise() or call(), whether
+            /// the right has been used, a regime of its own (WP 23 §20, A5).
+            std::size_t columns() const { return variables_ + (exercises_ ? 1 : 0); }
 
             struct Fit
             {
@@ -329,7 +337,20 @@ namespace quantModeling
             void run(Scratch &scratch, const Real *state) const
             {
                 fill(scratch, state, false);
-                scratch.product.replay(scratch.scenario, scratch.cumulative, &scratch.variables);
+                if (exercises_)
+                {
+                    scratch.product.replay(scratch.scenario, scratch.cumulative, &scratch.named, &scratch.exercised);
+                    scratch.variables.clear();
+                    for (std::size_t e = 0; e < events_.size(); ++e)
+                    {
+                        const auto row = scratch.named.begin() + static_cast<std::ptrdiff_t>(e * variables_);
+                        scratch.variables.insert(scratch.variables.end(), row,
+                                                 row + static_cast<std::ptrdiff_t>(variables_));
+                        scratch.variables.push_back(scratch.exercised[e] ? 1.0 : 0.0);
+                    }
+                }
+                else
+                    scratch.product.replay(scratch.scenario, scratch.cumulative, &scratch.variables);
                 require_finite(scratch.cumulative.back());
             }
 
@@ -353,6 +374,7 @@ namespace quantModeling
             TimeLine events_;
             std::vector<SampleDef> defline_;
             std::size_t variables_ = 0;
+            bool exercises_ = false;
             scripting::ExercisePolicy policy_;
             Real today_ = 0.0, today_error_ = 0.0;
             /// Grid index of each event.

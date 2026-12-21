@@ -207,6 +207,52 @@ namespace quantModeling
         EXPECT_LT(exercised, paths.paths);
     }
 
+    TEST(ExposureScript, ExerciseIsARegimeWithoutAFlagInTheScript)
+    {
+        // The same cash-settled Bermudan with and without its own `done`
+        // flag: the regimes are the same, so are the exposures, to the bit
+        // (WP 23 §20, A5). Before, the unflagged one kept a value after its
+        // exercise.
+        const HullWhiteCurveModel m = model();
+        const std::string K = std::to_string(par_rate(m, 1.0, 5.0));
+        std::string flagged, bare;
+        for (int e = 1; e <= 5; ++e)
+        {
+            std::string value = "1 - df(" + year(6) + ")";
+            for (int k = e + 1; k <= 6; ++k)
+                value += " - " + K + " * df(" + year(k) + ")";
+            const std::string head = year(e) + "\n    value = 100 * (" + value +
+                                     ")\n    if exercise(max(value, 0), value) then\n        pays max(value, 0)\n";
+            flagged += head + "        done = 1\n    endIf\n";
+            bare += head + "    endIf\n";
+        }
+        flagged += year(6) + "\n    done = done\n";
+        bare += year(6) + "\n    value = value\n";
+
+        HullWhiteExposureEngine engine(m);
+        engine.add(make_script_future_value(flagged, ctx(), m));
+        engine.add(make_script_future_value(bare, ctx(), m));
+        const ExposurePaths paths = engine.simulate(settings(5000));
+        EXPECT_EQ(paths.trade_values[0], paths.trade_values[1]);
+        EXPECT_EQ(paths.trade_cashflows[0], paths.trade_cashflows[1]);
+        const std::size_t n = paths.dates();
+        std::size_t exercised = 0;
+        for (std::size_t p = 0; p < paths.paths; ++p)
+        {
+            bool over = false;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                over = over || paths.trade_cashflows[1][p * n + i] != 0.0;
+                if (over)
+                {
+                    ASSERT_EQ(paths.trade_values[1][p * n + i], 0.0);
+                }
+            }
+            exercised += over;
+        }
+        EXPECT_GT(exercised, paths.paths / 3);
+    }
+
     TEST(ExposureScript, SameBitsWhateverTheNumberOfThreadsAndDateByDate)
     {
         const HullWhiteCurveModel m = model();
