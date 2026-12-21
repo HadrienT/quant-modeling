@@ -348,7 +348,7 @@ def trades(
         if note:
             said.append(note)
     if not options:
-        return specs, said, None
+        return _without_regression(specs, said), said, None
     # The engine has two factors beside the dollar rate's: a second currency
     # with its exchange rate, or one share. Not both, and not two shares.
     if xva._two_currencies(specs):
@@ -356,7 +356,7 @@ def trades(
             "This netting set holds trades in euros or on the exchange rate, which "
             "take the engine's second factor: its equity options are left out."
         )
-        return specs, said, None
+        return _without_regression(specs, said), said, None
     share = options[0][1].underlying
     kept = [(s, o) for s, o in options if o.underlying == share]
     others = sorted({o.underlying for _, o in options} - {share})
@@ -366,7 +366,32 @@ def trades(
             f"are simulated, those on {', '.join(others)} are left out."
         )
     calibration = max((o for _, o in kept), key=lambda o: o.expiry)
-    return specs + [s for s, _ in kept], said, calibration
+    specs = specs + [s for s, _ in kept]
+    return _without_regression(specs, said), said, calibration
+
+
+#: The trades the engine values by regression (lot X4): on the dollar rate
+#: alone, the two-factor simulations (lots X10, X14) do not regress.
+_REGRESSION = ("bermudan", "script")
+
+
+def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
+    """The netting set without its trades valued by regression when it has a
+    second factor (a second currency or a share), each left out and said: the
+    rest of the netting set is still valued, as the equity options next to a
+    second currency are left out rather than the whole netting set refused
+    (#173)."""
+    second = xva._two_currencies(specs) or any(s.kind == "equity_option" for s in specs)
+    if not second:
+        return specs
+    factor = "a second currency" if xva._two_currencies(specs) else "a share"
+    for s in specs:
+        if s.kind in _REGRESSION:
+            said.append(
+                f"{s.description}: valued by regression, which the simulation with "
+                f"{factor} does not do. Left out of this netting set."
+            )
+    return [s for s in specs if s.kind not in _REGRESSION]
 
 
 def request(req: PortfolioXvaRequest) -> XvaRequest:

@@ -2439,6 +2439,23 @@ sur `/xva`. Les marquer chaque jour demande une calibration de Hull-White par
 date (une seconde chacune, sur tout l'historique) ; à faire avec un cache de
 calibrations par date si le besoin se confirme.
 
+*Update (#173, 2026-12-21).* Both are in the ledger now. The Bermudan was
+added in d56e981 (below). The rates scripts came with the script library
+(#313, lot b3, `portfolio_scripts.py`): a product of the library on the
+SOFR curve (swap, European or Bermudan swaption) is booked with its terms,
+marked each day under the day's Hull-White calibration, and enters its
+netting set's xVA as a scripted trade valued by regression
+(`portfolio_xva._script_trade`), its capital by the internal model. A
+script on a government curve is left out of the netting set (the engine
+simulates the SOFR curve), and said. Next to a second factor (a second
+currency or a share) the trades valued by regression, scripts and
+Bermudans, are left out and said; the rest of the netting set is still
+valued (`_without_regression`; before, the whole netting set was refused).
+Tests: `api/tests/test_portfolio_xva_scripts.py`. Known limit: the
+library's rates scripts settle each period at its reset (the coupon
+discounted from its payment date), which prices the trade but takes the
+last period's exposure out of the profile (#803).
+
 **Lot X13, ce qui est fait.** `POST /api/xva/portfolio` prend le registre, un
 netting set et le côté de la banque (sa notation, ses spreads de financement,
 son coût du capital) ; la notation, le secteur et le recouvrement de la
@@ -2583,7 +2600,7 @@ Limites, dites dans les avertissements de la réponse :
   calibration). Dans un netting set il est valorisé par régression (lot X4),
   donc sans sensibilités adjointes ni seconde devise.
 
-Restent ouverts : les scripts de taux dans le registre ; pour les actions,
+Restent ouverts (the rates scripts are in the ledger, see the update above) : pour les actions,
 plusieurs sous-jacents par netting set, les options non européennes et le
 smile entre options ; les sensibilités du CVA au change et aux actions qui
 alimenteraient les classes change et action du SA-CVA (le calcul du capital
