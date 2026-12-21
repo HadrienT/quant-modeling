@@ -82,7 +82,7 @@ donc les mêmes bits.
   ([§12](#12-hors-périmètre)).
 - **La limite des 1 024 dimensions** saute : le fichier Joe-Kuo complet en va
   jusqu'à 21 201. **Fait (G1)** : les 354 613 entiers sont dans
-  `src/utils/sobol_directions.cpp` (généré, compilé une fois ; l'en-tête ne
+  `src/utils/data/sobol_directions.cpp` (généré, compilé une fois ; l'en-tête ne
   garde que les déclarations), et le point n se calcule directement
   (`sobol_point_bits`) — le même code sur le device, identique au CPU bit à
   bit sur les 21 201 dimensions. Le moteur vanille GPU tourne aussi en Sobol
