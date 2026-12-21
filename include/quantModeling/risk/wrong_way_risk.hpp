@@ -5,6 +5,7 @@
 #include "quantModeling/market/credit_curve.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <vector>
@@ -130,6 +131,56 @@ namespace quantModeling
     HazardCalibrationInfluence
     hazard_calibration_influence(const PathwiseSurvival &survival, const CreditCurve &counterparty,
                                  const std::function<void(std::size_t i, std::vector<Real> &d)> &slope);
+
+    /**
+     * @brief What the calibration of a(t) adds, path by path, to the sum
+     *
+     *   Σ_r A_r(p) (q_{r-1} - q_r) + B_r(p) q_{r-1}
+     *
+     * over reporting dates `times`, which are dates of the grid `full` was
+     *        solved on (hazard_calibration_influence(); #154 C4, #781).
+     *
+     * @param terms terms(p, r) gives {A_r(p), B_r(p)}.
+     * @throws InvalidInput when a reporting date is not on the grid.
+     */
+    template <class Terms>
+    std::vector<Real> wrong_way_calibration_noise(const PathwiseSurvival &full, const std::vector<Time> &times,
+                                                  const CreditCurve &counterparty, const Terms &terms)
+    {
+        const std::size_t m = times.size();
+        // The reporting date each grid date is, m for those that are not.
+        std::vector<std::size_t> at(full.dates(), m);
+        std::size_t i = 0;
+        for (std::size_t r = 0; r < m; ++r)
+        {
+            while (i < full.dates() && full.times[i] < times[r] - 1e-10)
+                ++i;
+            if (i == full.dates() || std::abs(full.times[i] - times[r]) > 1e-10)
+                throw InvalidInput("wrong-way risk: a reporting date is not on the simulation grid");
+            at[i] = r;
+        }
+        return hazard_calibration_influence(
+                   full, counterparty,
+                   [&](std::size_t date, std::vector<Real> &d)
+                   {
+                       const std::size_t r = at[date];
+                       for (std::size_t p = 0; p < d.size(); ++p)
+                       {
+                           if (r == m)
+                           {
+                               d[p] = 0.0;
+                               continue;
+                           }
+                           d[p] = -terms(p, r).first;
+                           if (r + 1 < m)
+                           {
+                               const auto [next_a, next_b] = terms(p, r + 1);
+                               d[p] += next_a + next_b;
+                           }
+                       }
+                   })
+            .path;
+    }
 
 } // namespace quantModeling
 

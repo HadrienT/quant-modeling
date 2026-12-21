@@ -1204,3 +1204,63 @@ PDE; the mean of three shows the bias, 0.3 to 0.4.
 
 Tests: `tests/testScriptVol.cpp`, `tests/gpu/testGpuVol.cpp`,
 `api/tests/test_shared_exercise_rule.py`, `tests/testLsm.cpp` (`LsmRuleError`).
+
+**Where the pilot's time goes, and two regressors tried** (2026-12-21, issue #782).
+`qm_lsm_vol_bench`, the issue's put, 50,000 pilot paths, degree 4, four
+threads (timers around each stage, removed after):
+
+| Dates | Paths generated (thread-s) | Script's pilot (thread-s) | Regression (wall s, one thread) |
+|---|---|---|---|
+| weekly, `S, vol()` | 1.66 | 0.48 | 0.52 |
+| daily, `S, vol()` | 2.44 | 2.15 | 2.65 |
+
+The paths are a quarter of the daily pilot's CPU time, the regression's
+backward induction (a pivoted QR per date, one thread) is the largest share of
+its wall time on two cores. Moving the paths alone to the GPU, the issue's first
+lead, would save at most ~1.2 s of the ~5 s wall on production's two cores.
+
+A third regressor, the log-moneyness over the volatility (`log(spot()/s0)/vol()`,
+the variable the Black-Scholes boundary is nearly flat in), or the European's
+value `eu` (below), degree 3 (20 monomials, against 15 at degree 4 on two) or 2,
+1,048,576 pricing paths, mean of seeds 1 to 3 (each +-0.03), premium over the
+European:
+
+| | Weekly | Daily |
+|---|---|---|
+| `S, vol()`, degree 4 | 2.849 | 2.843 |
+| `S, vol(), log(S)/vol()`, degree 3 | 2.866 | 2.889 |
+| `S, vol(), log(S)/vol()`, degree 2 | 2.730 | 2.786 |
+| `S, vol(), eu`, degree 2 | 2.893 | 2.855 |
+| `S, vol(), eu`, degree 3 | 2.808 | 2.829 |
+| PDE 200 x 100 x 200 / 400 x 200 x 400 | 3.022 / 3.044 | 3.045 / 3.061 |
+
+`eu` is the European's value as a regressor, the remedy Glasserman (2003,
+§8.6.1, Tables 8.1-8.2) reports for the low estimator's bias in two dimensions
+(Andersen & Broadie get nearly exact prices with it): a Black-Scholes put at the
+Heston expected average variance over the remaining life, theta + (v - theta)(1
+- e^{-kappa tau})/(kappa tau), written in the script with Bowling et al.'s
+logistic approximation of N (a regressor need not be exact: the price stays the
+value of the rule it gives). Neither regressor closes the gap: 0.01 to 0.05 of
+0.2, within two errors of the mean of three seeds, for up to 2.5 times the pilot's
+time with the longer script; not adopted. The PDE's own refinement moves its
+premium up, not down, so the gap is the rule's, and the basis is not what limits
+it at 50,000 pilot paths. The dual bound (Andersen & Broadie 2004, `lsm_dual_bound`, its control
+variates on) of the `S, vol()` rule at degree 4, 2,000 outer paths x 2,000
+sub-paths, seed 1, 16 threads:
+
+| | Duality gap | Price + gap (upper bound) | PDE | Time |
+|---|---|---|---|---|
+| Weekly | 0.313 +- 0.019 | 47.88 | 47.76 | 184 s |
+| Daily | 0.471 +- 0.028 | 48.03 | 47.78 | 1,359 s |
+
+(price: the European 44.72 plus the premium of the table above.) The bound
+brackets the PDE, and the gap is larger than the 0.2 the price misses: the
+deficit is the rule's sub-optimality, within what the dual allows, not a defect
+of the simulation. The gap itself is loose (the sub-simulations' noise, which
+the maximum picks up, inflates it), and at 3 to 23 minutes it is a check, not a
+page figure. What is left is a better rule from a larger pilot, whose cost is
+the regression's backward induction as much as the paths.
+`qm_lsm_vol_bench` takes the second rule's regressors as its seventh argument,
+`QM_LSM_PRELUDE` statements run on each exercise date before the decision (';'
+for a new line), `QM_LSM_PDE_SCALE` scales the PDE grid and
+`QM_LSM_DUAL=outer,inner,threads` prints the dual bound instead of the table.

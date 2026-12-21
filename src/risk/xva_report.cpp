@@ -217,50 +217,11 @@ namespace quantModeling
             return out;
         }
 
-        /**
-         * What the calibration of a(t) adds, path by path, to the sum
-         *
-         *   Σ_r A_r(p) (q_{r-1} - q_r) + B_r(p) q_{r-1}
-         *
-         * over the reporting dates of `cube`, `full` the survival on the
-         * simulation grid a(t) was solved on (#154 C4). `terms(p, r)` gives
-         * {A_r(p), B_r(p)}.
-         */
         template <class Terms>
         std::vector<Real> hazard_noise(const PathwiseSurvival &full, const ExposurePaths &cube,
                                        const CreditCurve &counterparty, const Terms &terms)
         {
-            const std::size_t m = cube.dates();
-            // The reporting date each grid date is, m for those that are not.
-            std::vector<std::size_t> at(full.dates(), m);
-            std::size_t i = 0;
-            for (std::size_t r = 0; r < m; ++r)
-            {
-                while (full.times[i] < cube.times[r] - 1e-10)
-                    ++i; // on_dates_of() has checked that every date is there
-                at[i] = r;
-            }
-            return hazard_calibration_influence(
-                       full, counterparty,
-                       [&](std::size_t date, std::vector<Real> &d)
-                       {
-                           const std::size_t r = at[date];
-                           for (std::size_t p = 0; p < d.size(); ++p)
-                           {
-                               if (r == m)
-                               {
-                                   d[p] = 0.0;
-                                   continue;
-                               }
-                               d[p] = -terms(p, r).first;
-                               if (r + 1 < m)
-                               {
-                                   const auto [next_a, next_b] = terms(p, r + 1);
-                                   d[p] += next_a + next_b;
-                               }
-                           }
-                       })
-                .path;
+            return wrong_way_calibration_noise(full, cube.times, counterparty, terms);
         }
 
         /// The error of the mean of per-path terms that holds the noise of a

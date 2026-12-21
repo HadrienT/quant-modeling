@@ -403,3 +403,69 @@ def fundamentals(
             f"{'...' if len(tickers) > 5 else ''} filed by {end}."
         )
     return filing_values(rows, tickers, names)
+
+
+#: The groups a script may name (`rank(x) within sector`, `neutral(sector,
+#: by=sector)`, `neutralize(x, by=ff49)`) → the scheme and the column of
+#: `prices.sp500_sectors` (data-ingest's sp500-sectors). `sector` is the GICS
+#: sector, the classification the index itself uses; `gics` is the same table,
+#: under the name the engine's own message suggests (`neutral(sector,
+#: by=gics)`). `ff12` and `ff49` are the SIC code of each 10-K mapped to Kenneth
+#: French's 12 sectors and 49 industries.
+SCRIPT_GROUPS = {
+    "sector": ("gics", "sector"),
+    "gics": ("gics", "sector"),
+    "ff12": ("sic", "sector"),
+    "ff49": ("sic", "industry"),
+}
+
+
+@dataclass(frozen=True)
+class Groups:
+    """One classification on the run's days: `codes` is days × tickers, the
+    index in `labels` of the group in force at each day's close, -1 for none
+    (a ticker outside the S&P 500 that day, or a spell the sources say nothing
+    about)."""
+
+    codes: np.ndarray  # int64
+    labels: tuple[str, ...]
+
+
+def groups(name: str, m: Market) -> Groups:
+    """The group of each ticker on each day of `m`, as `run_strategy(groups=)`
+    reads it (quant-backtest#69): a spell from `valid_from` holds on every day
+    d with valid_from <= d < valid_to, as `membership` reads the index's
+    spells. A change of shape, no more: nothing is carried back or filled."""
+    scheme, column = SCRIPT_GROUPS[name]
+    first, last = m.dates[0].astype(object), m.dates[-1].astype(object)
+    rows = db.sp500_sectors(scheme, m.tickers, first, last)
+    if not rows:
+        raise MissingData(
+            f"prices.sp500_sectors holds no {scheme} classification of "
+            f"{', '.join(m.tickers[:5])}{'...' if len(m.tickers) > 5 else ''} "
+            f"between {first} and {last} (data-ingest's sp500-sectors source)."
+        )
+    value_of = 3 if column == "sector" else 4
+    labels = tuple(sorted({r[value_of] for r in rows if r[value_of] is not None}))
+    code = {label: i for i, label in enumerate(labels)}
+    asset = {t: i for i, t in enumerate(m.tickers)}
+    codes = np.full(m.close.shape, -1, dtype=np.int64)
+    written = np.zeros(m.close.shape, dtype=bool)
+    for row in rows:
+        ticker, valid_from, valid_to = row[:3]
+        lo = int(np.searchsorted(m.dates, np.datetime64(valid_from)))
+        hi = (
+            len(m.dates)
+            if valid_to is None
+            else int(np.searchsorted(m.dates, np.datetime64(valid_to)))
+        )
+        j = asset[ticker]
+        if written[lo:hi, j].any():
+            raise MissingData(
+                f"prices.sp500_sectors gives {ticker} two {scheme} spells on "
+                f"one day (the one from {valid_from} overlaps another)."
+            )
+        written[lo:hi, j] = True
+        if row[value_of] is not None:
+            codes[lo:hi, j] = code[row[value_of]]
+    return Groups(codes=codes, labels=labels)

@@ -160,6 +160,11 @@ namespace quantModeling
         Real b = 0.0;
         /// The market survival a(t) is solved against.
         CreditCurve counterparty{0.0};
+        /// Whether the sums' errors hold the noise of the calibration of
+        /// a(t), solved on the same paths (#781), as xva_report()'s do with
+        /// XvaInputs::hazard_noise_in_errors. false leaves them conditional
+        /// on a(t). The values do not depend on it.
+        bool hazard_noise_in_errors = true;
         /// Fills α and β, one value per reporting date.
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive,
                            std::vector<Real> &on_negative)>
@@ -258,9 +263,11 @@ namespace quantModeling
          *        measure only. With `contributions`, each of the 2K subsets
          *        has its hazard driven by its own value and its own a(t), as
          *        xva_report() does, and the trades' rows are read off these
-         *        sums (no Euler share: the hazard depends on the whole set).
-         *        On a device a(t) is solved there, on all the paths, before
-         *        the netting set's launch: no cube.
+         *        sums; without a CSA each trade's Euler share is taken with
+         *        the netting set's survival held, and the shares add up to
+         *        the wrong-way CVA (#781). On a device a(t) is solved there,
+         *        on all the paths, before the netting set's launch: no
+         *        cube; the calibration's noise is a backward pass there too.
          */
         std::optional<NettingSetWrongWay> wrong_way;
     };
@@ -268,8 +275,7 @@ namespace quantModeling
     /// The exposure of a netting set, reduced over the paths.
     struct NettingSetExposure
     {
-        /// On the reporting dates. Reduced on a device it has no Euler
-        /// allocation (it needs each trade's paths), and no PFE either when
+        /// On the reporting dates. Reduced on a device it has no PFE when
         /// the distribution was not kept (NettingSetRequest::distribution).
         ExposureStatistics statistics;
         /// The two weighted sums of NettingSetRequest::weights.

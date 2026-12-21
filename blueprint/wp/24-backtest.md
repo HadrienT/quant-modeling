@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page's family selector, issue #736; a trial is an explicit run only, issue #764), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors and the filings' fundamentals handed to scripts (§ #734; sectors, futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report, on a run recorded in a family). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page's family selector, issue #736; a trial is an explicit run only, issue #764), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors, the filings' fundamentals and the sectors at the time handed to scripts (§ #734; futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report, on a run recorded in a family). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -372,23 +372,41 @@ called in tests.
 
 ## § #734 — The tables a script may read
 
-**Status: in progress** (issue #734). Delivered: factor returns and
-fundamentals. Still refused, each for a reason the refusal states: groups such
-as sectors (data-ingest has no sector classification, data-ingest#89; the
-engine takes one group per asset for a whole run, quant-backtest#69), futures
-curves for `carry()` (settlements exist, margins do not: data-ingest#64), and
-short selling and borrowing (the borrow rate is a maintainer's choice, kept in
-#734).
+**Status: in progress** (issue #734). Delivered: factor returns,
+fundamentals and sectors. Still refused, each for a reason the refusal states:
+futures curves for `carry()` (settlements exist, margins do not:
+data-ingest#64), and short selling and borrowing (decision of 2026-12-17: a
+real borrow-fee source first, data-ingest#91). Without short legs the overlay
+`neutral(sector, by=sector)` is refused by the engine ("a long leg alone cannot
+be neutral"); `rank`, `demean` and the other operators `within` a group, and
+`neutralize(x, by=...)`, run.
 
 | Table | Read from | Point in time | Names in a script |
 |---|---|---|---|
 | Factor returns | `factors.french_daily`, every vintage, percent → decimal (`market.factor_series`) | each value from the day it became available (below) | `mkt_rf`, `smb`, `hml`, `rf` (three-factor), `umd`, `smb_ff5`, `hml_ff5`, `rmw`, `cma` (five-factor) |
 | Fundamentals | `fundamentals.items`, filings made by the run's end (`market.fundamentals`) | each value from its `filed` date, as `(asset, filing date, value)` triplets; the engine reads the latest filing on or before the day | `book_equity`, `shares_outstanding` (every 10-K and 10-Q), `gross_profit`, `total_assets` (annual reports) — B12 §3 |
+| Groups (sectors) | `prices.sp500_sectors` (data-ingest#89, PR data-ingest#105), the spells of the run's tickers (`market.groups`) | a table dates × assets (quant-backtest#69): the group in force at each day's close, `valid_from <= d < valid_to`; -1 where the sector is unknown or the stock outside the S&P 500 that day, nothing carried back | `sector` and `gics` (scheme `gics`, the GICS sector), `ff12` and `ff49` (scheme `sic`: Fama-French 12 sectors, 49 industries of the SIC code of each 10-K) |
 
 Only the tables a script names are read (`script.named_tables`, from the
 canonical form, so a comment cannot hide a call); each gets a fingerprint in
-`data.fingerprints` (`script_factors`, `fundamentals`), so the `backtest.run`
-replay names a revised table, and a convention in the response.
+`data.fingerprints` (`script_factors`, `fundamentals`, `groups`), so the
+`backtest.run` replay names a revised table, and a convention in the response.
+
+**Sectors** (`conventions.groups`). `sector` is GICS because it is what the
+index uses and what "within each sector" means to a reader; the SIC schemes
+are reachable as `ff12` and `ff49`, names a reader of French's library
+recognises, and any other group name is refused before the run with the list.
+What the convention states, from data-ingest's docstring: GICS (11 sectors, 10
+before 2016-09-19) is known from 2007-03-06 and read from the history of
+Wikipedia's list of S&P 500 companies, so a change is dated late by days or
+weeks, never early, except the three revisions of the structure (2016-09-19,
+2018-09-24, 2023-03-20), dated the day the index applied them; GICS belongs to
+MSCI and S&P Dow Jones Indices and stays on the server, so the page never shows
+a stock's sector, only the results of the run. SIC is in force from the day of
+its 10-K, coarse, and unknown before a change of registrant. The convention
+gives the share of the days and stocks the run may hold whose group is known.
+The table covers S&P 500 stays only: on `universe all` a ticker is in no group
+on the days it is not a member.
 
 **The factors' publication lag** (issue #783, decided on 2026-12-19). French
 rebuilds his library about once a month, one to two months behind. A factor is
@@ -441,9 +459,13 @@ past the last factor day and says so; a factor value cannot move a decision
 taken before its publication, assumed or stored, and does move a later one; a
 day without a factor is named; a fundamental script holds the most profitable stock of the latest
 10-K; a filing cannot move a decision before its filing date, and does after;
-the selection rules of a filing; unknown factor and fundamental names refused;
+the selection rules of a filing; unknown factor, fundamental and group names
+refused; the groups table's shape and a sector change on its day (Alphabet's
+2018-09-24 case), a sector change cannot move a decision before its day and
+moves a later one, an absent classification is an explicit error, and every
+corpus script of the engine with a group runs or is refused by the engine
+(short leg);
 an optional run against data-ingest, skipped without `PGHOST`.
 `api/tests/test_strategy_assistant.py`: the prompt's paragraph on what the page
-runs is written from `script.NEEDS`, `script.GROUPS` and the `market.SCRIPT_*`
-tables, and two new examples (low idiosyncratic volatility to the three
+runs is written from `script.NEEDS` and the `market.SCRIPT_*` tables, and two new examples (low idiosyncratic volatility to the three
 factors, gross profitability) validate and run here.

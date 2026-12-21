@@ -197,6 +197,21 @@ namespace quantModeling::gpu
          */
         bool wrong_way = false;
         Real wrong_way_b = 0.0;
+        /**
+         * @brief With `wrong_way` and b != 0: the errors of its sums hold the
+         *        noise of the calibration of a_i, solved on the same paths
+         *        (#781; hazard_calibration_influence(), as xva_report()): a
+         *        backward pass over the grid dates on the devices, on the
+         *        exponents the calibration kept.
+         */
+        bool wrong_way_noise = false;
+        /**
+         * @brief With `wrong_way` and `contributions`, no collateral and no
+         *        initial margin: each trade's Euler share of the positive
+         *        wrong-way sum, Σ_r α_r D v_j 1{V > 0} (q_{r-1} - q_r) with
+         *        the netting set's survival q held (#781).
+         */
+        bool wrong_way_euler = false;
         /// Per date of the grid: its time and the market survival S_C(t_i).
         std::vector<Real> times, survival_target;
         std::vector<Real> wrong_way_positive_weights, wrong_way_negative_weights;
@@ -241,6 +256,15 @@ namespace quantModeling::gpu
         /// (trade j alone; the incremental sums, path by path).
         ExposureDateStats wrong_way;
         std::vector<ExposureDateStats> wrong_way_subsets;
+        /// With `wrong_way_noise`: the same sums with the calibration's noise
+        /// added path by path, whose errors are theirs (their means are the
+        /// sums' to the calibration's residual).
+        ExposureDateStats wrong_way_with_noise;
+        std::vector<ExposureDateStats> wrong_way_subsets_with_noise;
+        /// With `wrong_way_euler`, K: `positive` is trade j's share, `value`
+        /// the share plus the calibration's noise (the share itself without
+        /// `wrong_way_noise`): its error.
+        std::vector<ExposureDateStats> wrong_way_euler;
         /// a_i of the netting set on the grid; empty when b = 0.
         std::vector<Real> wrong_way_a;
         int gpus = 0;

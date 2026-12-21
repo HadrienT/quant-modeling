@@ -15,6 +15,7 @@
 // difference. `se` is the replicates' of that premium.
 
 #include "quantModeling/engines/mc/lsm.hpp"
+#include "quantModeling/engines/mc/lsm_dual.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/valuation_context.hpp"
@@ -61,9 +62,20 @@ namespace
         std::ostringstream s;
         s.precision(17);
         if (!tenor.empty())
-            s << "schedule(2026-12-16, 2027-12-11, " << tenor << ", US, F)\n    if spot() < " << kSpot
+        {
+            // QM_LSM_PRELUDE: statements run on each exercise date before the
+            // decision (variables a regressor reads), ';' for a new line.
+            std::string prelude = std::getenv("QM_LSM_PRELUDE") ? std::getenv("QM_LSM_PRELUDE") : "";
+            for (char &c : prelude)
+                if (c == ';')
+                    c = '\n';
+            s << "schedule(2026-12-16, 2027-12-11, " << tenor << ", US, F)\n";
+            if (!prelude.empty())
+                s << prelude << "\n";
+            s << "    if spot() < " << kSpot
               << " and exercise(" << regressors << ") then\n        pays " << kSpot
               << " - spot()\n        done = 1\n    endIf\n";
+        }
         s << kExpiry << "\n    if done = 0 then\n        pays max(" << kSpot << " - spot(), 0)\n    endIf\n";
         return s.str();
     }
@@ -97,7 +109,9 @@ int main(int argc, char **argv)
     const std::vector<int> degrees = list(argc > 4 ? argv[4] : "3");
     const ComputeDevice device = argc > 5 && std::string(argv[5]) == "cpu" ? ComputeDevice::Cpu : ComputeDevice::Gpu;
     const bool pde = argc <= 6 || std::atoi(argv[6]) != 0;
-    const std::string s_only = "spot() / 688.57", with_vol = s_only + ", vol()";
+    const std::string s_only = "spot() / 688.57";
+    // argv[7]: the regressors of the second rule (default "spot() / 688.57, vol()").
+    const std::string with_vol = argc > 7 ? std::string(argv[7]) : s_only + ", vol()";
 
     const auto reference = [&](const std::string &tenor, int nx, int nv, int nt)
     {
@@ -123,11 +137,17 @@ int main(int argc, char **argv)
     // both the PDE and the simulation.
     if (pde)
     {
-        const double eu = reference("", 400, 200, 400);
-        std::printf("PDE 400x200x400: European %.4f", eu);
+        // QM_LSM_PDE_SCALE (default 1): the grid's sizes times this, to read the
+        // PDE's own convergence.
+        const char *scale_env = std::getenv("QM_LSM_PDE_SCALE");
+        const double scale = scale_env ? std::atof(scale_env) : 1.0;
+        const int nx = static_cast<int>(400 * scale), nv = static_cast<int>(200 * scale),
+                  nt = static_cast<int>(400 * scale);
+        const double eu = reference("", nx, nv, nt);
+        std::printf("PDE %dx%dx%d: European %.4f", nx, nv, nt, eu);
         for (const char *tenor : {"1W", "1D"})
         {
-            const double v = reference(tenor, 400, 200, 400);
+            const double v = reference(tenor, nx, nv, nt);
             std::printf(", %s %.4f (premium %.4f)", tenor, v, v - eu);
         }
         std::printf("\n");
@@ -135,6 +155,34 @@ int main(int argc, char **argv)
     }
 
     ThreadPool pool;
+    // QM_LSM_DUAL="outer,inner[,threads]": instead of the table, Andersen &
+    // Broadie's dual bound of the `vol()` rule (degree degrees[0], pilot
+    // pilots[0], seed 1) on each tenor, against the PDE above (issue #782).
+    if (const char *dual = std::getenv("QM_LSM_DUAL"))
+    {
+        const std::vector<int> d = list(dual);
+        const int threads = d.size() > 2 ? d[2] : 8;
+        pool.start(static_cast<std::size_t>(threads));
+        std::printf("%-6s %10s %8s %10s %8s %10s %8s %8s\n", "dates", "primal", "se", "gap", "se", "dual", "se",
+                    "seconds");
+        for (const char *tenor : {"1W", "1D"})
+        {
+            ScriptedProduct<Real> product(put(tenor, with_vol), ctx());
+            auto model = scripting::make_script_model<Real>(heston());
+            LsmSettings ls;
+            ls.degree = degrees.front();
+            ls.pilot_paths = pilots.front();
+            fit_exercise_policy(product, *model, paths, 1, ls, &pool);
+            LsmDualSettings ds;
+            ds.outer_paths = d.at(0);
+            ds.inner_paths = d.at(1);
+            const LsmDualBound b = lsm_dual_bound(product, *model, ds, 1, &pool);
+            std::printf("%-6s %10.4f %8.4f %10.4f %8.4f %10.4f %8.4f %8.1f\n", tenor, b.primal, b.primal_std_error,
+                        b.gap, b.gap_std_error, b.dual, b.dual_std_error, b.seconds);
+            std::fflush(stdout);
+        }
+        return 0;
+    }
     pool.start(3);
     std::printf("%-6s %-9s %3s %7s %4s %10s %10s %8s %8s %9s\n", "dates", "rule", "deg", "pilot", "seed", "price",
                 "premium", "se", "ex@mid", "pilot cpu");

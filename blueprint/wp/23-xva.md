@@ -2934,7 +2934,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau |
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
 | C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre |
-| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done for `xva_report` (2026-12-19)**, § « #154 C4 » below; the reduction `simulate_netting_set` (CPU and card) keeps errors conditional on a(t) and no Euler share |
+| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done (2026-12-19 for `xva_report`, 2026-12-20 for `simulate_netting_set` on CPU and card, #781)**, § « #154 C4 » below |
 | C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$ |
 | C6 | Estimer $b$ sur l'historique | voir D3 |
 
@@ -3014,5 +3014,7 @@ One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is a
 
 **The allocation.** Gregory §15.2.2: the marginal exposure is the derivative with respect to the trade's weight, and the shares add up. Under wrong-way risk without a CSA, trade j's is −LGD Σ_i E[D v_j 1{V > 0} S_I(t_{i−1}) (q_{i−1} − q_i)], the default probability of each scenario that of the whole set and held while the weight moves. It adds up to the CVA exactly and tends to the independent share as b → 0 (`WrongWayRisk.TheMarginalCvasAddUpToTheCva`). Moving the hazard with the weight too would not add up: b is per unit of currency, so the CVA is homogeneous of degree one in the trades and 1/b together, and those derivatives sum to CVA + b ∂CVA/∂b. Still none under a CSA (§15.2.2, note 5).
 
-**Not covered.** `simulate_netting_set` (CPU and card) keeps the errors conditional on a(t) (`XvaInputs::hazard_noise_in_errors = false` reproduces them) and returns no Euler share; the API does not route wrong-way requests through it yet (#281 step 7).
+**The reduction (#781).** `simulate_netting_set` gives the same figures, CPU and card: `NettingSetWrongWay::hazard_noise_in_errors` (true by default) adds the calibration's noise to the errors of the wrong-way CVA, DVA and each subset's rows, and without a CSA each trade's Euler share comes with its own noise (`ExposureProgram.TheWrongWayRiskOfTheNettingSetIsThatOfTheReport`, both settings). On the card the survivals are rebuilt from the exponents the calibration kept, the backward pass runs date by date over every card's paths, and each date's multipliers are one fold on card 0 in fixed card and block order, mirrored to the others without a host synchronisation: the same bits on one card or two, within 1e-15 relative of the CPU (`GpuExposureTest.TheWrongWayRiskOnTheDeviceIsTheCpus`). The memory it adds is (m + 3) values per noisy sum and path, refused (`GpuUnavailable`) past half of what is free.
+
+**Not covered.** The API does not route wrong-way requests through `simulate_netting_set` yet (#281 step 7).
 
