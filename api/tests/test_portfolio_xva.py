@@ -500,6 +500,65 @@ def test_adjoint_sensitivities_of_a_trade_off_the_market_match_bumped_quotes():
     assert base["swap_rates"][-1]["cva"]["value"] == 0.0
 
 
+def test_the_euro_quote_risks_match_bumped_quotes():
+    # Contracts written in numbers: the page's teaching trades are struck at
+    # the par rate of the curve, and would move with the quote.
+    euro_swap = _swap(0.034, years=8, payer=False).model_copy(
+        update={"currency": "EUR"}
+    )
+    pf = _pf(
+        _swap(0.045, years=7),
+        euro_swap,
+        RateFxSpec(
+            product="cross_currency_swap",
+            currency="EUR",
+            notional=NOTIONAL,
+            start=AS_OF,
+            maturity=add_years(AS_OF, 6),
+            fixed_rate=0.045,
+            foreign_rate=0.030,
+            domestic_notional=1.12 * NOTIONAL,
+        ),
+    )
+    base = risks(pf, seed=3).json()
+    assert len(base["foreign_swap_rates"]) == len(test_xva.EUR_PAR)
+
+    # The curve bootstrapped again, Hull-White fitted again, the exchange
+    # rate's volatility in the model calibrated again: the same draws.
+    h = 1e-7
+
+    def finite(quotes: dict, key, move) -> dict:
+        kept, valued = quotes[key], {}
+        try:
+            for sign in (+1, -1):
+                quotes[key] = move(kept, sign * h)
+                valued[sign] = risks(pf, seed=3).json()["adjustments"]
+        finally:
+            quotes[key] = kept
+        return {
+            name: (valued[1][name]["value"] - valued[-1][name]["value"]) / (2 * h)
+            for name in ("cva", "dva")
+        }
+
+    checks = [
+        (row, test_xva.EUR_PAR, tenor, lambda q, x: q + x)
+        for row, tenor in zip(base["foreign_swap_rates"], test_xva.EUR_PAR)
+    ] + [
+        (row, test_xva.EUR_VOLS, key, lambda q, x: (q[0] + x, q[1]))
+        for row, key in zip(base["foreign_swaption_vols"], test_xva.EUR_VOLS)
+    ]
+    # Two of each here; measured on all eleven, 4.6e-5 at worst.
+    for row, quotes, key, move in checks:
+        if key not in (5, 10, (1, 5), (2, 10)):
+            continue
+        for name, bump in finite(quotes, key, move).items():
+            assert bump != 0.0, (row["label"], name)
+            assert row[name]["value"] == pytest.approx(bump, rel=1e-4), (
+                row["label"],
+                name,
+            )
+
+
 def test_a_netting_set_with_a_share_has_the_sensitivities_of_both_factors():
     pf = _pf(_swap(0.047), _option(100.0), quantity=1.0)
     pf.transactions[1].quantity = 3000.0  # 3 000 calls next to the swap

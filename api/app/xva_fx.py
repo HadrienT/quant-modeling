@@ -61,6 +61,12 @@ class ForeignRates:
     rmse_bp: float
     vol_points: int
     swaption_trades: int
+    #: What the curve and the model were built from: the par swap rates
+    #: (tenor, rate), the swaption vols (expiry, tenor, normal vol), and the
+    #: number of trades behind each vol, in the same order.
+    quotes: List[Tuple[float, float]]
+    vols: List[Tuple[float, float, float]]
+    vol_trades: List[int]
 
 
 @dataclass(frozen=True)
@@ -167,6 +173,9 @@ def _foreign_rates(as_of: date) -> ForeignRates:
         hw["rmse_bp"],
         len(vols),
         grid.trades_used,
+        quotes,
+        vols,
+        [p.trades for p in grid.points],
     )
 
 

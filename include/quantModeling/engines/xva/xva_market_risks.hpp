@@ -109,6 +109,26 @@ namespace quantModeling
                                     const XvaMarketQuotes &quotes);
 
     /**
+     * @brief The foreign side of a two-currency run mapped to its own quotes:
+     *        the foreign par swap rates and swaption volatilities (§14.17).
+     *
+     * The same map as xva_market_risks(), on the foreign curve and the
+     * foreign Hull-White model: only swap_rates, swaption_vols and the
+     * calibration's own moves are filled. The hazard curves are bootstrapped
+     * on the domestic curve: a foreign rate leaves them alone. Call it after
+     * fold_spot_volatility_calibration(), so that a foreign quote also
+     * carries its move of σ_S at a fixed market volatility of the exchange
+     * rate. The credit fields of `quotes` are not read.
+     *
+     * @throws InvalidInput when the foreign curve is not the bootstrap of the
+     *         swap rates, when a and σ are not the calibration to the
+     *         swaption volatilities, without one, or for an asset, whose
+     *         yield has no rate model.
+     */
+    XvaMarketRisks xva_foreign_market_risks(const XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
+                                            const XvaMarketQuotes &quotes);
+
+    /**
      * @brief The risks of a two-factor run (CrossCurrencyExposureEngine::
      *        xva_risks) at a fixed **market** volatility of the exchange rate
      *        or of the asset, in place (§14.17).

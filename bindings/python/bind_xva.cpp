@@ -869,6 +869,9 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     qm_::Time vol_expiry = 0.0;
     qm_::Real market_volatility = 0.0;
     bool asset = false;
+    // What the foreign curve and rate model were built from, when given: the
+    // foreign side's risks are then to these quotes (issue #173).
+    std::optional<qm_::XvaMarketQuotes> foreign_quotes;
     if (foreign.is_none())
         add_xva_trades(engine, trades, model, curve, true, regulatory_trades);
     else
@@ -901,6 +904,18 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
             const qm_::Real sigma_s =
                 qm_::calibrated_fx_volatility(model, other, correlations, vol_expiry, market_volatility);
             two_factors.emplace(model, other, spot, sigma_s, correlations);
+            if (f.contains("swap_rates") || f.contains("swaption_vols"))
+            {
+                if (!f.contains("swap_rates") || !f.contains("swaption_vols"))
+                    throw qm_::InvalidInput("xva: give both swap_rates and swaption_vols of the foreign "
+                                            "currency, or neither");
+                foreign_quotes.emplace();
+                foreign_quotes->swap_rates =
+                    f["swap_rates"].cast<std::vector<std::pair<qm_::Time, qm_::Real>>>();
+                for (const auto &[expiry, tenor, vol] :
+                     f["swaption_vols"].cast<std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>>>())
+                    foreign_quotes->swaption_vols.push_back({expiry, tenor, vol});
+            }
         }
         two_factor_engine.emplace(*two_factors);
         const auto currency = item_or<std::string>(f, "currency", asset ? "asset" : "EUR");
@@ -933,7 +948,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
 
     std::optional<qm_::XvaRisks> risks;
     std::optional<qm_::XvaValues> values;
-    std::optional<qm_::XvaMarketRisks> market;
+    std::optional<qm_::XvaMarketRisks> market, foreign_market;
     std::size_t workers = 0;
     {
         py::gil_scoped_release release;
@@ -959,6 +974,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         if (two_factors)
             qm_::fold_spot_volatility_calibration(*risks, *two_factors, vol_expiry, market_volatility);
         market = qm_::xva_market_risks(*risks, model, inputs.counterparty, inputs.own, quotes);
+        if (foreign_quotes)
+            foreign_market = qm_::xva_foreign_market_risks(*risks, *two_factors, *foreign_quotes);
     }
 
     py::dict out;
@@ -988,16 +1005,24 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     out["counterparty_spreads"] = quote_risks(market->counterparty_spreads);
     out["own_credit"] = quote_risks(market->own_spreads);
     out["others"] = quote_risks(market->others);
+    out["foreign_swap_rates"] = foreign_market ? quote_risks(foreign_market->swap_rates) : py::list();
+    out["foreign_swaption_vols"] = foreign_market ? quote_risks(foreign_market->swaption_vols) : py::list();
 
     // What the second factor is read on, or estimated: its spot, its market
     // volatility, its curve (a dividend yield, or the foreign zero rates),
-    // the foreign rate model and the correlations. Reported as they are.
+    // the foreign rate model and the correlations. Reported as they are,
+    // except a foreign curve and rate model whose quotes were given: their
+    // risks are to those quotes, above.
     if (two_factors)
     {
         std::vector<qm_::XvaQuoteRisk> second;
         for (std::size_t j = 0; j < risks->factors.size(); ++j)
         {
             const qm_::XvaRiskFactor factor = risks->factors[j];
+            if (foreign_market && (factor == qm_::XvaRiskFactor::ForeignZeroRate ||
+                                   factor == qm_::XvaRiskFactor::ForeignMeanReversion ||
+                                   factor == qm_::XvaRiskFactor::ForeignSigma))
+                continue;
             const bool of_the_asset = factor == qm_::XvaRiskFactor::Spot ||
                                       factor == qm_::XvaRiskFactor::SpotVolatility ||
                                       factor == qm_::XvaRiskFactor::ForeignZeroRate ||
@@ -1132,7 +1157,11 @@ void register_xva(py::module_ &m)
           "spot's own volatility, which is calibrated to them) adds a second currency or an asset: the "
           "risks of the rate model's inputs are then at a fixed market volatility, second_factor holds "
           "those of the spot, its market volatility, its curve, the foreign rate model and the "
-          "correlations, and sa_cva is None (it would need the FX or equity risk classes).");
+          "correlations, and sa_cva is None (it would need the FX or equity risk classes). With "
+          "swap_rates [(tenor, rate)] and swaption_vols [(expiry, tenor, normal vol)] in foreign, the "
+          "quotes its curve and its Hull-White model were built from, foreign_swap_rates and "
+          "foreign_swaption_vols replace the foreign zero rates and the foreign rate model's "
+          "parameters in second_factor.");
     m.def("estimate_historical_rate_dynamics", &estimate_historical_rate_dynamics_impl, py::arg("rates"),
           py::arg("dt"),
           "Maximum-likelihood (a, theta, sigma) of a mean-reverting Gaussian short rate from a series "

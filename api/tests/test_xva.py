@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import replace
 from datetime import date, timedelta
 
 os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
 import pandas as pd
 import pytest
+import quantmodeling as qm
 from fastapi.testclient import TestClient
 
 from api.app import (
@@ -78,6 +80,18 @@ DEFAULT_RATES = {
     "B": [(46, 3.95), (124, 11.7), (30, 1.88)],
     "CCC": [(24, 27.59), (70, 45.64), (92, 28.52)],
 }
+#: The euro side's quotes: Euribor par rates (a flat 3.5 % curve, continuously
+#: compounded), and swaption vols two parameters do not fit exactly, each with
+#: the number of trades behind it.
+EUR_PAR = {t: math.exp(0.035) - 1.0 for t in (1, 2, 5, 10, 30)}
+EUR_VOLS = {
+    (0.5, 5): (0.0098, 14),
+    (1, 2): (0.0106, 7),
+    (1, 5): (0.0097, 31),
+    (2, 5): (0.0095, 9),
+    (2, 10): (0.0086, 5),
+    (5, 5): (0.0084, 3),
+}
 PATHS = 2000
 
 
@@ -109,6 +123,10 @@ def store(monkeypatch):
             "swaption_vols": [
                 {"expiry": e, "tenor": float(t), "normal_vol": v} for e, t, v in VOLS
             ],
+            "market_vols": [
+                {"expiry": e, "tenor": float(t), "normal_vol": v, "trades": 10 + k}
+                for k, (e, t, v) in enumerate(VOLS)
+            ],
             "trades_used": 180,
         }
 
@@ -135,19 +153,28 @@ def store(monkeypatch):
     def two_currency_market(as_of, usd_times, usd_dfs, usd_hull_white):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
-        times = [1.0, 2.0, 5.0, 10.0, 30.0]
         estimate = xva_fx.Estimate
+        # Built from the quotes, as xva_fx._foreign_rates does.
+        quotes = [(float(t), r) for t, r in EUR_PAR.items()]
+        vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
+        trades = [n for _, n in EUR_VOLS.values()]
+        curve = qm.bootstrap_ois_curve([], quotes)
+        times, dfs = list(curve["times"]), list(curve["discount_factors"])
+        hw = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
         return xva_fx.TwoCurrencyMarket(
             rates=xva_fx.ForeignRates(
                 as_of,
                 "EUR Euribor, from traded prices",
                 times,
-                [math.exp(-0.035 * t) for t in times],
-                0.04,
-                0.0107,
-                4.7,
-                9,
-                91,
+                dfs,
+                hw["mean_reversion"],
+                hw["sigma"],
+                hw["rmse_bp"],
+                len(vols),
+                sum(trades),
+                quotes,
+                vols,
+                trades,
             ),
             spot=1.1225,
             spot_as_of=as_of,
@@ -1350,7 +1377,9 @@ def test_two_currencies_say_what_they_rest_on_and_what_they_cannot_do():
         t["standalone_cva"] for t in body["trades"]
     )
     foreign = body["market"]["foreign"]
-    assert foreign["currency"] == "EUR" and foreign["hull_white"]["sigma"] == 0.0107
+    assert foreign["currency"] == "EUR"
+    # Fitted to the euro vols, which sit between 84 and 106 bp.
+    assert 0.0084 < foreign["hull_white"]["sigma"] < 0.0130
     assert foreign["calibration_expiry"] == 1.0
     assert foreign["correlation_rates"]["low"] < foreign["correlation_rates"]["value"]
     assert any("historical estimates" in w for w in body["warnings"])
@@ -1412,12 +1441,30 @@ def test_two_currencies_have_their_sensitivities_too():
     # The dollar side, to its quotes, as with one currency.
     assert [q["tenor"] for q in body["swap_rates"]] == [float(t) for t in PAR]
     assert len(body["swaption_vols"]) == len(VOLS)
-    # The second factor: the exchange rate, its market volatility, the euro
-    # curve pillar by pillar, the euro rate model and the three correlations.
-    labels = [q["label"] for q in body["second_factor"]]
-    assert "EUR/USD spot" in labels and "market volatility of EUR/USD" in labels
-    assert "euro zero rate 10Y" in labels and "euro Hull-White volatility" in labels
-    assert "correlation of dollar and euro rates" in labels
+    assert [q["trades"] for q in body["swaption_vols"]] == [
+        10 + k for k in range(len(VOLS))
+    ]
+    # The euro side, to its own quotes, each volatility with its trades.
+    assert [q["tenor"] for q in body["foreign_swap_rates"]] == [
+        float(t) for t in EUR_PAR
+    ]
+    assert body["foreign_swap_rates"][3]["label"] == "euro swap rate 10Y"
+    assert [
+        (q["expiry"], q["tenor"], q["level"], q["trades"])
+        for q in body["foreign_swaption_vols"]
+    ] == [(e, t, v, n) for (e, t), (v, n) in EUR_VOLS.items()]
+    assert body["foreign_swaption_vols"][0]["label"] == "euro swaption vol 6M into 5Y"
+    assert body["foreign_swap_rates"][0]["trades"] is None
+    assert any(q["cva"]["value"] != 0.0 for q in body["foreign_swaption_vols"])
+    # The second factor: the exchange rate, its market volatility and the three
+    # correlations. The euro zero rates and rate model gave way to the quotes.
+    assert [q["label"] for q in body["second_factor"]] == [
+        "EUR/USD spot",
+        "market volatility of EUR/USD",
+        "correlation of dollar and euro rates",
+        "correlation of the dollar rate and EUR/USD",
+        "correlation of the euro rate and EUR/USD",
+    ]
     by_label = {q["label"]: q for q in body["second_factor"]}
     assert by_label["market volatility of EUR/USD"]["level"] == 0.068
     spot = by_label["EUR/USD spot"]["cva"]
@@ -1429,6 +1476,22 @@ def test_two_currencies_have_their_sensitivities_too():
     ]
     one = sensitivities(portfolio="single_swap")
     assert one["sa_cva"] is not None and one["second_factor"] == []
+    assert one["foreign_swap_rates"] == [] and one["foreign_swaption_vols"] == []
+
+
+def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):
+    market = xva_fx.market
+
+    def other_quotes(*args):
+        m = market(*args)
+        moved = [(t, r + 1e-3) for t, r in m.rates.quotes]
+        return replace(m, rates=replace(m.rates, quotes=moved))
+
+    monkeypatch.setattr(xva_fx, "market", other_quotes)
+    r = client.post(
+        "/api/xva/sensitivities", json={"portfolio": "two_currencies", "paths": PATHS}
+    )
+    assert r.status_code == 422 and "not the bootstrap" in r.json()["message"]
 
 
 def test_the_audit_record_names_the_inputs_of_both_currencies(store):

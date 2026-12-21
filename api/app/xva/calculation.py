@@ -533,6 +533,7 @@ def compute_sensitivities(
     # share or of the exchange rate.
     second: Optional[dict] = None
     second_name = ""
+    foreign: Optional[xva_fx.TwoCurrencyMarket] = None
     if _has_asset(specs):
         if asset is None:
             raise XvaInputError("An equity option needs the market of its share.")
@@ -559,6 +560,9 @@ def compute_sensitivities(
             **foreign.argument(),
             "market_volatility": quoted.market,
             "volatility_expiry": quoted.expiry,
+            # The euro side's own quotes: its sensitivities are to them.
+            "swap_rates": foreign.rates.quotes,
+            "swaption_vols": foreign.rates.vols,
         }
         second.pop("fx_volatility")
     else:
@@ -601,6 +605,16 @@ def compute_sensitivities(
     def risks(rows: List[dict]) -> List[AdjustmentRisks]:
         return [AdjustmentRisks(**row) for row in rows]
 
+    def vol_risks(rows: List[dict], trades: List[int]) -> List[AdjustmentRisks]:
+        """Each volatility with the number of trades whose median it is."""
+        return [
+            AdjustmentRisks(**{**row, "label": in_euros(row["label"])}, trades=count)
+            for row, count in zip(rows, trades, strict=True)
+        ]
+
+    def in_euros(label: str) -> str:
+        return label.replace("foreign", "euro", 1)
+
     sa = result["sa_cva"]
     # The model calls the share a foreign currency: say what it is.
     relabel = {
@@ -632,9 +646,7 @@ def compute_sensitivities(
         {
             "expiry": 0.0,
             **row,
-            "label": relabel.get(
-                row["label"], row["label"].replace("foreign", "euro", 1)
-            ),
+            "label": relabel.get(row["label"], in_euros(row["label"])),
             "move": move(row)[0],
             "move_label": move(row)[1],
         }
@@ -645,10 +657,20 @@ def compute_sensitivities(
         portfolio_label=label,
         adjustments=SensitivityAdjustments(**result["adjustments"]),
         swap_rates=risks(result["swap_rates"]),
-        swaption_vols=risks(result["swaption_vols"]),
+        swaption_vols=vol_risks(result["swaption_vols"], rates.vol_trades),
         counterparty_spreads=risks(result["counterparty_spreads"]),
         own_credit=risks(result["own_credit"]),
         others=risks(result["others"]),
+        foreign_swap_rates=risks(
+            [
+                {**row, "label": in_euros(row["label"])}
+                for row in result["foreign_swap_rates"]
+            ]
+        ),
+        foreign_swaption_vols=vol_risks(
+            result["foreign_swaption_vols"],
+            foreign.rates.vol_trades if foreign is not None else [],
+        ),
         second_factor=risks(second_factor),
         model_risks=risks([{"expiry": 0.0, **row} for row in result["model_risks"]]),
         sa_cva=(
