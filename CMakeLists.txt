@@ -621,6 +621,7 @@ if(QM_BUILD_TESTS)
     tests/testRegulatoryCapital.cpp
     tests/testRates.cpp
     tests/testLsm.cpp
+    tests/testBlockedRegression.cpp
     tests/testHybrid.cpp
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp

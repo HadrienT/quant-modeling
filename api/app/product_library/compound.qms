@@ -8,7 +8,9 @@
 # param: premium = 0.05 | percent | Premium paid on the decision date for the call, % of the initial level
 #
 # The decision is an early-exercise right (a Longstaff-Schwartz regression on
-# the spot): the price is a lower bound for the holder, priced on the CPU.
+# the spot and on vol(), the model's instantaneous volatility: under a
+# stochastic volatility the call bought is worth more when it is high, issue
+# 782): the price is a lower bound for the holder, priced on the CPU.
 
 2027-01-04
     strike = 1.0
@@ -17,7 +19,7 @@
     held = 0
 
 2027-07-06
-    if exercise(spot()) then
+    if exercise(spot(), vol()) then
         pays -premium * s0
         held = 1
     endIf

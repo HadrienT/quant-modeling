@@ -471,6 +471,52 @@ namespace quantModeling
         EXPECT_GT((with_vol.npv() - spot_only.npv()) / (pde - spot_only.npv()), 0.6);
     }
 
+    // Issue #782: the fit under a stochastic volatility -- the control, and
+    // a date's degree lowered where few paths are in the money -- on one
+    // thread and on a pool: the same bits, group rules included. Every date
+    // keeps the full basis's monomials, those a lower degree left out at 0,
+    // since the compiled scripts read one set.
+    TEST(ScriptVol, TheStochasticVolRuleIsTheSameBitsOnAnyThreads)
+    {
+        const std::string source = "schedule(2026-07-01, 2027-05-01, 1M, US, F)\n    if spot() < 80 and exercise(spot() / 100, vol()) "
+                                   "then\n        pays 80 - spot()\n    endIf\n";
+        ThreadPool pool;
+        pool.start(4);
+        for (const Dyn dyn : {Dyn::Heston, Dyn::SLV})
+        {
+            LsmSettings ls;
+            ls.pilot_paths = 30011;
+            const auto fit = [&](ThreadPool *workers, bool control, std::vector<scripting::ExercisePolicy> *groups)
+            {
+                ls.martingale_control = control;
+                ScriptedProduct<Real> product(source, kCtx);
+                fit_exercise_policy(product, *make_model<Real>(dyn, 1), 0, 5, ls, workers, groups);
+                return product.exercise_policy();
+            };
+            std::vector<scripting::ExercisePolicy> g1, g5;
+            const auto one = fit(nullptr, true, &g1), many = fit(&pool, true, &g5), plain = fit(nullptr, false, nullptr);
+            ASSERT_FALSE(one.empty());
+            ASSERT_EQ(g1.size(), g5.size());
+            const auto terms = scripting::monomials(2, LsmSettings::kVolDegree);
+            bool lowered = false;
+            for (const auto &[event, reg] : one.by_event)
+            {
+                EXPECT_EQ(reg.beta, many.by_event.at(event).beta) << name(dyn);
+                EXPECT_EQ(reg.lo, many.by_event.at(event).lo);
+                EXPECT_NE(reg.beta, plain.by_event.at(event).beta) << "no control";
+                EXPECT_EQ(reg.terms, terms);
+                EXPECT_EQ(reg.beta.size(), terms.size());
+                lowered = lowered || reg.beta.back() == 0.0;
+                for (std::size_t g = 0; g < g1.size(); ++g)
+                    if (g1[g].by_event.count(event) > 0)
+                    {
+                        EXPECT_EQ(g1[g].by_event.at(event).beta, g5[g].by_event.at(event).beta);
+                    }
+            }
+            EXPECT_TRUE(lowered) << "no date with few paths in the money: the test does not reach that rule";
+        }
+    }
+
     TEST(ScriptVol, TheInterpretedGpuKernelsRefuseIt)
     {
         const ScriptedProduct<Real> product(kPaysVol, kCtx);

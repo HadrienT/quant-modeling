@@ -15,6 +15,13 @@
 //         for the swaption), bytecode and tree, seeds 1 to 3: the price, its
 //         standard error and a hash of the fitted rule's bits, to 17 digits.
 //         A cost change must leave every line of this output unchanged.
+//
+//     build/qm_lsm_pilot_bench regressors [paths=262144] [seeds=3]
+//         Issue #782: the chooser and the compound of the library under
+//         Heston (SPY's fit of issue #691) and SLV (the same with a skewed
+//         leverage), decided on spot() and on spot(), vol(): the difference
+//         of the two prices on the same Sobol points, and its error. Both
+//         are lower bounds: the larger is the better rule.
 
 #include "quantModeling/engines/mc/lsm.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
@@ -22,9 +29,11 @@
 #include "quantModeling/market/valuation_context.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "quantModeling/utils/philox.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -231,6 +240,59 @@ namespace
         }
         return 0;
     }
+
+    int regressors(int paths, int seeds)
+    {
+        ThreadPool pool;
+        pool.start(7);
+        std::printf("%-9s %-7s %-6s %4s %12s %10s %10s\n", "product", "model", "strike", "seed", "spot", "vol - spot",
+                    "se");
+        for (const std::string product : {"chooser", "compound"})
+            for (const std::string name : {"heston", "slv"})
+                for (const char *strike : {"0.9", "1.0", "1.1"})
+                    for (int seed = 1; seed <= seeds; ++seed)
+                    {
+                        scripting::ScriptModelSpec spec = model_spec(name);
+                        spec.max_dt = 1.0 / 252.0;
+                        spec.variance_scheme = mc::VarianceScheme::QE;
+                        spec.heston = HestonParams{0.05592444, 3.27534265, 0.05943444, 1.19057180, -0.75353287};
+                        if (name == "slv")
+                        {
+                            spec.K_grid = {50, 75, 100, 125, 175};
+                            spec.T_grid = {0.25, 0.5, 1.0, 2.0};
+                            for (const double k : spec.K_grid)
+                                spec.leverage_flat.insert(spec.leverage_flat.end(), 4, 1.0 + 0.4 * (100.0 - k) / 100.0);
+                        }
+                        const std::string script =
+                            replace(library(product + ".qms"), "strike = 1.0\n", std::string("strike = ") + strike + "\n");
+                        const auto price = [&](const std::string &source)
+                        {
+                            ScriptedProduct<Real> p(source, ctx());
+                            auto model = scripting::make_script_model<Real>(spec);
+                            fit_exercise_policy(p, *model, 0, static_cast<std::uint64_t>(seed), {}, &pool);
+                            PricingSettings s;
+                            s.mc_paths = paths;
+                            s.mc_seed = seed;
+                            s.mc_sampler = SamplerKind::Sobol;
+                            s.mc_device = ComputeDevice::Cpu;
+                            return simulate_script(p, *model, s, &pool);
+                        };
+                        const std::string alone = "exercise(spot())", both = "exercise(spot(), vol())";
+                        const bool has_vol = script.find(alone) == std::string::npos;
+                        const auto a = price(has_vol ? replace(script, both, alone) : script);
+                        const auto b = price(has_vol ? script : replace(script, alone, both));
+                        const std::size_t B = a.replicates.size();
+                        double mean = 0.0, sq = 0.0;
+                        for (std::size_t r = 0; r < B; ++r)
+                            mean += (b.replicates[r] - a.replicates[r]) / static_cast<double>(B);
+                        for (std::size_t r = 0; r < B; ++r)
+                            sq += std::pow(b.replicates[r] - a.replicates[r] - mean, 2);
+                        std::printf("%-9s %-7s %-6s %4d %12.5f %10.5f %10.5f\n", product.c_str(), name.c_str(), strike,
+                                    seed, a.npv(), mean, std::sqrt(sq / static_cast<double>(B * (B - 1))));
+                        std::fflush(stdout);
+                    }
+        return 0;
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -241,6 +303,8 @@ int main(int argc, char **argv)
                      argc > 4 ? std::atoi(argv[4]) != 0 : true);
     if (mode == "prices")
         return prices(argc > 2 ? std::atoi(argv[2]) : 2000, argc > 3 ? std::atoi(argv[3]) : 2000);
-    std::fprintf(stderr, "usage: qm_lsm_pilot_bench pilot|prices ...\n");
+    if (mode == "regressors")
+        return regressors(argc > 2 ? std::atoi(argv[2]) : 262144, argc > 3 ? std::atoi(argv[3]) : 3);
+    std::fprintf(stderr, "usage: qm_lsm_pilot_bench pilot|prices|regressors ...\n");
     return 2;
 }
