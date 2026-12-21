@@ -17,6 +17,9 @@
 // QM_LSM_THREADS (default 4): the threads of the pilot and the CPU pricing.
 // QM_LSM_FIT_ONLY=1: time the fits and price nothing. QM_LSM_GROUPS=1: also
 // fit the groups' rules of the greeks' errors, as a page request does.
+// QM_LSM_MODEL=slv: SLV, a skewed leverage on that Heston (default heston).
+// QM_LSM_CONTROL=0: the regressions without their martingale control.
+// QM_LSM_STRIKE (default 1): the strike over the spot.
 // QM_LSM_VOL_ONLY=1: skip the rows of the spot alone.
 
 #include "quantModeling/engines/mc/lsm.hpp"
@@ -51,6 +54,7 @@ namespace
         return ValuationContext{kToday};
     }
 
+    /// QM_LSM_MODEL=slv: the same Heston under a skewed leverage.
     scripting::ScriptModelSpec heston()
     {
         scripting::ScriptModelSpec s;
@@ -61,7 +65,23 @@ namespace
         s.max_dt = 1.0 / 252.0; // the page's: daily steps, the variance by QE
         s.variance_scheme = mc::VarianceScheme::QE;
         s.heston = HestonParams{0.05592444, 3.27534265, 0.05943444, 1.19057180, -0.75353287};
+        const char *model = std::getenv("QM_LSM_MODEL");
+        if (model && std::string(model) == "slv")
+        {
+            s.model = "slv";
+            s.max_dt = 1.0 / 504.0; // the page's SLV steps (#432)
+            s.K_grid = {0.5 * kSpot, 0.75 * kSpot, kSpot, 1.25 * kSpot, 1.75 * kSpot};
+            s.T_grid = {0.25, 0.5, 1.0, 2.0};
+            for (const double k : s.K_grid)
+                s.leverage_flat.insert(s.leverage_flat.end(), s.T_grid.size(), 1.0 + 0.4 * (1.0 - k / kSpot));
+        }
         return s;
+    }
+
+    double strike()
+    {
+        const char *env = std::getenv("QM_LSM_STRIKE");
+        return kSpot * (env ? std::atof(env) : 1.0);
     }
 
     std::string put(const std::string &tenor, const std::string &regressors)
@@ -79,11 +99,11 @@ namespace
             s << "schedule(2026-12-16, 2027-12-11, " << tenor << ", US, F)\n";
             if (!prelude.empty())
                 s << prelude << "\n";
-            s << "    if spot() < " << kSpot
-              << " and exercise(" << regressors << ") then\n        pays " << kSpot
+            s << "    if spot() < " << strike()
+              << " and exercise(" << regressors << ") then\n        pays " << strike()
               << " - spot()\n        done = 1\n    endIf\n";
         }
-        s << kExpiry << "\n    if done = 0 then\n        pays max(" << kSpot << " - spot(), 0)\n    endIf\n";
+        s << kExpiry << "\n    if done = 0 then\n        pays max(" << strike() << " - spot(), 0)\n    endIf\n";
         return s.str();
     }
 
@@ -93,10 +113,10 @@ namespace
         return env ? std::max(1, std::atoi(env)) : 4;
     }
 
-    bool flag(const char *name)
+    bool flag(const char *name, bool otherwise = false)
     {
         const char *env = std::getenv(name);
-        return env && std::atoi(env) != 0;
+        return env ? std::atoi(env) != 0 : otherwise;
     }
 
     std::vector<int> list(const char *text)
@@ -135,10 +155,12 @@ int main(int argc, char **argv)
     const auto reference = [&](const std::string &tenor, int nx, int nv, int nt)
     {
         PdeStochVolInput in;
-        const HestonParams h = heston().heston;
+        const scripting::ScriptModelSpec spec = heston();
+        const HestonParams h = spec.heston;
+        in.lev_K_grid = spec.K_grid, in.lev_T_grid = spec.T_grid, in.leverage_flat = spec.leverage_flat;
         in.v0 = h.v0, in.kappa = h.kappa, in.theta = h.theta, in.xi = h.xi, in.rho = h.rho;
         in.x_steps = nx, in.v_steps = nv, in.t_steps = nt;
-        in.product.spot = in.product.strike = kSpot;
+        in.product.spot = kSpot, in.product.strike = strike();
         in.product.rate = kRate, in.product.dividend = kDividend;
         in.product.is_call = false;
         in.product.compute_greeks = false;
@@ -191,6 +213,7 @@ int main(int argc, char **argv)
             LsmSettings ls;
             ls.degree = degrees.front();
             ls.pilot_paths = pilots.front();
+            ls.martingale_control = flag("QM_LSM_CONTROL", true);
             fit_exercise_policy(product, *model, paths, 1, ls, &pool);
             LsmDualSettings ds;
             ds.outer_paths = d.at(0);
@@ -230,6 +253,7 @@ int main(int argc, char **argv)
                         LsmSettings ls;
                         ls.degree = degree;
                         ls.pilot_paths = pilot;
+                        ls.martingale_control = flag("QM_LSM_CONTROL", true);
                         const std::clock_t start = std::clock(); // CPU seconds, every thread's
                         const auto wall_start = std::chrono::steady_clock::now();
                         std::vector<scripting::ExercisePolicy> groups;

@@ -269,64 +269,112 @@ namespace quantModeling::scripting
         constexpr std::size_t kLanes = 8;
         static_assert(kLeaf % kLanes == 0);
 
-        /// x . y over a leaf, in kLanes partial sums the compiler keeps in
-        /// vector registers without being allowed to reassociate anything.
-        double leaf_dot(const double *__restrict x, const double *__restrict y)
+        // The leaf's loops are compiled twice, for the baseline ISA and for
+        // AVX2, picked at load time: the same operations on the same kLanes
+        // partial sums, without FMA, hence the same bits on both. Not under
+        // the sanitizers, whose runtime is not up yet when the pick is made.
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__) && !defined(__SANITIZE_ADDRESS__) && \
+    !defined(__SANITIZE_THREAD__) && defined(__gnu_linux__)
+#define QM_LEAF_CLONES __attribute__((target_clones("avx2", "default")))
+#else
+#define QM_LEAF_CLONES
+#endif
+
+        /// kLanes partial sums, added in one order.
+        inline double sum_lanes(const double *lane)
         {
-            double lane[kLanes] = {};
-            for (std::size_t r = 0; r < kLeaf; r += kLanes)
-                for (std::size_t l = 0; l < kLanes; ++l)
-                    lane[l] += x[r + l] * y[r + l];
             return ((lane[0] + lane[4]) + (lane[2] + lane[6])) + ((lane[1] + lane[5]) + (lane[3] + lane[7]));
         }
 
         /// Folds a leaf of kLeaf rows (columns of kLeaf, zeros below its
         /// last row) into the k x k upper triangle R (by columns): R
         /// becomes the triangle of [R; leaf], the leaf is destroyed. The
-        /// reflection of column j touches row j of R and the leaf alone.
-        void fold_leaf(double *__restrict R, double *__restrict leaf, std::size_t k)
+        /// reflection of column j, H = I - tau v v' with v = (1, leaf_j /
+        /// pivot), touches row j of R and the leaf alone.
+        ///
+        /// Column by column, each through all the reflections before it: one
+        /// pass over the leaf's rows subtracts a reflection and takes the
+        /// product the next one needs.
+        QM_LEAF_CLONES
+        void fold_leaf(double *__restrict R, double *__restrict leaf, std::size_t k, double *__restrict pivot,
+                       double *__restrict tau)
         {
-            for (std::size_t j = 0; j < k; ++j)
+            for (std::size_t c = 0; c < k; ++c)
             {
-                double *__restrict v = leaf + j * kLeaf;
-                const double below = leaf_dot(v, v);
-                if (below == 0.0)
-                    continue; // nothing to eliminate
-                double &diagonal = R[j * k + j];
-                const double alpha = diagonal;
-                const double norm = std::sqrt(alpha * alpha + below);
+                double *__restrict y = leaf + c * kLeaf;
+                double *__restrict top = R + c * k;
+                // The product with the first reflection, or the column's own
+                // square when there is none.
+                double lane[kLanes] = {};
+                const double *__restrict v0 = leaf;
+                for (std::size_t r = 0; r < kLeaf; r += kLanes)
+                    for (std::size_t l = 0; l < kLanes; ++l)
+                        lane[l] += v0[r + l] * y[r + l];
+                double product = sum_lanes(lane);
+                for (std::size_t j = 0; j < c; ++j)
+                {
+                    const double w = tau[j] * (top[j] + product / pivot[j]);
+                    top[j] -= w;
+                    const double a = w / pivot[j];
+                    const double *__restrict v = leaf + j * kLeaf;
+                    double next[kLanes] = {};
+                    if (j + 1 < c)
+                    {
+                        const double *__restrict u = v + kLeaf;
+                        for (std::size_t r = 0; r < kLeaf; r += kLanes)
+                            for (std::size_t l = 0; l < kLanes; ++l)
+                            {
+                                const double x = y[r + l] - a * v[r + l];
+                                y[r + l] = x;
+                                next[l] += u[r + l] * x;
+                            }
+                    }
+                    else
+                        for (std::size_t r = 0; r < kLeaf; r += kLanes)
+                            for (std::size_t l = 0; l < kLanes; ++l)
+                            {
+                                const double x = y[r + l] - a * v[r + l];
+                                y[r + l] = x;
+                                next[l] += x * x;
+                            }
+                    product = sum_lanes(next);
+                }
+                // Column c's own reflection, from what is left of it.
+                if (product == 0.0)
+                {
+                    tau[c] = 0.0; // nothing to eliminate
+                    pivot[c] = 1.0;
+                    continue;
+                }
+                const double alpha = top[c];
+                const double norm = std::sqrt(alpha * alpha + product);
                 // Reflected to the side opposite to alpha: no cancellation.
                 const double beta = alpha > 0.0 ? -norm : norm;
-                const double pivot = alpha - beta;
-                // H = I - tau v v', v = (1, leaf_j / pivot): the leaf's
-                // column stays unscaled, the factors carry its scale.
-                const double tau = -pivot / beta;
-                diagonal = beta;
-                for (std::size_t c = j + 1; c < k; ++c)
-                {
-                    double *__restrict y = leaf + c * kLeaf;
-                    double &top = R[c * k + j];
-                    const double w = tau * (top + leaf_dot(v, y) / pivot);
-                    top -= w;
-                    const double a = w / pivot;
-                    for (std::size_t r = 0; r < kLeaf; ++r)
-                        y[r] -= a * v[r];
-                }
+                pivot[c] = alpha - beta;
+                tau[c] = -pivot[c] / beta;
+                top[c] = beta;
             }
         }
     } // namespace
 
-    void BlockedExerciseRegression::Block::reset(std::size_t n, std::size_t capacity)
+    void BlockedExerciseRegression::Block::reset(std::size_t n, std::size_t capacity, std::size_t n_controls)
     {
         rows = 0;
         stride = capacity;
         regressors.resize(n * capacity);
         targets.resize(capacity);
         gains.resize(capacity);
+        controls.resize(n_controls * capacity);
     }
 
-    BlockedExerciseRegression::BlockedExerciseRegression(std::size_t n, int degree)
+    BlockedExerciseRegression::BlockedExerciseRegression(std::size_t n, int degree, std::size_t n_controls,
+                                                         int control_degree)
+        : n_controls_(n_controls)
     {
+        if (control_degree > degree)
+            throw InvalidInput("exercise regression: a control's degree cannot exceed the basis's");
+        // monomials() goes by total degree: the first ones of the basis.
+        control_terms_ = n_controls > 0 ? monomials(n, control_degree).size() : 0;
         fit_.degree = degree;
         fit_.terms = monomials(n, degree);
         // basis() multiplies by the last factor last: a monomial is the one
@@ -410,11 +458,10 @@ namespace quantModeling::scripting
         }
     }
 
-    void BlockedExerciseRegression::leaf(const Block &block, std::size_t first, std::size_t count, double *phi) const
+    void BlockedExerciseRegression::leaf(const Block &block, std::size_t first, std::size_t count, double *phi,
+                                         double *z) const
     {
         const std::size_t n = fit_.mean.size(), T = fit_.terms.size();
-        // z after the T + 1 columns of [Phi | y].
-        double *z = phi + (T + 1) * kLeaf;
         for (std::size_t i = 0; i < n; ++i)
         {
             const double *x = block.regressors.data() + i * block.stride + first;
@@ -437,32 +484,45 @@ namespace quantModeling::scripting
 
     void BlockedExerciseRegression::reduce(Block &block) const
     {
-        const std::size_t T = fit_.terms.size(), k = T + 1;
+        const std::size_t T = fit_.terms.size(), k = columns() + 1;
         block.triangle.assign(k * k, 0.0);
+        std::vector<double> pivot(k), tau(k);
         block.leaf_storage.resize((k + fit_.mean.size()) * kLeaf);
         double *phi = block.leaf_storage.data();
         for (std::size_t first = 0; first < block.rows; first += kLeaf)
         {
             const std::size_t count = std::min(kLeaf, block.rows - first);
-            leaf(block, first, count, phi);
-            double *y = phi + T * kLeaf;
+            leaf(block, first, count, phi, phi + k * kLeaf);
+            for (std::size_t c = 0; c < n_controls_; ++c)
+            {
+                const double *control = block.controls.data() + c * block.stride + first;
+                for (std::size_t t = 0; t < control_terms_; ++t)
+                {
+                    const double *__restrict from = phi + t * kLeaf;
+                    double *__restrict to = phi + (T + c * control_terms_ + t) * kLeaf;
+                    for (std::size_t r = 0; r < count; ++r)
+                        to[r] = control[r] * from[r];
+                    std::fill(to + count, to + kLeaf, 0.0);
+                }
+            }
+            double *y = phi + (k - 1) * kLeaf;
             std::copy_n(block.targets.data() + first, count, y);
             std::fill(y + count, y + kLeaf, 0.0);
-            fold_leaf(block.triangle.data(), phi, k);
+            fold_leaf(block.triangle.data(), phi, k, pivot.data(), tau.data());
         }
     }
 
     void BlockedExerciseRegression::solve(const std::vector<Block> &blocks)
     {
-        const std::size_t T = fit_.terms.size(), k = T + 1;
-        std::vector<double> R(k * k, 0.0), rows(k * kLeaf);
+        const std::size_t T = fit_.terms.size(), k = columns() + 1;
+        std::vector<double> R(k * k, 0.0), rows(k * kLeaf), pivot(k), tau(k);
         // The triangles folded in block order, as many at a time as a leaf
         // holds (their rows below the diagonal are zero).
         std::size_t filled = 0;
         std::fill(rows.begin(), rows.end(), 0.0);
         const auto fold = [&]
         {
-            fold_leaf(R.data(), rows.data(), k);
+            fold_leaf(R.data(), rows.data(), k, pivot.data(), tau.data());
             std::fill(rows.begin(), rows.end(), 0.0);
             filled = 0;
         };
@@ -482,21 +542,22 @@ namespace quantModeling::scripting
             fold();
         const Eigen::Map<const Eigen::MatrixXd> folded(R.data(), static_cast<Eigen::Index>(k),
                                                        static_cast<Eigen::Index>(k));
-        const auto t = static_cast<Eigen::Index>(T);
+        const auto t = static_cast<Eigen::Index>(k - 1);
         const Eigen::MatrixXd A = folded.topLeftCorner(t, t);
         const Eigen::VectorXd b = folded.col(t).head(t);
         scripting::solve(A, b, fit_);
+        fit_.beta.resize(T); // the controls have done their work
     }
 
     void BlockedExerciseRegression::gains(Block &block) const
     {
         const std::size_t T = fit_.terms.size();
-        block.leaf_storage.resize((T + 1 + fit_.mean.size()) * kLeaf);
+        block.leaf_storage.resize((T + fit_.mean.size()) * kLeaf);
         double *phi = block.leaf_storage.data();
         for (std::size_t first = 0; first < block.rows; first += kLeaf)
         {
             const std::size_t count = std::min(kLeaf, block.rows - first);
-            leaf(block, first, count, phi);
+            leaf(block, first, count, phi, phi + T * kLeaf);
             double *__restrict g = block.gains.data() + first;
             std::fill(g, g + count, 0.0);
             for (std::size_t t = 0; t < T; ++t)

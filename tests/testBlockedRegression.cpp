@@ -5,7 +5,6 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/scripting/exercise.hpp"
-#include "quantModeling/utils/philox.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -179,5 +178,50 @@ namespace quantModeling
         none[0].reset(2, 3);
         none[1].reset(2, 3);
         EXPECT_THROW(fit(none, 2, 4), InvalidInput);
+    }
+
+    /// A control beside the basis (issue #782): noise it explains, by a
+    /// coefficient that moves with the regressors, leaves the fit; the
+    /// basis's coefficients are those of the targets without it.
+    TEST(BlockedRegression, AControlTakesOutTheNoiseItExplains)
+    {
+        const std::size_t m = 6000, rows = 1024;
+        Data d = sample(m, 2);
+        const auto clean = scripting::fit_exercise_regression(d.rows.data(), m, 2, d.targets.data(), 4);
+        std::mt19937_64 gen(5);
+        std::normal_distribution<double> z;
+        std::vector<double> control(m);
+        Data noisy = d;
+        for (std::size_t p = 0; p < m; ++p)
+        {
+            control[p] = z(gen);
+            const double x = d.rows[2 * p], v = d.rows[2 * p + 1];
+            // The clean targets' own noise is left out: what is fitted is
+            // then exactly the basis and the control.
+            noisy.targets[p] = clean.gain(&d.rows[2 * p], 2) + control[p] * (2.0 - 3.0 * x + v * x);
+        }
+        const auto fitted = [&](std::size_t n_controls)
+        {
+            std::vector<Block> blocks = cut(noisy, rows);
+            for (std::size_t b = 0; b < blocks.size(); ++b)
+            {
+                blocks[b].controls.assign(n_controls * rows, 0.0);
+                for (std::size_t r = 0; n_controls > 0 && r < blocks[b].rows; ++r)
+                    blocks[b].controls[r] = control[b * rows + r];
+            }
+            BlockedExerciseRegression r(2, 4, n_controls, 2);
+            EXPECT_EQ(r.columns(), 15u + 6u * n_controls);
+            for (Block &b : blocks)
+                r.moments(b);
+            r.standardise(blocks);
+            for (Block &b : blocks)
+                r.reduce(b);
+            r.solve(blocks);
+            EXPECT_EQ(r.regression().beta.size(), 15u);
+            return largest_gap(d, clean, r.regression());
+        };
+        EXPECT_LT(fitted(1), 1e-10);
+        EXPECT_GT(fitted(0), 1e-2) << "the noise is too small for the test to prove anything";
+        EXPECT_THROW(BlockedExerciseRegression(2, 1, 1, 2), InvalidInput);
     }
 } // namespace quantModeling

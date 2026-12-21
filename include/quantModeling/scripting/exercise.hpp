@@ -98,6 +98,13 @@ namespace quantModeling::scripting
      * number of threads as long as the cut is fixed. moments(), reduce() and
      * gains() only read the object: blocks may run concurrently, each with
      * its own Block.
+     *
+     * Control variates of the targets (`n_controls` columns a block): values
+     * whose expectation given the regressors is zero. Each one enters the
+     * least squares times every monomial up to `control_degree`, so its
+     * coefficient may move with the state, and is then forgotten: the
+     * basis's coefficients keep their expectation and lose the part of the
+     * noise the controls explain (Rasmussen 2005, see engines/mc/lsm.hpp).
      */
     class BlockedExerciseRegression
     {
@@ -111,17 +118,22 @@ namespace quantModeling::scripting
             std::size_t rows = 0, stride = 0;
             std::vector<double> regressors; ///< n columns of `stride`
             std::vector<double> targets;    ///< `rows` of them
+            std::vector<double> controls;   ///< n_controls columns of `stride`
             std::vector<double> gains;      ///< the fitted values (gains())
             // Of each regressor: mean, sum of squares about it, range.
             std::vector<double> mean, squares, lo, hi;
-            std::vector<double> triangle;     ///< [R | Q'y], (T + 1) x (T + 1), by columns
+            std::vector<double> triangle;     ///< [R | Q'y], square, by columns
             std::vector<double> leaf_storage; ///< scratch
 
             /// Room for `capacity` rows of n regressors, and no row.
-            void reset(std::size_t n, std::size_t capacity);
+            void reset(std::size_t n, std::size_t capacity, std::size_t n_controls = 0);
         };
 
-        BlockedExerciseRegression(std::size_t n, int degree);
+        /// `control_degree` at most `degree`.
+        BlockedExerciseRegression(std::size_t n, int degree, std::size_t n_controls = 0, int control_degree = 0);
+
+        /// The columns of the least squares: monomials, then controls.
+        std::size_t columns() const { return fit_.terms.size() + n_controls_ * control_terms_; }
 
         /// The block's moments and range, from its rows.
         void moments(Block &block) const;
@@ -140,10 +152,13 @@ namespace quantModeling::scripting
         const ExerciseRegression &regression() const { return fit_; }
 
       private:
-        /// Phi on rows [first, first + count) into `phi`, columns of kLeafRows.
-        void leaf(const Block &block, std::size_t first, std::size_t count, double *phi) const;
+        /// Phi on rows [first, first + count) into `phi`, columns of kLeafRows,
+        /// the standardised regressors into `z`.
+        void leaf(const Block &block, std::size_t first, std::size_t count, double *phi, double *z) const;
 
         ExerciseRegression fit_;
+        std::size_t n_controls_ = 0;
+        std::size_t control_terms_ = 0; ///< a control's monomials: the first ones of the basis
         /// Monomial t = monomial parent_[t] times regressor factor_[t].
         std::vector<std::size_t> parent_, factor_;
     };

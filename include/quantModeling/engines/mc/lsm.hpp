@@ -33,23 +33,47 @@ namespace quantModeling
         int degree = 0;
 
         /// A rule that reads vol() where the volatility is a state of its own
-        /// (issue #691, WP 16 §16) learns a boundary in two variables, not
-        /// one: a higher degree lowers the projection's error and calls for
-        /// more pilot paths, or the regression's noise takes the gain back
-        /// (Feng & Oosterlee 2014, arXiv 1412.3623, §3.3; for polynomials
-        /// the paths needed grow exponentially in the degree, Glasserman &
-        /// Yu 2004, as quoted by Zhou et al. 2021, arXiv 2106.02263).
-        /// Measured by qm_lsm_vol_bench on SPY's put (WP 16 §16): at 20 000
-        /// paths degree 4 gains nothing on 3, at 50 000 a little (premium 2.84
-        /// against 2.81, 3.06 for the PDE). 100 000 would add 0.07 for 18
-        /// CPU seconds of pilot instead of 9, on the two cores production
-        /// has. The page's price and greeks runs share one fit.
-        static constexpr int kVolDegree = 4;
-        static constexpr int kVolPilotPaths = 50000;
+        /// (issues #691 and #782, WP 16 §16) learns a boundary in two
+        /// variables, not one: a higher degree lowers the projection's error
+        /// and calls for more pilot paths, or the regression's noise takes
+        /// the gain back (Feng & Oosterlee 2014, arXiv 1412.3623, §3.3; for
+        /// polynomials the paths needed grow exponentially in the degree,
+        /// Glasserman & Yu 2004, as quoted by Zhou et al. 2021, arXiv
+        /// 2106.02263). Measured by qm_lsm_vol_bench on SPY's put, premium
+        /// 3.04 (weekly) and 3.06 (daily) for the PDE: degree 4 on 50 000
+        /// paths left 0.20 and 0.22 of it, degree 6 on 55 000 with the
+        /// control (martingale_control) a third of that. On production's
+        /// two cores the fit takes the time the 50 000 took before its
+        /// regressions were cut in blocks.
+        static constexpr int kVolDegree = 6;
+        static constexpr int kVolPilotPaths = 55000;
+        /// Such a rule's degree at a date is the largest whose least squares
+        /// has this many in-the-money rows a column: far from the money the
+        /// first dates have a few hundred, and a full basis fits their noise
+        /// (put struck at 70 %, daily: premium 0.09 without it, 0.23 with it,
+        /// 0.30 for the PDE; the same from 10 to 200 rows).
+        static constexpr std::size_t kVolRowsPerColumn = 50;
 
         /// The disjoint parts of the pilot the rule is also fitted on, to
         /// measure what its own noise does to the greeks (issue #790).
         static constexpr std::size_t kErrorGroups = 8;
+
+        /**
+         * The deflated spot as a control variate of the regressions, where
+         * the rule reads a stochastic volatility (issue #782; Rasmussen,
+         * "Control Variates for Monte Carlo Valuation of American Options",
+         * J. Comput. Finance 9(1), 2005). M(t) = S(t) / (N(t) E[S(t) / N(t)])
+         * is a martingale, so M(tau) - M(e), tau where the path stops under
+         * the rule of the later dates, has mean zero given the state at e
+         * (optional sampling): regressed beside the basis, it takes out of
+         * the gain what the spot's own moves explain, and the rule is fitted
+         * as by several times more paths. The price stays the value of a
+         * rule on independent paths, hence a lower bound.
+         */
+        bool martingale_control = true;
+        /// The control's coefficient is a polynomial of this degree in the
+        /// regressors (a delta moves with the state).
+        static constexpr int kControlDegree = 2;
 
         /// Pilot paths of one block of the backward induction. A constant, not
         /// a share of the threads: the blocks are where the regression's sums
@@ -149,6 +173,20 @@ namespace quantModeling
         // The regressors' count is the script's, known from the first path
         // that reached a date; every path's must be the same.
         std::size_t n = 0;
+        // The deflated spot over its mean at every date, [e P + p], when the
+        // model keeps it a martingale there: the regressions' control
+        // (LsmSettings::martingale_control). A knock-out conditions the step
+        // into its date, whose spot is then not the model's (as in
+        // mc::choose_spot_controls).
+        std::vector<double> spot_mean(n_events, 0.0);
+        bool control = settings.martingale_control && on_stochastic_vol && model.n_underlyings() == 1;
+        for (std::size_t e = 0; e < n_events && control; ++e)
+        {
+            control = model.deflated_spot_mean(0, product.timeline()[e], spot_mean[e]) && spot_mean[e] > 0.0;
+            for (const StepMonitor &m : product.defline()[e].monitors)
+                control = control && m.kind != StepQuantity::KnockOut;
+        }
+        const std::unique_ptr<double[]> martingale(control ? new double[n_events * P] : nullptr);
         std::once_flag sized;
 
         // Each pilot path p: Philox on a stream the pricing never draws (the
@@ -175,6 +213,7 @@ namespace quantModeling
                           // date: one path alone writes to every date's row.
                           constexpr std::size_t kTogether = 64;
                           std::vector<ExercisePilotPath> out(kTogether);
+                          std::vector<double> moved(control ? n_events * kTogether : 0);
                           for (std::size_t from = first; from < last; from += kTogether)
                           {
                               const std::size_t count = std::min(kTogether, last - from);
@@ -187,6 +226,8 @@ namespace quantModeling
                                   m->generate_path(std::span<const double>(gauss.data(), dim), path);
                                   out[b] = product.exercise_pilot(path, *state);
                                   never[from + b] = out[b].never;
+                                  for (std::size_t e = 0; control && e < n_events; ++e)
+                                      moved[e * kTogether + b] = path[e].spots[0] / (path[e].numeraire * spot_mean[e]);
                                   if (out[b].opportunities.empty())
                                       continue;
                                   std::call_once(sized,
@@ -198,6 +239,8 @@ namespace quantModeling
                                   if (out[b].n_regressors != n)
                                       throw InvalidInput("exercise(): the number of regressors changed between two dates");
                               }
+                              for (std::size_t e = 0; control && e < n_events; ++e)
+                                  std::copy_n(moved.data() + e * kTogether, count, martingale.get() + e * P + from);
                               // A path's opportunities are in date order.
                               for (std::size_t e = 0; e < n_events; ++e)
                                   for (std::size_t b = 0; b < count; ++b)
@@ -223,7 +266,12 @@ namespace quantModeling
                                                                          : 2;
         report.degree = degree;
 
-        const std::size_t n_basis = scripting::monomials(report.regressors, degree).size();
+        const std::size_t n_controls = control ? 1 : 0;
+        // A date's least squares, empty.
+        const auto regression_of = [&](int d)
+        { return scripting::BlockedExerciseRegression(n, d, n_controls, std::min(d, LsmSettings::kControlDegree)); };
+        const std::size_t n_columns = regression_of(degree).columns();
+        const std::vector<std::vector<int>> terms = scripting::monomials(n, degree);
         // The induction on one pilot path in `stride`, from `offset` on (1, 0:
         // all of them), by blocks of kInductionBlock of those paths: the
         // regression is reduced block by block and folded in block order
@@ -263,18 +311,23 @@ namespace quantModeling
             for (std::size_t b = 0; b < n_blocks; ++b)
             {
                 const std::size_t size = std::min(LsmSettings::kInductionBlock, paths - b * LsmSettings::kInductionBlock);
-                blocks[b].reset(n, size);
+                blocks[b].reset(n, size, n_controls);
                 members[b].path.resize(size);
             }
             std::vector<double> Y(paths);
             for (std::size_t k = 0; k < paths; ++k)
                 Y[k] = never[offset + k * stride];
+            // The control where each path stops: the last date, until the rule
+            // exercises it.
+            std::vector<double> stopped(control ? paths : 0);
+            for (std::size_t k = 0; k < stopped.size(); ++k)
+                stopped[k] = martingale[(n_events - 1) * P + offset + k * stride];
             for (std::size_t e = n_events; e-- > 0;)
             {
                 const char *here = reached.data() + e * P;
                 const double *exercised_at = exercised_value.get() + e * P;
                 const double *regressors = regressor_value.get() + e * P * n;
-                Regression regression(n, degree);
+                Regression regression = regression_of(degree);
                 // "In the money" (Longstaff & Schwartz), for any script:
                 // exercising now changes the path's value. Where it does not,
                 // the gain is never - Y, <= 0 for the holder (continuing under
@@ -316,6 +369,8 @@ namespace quantModeling
                         const std::size_t row = block.rows++;
                         mine.path[row] = static_cast<std::uint32_t>(k);
                         block.targets[row] = ex - Y[k];
+                        if (control)
+                            block.controls[row] = stopped[k] - martingale[e * P + p];
                         for (std::size_t i = 0; i < n; ++i)
                             block.regressors[i * block.stride + row] = x[i];
                     }
@@ -328,7 +383,14 @@ namespace quantModeling
                     count += m.reached, in_money += m.in_money;
                 if (count == 0)
                     continue;
-                const bool restrict = in_money >= 2 * n_basis && in_money < count;
+                // A date few paths reach in the money takes a lower degree.
+                std::size_t columns = n_columns;
+                for (int d = degree; on_stochastic_vol && d > 1 && in_money < LsmSettings::kVolRowsPerColumn * columns;)
+                {
+                    regression = regression_of(--d);
+                    columns = regression.columns();
+                }
+                const bool restrict = in_money >= 2 * columns && in_money < count;
                 if (!restrict && in_money < count)
                     each_block([&](std::size_t b)
                                { gather(b, true); });
@@ -350,10 +412,20 @@ namespace quantModeling
                             {
                                 const std::size_t k = mine.path[row];
                                 Y[k] = exercised_at[offset + k * stride];
+                                if (control)
+                                    stopped[k] = martingale[e * P + offset + k * stride];
                                 ++mine.exercised;
                             }
                     });
                 scripting::ExerciseRegression reg = regression.regression();
+                if (reg.degree < degree)
+                {
+                    // One set of monomials for every date, as the compiled
+                    // scripts read them: the others weigh nothing.
+                    reg.degree = degree;
+                    reg.terms = terms;
+                    reg.beta.resize(terms.size(), 0.0);
+                }
                 if (restrict)
                 {
                     // The box the rule may exercise in: the in-the-money paths'
