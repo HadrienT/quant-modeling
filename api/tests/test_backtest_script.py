@@ -665,6 +665,37 @@ def test_the_corpus_scripts_with_groups_run_or_are_refused_by_the_engine(
     assert ran
 
 
+def test_the_corpus_scripts_with_fundamentals_run_or_are_refused_by_the_engine(
+    filings, sectors
+):
+    """Acceptance of #734, fundamentals row: each script of the engine's corpus
+    that reads a filing (`value`, `profitability`, `market_equity`,
+    `fundamental()`) runs on the page, or is refused for another reason with
+    the engine's located error (a short leg: short selling is not offered)."""
+    import quantbacktest as qb
+
+    with_fundamentals = []
+    for c in qb.strategy_corpus():
+        checked = qb.validate_strategy(
+            c["script"], allow_short=True, allow_borrowing=True
+        )
+        if checked["ok"] and script.named_tables(json.loads(checked["canonical"]))[1]:
+            with_fundamentals.append(c)
+    assert with_fundamentals
+    ran = 0
+    for case in with_fundamentals:
+        checked = script.validate(case["script"])
+        if not checked["ok"]:
+            assert checked["errors"][0]["line"] > 0
+            assert case["allow_short"] or case["allow_borrowing"], case["sentence"]
+            continue
+        assert script.page_support(json.loads(checked["canonical"])) == []
+        r = run(script=case["script"])
+        assert "fundamentals" in r.data.fingerprints
+        ran += 1
+    assert ran
+
+
 def test_against_data_ingest_when_it_is_reachable():
     """Optional: the real tables, skipped without PGHOST (no database in CI)."""
     import os

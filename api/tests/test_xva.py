@@ -875,6 +875,47 @@ def test_a_scripted_trade_has_an_exposure_in_the_library():
     assert modelled["kva"] < 0
 
 
+def test_the_capital_takes_each_paths_moneyness():
+    """#154 B5: a European swaption's supervisory delta is read at each path's
+    forward swap rate, and past its expiry it is gone where it ended out of the
+    money. A Bermudan with one exercise date is the same option, but keeps
+    today's moneyness and is carried as its swap on every path: after the
+    expiry its EAD is the higher one."""
+    import quantmodeling as qm
+
+    times = [1.0, 2.0, 5.0, 10.0]
+    dfs = [math.exp(-0.04 * t) for t in times]
+    flat = ([10.0], [0.02])
+    option = {
+        "expiry": 1.0,
+        "tenor": 1.0,
+        "fixed_rate": 0.04,
+        "notional": 1_000_000,
+        "payer": True,
+    }
+
+    def capital(kind):
+        out = qm.xva_netting_set(
+            times,
+            dfs,
+            (0.03, 0.01),
+            [{"kind": kind, **option}],
+            flat,
+            flat,
+            paths=2000,
+            capital={"pd": 0.01},
+        )
+        return out["capital"]
+
+    european, bermudan = capital("swaption"), capital("bermudan")
+    assert european["ead_today"] == pytest.approx(bermudan["ead_today"], rel=1e-2)
+    assert all(math.isfinite(e) for e in european["expected_ead"])
+    after = [i for i, t in enumerate(european["times"]) if 1.0 + 1e-9 < t < 2.0 - 1e-9]
+    assert after
+    for i in after:
+        assert european["expected_ead"][i] < bermudan["expected_ead"][i]
+
+
 # ── Lot X6: wrong-way risk ───────────────────────────────────────────────────
 
 

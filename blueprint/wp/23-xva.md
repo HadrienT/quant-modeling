@@ -1607,10 +1607,13 @@ et `POST /api/xva/netting-set` ; tests dans `tests/testInitialMargin.cpp`,
   pondérée par les notionnels (CRE32.49), pas de plafond pour BA-CVA
   (MAR50.15), bermudan $S$ = première date d'exercice et $T$ = dernière
   (CRE52.32 tableau 1, CRE52.42).
-- **Approximations du capital**, toutes côté réglementaire : le delta
-  prudentiel d'une option garde la monnaie d'aujourd'hui ; passée sa dernière
-  date d'exercice elle est portée comme son swap sous-jacent ; ni capital de
-  marché des couvertures ni ratio de levier.
+- **Approximations du capital**, toutes côté réglementaire : ni capital de
+  marché des couvertures ni ratio de levier. Since #154 B5 the supervisory
+  delta of a European option is taken at each path's moneyness (the forward
+  swap rate under a swaption, the spot under an equity option), and past its
+  exercise date it is carried as its underlying only where it ended in the
+  money; a Bermudan keeps today's moneyness and, past its last exercise date,
+  is carried as its underlying swap.
 - **La PD.** Faute de taux de défaut historiques en base, l'API prend par
   défaut la PD **implicite du spread** de la notation (1,7 % pour BBB), bien
   au-dessus de ce qu'estimerait le système de notation d'une banque : le
@@ -2104,6 +2107,24 @@ contrepartie BBB financière : delta de taux 14 700, vega 25 200, spread
 117 100, **157 000 au total** — le spread de la contrepartie domine, comme
 attendu. Le BA-CVA du même swap vaut 100 600.
 
+**SA-CVA, FX and equity classes** (issue #173, `sa_cva::capital`). The
+foreign-exchange (MAR50.59 to 50.62) and equity (MAR50.70 to 50.73) delta and
+vega classes are in the library: one risk factor per bucket (a currency other
+than the reporting one; an equity bucket of Table 11), risk weights 11 % (FX
+delta), 100 % (FX vega), Table 12 (equity delta), 78 % / 100 % (equity vega,
+large caps / others), cross-bucket correlations 60 % (FX) and 15 / 45 / 75 /
+0 % (equity, MAR50.71). These two classes take eligible-hedge sensitivities:
+$WS_k = RW_k\,(s_k^{CVA} - s_k^{hdg})$ (MAR50.51, 50.52) and
+$K_b = \sqrt{WS_b^2 + R\,(WS_b^{hdg})^2}$ with $R = 0.01$ (MAR50.53), then
+$K = m_{CVA}\sqrt{\sum_b K_b^2 + \sum_{b\neq c}\gamma_{bc}S_bS_c}$ with $S_b$
+clamped to $[-K_b, K_b]$. The aggregation formulas are images in the corpus copy
+of MAR50 (only their prose is transcribed); the published formulas are used.
+Tests: `tests/testSaCvaFxEquity.cpp` (hand-worked cases, a perfect hedge leaves
+$\sqrt{R}$ of it, sign symmetry, homogeneity, order invariance, monotonicity).
+Not yet wired: the exposure engine does not produce the CVA's sensitivities to
+the FX spot and vol or to the equity spot and vol, so the API still reports
+`sa_cva_unavailable` for a two-currency or rate-plus-equity netting set.
+
 **Ce que la mesure a appris sur la tape.**
 
 - Le netting set n'a pas besoin de la valeur de chaque transaction : les flux
@@ -2418,6 +2439,24 @@ sur `/xva`. Les marquer chaque jour demande une calibration de Hull-White par
 date (une seconde chacune, sur tout l'historique) ; à faire avec un cache de
 calibrations par date si le besoin se confirme.
 
+*Update (#173, 2026-12-21).* Both are in the ledger now. The Bermudan was
+added in d56e981 (below). The rates scripts came with the script library
+(#313, lot b3, `portfolio_scripts.py`): a product of the library on the
+SOFR curve (swap, European or Bermudan swaption) is booked with its terms,
+marked each day under the day's Hull-White calibration, and enters its
+netting set's xVA as a scripted trade valued by regression
+(`portfolio_xva._script_trade`), its capital by the internal model. A
+script on a government curve is left out of the netting set (the engine
+simulates the SOFR curve), and said. Next to a second factor (a second
+currency or a share) the trades valued by regression, scripts and
+Bermudans, are left out and said; the rest of the netting set is still
+valued (`_without_regression`; before, the whole netting set was refused).
+Tests: `api/tests/test_portfolio_xva_scripts.py`. The
+library's swap fixes at the reset and pays at the end of each period, so
+its exposure runs to the last payment (#803,
+`test_portfolio_xva_library_rates.py`). Known limit: the library's
+swaptions are cash-settled, their exposure stops at exercise (#809).
+
 **Lot X13, ce qui est fait.** `POST /api/xva/portfolio` prend le registre, un
 netting set et le côté de la banque (sa notation, ses spreads de financement,
 son coût du capital) ; la notation, le secteur et le recouvrement de la
@@ -2562,9 +2601,11 @@ Limites, dites dans les avertissements de la réponse :
   calibration). Dans un netting set il est valorisé par régression (lot X4),
   donc sans sensibilités adjointes ni seconde devise.
 
-Restent ouverts : les scripts de taux dans le registre ; pour les actions,
+Restent ouverts (the rates scripts are in the ledger, see the update above) : pour les actions,
 plusieurs sous-jacents par netting set, les options non européennes et le
-smile entre options ; SA-CVA avec les classes change et action ; le côté euro
+smile entre options ; les sensibilités du CVA au change et aux actions qui
+alimenteraient les classes change et action du SA-CVA (le calcul du capital
+est fait, #173) ; le côté euro
 en cotations ; la marge initiale dans les sensibilités. (A day without a mark
 no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
 
@@ -2848,7 +2889,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A1 | Cible de régression moins bruitée : régresser la valeur estimée à la date suivante plutôt que tous les flux futurs, ou une variable de contrôle en forme fermée | c'est le bruit qui limite : 2 % d'écart sur l'EE à 20 000 chemins pilotes, d'où un pilote quatre fois plus gros que la simulation |
 | A2 | Borne supérieure duale de la règle d'exercice (Andersen-Broadie) | le biais du LSMC n'est borné que par le bas (4,942 pour 4,949 au réseau) |
 | A3 | État d'exercice du bermudan calculé une fois par chemin (`evaluate_path`) au lieu d'être recalculé à chaque date | **Done (2026-11-16)**: `HullWhiteBermudanValue::evaluate_path` finds the exercise date once a path, the same evaluations as `value()`/`cashflow()` (same bits, `ExposureRegression.ABermudansWholePathIsItsDateByDateValues`). A 1Y-into-9Y payer Bermudan, nine dates, 40 000 paths, one thread: 9.0–9.3 s → 3.9 s, of which most is now the pilot's fit (160 000 paths) |
-| A4 | Bermudan réglé en espèces ; régresseurs autres que l'état (taux swap résiduel) | couverture des produits ; qualité de la continuation |
+| A4 | Bermudan réglé en espèces ; régresseurs autres que l'état (taux swap résiduel) | couverture des produits ; qualité de la continuation. **First part done (2026-12-21)**: `BermudanSwaption::cash_settled` (key `cash_settled` of a `bermudan` trade in the `xva` binding; the API and the page do not send it yet). Zero-curve, physical-equivalent cash settlement: the codebase has no cash-settled European swaption to follow, so the cash paid on the exercise date is the swap's model value, not the par-yield annuity of the EUR convention; the lattice price is then the physical one. The exercise rule is fitted on the same targets as the physical one; on exercise the path receives that value as one cash flow and the trade is worth nothing afterwards, "identical exposure until the exercise date and then zero exposure thereafter" (Gregory 2020, §11.2.6 note 15). The cash flow's state slope (−G(e, T) per bond) feeds the differential pilot. `ExposureRegression.ACashSettledBermudanHasThePhysicalPriceAndNoExposureAfterExercise`: same paths, same option to the bit before exercise, cash = the physical swap's value at exercise, discounted payoffs equal within 4 standard errors, EE* never above the physical one date by date and zero after the last exercise date; `ACashSettledBermudansWholePathIsItsDateByDateValues` holds `evaluate_path` and the slope (central difference). Open: par-yield cash settlement, regressors other than the state |
 | A5 | Scripts : rendre l'état « exercé » de l'évaluateur visible comme régime automatique | aujourd'hui le script doit poser lui-même un drapeau, sinon son exposition après exercice est fausse |
 | A6 | Scripts : erreur Monte-Carlo de la valeur d'aujourd'hui ; `forward()` ; scripts actions (le modèle joint existe depuis le lot X14, pour les options européennes) | la valeur d'aujourd'hui d'un script est un prix simulé, sans son erreur. **First part done (2026-12-19)**: `FutureValue::value_today_error()`, `ExposurePaths::trade_values_today_error`, `value_today_error` of `/xva` per trade and for the netting set (the sum of the trades' errors, an upper bound: two scripts share their random numbers), shown as ± on the page. With `exercise()` it is the error of the price under the fitted rule. `ExposureScript.TodaysValueCarriesItsMonteCarloError` holds it to the dispersion over 24 seeds against the swap's closed form. Open: `forward()`, equity scripts |
 | A7 | Scripts : mémoire de la passe pilote (chemins × événements × variables) hors de la limite du moteur | un script long à sept variables et 200 000 chemins pilotes prend plusieurs centaines de Mo que le moteur ne compte pas. **Done (2026-12-19)**: `FutureValue::fit_memory(paths)` says what a trade's fit works in (a script's flows by date and variables by event, one date's sample and regression; `regression_memory()`), and `HullWhiteExposureEngine::simulate` holds the pilot's two matrices plus the largest fit to `memory_limit_bytes` before it draws the pilot (the trades are fitted one after the other, and the cube is allocated once the pilot is gone). Peak resident memory of five scripts at 20 000 pilot paths, counted / measured: 65 / 64, 67 / 68, 142 / 141, 111 / 116, 147 / 147 MiB; the pilot's matrices alone, the old count, 30 to 79 MiB. `ExposureScript.TheFitsMemoryCountsAgainstTheEnginesLimit` |
@@ -2861,9 +2902,9 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 |---|---|---|
 | B1 | DIM : régresser aussi la **dérive** du mouvement | **Done (2026-11-16, maintainer's decision)**: the move's conditional mean is regressed, then its residual's variance; IM = \|μ\| + z σ. Backtest on fresh paths (10Y payer + 5Y receiver, 20 000 paths): 0.86 % up / 1.02 % down over the profile (0.91 / 1.07 before). On a book under CSA with IM: expected IM +0.7 %, MVA −0.8 %, IM today unchanged |
 | B2 | DIM : cas dégénéré après le dernier fixing (mouvement tout en portage) | **Done (2026-11-16)**: with the drift in the margin, and the date's average residual variance standing in where the quadratic is not positive (13 % of the paths at the last quarter), the worst date after the last fixing is exceeded 1.08 % of the time (13 to 40 % before) |
-| B3 | DIM dans la mesure historique du rapport (PFE sous marge initiale) | le modèle s'y applique déjà (`DynamicInitialMargin::margin`), le rapport ne le fait pas |
+| B3 | DIM dans la mesure historique du rapport (PFE sous marge initiale) | **Done (2026-12-21)**: `historical_exposure(pricing, real_world, inputs)` (`risk/xva_report.hpp`) gives the EE, PFE, EPE and EEPE of the historical scenarios under the report's CSA and initial margin: the DIM is fitted on the pricing cube (the same fit as the report, anchored on today's SIMM when the margin comes from SIMM; SIMM per path falls back to that anchored regression, the historical scenarios carry no SIMM) and read on each historical scenario at its lagged value (`MarginPaths::Independent`). The binding's `risk` block goes through it, so `/xva`'s PFE under initial margin is no longer the variation-margin-only PFE. `XvaReport.InitialMarginShrinksTheHistoricalPfeAndCoversWhatItWasSizedFor`: the margin lowers EE and PFE at every date on the same scenarios; with historical dynamics equal to the pricing model's (a = 3 %, σ = 1 %, θ at the flat 3 % curve), the EEPE left is 5.3 % of the VM-only one under both measures (5.32 % historical, 5.37 % risk-neutral, 10 000 paths), all of it on the coupon dates where the flows paid inside the MPoR are the model (B8), and the 95 % PFE is nil at the other dates under both; at twice the volatility, more than twice the EEPE is left. Without initial margin the figures are those of the former route (`HistoricalExposureWithoutInitialMarginIsTheCollateralisedCubes`) |
 | B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale. **Done (2026-12-19), same bits**: a subset's margin is another function of another value, so there is nothing to cache between subsets in general; what each refit repeated is gone instead. `DynamicInitialMargin::fitted_margin()` reads each path's margin off the fit (no second evaluation, none of P1's noise, which no subset's figure used); the drift and the variance share one pivoted QR per bucket (`BucketedRegressionDesign`, `scripting::ExerciseRegressionDesign`), one factorisation per date instead of two; with two trades the netting set without one is the other alone, two subsets instead of four. `InitialMargin.TheMarginAloneIsTheFittedModelsToTheBit`. The times are to be measured on a quiet machine (`qm_gpu_exposure_bench`, host route) |
-| B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap |
+| B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap. **Done (2026-12-21)**: `CapitalInputs::option_underlying` carries, per option, the path of its underlying price P (CRE52.40: spot, forward, the forward swap rate of a swaption); when it is given, `projected_capital` computes the SA-CCR add-on path by path, each option's supervisory delta taking the path's P and the time left to its last exercise date (CRE52.42), with the limits of Φ where P + λ <= 0 (a call has no effective notional, a put is its underlying). Past its last exercise date a European is its underlying where it ended in the money and is gone where it did not (`OptionUnderlyingPaths::exercise_by_moneyness`; a Bermudan, which may have been exercised before, stays carried as its swap). The effective maturity of the IRB charge stays the same on every path. Tests `CapitalFutureDelta.*`: today's moneyness gives today's delta and the same profile to 1e-12, the delta is monotone in P and tends to ±1 deep in the money, each path's EAD is SA-CCR's on that path's trades. The exposure engines export the path of P (`ExposureSimulationSettings::option_underlying`, `ExposurePaths::option_underlying`, `FutureValue::underlying_price`): the forward swap rate K + V/A of the swap a European swaption exercises into in the Hull-White engine (on the CPU from the same draws when the values run on the GPU), the spot of an equity or FX option, and a swaption of either currency, in the two-factor engine; the API's SA-CCR capital passes it on (`bind_xva.cpp`), and the KVA's error batches slice it with the paths. A Bermudan exports none and keeps today's moneyness, carried as its swap past its last exercise date: its exercise state on a path is the regression's, which the capital does not read. Tests `CapitalUnderlyingPaths.*`: today's P is the par rate to 1e-12, deterministic paths keep it, the wired capital is SA-CCR's on each path's trades |
 | B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit) |
 | B7 | FVA sur le collatéral non décalé ; FVA asymétrique récursif (Brigo et al.) ; option du collatéral le moins cher | le financement utilise l'exposition collatéralisée à la MPoR |
 | B8 | Exposition sous marge initiale avec le traitement « Paid » des flux : pics de coupons | **Done (2026-11-17)**: the page offers the flow treatment of the margin period (Withheld, Paid, Only the bank pays) and, outside Withheld, says that the spikes on the bank's payment dates are the model, which initial margin does not cover |

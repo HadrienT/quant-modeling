@@ -10,6 +10,7 @@ import { longCall as call } from "./longCall";
 import { queryKeys } from "./queryKeys";
 import type {
 	BacktestHedgingRequest,
+	BacktestOptionsRequest,
 	BacktestPromotion,
 	BacktestRiskModelRequest,
 	BacktestScript,
@@ -228,6 +229,17 @@ export function useStartHedging() {
 		mutationFn: (body) =>
 			call<BacktestTask>(undefined, (s) =>
 				api.POST("/api/backtest/hedging", { body, signal: s }),
+			),
+	});
+}
+
+/** Starts a strategy over SPX options on the history (B18): a task, like
+ * the hedging tab's. */
+export function useStartOptions() {
+	return useMutation<BacktestTask, ApiError, BacktestOptionsRequest>({
+		mutationFn: (body) =>
+			call<BacktestTask>(undefined, (s) =>
+				api.POST("/api/backtest/options", { body, signal: s }),
 			),
 	});
 }

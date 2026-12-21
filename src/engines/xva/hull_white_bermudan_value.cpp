@@ -28,7 +28,12 @@ namespace quantModeling
                 : today_(hull_white_bermudan_swaption(bermudan, model)),
                   exercise_times_(bermudan.exercise_times),
                   settings_(resolved(settings)),
-                  maturity_(bermudan.swap.maturity())
+                  // Cash settled, nothing is held after the last exercise date;
+                  // the swap's dates stay on the grid all the same, which the
+                  // exercise values are bound to.
+                  maturity_(bermudan.swap.maturity()),
+                  cash_settled_(bermudan.cash_settled),
+                  model_(model)
             {
                 if (exercise_times_.empty())
                     throw InvalidInput("Bermudan future value: at least one exercise date is required");
@@ -131,7 +136,7 @@ namespace quantModeling
             {
                 const std::size_t k = exercised_by(i, state);
                 if (k != kNever)
-                    return tails_[k]->value(i, state);
+                    return cash_settled_ ? 0.0 : tails_[k]->value(i, state);
                 // An option not exercised is worth at least nothing; the
                 // polynomial, far out of the money, can say otherwise.
                 return std::max(continuation_[i](state + i), 0.0);
@@ -140,8 +145,7 @@ namespace quantModeling
             Real cashflow(std::size_t i, const Real *state) const override
             {
                 const std::size_t k = exercised_by(i, state);
-                // The swap's first coupon pays after the exercise date.
-                return k != kNever && exercise_index_[k] < i ? tails_[k]->cashflow(i, state) : 0.0;
+                return k == kNever ? 0.0 : exercised_flow(k, i, state);
             }
 
             /**
@@ -161,9 +165,10 @@ namespace quantModeling
                 for (std::size_t i = 0; i < dates; ++i)
                 {
                     const bool exercised = k != kNever && exercise_index_[k] <= i;
-                    values[i] = exercised ? tails_[k]->value(i, state) : std::max(continuation_[i](state + i), 0.0);
+                    values[i] = exercised ? (cash_settled_ ? 0.0 : tails_[k]->value(i, state))
+                                          : std::max(continuation_[i](state + i), 0.0);
                     if (cashflows != nullptr)
-                        cashflows[i] = exercised && exercise_index_[k] < i ? tails_[k]->cashflow(i, state) : 0.0;
+                        cashflows[i] = exercised ? exercised_flow(k, i, state) : 0.0;
                 }
             }
 
@@ -172,7 +177,26 @@ namespace quantModeling
                                    std::vector<StateDerivative> &out) const override
             {
                 const std::size_t k = exercised_by(i, state);
-                if (k == kNever || !(exercise_index_[k] < i))
+                if (k == kNever)
+                    return true;
+                const std::size_t e = exercise_index_[k];
+                if (cash_settled_)
+                {
+                    if (e != i)
+                        return true;
+                    // The swap's value at e, a sum of bonds amount · P(e, T | x):
+                    // each moves by -G(e, T) times itself with the state.
+                    std::vector<BondExposure> bonds;
+                    std::vector<VolExposure> vols;
+                    if (!tails_[k]->sensitivities(i, state, bonds, vols))
+                        return false;
+                    Real slope = 0.0;
+                    for (const BondExposure &b : bonds)
+                        slope -= model_.G(exercise_times_[k], b.maturity) * b.amount;
+                    out.push_back({i, slope});
+                    return true;
+                }
+                if (!(e < i))
                     return true;
                 return tails_[k]->cashflow_gradient(i, state, out);
             }
@@ -187,13 +211,25 @@ namespace quantModeling
             std::size_t regressors(std::size_t i, const Real *state, Real *out) const override
             {
                 const std::size_t k = exercised_by(i, state);
-                if (k != kNever)
+                if (k != kNever && !cash_settled_)
                     return tails_[k]->regressors(i, state, out);
                 out[0] = state[i];
                 return 1;
             }
 
           private:
+            /// What a path exercised on date k receives at grid[i]: the swap's
+            /// coupons after the exercise date when physically settled (its
+            /// first coupon pays after it); the swap's value, once, on the
+            /// exercise date when cash settled.
+            Real exercised_flow(std::size_t k, std::size_t i, const Real *state) const
+            {
+                const std::size_t e = exercise_index_[k];
+                if (cash_settled_)
+                    return e == i ? tails_[k]->value(i, state) : 0.0;
+                return e < i ? tails_[k]->cashflow(i, state) : 0.0;
+            }
+
             /// The holder's rule: enter the swap when it is worth something,
             /// and more than keeping the option.
             bool exercises(std::size_t i, Real exercise, Real x) const
@@ -220,6 +256,8 @@ namespace quantModeling
             std::vector<Time> exercise_times_;
             AmcSettings settings_;
             Time maturity_;
+            bool cash_settled_;
+            const HullWhiteCurveModel &model_;
             /// tails_[k]: the swap entered by exercising on date k.
             std::vector<std::unique_ptr<FutureValue>> tails_;
             std::vector<std::size_t> exercise_index_;

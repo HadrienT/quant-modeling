@@ -191,6 +191,10 @@ class RateFxSpec(BaseModel):
     year and it lasts a whole number of years; an FX trade is in euros
     against dollars and is valued in dollars.
 
+    A rates script (a product of the script library on the SOFR curve) is
+    held as a ScriptSpec, not here: marked by portfolio_scripts.py, valued in
+    its netting set's xVA by regression (portfolio_xva._script_trade).
+
     | product | start | maturity | payer | fixed_rate |
     |---|---|---|---|---|
     | swap | first day | last payment | pays the fixed rate | the fixed rate |

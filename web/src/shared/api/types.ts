@@ -97,6 +97,9 @@ export type BacktestHedgeResult = Schemas["HedgeResult"];
 export type BacktestTask = Schemas["TaskStatus"];
 export type BacktestRiskModelRequest = Schemas["RiskModelRequest"];
 export type BacktestRiskModel = Schemas["RiskModelResponse"];
+/** A strategy script over SPX options on the end-of-day history (B18). */
+export type BacktestOptionsRequest = Schemas["OptionStrategyRequest"];
+export type BacktestOptions = Schemas["OptionStrategyResponse"];
 /** The strategy report of quant-backtest B14 (ADR-016): every figure with its
  * interval, every chart as series, every omission with its reason. */
 export type BacktestStrategyReport = Schemas["StrategyReportResponse"];

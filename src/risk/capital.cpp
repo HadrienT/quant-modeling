@@ -27,6 +27,19 @@ namespace quantModeling
             Real cva_rate = 0.0;
         };
 
+        /// The add-ons of the trades left on one path (or on all of them).
+        void add_add_ons(DateCharges &c, const CapitalInputs &in,
+                         const std::vector<sa_ccr::Trade> &live)
+        {
+            c.add_on_unmargined = 0.0;
+            c.add_on_margined = 0.0;
+            if (live.empty())
+                return;
+            c.add_on_unmargined = sa_ccr::add_ons(live).aggregate();
+            if (in.margin)
+                c.add_on_margined = sa_ccr::add_ons(live, in.margin).aggregate();
+        }
+
         DateCharges charges(const CapitalInputs &in, Time t)
         {
             std::vector<sa_ccr::Trade> live;
@@ -36,9 +49,7 @@ namespace quantModeling
             DateCharges c;
             if (live.empty())
                 return c;
-            c.add_on_unmargined = sa_ccr::add_ons(live).aggregate();
-            if (in.margin)
-                c.add_on_margined = sa_ccr::add_ons(live, in.margin).aggregate();
+            add_add_ons(c, in, live);
             const Time m = effective_maturity(in.trades, t);
             c.default_rate = irb::capital_requirement(std::max(in.pd, irb_pd_floor), in.lgd,
                                                       std::min(m, 5.0), in.large_financial);
@@ -133,6 +144,45 @@ namespace quantModeling
                 aged.option.reset();
             }
         }
+        return aged;
+    }
+
+    std::optional<sa_ccr::Trade> aged_trade(const sa_ccr::Trade &trade, Time t,
+                                            const OptionPathState &state)
+    {
+        if (!trade.option)
+            return aged_trade(trade, t);
+        if (!(t >= 0.0))
+            throw InvalidInput("capital projection: the date must be >= 0");
+        if (trade.maturity - t <= kTimeEps)
+            return std::nullopt;
+        const sa_ccr::OptionTerms &o = *trade.option;
+        const bool call = o.type == sa_ccr::OptionType::Call;
+        const bool bought = o.side == sa_ccr::OptionSide::Bought;
+        if (o.exercise - t <= kTimeEps)
+        {
+            // Past its last exercise date: exercised where it ended in the
+            // money, gone where it did not.
+            if (state.exercise_by_moneyness)
+            {
+                const Real p = state.underlying_at_exercise;
+                const bool in_the_money = call ? p > o.strike : p < o.strike;
+                if (!in_the_money)
+                    return std::nullopt;
+            }
+            return aged_trade(trade, t);
+        }
+        std::optional<sa_ccr::Trade> aged = aged_trade(trade, t);
+        if (!(state.underlying + o.shift > 0.0))
+        {
+            // ln((P + λ)/(K + λ)) -> -∞: Φ(d) -> 0 and Φ(-d) -> 1 (CRE52.40).
+            if (call)
+                return std::nullopt;
+            aged->option.reset();
+            aged->long_primary_risk_factor = !bought; // a bought put: delta -1
+            return aged;
+        }
+        aged->option->underlying_price = state.underlying;
         return aged;
     }
 
@@ -280,12 +330,67 @@ namespace quantModeling
         out.default_capital_today = today.default_rate * out.ead_today;
         out.cva_capital_today = today.cva_rate * out.ead_today;
 
+        // The options whose add-on moves with the path's underlying (B5),
+        // and for each the last grid date on or before its last exercise
+        // date (n + 1 for none: today's price).
+        const bool per_path = std::any_of(in.option_underlying.begin(), in.option_underlying.end(),
+                                          [](const auto &u)
+                                          { return u.has_value(); });
+        std::vector<std::size_t> exercise_index(in.trades.size(), n + 1);
+        if (per_path)
+        {
+            if (in.option_underlying.size() != in.trades.size())
+                throw InvalidInput("capital projection: option_underlying needs one entry per trade");
+            for (std::size_t k = 0; k < in.trades.size(); ++k)
+            {
+                const auto &u = in.option_underlying[k];
+                if (!u)
+                    continue;
+                if (!in.trades[k].option)
+                    throw InvalidInput("capital projection: an underlying path is given for a "
+                                       "trade that is not an option");
+                if (u->values.size() != N * n)
+                    throw InvalidInput("capital projection: the underlying path of an option "
+                                       "must have one value per path and date of the cube");
+                for (std::size_t i = 0; i < n; ++i)
+                    if (cube.times[i] <= in.trades[k].option->exercise + kTimeEps)
+                        exercise_index[k] = i;
+            }
+        }
+
+        std::vector<sa_ccr::Trade> live;
         for (std::size_t i = 0; i < n; ++i)
         {
-            const DateCharges c = charges(in, cube.times[i]);
+            const Time t = cube.times[i];
+            DateCharges c = charges(in, t);
             Real sum = 0.0, sum2 = 0.0;
             for (std::size_t p = 0; p < N; ++p)
             {
+                if (per_path)
+                {
+                    live.clear();
+                    for (std::size_t k = 0; k < in.trades.size(); ++k)
+                    {
+                        const sa_ccr::Trade &trade = in.trades[k];
+                        const auto &u = in.option_underlying[k];
+                        std::optional<sa_ccr::Trade> aged;
+                        if (!u)
+                            aged = aged_trade(trade, t);
+                        else
+                        {
+                            OptionPathState state;
+                            state.underlying = u->values[p * n + i];
+                            state.underlying_at_exercise = exercise_index[k] < n
+                                                               ? u->values[p * n + exercise_index[k]]
+                                                               : trade.option->underlying_price;
+                            state.exercise_by_moneyness = u->exercise_by_moneyness;
+                            aged = aged_trade(trade, t, state);
+                        }
+                        if (aged)
+                            live.push_back(std::move(*aged));
+                    }
+                    add_add_ons(c, in, live);
+                }
                 const Real held = margin_received != nullptr ? margin_received->margin[p * n + i] : 0.0;
                 const Real discounted =
                     cube.discount_weight[p * n + i] * ead(cube.trade_values[0][p * n + i], held, c);

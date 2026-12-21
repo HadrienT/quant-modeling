@@ -1133,6 +1133,80 @@ def sp500_delistings(
         return cur.fetchall()
 
 
+# options.chain_history (end-of-day chains, data-ingest #51), with the
+#                    forwards and discounts data-ingest computes on them in
+#                    options.chain_history_iv_expiries; refdata.final_settlements
+#                    (the AM settlement values). Each (source, date) is its own
+#                    computation: a run reads one source.
+
+
+def option_history_terms(
+    source: str, ticker: str, root: str, start: date, end: date, max_expiry_days: int
+) -> List[Tuple[date, date, float, float]]:
+    """(date, expiry, forward, discount) of the accepted expiries of one root,
+    up to `max_expiry_days` calendar days ahead."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT date, expiry, forward, discount FROM options.chain_history_iv_expiries "
+            "WHERE source = %s AND ticker = %s AND root = %s AND status = 'accepted' "
+            "AND date BETWEEN %s AND %s AND expiry <= date + %s "
+            "ORDER BY date, expiry",
+            (source, ticker, root, start, end, max_expiry_days),
+        )
+        return cur.fetchall()
+
+
+def option_history_quotes(
+    source: str,
+    ticker: str,
+    root: str,
+    start: date,
+    end: date,
+    max_expiry_days: int,
+    max_abs_log_moneyness: float,
+) -> List[Tuple[date, date, bool, float, Optional[float], Optional[float]]]:
+    """(date, expiry, is_call, strike, bid, ask) of one root, sorted by date,
+    within `max_abs_log_moneyness` of the expiry's forward: the chain an
+    option strategy may trade, filtered as its conventions declare."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT h.date, h.expiry, h.option_type = 'call', h.strike, h.bid, h.ask "
+            "FROM options.chain_history h JOIN options.chain_history_iv_expiries e "
+            "ON e.source = h.source AND e.ticker = h.ticker AND e.root = h.root "
+            "AND e.date = h.date AND e.expiry = h.expiry AND e.status = 'accepted' "
+            "WHERE h.source = %s AND h.ticker = %s AND h.root = %s "
+            "AND h.date BETWEEN %s AND %s AND h.expiry <= h.date + %s "
+            "AND abs(ln(h.strike / e.forward)) <= %s "
+            "ORDER BY h.date, h.expiry, h.option_type, h.strike",
+            (source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness),
+        )
+        return cur.fetchall()
+
+
+def final_settlements(trading_class: str) -> List[Tuple[date, float]]:
+    """(expiry, value) of one trading class (SPX: the AM special opening
+    quotation)."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT expiry, value FROM refdata.final_settlements "
+            "WHERE trading_class = %s ORDER BY expiry",
+            (trading_class,),
+        )
+        return [(e, float(v)) for e, v in cur.fetchall()]
+
+
+def index_closes(ticker: str, start: date, end: date) -> List[Tuple[date, float]]:
+    """(date, close) of an index in prices.sp500_daily. An index level is not
+    adjusted, unlike the stocks' and ETFs' closes there."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT date, close FROM prices.sp500_daily WHERE ticker = %s "
+            "AND date BETWEEN %s AND %s AND close IS NOT NULL ORDER BY date",
+            (ticker, start, end),
+        )
+        return [(d, float(c)) for d, c in cur.fetchall()]
+
+
 def fred_first_vintage(
     series_id: str, start: date, end: date
 ) -> List[Tuple[date, float]]:

@@ -80,6 +80,24 @@ def _hedging_request() -> type[BaseModel]:
     return hedging.HedgingRequest
 
 
+def _options_headline(r: Any) -> dict[str, float | None]:
+    out: dict[str, float | None] = {"final_equity": r.equity[-1] if r.equity else None}
+    out.update({f"pnl.{k}": v for k, v in r.pnl_parts.items()})
+    return out
+
+
+def _run_options(req: BaseModel) -> Any:
+    from . import options
+
+    return options.run_option_strategy(req)
+
+
+def _options_request() -> type[BaseModel]:
+    from . import options
+
+    return options.OptionStrategyRequest
+
+
 def _risk_model_headline(r: Any) -> dict[str, float | None]:
     return {
         "observations": float(r.observations),
@@ -138,6 +156,9 @@ KINDS: dict[str, tuple[type[BaseModel], Callable, Callable]] = {
     "validation": (s.ValidationRequest, engine.run_validation, _validation_headline),
     "hedging": (_hedging_request(), _run_hedging, _hedging_headline),
     "risk_model": (_risk_model_request(), _run_risk_model, _risk_model_headline),
+    # A strategy script over options (quant-backtest B18): the request holds
+    # the script, the root, the source and the filter of the chain read.
+    "options": (_options_request(), _run_options, _options_headline),
     "report": (s.StrategyRequest, _run_report, _report_headline),
     # A strategy script (issue #622): the request holds the script itself,
     # whose fingerprint is the strategy's identity.

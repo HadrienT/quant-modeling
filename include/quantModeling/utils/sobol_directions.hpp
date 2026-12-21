@@ -9,7 +9,7 @@
 // Dimension 1 (van der Corput) needs no data. Direction integers are
 // expanded at runtime -- see sobol.hpp.
 //
-// The data live in src/utils/sobol_directions.cpp: 354613 integers
+// The data live in src/utils/data/sobol_directions.cpp: 354613 integers
 // would otherwise be re-parsed by every translation unit including sobol.hpp.
 
 #include <cstdint>

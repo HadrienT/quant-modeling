@@ -50,7 +50,7 @@ target_sources(quantModeling
         src/utils/stats.cpp
         src/utils/special_functions.cpp
         src/utils/lets_be_rational.cpp
-        src/utils/sobol_directions.cpp
+        src/utils/data/sobol_directions.cpp
         src/utils/brownian_pca.cpp
         src/core/date.cpp
         src/core/period.cpp
@@ -599,12 +599,15 @@ if(QM_BUILD_TESTS)
     tests/testCollateral.cpp
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
+    tests/testCapitalFutureDelta.cpp
+    tests/testCapitalUnderlyingPaths.cpp
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
     tests/testExposureProgram.cpp
     tests/testXvaRisks.cpp
     tests/testXvaMarketRisks.cpp
+    tests/testSaCvaFxEquity.cpp
     tests/testXvaReport.cpp
     tests/testHistoricalMeasure.cpp
     tests/testSaCcr.cpp

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 // Lot X3 of blueprint/wp/23-xva.md: CVA and DVA of a netting set from the
@@ -698,6 +699,128 @@ namespace quantModeling
         subset.trades = {0};
         EXPECT_THROW(xva_report(paths, subset), InvalidInput);
         EXPECT_THROW(xva_report(simulate(false), in), InvalidInput);
+    }
+
+    // ── #154 B3: the risk measures under the historical measure ──────────────
+
+    namespace
+    {
+        /// book() under the pricing measure and under historical dynamics of
+        /// volatility `sigma`, on the same grid (the lagged dates kept).
+        std::pair<ExposurePaths, ExposurePaths> both_measures(const HullWhiteCurveModel &m, Real sigma,
+                                                              std::size_t paths = 10000)
+        {
+            HullWhiteExposureEngine engine(m);
+            engine.add(swap(m, 10.0, true, 100.0));
+            engine.add(swap(m, 10.0, false, 60.0));
+            engine.add(swap(m, 5.0, true, 50.0));
+            ExposureSimulationSettings settings;
+            settings.paths = paths;
+            settings.seed = 42;
+            settings.keep_cashflows = true;
+            settings.grid.margin_period_of_risk = kTenDays;
+            ExposurePaths pricing = engine.simulate(settings);
+            settings.seed = 7;
+            settings.historical = HistoricalRateDynamics{0.03, 0.03, sigma};
+            return {std::move(pricing), engine.simulate(settings)};
+        }
+    } // namespace
+
+    TEST(XvaReport, HistoricalExposureWithoutInitialMarginIsTheCollateralisedCubes)
+    {
+        const HullWhiteCurveModel m = model();
+        const auto [pricing, real_world] = both_measures(m, 0.01, 2000);
+        XvaInputs in = margined_inputs();
+        const ExposureStatistics expected =
+            exposure_statistics(collateralise(real_world, *in.csa, {}, in.collateral), {}, in.pfe_confidence);
+        const ExposureStatistics got = historical_exposure(pricing, real_world, in);
+        ASSERT_EQ(got.times, expected.times);
+        for (std::size_t i = 0; i < got.times.size(); ++i)
+        {
+            EXPECT_NEAR(got.ee[i], expected.ee[i], 1e-12 * (1.0 + expected.ee[i]));
+            EXPECT_NEAR(got.pfe[i], expected.pfe[i], 1e-12 * (1.0 + expected.pfe[i]));
+        }
+        EXPECT_NEAR(got.eepe, expected.eepe, 1e-12 * (1.0 + expected.eepe));
+
+        // Without a CSA: the netted values of the historical cube.
+        in.csa.reset();
+        const ExposureStatistics open = historical_exposure(pricing, real_world, in);
+        const ExposureStatistics direct = exposure_statistics(real_world, {}, in.pfe_confidence);
+        EXPECT_NEAR(open.eepe, direct.eepe, 1e-10 * direct.eepe);
+    }
+
+    TEST(XvaReport, InitialMarginShrinksTheHistoricalPfeAndCoversWhatItWasSizedFor)
+    {
+        const HullWhiteCurveModel m = model();
+        XvaInputs vm = margined_inputs();
+        XvaInputs im = vm;
+        im.initial_margin = DimSettings{};
+
+        const auto [pricing, real_world] = both_measures(m, 0.01);
+        const ExposureStatistics variation = historical_exposure(pricing, real_world, vm);
+        const ExposureStatistics margined = historical_exposure(pricing, real_world, im);
+        ASSERT_EQ(margined.times, variation.times);
+        // Path by path the margin received only lowers the exposure, so the
+        // mean and every quantile do too, on the same scenarios.
+        for (std::size_t i = 0; i < margined.times.size(); ++i)
+        {
+            EXPECT_LE(margined.ee[i], variation.ee[i] + 1e-12);
+            EXPECT_LE(margined.pfe[i], variation.pfe[i] + 1e-12);
+        }
+        // Historical dynamics that are the pricing model's own (the same mean
+        // reversion and volatility, a long-run rate at the flat 3 % curve):
+        // the margin leaves of the historical scenarios what it leaves of
+        // the pricing ones. About 5 % of the variation-margin EEPE is left,
+        // all of it on the coupon dates, where the flows paid inside the
+        // margin period are the model and no margin covers them (#154 B8);
+        // elsewhere the 99 % margin of the ten-day move leaves a nil 95 %
+        // PFE (Gregory, The xVA Challenge §9.4) under both measures.
+        const XvaReport priced_vm = xva_report(pricing, vm), priced_im = xva_report(pricing, im);
+        ASSERT_GT(variation.eepe, 0.0);
+        const Real historical_left = margined.eepe / variation.eepe;
+        const Real priced_left = priced_im.exposure.eepe / priced_vm.exposure.eepe;
+        EXPECT_LT(historical_left, 0.1);
+        EXPECT_NEAR(historical_left, priced_left, 0.15 * priced_left);
+        ASSERT_EQ(priced_im.exposure.pfe.size(), margined.pfe.size());
+        std::size_t covered = 0, nil = 0;
+        for (std::size_t i = 0; i < margined.pfe.size(); ++i)
+            if (priced_im.exposure.pfe[i] == 0.0)
+            {
+                ++covered;
+                nil += margined.pfe[i] == 0.0;
+            }
+        EXPECT_GT(covered, margined.pfe.size() * 3 / 4);
+        EXPECT_GE(nil, covered * 9 / 10);
+
+        // Scenarios more volatile than the model the margin was fitted on:
+        // the margin under-covers them and more exposure is left; with
+        // twice the volatility the 95 % move exceeds the 99 % margin.
+        const auto [pricing2, wild] = both_measures(m, 0.02);
+        const ExposureStatistics stressed = historical_exposure(pricing2, wild, im);
+        EXPECT_GT(stressed.eepe, 2.0 * margined.eepe);
+        Real pfe_calm = 0.0, pfe_wild = 0.0;
+        for (std::size_t i = 0; i < stressed.pfe.size(); ++i)
+        {
+            pfe_calm += margined.pfe[i];
+            pfe_wild += stressed.pfe[i];
+        }
+        EXPECT_GT(pfe_wild, pfe_calm);
+    }
+
+    TEST(XvaReport, HistoricalExposureRefusesMismatchedCubes)
+    {
+        const HullWhiteCurveModel m = model();
+        const auto [pricing, real_world] = both_measures(m, 0.01, 200);
+        XvaInputs in = margined_inputs();
+        in.initial_margin = DimSettings{};
+        // The measures swapped.
+        EXPECT_THROW(historical_exposure(real_world, pricing, in), InvalidInput);
+        EXPECT_THROW(historical_exposure(pricing, pricing, in), InvalidInput);
+        // Another grid.
+        EXPECT_THROW(historical_exposure(book(m, 200, 1.0, 42, 2.0 * kTenDays), real_world, in), InvalidInput);
+        // Initial margin without a CSA.
+        in.csa.reset();
+        EXPECT_THROW(historical_exposure(pricing, real_world, in), InvalidInput);
     }
 
     // ── Lot G2: the independent parts on worker threads ──────────────────────
