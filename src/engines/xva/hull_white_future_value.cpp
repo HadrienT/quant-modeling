@@ -267,6 +267,25 @@ namespace quantModeling
                 return true;
             }
 
+            /// The bonds of the annuity at the first `count` dates, for
+            /// program_underlying_price() on the trade just compiled.
+            void compile_annuity(xva::ExposureProgram &program, std::size_t count) const
+            {
+                xva::ProgramTrade &trade = program.trades.back();
+                trade.annuity_begin = static_cast<int>(program.annuities.size());
+                trade.underlying_rate = swap_.fixed_rate;
+                trade.underlying_side = swap_.payer ? 1.0 : -1.0;
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    xva::ProgramAnnuity record;
+                    record.exp_begin = static_cast<int>(program.annuity_exps.size());
+                    for (const Bond &b : dates_[i].annuity)
+                        program.annuity_exps.push_back({b.amount, b.G});
+                    record.exp_end = static_cast<int>(program.annuity_exps.size());
+                    program.annuities.push_back(record);
+                }
+            }
+
             /// Every term of value() is a cash flow times a zero-coupon bond.
             bool sensitivities(std::size_t i, const Real *state, std::vector<BondExposure> &bonds,
                                std::vector<VolExposure> &) const override
@@ -497,6 +516,7 @@ namespace quantModeling
                 for (const auto &[lower, upper] : region_.intervals)
                     program.intervals.push_back({lower, upper});
                 trade.interval_end = static_cast<int>(program.intervals.size());
+                underlying_.compile_annuity(program, expiry_index_ + 1);
                 // Today the trade is the option, not the swap the underlying
                 // has just recorded.
                 program.today.back().expiry = expiry_;

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin per path and wrong-way risk (steps 1 to 4, G8 done). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (SIMM per path, trades valued by regression, KVA, routing the API) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin per path, wrong-way risk (steps 1 to 4, G8 done) and the capital with its KVA (step 6). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (SIMM per path, trades valued by regression, routing the API) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -3059,3 +3059,24 @@ One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is a
 
 **Not covered.** The API does not route wrong-way requests through `simulate_netting_set` yet (#281 step 7).
 
+### § #281 step 6 — the regulatory capital and the KVA in the reduction, on the card (2026-12-21)
+
+**Problem.** The KVA (Gregory, *The xVA Challenge*, §19, `gregory-2020-xva-challenge`: the cost of holding E[K(t)] over the life of the trades) needs the EAD of every path at every date: `projected_capital()` reads the cube of V - C, then once more per batch of paths for the error. Every `/xva` request asks for it, so none could leave the cube.
+
+**Design.** `NettingSetRequest::capital` (`NettingSetCapital`: the `CapitalInputs`, whether each option's delta follows the path, the weights k_r of Σ_r k_r E[D K](t_r)).
+
+- *SA-CCR.* EAD = α (RC + multiplier × AddOn) (CRE52.1). The add-on of the linear trades and of the options read at today's moneyness is the same on every path: `sa_ccr_path_table()` computes it once per reporting date on the host (`CapitalPathTable`). What moves with the path is V - C and the supervisory delta of a European option at its own moneyness (#154 B5), P = K + side × V / A up to the expiry (`program_underlying_price()`), and, after it, whether the swap it exercised into is there. `capital_path_ead()` puts them together and is written once for host and device (`risk/capital_path.hpp`, `risk/regulatory/sa_ccr_path.hpp`), `projected_capital()` included. The kernel writes D EAD per date and the path's weighted sum; the initial margin of the path (`margin_model`) counts as NICA.
+- *Internal models method.* The EAD is 1.4 × Effective EPE (CRE53), a function of the expected exposures the launch reduces anyway: no kernel work.
+- *Errors.* By batch means over the batches `xva_report()` uses (`error_batches()`, consecutive paths). `batch_sum_kernel` sums each batch cut at the logical blocks, a fixed tree per piece, folded in path order: the same bits for any launch size and one card or two. The same sums give the EPE and the Effective EPE their errors, which the reduction left at zero before.
+
+**Oracle.** `CapitalReduction.*`: the path table against `projected_capital()` at 1e-12, then `simulate_netting_set` against `xva_report` at 1e-9, open, under a CSA and under a dynamic initial margin, by both methods, errors included. `GpuExposureTest.TheCapitalOfEveryPathIsTheCpus`: card against CPU at the price tolerance, the same bits over several launches and on one card or two, every other figure of the launch unchanged to the bit. compute-sanitizer memcheck clean.
+
+**Measured** (`qm_gpu_exposure_bench`, both cards idle, ten trades of which two swaptions, CSA, 198 dates, 50 000 paths, contributions and running costs in the same launch):
+
+| | time |
+|---|---|
+| cube from one V100, then `xva_report` on 16 threads | 14.13 s (report 13.12 s) |
+| reduced on one V100, without / with the capital | 0.102 s / 0.105 s |
+| reduced on two V100, without / with the capital | 0.072 s / 0.077 s |
+
+The KVA differs from the report's by 1.6e-15 relative, its error by 1.3e-11 (a difference of batch means). The CVA of the bench keeps its bits.

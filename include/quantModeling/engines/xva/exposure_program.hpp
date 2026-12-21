@@ -131,7 +131,20 @@ namespace quantModeling::xva
         int option_date_begin = 0;
         int bond_begin = 0, bond_end = 0;
         int interval_begin = 0, interval_end = 0;
-        int padding = 0;
+        /// An option whose underlying price P is asked for (the supervisory
+        /// delta of CRE52.40, #154 B5): first of its ProgramAnnuity, one per
+        /// date up to the expiry included; -1 for a trade with none.
+        int annuity_begin = -1;
+        /// The fixed rate of the swap it exercises into, and +1 when that
+        /// swap pays it, -1 when it receives it.
+        Real underlying_rate = 0.0, underlying_side = 1.0;
+    };
+
+    /// The bonds of the underlying swap's annuity at one date, as a range of
+    /// ExposureProgram::annuity_exps.
+    struct ProgramAnnuity
+    {
+        int exp_begin = 0, exp_end = 0;
     };
 
     using ProgramExp = BasicProgramExp<Real>;
@@ -155,6 +168,9 @@ namespace quantModeling::xva
         const ProgramInterval *intervals = nullptr;
         int n_trades = 0;
         int n_dates = 0;
+        /// Null where nobody asks for program_underlying_price().
+        const ProgramAnnuity *annuities = nullptr;
+        const BasicProgramExp<T> *annuity_exps = nullptr;
     };
 
     using ProgramView = BasicProgramView<Real>;
@@ -224,6 +240,8 @@ namespace quantModeling::xva
         std::vector<ProgramOptionDate> option_dates;
         std::vector<ProgramOptionBond> option_bonds;
         std::vector<ProgramInterval> intervals;
+        std::vector<ProgramAnnuity> annuities;
+        std::vector<ProgramExp> annuity_exps;
 
         /// The sources, index for index with the arrays above; never sent to
         /// a device.
@@ -248,7 +266,9 @@ namespace quantModeling::xva
                     option_bonds.data(),
                     intervals.data(),
                     static_cast<int>(trades.size()),
-                    static_cast<int>(dates)};
+                    static_cast<int>(dates),
+                    annuities.data(),
+                    annuity_exps.data()};
         }
     };
 
@@ -382,6 +402,23 @@ namespace quantModeling::xva
         if (exercised)
             return program_linear_value(p, trade, i, state);
         return T(0.0);
+    }
+
+    /// The forward swap rate K + side × V / A of the swap the option
+    /// exercises into, at grid date i <= expiry (K when no fixed coupon is
+    /// left): FutureValue::underlying_price().
+    template <class State>
+    QM_HOST_DEVICE inline Real program_underlying_price(const ProgramView &p, const ProgramTrade &trade, int i,
+                                                        const State &state)
+    {
+        using std::exp;
+        const ProgramAnnuity &bonds = p.annuities[trade.annuity_begin + i];
+        Real annuity = 0.0;
+        for (int j = bonds.exp_begin; j < bonds.exp_end; ++j)
+            annuity += p.annuity_exps[j].amount * exp(-p.annuity_exps[j].G * state[i]);
+        if (!(annuity > 0.0))
+            return trade.underlying_rate;
+        return trade.underlying_rate + trade.underlying_side * program_linear_value(p, trade, i, state) / annuity;
     }
 
     /// Cash flow of one unit of the trade at grid date i.

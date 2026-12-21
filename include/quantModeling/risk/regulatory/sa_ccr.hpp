@@ -2,6 +2,7 @@
 #define QM_RISK_REGULATORY_SA_CCR_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/risk/regulatory/sa_ccr_path.hpp"
 
 #include <optional>
 #include <string>
@@ -35,10 +36,6 @@ namespace quantModeling::sa_ccr
      * several margin agreements (CRE52.74-76).
      */
 
-    /// CRE52.1.
-    inline constexpr Real alpha = 1.4;
-    /// CRE52.23: the multiplier never goes below 5 % of the add-on.
-    inline constexpr Real multiplier_floor = 0.05;
     /// CRE52.49, CRE52.53: the market convention the text itself uses.
     inline constexpr Real business_days_per_year = 250.0;
 
@@ -122,6 +119,9 @@ namespace quantModeling::sa_ccr
         Basis,
         Volatility
     };
+
+    /// What CRE52.73 multiplies the supervisory factor by.
+    Real factor_scaling(HedgingSetKind kind);
 
     struct Trade
     {
@@ -242,6 +242,10 @@ namespace quantModeling::sa_ccr
     /// One when the netting set is under-collateralised, below one when it is
     /// over-collateralised or out of the money.
     Real multiplier(Real value_minus_collateral, Real aggregate_add_on);
+
+    /// The maturity bucket of an interest rate trade by its end date E: below
+    /// one year, one to five, beyond (CRE52.57 step 3).
+    std::size_t rate_maturity_bucket(Time end);
 
     /// The asset-class add-ons of CRE52.56-71. `margined` selects the
     /// maturity factor.

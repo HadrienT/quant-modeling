@@ -13,6 +13,7 @@
 #include "quantModeling/risk/xva_report.hpp"
 
 #include "../support/cpu_gpu_tolerance.hpp"
+#include "../support/xva_book.hpp"
 
 // Lot X7 of blueprint/wp/23-xva.md §14.11: the exposure engine and the
 // collateral on the device. The CPU engine is the oracle -- same Philox
@@ -660,6 +661,100 @@ namespace quantModeling
         const DynamicInitialMargin on_gpu =
             engine.fit_initial_margin(settings(paths, ComputeDevice::Gpu), *r.csa, r.trades, {}, 3000);
         EXPECT_NEAR(on_gpu.today(), on_cpu.today(), 1e-9 * on_cpu.today());
+    }
+
+    // #281 step 6: each path's SA-CCR EAD in the kernel (its options at the
+    // path's own moneyness), the internal models method off the profiles,
+    // the KVA with its batch error: the CPU's, which is xva_report()'s
+    // (tests/testCapitalReduction.cpp).
+    TEST_F(GpuExposureTest, TheCapitalOfEveryPathIsTheCpus)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
+        const std::size_t paths = 3 * 2048 + 999;
+        const CreditCurve counterparty(0.02), own(0.01);
+        constexpr Real rel = test_support::kCpuGpuPriceRel;
+        for (const ExposureMethod method : {ExposureMethod::SaCcr, ExposureMethod::InternalModel})
+            for (const int c : {0, 1, 2, 3}) // open, CSA, CSA and initial margin, everything on a CSA
+            {
+                SCOPED_TRACE(c + 10 * static_cast<int>(method));
+                NettingSetRequest r = request(c > 0, MarginPeriodCashflows::Withheld);
+                r.trades = {0, 1, 2, 3};
+                r.capital = NettingSetCapital{};
+                r.capital->inputs = book::capital(trades, method);
+                r.capital->weights = [&](const std::vector<Time> &times, std::vector<Real> &on_capital)
+                { on_capital = running_cost_weights(times, counterparty, own, 0.12); };
+                if (c > 0)
+                    r.capital->inputs.margin = book::agreement(csa());
+                if (c == 2)
+                    r.margin_model =
+                        engine.fit_initial_margin(settings(paths, ComputeDevice::Cpu), *r.csa, r.trades, {}, 3000);
+                if (c == 3)
+                {
+                    r.contributions = true;
+                    r.wrong_way = wrong_way(1e-6);
+                }
+
+                const NettingSetExposure cpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), r);
+                ExposureSimulationSettings launches = settings(paths, ComputeDevice::Gpu);
+                launches.gpu_blocks_per_launch = 1; // several launches
+                const NettingSetExposure gpu = engine.simulate_netting_set(launches, r);
+                ASSERT_EQ(gpu.device, "gpu") << gpu.device_note;
+                expect_same_profiles(gpu, cpu);
+                EXPECT_GT(cpu.statistics.epe_error, 0.0);
+                EXPECT_NEAR(gpu.statistics.epe_error, cpu.statistics.epe_error, rel * cpu.statistics.epe);
+                EXPECT_NEAR(gpu.statistics.eepe_error, cpu.statistics.eepe_error, rel * cpu.statistics.eepe);
+
+                ASSERT_TRUE(gpu.capital && cpu.capital);
+                const CapitalProfile &g = *gpu.capital, &e = *cpu.capital;
+                ASSERT_EQ(g.times, e.times);
+                EXPECT_NEAR(g.ead_today, e.ead_today, rel * e.ead_today);
+                EXPECT_NEAR(g.default_capital_today, e.default_capital_today, rel * e.default_capital_today);
+                EXPECT_NEAR(g.cva_capital_today, e.cva_capital_today, rel * e.cva_capital_today);
+                for (std::size_t i = 0; i < e.times.size(); ++i)
+                {
+                    const Real scale = 1.0 + e.expected_ead[i];
+                    EXPECT_NEAR(g.expected_ead[i], e.expected_ead[i], rel * scale) << "date " << i;
+                    EXPECT_NEAR(g.expected_ead_error[i], e.expected_ead_error[i], rel * scale) << "date " << i;
+                    EXPECT_NEAR(g.discounted_capital[i], e.discounted_capital[i], rel * scale) << "date " << i;
+                }
+                EXPECT_LT(e.expected_ead.back(), e.expected_ead.front());
+                EXPECT_LT(cpu.weighted_capital.value, 0.0);
+                EXPECT_NEAR(gpu.weighted_capital.value, cpu.weighted_capital.value,
+                            rel * std::abs(cpu.weighted_capital.value));
+                EXPECT_NEAR(gpu.weighted_capital.error, cpu.weighted_capital.error,
+                            rel * std::abs(cpu.weighted_capital.value));
+
+                // Asking for it leaves the rest alone, to the bit.
+                NettingSetRequest without = r;
+                without.capital.reset();
+                const NettingSetExposure plain = engine.simulate_netting_set(launches, without);
+                EXPECT_FALSE(plain.capital.has_value());
+                EXPECT_EQ(plain.statistics.discounted_ee, gpu.statistics.discounted_ee);
+                EXPECT_EQ(plain.weighted_positive.value, gpu.weighted_positive.value);
+                EXPECT_EQ(plain.wrong_way_positive.value, gpu.wrong_way_positive.value);
+
+                // The same bits on one launch or several, one card or two.
+                const auto same_bits = [&gpu](const NettingSetExposure &other)
+                {
+                    EXPECT_EQ(other.capital->expected_ead, gpu.capital->expected_ead);
+                    EXPECT_EQ(other.capital->expected_ead_error, gpu.capital->expected_ead_error);
+                    EXPECT_EQ(other.weighted_capital.value, gpu.weighted_capital.value);
+                    EXPECT_EQ(other.weighted_capital.error, gpu.weighted_capital.error);
+                    EXPECT_EQ(other.statistics.epe_error, gpu.statistics.epe_error);
+                    EXPECT_EQ(other.statistics.eepe_error, gpu.statistics.eepe_error);
+                };
+                same_bits(engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu), r));
+                if (gpu::device_count() >= 2)
+                {
+                    const NettingSetExposure two =
+                        engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu, 2), r);
+                    EXPECT_EQ(two.gpus, 2);
+                    same_bits(two);
+                }
+            }
     }
 
     TEST_F(GpuExposureTest, WhatTheDeviceCannotValueStaysOnTheCpuAndSaysSo)

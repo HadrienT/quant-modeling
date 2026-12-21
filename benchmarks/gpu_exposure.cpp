@@ -13,8 +13,8 @@
 // #281 step 2) times the trades' stand-alone and incremental CVA: the host's
 // xva_report() on the cube the card sends back, against the 2K subsets
 // reduced in the card's own launch. Then the running costs, the initial
-// margin per path (step 4) and wrong-way risk (end of lot G8), each against
-// the cube and xva_report().
+// margin per path (step 4), wrong-way risk (end of lot G8) and the capital
+// with its KVA (step 6), each against the cube and xva_report().
 
 #include <algorithm>
 #include <chrono>
@@ -31,6 +31,8 @@
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/accumulators.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
+
+#include "../tests/support/xva_book.hpp"
 
 namespace qm = quantModeling;
 
@@ -70,18 +72,29 @@ namespace
 
     /// A directional book of ten trades: eight swaps from 2 to 20 years, more
     /// paid than received, and two swaptions.
-    void fill(qm::HullWhiteExposureEngine &engine, const qm::HullWhiteCurveModel &m)
+    /// Returns the SA-CCR description of each trade.
+    std::vector<qm::sa_ccr::Trade> fill(qm::HullWhiteExposureEngine &engine, const qm::HullWhiteCurveModel &m)
     {
-        engine.add(swap(m, 0.0, 2.0, true, 5e7));
-        engine.add(swap(m, 0.0, 5.0, true, 4e7, 0.002));
-        engine.add(swap(m, 0.0, 7.0, false, 3e7, -0.001));
-        engine.add(swap(m, 0.0, 10.0, true, 5e7));
-        engine.add(swap(m, 1.0, 10.0, true, 2e7, 0.003));
-        engine.add(swap(m, 0.0, 15.0, false, 2e7));
-        engine.add(swap(m, 0.0, 20.0, true, 3e7, -0.002));
-        engine.add(swap(m, 2.0, 8.0, false, 2e7));
-        engine.add(qm::Swaption{swap(m, 3.0, 7.0, true, 4e7, 0.002), 3.0});
-        engine.add(qm::Swaption{swap(m, 5.0, 10.0, false, 3e7), 5.0}, -1.0);
+        std::vector<qm::sa_ccr::Trade> out;
+        const auto add = [&](const qm::InterestRateSwap &s, qm::Time expiry = 0.0, double quantity = 1.0)
+        {
+            if (expiry > 0.0)
+                engine.add(qm::Swaption{s, expiry}, quantity);
+            else
+                engine.add(s, quantity);
+            out.push_back(qm::test_support::xva_book::regulatory(m, s, expiry, quantity));
+        };
+        add(swap(m, 0.0, 2.0, true, 5e7));
+        add(swap(m, 0.0, 5.0, true, 4e7, 0.002));
+        add(swap(m, 0.0, 7.0, false, 3e7, -0.001));
+        add(swap(m, 0.0, 10.0, true, 5e7));
+        add(swap(m, 1.0, 10.0, true, 2e7, 0.003));
+        add(swap(m, 0.0, 15.0, false, 2e7));
+        add(swap(m, 0.0, 20.0, true, 3e7, -0.002));
+        add(swap(m, 2.0, 8.0, false, 2e7));
+        add(swap(m, 3.0, 7.0, true, 4e7, 0.002), 3.0);
+        add(swap(m, 5.0, 10.0, false, 3e7), 5.0, -1.0);
+        return out;
     }
 
     qm::Csa csa()
@@ -177,7 +190,7 @@ int main(int argc, char **argv)
 
     const qm::HullWhiteCurveModel model(0.03, 0.01, curve(0.035, 0.004), curve(0.038, 0.005));
     qm::HullWhiteExposureEngine engine(model);
-    fill(engine, model);
+    const std::vector<qm::sa_ccr::Trade> regulatory = fill(engine, model);
     const qm::NettingSetRequest netting = request();
     const int gpus = qm::gpu::device_count();
 
@@ -516,5 +529,78 @@ int main(int argc, char **argv)
                         out.wrong_way_positive.value, out.wrong_way_positive.error, out.wrong_way_negative.value,
                         out.wrong_way_negative.error, out.weighted_positive.value);
     }
+    // #281 step 6: the SA-CCR capital of every path, each option's delta at
+    // the path's own moneyness, and the KVA. Host: the card's cube, the
+    // options' underlying on the CPU, projected_capital() on the netting set
+    // and on each batch of paths. Card: one more sum of the launch.
+    constexpr double kCostOfCapital = 0.10;
+    std::printf("\nWith the SA-CCR capital and the KVA (contributions, running costs), %zu paths:\n",
+                contribution_paths);
+    qm::CapitalInputs capital =
+        qm::test_support::xva_book::capital(regulatory, qm::ExposureMethod::SaCcr);
+    capital.margin = qm::test_support::xva_book::agreement(csa());
+    qm::XvaReport capital_report;
+    {
+        qm::ThreadPool pool;
+        pool.start(static_cast<std::size_t>(cpu_threads - 1));
+        qm::ExposureSimulationSettings s = settings(contribution_paths, qm::ComputeDevice::Gpu);
+        s.grid.margin_period_of_risk = csa().margin_period_of_risk;
+        s.option_underlying = true;
+        qm::XvaInputs in;
+        in.csa = csa();
+        in.counterparty = kCounterparty;
+        in.own = kOwn;
+        in.lgd_counterparty = kLgd;
+        in.lgd_own = kLgd;
+        in.borrowing_spread = kBorrowing;
+        in.lending_spread = kLending;
+        in.collateral_spread = kCollateralSpread;
+        in.capital = capital;
+        in.cost_of_capital = kCostOfCapital;
+        double cube_secs = 0.0;
+        const double secs = seconds(
+            [&]
+            {
+                qm::ExposurePaths cube;
+                cube_secs = seconds([&]
+                                    { cube = engine.simulate(s, &pool); });
+                in.capital->option_underlying.resize(engine.trades());
+                for (std::size_t j = 0; j < engine.trades(); ++j)
+                    if (regulatory[j].option)
+                        in.capital->option_underlying[j] =
+                            qm::OptionUnderlyingPaths{cube.option_underlying[j], true};
+                capital_report = qm::xva_report(cube, in, &pool);
+            });
+        pool.stop();
+        std::printf("  %-44s %8.3f s   (cube %.3f s, xva_report on %d threads %.3f s)\n",
+                    "1 V100 cube + host xva_report", secs, cube_secs, cpu_threads, secs - cube_secs);
+        std::printf("    host: KVA %.2f (%.2f)  EAD today %.0f\n", capital_report.kva, capital_report.kva_error,
+                    capital_report.capital->ead_today);
+    }
+    qm::NettingSetRequest with_capital = running;
+    with_capital.capital = qm::NettingSetCapital{};
+    with_capital.capital->inputs = capital;
+    with_capital.capital->weights = [](const std::vector<qm::Time> &times, std::vector<qm::Real> &on_capital)
+    { on_capital = qm::running_cost_weights(times, kCounterparty, kOwn, kCostOfCapital); };
+    for (const bool capital_on : {false, true})
+        for (int g = 1; g <= std::min(gpus, 2); ++g)
+        {
+            qm::NettingSetExposure out;
+            const double secs = seconds(
+                [&]
+                {
+                    out = engine.simulate_netting_set(settings(contribution_paths, qm::ComputeDevice::Gpu, g),
+                                                      capital_on ? with_capital : running);
+                });
+            if (!capital_on)
+            {
+                std::printf("  %d V100, %-35s %8.3f s\n", g, "without the capital", secs);
+                continue;
+            }
+            std::printf("  %d V100, %-35s %8.3f s   KVA %.17g (%.2f)  relative |card - host| %.1e, error %.1e\n", g,
+                        "with the capital", secs, out.weighted_capital.value, out.weighted_capital.error,
+                        std::abs(out.weighted_capital.value / capital_report.kva - 1.0),
+                        std::abs(out.weighted_capital.error / capital_report.kva_error - 1.0));
+        }
     return 0;
 }

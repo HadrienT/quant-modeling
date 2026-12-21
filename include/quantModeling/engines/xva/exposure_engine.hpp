@@ -177,6 +177,32 @@ namespace quantModeling
             weights;
     };
 
+    /**
+     * @brief The regulatory capital of the netting set in the reduction (#281
+     *        step 6; blueprint/wp/23-xva.md §20): projected_capital()
+     *        (risk/capital.hpp) without the cube. KVA is what the bank asks
+     *        for holding that capital over the life of the trades (Gregory,
+     *        The xVA Challenge, §19, gregory-2020-xva-challenge).
+     *
+     * By SA-CCR each path's EAD is computed in the kernel, on V - C with the
+     * path's initial margin (NettingSetRequest::margin_model) as NICA; by the
+     * internal models method the capital is read off the expected exposures
+     * the launch reduces anyway.
+     */
+    struct NettingSetCapital
+    {
+        /// The trades in the order of the netted ones. Its
+        /// `option_underlying` is not read: the engine has the paths.
+        CapitalInputs inputs;
+        /// Take each option's supervisory delta at the path's own moneyness
+        /// (ExposureSimulationSettings::option_underlying, #154 B5). False
+        /// keeps today's.
+        bool option_underlying = true;
+        /// The weights k_r of the sum Σ_r k_r E[D K](t_r) over the reporting
+        /// dates: with running_cost_weights() at the cost of capital, KVA.
+        std::function<void(const std::vector<Time> &times, std::vector<Real> &on_capital)> weights;
+    };
+
     /// A netting set whose exposure is wanted without its cube
     /// (HullWhiteExposureEngine::simulate_netting_set).
     struct NettingSetRequest
@@ -276,6 +302,9 @@ namespace quantModeling
          *        cube; the calibration's noise is a backward pass there too.
          */
         std::optional<NettingSetWrongWay> wrong_way;
+        /// Regulatory capital and its cost (#281 step 6). Under the pricing
+        /// measure only, and with initial margin as a model, not as profiles.
+        std::optional<NettingSetCapital> capital;
     };
 
     /// The exposure of a netting set, reduced over the paths.
@@ -308,6 +337,10 @@ namespace quantModeling
         /// netting set's a(t) on the simulation grid (empty when b = 0).
         Estimate wrong_way_positive, wrong_way_negative;
         std::vector<Real> wrong_way_a;
+        /// With NettingSetRequest::capital: the projection, and its weighted
+        /// sum (the KVA) with its error by batch means, as xva_report()'s.
+        std::optional<CapitalProfile> capital;
+        Estimate weighted_capital;
         std::size_t paths = 0;
         /// "cpu" or "gpu", how many cards, and why the CPU when the request
         /// left the choice.

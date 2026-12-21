@@ -513,6 +513,39 @@ namespace quantModeling
         return weights;
     }
 
+    std::pair<CapitalProfile, Estimate> capital_and_cost(const ExposurePaths &netting_set,
+                                                         const std::vector<Time> &grid,
+                                                         const CapitalInputs &inputs, const InitialMargin *margin,
+                                                         const std::function<Real(const CapitalProfile &)> &cost,
+                                                         ThreadPool *pool)
+    {
+        const std::size_t N = netting_set.paths;
+        const CapitalInputs on_reporting = on_dates(inputs, grid, netting_set.times, N);
+        CapitalProfile profile = projected_capital(netting_set, on_reporting, margin);
+        Estimate total;
+        total.value = cost(profile);
+        // The same projection on each batch of paths.
+        const std::size_t B = error_batches(N);
+        std::vector<Real> batches(B);
+        run_in_chunks(pool, B, 1,
+                      [&](std::size_t begin, std::size_t end)
+                      {
+                          for (std::size_t b = begin; b < end; ++b)
+                          {
+                              const std::size_t size = N / B, first = b * size;
+                              const std::size_t count = b + 1 < B ? size : N - first;
+                              const ExposurePaths part = batch_of(netting_set, first, count);
+                              std::optional<InitialMargin> held;
+                              if (margin != nullptr)
+                                  held = batch_of(*margin, first, count);
+                              batches[b] = cost(projected_capital(
+                                  part, batch_of(on_reporting, part.dates(), first, count), held ? &*held : nullptr));
+                          }
+                      });
+        total.error = batch_error(batches);
+        return {std::move(profile), total};
+    }
+
     XvaReport xva_report(const ExposurePaths &paths, const XvaInputs &in, ThreadPool *pool)
     {
         if (paths.measure != ExposureMeasure::RiskNeutral)
@@ -674,34 +707,17 @@ namespace quantModeling
         }
         if (in.capital)
         {
-            const CapitalInputs on_reporting =
-                on_dates(*in.capital, paths.times, variation_only.times, N);
-            report.capital =
-                projected_capital(variation_only, on_reporting, margin ? &*margin : nullptr);
-            report.kva = kva(report.capital->times, report.capital->discounted_capital,
-                             in.counterparty, in.own, in.cost_of_capital);
-            // The same projection on each batch of paths.
-            const std::size_t B = error_batches(N);
-            std::vector<Real> batches(B);
-            run_in_chunks(pool, B, 1,
-                          [&](std::size_t begin, std::size_t end)
-                          {
-                              for (std::size_t b = begin; b < end; ++b)
-                              {
-                                  const std::size_t size = N / B, first = b * size;
-                                  const std::size_t count = b + 1 < B ? size : N - first;
-                                  const ExposurePaths part = batch_of(variation_only, first, count);
-                                  std::optional<InitialMargin> held;
-                                  if (margin)
-                                      held = batch_of(*margin, first, count);
-                                  const CapitalProfile capital = projected_capital(
-                                      part, batch_of(on_reporting, part.dates(), first, count),
-                                      held ? &*held : nullptr);
-                                  batches[b] = kva(capital.times, capital.discounted_capital,
-                                                   in.counterparty, in.own, in.cost_of_capital);
-                              }
-                          });
-            report.kva_error = batch_error(batches);
+            auto [profile_of_capital, cost] = capital_and_cost(
+                variation_only, paths.times, *in.capital, margin ? &*margin : nullptr,
+                [&in](const CapitalProfile &capital)
+                {
+                    return kva(capital.times, capital.discounted_capital, in.counterparty, in.own,
+                               in.cost_of_capital);
+                },
+                pool);
+            report.capital = std::move(profile_of_capital);
+            report.kva = cost.value;
+            report.kva_error = cost.error;
         }
 
         const Time maturity = profile.times.back();
