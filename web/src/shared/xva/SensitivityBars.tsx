@@ -7,7 +7,8 @@ export type RiskKey = "cva" | "dva" | "fca" | "fba";
  * Sensitivities to a family of quotes, one bar each, per basis point of the
  * quote: to the left what makes the adjustment more negative (a cost that
  * grows), to the right what makes it more positive. Each bar carries its
- * Monte-Carlo error.
+ * Monte-Carlo error, and a swaption volatility the number of trades whose
+ * median it is.
  */
 export function SensitivityBars({
 	title,
@@ -41,9 +42,17 @@ export function SensitivityBars({
 							<tr key={r.label} className="border-t border-hairline">
 								<th
 									scope="row"
-									className="w-32 px-2 py-1 text-left text-xs font-normal text-ink-secondary"
+									className={
+										"px-2 py-1 text-left text-xs font-normal text-ink-secondary " +
+										(r.trades == null ? "w-32" : "w-28 sm:w-44")
+									}
 								>
 									{label(r)}
+									{r.trades != null && (
+										<span className="block text-2xs text-ink-muted sm:ml-2 sm:inline">
+											{r.trades} trades
+										</span>
+									)}
 								</th>
 								<td className="px-2 py-1">
 									<div

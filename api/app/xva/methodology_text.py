@@ -466,11 +466,13 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "Beside the swap rates, swaption volatilities and credit spreads, the "
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
-            "dividend yield or the euro zero rates, and the correlations. The "
-            "correlations are historical estimates: their sensitivities measure "
-            "what an estimation error costs. The euro curve is reported by zero rate "
-            "at each of its pillars and the euro rate model by its two parameters, "
-            "not yet mapped to euro swap rates and swaption volatilities.",
+            "dividend yield, and the correlations. The correlations are historical "
+            "estimates: their sensitivities measure what an estimation error costs.",
+            "The euro side is reported to its own quotes, like the dollar side: the "
+            "Euribor swap rates its curve is bootstrapped from and the euro swaption "
+            "volatilities its rate model is calibrated on. A quote moves alone, and "
+            "the euro curve, the euro rate model and the exchange rate's volatility "
+            "in the model follow it.",
             "SA-CVA is not reported for such a netting set: the capital would have "
             "to add the foreign-exchange or equity risk class to the interest rate "
             "and credit spread ones, and a figure without it would understate it.",

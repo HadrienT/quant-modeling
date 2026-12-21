@@ -52,7 +52,18 @@ def store(monkeypatch):
         xva_fx,
         "_foreign_rates",
         lambda as_of: xva_fx.ForeignRates(
-            as_of, "EUR Euribor, test", TIMES, EUR_DFS, 0.04, 0.010, 4.0, 9, 90
+            as_of,
+            "EUR Euribor, test",
+            TIMES,
+            EUR_DFS,
+            0.04,
+            0.010,
+            4.0,
+            9,
+            90,
+            quotes=[],
+            vols=[],
+            vol_trades=[],
         ),
     )
     monkeypatch.setattr(
@@ -149,6 +160,31 @@ def test_the_euro_curve_must_be_that_of_the_day(monkeypatch):
     monkeypatch.setattr(db, "dtcc_swap_curves", lambda product, since: {})
     with pytest.raises(xva_fx.TwoCurrencyUnavailable, match="No Euribor swap curve"):
         xva_fx._foreign_rates(DAY)
+
+
+def test_the_euro_side_keeps_its_quotes_and_the_trades_behind_each_vol(monkeypatch):
+    # The adjoint sensitivities are to these quotes (issue #173): each vol
+    # must keep its own number of trades.
+    import quantmodeling as qm
+
+    from api.tests.test_swaption_market import CURVE, DAY as TRADE_DAY, PAR, trade
+
+    counts = {(0.5, 10): 5, (1.0, 2): 3, (1.0, 5): 8, (2.0, 10): 4}
+    trades = [
+        trade(e, t, vol=0.0125 - 0.0002 * t)
+        for (e, t), n in counts.items()
+        for _ in range(n)
+    ]
+    monkeypatch.setattr(db, "dtcc_swap_curves", lambda *_: {TRADE_DAY: CURVE})
+    monkeypatch.setattr(db, "dtcc_swaption_trades", lambda *_: trades)
+    r = xva_fx._foreign_rates(TRADE_DAY)
+    assert r.quotes == [(float(t), rate) for t, rate in PAR.items()]
+    assert dict(zip([(e, t) for e, t, _ in r.vols], r.vol_trades)) == counts
+    assert sum(r.vol_trades) == r.swaption_trades and len(r.vols) == r.vol_points
+    # The curve and the model are those of the quotes kept.
+    assert list(qm.bootstrap_ois_curve([], r.quotes)["times"]) == r.times
+    fit = qm.calibrate_hull_white(r.times, r.dfs, r.times, r.dfs, r.vols, 1, 1, None)
+    assert (fit["mean_reversion"], fit["sigma"]) == (r.mean_reversion, r.sigma)
 
 
 def test_par_coupon_makes_a_bond_worth_par():

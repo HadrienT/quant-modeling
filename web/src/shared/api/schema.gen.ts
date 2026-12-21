@@ -1624,6 +1624,11 @@ export interface components {
              * @description Tenor of the swap, the swaption or the spread
              */
             tenor: number;
+            /**
+             * Trades
+             * @description For a swaption volatility: the number of trades whose median it is
+             */
+            trades?: number | null;
         };
         /** Adjustments */
         Adjustments: {
@@ -9283,6 +9288,16 @@ export interface components {
             cost_ratio: number;
             /** Counterparty Spreads */
             counterparty_spreads: components["schemas"]["AdjustmentRisks"][];
+            /**
+             * Foreign Swap Rates
+             * @description With a second currency: its par swap rates (Euribor)
+             */
+            foreign_swap_rates?: components["schemas"]["AdjustmentRisks"][];
+            /**
+             * Foreign Swaption Vols
+             * @description With a second currency: the swaption volatilities its rate model is calibrated on
+             */
+            foreign_swaption_vols?: components["schemas"]["AdjustmentRisks"][];
             hull_white: components["schemas"]["HullWhiteInput"];
             /**
              * Inputs
@@ -9320,7 +9335,7 @@ export interface components {
             sa_cva_unavailable?: string | null;
             /**
              * Second Factor
-             * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, its curve (the dividend yield, or the foreign zero rates), the foreign rate model and the correlations
+             * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations
              */
             second_factor?: components["schemas"]["AdjustmentRisks"][];
             /**

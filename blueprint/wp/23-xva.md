@@ -2605,9 +2605,9 @@ Restent ouverts (the rates scripts are in the ledger, see the update above) : po
 plusieurs sous-jacents par netting set, les options non européennes et le
 smile entre options ; les sensibilités du CVA au change et aux actions qui
 alimenteraient les classes change et action du SA-CVA (le calcul du capital
-est fait, #173) ; le côté euro
-en cotations ; la marge initiale dans les sensibilités. (A day without a mark
-no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
+est fait, #173) ; la marge
+initiale dans les sensibilités. (The euro side in euro quotes is done:
+§14.17. A day without a mark no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
 
 ### 14.17 L'adjoint à deux facteurs (commencé le 2026-10-12)
 
@@ -2678,8 +2678,7 @@ linéarité en LGD.
   `xva.compute_sensitivities` ne refuse plus une action ni une seconde devise
   (les portefeuilles à deux devises de `/xva` y gagnent aussi leurs
   sensibilités) ; la réponse porte `second_factor` — cours, volatilité de
-  marché, rendement de dividende ou taux zéro en euros, modèle de taux en
-  euros, corrélations —, chaque ligne avec le mouvement pour lequel elle est
+  marché, rendement de dividende, corrélations —, chaque ligne avec le mouvement pour lequel elle est
   affichée (1 % du cours, un point de volatilité, 0,01 de corrélation, un
   point de base). Côté API, le delta du CVA au cours d'une action est vérifié
   contre un cours déplacé en base.
@@ -2688,15 +2687,42 @@ Tests : `tests/testCrossCurrencyXvaRisks.cpp` (12 tests : valeurs = moteur de
 pricing avec et sans CSA sur des books mêlant tout ; adjoint = bump partout),
 `test_xva.py`, `test_portfolio_xva.py`.
 
+**The euro side, to the euro quotes (#173, 2026-12-21).** Until then the euro
+curve was reported by zero rate at each pillar and the euro rate model by its
+two parameters. `xva_foreign_market_risks` applies to the foreign factors the
+map `xva_market_risks` applies to the dollar ones (one code: `rate_side`,
+`add_rate_rows`): $dz/dq$ of the bootstrap, then the implicit function theorem
+on the Hull-White fit, batch by batch, so that each quote keeps its own
+Monte-Carlo error. It runs after `fold_spot_volatility_calibration`: a euro
+swap rate or swaption vol also moves $\sigma_S$, at a fixed market volatility
+of EUR/USD. The hazard curves do not follow, being bootstrapped on the dollar
+curve. A curve that is not the bootstrap of the quotes, or a model that is not
+their fit, is refused.
+
+- *What is shown* (maintainer's decision, 2026-12-21): the rows by euro quote
+  **replace** those of the euro zero rates, $a$ and $\sigma$, as on the dollar
+  side; `model_risks` keeps every input. Each swaption vol, dollar and euro,
+  carries the **number of trades** whose median it is: a vega to a vol made of
+  three trades is hardly a hedge.
+- *Binding, API*: `foreign["swap_rates"]` and `foreign["swaption_vols"]`;
+  `foreign_swap_rates`, `foreign_swaption_vols`, `trades` in the response.
+- *Tests*: every one of 13 euro quotes (7 swap rates, 6 vols that two parameters
+  do not fit exactly) against a central bump of the same estimator on the
+  same scenarios, everything rebuilt (bootstrap, Hull-White, $\sigma_S$), on a
+  book holding every kind of trade. Tolerance $10^{-4}$ of the bump, with no
+  floor; measured with a bump of $10^{-7}$: $2.3 \cdot 10^{-5}$ at worst.
+  From $10^{-6}$ up, a path's exposure changes sign inside the bump and the
+  finite difference itself is off by up to 3 %. The same with the euro mean
+  reversion at its lower bound, where the traded vols of 2026-12-18 put it:
+  only $\sigma$ then follows the quotes, and every vol weighs about the same.
+  The sum of the risks is the parallel bump. Through the API, a ledger
+  netting set in `test_portfolio_xva.py` ($4.6 \cdot 10^{-5}$ at worst).
+
 **Limites, dites dans la réponse :**
 
 - **SA-CVA n'est pas rapporté** pour un netting set à deux facteurs : il
   faudrait ajouter au capital la classe de risque change ou action de MAR50 ;
   un chiffre sans elle le sous-estimerait ;
-- la **courbe en euros** est rapportée par taux zéro à chaque pilier, et le
-  modèle de taux en euros par ses deux paramètres, pas encore ramenés aux taux
-  de swap et aux vols de swaptions en euros (il faut porter ces cotations
-  jusqu'au binding, puis appliquer `xva_market_risks` au côté étranger) ;
 - les **corrélations** sont des estimations : leurs sensibilités disent ce que
   coûte une erreur d'estimation, pas ce qui se couvre ;
 - pas de marge initiale, pas de transaction valorisée par régression, comme

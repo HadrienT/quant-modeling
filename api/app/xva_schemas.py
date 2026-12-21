@@ -631,6 +631,10 @@ class AdjustmentRisks(BaseModel):
         "correlation). None: a basis point",
     )
     move_label: Optional[str] = None
+    trades: Optional[int] = Field(
+        default=None,
+        description="For a swaption volatility: the number of trades whose median it is",
+    )
 
 
 class SensitivityAdjustments(BaseModel):
@@ -676,11 +680,20 @@ class XvaSensitivitiesResponse(BaseModel):
     others: List[AdjustmentRisks] = Field(
         description="Losses given default and funding spreads"
     )
+    foreign_swap_rates: List[AdjustmentRisks] = Field(
+        default_factory=list,
+        description="With a second currency: its par swap rates (Euribor)",
+    )
+    foreign_swaption_vols: List[AdjustmentRisks] = Field(
+        default_factory=list,
+        description="With a second currency: the swaption volatilities its rate "
+        "model is calibrated on",
+    )
     second_factor: List[AdjustmentRisks] = Field(
         default_factory=list,
         description="With a second currency or a share: the exchange rate or the "
-        "share's price, its market volatility, its curve (the dividend yield, or "
-        "the foreign zero rates), the foreign rate model and the correlations",
+        "share's price, its market volatility, the share's dividend yield and the "
+        "correlations",
     )
     #: To what the model is written in.
     model_risks: List[AdjustmentRisks]

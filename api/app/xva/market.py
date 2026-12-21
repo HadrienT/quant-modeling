@@ -34,6 +34,8 @@ class _Rates:
     swaption_trades: int
     quotes: List[Tuple[float, float]]
     vols: List[Tuple[float, float, float]]
+    #: The number of trades behind each of `vols`, in the same order.
+    vol_trades: List[int]
 
 
 def _rates_market(today: Optional[date]) -> _Rates:
@@ -43,6 +45,7 @@ def _rates_market(today: Optional[date]) -> _Rates:
         raise XvaUnavailable(str(exc)) from exc
     quotes = [(q["tenor"], q["rate"]) for q in m["ois"]]
     vols = [(v["expiry"], v["tenor"], v["normal_vol"]) for v in m["swaption_vols"]]
+    behind = {(v["expiry"], v["tenor"]): v["trades"] for v in m["market_vols"]}
     curve = qm.bootstrap_ois_curve([], quotes)
     t, d = curve["times"], curve["discount_factors"]
     hw = qm.calibrate_hull_white(t, d, t, d, vols, 1, 1, None)
@@ -58,6 +61,7 @@ def _rates_market(today: Optional[date]) -> _Rates:
         m["trades_used"],
         quotes,
         vols,
+        [behind[(expiry, tenor)] for expiry, tenor, _ in vols],
     )
 
 

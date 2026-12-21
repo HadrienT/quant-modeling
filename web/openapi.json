@@ -102,6 +102,18 @@
             "description": "Tenor of the swap, the swaption or the spread",
             "title": "Tenor",
             "type": "number"
+          },
+          "trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a swaption volatility: the number of trades whose median it is",
+            "title": "Trades"
           }
         },
         "required": [
@@ -18198,6 +18210,22 @@
             "title": "Counterparty Spreads",
             "type": "array"
           },
+          "foreign_swap_rates": {
+            "description": "With a second currency: its par swap rates (Euribor)",
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentRisks"
+            },
+            "title": "Foreign Swap Rates",
+            "type": "array"
+          },
+          "foreign_swaption_vols": {
+            "description": "With a second currency: the swaption volatilities its rate model is calibrated on",
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentRisks"
+            },
+            "title": "Foreign Swaption Vols",
+            "type": "array"
+          },
           "hull_white": {
             "$ref": "#/components/schemas/HullWhiteInput"
           },
@@ -18290,7 +18318,7 @@
             "title": "Sa Cva Unavailable"
           },
           "second_factor": {
-            "description": "With a second currency or a share: the exchange rate or the share's price, its market volatility, its curve (the dividend yield, or the foreign zero rates), the foreign rate model and the correlations",
+            "description": "With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations",
             "items": {
               "$ref": "#/components/schemas/AdjustmentRisks"
             },
