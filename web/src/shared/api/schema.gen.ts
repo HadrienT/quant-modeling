@@ -339,6 +339,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Options
+         * @description A strategy script over SPX options on the end-of-day history
+         *     (quant-backtest B18): a task, polled at `/tasks/{id}`.
+         */
+        post: operations["backtest_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/report": {
         parameters: {
             query?: never;
@@ -4828,6 +4849,122 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** OptionJournal */
+        OptionJournal: {
+            /** Cost */
+            cost: number[];
+            /** Date */
+            date: string[];
+            /** Delta */
+            delta: (number | null)[];
+            /** Event */
+            event: string[];
+            /** Expiry */
+            expiry: string[];
+            /** Mid */
+            mid: (number | null)[];
+            /** Price */
+            price: number[];
+            /** Quantity */
+            quantity: number[];
+            /** Strike */
+            strike: number[];
+            /** Type */
+            type: string[];
+        };
+        /** OptionStrategyData */
+        OptionStrategyData: {
+            /** Fingerprints */
+            fingerprints: {
+                [key: string]: string;
+            };
+            /** Root */
+            root: string;
+            /** Source */
+            source: string;
+        };
+        /** OptionStrategyRequest */
+        OptionStrategyRequest: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Initial Equity
+             * @default 1000000
+             */
+            initial_equity: number;
+            /**
+             * Max Abs Log Moneyness
+             * @description Strikes read, |ln(K / F)| at most this.
+             * @default 0.25
+             */
+            max_abs_log_moneyness: number;
+            /**
+             * Max Expiry Days
+             * @description Expiries read, calendar days.
+             * @default 70
+             */
+            max_expiry_days: number;
+            /**
+             * Root
+             * @description SPX: AM-settled monthlies; SPXW: PM-settled weeklies.
+             * @default SPX
+             * @enum {string}
+             */
+            root: "SPX" | "SPXW";
+            /**
+             * Script
+             * @description A strategy script over options (underlying, schedule, options, size, costs): the grammar of `GET /api/backtest/grammar`.
+             */
+            script: string;
+            /**
+             * Source
+             * @description Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06. One source per run.
+             * @default thetadata
+             * @enum {string}
+             */
+            source: "optionsdx" | "thetadata";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /** OptionStrategyResponse */
+        OptionStrategyResponse: {
+            /** Cash */
+            cash: number[];
+            /** Collateral */
+            collateral: number[];
+            /** Compute Ms */
+            compute_ms: number;
+            /** Conventions */
+            conventions: string;
+            data: components["schemas"]["OptionStrategyData"];
+            /** Dates */
+            dates: string[];
+            engine: components["schemas"]["EngineBuild"];
+            /** Equity */
+            equity: number[];
+            journal: components["schemas"]["OptionJournal"];
+            /** Marks */
+            marks: {
+                [key: string]: number | null;
+            };
+            /** Options Value */
+            options_value: number[];
+            /** Parity Checks */
+            parity_checks: number;
+            /**
+             * Pnl Parts
+             * @description equity - initial equity = premiums + settlements + interest + open_value - costs.
+             */
+            pnl_parts: {
+                [key: string]: number;
+            };
+        };
         /** Overfitting */
         Overfitting: {
             /** Logits */
@@ -8461,6 +8598,7 @@ export interface components {
             id: string;
             /** Kind */
             kind: string;
+            options?: components["schemas"]["OptionStrategyResponse"] | null;
             /** Progress */
             progress: number;
             risk_model?: components["schemas"]["RiskModelResponse"] | null;
@@ -10105,6 +10243,46 @@ export interface operations {
                 };
             };
             /** @description Too many backtests queued. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionStrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too many long runs queued. */
             429: {
                 headers: {
                     [name: string]: unknown;

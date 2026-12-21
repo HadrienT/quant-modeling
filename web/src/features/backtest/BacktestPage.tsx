@@ -21,6 +21,7 @@ import { FamilyPanel } from "./family/FamilyPanel";
 import { TrialStatus } from "./family/TrialStatus";
 import { useResearchFamily } from "./family/useResearchFamily";
 import { HedgingSection } from "./HedgingSection";
+import { OptionsSection } from "./options/OptionsSection";
 import { RiskModelSection } from "./RiskModelSection";
 import { InferencePanel } from "./InferencePanel";
 import { PerformancePanel } from "./PerformancePanel";
@@ -45,11 +46,13 @@ const TABS = [
 type Tab = (typeof TABS)[number];
 
 /** The page's sections (WP 24): a strategy on history, the same from a
- * sentence (the strategy assistant, issue 622), a hedge in a simulated world. */
+ * sentence (the strategy assistant, issue 622), a hedge in a simulated world,
+ * listed SPX options on their history (quant-backtest B18). */
 const VIEWS = [
 	["strategy", "Strategy"],
 	["script", "Script"],
 	["hedging", "Hedging"],
+	["options", "Options"],
 	["risk", "Risk model"],
 ] as const;
 type View = (typeof VIEWS)[number][0];
@@ -112,6 +115,8 @@ export default function BacktestPage() {
 			</div>
 			{section === "hedging" ? (
 				<HedgingSection />
+			) : section === "options" ? (
+				<OptionsSection />
 			) : section === "risk" ? (
 				<RiskModelSection />
 			) : section === "script" ? (
