@@ -234,6 +234,24 @@ namespace quantModeling
             return false;
         }
 
+        // ── Supervisory delta (#154 B5) ─────────────────────────────────
+
+        /// True when the trade is an option whose SA-CCR supervisory delta
+        /// reads an underlying price P (CRE52.40): underlying_price() then
+        /// gives P on the path.
+        virtual bool has_underlying_price() const { return false; }
+
+        /**
+         * @brief The underlying price P of the option at grid[i] on this
+         *        path, for one unit: the forward swap rate of the swap a
+         *        European swaption exercises into. Called after bind(), only
+         *        when has_underlying_price().
+         */
+        virtual Real underlying_price(std::size_t /*i*/, const Real * /*state*/) const { return 0.0; }
+
+        /// P today; the same quantity as sa_ccr::OptionTerms::underlying_price.
+        virtual Real underlying_price_today() const { return 0.0; }
+
         // ── Valuation by regression (lot X4) ────────────────────────────
 
         /// True when value() is a regression that fit() must estimate first.

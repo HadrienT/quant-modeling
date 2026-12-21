@@ -597,9 +597,17 @@ namespace quantModeling
         const std::size_t N = settings.paths;
         const std::size_t K = trades_.size();
 
-        // (trades [× 2 with cash flows] + the discount weights [+ SIMM])
-        // matrices of doubles.
-        const std::size_t matrices = K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 1 : 0);
+        // The options whose underlying price is kept (#154 B5).
+        std::vector<std::size_t> options;
+        if (settings.option_underlying)
+            for (std::size_t k = 0; k < K; ++k)
+                if (trades_[k].value->has_underlying_price())
+                    options.push_back(k);
+
+        // (trades [× 2 with cash flows] + the discount weights [+ SIMM]
+        // [+ the options' underlying]) matrices of doubles.
+        const std::size_t matrices =
+            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 1 : 0) + options.size();
         const std::size_t limit_cells = settings.memory_limit_bytes / sizeof(Real);
         if (N > limit_cells / n / matrices)
             throw InvalidInput(
@@ -697,6 +705,36 @@ namespace quantModeling
         if (settings.keep_cashflows)
             out.trade_cashflows.assign(K, std::vector<Real>(N * n));
 
+        if (settings.option_underlying)
+        {
+            out.option_underlying.assign(K, {});
+            for (const std::size_t k : options)
+                out.option_underlying[k].resize(N * n);
+        }
+        // The state of path p on the grid, from its own draws.
+        const auto draw_state = [&](PhiloxGaussianSource &gaussian, std::size_t p, Real *state,
+                                    Real *weights)
+        {
+            gaussian.set_path(p);
+            Real x = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                x = decay[i] * x + drift[i] + sd[i] * gaussian.next();
+                state[i] = x;
+                if (weights != nullptr)
+                    weights[i] = weight_scale[i] * std::exp(weight_G[i] * x);
+            }
+        };
+        const auto keep_underlying = [&](std::size_t row, const Real *state)
+        {
+            for (const std::size_t k : options)
+            {
+                std::vector<Real> &stored = out.option_underlying[k];
+                for (std::size_t i = 0; i < n; ++i)
+                    stored[row + i] = trades_[k].value->underlying_price(i, state);
+            }
+        };
+
         xva::ExposureProgram program;
         if (on_device(settings, program, out.device_note))
         {
@@ -719,6 +757,21 @@ namespace quantModeling
             {
                 out.gpus = gpu::simulate_exposure_cube(request, target);
                 out.device = "gpu";
+                // The options' underlying on the CPU, on the same draws: a
+                // supervisory delta needs no more than the state.
+                if (!options.empty())
+                    run_in_chunks(pool, N, kChunk,
+                                  [&](std::size_t first, std::size_t last)
+                                  {
+                                      std::vector<Real> state(n);
+                                      PhiloxGaussianSource gaussian(settings.seed);
+                                      for (std::size_t p = first; p < last; ++p)
+                                      {
+                                          draw_state(gaussian, p, state.data(), nullptr);
+                                          keep_underlying(p * n, state.data());
+                                      }
+                                      return true;
+                                  });
                 return out;
             }
             catch (const gpu::GpuUnavailable &e)
@@ -745,15 +798,9 @@ namespace quantModeling
             PhiloxGaussianSource gaussian(settings.seed);
             for (std::size_t p = first; p < last; ++p)
             {
-                gaussian.set_path(p);
-                Real x = 0.0;
                 const std::size_t row = p * n;
-                for (std::size_t i = 0; i < n; ++i)
-                {
-                    x = decay[i] * x + drift[i] + sd[i] * gaussian.next();
-                    state[i] = x;
-                    out.discount_weight[row + i] = weight_scale[i] * std::exp(weight_G[i] * x);
-                }
+                draw_state(gaussian, p, state.data(), out.discount_weight.data() + row);
+                keep_underlying(row, state.data());
                 for (std::size_t k = 0; k < K; ++k)
                 {
                     const Real quantity = trades_[k].quantity;

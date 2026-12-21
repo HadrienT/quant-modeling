@@ -92,6 +92,17 @@ namespace quantModeling
         /// @return false, leaving `terms` untouched, when the trade has no
         ///         such description: its sensitivities are not computed.
         virtual bool describe(xva::TwoFactorTerms & /*terms*/) const { return false; }
+
+        /// The underlying price P of an option's SA-CCR supervisory delta
+        /// (CRE52.40, #154 B5), as FutureValue::underlying_price: the spot
+        /// of an option on the exchange rate or the asset, the forward swap
+        /// rate of a swaption, in its own currency's units.
+        virtual bool has_underlying_price() const { return false; }
+        virtual Real underlying_price(std::size_t /*i*/, const CrossCurrencyPath & /*path*/) const
+        {
+            return 0.0;
+        }
+        virtual Real underlying_price_today() const { return 0.0; }
     };
 
     /**

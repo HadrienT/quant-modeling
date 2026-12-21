@@ -106,6 +106,12 @@ namespace quantModeling
          * simulate() refuses it.
          */
         bool simm = false;
+        /// Also keep, for each option, the path of the underlying price P
+        /// of its supervisory delta (ExposurePaths::option_underlying,
+        /// FutureValue::underlying_price): what the capital projection
+        /// takes the delta at future moneyness from (#154 B5). Computed on
+        /// the CPU from the same draws when the values run on the GPU.
+        bool option_underlying = false;
         /// The currency's SIMM parameters; USD, EUR and GBP by default.
         simm::CurrencyParameters simm_currency = simm::regular_well_traded();
         /// Standard deviation of the state the pilot paths start from;

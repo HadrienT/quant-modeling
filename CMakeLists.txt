@@ -600,6 +600,7 @@ if(QM_BUILD_TESTS)
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
     tests/testCapitalFutureDelta.cpp
+    tests/testCapitalUnderlyingPaths.cpp
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
