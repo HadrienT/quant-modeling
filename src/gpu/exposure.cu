@@ -239,6 +239,17 @@ namespace quantModeling::gpu
             Real wrong_way_b;
             const Real *wrong_way_scale, *wrong_way_top, *wrong_way_market;
             const Real *wrong_way_positive_weights, *wrong_way_negative_weights;
+            /// #781: the Euler shares of the positive wrong-way sum, and per
+            /// path, for the backward pass of the calibration's noise, each
+            /// noisy sum's terms over the reporting dates (null without the
+            /// noise) and its value (null with neither). Sum k: 0 and 1 the
+            /// netting set's two, 2 + s subset s's positive one, 2 + 2K + j
+            /// trade j's share; [(k m + r) share + slot] and [k share + slot].
+            bool wrong_way_euler;
+            Real *wrong_way_terms, *wrong_way_x;
+            /// Scratch: the netting set's survival at each reporting date,
+            /// for the Euler shares.
+            Real *wrong_way_survival;
         };
 
         /**
@@ -386,6 +397,19 @@ namespace quantModeling::gpu
                         ww_positive += ns.wrong_way_positive_weights[r] * v * (ww_before - now);
                     if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
                         ww_negative += ns.wrong_way_negative_weights[r] * v * ww_before;
+                    if (ns.wrong_way_terms != nullptr)
+                    {
+                        // The terms the backward pass differentiates, as
+                        // wrong_way_noise() on the host takes them.
+                        const Real alpha = ns.wrong_way_positive_weights != nullptr ? ns.wrong_way_positive_weights[r] : 0.0;
+                        const Real beta = ns.wrong_way_negative_weights != nullptr ? ns.wrong_way_negative_weights[r] : 0.0;
+                        ns.wrong_way_terms[static_cast<size_t>(r) * dist_rows + dist_first + local] =
+                            __dmul_rn(alpha, fmax(v, 0.0));
+                        ns.wrong_way_terms[static_cast<size_t>(m + r) * dist_rows + dist_first + local] =
+                            __dmul_rn(beta, fmin(v, 0.0));
+                    }
+                    if (ns.wrong_way_euler)
+                        ns.wrong_way_survival[static_cast<size_t>(r) * rows + local] = now;
                     ww_before = now;
                 }
             }
@@ -399,6 +423,11 @@ namespace quantModeling::gpu
             {
                 sums[ww_at] = ww_positive;
                 sums[ww_at + 1] = ww_negative;
+                if (ns.wrong_way_x != nullptr)
+                {
+                    ns.wrong_way_x[dist_first + local] = ww_positive;
+                    ns.wrong_way_x[dist_rows + dist_first + local] = ww_negative;
+                }
             }
             if (ns.running)
             {
@@ -431,6 +460,34 @@ namespace quantModeling::gpu
                                 share += ns.positive_weights[r] * (weight[r] * v[i]);
                         }
                     sums[at + j] = share;
+                }
+            }
+
+            if (ns.wrong_way_euler)
+            {
+                // #781: each trade's share of the positive wrong-way sum, on
+                // the dates where the netting set's value is positive, its
+                // survival held: the shares add up to that sum.
+                const int K = ns.n_trades;
+                for (int j = 0; j < K; ++j)
+                {
+                    const Strided<Real> v = trade_row(ns.trade_values, j);
+                    const size_t k = static_cast<size_t>(2 + 2 * K + j);
+                    Real share = 0.0, before = 1.0;
+                    for (int r = 0; r < m; ++r)
+                    {
+                        const int i = ns.plan.reporting[r];
+                        const Real now = ns.wrong_way_survival[static_cast<size_t>(r) * rows + local];
+                        const Real on_default =
+                            value[i] > 0.0 && ns.wrong_way_positive_weights != nullptr
+                                ? __dmul_rn(ns.wrong_way_positive_weights[r], __dmul_rn(weight[r], v[i]))
+                                : 0.0;
+                        share += on_default * (before - now);
+                        if (ns.wrong_way_terms != nullptr)
+                            ns.wrong_way_terms[(k * m + r) * dist_rows + dist_first + local] = on_default;
+                        before = now;
+                    }
+                    ns.wrong_way_x[k * dist_rows + dist_first + local] = share;
                 }
             }
 
@@ -491,9 +548,16 @@ namespace quantModeling::gpu
                                 ww_pos += ns.wrong_way_positive_weights[r] * v * (before - now);
                             if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
                                 ww_neg += ns.wrong_way_negative_weights[r] * v * before;
+                            if (ns.wrong_way_terms != nullptr)
+                                ns.wrong_way_terms[(static_cast<size_t>(2 + s) * m + r) * dist_rows + dist_first + local] =
+                                    __dmul_rn(ns.wrong_way_positive_weights != nullptr ? ns.wrong_way_positive_weights[r]
+                                                                                       : 0.0,
+                                              fmax(v, 0.0));
                             before = now;
                         }
                     }
+                    if (ns.wrong_way_x != nullptr)
+                        ns.wrong_way_x[static_cast<size_t>(2 + s) * dist_rows + dist_first + local] = ww_pos;
                     // Trade j alone; or the incremental sums, path by path.
                     sums[2 + 2 * s] = alone ? pos : positive - pos;
                     sums[2 + 2 * s + 1] = alone ? neg : negative - neg;
@@ -993,7 +1057,7 @@ namespace quantModeling::gpu
          * 2.4-3.2 s shared.
          */
         WrongWayTables solve_wrong_way(const ExposureGpuRequest &req, const NettingSetGpuRequest &netting,
-                                       std::size_t S)
+                                       std::size_t S, std::vector<std::unique_ptr<WrongWayShare>> *keep = nullptr)
         {
             const std::size_t n = req.program->dates, K = netting.trades.size();
             const uint64_t N = req.paths, n_blocks = L::count(N);
@@ -1221,8 +1285,342 @@ namespace quantModeling::gpu
             detail::check(cudaMemcpy(out.scale.data(), scale.get(), out.scale.size() * sizeof(Real),
                                      cudaMemcpyDeviceToHost),
                           "cudaMemcpy");
+            if (keep != nullptr)
+                *keep = std::move(shares);
             return out;
         }
+
+        // ── The calibration's noise in the wrong-way sums (#781) ──────────
+
+        /// Each path's survival in place of its exponents, stepped as the
+        /// netting set's launch steps it: e[(s n + i) share + u] becomes q_i.
+        __global__ void wrong_way_survival_kernel(Real *e, const Real *scale, const Real *top, size_t share, int n,
+                                                  int S)
+        {
+            const uint64_t t = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+            if (t >= static_cast<uint64_t>(S) * share)
+                return;
+            const uint64_t s = t / share, u = t % share;
+            Real q = 1.0;
+            for (int i = 0; i < n; ++i)
+            {
+                Real &cell = e[(s * n + i) * share + u];
+                q = wrong_way_step(q, cell, scale[s * n + i], top[s * n + i]);
+                cell = q;
+            }
+        }
+
+        /**
+         * One date of hazard_calibration_influence()'s backward pass, for
+         * every noisy sum k (CUDA block k * blocks + logical block): first
+         * date + 1's update with its multiplier y, carried -= y q and
+         * noise -= y (q - S); then, at `date` >= 0, d~ = d q + carried
+         * (carried keeps it) and the partials Σ d~ h and Σ q h of the
+         * multiplier, h = ln q_{i-1} - ln q_i. d is the derivative of the
+         * sum Σ_r A_r (q_{r-1} - q_r) + B_r q_{r-1} in q_i: -A_r + A_{r+1} +
+         * B_{r+1} at reporting date r, 0 elsewhere; the terms are A for the
+         * positive sums and B for the negative one.
+         */
+        struct NoisePass
+        {
+            const Real *q;     ///< the survivals, [(s n + i) share + u]
+            const Real *terms; ///< [(k m + r) share + u]
+            Real *carried, *noise; ///< [k share + u]
+            const int *subset;     ///< per sum, whose survival
+            const int *negative;   ///< per sum, 1 when its terms are B
+            const int *reporting;  ///< per grid date, its reporting date or -1
+            const Real *target;    ///< per grid date, S(t_i)
+            const Real *y;         ///< per sum, date + 1's multiplier
+            size_t share;
+            int n, m, date, sums;
+            bool apply;
+            uint64_t blocks;
+            Real *out; ///< [(k blocks + b) 2 + c]
+        };
+
+        __global__ void __launch_bounds__(L::kThreadsPerBlock) wrong_way_noise_kernel(NoisePass w)
+        {
+            const uint64_t k = blockIdx.x / w.blocks, lb = blockIdx.x % w.blocks;
+            const uint64_t s = static_cast<uint64_t>(w.subset[k]);
+            const Real *q = w.q + s * static_cast<uint64_t>(w.n) * w.share;
+            const Real *terms = w.terms + k * static_cast<uint64_t>(w.m) * w.share;
+            Real *carried = w.carried + k * w.share, *noise = w.noise + k * w.share;
+            const bool negative = w.negative[k] != 0;
+            const int r = w.date >= 0 ? w.reporting[w.date] : -1;
+            Real a0 = 0.0, a1 = 0.0;
+            for (int j = 0; j < L::kUnitsPerThread; ++j)
+            {
+                const uint64_t u = lb * L::kUnitsPerBlock + threadIdx.x + static_cast<uint64_t>(j) * L::kThreadsPerBlock;
+                if (u >= w.share)
+                    continue;
+                Real c = carried[u];
+                if (w.apply)
+                {
+                    const int later = w.date + 1;
+                    const Real ql = q[static_cast<uint64_t>(later) * w.share + u];
+                    c = __dsub_rn(c, __dmul_rn(w.y[k], ql));
+                    noise[u] = __dsub_rn(noise[u], __dmul_rn(w.y[k], __dsub_rn(ql, w.target[later])));
+                }
+                if (w.date >= 0)
+                {
+                    const Real now = q[static_cast<uint64_t>(w.date) * w.share + u];
+                    const Real before = w.date > 0 ? q[static_cast<uint64_t>(w.date - 1) * w.share + u] : 1.0;
+                    // A path whose survival underflowed to zero weighs nothing.
+                    const Real h = now > 0.0 ? __dsub_rn(log(before), log(now)) : 0.0;
+                    Real d = 0.0;
+                    if (r >= 0)
+                    {
+                        const Real next = r + 1 < w.m ? terms[static_cast<uint64_t>(r + 1) * w.share + u] : 0.0;
+                        d = negative ? next : __dadd_rn(-terms[static_cast<uint64_t>(r) * w.share + u], next);
+                    }
+                    c = __dadd_rn(__dmul_rn(d, now), c);
+                    a0 += c * h;
+                    a1 += now * h;
+                }
+                carried[u] = c;
+            }
+            __shared__ Real tree[2][L::kThreadsPerBlock];
+            tree[0][threadIdx.x] = a0;
+            tree[1][threadIdx.x] = a1;
+            __syncthreads();
+            for (unsigned half = L::kThreadsPerBlock / 2; half > 0; half /= 2)
+            {
+                if (threadIdx.x < half)
+                    for (int c = 0; c < 2; ++c)
+                        tree[c][threadIdx.x] += tree[c][threadIdx.x + half];
+                __syncthreads();
+            }
+            if (threadIdx.x == 0)
+                for (int c = 0; c < 2; ++c)
+                    w.out[blockIdx.x * 2 + c] = tree[c][0];
+        }
+
+        /// The multipliers of a date on card 0: every card's partials folded
+        /// in block order, card by card, y = Σ d~ h / Σ q h (0 when no path
+        /// can default in the period), mirrored for the other cards.
+        struct NoiseFold
+        {
+            const Real *parts[kMaxWrongWayDevices];
+            uint64_t blocks[kMaxWrongWayDevices];
+            int n_parts, sums;
+            Real *y, *mirror;
+        };
+
+        __global__ void wrong_way_noise_fold_kernel(NoiseFold f)
+        {
+            for (int k = threadIdx.x; k < f.sums; k += blockDim.x)
+            {
+                Real on_mean = 0.0, on_survival = 0.0;
+                for (int c = 0; c < f.n_parts; ++c)
+                    for (uint64_t b = 0; b < f.blocks[c]; ++b)
+                    {
+                        const Real *p = f.parts[c] + (static_cast<uint64_t>(k) * f.blocks[c] + b) * 2;
+                        on_mean = __dadd_rn(on_mean, p[0]);
+                        on_survival = __dadd_rn(on_survival, p[1]);
+                    }
+                f.y[k] = on_survival > 0.0 ? __ddiv_rn(on_mean, on_survival) : 0.0;
+                if (f.mirror != nullptr)
+                    f.mirror[k] = f.y[k];
+            }
+        }
+
+        /// One card's buffers for the noise and the Euler shares (#781).
+        struct NoiseShare
+        {
+            NoiseShare(int dev, uint64_t first_block, uint64_t last_block, std::size_t paths, std::size_t sums,
+                       std::size_t m, bool backward)
+                : device(dev), first(first_block), last(last_block), share(paths), on(dev),
+                  terms(backward ? sums * m * paths : 0), x(sums * paths), carried(backward ? sums * paths : 0),
+                  noise(backward ? sums * paths : 0), y(backward ? sums : 0),
+                  out(backward ? 2 * sums * (last_block - first_block) : 0)
+            {
+                if (backward)
+                {
+                    detail::check(cudaMemset(carried.get(), 0, sums * paths * sizeof(Real)), "cudaMemset");
+                    detail::check(cudaMemset(noise.get(), 0, sums * paths * sizeof(Real)), "cudaMemset");
+                }
+                detail::check(cudaEventCreateWithFlags(&done, cudaEventDisableTiming), "cudaEventCreate");
+            }
+            ~NoiseShare()
+            {
+                cudaSetDevice(device);
+                cudaEventDestroy(done);
+            }
+            NoiseShare(const NoiseShare &) = delete;
+            NoiseShare &operator=(const NoiseShare &) = delete;
+
+            int device;
+            uint64_t first, last;
+            std::size_t share;
+            OnDevice on;
+            DeviceArray<Real> terms, x, carried, noise, y, out;
+            cudaEvent_t done = nullptr;
+        };
+
+        /**
+         * hazard_calibration_influence() on the devices (#781): the
+         * multipliers y_i date by date, backward, each a fold over all the
+         * paths on card 0; per path, its share of each sum's noise, left in
+         * NoiseShare::noise. Every survival is first rebuilt in place of the
+         * exponents the calibration kept. Queued without a host
+         * synchronisation, as the calibration's passes.
+         */
+        void wrong_way_noise(const NettingSetGpuRequest &netting, const WrongWayTables &tables,
+                             const std::vector<std::unique_ptr<WrongWayShare>> &survival,
+                             const std::vector<std::unique_ptr<NoiseShare>> &shares, std::size_t S,
+                             const std::vector<int> &subset_of, const std::vector<int> &negative)
+        {
+            const std::size_t n = netting.times.size(), m = netting.plan.reporting.size(), sums = subset_of.size();
+            std::vector<int> reporting(n, -1);
+            for (std::size_t r = 0; r < m; ++r)
+                reporting[static_cast<std::size_t>(netting.plan.reporting[r])] = static_cast<int>(r);
+            if (shares.size() > static_cast<std::size_t>(kMaxWrongWayDevices))
+                throw GpuUnavailable("exposure on GPU: wrong-way risk on more than " +
+                                     std::to_string(kMaxWrongWayDevices) + " cards");
+            struct Inputs
+            {
+                Inputs(int dev, const std::vector<int> &s, const std::vector<int> &neg, const std::vector<int> &rep,
+                       const std::vector<Real> &t, const std::vector<Real> &sc, const std::vector<Real> &tp)
+                    : device(dev), on(dev), subset(s), negative(neg), reporting(rep), target(t), scale(sc), top(tp)
+                {
+                }
+                ~Inputs() { cudaSetDevice(device); }
+                Inputs(const Inputs &) = delete;
+                Inputs &operator=(const Inputs &) = delete;
+                int device;
+                OnDevice on;
+                DeviceArray<int> subset, negative, reporting;
+                DeviceArray<Real> target, scale, top;
+            };
+            std::vector<std::unique_ptr<Inputs>> inputs;
+            for (std::size_t k = 0; k < shares.size(); ++k)
+            {
+                detail::check(cudaSetDevice(shares[k]->device), "cudaSetDevice");
+                inputs.push_back(std::make_unique<Inputs>(shares[k]->device, subset_of, negative, reporting, netting.survival_target,
+                                                          tables.scale, tables.top));
+                const std::size_t threads = S * shares[k]->share;
+                wrong_way_survival_kernel<<<grid_of(threads), L::kThreadsPerBlock>>>(
+                    survival[k]->e.get(), inputs[k]->scale.get(), inputs[k]->top.get(), shares[k]->share,
+                    static_cast<int>(n), static_cast<int>(S));
+                detail::check(cudaGetLastError(), "kernel launch");
+            }
+            NoiseShare &zero = *shares.front();
+            std::size_t gathered = 0;
+            for (std::size_t k = 1; k < shares.size(); ++k)
+                gathered += 2 * sums * (shares[k]->last - shares[k]->first);
+            const bool several = shares.size() > 1;
+            const MappedHostArray<Real> gather(gathered), mirror(several ? sums : 0);
+            NoiseFold fold{};
+            fold.n_parts = static_cast<int>(shares.size());
+            fold.sums = static_cast<int>(sums);
+            fold.y = zero.y.get();
+            fold.mirror = mirror.get();
+            for (std::size_t k = 0, at = 0; k < shares.size(); ++k)
+            {
+                fold.blocks[k] = shares[k]->last - shares[k]->first;
+                fold.parts[k] = k == 0 ? zero.out.get() : gather.get() + at;
+                if (k > 0)
+                    at += 2 * sums * fold.blocks[k];
+            }
+            const unsigned fold_threads = static_cast<unsigned>(std::min<std::size_t>(1024, (sums + 31) / 32 * 32));
+            for (int date = static_cast<int>(n) - 1; date >= -1; --date)
+            {
+                for (std::size_t k = 0; k < shares.size(); ++k)
+                {
+                    NoiseShare &sh = *shares[k];
+                    detail::check(cudaSetDevice(sh.device), "cudaSetDevice");
+                    NoisePass w{survival[k]->e.get(),
+                                sh.terms.get(),
+                                sh.carried.get(),
+                                sh.noise.get(),
+                                inputs[k]->subset.get(),
+                                inputs[k]->negative.get(),
+                                inputs[k]->reporting.get(),
+                                inputs[k]->target.get(),
+                                sh.y.get(),
+                                sh.share,
+                                static_cast<int>(n),
+                                static_cast<int>(m),
+                                date,
+                                static_cast<int>(sums),
+                                date + 1 < static_cast<int>(n),
+                                sh.last - sh.first,
+                                sh.out.get()};
+                    wrong_way_noise_kernel<<<static_cast<unsigned>(sums * (sh.last - sh.first)), L::kThreadsPerBlock>>>(w);
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    if (k > 0 && date >= 0)
+                    {
+                        detail::check(cudaMemcpyAsync(const_cast<Real *>(fold.parts[k]), sh.out.get(),
+                                                      2 * sums * fold.blocks[k] * sizeof(Real), cudaMemcpyDeviceToHost,
+                                                      0),
+                                      "cudaMemcpyAsync");
+                        detail::check(cudaEventRecord(sh.done, 0), "cudaEventRecord");
+                    }
+                }
+                if (date < 0)
+                    break;
+                detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
+                for (std::size_t k = 1; k < shares.size(); ++k)
+                    detail::check(cudaStreamWaitEvent(0, shares[k]->done, 0), "cudaStreamWaitEvent");
+                wrong_way_noise_fold_kernel<<<1, fold_threads>>>(fold);
+                detail::check(cudaGetLastError(), "kernel launch");
+                if (several)
+                {
+                    detail::check(cudaEventRecord(zero.done, 0), "cudaEventRecord");
+                    for (std::size_t k = 1; k < shares.size(); ++k)
+                    {
+                        NoiseShare &sh = *shares[k];
+                        detail::check(cudaSetDevice(sh.device), "cudaSetDevice");
+                        detail::check(cudaStreamWaitEvent(0, zero.done, 0), "cudaStreamWaitEvent");
+                        detail::check(cudaMemcpyAsync(sh.y.get(), mirror.get(), sums * sizeof(Real),
+                                                      cudaMemcpyHostToDevice, 0),
+                                      "cudaMemcpyAsync");
+                    }
+                }
+            }
+            for (const auto &sh : shares)
+            {
+                detail::check(cudaSetDevice(sh->device), "cudaSetDevice");
+                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+            }
+        }
+
+        /// The samples of the noisy errors and of the Euler shares, per path
+        /// of a card's share (#781): segment 0 the netting set's two sums
+        /// plus their noise; 1 + s subset s's positive sum (trade j alone at
+        /// s = 2j, the incremental one at 2j + 1) plus its noise; then each
+        /// trade's share, and in `value` the share plus its noise.
+        struct NoiseUnit
+        {
+            const Real *x, *noise; // [k share + u]; noise null for zeros
+            uint64_t share;
+            uint64_t subsets, shares;
+
+            __device__ Real with(uint64_t k, uint64_t u) const
+            {
+                const Real v = x[k * share + u];
+                return noise != nullptr ? __dadd_rn(v, noise[k * share + u]) : v;
+            }
+
+            __device__ ExposureSample operator()(uint64_t segment, uint64_t u) const
+            {
+                if (segment == 0)
+                    return {with(0, u), with(1, u), 0.0};
+                if (segment <= subsets)
+                {
+                    const uint64_t s = segment - 1;
+                    if (s % 2 == 0)
+                        return {with(2 + s, u), 0.0, 0.0};
+                    // The netting set minus the netting set without trade j,
+                    // path by path, each with its own noise.
+                    const Real dx = __dsub_rn(x[u], x[(2 + s) * share + u]);
+                    const Real dn = noise != nullptr ? __dsub_rn(noise[u], noise[(2 + s) * share + u]) : 0.0;
+                    return {__dadd_rn(dx, dn), 0.0, 0.0};
+                }
+                const uint64_t k = 2 + subsets + (segment - 1 - subsets);
+                return {x[k * share + u], 0.0, with(k, u)};
+            }
+        };
     } // namespace
 
     int simulate_exposure_cube(const ExposureGpuRequest &req, const ExposureCubeTarget &target)
@@ -1340,8 +1738,11 @@ namespace quantModeling::gpu
                 throw InvalidInput("exposure on GPU: the wrong-way weights need one value per reporting date");
             if (netting.euler)
                 throw InvalidInput("exposure on GPU: no Euler allocation under wrong-way risk (the hazard "
-                                   "depends on the whole netting set)");
+                                   "depends on the whole netting set); ask for wrong_way_euler");
         }
+        if (netting.wrong_way_euler && (!wrong_way || !netting.contributions || netting.collateralised))
+            throw InvalidInput("exposure on GPU: the wrong-way Euler shares need wrong-way risk, the "
+                               "contributions and no CSA");
         const bool per_trade = netting.contributions || netting.euler;
         const bool trade_flows = netting.contributions && netting.collateralised && plan.needs_cashflows();
         const std::size_t subsets = netting.contributions ? 2 * K : 0, shares = netting.euler ? K : 0;
@@ -1364,8 +1765,39 @@ namespace quantModeling::gpu
         // Wrong-way risk: a(t) of the netting set and of each subset, solved
         // on all the paths before the launch that reduces them.
         WrongWayTables tables;
+        // #781: the calibration's noise needs each path's survival under
+        // every subset's hazard, kept from the calibration; the noisy sums
+        // and the Euler shares, each path's value of them.
+        const bool ww_noise = wrong_way && netting.wrong_way_noise && netting.wrong_way_b != 0.0;
+        const bool ww_euler = netting.wrong_way_euler;
+        const bool ww_paths = ww_noise || ww_euler;
+        const std::size_t noisy_sums = ww_paths ? 2 + subsets + (ww_euler ? K : 0) : 0;
+        std::vector<std::unique_ptr<WrongWayShare>> ww_survival;
         if (wrong_way && netting.wrong_way_b != 0.0)
-            tables = solve_wrong_way(req, netting, 1 + subsets);
+            tables = solve_wrong_way(req, netting, 1 + subsets, ww_noise ? &ww_survival : nullptr);
+        std::vector<std::unique_ptr<NoiseShare>> noise_shares;
+        if (ww_paths)
+        {
+            const std::vector<int> devs = req.devices.empty() ? std::vector<int>{0} : req.devices;
+            const std::size_t used = static_cast<std::size_t>(std::min<uint64_t>(devs.size(), n_blocks));
+            for (std::size_t k = 0; k < used; ++k)
+            {
+                const uint64_t first = n_blocks * k / used, last = n_blocks * (k + 1) / used;
+                const std::size_t paths =
+                    static_cast<std::size_t>(std::min(N, last * L::kUnitsPerBlock) - first * L::kUnitsPerBlock);
+                detail::require_device(devs[k]);
+                const std::size_t need =
+                    noisy_sums * paths * (ww_noise ? m + 3 : 1) * sizeof(Real);
+                if (need > free_memory(devs[k]) / 2)
+                    throw GpuUnavailable("exposure on GPU: the wrong-way sums' noise keeps " +
+                                         std::to_string(noisy_sums) + " sums over " + std::to_string(m) +
+                                         " dates for " + std::to_string(paths) + " paths on the device, " +
+                                         std::to_string(need >> 20) +
+                                         " MiB, more than half of what is free: fewer paths, or the CPU");
+                noise_shares.push_back(
+                    std::make_unique<NoiseShare>(devs[k], first, last, paths, noisy_sums, m, ww_noise));
+            }
+        }
         std::vector<ExposureDateStats> partials(static_cast<std::size_t>(n_blocks) * segments);
 
         // The sorted distributions, one slot per device (in block order).
@@ -1451,12 +1883,19 @@ namespace quantModeling::gpu
             ns.wrong_way_market = ww_market.get();
             ns.wrong_way_positive_weights = ww_positive_weights.get();
             ns.wrong_way_negative_weights = ww_negative_weights.get();
+            NoiseShare *noisy = nullptr;
+            for (const auto &sh : noise_shares)
+                if (sh->first == first)
+                    noisy = sh.get();
+            ns.wrong_way_euler = ww_euler;
+            ns.wrong_way_terms = noisy != nullptr ? noisy->terms.get() : nullptr;
+            ns.wrong_way_x = noisy != nullptr ? noisy->x.get() : nullptr;
 
             // Per path: the four blocks of n dates, the discount weight of
             // each reporting date and each trade's values (and flows) with
             // lot G1, the discounted values, the sums.
             const std::size_t trade_cells = per_trade ? K * n * (trade_flows ? 2 : 1) : 0;
-            const std::size_t scratch_cells = 4 * n + (per_trade ? m : 0) + trade_cells;
+            const std::size_t scratch_cells = 4 * n + (per_trade ? m : 0) + trade_cells + (ww_euler ? m : 0);
             const std::size_t bytes_per_path = (scratch_cells + m * (dynamic_margin ? 2 : 1) + sums) * sizeof(Real);
             const uint64_t per_launch =
                 blocks_per_launch(device, bytes_per_path, last - first, req.max_blocks_per_launch);
@@ -1468,6 +1907,7 @@ namespace quantModeling::gpu
             Real *const trades_base = scratch.get() + rows * (4 * n + (per_trade ? m : 0));
             ns.trade_values = per_trade ? trades_base : nullptr;
             ns.trade_flows = trade_flows ? trades_base + rows * K * n : nullptr;
+            ns.wrong_way_survival = ww_euler ? trades_base + rows * trade_cells : nullptr;
             const ReduceUnit unit{discounted.get(), weighted.get(), m,       rows,
                                   1 + subsets,     shares,         running, discounted_margin.get()};
             // (the wrong-way pairs come last, after the margin's segments)
@@ -1520,6 +1960,40 @@ namespace quantModeling::gpu
 
         NettingSetGpuProfile out;
         out.gpus = share_blocks(req.devices, n_blocks, job);
+        if (ww_noise)
+        {
+            std::vector<int> subset_of(noisy_sums, 0), negative(noisy_sums, 0);
+            negative[1] = 1;
+            for (std::size_t s = 0; s < subsets; ++s)
+                subset_of[2 + s] = static_cast<int>(1 + s);
+            wrong_way_noise(netting, tables, ww_survival, noise_shares, 1 + subsets, subset_of, negative);
+        }
+        if (ww_paths)
+        {
+            // Each card's partials of the noisy sums and the shares, folded
+            // in block order across the cards, as the launch's.
+            const std::size_t noisy_segments = 1 + subsets + (ww_euler ? K : 0);
+            std::vector<ExposureDateStats> totals(noisy_segments);
+            for (const auto &sh : noise_shares)
+            {
+                const uint64_t blocks = sh->last - sh->first;
+                const NoiseUnit unit{sh->x.get(), ww_noise ? sh->noise.get() : nullptr, sh->share, subsets,
+                                     ww_euler ? K : 0};
+                const std::vector<ExposureDateStats> reduced = detail::run_block_range<ExposureDateStats>(
+                    sh->device, 0, noisy_segments * blocks, blocks, sh->share, unit, 0);
+                for (std::size_t s = 0; s < noisy_segments; ++s)
+                    for (uint64_t b = 0; b < blocks; ++b)
+                        totals[s].merge(reduced[s * static_cast<std::size_t>(blocks) + static_cast<std::size_t>(b)]);
+            }
+            if (ww_noise)
+            {
+                out.wrong_way_with_noise = totals[0];
+                out.wrong_way_subsets_with_noise.assign(totals.begin() + 1,
+                                                        totals.begin() + 1 + static_cast<std::ptrdiff_t>(subsets));
+            }
+            if (ww_euler)
+                out.wrong_way_euler.assign(totals.begin() + 1 + static_cast<std::ptrdiff_t>(subsets), totals.end());
+        }
         // The host folds the partials in block order, date by date.
         const auto fold = [&](std::size_t s)
         {

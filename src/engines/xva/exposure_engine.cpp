@@ -111,11 +111,51 @@ namespace quantModeling
             return {std::move(positive), std::move(negative)};
         }
 
+        /// A subset's per-path sums and, under wrong-way risk, what the
+        /// calibration of its a(t) adds to each (empty: nothing).
+        struct PathSums
+        {
+            std::vector<Real> x, noise;
+        };
+
+        /// The mean of x, and the error of the mean of x + noise.
+        Estimate mean_of(const PathSums &s)
+        {
+            Estimate e = mean_of(s.x);
+            if (!s.noise.empty())
+            {
+                WelfordAccumulator acc;
+                for (std::size_t p = 0; p < s.x.size(); ++p)
+                    acc.add(s.x[p] + s.noise[p]);
+                e.error = acc.std_error();
+            }
+            return e;
+        }
+
+        /// The calibration's noise in the two wrong-way sums of `netted`:
+        /// what wrong_way_calibration_noise() gives the α sum (`positive`)
+        /// or the β sum.
+        std::vector<Real> wrong_way_noise(const ExposurePaths &netted, const PathwiseSurvival &full,
+                                          const CreditCurve &counterparty, const std::vector<Real> &weights,
+                                          bool positive)
+        {
+            const std::size_t m = netted.dates();
+            return wrong_way_calibration_noise(
+                full, netted.times, counterparty,
+                [&](std::size_t p, std::size_t r)
+                {
+                    const Real v = netted.discount_weight[p * m + r] * netted.trade_values[0][p * m + r];
+                    return positive ? std::pair{weights[r] * std::max(v, 0.0), 0.0}
+                                    : std::pair{0.0, weights[r] * std::min(v, 0.0)};
+                });
+        }
+
         /// The trades' contributions on the CPU, from the cube: the
         /// reference the device's reduction is tested against (lot G1).
         /// `netted` is the netting set; `positive(trades, netted)` the
         /// positive per-path sums of a subset netted alone (the CVA
-        /// weights', or the wrong-way ones with the subset's own hazard).
+        /// weights', or the wrong-way ones with the subset's own hazard and
+        /// its calibration's noise).
         template <class Positive>
         std::vector<TradeContribution> cpu_contributions(const ExposurePaths &cube, const NettingSetRequest &request,
                                                          const std::vector<std::size_t> &set,
@@ -127,7 +167,7 @@ namespace quantModeling
                 return request.csa ? collateralise(cube, *request.csa, trades, request.collateral)
                                    : summed(cube, trades);
             };
-            const std::vector<Real> all = positive(set, netted);
+            const PathSums all = positive(set, netted);
             std::vector<TradeContribution> out;
             for (std::size_t j = 0; j < set.size(); ++j)
             {
@@ -138,19 +178,21 @@ namespace quantModeling
                 c.standalone_cva_error = alone.error;
                 std::vector<std::size_t> others = set;
                 others.erase(others.begin() + static_cast<std::ptrdiff_t>(j));
-                std::vector<Real> increment = all;
+                PathSums increment = all;
                 if (!others.empty())
                 {
-                    const std::vector<Real> without = positive(others, net(others));
-                    for (std::size_t p = 0; p < increment.size(); ++p)
-                        increment[p] -= without[p];
+                    const PathSums without = positive(others, net(others));
+                    for (std::size_t p = 0; p < increment.x.size(); ++p)
+                        increment.x[p] -= without.x[p];
+                    for (std::size_t p = 0; p < increment.noise.size(); ++p)
+                        increment.noise[p] -= without.noise[p];
                 }
                 const Estimate incremental = mean_of(increment);
                 c.incremental_cva = incremental.value;
                 c.incremental_cva_error = incremental.error;
                 c.marginal_cva = std::numeric_limits<Real>::quiet_NaN();
-                // No Euler share under a CSA, nor under wrong-way risk (the
-                // hazard depends on the whole set), as in xva_report().
+                // No Euler share under a CSA, as in xva_report(); under
+                // wrong-way risk the caller fills it.
                 if (!request.csa && !request.wrong_way)
                 {
                     // Euler: D v_j where the netting set's value is positive.
@@ -168,6 +210,65 @@ namespace quantModeling
                 out.push_back(c);
             }
             return out;
+        }
+
+        /**
+         * The Euler share of each trade under wrong-way risk, without a CSA
+         * (#781), as xva_report() computes it: per path
+         *
+         *   Σ_r α_r D v_j 1{V > 0} (q_{r-1} - q_r),
+         *
+         * q the netting set's own survival held, so that the shares add up to
+         * the α sum path by path; its error holds the noise of that survival's
+         * calibration when `noisy`.
+         */
+        void wrong_way_euler(const ExposurePaths &cube, const std::vector<std::size_t> &set,
+                             const ExposurePaths &netted, const PathwiseSurvival &q, const NettingSetWrongWay &ww,
+                             const std::vector<Real> &alpha, bool noisy, std::vector<TradeContribution> &rows)
+        {
+            const std::size_t m = netted.dates(), n = cube.dates(), N = netted.paths;
+            // The grid date of each reporting date: the cube's own grid.
+            std::vector<std::size_t> at(m);
+            std::size_t i = 0;
+            for (std::size_t r = 0; r < m; ++r)
+            {
+                while (i < n && cube.times[i] < netted.times[r] - kTimeEps)
+                    ++i;
+                if (i == n || std::abs(cube.times[i] - netted.times[r]) > kTimeEps)
+                    throw InvalidInput("exposure engine: a reporting date is not on the simulation grid");
+                at[r] = i;
+            }
+            for (std::size_t j = 0; j < set.size(); ++j)
+            {
+                const std::vector<Real> &values = cube.trade_values[set[j]];
+                // α_r D v_j 1{V > 0} at reporting date r of path p.
+                const auto on_default = [&](std::size_t p, std::size_t r)
+                {
+                    const std::size_t c = p * m + r;
+                    return netted.trade_values[0][c] > 0.0
+                               ? alpha[r] * (netted.discount_weight[c] * values[p * n + at[r]])
+                               : 0.0;
+                };
+                PathSums share;
+                share.x.assign(N, 0.0);
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    Real before = 1.0;
+                    for (std::size_t r = 0; r < m; ++r)
+                    {
+                        const Real now = q.survival[p * n + at[r]];
+                        share.x[p] += on_default(p, r) * (before - now);
+                        before = now;
+                    }
+                }
+                if (noisy)
+                    share.noise = wrong_way_calibration_noise(q, netted.times, ww.counterparty,
+                                                              [&](std::size_t p, std::size_t r)
+                                                              { return std::pair{on_default(p, r), 0.0}; });
+                const Estimate e = mean_of(share);
+                rows[j].marginal_cva = e.value;
+                rows[j].marginal_cva_error = e.error;
+            }
         }
 
         /**
@@ -892,6 +993,8 @@ namespace quantModeling
                         netting.survival_target.push_back(request.wrong_way->counterparty.survival(t));
                     netting.wrong_way_positive_weights = on_wrong_way_positive;
                     netting.wrong_way_negative_weights = on_wrong_way_negative;
+                    netting.wrong_way_noise = request.wrong_way->hazard_noise_in_errors;
+                    netting.wrong_way_euler = request.contributions && !request.csa;
                 }
 
                 gpu::ExposureGpuRequest run;
@@ -1004,29 +1107,54 @@ namespace quantModeling
                                                 profile.weighted.positive.std_error()};
                     result.weighted_negative = {profile.weighted.negative.mean,
                                                 profile.weighted.negative.std_error()};
+                    // #781: with the calibration's noise, each wrong-way
+                    // value keeps its plain mean and takes its error from
+                    // the paths' sum plus their noise, as on the CPU.
+                    const bool noisy = request.wrong_way && profile.wrong_way_with_noise.positive.n > 0;
+                    const auto with_noise = [](const WelfordAccumulator &plain, const WelfordAccumulator &noisy_sum)
+                    { return Estimate{plain.mean, noisy_sum.std_error()}; };
                     if (request.wrong_way)
                     {
-                        result.wrong_way_positive = to_estimate(profile.wrong_way.positive);
-                        result.wrong_way_negative = to_estimate(profile.wrong_way.negative);
+                        result.wrong_way_positive =
+                            noisy ? with_noise(profile.wrong_way.positive, profile.wrong_way_with_noise.positive)
+                                  : to_estimate(profile.wrong_way.positive);
+                        result.wrong_way_negative =
+                            noisy ? with_noise(profile.wrong_way.negative, profile.wrong_way_with_noise.negative)
+                                  : to_estimate(profile.wrong_way.negative);
                         result.wrong_way_a = profile.wrong_way_a;
                     }
                     // Under wrong-way risk the trades' rows are the subsets'
                     // wrong-way sums, as xva_report() gives them.
                     const std::vector<gpu::ExposureDateStats> &subsets =
                         request.wrong_way ? profile.wrong_way_subsets : profile.subsets;
+                    const bool subsets_noisy = noisy && profile.wrong_way_subsets_with_noise.size() == subsets.size();
                     for (std::size_t j = 0; j < subsets.size() / 2; ++j)
                     {
                         TradeContribution c;
                         c.trade = set[j];
-                        c.standalone_cva = subsets[2 * j].positive.mean;
-                        c.standalone_cva_error = subsets[2 * j].positive.std_error();
-                        c.incremental_cva = subsets[2 * j + 1].positive.mean;
-                        c.incremental_cva_error = subsets[2 * j + 1].positive.std_error();
+                        const Estimate standalone =
+                            subsets_noisy ? with_noise(subsets[2 * j].positive,
+                                                       profile.wrong_way_subsets_with_noise[2 * j].positive)
+                                          : to_estimate(subsets[2 * j].positive);
+                        const Estimate incremental =
+                            subsets_noisy ? with_noise(subsets[2 * j + 1].positive,
+                                                       profile.wrong_way_subsets_with_noise[2 * j + 1].positive)
+                                          : to_estimate(subsets[2 * j + 1].positive);
+                        c.standalone_cva = standalone.value;
+                        c.standalone_cva_error = standalone.error;
+                        c.incremental_cva = incremental.value;
+                        c.incremental_cva_error = incremental.error;
                         c.marginal_cva = std::numeric_limits<Real>::quiet_NaN();
                         if (j < profile.euler.size())
                         {
                             c.marginal_cva = profile.euler[j].positive.mean;
                             c.marginal_cva_error = profile.euler[j].positive.std_error();
+                        }
+                        else if (j < profile.wrong_way_euler.size())
+                        {
+                            // The share, its error with its noise.
+                            c.marginal_cva = profile.wrong_way_euler[j].positive.mean;
+                            c.marginal_cva_error = profile.wrong_way_euler[j].value.std_error();
                         }
                         result.contributions.push_back(c);
                     }
@@ -1192,25 +1320,36 @@ namespace quantModeling
             const NettingSetWrongWay &ww = *request.wrong_way;
             const PathwiseSurvival q = wrong_way_survival(cube, set, ww.counterparty, ww.b);
             result.wrong_way_a = q.a;
-            const auto [positive, negative] =
-                wrong_way_sums(netted, q, on_wrong_way_positive, on_wrong_way_negative);
-            result.wrong_way_positive = mean_of(positive);
-            result.wrong_way_negative = mean_of(negative);
+            const bool noisy = ww.hazard_noise_in_errors && !q.a.empty();
+            auto [positive, negative] = wrong_way_sums(netted, q, on_wrong_way_positive, on_wrong_way_negative);
+            result.wrong_way_positive = mean_of(
+                PathSums{positive, noisy ? wrong_way_noise(netted, q, ww.counterparty, on_wrong_way_positive, true)
+                                         : std::vector<Real>{}});
+            result.wrong_way_negative = mean_of(
+                PathSums{negative, noisy ? wrong_way_noise(netted, q, ww.counterparty, on_wrong_way_negative, false)
+                                         : std::vector<Real>{}});
             if (request.contributions)
+            {
                 result.contributions = cpu_contributions(
                     cube, request, set, netted, on_positive,
                     [&](const std::vector<std::size_t> &trades, const ExposurePaths &subset)
                     {
-                        return wrong_way_sums(subset, wrong_way_survival(cube, trades, ww.counterparty, ww.b),
-                                              on_wrong_way_positive, on_wrong_way_negative)
-                            .first;
+                        const PathwiseSurvival own = wrong_way_survival(cube, trades, ww.counterparty, ww.b);
+                        PathSums s;
+                        s.x = wrong_way_sums(subset, own, on_wrong_way_positive, on_wrong_way_negative).first;
+                        if (noisy)
+                            s.noise = wrong_way_noise(subset, own, ww.counterparty, on_wrong_way_positive, true);
+                        return s;
                     });
+                if (!request.csa)
+                    wrong_way_euler(cube, set, netted, q, ww, on_wrong_way_positive, noisy, result.contributions);
+            }
         }
         else if (request.contributions)
             result.contributions =
                 cpu_contributions(cube, request, set, netted, on_positive,
                                   [&](const std::vector<std::size_t> &, const ExposurePaths &subset)
-                                  { return positive_sums(subset, on_positive); });
+                                  { return PathSums{positive_sums(subset, on_positive), {}}; });
         return result;
     }
 
