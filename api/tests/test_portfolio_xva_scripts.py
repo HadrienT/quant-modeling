@@ -9,10 +9,8 @@ next to a second factor (a second currency, a share) the trades valued by
 regression are left out and said, and the rest of the netting set is still
 valued.
 
-Not asserted: the scripted swap's exposure profile against the rate
-trade's. The library's rates scripts settle each period at its reset (the
-coupon discounted from its payment date, `pays ... * df(end)`), which prices
-the swap but takes the last period's exposure out of the profile (#803).
+The scripted swap's exposure profile against the rate trade's is checked in
+test_portfolio_xva_library_rates.py (#803).
 """
 
 from __future__ import annotations
@@ -55,7 +53,9 @@ def test_a_rates_script_of_the_ledger_is_valued_by_regression():
     script = _script_swap()
     body = ledger(_pf(script))
     (trade,) = body["trades"]
-    assert trade["kind"] == "script" and "fwdRate(" in trade["script"]
+    assert trade["kind"] == "script"
+    # Each period is fixed at its reset and paid at its end (#803).
+    assert "fixing = 1 / df(" in trade["script"]
     assert body["pilot_paths"] > 0
     assert not any("left out" in w for w in body["warnings"])
     # A script has no supervisory description: the internal model's EAD.

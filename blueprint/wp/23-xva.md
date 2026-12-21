@@ -2451,10 +2451,11 @@ simulates the SOFR curve), and said. Next to a second factor (a second
 currency or a share) the trades valued by regression, scripts and
 Bermudans, are left out and said; the rest of the netting set is still
 valued (`_without_regression`; before, the whole netting set was refused).
-Tests: `api/tests/test_portfolio_xva_scripts.py`. Known limit: the
-library's rates scripts settle each period at its reset (the coupon
-discounted from its payment date), which prices the trade but takes the
-last period's exposure out of the profile (#803).
+Tests: `api/tests/test_portfolio_xva_scripts.py`. The
+library's swap fixes at the reset and pays at the end of each period, so
+its exposure runs to the last payment (#803,
+`test_portfolio_xva_library_rates.py`). Known limit: the library's
+swaptions are cash-settled, their exposure stops at exercise (#809).
 
 **Lot X13, ce qui est fait.** `POST /api/xva/portfolio` prend le registre, un
 netting set et le côté de la banque (sa notation, ses spreads de financement,
