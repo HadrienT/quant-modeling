@@ -340,7 +340,10 @@ namespace
                 for (qm_::Time e = expiry; e < expiry + tenor - 1e-9; e += 1.0)
                     exercise.push_back(e);
                 last_exercise = exercise.back();
-                engine.add(qm_::BermudanSwaption(swap, exercise), quantity);
+                // Physically settled unless `cash_settled`: then the swap's
+                // value is paid on the exercise date (lot A4).
+                engine.add(qm_::BermudanSwaption(swap, exercise, item_or<bool>(t, "cash_settled", false)),
+                           quantity);
             }
             regulatory_trades.push_back(sa_ccr_trade(kind, swap, expiry, last_exercise, quantity, curve));
         }
@@ -1033,7 +1036,7 @@ void register_xva(py::module_ &m)
           "Exposure and CVA / DVA of a netting set of swaps, European and Bermudan swaptions under "
           "Hull-White (a, sigma): trades are dicts (kind 'swap' | 'swaption' | 'bermudan', tenor, "
           "fixed_rate, notional, payer, "
-          "quantity, start | expiry, frequencies; or kind 'script' with script, valuation_date, "
+          "quantity, start | expiry, frequencies, cash_settled for a bermudan; or kind 'script' with script, valuation_date, "
           "quantity: a rates-only payoff script); hazard curves are (times, hazards); csa a dict of its "
           "terms or None; historical (a, theta, sigma) adds the risk-measure profiles. initial_margin "
           "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm') "

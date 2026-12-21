@@ -370,6 +370,156 @@ namespace quantModeling
         EXPECT_GT(paths.trade_values_today[0], paths.trade_values_today[2]);
     }
 
+    // ── Cash settlement (lot A4 of blueprint/wp/23-xva.md §20) ─────────────
+
+    TEST(ExposureRegression, ACashSettledBermudanHasThePhysicalPriceAndNoExposureAfterExercise)
+    {
+        // Zero-curve cash settlement pays the swap's value on the exercise
+        // date: the same rule, the same price, and nothing left to replace
+        // afterwards (Gregory 2020, §11.2.6 note 15).
+        const HullWhiteCurveModel m = model();
+        const BermudanSwaption physical = bermudan(m);
+        BermudanSwaption cash = physical;
+        cash.cash_settled = true;
+        HullWhiteExposureEngine engine(m);
+        engine.add(physical);
+        engine.add(cash);
+        ExposureSimulationSettings s = settings(20000);
+        s.keep_cashflows = true;
+        const ExposurePaths paths = engine.simulate(s);
+        const std::size_t n = paths.dates(), N = paths.paths;
+        EXPECT_EQ(paths.trade_values_today[1], paths.trade_values_today[0]);
+
+        std::size_t exercised = 0;
+        Real sum = 0.0, squares = 0.0, sum_physical = 0.0;
+        for (std::size_t p = 0; p < N; ++p)
+        {
+            Real pv_physical = 0.0, pv_cash = 0.0;
+            std::size_t exercise = n; // the grid date the cash path is paid on
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const std::size_t c = p * n + i;
+                const Real w = paths.discount_weight[c];
+                pv_physical += w * paths.trade_cashflows[0][c];
+                pv_cash += w * paths.trade_cashflows[1][c];
+                if (paths.trade_cashflows[1][c] != 0.0)
+                {
+                    ASSERT_EQ(exercise, n) << "paid twice on path " << p;
+                    exercise = i;
+                }
+                if (exercise == n)
+                {
+                    // Not exercised yet: the same option, to the bit (the
+                    // two rules are fitted on the same pilot and targets).
+                    ASSERT_EQ(paths.trade_values[1][c], paths.trade_values[0][c]);
+                    ASSERT_EQ(paths.trade_cashflows[0][c], 0.0);
+                }
+                else
+                {
+                    // Exercised: nothing held, and the cash is what the
+                    // physical holder entered, valued on the exercise date.
+                    ASSERT_EQ(paths.trade_values[1][c], 0.0) << "path " << p << " date " << i;
+                    if (i == exercise)
+                    {
+                        ASSERT_GT(paths.trade_cashflows[1][c], 0.0);
+                        ASSERT_EQ(paths.trade_cashflows[1][c], paths.trade_values[0][c]);
+                    }
+                }
+            }
+            exercised += exercise < n;
+            const Real gap = pv_cash - pv_physical;
+            sum += gap;
+            squares += gap * gap;
+            sum_physical += pv_physical;
+        }
+        EXPECT_GT(exercised, N / 2);
+        EXPECT_LT(exercised, N);
+
+        // Today's price on the same paths: the swap's coupons after exercise
+        // and their value on the exercise date differ by a martingale
+        // increment, of zero mean.
+        const Real mean = sum / static_cast<Real>(N);
+        const Real error = std::sqrt((squares / static_cast<Real>(N) - mean * mean) / static_cast<Real>(N));
+        EXPECT_GT(error, 0.0);
+        EXPECT_LT(std::abs(mean), 4.0 * error) << "price gap " << mean << " for "
+                                               << sum_physical / static_cast<Real>(N);
+
+        // EPE: date by date never above the physical one, equal before the
+        // first exercise date, below it after.
+        const ExposureStatistics phys = exposure_statistics(paths, {0});
+        const ExposureStatistics settled = exposure_statistics(paths, {1});
+        std::size_t first_exercise = 0;
+        while (paths.times[first_exercise] < 1.0 - 1e-9)
+            ++first_exercise;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            EXPECT_LE(settled.discounted_ee[i], phys.discounted_ee[i]) << "date " << i;
+            if (i < first_exercise)
+            {
+                EXPECT_EQ(settled.discounted_ee[i], phys.discounted_ee[i]);
+            }
+            else if (paths.times[i] < 9.0 - 1e-9)
+            {
+                EXPECT_LT(settled.discounted_ee[i], phys.discounted_ee[i]) << "date " << i;
+            }
+            else
+            {
+                EXPECT_EQ(settled.discounted_ee[i], 0.0) << "on and after the last exercise date";
+            }
+        }
+        EXPECT_LT(settled.epe, phys.epe);
+    }
+
+    TEST(ExposureRegression, ACashSettledBermudansWholePathIsItsDateByDateValues)
+    {
+        const HullWhiteCurveModel m = model();
+        BermudanSwaption b = bermudan(m);
+        b.cash_settled = true;
+        HullWhiteExposureEngine engine(m);
+        engine.add(b);
+        const PilotPaths pilot = engine.simulate_pilot(settings(2000));
+        std::unique_ptr<FutureValue> trade = make_future_value(b, m, AmcSettings{});
+        trade->bind(pilot.times);
+        trade->fit(pilot);
+        const std::size_t n = pilot.dates();
+        std::vector<Real> values(n), flows(n);
+        std::vector<StateDerivative> gradient;
+        for (std::size_t p = 0; p < pilot.paths; ++p)
+        {
+            const Real *state = pilot.state_row(p);
+            trade->evaluate_path(state, n, values.data(), flows.data(), nullptr);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                ASSERT_EQ(values[i], trade->value(i, state)) << "path " << p << " date " << i;
+                ASSERT_EQ(flows[i], trade->cashflow(i, state)) << "path " << p << " date " << i;
+                gradient.clear();
+                ASSERT_TRUE(trade->cashflow_gradient(i, state, gradient));
+                if (flows[i] == 0.0)
+                {
+                    ASSERT_TRUE(gradient.empty());
+                    continue;
+                }
+                if (p >= 200)
+                    continue; // the slope against a difference: a few hundred suffice
+                // The cash is the swap's value at the exercise date: its
+                // slope in the state there, against a central difference.
+                ASSERT_EQ(gradient.size(), 1u);
+                ASSERT_EQ(gradient[0].date, i);
+                std::vector<Real> bumped(state, state + n);
+                const Real h = 1e-6;
+                bumped[i] = state[i] + h;
+                const std::unique_ptr<FutureValue> tail =
+                    make_future_value(b.swap.tail_from(pilot.times[i]), m);
+                tail->bind(pilot.times);
+                const Real up = tail->value(i, bumped.data());
+                bumped[i] = state[i] - h;
+                const Real down = tail->value(i, bumped.data());
+                EXPECT_NEAR(gradient[0].value, (up - down) / (2.0 * h),
+                            1e-6 * std::max(1.0, std::abs(gradient[0].value)));
+            }
+        }
+    }
+
     TEST(ExposureRegression, ABermudansWholePathIsItsDateByDateValues)
     {
         // evaluate_path finds the exercise date once per path (lot A3): the
