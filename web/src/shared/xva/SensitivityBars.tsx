@@ -61,10 +61,7 @@ export function SensitivityBars({
 									>
 										<div className="absolute top-0 bottom-0 left-1/2 w-px bg-hairline" />
 										<div
-											className={
-												"absolute top-0 bottom-0 " +
-												(v.value < 0 ? "bg-warning" : "bg-accent")
-											}
+											className="absolute top-0 bottom-0 bg-series-1"
 											style={
 												v.value < 0
 													? { right: "50%", width: `${share}%` }
