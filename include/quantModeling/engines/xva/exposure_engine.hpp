@@ -125,8 +125,8 @@ namespace quantModeling
          *        lot X7). On the GPU every trade must be written in the terms of
          *        FutureValue::compile(): closed forms, and Bermudans, whose
          *        regressions are fitted on the CPU's pilot and evaluated on
-         *        the card (#281 step 5). A trade replayed by a script, and
-         *        SIMM on every path, stay on the CPU.
+         *        the card (#281 step 5). A trade replayed by a script stays on
+         *        the CPU.
          *
          * Auto takes the GPU when a device is present and the simulation can
          * run there, the CPU otherwise, and says why in the result's

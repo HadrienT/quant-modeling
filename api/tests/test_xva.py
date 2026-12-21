@@ -1146,6 +1146,25 @@ def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
     }
 
 
+def test_the_simm_of_every_path_on_the_card_is_the_cpus(store):
+    """#281 step 4: the card draws the cube and its SIMM, the CPU reads the
+    report off them."""
+    import quantmodeling as qm
+
+    body = {
+        "portfolio": "balanced",
+        "csa": {"initial_margin": True, "initial_margin_model": "simm"},
+        "borrowing_spread": 0.005,
+    }
+    cpu = run(device="cpu", **body)
+    auto = run(**body)
+    assert auto["device"] == ("gpu" if qm.gpu_devices() else "cpu")
+    assert auto["evaluation"] == "cube"
+    assert auto["initial_margin"]["model"] == "simm"
+    assert auto["initial_margin"]["today"] > 0
+    _expect_same_figures(auto, cpu)
+
+
 def test_a_request_the_card_does_not_reduce_says_why(store):
     margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
     assert margin["evaluation"] == "cube"

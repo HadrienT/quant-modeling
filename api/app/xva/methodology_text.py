@@ -320,9 +320,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "their value; the response says which one was taken.",
             "A Bermudan is valued there too: the regressions of its value and its "
             "exercise rule are fitted on the CPU, on paths of their own, and the card "
-            "evaluates them. A scripted trade, whose cash flows the script replays, "
-            "and SIMM on every path, which needs the sensitivities of each scenario, "
-            "stay on the CPU. The response says where the paths ran and why.",
+            "evaluates them. So does SIMM on every path, from the sensitivities of "
+            "each scenario. A scripted trade, whose cash flows the script replays, "
+            "stays on the CPU. The response says where the paths ran and why.",
         ],
     ),
     (

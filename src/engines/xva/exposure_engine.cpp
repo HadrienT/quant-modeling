@@ -3,6 +3,7 @@
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/gpu/exposure.hpp"
 #include "quantModeling/risk/exposure_metrics.hpp"
+#include "quantModeling/risk/simm_math.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
 #include "quantModeling/utils/accumulators.hpp"
 #include "quantModeling/utils/philox.hpp"
@@ -492,8 +493,6 @@ namespace quantModeling
             why = gpu::compiled_with_cuda()
                       ? "this server has no usable CUDA device"
                       : "the pricing library was built without the CUDA backend";
-        else if (settings.simm)
-            why = "SIMM on every path is computed on the CPU";
         else
             for (std::size_t k = 0; k < trades_.size() && why.empty(); ++k)
                 if (!trades_[k].value->has_program())
@@ -696,20 +695,19 @@ namespace quantModeling
             out.trade_values_today_error.push_back(std::abs(trade.quantity) * trade.value->value_today_error());
         }
 
-        // SIMM from the exposures the trades report: a cash flow worth
-        // `amount` at tenor τ loses τ × amount × 1 bp when its zero rate
-        // rises by a basis point.
-        const auto margin_of = [&settings](const std::vector<BondExposure> &bonds,
-                                           const std::vector<VolExposure> &vols, Time t)
+        // SIMM from the exposures the trades report.
+        const simm::MarginTable simm_table = simm::margin_table(settings.simm_currency);
+        const auto margin_of = [&simm_table](const std::vector<BondExposure> &bonds,
+                                             const std::vector<VolExposure> &vols, Time t)
         {
             simm::Sensitivities s;
             for (const BondExposure &b : bonds)
                 if (b.maturity > t)
-                    s.add_delta(b.maturity - t, -(b.maturity - t) * b.amount * 1e-4);
+                    simm::add_bond(simm_table, s, b.maturity - t, b.amount);
             for (const VolExposure &v : vols)
                 if (v.expiry > t)
-                    s.add_vega(v.expiry - t, v.vega_times_vol);
-            return simm::interest_rate_margin(s, settings.simm_currency);
+                    simm::add_vega(simm_table, s, v.expiry - t, v.vega_times_vol);
+            return simm::interest_rate_margin(s, simm_table);
         };
         // What each trade reports is for one unit of it.
         const auto scale = [](std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols,
@@ -791,10 +789,22 @@ namespace quantModeling
                 if (settings.keep_cashflows)
                     target.cashflows.push_back(out.trade_cashflows[k].data());
             }
+            std::optional<xva::SimmMaturities> maturities;
+            if (settings.simm)
+            {
+                maturities.emplace(program, out.times);
+                target.simm = out.simm.data();
+                target.simm_maturities = &*maturities;
+                target.simm_table = simm_table;
+            }
             try
             {
                 out.gpus = gpu::simulate_exposure_cube(request, target);
                 out.device = "gpu";
+                // The kernel cannot throw what the CPU's paths would.
+                if (!std::all_of(out.simm.begin(), out.simm.end(), [](Real v)
+                                 { return std::isfinite(v); }))
+                    throw InvalidInput("SIMM: a sensitivity is not finite");
                 // The options' underlying on the CPU, on the same draws: a
                 // supervisory delta needs no more than the state.
                 if (!options.empty())

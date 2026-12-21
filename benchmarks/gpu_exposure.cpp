@@ -14,7 +14,8 @@
 // xva_report() on the cube the card sends back, against the 2K subsets
 // reduced in the card's own launch. Then the running costs, the initial
 // margin per path (step 4), wrong-way risk (end of lot G8) and the capital
-// with its KVA (step 6), each against the cube and xva_report().
+// with its KVA (step 6), each against the cube and xva_report(). Last, the
+// cube with the SIMM of every path (step 4), CPU against card.
 
 #include <algorithm>
 #include <chrono>
@@ -602,5 +603,39 @@ int main(int argc, char **argv)
                         std::abs(out.weighted_capital.value / capital_report.kva - 1.0),
                         std::abs(out.weighted_capital.error / capital_report.kva_error - 1.0));
         }
+    // #281 step 4: ISDA SIMM of the netting set on every path at every date.
+    std::printf("\nCube with and without the SIMM of every path, %zu paths:\n", contribution_paths);
+    {
+        qm::ThreadPool pool;
+        pool.start(static_cast<std::size_t>(cpu_threads - 1));
+        std::vector<qm::Real> on_cpu;
+        for (int g = 0; g <= std::min(gpus, 2); ++g)
+        {
+            double secs[2] = {0.0, 0.0};
+            qm::ExposurePaths cube;
+            for (const bool simm : {false, true})
+            {
+                qm::ExposureSimulationSettings s =
+                    settings(contribution_paths, g > 0 ? qm::ComputeDevice::Gpu : qm::ComputeDevice::Cpu,
+                             std::max(g, 1));
+                s.keep_cashflows = false;
+                s.simm = simm;
+                secs[simm] = seconds([&]
+                                     { cube = engine.simulate(s, &pool); });
+            }
+            if (g == 0)
+                on_cpu = cube.simm;
+            double worst = 0.0, largest = 0.0;
+            for (std::size_t j = 0; j < on_cpu.size(); ++j)
+            {
+                worst = std::max(worst, std::abs(cube.simm[j] - on_cpu[j]));
+                largest = std::max(largest, on_cpu[j]);
+            }
+            const std::string name = g > 0 ? std::to_string(g) + " V100" : std::to_string(cpu_threads) + " threads";
+            std::printf("  %-12s without %7.3f s, with %7.3f s   worst |card - host| / largest SIMM %.1e\n",
+                        name.c_str(), secs[0], secs[1], worst / largest);
+        }
+        pool.stop();
+    }
     return 0;
 }

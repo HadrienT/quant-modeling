@@ -224,6 +224,24 @@ namespace quantModeling::gpu
             }
         }
 
+        /// SIMM of the trades taken together (#281 step 4, lot G5), from the
+        /// states the cube's launch has just left on the device: a kernel of
+        /// its own, so that a cube without it compiles and runs as before.
+        __global__ void simm_kernel(xva::ProgramView p, xva::SimmMaturitiesView maturity, simm::MarginTable table,
+                                    uint32_t count, size_t rows, Real *state, int *exercised, Real *margin)
+        {
+            const uint32_t local = blockIdx.x * blockDim.x + threadIdx.x;
+            if (local >= count)
+                return;
+            const Strided<Real> x{state + local, rows};
+            const Strided<int> once{exercised + local, rows};
+            for (int k = 0; k < p.n_trades; ++k)
+                once[k] = xva::program_exercised(p, p.trades[k], x);
+            Real *out = margin + static_cast<size_t>(local) * p.n_dates;
+            for (int i = 0; i < p.n_dates; ++i)
+                out[i] = xva::program_simm(p, maturity, table, i, x, [&](int k) { return once[k]; });
+        }
+
         struct NettingView
         {
             CollateralPlanView plan;
@@ -1760,6 +1778,9 @@ namespace quantModeling::gpu
         const bool flows = !target.cashflows.empty();
         if (target.discount_weight == nullptr || target.values.size() != K || (flows && target.cashflows.size() != K))
             throw InvalidInput("exposure on GPU: the cube needs one matrix per trade");
+        const bool simm = target.simm != nullptr;
+        if (simm && (target.simm_maturities == nullptr || target.simm_maturities->times.size() != n))
+            throw InvalidInput("exposure on GPU: SIMM needs the bonds' maturities, on the program's grid");
         const uint64_t N = req.paths;
 
         const auto job = [&](int device, uint64_t first, uint64_t last)
@@ -1768,13 +1789,20 @@ namespace quantModeling::gpu
             detail::check(cudaSetDevice(device), "cudaSetDevice");
             const DeviceProgram program(*req.program);
             const DeviceDynamics dynamics(*req.dynamics);
-            // State, weight, and the values (and flows) of every trade.
-            const std::size_t matrices = 2 + K * (flows ? 2 : 1);
+            // State, weight, the values (and flows) of every trade, and SIMM.
+            const std::size_t matrices = 2 + K * (flows ? 2 : 1) + (simm ? 1 : 0);
+            const std::size_t path_bytes = matrices * n * sizeof(Real) + (simm ? K * sizeof(int) : 0);
             const uint64_t per_launch =
-                blocks_per_launch(device, matrices * n * sizeof(Real), last - first, req.max_blocks_per_launch);
+                blocks_per_launch(device, path_bytes, last - first, req.max_blocks_per_launch);
             const std::size_t rows = static_cast<std::size_t>(per_launch) * L::kUnitsPerBlock;
             const DeviceArray<Real> state(rows * n), weight(rows * n), values(K * rows * n),
-                cashflows(flows ? K * rows * n : 0);
+                cashflows(flows ? K * rows * n : 0), margin(simm ? rows * n : 0);
+            const DeviceArray<int> exercised(simm ? K * rows : 0);
+            const std::vector<Time> none;
+            const DeviceArray<Time> times(simm ? target.simm_maturities->times : none),
+                exp_to(simm ? target.simm_maturities->exps : none),
+                accrued_to(simm ? target.simm_maturities->accrued : none),
+                option_bond_to(simm ? target.simm_maturities->option_bonds : none);
             for (uint64_t b = first; b < last; b += per_launch)
             {
                 // Never past `last`: the blocks after it are another device's.
@@ -1786,8 +1814,20 @@ namespace quantModeling::gpu
                                                                      state.get(), weight.get(), values.get(),
                                                                      cashflows.get());
                 detail::check(cudaGetLastError(), "kernel launch");
+                if (simm)
+                {
+                    simm_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(
+                        program.view(), {times.get(), exp_to.get(), accrued_to.get(), option_bond_to.get()},
+                        target.simm_table, static_cast<uint32_t>(count), rows, state.get(), exercised.get(),
+                        margin.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                }
                 const std::size_t cells = static_cast<std::size_t>(count) * n;
                 const std::size_t at = static_cast<std::size_t>(first_path) * n;
+                if (simm)
+                    detail::check(cudaMemcpy(target.simm + at, margin.get(), cells * sizeof(Real),
+                                             cudaMemcpyDeviceToHost),
+                                  "cudaMemcpy");
                 detail::check(cudaMemcpy(target.discount_weight + at, weight.get(), cells * sizeof(Real),
                                          cudaMemcpyDeviceToHost),
                               "cudaMemcpy");

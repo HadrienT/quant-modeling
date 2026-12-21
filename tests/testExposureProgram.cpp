@@ -4,6 +4,7 @@
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
+#include "quantModeling/engines/xva/simm_program.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
@@ -240,6 +241,78 @@ namespace quantModeling
         // Every outcome happened: never exercised, and on each date.
         for (const std::size_t count : outcomes)
             EXPECT_GT(count, 5u);
+    }
+
+    // #281 step 4 (lot G5): the SIMM a kernel reads off the program is the one
+    // of the trades' own sensitivities(), options before and after their
+    // expiry included.
+    TEST(ExposureProgram, TheSimmOfTheProgramIsThatOfTheTradesSensitivities)
+    {
+        const HullWhiteCurveModel m = model();
+        std::vector<std::unique_ptr<FutureValue>> trades;
+        trades.push_back(make_future_value(swap(m, 0.0, 10.0, true), m));
+        trades.push_back(make_future_value(swap(m, 1.0, 6.0, false, 0.004, 0.001), m));
+        trades.push_back(make_future_value(Swaption{swap(m, 2.0, 5.0, true, 0.002), 2.0}, m));
+        trades.push_back(make_future_value(Swaption{swap(m, 3.0, 4.0, false, -0.001), 3.0}, m));
+        trades.push_back(make_cash_flow_future_value(0.4, 2.5e5, m));
+        const std::vector<Real> quantity{1.0, 2.0, 1.0, -1.5, 1.0};
+        std::vector<Time> events;
+        for (const auto &trade : trades)
+            for (const Time t : trade->event_times())
+                events.push_back(t);
+        const std::vector<Time> grid = exposure_grid(10.0, events);
+        xva::ExposureProgram program;
+        for (std::size_t k = 0; k < trades.size(); ++k)
+        {
+            trades[k]->bind(grid);
+            ASSERT_TRUE(trades[k]->compile(program));
+            program.trades.back().quantity = quantity[k];
+        }
+        const xva::ProgramView view = program.view();
+        const xva::SimmMaturities maturities(program, grid);
+        const simm::MarginTable table = simm::margin_table();
+
+        std::vector<Real> state(grid.size()), want, got;
+        for (std::uint64_t p = 0; p < 64; ++p)
+        {
+            PhiloxGaussianSource gaussian(7, p);
+            Real x = 0.0;
+            Time previous = 0.0;
+            for (std::size_t i = 0; i < grid.size(); ++i)
+            {
+                x += kSigma * std::sqrt(grid[i] - previous) * gaussian.next();
+                state[i] = x;
+                previous = grid[i];
+            }
+            for (std::size_t i = 0; i < grid.size(); ++i)
+            {
+                simm::Sensitivities s;
+                for (std::size_t k = 0; k < trades.size(); ++k)
+                {
+                    std::vector<BondExposure> bonds;
+                    std::vector<VolExposure> vols;
+                    ASSERT_TRUE(trades[k]->sensitivities(i, state.data(), bonds, vols));
+                    for (const BondExposure &b : bonds)
+                        if (b.maturity > grid[i])
+                            s.add_delta(b.maturity - grid[i],
+                                        -(b.maturity - grid[i]) * quantity[k] * b.amount * 1e-4);
+                    for (const VolExposure &v : vols)
+                        s.add_vega(v.expiry - grid[i], quantity[k] * v.vega_times_vol);
+                }
+                want.push_back(simm::interest_rate_margin(s).total());
+                got.push_back(xva::program_simm(
+                    view, maturities.view(), table, static_cast<int>(i), state.data(),
+                    [&](int k)
+                    { return xva::program_exercised(view, view.trades[k], state.data()); }));
+            }
+        }
+        const Real largest = *std::max_element(want.begin(), want.end());
+        EXPECT_GT(largest, 1e5);
+        // A risk's tolerance (tests/support/cpu_gpu_tolerance.hpp): the
+        // volatility implied by an option's time value amplifies the rounding
+        // of its price. The worst here is about 1e-12.
+        for (std::size_t j = 0; j < want.size(); ++j)
+            ASSERT_NEAR(got[j], want[j], 1e-10 * largest) << j;
     }
 
     // The regressions are fitted once for the same pilot, and again when the

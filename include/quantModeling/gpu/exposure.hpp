@@ -7,6 +7,7 @@
 #include "quantModeling/core/platform.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
+#include "quantModeling/engines/xva/simm_program.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/risk/capital_path.hpp"
 #include "quantModeling/risk/collateral_path.hpp"
@@ -64,6 +65,12 @@ namespace quantModeling::gpu
         std::vector<Real *> values;
         /// One per trade, or empty when the cash flows are not wanted.
         std::vector<Real *> cashflows;
+        /// Lot G5: the SIMM of the trades taken together, per path and date,
+        /// or null; it needs the bonds' maturities and the parameters. A
+        /// sensitivity that is not finite gives a margin that is not.
+        Real *simm = nullptr;
+        const xva::SimmMaturities *simm_maturities = nullptr;
+        simm::MarginTable simm_table = {};
     };
 
     /// Fills the cube. @return how many devices ran.

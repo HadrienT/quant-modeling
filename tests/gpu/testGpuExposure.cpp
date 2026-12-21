@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -848,20 +849,78 @@ namespace quantModeling
         }
     }
 
+    // #281 step 4, lots S7 and G5: ISDA SIMM of the netting set on every path
+    // at every date, from the sensitivities the kernel reads off the program.
+    // Held to the CPU's, which takes them from FutureValue::sensitivities():
+    // same bits on one launch or several, one card or two.
+    TEST_F(GpuExposureTest, TheSimmOfEveryPathOnTheDeviceIsTheCpus)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        book::fill(engine, m);
+        engine.add(make_cash_flow_future_value(0.4, 2.5e5, m));
+        ExposureSimulationSettings s = settings(3 * 2048 + 333, ComputeDevice::Cpu);
+        s.simm = true;
+        const ExposurePaths cpu = engine.simulate(s);
+        s.device = ComputeDevice::Gpu;
+        const ExposurePaths card = engine.simulate(s);
+        ASSERT_EQ(card.device, "gpu");
+        EXPECT_EQ(card.simm_today.total(), cpu.simm_today.total());
+        ASSERT_EQ(card.simm.size(), cpu.simm.size());
+        // SIMM is made of risks, so the risks' tolerance: an option's vega is
+        // taken to the volatility its time value implies, which multiplies by
+        // 1 + d² the rounding of a price that is a sum of bonds of the size of
+        // the notional. Swaps alone, with no volatility to imply, are held to
+        // the prices' tolerance.
+        const auto expect_same = [](const char *book, const std::vector<Real> &got, const std::vector<Real> &want,
+                                    Real rel)
+        {
+            const Real largest = *std::max_element(want.begin(), want.end()), worst = gap(got, want);
+            std::cout << "[ simm ] " << book << ": largest " << largest << ", worst gap card - CPU "
+                      << worst / largest << " relative\n";
+            EXPECT_GT(largest, 1e5);
+            EXPECT_LE(worst, rel * largest) << book;
+        };
+        expect_same("swaps and swaptions", card.simm, cpu.simm, test_support::kCpuGpuRiskRel);
+        HullWhiteExposureEngine linear(m);
+        linear.add(book::swap(m, 0.0, 10.0, true));
+        linear.add(book::swap(m, 1.0, 6.0, false, 0.004), 2.0);
+        ExposureSimulationSettings swaps = s;
+        const ExposurePaths linear_card = linear.simulate(swaps);
+        swaps.device = ComputeDevice::Cpu;
+        expect_same("swaps", linear_card.simm, linear.simulate(swaps).simm, test_support::kCpuGpuPriceRel);
+
+        // The cube beside it does not know SIMM was asked for.
+        ExposureSimulationSettings without = s;
+        without.simm = false;
+        EXPECT_EQ(engine.simulate(without).trade_values, card.trade_values);
+
+        s.gpu_blocks_per_launch = 1;
+        EXPECT_EQ(engine.simulate(s).simm, card.simm);
+        s.max_gpus = 0;
+        EXPECT_EQ(engine.simulate(s).simm, card.simm);
+
+        // The whole report under that margin, from the card's cube.
+        XvaInputs in = book::report_cases(book::fill(engine, m))[2].inputs;
+        in.capital.reset();
+        in.initial_margin = DimSettings{};
+        in.margin_model = XvaInputs::MarginModel::SimmPerPath;
+        in.initial_margin_spread = 0.003;
+        ExposureSimulationSettings margined = settings(2048 + 100, ComputeDevice::Cpu);
+        margined.simm = true;
+        margined.grid.margin_period_of_risk = in.csa->margin_period_of_risk;
+        const XvaReport want = book::report_on_cube(engine, margined, in);
+        margined.device = ComputeDevice::Gpu;
+        book::expect_same_report(book::report_on_cube(engine, margined, in), want, 1e-9);
+        EXPECT_LT(want.mva, 0.0);
+    }
+
     TEST_F(GpuExposureTest, WhatTheDeviceCannotValueStaysOnTheCpuAndSaysSo)
     {
         const HullWhiteCurveModel m = model();
         HullWhiteExposureEngine engine(m);
         fill(engine, m);
-
-        // SIMM on every path: computed on the CPU.
-        ExposureSimulationSettings with_simm = settings(500, ComputeDevice::Auto);
-        with_simm.simm = true;
-        const ExposurePaths margined = engine.simulate(with_simm);
-        EXPECT_EQ(margined.device, "cpu");
-        EXPECT_NE(margined.device_note.find("SIMM"), std::string::npos);
-        with_simm.device = ComputeDevice::Gpu;
-        EXPECT_THROW(engine.simulate(with_simm), InvalidInput);
 
         // Left free, a book the device can value goes there.
         const ExposurePaths automatic = engine.simulate(settings(500, ComputeDevice::Auto));
