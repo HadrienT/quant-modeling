@@ -141,6 +141,11 @@ class CapitalInput(BaseModel):
     )
 
 
+#: The version of the ISDA SIMM methodology used when a request names none:
+#: the library's default (`qm.simm_versions()`, checked by a test).
+DEFAULT_SIMM_VERSION = "2.8+2512"
+
+
 class XvaRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -176,6 +181,14 @@ class XvaRequest(BaseModel):
         description="Where the paths are valued. auto: the GPU when the server "
         "has one and no trade is a script, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
+    )
+    simm_version: Literal["2.8+2512", "2.9+2606"] = Field(
+        # A factory, so that the generated client may leave the field out: the
+        # site follows the server's default instead of holding its own.
+        default_factory=lambda: DEFAULT_SIMM_VERSION,
+        description="Version of the ISDA SIMM methodology, when the initial "
+        "margin is SIMM: its parameters, recalibrated by ISDA. The current "
+        "default when left out; the response names it",
     )
 
 
@@ -325,6 +338,7 @@ class SimmToday(BaseModel):
     vega: float
     curvature: float
     total: float
+    version: str = Field(description="Version of the ISDA SIMM methodology")
 
 
 class InitialMarginOut(BaseModel):

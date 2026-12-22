@@ -166,6 +166,7 @@ def compute(
             # Segregated margin is funded at the bank's borrowing spread.
             "spread": req.borrowing_spread,
             "model": margin_model,
+            "simm_version": req.simm_version,
         }
     default_rate = (
         _default_rate(req.counterparty_rating) if req.capital.pd is None else None

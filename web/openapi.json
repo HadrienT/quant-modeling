@@ -13674,13 +13674,19 @@
           "vega": {
             "title": "Vega",
             "type": "number"
+          },
+          "version": {
+            "description": "Version of the ISDA SIMM methodology",
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
           "delta",
           "vega",
           "curvature",
-          "total"
+          "total",
+          "version"
         ],
         "title": "SimmToday",
         "type": "object"
@@ -17811,6 +17817,15 @@
             "minimum": 0.0,
             "title": "Seed",
             "type": "integer"
+          },
+          "simm_version": {
+            "description": "Version of the ISDA SIMM methodology, when the initial margin is SIMM: its parameters, recalibrated by ISDA. The current default when left out; the response names it",
+            "enum": [
+              "2.8+2512",
+              "2.9+2606"
+            ],
+            "title": "Simm Version",
+            "type": "string"
           },
           "wrong_way_risk": {
             "default": 0.0,
