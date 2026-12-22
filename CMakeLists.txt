@@ -134,6 +134,8 @@ target_sources(quantModeling
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_sbm.cpp
         src/risk/regulatory/frtb_sbm_rules.cpp
+        src/risk/regulatory/frtb_sensitivities.cpp
+        src/risk/trade_risks.cpp
         src/risk/regulatory/sa_ccr.cpp
         src/risk/regulatory/irb.cpp
         src/risk/regulatory/ba_cva.cpp
@@ -613,6 +615,7 @@ if(QM_BUILD_TESTS)
     tests/testXvaReport.cpp
     tests/testHistoricalMeasure.cpp
     tests/testFrtbSbm.cpp
+    tests/testTradeRisks.cpp
     tests/testSaCcr.cpp
     tests/testRegulatoryCapital.cpp
     tests/testRates.cpp
