@@ -58,6 +58,7 @@ pybind11_add_module(quantmodeling
   bind_rates.cpp
   bind_market.cpp
   bind_xva.cpp
+  bind_frtb.cpp
   bind_scripting.cpp
   bind_book.cpp
 )
