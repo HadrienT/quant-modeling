@@ -34,10 +34,10 @@ namespace quantModeling::frtb
                                "implemented; leaving them out understates the requirement");
         if (wanted == "DRC")
             throw InvalidInput("FRTB: the default risk capital requirement (MAR22) is not part of the "
-                               "sensitivities-based method and is not implemented yet");
+                               "sensitivities-based method: see default_charge (frtb_drc.hpp)");
         if (wanted == "RRAO")
             throw InvalidInput("FRTB: the residual risk add-on (MAR23) is not part of the sensitivities-based "
-                               "method and is not implemented yet");
+                               "method: see residual_risk_add_on (frtb_rrao.hpp)");
         throw InvalidInput("FRTB: unknown risk class '" + wanted +
                            "' (GIRR, CSR_NON_SEC, EQUITY, COMMODITY or FX)");
     }
@@ -183,6 +183,17 @@ namespace quantModeling::frtb
             r.vega.tenors = {0.5, 1.0, 3.0, 5.0, 10.0}; // MAR21.8(4), 21.9(2), 21.12(2), 21.13(2), 21.14(2)
             r.vega.alpha = 0.01;                        // MAR21.93(1)(a) and (2)(a)
             r.vega.risk_weight = 1.0;                   // MAR21.92, Table 13
+
+            // Default risk. MAR22.12, by seniority; MAR22.24, Table 2.
+            r.default_risk.loss_given_default = {0.25, 0.75, 1.00, 1.00};
+            r.default_risk.risk_weights = {{"AAA", 0.005}, {"AA", 0.02}, {"A", 0.03}, {"BBB", 0.06}, {"BB", 0.15}, {"B", 0.30}, {"CCC", 0.50}, {"UNRATED", 0.15}, {"DEFAULTED", 1.00}};
+            r.default_risk.maturity_floor = 0.25; // MAR22.18
+            r.default_risk.floor_when_offsetting = true;
+
+            // Residual risks. MAR23.8(2) and (3); MAR23.7.
+            r.residual_risk.exotic_weight = 0.01;
+            r.residual_risk.other_weight = 0.001;
+            r.residual_risk.listing_exempts_exotic = false;
             return r;
         }
 
@@ -263,6 +274,14 @@ namespace quantModeling::frtb
             r.erm2.bands = {{"DKK", 0.0225}};
             r.erm2.standard_risk_weight = 0.15 / 3.0;
             r.erm2.cross_bucket = 0.80;
+
+            // Default risk. Art. 325w(3) and (6): the figures of MAR22.12.
+            // Art. 325y(1), Table 2.
+            r.default_risk.risk_weights = {{"CQS1", 0.005}, {"CQS2", 0.03}, {"CQS3", 0.06}, {"CQS4", 0.15}, {"CQS5", 0.30}, {"CQS6", 0.50}, {"UNRATED", 0.15}, {"DEFAULTED", 1.00}};
+            r.default_risk.floor_when_offsetting = false; // Art. 325x(2)(b) and (3)
+
+            // Residual risks. Art. 325u(3): the figures of MAR23.8; (4)(a), (b).
+            r.residual_risk.listing_exempts_exotic = true;
             return r;
         }
 
@@ -270,7 +289,9 @@ namespace quantModeling::frtb
         {
             RuleSet r = make_eu();
             r.name = "EU_RELIEF";
-            r.multiplier = 0.9; // Art. 495s(1)
+            r.multiplier = 0.9;                            // Art. 495s(1)
+            r.default_risk.equity_maturity_choices = true; // Art. 495q
+            r.residual_risk.temporary_relief = true;       // Art. 495p
             r.applies_from = "2027-01-01";
             r.applies_to = "2029-12-31";
             // Art. 495r: the tenor correlation divided by 99.1 % for EU ETS

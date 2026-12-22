@@ -13,8 +13,8 @@
 
 /**
  * @file frtb_sbm_rules.hpp
- * @brief The parameters of the sensitivities-based method of the FRTB
- *        standardised approach, as data: one RuleSet per text
+ * @brief The parameters of the FRTB standardised approach, as data: one
+ *        RuleSet per text
  *        (blueprint/wp/37-frtb-sa.md).
  *
  * The aggregation (frtb_sbm.hpp) is the same in every jurisdiction; what
@@ -25,7 +25,9 @@
  * Sources: Basel framework, MAR21 (version in force from 2023-01-01, published
  * 2026-03-23); Regulation (EU) No 575/2013 (CRR), consolidated 2026-06-26,
  * Articles 325c to 325ay; Delegated Regulation (EU) 2022/2058, Annexes I and
- * II; Delegated Regulation (EU) 2026/1221. Every figure is quoted with its
+ * II; Delegated Regulation (EU) 2026/1221. For the default risk and the
+ * residual risks: MAR22 and MAR23 (in force from 2023-01-01); CRR Articles
+ * 325u to 325y; Delegated Regulations (EU) 2022/2257 and 2022/2328. Every figure is quoted with its
  * paragraph where it is set (frtb_sbm_rules.cpp).
  */
 
@@ -183,6 +185,31 @@ namespace quantModeling::frtb
         Real cross_bucket = 0.0;         ///< GIRR, narrow band against the euro.
     };
 
+    /// Default risk of non-securitisations (frtb_drc.hpp).
+    struct DefaultRules
+    {
+        /// By seniority: covered bond, senior, non-senior, equity.
+        std::array<Real, 4> loss_given_default{};
+        std::map<std::string, Real> risk_weights; ///< By credit quality category.
+        Time maturity_floor = 0.25;
+        /// Whether the floor also holds for an exposure that another one of the
+        /// obligor can offset: said by Basel, limited by the CRR to the case
+        /// "where no offsetting is possible".
+        bool floor_when_offsetting = true;
+        /// The two maturity choices of Art. 495q.
+        bool equity_maturity_choices = false;
+    };
+
+    /// Residual risk add-on (frtb_rrao.hpp).
+    struct ResidualRules
+    {
+        Real exotic_weight = 0.0;
+        Real other_weight = 0.0;
+        /// Listing or central clearing also exempts an exotic underlying.
+        bool listing_exempts_exotic = false;
+        bool temporary_relief = false; ///< Art. 495p.
+    };
+
     struct RuleSet
     {
         std::string name;
@@ -196,7 +223,9 @@ namespace quantModeling::frtb
         FxRules fx;
         VegaRules vega;
         Erm2Rules erm2;
-        /// Factor of the final requirement.
+        DefaultRules default_risk;
+        ResidualRules residual_risk;
+        /// Factor of the final requirement of the sensitivities-based method.
         Real multiplier = 1.0;
     };
 

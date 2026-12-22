@@ -132,6 +132,8 @@ target_sources(quantModeling
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
+        src/risk/regulatory/frtb_drc.cpp
+        src/risk/regulatory/frtb_rrao.cpp
         src/risk/regulatory/frtb_sbm.cpp
         src/risk/regulatory/frtb_sbm_rules.cpp
         src/risk/regulatory/frtb_sensitivities.cpp
@@ -615,6 +617,7 @@ if(QM_BUILD_TESTS)
     tests/testXvaReport.cpp
     tests/testHistoricalMeasure.cpp
     tests/testFrtbSbm.cpp
+    tests/testFrtbDefaultRisk.cpp
     tests/testTradeRisks.cpp
     tests/testSaCcr.cpp
     tests/testRegulatoryCapital.cpp

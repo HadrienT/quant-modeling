@@ -35,8 +35,8 @@
  * classes and the three measures add up within a scenario and the requirement
  * is the largest of the three sums (MAR21.7, Art. 325h(3) and (4)).
  *
- * Out of this lot, and refused by name: the two securitisation classes, the
- * default risk capital requirement, the residual risk add-on.
+ * Refused by name: the two securitisation classes. Apart: the default risk
+ * charge (frtb_drc.hpp) and the residual risk add-on (frtb_rrao.hpp).
  */
 
 namespace quantModeling::frtb

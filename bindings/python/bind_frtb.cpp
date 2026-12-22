@@ -1,9 +1,11 @@
-// The sensitivities-based method of the FRTB standardised approach
-// (risk/regulatory/frtb_sbm.hpp, WP 37): positions as plain dictionaries.
+// The FRTB standardised approach: sensitivities-based method, default risk
+// charge, residual risk add-on (risk/regulatory/frtb_*.hpp, WP 37): positions as plain dictionaries.
 
 #include "common.hpp"
 #include "dictionaries.hpp"
 
+#include "quantModeling/risk/regulatory/frtb_drc.hpp"
+#include "quantModeling/risk/regulatory/frtb_rrao.hpp"
 #include "quantModeling/risk/regulatory/frtb_sbm.hpp"
 
 #include <algorithm>
@@ -157,10 +159,117 @@ namespace
         out["requirement"] = k.requirement;
         return out;
     }
+
+    template <class T>
+    T from_name(const std::map<std::string, T> &names, const std::string &wanted, const char *what)
+    {
+        const auto it = names.find(wanted);
+        if (it == names.end())
+            throw qm_::InvalidInput(std::string("FRTB default risk: unknown ") + what + " '" + wanted + "'");
+        return it->second;
+    }
+
+    frtb::DefaultExposure default_exposure(const py::dict &d)
+    {
+        using I = frtb::DefaultInstrument;
+        static const std::map<std::string, I> kinds{
+            {"BOND", I::Bond},
+            {"CDS", I::Cds},
+            {"EQUITY", I::Equity},
+            {"EQUITY_DERIVATIVE", I::EquityDerivative},
+            {"DEBT_DERIVATIVE", I::DebtDerivative},
+            {"UNLINKED", I::Unlinked},
+        };
+        static const std::map<std::string, frtb::Seniority> ranks{
+            {"COVERED", frtb::Seniority::CoveredBond},
+            {"SENIOR", frtb::Seniority::Senior},
+            {"NON_SENIOR", frtb::Seniority::NonSenior},
+            {"EQUITY", frtb::Seniority::Equity},
+        };
+        check_keys(d, {"obligor", "bucket", "quality", "zero_weight", "seniority", "instrument", "value", "notional",
+                       "value_at_zero", "value_at_recovery", "maturity", "hedged_maturity"});
+        constexpr qm_::Real absent = frtb::DefaultExposure::absent;
+        frtb::DefaultExposure x;
+        x.obligor = text(need(d, "obligor"));
+        x.bucket = frtb::default_bucket_from_name(text(need(d, "bucket")));
+        x.quality = text(need(d, "quality"));
+        x.zero_weight = optional<bool>(d, "zero_weight", false);
+        x.seniority = from_name(ranks, text(need(d, "seniority")), "seniority");
+        x.instrument = from_name(kinds, text(need(d, "instrument")), "instrument");
+        x.value = py::cast<qm_::Real>(need(d, "value"));
+        x.notional = optional<qm_::Real>(d, "notional", absent);
+        x.value_at_zero = optional<qm_::Real>(d, "value_at_zero", absent);
+        x.value_at_recovery = optional<qm_::Real>(d, "value_at_recovery", absent);
+        x.maturity = optional<qm_::Time>(d, "maturity", absent);
+        x.hedged_maturity = optional<qm_::Time>(d, "hedged_maturity", absent);
+        return x;
+    }
+
+    py::dict frtb_default_risk_charge(const std::vector<py::dict> &exposures, const std::string &rules,
+                                      bool shares_at_three_months, bool equity_derivatives_at_three_months)
+    {
+        std::vector<frtb::DefaultExposure> x;
+        for (const py::dict &d : exposures)
+            x.push_back(default_exposure(d));
+        const frtb::RuleSet &r = frtb::rule_set(rules);
+        const frtb::DefaultCharge charge =
+            frtb::default_charge(r, x, {shares_at_three_months, equity_derivatives_at_three_months});
+        py::dict out, buckets;
+        for (frtb::DefaultBucket b : frtb::default_buckets)
+        {
+            const frtb::DefaultBucketCharge &c = charge.of(b);
+            py::dict one;
+            one["net_long"] = c.net_long;
+            one["net_short"] = c.net_short;
+            one["hedge_benefit_ratio"] = c.hedge_benefit_ratio;
+            one["requirement"] = c.requirement;
+            buckets[frtb::name(b)] = one;
+        }
+        py::list gross;
+        for (const frtb::DefaultExposure &e : x)
+            gross.append(frtb::gross_jump_to_default(r, e));
+        out["rules"] = r.name;
+        out["gross"] = gross;
+        out["buckets"] = buckets;
+        out["requirement"] = charge.requirement;
+        return out;
+    }
+
+    qm_::Real frtb_residual_risk_add_on(const std::vector<py::dict> &instruments, const std::string &rules)
+    {
+        std::vector<frtb::ResidualInstrument> x;
+        for (const py::dict &d : instruments)
+        {
+            check_keys(d, {"notional", "risks", "listed", "clearable", "back_to_back"});
+            x.push_back({py::cast<qm_::Real>(need(d, "notional")), py::cast<std::vector<std::string>>(need(d, "risks")),
+                         optional<bool>(d, "listed", false), optional<bool>(d, "clearable", false),
+                         optional<bool>(d, "back_to_back", false)});
+        }
+        return frtb::residual_risk_add_on(frtb::rule_set(rules), x);
+    }
 } // namespace
 
 void register_frtb(py::module_ &m)
 {
+    m.def("frtb_default_risk_charge", &frtb_default_risk_charge, py::arg("exposures"), py::kw_only(), py::arg("rules"),
+          py::arg("shares_at_three_months") = false, py::arg("equity_derivatives_at_three_months") = false,
+          "Default risk charge of non-securitisations (MAR22.9 to 22.26; CRR Art. 325v to 325y).\n\n"
+          "exposures: dicts with obligor, bucket (CORPORATE, SOVEREIGN, LOCAL_GOVERNMENT), quality (AAA to CCC under "
+          "BASEL, CQS1 to CQS6 under EU and EU_RELIEF, UNRATED, DEFAULTED), zero_weight, seniority (COVERED, SENIOR, "
+          "NON_SENIOR, EQUITY), instrument, value (market value, signed), maturity (years, none for a share), and:\n"
+          "- BOND: notional, the face value; CDS: notional, positive when protection is sold;\n"
+          "- EQUITY: nothing else; hedged_maturity under EU_RELIEF (Art. 495q(a));\n"
+          "- EQUITY_DERIVATIVE, UNLINKED: value_at_zero, the value after the default;\n"
+          "- DEBT_DERIVATIVE: value_at_zero and value_at_recovery, the values if the debt recovers 0 and 1 - LGD.\n"
+          "gross in the result: jump-to-default of each exposure before the maturity scaling, a loss positive.\n"
+          "Securitisations are refused; an index or a fund enters by its constituents.");
+    m.def("frtb_residual_risk_add_on", &frtb_residual_risk_add_on, py::arg("instruments"), py::kw_only(),
+          py::arg("rules"),
+          "Residual risk add-on (MAR23; CRR Art. 325u, Delegated Regulation (EU) 2022/2328).\n\n"
+          "instruments: dicts with notional (gross, positive), risks (LONGEVITY, WEATHER, NATURAL_DISASTER, "
+          "FUTURE_REALISED_VOLATILITY, OTHER_EXOTIC; PATH_DEPENDENT, DISCONTINUOUS, FORWARD_START, COMPOUND, "
+          "HOLDER_MODIFIES_TERMS, BERMUDAN, QUANTO, MULTI_UNDERLYING, SAME_CURRENCY_CMS_SPREAD, BEHAVIOURAL, "
+          "CORRELATION_TRADING), listed, clearable, back_to_back.");
     m.def("frtb_sbm_capital", &frtb_sbm_capital, py::arg("sensitivities"), py::arg("curvature") = py::list(),
           py::kw_only(), py::arg("rules"), py::arg("reporting_currency"), py::arg("erm2_bands") = py::none(),
           py::arg("girr_vega_delta_correlation") = false,
@@ -182,7 +291,8 @@ void register_frtb(py::module_ &m)
           "girr_vega_delta_correlation: also multiplies the correlation of an inflation or basis vega with another "
           "GIRR vega by their delta correlation (40 %, 0 %), which MAR21.93 does not say (WP 37, reading 3).\n\n"
           "In each charge, floored says that the sum over the buckets was negative and taken as 0.\n"
-          "Securitisations, the default risk charge and the residual risk add-on are not covered.");
+          "Securitisations are not covered; the default risk charge and the residual risk add-on are "
+          "frtb_default_risk_charge and frtb_residual_risk_add_on.");
     m.def(
         "frtb_curvature_risk_weight",
         [](const std::string &risk_class, const std::string &bucket, const std::string &rules,
