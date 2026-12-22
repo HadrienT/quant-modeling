@@ -418,6 +418,51 @@ TEST(ShortRateAnalyticEngine, VasicekZCB)
     EXPECT_NEAR(*res.bond_analytics.macaulay_duration, 5.0, 1e-12);
 }
 
+// Durations, convexity and DV01 (#822), each flow priced by the model as a
+// zero coupon of its own. The engine takes r0 for the bond's yield (issue
+// #831), so the growth 1 + y / f is read from the two durations and only
+// what does not depend on that choice is held here.
+TEST(ShortRateAnalyticEngine, BondAnalyticsAreTheWeightedFlowTimes)
+{
+    const std::shared_ptr<const IShortRateModel> models[] = {
+        std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03), std::make_shared<CIRModel>(0.5, 0.05, 0.05, 0.04),
+        std::make_shared<HullWhiteModel>(0.1, 0.01, 0.0, 0.004)};
+    for (const auto &model : models)
+        for (const Real T : {0.5, 5.0, 30.0})
+            for (const int f : {1, 2})
+                for (const Real c : {0.0, 0.06})
+                    for (const Real notional : {100.0, -100.0})
+                    {
+                        if (T * f < 1.0)
+                            continue;
+                        PricingContext ctx{MarketView{}, PricingSettings{}, model};
+                        ShortRateAnalyticEngine engine(ctx);
+                        const auto zcb = [&](Real t)
+                        { return price(ZeroCouponBond(t, 1.0), engine).npv; };
+                        Real pv = 0.0, first = 0.0, second = 0.0;
+                        for (int i = 1; i <= static_cast<int>(T * f); ++i)
+                        {
+                            const Real t = static_cast<Real>(i) / f;
+                            const Real flow = notional * (c / f + (i == static_cast<int>(T * f) ? 1.0 : 0.0)) * zcb(t);
+                            pv += flow;
+                            first += t * flow;
+                            second += t * (t + 1.0 / f) * flow;
+                        }
+                        const auto check = [&](const PricingResult &res, const char *what)
+                        {
+                            const BondAnalytics &a = res.bond_analytics;
+                            ASSERT_TRUE(a.macaulay_duration && a.modified_duration && a.convexity && a.dv01);
+                            EXPECT_NEAR(*a.macaulay_duration, first / pv, 1e-14 * T) << what;
+                            EXPECT_NEAR(*a.dv01 / (*a.modified_duration * pv * 1e-4), 1.0, 1e-14) << what;
+                            const Real growth = *a.macaulay_duration / *a.modified_duration;
+                            EXPECT_NEAR(*a.convexity * growth * growth, second / pv, 1e-14 * T * (T + 1.0)) << what;
+                        };
+                        check(price(FixedRateBond(c, T, f, notional), engine), "fixed");
+                        if (c == 0.0 && f == 1)
+                            check(price(ZeroCouponBond(T, notional), engine), "zero coupon");
+                    }
+}
+
 TEST(ShortRateAnalyticEngine, CIRZCB)
 {
     auto model = std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04);

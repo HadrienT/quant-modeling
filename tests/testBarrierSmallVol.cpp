@@ -259,4 +259,57 @@ namespace quantModeling
             }
     }
 
+    // The dated quadrature with the dividend yield above the rate at a vol of
+    // 3e-4 (#822): the forward falls by |r - q| T / m between two dates, many
+    // deviations of the path, so a down-and-out whose barrier lies near the
+    // last date's forward can only die on that date. Its price is then a
+    // European one, with N(d(H)) in place of N(d(K)):
+    //   w (F N(d1) - K N(d2)) e^{-rT} over S_T > max(H, K) for a call (over
+    //   H < S_T < K for a put), plus R e^{-rT} N(-d2(H)).
+    // The dates before are missed with probability below N(-8) = 6e-16.
+    TEST(BarrierSmallVol, DatedQuadratureWithTheYieldAboveTheRate)
+    {
+        const Real S = 100.0, T = 1.0, vol = 3e-4, R = 1.5;
+        struct Rates
+        {
+            Real r, q;
+        };
+        for (const Rates &x : {Rates{0.02, 0.05}, Rates{0.0, 0.03}, Rates{0.05, 0.12}})
+        {
+            const Real F = S * std::exp((x.r - x.q) * T), df = std::exp(-x.r * T), sd = vol * std::sqrt(T);
+            for (const int m : {2, 4, 10})
+            {
+                ASSERT_GT((x.q - x.r) * T / m, 2.0 * sd + 8.0 * vol * std::sqrt(T / m));
+                for (const Real z : {-2.0, -0.5, 0.0, 1.0})
+                    for (const Real strike_gap : {-3.0, -0.4, 0.3, 2.0})
+                    {
+                        const Real H = F * std::exp(z * sd), K = F * std::exp(strike_gap * sd);
+                        const auto d2 = [&](Real level)
+                        { return (std::log(F / level) - 0.5 * sd * sd) / sd; };
+                        // e^{-rT} E[(S_T - K) 1{S_T > level}]
+                        const auto above = [&](Real level)
+                        { return df * (F * norm_cdf(d2(level) + sd) - K * norm_cdf(d2(level))); };
+                        const Real rebate = R * df * norm_cdf(-d2(H));
+                        for (const bool call : {true, false})
+                        {
+                            const Real out_value =
+                                (call ? above(std::max(H, K)) : above(std::max(H, K)) - above(H)) + rebate;
+                            const Real vanilla = call ? above(K) : above(K) - df * (F - K);
+                            BarrierBSInput in{S, K, T, x.r, x.q, vol, call, BarrierType::DownAndOut, H};
+                            in.rebate = R;
+                            in.brownian_bridge = false;
+                            in.n_steps = m;
+                            const std::string id = tag(in.barrier_type, call, K, H, vol) + "_q" +
+                                                   std::to_string(x.q) + "_m" + std::to_string(m);
+                            const Real knock_out = price_equity_barrier_bs(in, EngineKind::Analytic).npv;
+                            in.barrier_type = BarrierType::DownAndIn;
+                            const Real knock_in = price_equity_barrier_bs(in, EngineKind::Analytic).npv;
+                            EXPECT_NEAR(knock_out, out_value, 1e-12) << id;
+                            EXPECT_NEAR(knock_in, vanilla + R * df - out_value, 1e-12) << id;
+                        }
+                    }
+            }
+        }
+    }
+
 } // namespace quantModeling

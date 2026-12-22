@@ -567,6 +567,7 @@ if(QM_BUILD_TESTS)
     tests/testDigital.cpp
     tests/testBarrier.cpp
     tests/testBinomial.cpp
+    tests/testTreeGreeks.cpp
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEAdjoint.cpp

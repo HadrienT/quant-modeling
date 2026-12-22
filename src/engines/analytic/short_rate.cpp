@@ -71,7 +71,7 @@ namespace quantModeling
 
         // Bond analytics
         const Real r = m.r0();
-        const Real mac_dur = (price > 0.0) ? mac_dur_sum / price : 0.0;
+        const Real mac_dur = (price != 0.0) ? mac_dur_sum / price : 0.0;
         const Real ry = r / static_cast<Real>(freq);
         out.bond_analytics.macaulay_duration = mac_dur;
         out.bond_analytics.modified_duration = mac_dur / (1.0 + ry);
@@ -89,7 +89,7 @@ namespace quantModeling
         cvx_sum += bond.maturity * (bond.maturity + inv_freq) * bond.notional *
                    m.zcb_price(bond.maturity);
         const Real denom = (1.0 + ry) * (1.0 + ry);
-        out.bond_analytics.convexity = (price > 0.0) ? cvx_sum / (price * denom) : 0.0;
+        out.bond_analytics.convexity = (price != 0.0) ? cvx_sum / (price * denom) : 0.0;
 
         res_ = out;
     }
