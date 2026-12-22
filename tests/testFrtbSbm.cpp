@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <set>
 
 // The sensitivities-based method of the FRTB standardised approach (Basel
 // MAR21; CRR Art. 325d to 325ay; blueprint/wp/37-frtb-sa.md). The figures are
@@ -202,6 +203,35 @@ namespace quantModeling
         // CHF is liquid for FX and not for interest rates.
         EXPECT_DOUBLE_EQ(delta(basel, {yield("CHF", 5.0, 1e6)}, RiskClass::Girr), 11000.0);
         EXPECT_DOUBLE_EQ(delta(basel, {fx("CHF", 1e6)}, RiskClass::Fx), 150000.0 / root2);
+    }
+
+    TEST(FrtbRules, EveryLiquidCurrency)
+    {
+        // MAR21.44: the seven of the interest rates. MAR21.88: the twenty of
+        // foreign exchange, against each other, and no other currency.
+        const Real root2 = std::sqrt(2.0);
+        const std::set<std::string> rates{"EUR", "USD", "GBP", "AUD", "JPY", "SEK", "CAD"},
+            exchange{"USD", "EUR", "JPY", "GBP", "AUD", "CAD", "CHF", "MXN", "CNY", "NZD",
+                     "RUB", "HKD", "SGD", "TRY", "KRW", "SEK", "ZAR", "INR", "NOK", "BRL"};
+        std::set<std::string> all = exchange;
+        all.insert({"PLN", "CZK", "HUF", "ILS", "THB"});
+        for (const RuleSet *r : {&basel, &eu})
+            for (const std::string &c : all)
+            {
+                // Seen from a currency that is liquid in neither list.
+                const Real rate = capital(*r, "HUF", {yield(c, 5.0, 1e6)}, {}).requirement;
+                EXPECT_NEAR(rate, rates.contains(c) || c == "HUF" ? 11000.0 / root2 : 11000.0, 1e-9) << r->name << c;
+                if (c != "HUF")
+                {
+                    EXPECT_NEAR(capital(*r, "HUF", {fx(c, 1e6)}, {}).requirement, 150000.0, 1e-9) << r->name << c;
+                }
+                if (c != "USD")
+                {
+                    EXPECT_NEAR(capital(*r, "USD", {fx(c, 1e6)}, {}).requirement,
+                                exchange.contains(c) ? 150000.0 / root2 : 150000.0, 1e-9)
+                        << r->name << c;
+                }
+            }
     }
 
     TEST(FrtbRules, ExchangeRateMechanismOfTheUnion)

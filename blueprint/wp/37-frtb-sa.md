@@ -99,6 +99,8 @@ Passages that can be read in more than one way, and what the code does. None was
 
 They differed by reading, not by error, on three points of the CRR: reading 1, since settled by the EBA; reading 2, which the reference holds the other way by default (the comparison aligns them and a test records both answers); and the zero commodity maturity, which it maps to 0.25 years. It also has no 1.5 % weight for the best covered bonds, which the C++ took from MAR21.53 (footnote 17) and Art. 325ah(1): those are excluded from the random portfolios and checked by hand and by the EBA's portfolio 9.
 
+**Planted faults.** 41 single faults in the parameters and the aggregation (a weight, a correlation, a missing square, a wrong tie rule), each run against the C++ tests and against the two Python files, which CI runs too. The C++ tests alone let 12 pass, mostly single weights of the tables; the Python files catch 10 of these. Of the two others, one cannot change a result (the cap of the vega correlation at 1, never reached), and one was a real hole: a currency missing from the list of the liquid ones, now tested currency by currency.
+
 An agreement does not exclude that both misread a passage in the same way; §7 is the check against that.
 
 ## 7. The EBA's portfolios
@@ -235,15 +237,15 @@ The trades are booked on 30 January 2025, the banks' charges are of 13 June 2025
 
 - **Observed, public**: ECB rates and AAA government curve, Treasury par yields, SOFR fixings, SONIA and gilts, TONA and Japanese government bonds.
 - **Observed, kept out of git**: closing prices of the shares, whose source is for personal use, and SOFR swap rates, averages of the trades that DTCC's repository disseminates. The CFTC makes that dissemination "freely available and readily accessible to the public" (17 CFR 43.2) and says nothing of republishing; DTCC's terms of use forbid to "copy, distribute, reproduce, publish, republish, redistribute" the content of its site (11 March 2026). Whether that reaches an average is unclear, so it is treated like the prices. They are in `api/tests/data/local/frtb_market_2025.json`, ignored by git. **Without that file**, as in CI, the 13 instruments on shares are not compared (41 of 54 are, in 58 portfolios of 77) and Treasury yields replace the SOFR swaps. The tables below give no charge of ours on shares: weight times price, it would give the price back.
-- **Solved from the banks' median present value**: implied volatilities, one spread per issuer, the level of dividend-adjusted share prices. The present value of these trades is thus not a result, and the comparison is of sensitivities and capital only. It is demanding on the definitions, tenors, buckets, curvature and aggregation, not on the level of a spread.
+- **Solved from the banks' median present value**: implied volatilities, one spread per issuer, the level of dividend-adjusted share prices. The present value of these trades is thus not a result, and the comparison is of sensitivities and capital only. What it can and cannot see is measured below.
 - **Assumed**: recovery of 40 %, 25 % for Mexico, Brazil and Turkey; the euro government curve in place of EURIBOR and of the krone curve; coupons 0, 5.5, 4.25 and 0.875 % (the first three are the eighth nearest to what the present values imply); no dividend on Bayer before December.
 - **Terms of the trades.** Annex V of 2025 is Annex II of Implementing Regulation (EU) 2025/379 (also on the EBA's page of the 2024 package). A first version of this lot used the latter and is corrected here: the near equity expiry is June 2025, 201 and 203 mature in September 2029, 529 in June 2029. The day in September is not given: the third Wednesday is assumed, with a short first coupon.
 
-Some inputs were corrected after a first comparison, each on evidence other than the charge: Stellantis is a consumer goods issuer (bucket 5), as Volkswagen among the credit buckets; a CDS quote accrues ACT/360; spreads are quoted on eleven tenors, not on the five prescribed ones (it matters beyond ten years); the options in the money (109, 114, 305, 306) take the volatility of the same underlying's other option, because 13,000 EUR of difference on the forward 301 is worth 1.2 points of volatility on 306; the future on Barclays counts from its booked price, since the FX sensitivity the banks publish is that gain (2,817 EUR, ours to the unit).
+Some inputs were corrected after a first comparison, each on evidence other than the charge, though two of them rest on a published sensitivity: Stellantis is a consumer goods issuer (bucket 5), as Volkswagen among the credit buckets; a CDS quote accrues ACT/360; spreads are quoted on eleven tenors, not on the five prescribed ones (it matters beyond ten years); the options in the money (109, 114, 305, 306) take the volatility of the same underlying's other option, because 13,000 EUR of difference on the forward 301 is worth 1.2 points of volatility on 306; the future on Barclays counts from its booked price, since the FX sensitivity the banks publish is that gain (2,817 EUR, ours to the unit), as its expiry follows from the published repo sensitivity.
 
 ### Results
 
-**One convention for every portfolio**: the charge in the portfolio's currency, without the foreign exchange risk of its value against the bank's own currency. It is the annex's (section 1, point jj: risk measures "calculated in the same currency of the portfolio currency, not including any FX Risk, also related to the reporting currency"). A charge agrees when it falls in the central half of the banks, 1 % beyond its ends included; the EBA's report itself calls a dispersion of 1 % homogeneous for a sensitivity (paragraph 58). The stricter counts are beside it.
+**One convention for every portfolio**: the charge in the portfolio's currency, without the foreign exchange risk of its value against the bank's own currency. It is the annex's (section 1, point jj: risk measures "calculated in the same currency of the portfolio currency, not including any FX Risk, also related to the reporting currency"). A charge agrees when it falls in the central half of the banks, 1 % beyond its ends included: a margin of ours, which nothing in the EBA's reports sets. The stricter counts are beside it.
 
 | Convention | Portfolios | Agree | Central half, strict | Within 1 % of the median |
 |---|---|---|---|---|
@@ -258,6 +260,46 @@ The combinations are not independent evidence: they hold the same instruments. T
 
 **Before any correction.** The very first comparison gave 50 of 77 under the annex's convention (37 of 54 instruments) and 52 (36 of 54) in euros. The corrections listed above under "Inputs" came after it, so 63 is not a blind result: each has its own evidence, but the charges told where to look. These first counts come from the log of that session; the corrections preceded the first commit and git does not hold that version. An earlier version of this page announced 68, a portfolio counting as soon as either convention agreed.
 
+**Distance to the median**, the same whatever the margin: half of the portfolios are within 1.2 % of it, three quarters within 4.7 %, nine in ten within 10.7 % (instruments alone: 1.0, 4.3 and 10.7 %).
+
+**What the comparison can see.** The same portfolios with a calculation made wrong on purpose, annex's convention, local data:
+
+| Calculation | Agree, of 77 | Strict | Within 1 % of the median | Distance: half, three quarters, nine tenths |
+|---|---|---|---|---|
+| Right | 63 | 37 | 35 | 1.2, 4.7, 10.7 % |
+| **Every delta and vega with the wrong sign** | **63** | 37 | 35 | 1.2, 4.7, 10.7 % |
+| **No repo sensitivity** | **63** | 35 | 35 | 1.2, 4.3, 10.7 % |
+| **Rate and credit deltas one tenor too long** | **59** | 32 | 35 | 1.7, 4.7, 10.8 % |
+| Deltas one tenor too short | 57 | 33 | 34 | 1.7, 6.6, 10.7 % |
+| All deltas on 5 years | 48 | 32 | 28 | 2.8, 6.2, 11.9 % |
+| Volatilities 20 % too high | 58 | 31 | 36 | 1.1, 6.7, 14.7 % |
+| No curvature | 56 | 30 | 32 | 1.8, 10.4, 30.6 % |
+| No vega | 53 | 26 | 31 | 1.9, 10.6, 29.7 % |
+| Every CDS spread at 100 bp | 48 | 39 | 28 | 1.9, 5.8, 21.7 % |
+| Curves 50 bp too high, inputs solved again | 45 | 32 | 29 | 1.7, 4.5, 13.2 % |
+| Sensitivities and curvature 5 % too large | 25 | 21 | 3 | 4.8, 5.6, 7.2 % |
+| 5 % too small | 5 | 3 | 1 | 5.6, 8.7, 15.1 % |
+
+It is a sharp test of size and a poor one of structure: signs and repo are not tested at all, tenors hardly. Those rest on the tests of `tests/testTradeRisks.cpp`, and on the published sensitivities for the few instruments that have them.
+
+**What follows from the inputs.** Published values were used to solve the inputs. In eleven portfolios the charge is the published value times a weight, and agreement is arithmetic: 1002 to 1008, 1017, 1101, 1107, 1110 (1003 on the value of 1002, the same share). All eleven agree. In five more (1009, 2007, 2012, 2013, 2015) the size is given and the duration, the weight and the tenor are tested. Options take their volatility from their value, directly or from another option's (1010, 1012 to 1014, 2002, 2024, 3004, 3006 to 3008). The charge of a CDS moves by 0 to 0.27 % when its published value moves by 1 %.
+
+**Each correction undone alone** (annex's convention, local data):
+
+| Undone | Agree, of 77 | Strict | Within 1 % of the median |
+|---|---|---|---|
+| None | 63 | 37 | 35 |
+| **ACT/360 on the CDS quotes** | **44** | 35 | 26 |
+| 201 and 203 to five years from booking | 59 | 36 | 35 |
+| June expiries back to September | 60 | 30 | 32 |
+| Stellantis in equity bucket 6 or 7 | 61 | 37 | 33 |
+| Options in the money on their own volatility | 61 | 33 | 35 |
+| Eleven spread tenors back to five | 62 | 47 | 33 |
+| Volkswagen in credit bucket 5 | 63 | 37 | 36 |
+| Barclays without its booked price | 63 | 36 | 34 |
+
+ACT/360 alone carries 19 portfolios. It is the premium convention of the standard CDS contract. Eleven tenors instead of five cost ten strict agreements: kept, because a dealer quotes them, not for the score.
+
 The 14 gaps under the annex's convention:
 
 | Portfolio | Ours | Median | Cause |
@@ -266,7 +308,7 @@ The 14 gaps under the annex's convention:
 | 1012 | not published | 20,841 | Put one week from expiry and close to its strike. A strike rounded to the listed one takes most of the gap away |
 | 1104 | not published | 42,496 | Difference of two positions, 2 % of either; both are in the central half |
 | 2004 | 126,100 | 163,000 | The annex says pounds; the banks' present value and charge are ours in euros (164,031) |
-| 2207 | 448,999 | 476,895 | The government curve gives the wrong forward: the two swaptions 202 and 224 share an expiry and an underlying, yet their solved volatilities are 66 and 83 bp. It agreed by accident with 201 maturing in January 2030 (477,392) |
+| 2207 | 448,999 | 476,895 | The government curve gives the wrong forward: the two swaptions 202 and 224 share an expiry and an underlying, yet their solved volatilities are 66 and 83 bp. It agreed by accident with 201 maturing in January 2030 (477,392). One volatility for both asks for a June curve 11 bp higher: 2207 is then 475,022, but 2204 and 2205 leave the range (374,125 and 34,287), so the change is not made; the cure is a Euribor curve (data-ingest#123) |
 | 3007 | 593,630 | 528,765 | A volatility 0.7 point lower gives the upper quartile; ours is solved over a window in which the pound was 0.6 % higher |
 | 3008 | 1,201,614 | 1,232,562 | 1.2 % under the lower quartile; government yields for the yen, one volatility for an option 6 % in the money |
 | 3010 | 238,374 | 250,069 | No krone curve. With the interest rate weights of the CRR before CRR3 for the krone (§7): 242,192, still short |
@@ -276,7 +318,7 @@ The 14 gaps under the annex's convention:
 
 In euros the gaps are 1012, 1104, 2004, 2207, 3007, 3008, 3010 and 5029 again, and 1017, 2003 and 2015.
 
-**Sensitivities.** The EBA publishes them for few instruments. Of the 23 rows with ten banks or more, 20 agree. The others: 505, credit spread 1.2 % under the median, and its foreign exchange risk, equal to the median if read in euros; 306, upward curvature 142,145 against 115,625, within the range, a flat volatility under a 10.6 % move (not explained further).
+**Sensitivities.** The EBA publishes them for few instruments. Of the 23 rows with ten banks or more, 20 agree; two of these (106, foreign exchange, and 107, repo) were used to read the terms of the trade, so the test is 18 of 21. The others: 505, credit spread 1.2 % under the median, and its foreign exchange risk, equal to the median if read in euros; 306, upward curvature 142,145 against 115,625, within the range, a flat volatility under a 10.6 % move (not explained further).
 
 <details><summary>All the charges</summary>
 
@@ -361,6 +403,8 @@ In euros the gaps are 1012, 1104, 2004, 2207, 3007, 3008, 3010 and 5029 again, a
 | 5520 | USD | 188,376 / 214,307 | 188,995 | 210,521 | 222,403 |  |
 
 </details>
+
+**Planted faults.** 24 single faults in the pricing and the sensitivities, with the C++ tests alone. A first version of the tests let four pass both languages, and six more were seen by the comparison with the banks only; the tests now catch 23. The last (a swaption's deviation in $T$ instead of $\sqrt T$) sits in the formula shared with the library's pricer and is caught by the tests of that pricer.
 
 ### Cost
 
