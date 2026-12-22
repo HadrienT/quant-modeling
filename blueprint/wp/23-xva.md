@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -463,8 +463,11 @@ Modèle de sensibilités : on part des **deltas, vegas et courbures** du
 portefeuille, au format **CRIF** (*Common Risk Interchange Format*), on les
 multiplie par des poids de risque calibrés par l'ISDA (révisés chaque année)
 et on agrège avec des corrélations. Il imite une VaR 99 % 10 jours sans
-simulation, et surtout il est **le même pour les deux parties**, ce qui
-évite les litiges.
+simulation, et surtout la **méthode** est la même pour les deux parties, ce qui
+évite les litiges. The method, not the amount: each party computes what it
+collects from its own sensitivities, and curvature depends on their sign, so the
+margin received and the margin posted differ as soon as there are options
+(§14.10, #824).
 
 **Structure.**
 
@@ -1798,6 +1801,9 @@ modèle dans `qm.xva_netting_set` et l'API ; tests dans `tests/testSimm.cpp`,
   X5), la SIMM par chemin. L'API choisit et l'annonce : SIMM quand toutes les
   transactions savent donner leurs sensibilités, régression sinon, avec la
   raison ; le choix reste possible à la main.
+- **Margin received, margin posted (#824, 2026-12-22)**: two amounts per path,
+  see § #824 at the end of this document. Until then the engine used the margin
+  received on both sides.
 - **Non couverts** : sensibilités d'un bermudan ou d'un script (valorisés par
   régression : leur valeur est une fonction de l'état, pas de chaque point de
   la courbe) — le moteur refuse la SIMM pour un netting set qui en contient ;
@@ -3170,3 +3176,51 @@ What is left is the pilot, four paths for each path of the run (200 000 at 50 00
 **Measured** (`qm_gpu_exposure_bench`, 10 trades, 198 dates, 50 000 paths, a load of about 30 on the server): the simulation with SIMM 2.87 s on 16 threads, 0.51 s on one V100, 0.41 s on two, of which SIMM itself 1.69, 0.07 and 0.05 s.
 
 **What it does not change.** The API's response time under SIMM. Ten trades under a CSA at 10 000 paths, three pairs of runs under the same load: 8.5 to 11.3 s with the CPU's cube, 8.2 to 10.8 s with the card's, which is the noise. Almost all of it is `xva_report()` on the host, which fits a regression margin for each of the 2K subsets of the trades' shares (B4). Reading that report off the card needs each subset's margin there: what is left of the initial margin in the API's route.
+
+### § #824 — The margin posted is not the margin received (2026-12-22)
+
+**The defect.** SIMM was computed once per path, from the bank's sensitivities, and used for the margin the bank collects and for the one it posts. ISDA's *SIMM Governance Framework* states the rule: each party applies the methodology "to the calculation of the SIMM margin they collect from the other", and symmetry means the same approach, not "that the same margin amount be collected". The margin we post is the SIMM of the counterparty's sensitivities, which are ours with the sign changed.
+
+**What differs.** Delta (§7) and vega (§10) are square roots of quadratic forms and concentration factors in |Σ s|: even in the sensitivities. Curvature (§11) is not: θ = min(Σ CVR / Σ|CVR|, 0) and max(Σ CVR + λK, 0) both read the sign of Σ CVR. The holder of an option gains more than it loses in a large move; what the holder collects must cover that gain, and its curvature is charged; what the writer collects covers the holder's loss, which the premium bounds, and its curvature is zero. `simm::two_sided_margin_of` computes both from one set of sums: the second side costs one more λ, not one more SIMM.
+
+**Independent check** (a separate Python calculation: Bachelier prices on the bootstrapped curve, every sensitivity by bump and full repricing, 10 million, 1y into 10y at the money, quotes of 30 September 2026):
+
+| Book | Received, engine | Received, bumps | Posted, engine | Posted, bumps | 99 % gain in 10 days | 99 % loss |
+|---|---|---|---|---|---|---|
+| 10y payer swap | 487,708 | 487,708 | 487,708 | 487,708 | 379,000 | 396,000 |
+| bought swaption | 359,854 | 358,777 | 287,910 | 286,833 | 204,000 | 145,000 |
+| sold swaption | 287,910 | 286,833 | 359,854 | 358,777 | 145,000 | 200,000 |
+
+The gap of 0.3 % is the delta: Hull-White's distribution is not exactly normal. The last two columns reprice the trade after a ten-day normal move of rates, volatility unchanged: they show which side needs the larger margin, not its level (SIMM's weights come from a period of stress).
+
+**Who reads which side.** Gregory's signs, as everywhere in this document.
+
+| Figure | Side | Why |
+|---|---|---|
+| EE, EPE, PFE, Effective EPE, historical PFE | received | our loss if the counterparty defaults is what its margin does not cover |
+| CVA, bilateral, unilateral, under wrong-way risk; stand-alone and incremental CVA of the trades | received | same |
+| SA-CCR EAD (NICA), EAD of the internal model, KVA | received | the capital is on our exposure; the margin we post is segregated and adds nothing |
+| ENE, DVA, also under wrong-way risk | posted | the counterparty's loss is what our margin does not cover |
+| MVA and its error | posted | it is the bank that funds what it posts |
+| FCA, FBA, ColVA | neither | initial margin is segregated: it funds nothing and earns nothing here |
+| Hazard rate of wrong-way risk | neither | it reads the value before margin |
+| Sensitivities by AAD (`xva_risks`, `cross_currency_xva_risks`) | neither | they refuse initial margin, as before |
+
+**The regression margin** (§14.9) is |μ| + zσ, a bound on both sides of the move: one amount, unchanged. When it is anchored on today's SIMM (`RegressionOnSimm`, the historical profile, the trades' shares) it now has two anchors, `DimSettings::im_today` and `im_today_posted`. A margin of today entered by hand (`initial_margin_today`) is one figure and still anchors both sides. Two currencies use the regression alone.
+
+**Results** (quotes of 30 September 2026, 5,000 paths, zero thresholds, ten-day margin period of risk, 50 bp of funding spread, BBB counterparty, A own rating):
+
+| Book | IM received | IM posted | CVA | DVA | FVA | MVA | KVA | Total |
+|---|---|---|---|---|---|---|---|---|
+| 10y payer swap (the page's default book) | 487,708 | 487,708 | −3.28 | 2.30 | −23 | −9,596 | −2,674 | −12,295 |
+| bought swaption | 359,854 | 359,854 → 287,910 | −1.86 | 1.03 | −25 | −5,858 → −5,511 | −1,664 | −7,548 → −7,201 |
+| sold swaption | 287,910 | 287,910 → 359,854 | −1.48 | 2.05 → 1.29 | 25 | −5,511 → −5,858 | −1,728 | −7,213 → −7,561 |
+| balanced book | 146,537 | 146,537 → 122,723 | −0.91 | 0.48 → 0.49 | −19 | −3,752 → −3,519 | −883 | −4,655 → −4,422 |
+
+Swaps alone, and the books under the regression margin, do not move by a bit; nor do CVA, KVA, EPE and PFE anywhere. The MVA of a sold swaption was 6 % too small in size, that of a bought one 6 % too large: each took the other's, which is the symmetry one expects. Only the option's first year differs, since after the exercise both sides hold a swap. DVA under initial margin is a few units, so its large relative move on a sold option (2.05 → 1.29) carries no money.
+
+**Tests.** The margin posted on a book is the margin received on the opposite book: on one set of sensitivities, to the bit (`tests/testSimm.cpp`), on every path (`SimmPaths.TheMarginPostedOnABookIsTheMarginReceivedOnTheOppositeBook`) and through the report, whose DVA is then the counterparty's CVA (`XvaReport.TheMarginPostedIsWhatTheCounterpartysReportReceives`); swaps alone give one amount; a bought option receives at least what it posts; each figure reads its own side (`EachFigureReadsItsOwnSideOfTheMargin`); CPU against GPU, cube and netting-set kernels. Each place of the fix was removed in turn, ten in all (posted taken for received in the report, in the CPU engine and in the kernel; MVA, DVA or capital on the wrong side; one anchor for both), and at least one test failed each time.
+
+**Cost.** Below what this server can measure, with other work running on it. `qm.xva_netting_set` on one thread, 1,000 paths, best CPU time of five interleaved rounds, before and after: swap 233 and 229 ms, bought swaption 604 and 472 ms, balanced book 1,691 and 1,293 ms; the gaps between rounds of the same build are larger than those. SIMM alone (`qm_gpu_exposure_bench`, 10 trades, 198 dates, 20,000 paths, time with SIMM less time without, one round, the second being disturbed): 0.93 s before and 0.85 s after on 16 threads, 0.07 and 0.09 s on one V100, 0.03 and 0.04 s on two. Memory: one more matrix of doubles, paths × dates, on the host and per launch on the card.
+
+**Records already in the audit trail.** An `xva.valuation` record holds CVA, DVA, EPE and peak PFE. CVA, EPE and PFE are under the margin received and still replay to the same figures. The DVA of a netting set with options under SIMM does not: it was computed under the wrong margin, and the engine has no switch to bring the defect back. The replay then says `drifted_code`, gives both figures and says why in `limits`. New records under initial margin carry the scheme "exact, two-sided margin", which tells the two apart. To reproduce an old DVA exactly, run the commit the record names.

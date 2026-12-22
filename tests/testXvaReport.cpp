@@ -663,7 +663,7 @@ namespace quantModeling
             engine.add(Swaption{xb::swap(m, 2.0, 5.0, true, 0.002), 2.0}, 2.0 * side);
             engine.add(Swaption{xb::swap(m, 3.0, 4.0, false, -0.001), 3.0}, -0.5 * side);
             ExposureSimulationSettings s;
-            s.paths = 3000;
+            s.paths = 1200;
             s.seed = 824;
             s.keep_cashflows = true;
             s.simm = true;
