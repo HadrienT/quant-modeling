@@ -280,6 +280,18 @@ namespace quantModeling
             for (const int m : {2, 4, 10})
             {
                 ASSERT_GT((x.q - x.r) * T / m, 2.0 * sd + 8.0 * vol * std::sqrt(T / m));
+                // A barrier near the first date's forward: dead on that date or,
+                // for sure, on the next one; the rebate is paid at T either way.
+                for (const Real z : {-1.0, 0.0, 10.0})
+                {
+                    const Real H = S * std::exp((x.r - x.q) * T / m + z * vol * std::sqrt(T / m));
+                    BarrierBSInput in{S, 0.9 * F, T, x.r, x.q, vol, true, BarrierType::DownAndOut, H};
+                    in.rebate = R;
+                    in.brownian_bridge = false;
+                    in.n_steps = m;
+                    EXPECT_NEAR(price_equity_barrier_bs(in, EngineKind::Analytic).npv, R * df, 1e-12)
+                        << tag(in.barrier_type, true, in.strike, H, vol) << "_q" << x.q << "_m" << m;
+                }
                 for (const Real z : {-2.0, -0.5, 0.0, 1.0})
                     for (const Real strike_gap : {-3.0, -0.4, 0.3, 2.0})
                     {
