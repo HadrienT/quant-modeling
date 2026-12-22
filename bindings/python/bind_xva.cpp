@@ -692,6 +692,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             throw qm_::InvalidInput("xva: unknown initial margin model '" + margin_model +
                                     "' (regression, regression_on_simm, simm)");
         settings.simm = inputs.margin_model != qm_::XvaInputs::MarginModel::Regression;
+        settings.simm_version = item_or<std::string>(m, "simm_version", qm_::simm::default_version);
     }
     if (!capital.is_none())
     {
@@ -729,6 +730,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     std::vector<qm_::Real> values_today, values_today_error;
     std::size_t pilot_paths = 0;
     std::optional<qm_::simm::Margin> simm_today;
+    std::string simm_version;
     std::string ran_on, device_note;
     // How the figures were read off the paths, and why not on the card.
     std::string evaluation = "cube", evaluation_note;
@@ -828,7 +830,10 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             gpus = cube.gpus;
             device_note = cube.device_note;
             if (settings.simm)
+            {
                 simm_today = cube.simm_today;
+                simm_version = cube.simm_version;
+            }
             if (inputs.capital && !cube.option_underlying.empty())
                 inputs.capital->option_underlying =
                     option_underlying_paths(inputs.capital->trades, regulatory_index, cube);
@@ -874,6 +879,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         margin["vega"] = simm_today->vega;
         margin["curvature"] = simm_today->curvature;
         margin["total"] = simm_today->total();
+        margin["version"] = simm_version;
         out["simm_today"] = margin;
     }
     else
@@ -1195,7 +1201,8 @@ void register_xva(py::module_ &m)
           "quantity, start | expiry, frequencies, cash_settled for a bermudan; or kind 'script' with script, valuation_date, "
           "quantity: a rates-only payoff script); hazard curves are (times, hazards); csa a dict of its "
           "terms or None; historical (a, theta, sigma) adds the risk-measure profiles. initial_margin "
-          "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm') "
+          "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm', "
+          "simm_version, one of simm_versions()) "
           "projects the margin both parties post and gives the MVA — by regression, or as ISDA SIMM "
           "from the sensitivities of each path (swaps and European swaptions only); "
           "collateral_spread (what the CSA pays over the discount rate) the ColVA; capital (a dict: pd, lgd, "

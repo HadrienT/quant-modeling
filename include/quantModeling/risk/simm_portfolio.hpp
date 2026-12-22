@@ -31,7 +31,7 @@ namespace quantModeling::simm
      *   Risk_BaseCorr        value change for +1 point of correlation (§25)
      *   Risk_Equity, Risk_Commodity, Risk_FX
      *                        value change for +1 % of the price (§26 to §28)
-     *   Risk_IRVol, Risk_InflationVol, Risk_CreditVolQ, Risk_CreditVolNonQ
+     *   Risk_IRVol, Risk_InflationVol, Risk_CreditVol, Risk_CreditVolNonQ
      *                        σ ∂V/∂σ, the vega times its volatility (§10a)
      *   Risk_EquityVol, Risk_CommodityVol, Risk_FXVol
      *                        ∂V/∂σ for +1 point of lognormal volatility

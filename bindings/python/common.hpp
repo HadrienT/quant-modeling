@@ -136,6 +136,7 @@ void register_core(py::module_ &m);
 void register_pricing(py::module_ &m);
 void register_rates(py::module_ &m);
 void register_market(py::module_ &m);
+void register_simm(py::module_ &m);
 void register_xva(py::module_ &m);
 void register_scripting(py::module_ &m);
 void register_book(py::module_ &m);

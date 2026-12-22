@@ -93,7 +93,7 @@ namespace quantModeling
                 add("Risk_InflationVol", pick(currencies), "", pick(tenors), "");
                 add("Risk_XCcyBasis", pick(currencies), "", "", "");
                 add("Risk_CreditQ", name, bucket(12, true), pick(credit), pick({"USD", "EUR"}));
-                add("Risk_CreditVolQ", name, bucket(12, true), pick(credit), pick({"USD", "EUR"}));
+                add("Risk_CreditVol", name, bucket(12, true), pick(credit), pick({"USD", "EUR"}));
                 add("Risk_BaseCorr", pick({"CDX IG", "CDX HY", "iTraxx Main"}), "", "", "");
                 add("Risk_CreditNonQ", name, bucket(2, true), pick(credit), pick({"CMBX", "ABX"}));
                 add("Risk_CreditVolNonQ", name, bucket(2, true), pick(credit), pick({"CMBX", "ABX"}));
@@ -259,8 +259,8 @@ namespace quantModeling
 
         // Vega and curvature: an expiry is a risk factor (§10a).
         const std::vector<CrifRecord> vol = {
-            row("Credit", "Risk_CreditVolQ", "A", "2", "1y", "USD", 1000.0),
-            row("Credit", "Risk_CreditVolQ", "A", "2", "2y", "USD", 500.0),
+            row("Credit", "Risk_CreditVol", "A", "2", "1y", "USD", 1000.0),
+            row("Credit", "Risk_CreditVol", "A", "2", "2y", "USD", 500.0),
         };
         const RiskClassMargin m = risk(vol, RiskClass::CreditQualifying, ProductClass::Credit);
         EXPECT_NEAR(m.vega, 0.44 * std::sqrt(1000.0 * 1000.0 + 500.0 * 500.0 + 2.0 * 0.92 * 1000.0 * 500.0), 1e-9);

@@ -85,7 +85,7 @@ namespace quantModeling::simm
             {"Risk_InflationVol", Kind::InflationVol, Qualifier::Currency, Bucket::CurrencyGroup, Label::Vertex, Label::None},
             {"Risk_XCcyBasis", Kind::XccyBasis, Qualifier::Currency, Bucket::CurrencyGroup, Label::None, Label::None},
             {"Risk_CreditQ", Kind::CreditQ, Qualifier::Name, Bucket::Numbered, Label::CreditVertex, Label::PaymentCurrency},
-            {"Risk_CreditVolQ", Kind::CreditVolQ, Qualifier::Name, Bucket::Numbered, Label::CreditVertex, Label::PaymentCurrency},
+            {"Risk_CreditVol", Kind::CreditVolQ, Qualifier::Name, Bucket::Numbered, Label::CreditVertex, Label::PaymentCurrency},
             {"Risk_BaseCorr", Kind::BaseCorr, Qualifier::Name, Bucket::None, Label::None, Label::None},
             {"Risk_CreditNonQ", Kind::CreditNonQ, Qualifier::Name, Bucket::Numbered, Label::CreditVertex, Label::GroupName},
             {"Risk_CreditVolNonQ", Kind::CreditVolNonQ, Qualifier::Name, Bucket::Numbered, Label::CreditVertex, Label::GroupName},
