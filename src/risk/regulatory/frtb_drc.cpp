@@ -201,9 +201,10 @@ namespace quantModeling::frtb
                 side[static_cast<std::size_t>(jumps[i].exposure->seniority)] += std::abs(scaled[i]);
             }
             const Amounts long_gross = long_left, short_gross = short_left;
-            // The least senior longs first: what can offset them can offset
-            // the others too, so that the offset is the largest possible. Each
-            // takes the shorts of its own rank before those below it.
+            // Each long takes the shorts of its own rank before those below it,
+            // which more longs can use: the offset is the largest
+            // possible. The least senior longs go first, so that a share short
+            // offsets the share before the bond.
             for (std::size_t l = seniority_count; l-- > 0;)
                 for (std::size_t s = l; s < seniority_count; ++s)
                 {

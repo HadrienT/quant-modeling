@@ -188,6 +188,15 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | The capital code prices nothing; the pricing code knows no regulation | met: `frtb_sensitivities` receives derivatives and a revaluation function, `trade_risks` includes nothing of `risk/regulatory/` |
 | Each comparable instrument in the banks' central half, 1 % beyond included, under one convention for all, or with a written cause | 63 portfolios of 77 (45 instruments of 54, 18 combinations of 23); of the 14 others, 3010 has a cause found in part |
 
+| Lot 3 | |
+|---|---|
+| Every parameter has its paragraph; the weights are checked against the printed tables | met |
+| Hand cases for each kind of instrument, the examples of MAR22, both texts and the relief | met (`tests/testFrtbDefaultRisk.cpp`) |
+| Second implementation within $10^{-12}$ of the gross size | met |
+| Convention, inputs, our figures and the controls committed before the banks' charges are read | met: the commit "the protocol of the comparison" precedes the results |
+| Each charge in the banks' central half, 1 % beyond included, or with a cause | 23 of 34 under the convention chosen in advance; of the 11 others, 5507 and 1015 have no verified cause |
+| What is not covered is refused by name | met: securitisations |
+
 ## 10. Lot 2: sensitivities from the trades
 
 ### Design
@@ -440,6 +449,7 @@ Out, and refused by name: the default risk of securitisations, inside the correl
 | Default risk | `risk/regulatory/frtb_drc.hpp`, `src/risk/regulatory/frtb_drc.cpp` |
 | Residual risks | `risk/regulatory/frtb_rrao.hpp`, `src/risk/regulatory/frtb_rrao.cpp` |
 | Parameters | `DefaultRules`, `ResidualRules` of `frtb_sbm_rules.hpp` |
+| Comparison with the banks | `api/tests/test_frtb_default_risk.py` |
 | Bindings `frtb_default_risk_charge`, `frtb_residual_risk_add_on` | `bindings/python/bind_frtb.cpp` |
 | Hand cases and properties | `tests/testFrtbDefaultRisk.cpp` |
 | Second implementation and comparison | `api/tests/frtb_drc_reference.py`, `api/tests/test_frtb_drc_reference.py` |
@@ -541,3 +551,64 @@ Zero for the 58 others: 1003, 1004, 1005, 1006, 1007, 1008, 1010, 1012, 1014, 11
 Residual risks: 1,000 for 1018 and 5,000 for each of 6601 to 6605; zero for every other instrument, callable bonds included.
 
 If a figure disagrees, it stays, with its cause if one is found.
+
+### Results
+
+Nothing above this line was changed after the banks' charges were read, but for the row naming the test file. The EBA gives a figure only for the portfolios where at least five banks have a charge, and counts those banks alone.
+
+**Our 34 charges**, against the banks' (convention chosen in advance, local data):
+
+| | Portfolios | Agree | Strict | Within 1 % of the median | Distance to the median: half, three quarters, nine tenths |
+|---|---|---|---|---|---|
+| All | 34 | **23** | 10 | 20 | 0.4, 6.7, 58.9 % |
+| Single instruments | 21 | 19 | 7 | 16 | 0.3, 0.6, 2.6 % |
+| Combinations | 13 | 4 | 3 | 4 | 6.7, 9.7, over 300 % |
+| Shares at three months instead (compared **afterwards**) | 34 | 25 | 12 | 22 | 0.4, 3.0, 9.7 % |
+
+The strict count is low because the banks are nearly identical: the central half is often 0.1 % wide, and ours rests on the average value of ten days. On the public data alone, as in CI: 21 of 29.
+
+The 11 gaps:
+
+| Portfolio | Ours | Median | Cause |
+|---|---|---|---|
+| 1002, 1110 | not published | 4,122, 3,149 | The banks take three months for the maturity of a share, we took a year. Art. 325x(4) leaves it "at the institution's discretion". With three months both are in the central half |
+| 1106 | not published | 3,600 | The same, and the short call that offsets the share expires in a week. The banks give it a maturity of three months, as Basel does (MAR22.15); Art. 325x(2)(b) has no floor between exposures that offset (reading 1). With both, ours is in the central half |
+| 5501, 5504, 5505, 5509, 5516, 5517 | 71, 479, 133, 43, 3,863, 2,740 | 69, 453, 125, 105, 4,169, 3,033 | The six named as fragile in advance: small differences of large jumps. The gap is 0.00 to 0.14 % of the two sides weighted. Our values are ten-day averages, the charge is of 13 June |
+| 5507 | 17,371 | 18,797 | Also a small difference (0.64 % of the two sides), not foreseen as one; 2 % under the lower quartile. Not explained. The upper quartile (35,069) is ours at 30 %, the weight of Turkey's lowest rating, B1, where Art. 138 takes 15 % |
+| 1015 | 107 | 97 | A bought call: the charge is its value. The value of 13 June may be under the ten-day average; not verified, the database has no price of Aviva |
+
+**Our 58 zeros.** For 47 of them fewer than five banks have a charge. That is weak evidence: the EBA does not say how many banks reported a zero and how many reported nothing. For the 11 others:
+
+| Portfolio | Banks with a charge | Cause |
+|---|---|---|
+| 2008, 2009, 2010, 2014, 2022, 2202, 2203, 2210, 2211 | 6 to 8 | Euro-area states in euros. The EBA's report (paragraph 113): "exposures to "Italy" were not correctly assigned a 0% risk weight". With the weight of their step our figures are in the range of those banks |
+| 2013 | 19 | The United Kingdom in pounds: 0.5 %. Rated AA, Aa3 and AA-, it is of step 1, hence 0 % by Art. 114(2) and 325y(2). Ours would be 3,785 against 3,774 |
+| 5510 | 9 | A bond and a CDS of Telefonica that these banks do not offset. The bond's issuer is a company of the group: "nearly the same issuer" (paragraph 110). Ours without the offset: 21,611 against 21,633 |
+
+**What the comparison can see**, controls chosen in advance:
+
+| Calculation | Agree, of 34 | Single, of 21 | Combinations, of 13 | Zeros lost, of 58 |
+|---|---|---|---|---|
+| Right | 23 | 19 | 4 | |
+| Every direction reversed | 0 | 0 | 0 | 29 |
+| Amounts 5 % too large | 7 | 3 | 4 | 0 |
+| Amounts 5 % too small | 6 | 1 | 5 | 0 |
+| LGD of 100 % for senior debt | 3 | 3 | 0 | 0 |
+| LGD of 60 % for senior debt | 3 | 2 | 1 | 0 |
+| Value left out | 7 | 3 | 4 | 0 |
+| One credit quality step worse | 3 | 1 | 2 | 0 |
+| **Shorts ignored** | **21** | 19 | 2 | 7 |
+| **Hedge benefit ratio of 1** | **22** | 19 | 3 | 0 |
+| **No scaling by the maturity** | **21** | 17 | 4 | 0 |
+| **Euro-area states at their step** | **23** | 19 | 4 | 19 |
+
+So the banks confirm the jump, the LGD, the weights and the directions. They hardly test the offsetting, the hedge benefit ratio and the maturities: these rest on the hand cases and the second implementation.
+
+**Residual risks.** One comparison: 1018, the autocallable, 1,000 for us and for 18 of 19 banks. For the callable bonds (2016, 2017, 5031 to 5034 and the combinations that hold 2016's and 2017's) five to eight banks charge 0.1 %, we charge nothing, and the others are not counted. The tranches have no figure. Outside our list, 1021, a call on the VIX: five banks charge 18,399, consistent with the 1 % of an exotic underlying.
+
+**Planted faults.** 34 single faults in the default risk, the residual risks and their parameters, with the C++ tests alone: 33 were caught. The last, which long a short offsets first when it could offset two, was caught by the second implementation only, and now by a hand case.
+
+### Open
+
+- **Reading 1.** The CRR's text has no three-month floor between exposures that offset; the banks behave as if it did. The code follows the text; `DefaultRules::floor_when_offsetting` holds the other reading.
+- Securitisations, and the look-through of indices.

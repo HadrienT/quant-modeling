@@ -45,3 +45,11 @@ The trades of tests/frtb_eba_trades.py are those of Annex V of the benchmarking
 standards for 2025, Annex II of Commission Implementing Regulation (EU) 2025/379
 of 26 February 2025 (OJ L, 2025/379), © European Union (terms above):
   http://data.europa.eu/eli/reg_impl/2025/379/oj
+
+frtb_eba_default_risk_2025.json is not covered by the MIT licence either.
+
+"present_value":
+  © EBA, from the report on internal models (above).
+"default_risk", "residual_risk" and the numbers of banks:
+  © EBA, from the report on the alternative standardised approach (above),
+  Tables 3 and 4, reformatted.

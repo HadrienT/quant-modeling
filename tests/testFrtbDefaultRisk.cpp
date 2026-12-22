@@ -254,6 +254,9 @@ namespace quantModeling
         std::vector<DefaultExposure> mixed{cds("X", 100.0, 0.0, 5.0, "CQS5"), cds("X", -100.0, 0.0, 5.0, "CQS5"),
                                            share("X", -75.0, "CQS2"), share("Y", 100.0)};
         EXPECT_NEAR(charge(eu, mixed), 15.0 - 100.0 / 175.0 * 0.03 * 75.0, 1e-12);
+        // A share short offsets the share, at 3 %, before the bond, at 30 %.
+        EXPECT_NEAR(charge(eu, {cds("X", 100.0, 0.0, 5.0, "CQS5"), share("X", 75.0, "CQS2"), share("X", -75.0, "CQS2")}),
+                    0.30 * 75.0, 1e-12);
         // What is left of one rank is shared between its exposures: 150 long at
         // 30 % and 3 %, half of it offset.
         EXPECT_NEAR(charge(eu, {share("X", 50.0, "CQS5"), share("X", 100.0, "CQS2"), share("X", -75.0, "CQS2")}),
