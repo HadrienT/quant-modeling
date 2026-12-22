@@ -32,6 +32,17 @@
  * (MAR22.34, Art. 325aa(1)), which the library does not have. An index or a fund
  * enters by its constituents (MAR22.5, Art. 325v(3)); the split is the
  * caller's.
+ *
+ * The caller also has to:
+ *  - name as obligor the legal entity that issued the instrument or that it
+ *    refers to, never the group (EBA Q&A 2024_7230);
+ *  - for a guaranteed bond, name the guarantor only if the guarantee meets the
+ *    requirements for credit risk mitigation (MAR22.19(2));
+ *  - leave out both legs of a derivative and the share or bond that hedges it
+ *    when they can be closed out together at the first expiry with no exposure
+ *    left: their net jump is zero (Art. 325x(5), MAR22.18 FAQ);
+ *  - charge a fund that is not looked through as an unrated share in a call of
+ *    its own: it neither offsets nor diversifies (MAR22.8).
  */
 
 namespace quantModeling::frtb

@@ -193,8 +193,10 @@ namespace quantModeling::frtb
         std::map<std::string, Real> risk_weights; ///< By credit quality category.
         Time maturity_floor = 0.25;
         /// Whether the floor also holds for an exposure that another one of the
-        /// obligor can offset: said by Basel, limited by the CRR to the case
-        /// "where no offsetting is possible".
+        /// obligor can offset. Said by Basel. Art. 325x(3) CRR opens with "where
+        /// no offsetting is possible", but EBA Q&A 2024_7129 (final, 13
+        /// September 2024) answers "regardless of whether offsetting is
+        /// possible or not".
         bool floor_when_offsetting = true;
         /// The two maturity choices of Art. 495q.
         bool equity_maturity_choices = false;

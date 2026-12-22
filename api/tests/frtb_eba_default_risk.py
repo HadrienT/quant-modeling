@@ -26,7 +26,8 @@ PRESENT_VALUE = {
 }
 
 #: Long-term ratings on 13 June 2025: S&P, Moody's, Fitch; None: not found, or
-#: withdrawn. From the issuers' pages and the press (WP 37 for the sources).
+#: withdrawn. Collected from the issuers' and agencies' pages and the press
+#: before the comparison: WP 37, "Sources of the ratings".
 RATINGS = {
     # Sovereigns.
     "Austria": ("AA+", "Aa1", "AA"),
@@ -133,6 +134,16 @@ EQUITY = {
     "109": "Bayer", "110": "Bayer", "112": "Pfizer", "113": "Bayer",
     "114": "Bayer", "115": "Aviva",
 }  # fmt: skip
+#: Bonds issued by a company of the group: the obligor is the legal entity (EBA
+#: Q&A 2024_7230). Issuers by ISIN, from OpenFIGI; the first is also named in
+#: paragraph 101 of the EBA's report. The step stays the group's, guarantor of
+#: the notes. Added after the banks' charges were read.
+ISSUERS = {
+    "519": "Telefonica Emisiones",
+    "520": "Volkswagen International Finance",
+    "521": "Volkswagen International Finance",
+    "522": "TotalEnergies Capital International",
+}
 #: Bonds in euros of a state of the euro area: 0 % (Art. 114(4)).
 HOME = {"206", "207", "208", "209", "210", "211", "212", "214", "222", "523", "525", "527"}  # fmt: skip
 #: Swaps and foreign exchange: no issuer, no default risk.
@@ -235,7 +246,7 @@ def exposure(instrument, currency):
         }
     state = obligor in SOVEREIGNS
     out.update(
-        obligor=obligor,
+        obligor=ISSUERS.get(instrument, obligor),
         bucket="SOVEREIGN" if state else "CORPORATE",
         quality=f"CQS{step(obligor)}",
         # Art. 325y(2) with Art. 114(2), Table 1, and 114(4).
@@ -250,6 +261,28 @@ def charge(portfolio, alter=lambda book: book, **options):
     currency = currency_of(portfolio)
     book = [exposure(n, currency) for n in instruments(portfolio) if n not in NO_ISSUER]
     return qm.frtb_default_risk_charge(alter(book), rules="EU", **options)
+
+
+def at_the_banks_values(portfolio):
+    """The change of the long bonds and CDS to the values of 13 June that the
+    banks' charges on the same instrument alone reveal: jump = charge / weight."""
+    table = DATA["default_risk"]
+    weights = {"CQS1": 0.005, "CQS2": 0.03, "CQS3": 0.06, "CQS4": 0.15}
+    names = [n for n in instruments(portfolio) if n not in NO_ISSUER]
+
+    def alter(book):
+        out = []
+        for n, x in zip(names, book, strict=True):
+            alone = eba.portfolio_of(n)
+            if "notional" in x and x["notional"] > 0 and not x["zero_weight"]:
+                if alone in table:
+                    jump = table[alone][3] / weights[x["quality"]]
+                    par = x["notional"] if x["instrument"] == "BOND" else 0.0
+                    x = {**x, "value": jump + par - 0.75 * x["notional"]}
+            out.append(x)
+        return out
+
+    return alter
 
 
 def _each(change):

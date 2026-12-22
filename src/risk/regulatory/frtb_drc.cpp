@@ -38,7 +38,8 @@ namespace quantModeling::frtb
             check(x, linear, x.notional, "notional");
             check(x, !linear && x.instrument != I::Equity, x.value_at_zero, "value at zero recovery");
             check(x, x.instrument == I::DebtDerivative, x.value_at_recovery, "value at the recovery of the LGD");
-            check(x, x.instrument != I::Equity, x.maturity, "maturity: a share takes that of the options");
+            check(x, x.instrument != I::Equity, x.maturity,
+                  x.instrument == I::Equity ? "maturity of its own: DefaultOptions has the choice" : "maturity");
             if (x.maturity < 0.0 || x.hedged_maturity < 0.0)
                 refuse(x, "a maturity is negative");
             check(x, x.instrument == I::Equity && !std::isnan(x.hedged_maturity), x.hedged_maturity,
@@ -47,6 +48,15 @@ namespace quantModeling::frtb
                 refuse(x, "the seniority EQUITY goes with a share or an equity derivative, and only with them");
             if (x.instrument == I::Bond && x.value * x.notional < 0.0)
                 refuse(x, "the value and the face of a bond have opposite signs");
+            if (linear && x.notional == 0.0)
+                refuse(x, "the notional is zero");
+            // A price per 100 on a face in units would leave no loss at all.
+            if (x.instrument == I::Bond && x.value != 0.0 && std::abs(x.value) < 1e-3 * std::abs(x.notional))
+                refuse(x, "the value of the bond is under 0.1 % of its face: it must be an amount, not a price per 100");
+            if (x.instrument == I::Cds && std::abs(x.value) > std::abs(x.notional))
+                refuse(x, "a CDS cannot be worth more than its notional");
+            if (x.zero_weight && x.quality == "DEFAULTED")
+                refuse(x, "a defaulted obligor has no weight of 0 %");
         }
 
         /// The weight of a net jump-to-default (MAR22.24, MAR22.7; Art. 325y(1) and (2)).
@@ -190,8 +200,9 @@ namespace quantModeling::frtb
             std::vector<Real> scaled(jumps.size());
             for (std::size_t i = 0; i < jumps.size(); ++i)
             {
-                // MAR22.15 and 22.18: a floor of three months for all. Art. 325x(2)
-                // and (3): the floor is there only where nothing can offset.
+                // MAR22.15 and 22.18: a floor of three months for all, and under
+                // the CRR too, EBA Q&A 2024_7129. The other reading of
+                // Art. 325x(2) and (3): only where nothing can offset.
                 const bool floored = r.floor_when_offsetting ||
                                      std::none_of(jumps.begin(), jumps.end(), [&](const Jump &other)
                                                   { return offsets(jumps[i], other) || offsets(other, jumps[i]); });

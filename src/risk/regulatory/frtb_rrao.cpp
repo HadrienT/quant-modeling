@@ -39,7 +39,7 @@ namespace quantModeling::frtb
         const ResidualRules &r = rules.residual_risk;
         if (!std::isfinite(x.notional) || x.notional <= 0.0)
             throw InvalidInput("FRTB residual risk: the gross notional must be positive and finite");
-        bool exotic = false, relieved = false;
+        bool exotic = false, relieved = true;
         for (const std::string &wanted : x.risks)
         {
             const auto &all = residual_risks();
@@ -49,9 +49,10 @@ namespace quantModeling::frtb
                 throw InvalidInput("FRTB: unknown residual risk '" + wanted + "'");
             exotic = exotic || it->exotic;
             // Art. 495p: "that would not attract a residual risk add-on for
-            // other reasons".
-            relieved = it->relieved && std::all_of(x.risks.begin(), x.risks.end(), [&](const std::string &other)
-                                                   { return other == wanted; });
+            // other reasons", read with recital 11 of Regulation 2026/1221:
+            // instruments that "attract an RRAO charge only for those reasons".
+            // Two of the three together are still relieved.
+            relieved = relieved && it->relieved;
         }
         if (x.risks.empty() || x.back_to_back || (r.temporary_relief && relieved))
             return 0.0;

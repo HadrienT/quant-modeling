@@ -72,8 +72,9 @@ RELIEF_EQUITY_DERIVATIVE_MATURITY = 0.25
 # READING. CRR Art. 325x(3) sets the floor of three months "where no offsetting
 # is possible". Art. 325x(2)(b), for offsetting exposures, multiplies by the
 # ratio of the maturity to one year and has no floor. False is the letter of
-# the text. True applies the floor everywhere, as MAR22.18 does.
-EU_FLOOR_WHEN_OFFSETTING = False
+# the text, and what this file did first. True applies the floor everywhere,
+# as MAR22.18 does: EBA Q&A 2024_7129, found by a reviewer, requires it.
+EU_FLOOR_WHEN_OFFSETTING = True
 
 # Amounts of each kind of position (interface).
 AMOUNTS = {
@@ -453,9 +454,10 @@ def _residual_weight(reasons, rules, listed, clearable, back_to_back):
         if rules != "BASEL" or not exotic:
             return 0.0
     # 2026/1221 Art. 495p. READING. Each point requires that the instrument
-    # "would not attract a residual risk add-on for other reasons": two reasons,
-    # even both in the list, are not relieved.
-    if rules == "EU_RELIEF" and len(reasons) == 1 and reasons <= RELIEF_REASONS:
+    # "would not attract a residual risk add-on for other reasons". Recital 11:
+    # "only for those reasons", so two reasons of the list are relieved. This
+    # file first read the article alone and relieved a single reason only.
+    if rules == "EU_RELIEF" and reasons <= RELIEF_REASONS:
         return 0.0
     # READING. An instrument in both categories is charged once, as exotic.
     return WEIGHT_EXOTIC if exotic else WEIGHT_OTHER

@@ -50,10 +50,15 @@ def random_portfolio(rng, rules):
             "obligor": name,
             "bucket": bucket[name],
             "quality": rng.choice(qualities),
-            "zero_weight": rng.random() < 0.1,
-            "seniority": "EQUITY" if kind.startswith("EQUITY") else rng.choice(DEBT),
+            "zero_weight": False,
+            "seniority": (
+                "EQUITY"
+                if kind.startswith("EQUITY")
+                else rng.choice(DEBT + ("EQUITY",) * (kind == "UNLINKED"))
+            ),
             "kind": kind,
         }
+        p["zero_weight"] = rng.random() < 0.1 and p["quality"] != "DEFAULTED"
         if kind != "EQUITY":
             p["maturity"] = rng.choice((0.0, 0.1, 0.25, 0.4, 0.9, 1.0, 3.0))
         elif rules == "EU_RELIEF" and rng.random() < 0.4:
@@ -71,11 +76,7 @@ def random_portfolio(rng, rules):
             p["value_at_default"] = after
         elif kind == "DEBT_DERIVATIVE":
             p["value_zero_recovery"] = after
-            p["value_lgd_recovery"] = (
-                after
-                if p["seniority"] == "NON_SENIOR"
-                else after + rng.random() * (p["value"] - after) * 1.2
-            )
+            p["value_lgd_recovery"] = after + rng.random() * (p["value"] - after) * 1.2
         out.append(p)
     return out
 
@@ -160,8 +161,8 @@ def test_every_residual_risk_agrees(rules):
             assert ours == pytest.approx(theirs["requirement"], abs=1e-9), reasons
 
 
-def test_the_reference_reads_the_floor_as_we_do(monkeypatch):
-    """The reading of Art. 325x(3) that costs the most (WP 37)."""
+def test_the_floor_of_three_months(monkeypatch):
+    """EBA Q&A 2024_7129; and what both files read before it was found."""
     share = dict(obligor="X", bucket="CORPORATE", quality="CQS2", seniority="EQUITY")
     book = [
         {**share, "kind": "EQUITY", "value": 100.0},
@@ -173,10 +174,10 @@ def test_the_reference_reads_the_floor_as_we_do(monkeypatch):
             "maturity": 0.1,
         },
     ]
-    assert library(book, "EU")["requirement"] == pytest.approx(0.03 * 90.0)
-    assert reference.drc(book, "EU")["requirement"] == pytest.approx(0.03 * 90.0)
-    monkeypatch.setattr(reference, "EU_FLOOR_WHEN_OFFSETTING", True)
+    assert library(book, "EU")["requirement"] == pytest.approx(0.03 * 75.0)
     assert reference.drc(book, "EU")["requirement"] == pytest.approx(0.03 * 75.0)
+    monkeypatch.setattr(reference, "EU_FLOOR_WHEN_OFFSETTING", False)
+    assert reference.drc(book, "EU")["requirement"] == pytest.approx(0.03 * 90.0)
 
 
 def test_binding_refuses_what_it_does_not_read():
@@ -202,6 +203,10 @@ def test_binding_refuses_what_it_does_not_read():
         ({**good, "quality": "BBB"}, "BBB"),
         ({k: v for k, v in good.items() if k != "seniority"}, "seniority"),
         ({k: v for k, v in good.items() if k != "maturity"}, "maturity"),
+        ({**good, "notional": 0.0}, "notional is zero"),
+        ({**good, "value": 101.0}, "worth more"),
+        ({**good, "instrument": "BOND", "value": 98.0, "notional": 1e6}, "per 100"),
+        ({**good, "zero_weight": True, "quality": "DEFAULTED"}, "defaulted"),
     ):
         with pytest.raises(RuntimeError, match=message):
             qm.frtb_default_risk_charge([bad], rules="EU")

@@ -26,7 +26,7 @@ namespace quantModeling::frtb
     {
         const char *name;
         bool exotic;   ///< An exotic underlying (MAR23.3, Art. 325u(2)(a)).
-        bool relieved; ///< No add-on from 2027 to 2029 when alone (Art. 495p).
+        bool relieved; ///< No add-on from 2027 to 2029 unless another risk calls for it (Art. 495p).
     };
     /// Every residual risk, with its paragraph (frtb_rrao.cpp).
     const std::vector<ResidualRisk> &residual_risks();

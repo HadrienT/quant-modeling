@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <random>
 
 // The default risk charge (Basel MAR22; CRR Art. 325v to 325y) and the residual
@@ -155,10 +156,13 @@ namespace quantModeling
         EXPECT_EQ(gross(debt_option(-1.0, -20.0, 0.0)), 0.0);
         // Non-senior debt: the recovery is not read (Art. 3(1)(b)).
         EXPECT_DOUBLE_EQ(gross(debt_option(-6.0, -95.0, -95.0, Seniority::NonSenior)), 89.0);
+        EXPECT_DOUBLE_EQ(gross(debt_option(-6.0, -95.0, -70.0, Seniority::NonSenior)), 89.0);
         // A pay-off not linked to the recovery: no LGD, whatever the seniority.
         DefaultExposure hybrid = option("X", 12.0, 2.0, 0.5);
         hybrid.instrument = I::Unlinked;
         hybrid.seniority = Seniority::Senior;
+        EXPECT_EQ(gross(hybrid), 10.0);
+        hybrid.seniority = Seniority::Equity;
         EXPECT_EQ(gross(hybrid), 10.0);
     }
 
@@ -182,14 +186,23 @@ namespace quantModeling
     }
 
     // MAR22.15 FAQ1: a future of one month against the shares, "1/4*10 - 1/4*10 = 0".
-    // The CRR has the floor only "where no offsetting is possible" (Art. 325x(3)).
+    // The same under the CRR, EBA Q&A 2024_7129: "regardless of whether offsetting
+    // is possible or not".
     TEST(FrtbDefaultRisk, TheFloorWhenPositionsOffset)
     {
         const DefaultExposure future = option("X", 0.0, 10.0, 1.0 / 12.0); // sold: gains 10
         const DefaultOptions three{.shares_at_three_months = true};
-        EXPECT_EQ(net(basel, {share("X", 10.0), future}, three), Net(0.0, 0.0));
-        const Net crr = net(eu, {share("X", 10.0), future}, three);
-        EXPECT_DOUBLE_EQ(crr.first, 2.5 - 10.0 / 12.0);
+        for (const RuleSet *r : {&basel, &eu, &relief})
+        {
+            EXPECT_EQ(net(*r, {share("X", 10.0), future}, three), Net(0.0, 0.0));
+            // A short of one unit does not take the floor away from the long.
+            const Net n = net(*r, {cds("X", 100.0, 0.0, 1.0 / 12.0), cds("X", -1.0, 0.0, 1.0 / 12.0)});
+            EXPECT_NEAR(n.first, 0.75 * 0.25 * 99.0, 1e-12);
+        }
+        // The letter of Art. 325x(2)(b) and (3) alone, kept as a switch.
+        RuleSet letter = eu;
+        letter.default_risk.floor_when_offsetting = false;
+        EXPECT_DOUBLE_EQ(net(letter, {share("X", 10.0), future}, three).first, 2.5 - 10.0 / 12.0);
         // Nothing to offset: a long and a more senior short, another obligor, two longs.
         const DefaultExposure protection = cds("X", -100.0, 0.0, 0.1);
         EXPECT_EQ(net(eu, {share("X", 10.0), protection}), Net(10.0, 18.75));
@@ -204,6 +217,7 @@ namespace quantModeling
         hedging.hedged_maturity = 1.0 / 12.0;
         const DefaultExposure future = option("X", 0.0, 10.0, 1.0 / 12.0);
         EXPECT_EQ(net(relief, {hedging, future}), Net(0.0, 0.0));
+        EXPECT_EQ(net(relief, {share("X", 10.0), future}), Net(7.5, 0.0));
         EXPECT_EQ(net(relief, {hedging}), Net(2.5, 0.0));
         EXPECT_THROW(net(eu, {hedging}), InvalidInput);
         EXPECT_THROW(net(basel, {hedging}), InvalidInput);
@@ -293,6 +307,64 @@ namespace quantModeling
         // Shorts only, and nothing.
         EXPECT_EQ(charge(basel, {share("A", -100.0, "A")}), 0.0);
         EXPECT_EQ(charge(basel, {}), 0.0);
+    }
+
+    // Worked by an independent reviewer from the texts before opening this code.
+    // Jumps of BBB senior debt unless said otherwise.
+    TEST(FrtbDefaultRisk, TheReviewersCases)
+    {
+        const auto jump = [](const char *who, Real j, Time t = 5.0, int step = 3, Seniority rank = Seniority::Senior,
+                             DefaultBucket bucket = DefaultBucket::Corporate, bool zero = false)
+        {
+            DefaultExposure x = option(who, j, 0.0, t);
+            x.instrument = I::Unlinked;
+            x.seniority = rank;
+            x.quality = "CQS" + std::to_string(step);
+            x.bucket = bucket;
+            x.zero_weight = zero;
+            return x;
+        };
+        const auto equity = [](Real v)
+        { return share("X", v, "CQS3"); };
+        const auto state = DefaultBucket::Sovereign;
+        const Seniority senior = Seniority::Senior;
+        const std::vector<DefaultExposure> three{jump("A", 200, 5, 2), jump("B", 100, 5, 4), jump("C", -150)};
+        const auto with = [&](DefaultExposure x)
+        {
+            std::vector<DefaultExposure> book = three;
+            book.push_back(x);
+            return book;
+        };
+        const std::vector<std::pair<std::vector<DefaultExposure>, Real>> cases{
+            {{bond("X", 100, 98, 5, "CQS3"), jump("X", -40, 2)}, 1.98},
+            {{jump("X", 100), jump("X", -100, 0.5)}, 3.0},
+            {{jump("X", 100), jump("X", -100, 1.0 / 12)}, 4.5},
+            {{jump("X", 100, 1.0 / 12), jump("X", -100, 1.0 / 12)}, 0.0},
+            {{jump("X", 100, 1.0 / 12), jump("X", -100, 2.0 / 12)}, 0.0},
+            {{jump("X", 100, 2.0 / 12), jump("X", -100, 1.0 / 12)}, 0.0},
+            {{equity(100), jump("X", -60)}, 3.75},
+            {{jump("X", 100), equity(-60)}, 2.4},
+            {{jump("X", 10, 5, 3, Seniority::CoveredBond), jump("X", 50), equity(20), jump("X", -30),
+              jump("X", -40, 5, 3, Seniority::NonSenior)},
+             0.8},
+            {{equity(-50), jump("X", -50), equity(50), jump("X", 50)}, 0.0},
+            {three, 15.0},
+            {with(jump("S", -100, 5, 3, senior, state)), 15.0},
+            {with(jump("S", 100, 5, 4, senior, state)), 30.0},
+            {{jump("DE", 1000, 5, 1, senior, state, true), jump("TR", 100, 5, 4, senior, state),
+              jump("BR", -100, 5, 4, senior, state)},
+             1.25},
+            {{jump("A", 100, 1.0 / 365)}, 1.5},
+        };
+        const std::map<std::string, std::string> rating{{"CQS1", "AAA"}, {"CQS2", "A"}, {"CQS3", "BBB"}, {"CQS4", "BB"}};
+        for (std::size_t i = 0; i < cases.size(); ++i)
+        {
+            std::vector<DefaultExposure> book = cases[i].first;
+            EXPECT_NEAR(charge(eu, book), cases[i].second, 1e-12) << i;
+            for (DefaultExposure &x : book)
+                x.quality = rating.at(x.quality);
+            EXPECT_NEAR(charge(basel, book), cases[i].second, 1e-12) << i;
+        }
     }
 
     // MAR22.7, Art. 325y(2): the weight is 0 and the amount still counts in the ratio.
@@ -394,6 +466,18 @@ namespace quantModeling
                 { e.seniority = Seniority::Equity; });
         refused(b, [](auto &e)
                 { e.hedged_maturity = 1.0; });
+        refused(b, [](auto &e)
+                { e.notional = e.value = 0.0; });
+        refused(b, [](auto &e)
+                { e.notional = 1e6; }); // 90 is a price per 100
+        refused(b, [](auto &e)
+                { e.zero_weight = true; e.quality = "DEFAULTED"; });
+        const DefaultExposure c = cds("X", 100.0, 0.0, 5.0);
+        refused(c, [](auto &e)
+                { e.notional = 0.0; });
+        refused(c, [](auto &e)
+                { e.value = -101.0; });
+        EXPECT_EQ(charge(eu, {bond("X", 100.0, 0.0, 5.0)}), 0.0); // worthless is not a mistake
         refused(s, [](auto &e)
                 { e.seniority = Seniority::Senior; });
         refused(s, [](auto &e)
@@ -473,6 +557,9 @@ namespace quantModeling
                 EXPECT_EQ(residual_risk_weight(basel, y), exotic ? 0.01 : 0.0) << e.risk;
                 EXPECT_EQ(residual_risk_weight(eu, y), 0.0) << e.risk;
             }
+            // Recital 11 of Regulation 2026/1221, "only for those reasons".
+            EXPECT_EQ(residual_risk_weight(relief, {1.0, {e.risk, "BERMUDAN"}}), e.relieved ? 0.0 : e.weight) << e.risk;
+            EXPECT_EQ(residual_risk_weight(relief, {1.0, {"BERMUDAN", e.risk}}), e.relieved ? 0.0 : e.weight) << e.risk;
             x.back_to_back = true;
             EXPECT_EQ(residual_risk_weight(basel, x), 0.0) << e.risk;
             EXPECT_EQ(residual_risk_weight(eu, x), 0.0) << e.risk;

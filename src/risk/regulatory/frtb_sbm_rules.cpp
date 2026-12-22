@@ -278,7 +278,7 @@ namespace quantModeling::frtb
             // Default risk. Art. 325w(3) and (6): the figures of MAR22.12.
             // Art. 325y(1), Table 2.
             r.default_risk.risk_weights = {{"CQS1", 0.005}, {"CQS2", 0.03}, {"CQS3", 0.06}, {"CQS4", 0.15}, {"CQS5", 0.30}, {"CQS6", 0.50}, {"UNRATED", 0.15}, {"DEFAULTED", 1.00}};
-            r.default_risk.floor_when_offsetting = false; // Art. 325x(2)(b) and (3)
+            r.default_risk.floor_when_offsetting = true; // Art. 325x(3) with EBA Q&A 2024_7129
 
             // Residual risks. Art. 325u(3): the figures of MAR23.8; (4)(a), (b).
             r.residual_risk.listing_exempts_exotic = true;
