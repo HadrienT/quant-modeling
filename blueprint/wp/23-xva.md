@@ -1751,7 +1751,10 @@ modèle dans `qm.xva_netting_set` et l'API ; tests dans `tests/testSimm.cpp`,
   `scripts/gen_simm_parameters.py` generates the `constexpr` header
   `risk/simm_parameters.hpp` from it (`simm::version`), and a pytest fails
   when the committed header drifts from the file. A new version is a new JSON
-  file and a rerun of the script.
+  file and a rerun of the script. **Since 2026-12-22 (WP 38)** the versions
+  stay side by side in one generated source, `simm::default_version` names the
+  one used when none is, and the six risk classes are in
+  `risk/simm_portfolio.hpp`.
 - **Ce qui est couvert** : une devise, une sous-courbe (la courbe OIS) —
   marges delta (§7), vega (§10) et courbure (§11, avec le facteur $HVR^{-2}$
   propre aux taux). Pas plusieurs devises ni sous-courbes, pas l'inflation ni
