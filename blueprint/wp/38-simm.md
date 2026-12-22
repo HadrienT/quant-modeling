@@ -108,20 +108,62 @@ currency's own FX sensitivity.
 
 ## 5. What the text leaves open
 
-The reading taken, so that the next version can be checked against it.
+The first list of readings is in commit 85267a11 (A1 to A10 there), before the
+other implementation's own list was opened. It is not a blind list: its author
+had already seen that implementation's portfolio generator and part of its
+script of alternative readings. The *calculation* was committed before any of
+that (c0027b58) and has not changed since, but for the name of one risk type.
 
-| # | Passage | Reading |
+**Vega amounts.** `simm_margin` takes $\sigma\,\partial V/\partial\sigma$ for
+rates, inflation and credit, and $\partial V/\partial\sigma$ per volatility
+point for equity, commodity and FX. §10a makes $\sigma$ a market quote only
+the firm knows, §10b derives it from the risk weight, §30 sets the unit (20 %
+is 20). ISDA's public description of the file says the same: "Vega times
+Volatility for IR/Credit; Vega for Equity, Commodity, FX" ([CRIF], §2.8). So no
+conversion is needed anywhere.
+
+Two outside witnesses, besides the PDF: [CRIF], ISDA's *Risk Data Standards*
+v1.36 (2017, marked "subject to substantive change"), and [ORE], the SIMM of
+the Open Source Risk Engine (master, read 2026-12-22), a third implementation.
+They are evidence of usage, not of the 2.9 text.
+
+**Settled by the text or by [CRIF].**
+
+| Passage | Reading | By |
 |---|---|---|
-| A1 | §10a, §10b: is a vega row already multiplied by its volatility? The document defines the formula, not the file | Rates and credit rows hold $\sigma\,\partial V/\partial\sigma$ (only the firm knows that $\sigma$); equity, commodity and FX rows hold $\partial V/\partial\sigma$ per point, since $\sigma$ comes from the risk weight |
-| A2 | §11a takes "the volatility and vega defined in 10(a-c)"; $HVR$ appears in 10(c) | $HVR$ multiplies $VR$, not $\sigma$: it is not in the curvature of equity, commodity and FX |
-| A3 | §10a wants inflation volatility on the 12 expiries, §10c calls "the inflation vega" one sum per currency | One risk factor per currency; its expiries only set $SF$ in the curvature |
-| A4 | §11a nets the expiries of "the same risk factor" | For rates and credit the expiry *is* the risk factor (§10a: "risk factor k", "expiry equal to the tenor k"): two expiries meet through $\rho^2$. For equity, commodity and FX they net after $SF$ |
-| A5 | §8b sums "the same issuer and seniority"; a non-qualifying tranche has none | The tranche (`Qualifier`). The group name (§48, CMBX) is for the correlation only: `Label2`, or the tranche itself when empty |
-| A6 | §19: is USDJPY the pair JPYUSD? | Yes, one risk factor; the tables of §69 and §86 are symmetric |
-| A7 | §7d: does $S_b$ hold the cross-currency basis, which §7b keeps out of the concentration? | Yes: the sum is over every $WS_{k,i}$ |
-| A8 | CNH is in no list | As written, "all other currencies": high volatility for rates (§33), category 3 for FX (§80), and a risk factor apart from CNY |
-| A9 | Section L: "expressed as percentage of the notional (e.g. 5%)" | The row holds 5 |
-| A10 | §6 sends to "Annex A" for the add-ons | There is none: section L is meant |
+| Vega amounts (§10a, §10b) | above | [CRIF] §2.8; [ORE] |
+| $HVR$ in the curvature of equity, commodity, FX (§11a cites "10(a-c)") | No: §11a writes its formula without it, §10c writes it apart from $\sigma$ | §11a; [ORE] |
+| Concentration by product class or for the portfolio | By product class | §6: "all those risks are kept separate" |
+| Scaling function: formula or rounded table (§11a) | Formula | §11a: "example table" |
+| Inflation in the vega concentration (§10d) | In: the sum is over every $k$ of the currency | §10d; [ORE] |
+| Cross-currency basis in $S_b$ (§7d) | In: the sum is over every $WS_{k,i}$ | §7d; [ORE] |
+| USDJPY and JPYUSD (§19) | One factor | [CRIF] §2.8: "can be in either order"; §69 is symmetric |
+| Add-on factor (section L) | 5 is 5 % | [CRIF] §2.10; [ORE] |
+| Total notional (section L) | Sum of the absolute rows, each row a trade | section L: "sum of the absolute trade notionals" |
+| "Annex A" (§6) | Section L; there is no Annex A | the formulas are there |
+
+**Not settled.** Both implementations took the same reading, so their
+agreement proves nothing on these lines. The effect is that of the *other*
+reading on the total: median and range over the portfolios it changes, among
+3,000 small ones that isolate a feature and 1,000 mixed ones; the portfolios
+are random, so it says where a reading matters, not what it costs a real
+netting set.
+
+| # | Passage | Reading taken | The other one, and its effect | Recommendation |
+|---|---|---|---|---|
+| B1 | §8b, §16, §48: concentration of non-qualifying credit, "same issuer and seniority" | By tranche (`Qualifier`) | By group (CMBX): small 7 changed, median 30 %, +14.5 to +30.9 %; mixed 186, −2.7 to +2.2 % | Keep: §16 makes the tranche the risk factor, and [ORE] does the same. **Ask ISDA**: the other reading usually asks for more |
+| B2 | CNH, in no list (§33, §67, §80) | As written: high volatility for rates, regular for FX, category 3, apart from CNY | CNH as CNY: small 5 changed, median 42 %, −85.9 to +0.1 %; mixed 335, −66 to +7.9 % | Keep, usually the higher margin. **Ask ISDA** before a real CNH book |
+| B3 | §61, §64, §65: commodity bucket 16, zero correlation, not called residual | An ordinary bucket | Added outside the root: small 38 changed, median 8.5 %, −9.2 to +28.6 %; mixed 379, −0.03 to +25.7 % | Keep: only "Residual" is treated apart in §8d; [ORE] does the same |
+| B4 | §10a, §10c: inflation volatility by expiry or by currency | One factor per currency; expiries only set $SF$ | One per expiry: small 4 changed, median 9.2 %, +2.4 to +37.2 %; mixed 152, under 0.12 % | Keep: §10c defines "the inflation vega" as one sum, and no correlation is given; [ORE] does the same in the curvature |
+| B5 | §11a: netting across expiries for rates and credit | The expiry is the factor (§10a); two meet through $\rho^2$ | Netted per currency or issuer: small 116 changed, median 1 %, −93.4 to +12.7 %; mixed 590, −0.7 to +0.3 % | Keep; [ORE] does the same |
+| B6 | §11d: $\theta$ of the credit curvature | $\lvert CVR_{b,k}\rvert$ by vertex, $k$ being issuer and vertex | [ORE] nets an issuer's vertices first: small 4 changed, median 2.2 %, −4.2 to −0.1 %; mixed 87, under 0.003 % | Keep: §11d sums over $k$. In neither list; found by reading [ORE] |
+| B7 | §15, §11b: credit curvature across payment currencies | Factors apart, as for vega | Netted: small 3 changed, −1.0 to +0.1 %; mixed 16, under 0.003 % | Keep |
+| B8 | §36: sub-curve correlation "(to one decimal place)" 97.2 % | 0.972 | 0.9715 or 0.9725: at most 0.8 % | Keep |
+| B9 | §48: a tranche with no group name | A group of its own: 50 % between two such tranches | [ORE] compares the labels, so two blanks are one group, 85 %. Not measured, no portfolio has one | **To decide**: ours is the lower margin for two tranches the same way. Until then, fill `Label2` |
+| B10 | `Label2` of credit rows: payment currency (§15), group (§48) | An agreement between the two implementations | [CRIF] of 2017 says "Sec" for a securitisation, blank for non-qualifying; [ORE] reads the group there since SIMM 2.2, as here. A row with "Sec" is refused here | Check against the current CRIF, which is for licensees |
+
+The input also departs from the 2017 [CRIF] where the methodology has moved
+since: equity has a bucket 12, commodity a bucket 17, USD a Municipal curve.
 
 ## 6. Lots
 
@@ -139,16 +181,17 @@ Acceptance:
 4. **An independent implementation**, written from the public document by
    someone who has not seen this code, gives the same figures on thousands of
    random portfolios: `scripts/compare_simm_oracle.py`. ISDA's own test cases
-   are for its members. *Done
-   2026-12-22: its 4,000 portfolios (91,345 rows) and 7,000 drawn by the
-   script (2,000 with seed 38, 5,000 with seed 2026; 706,141 rows), 1,397,000
-   figures, all equal to 1e-9 in relative terms, but for four curvature margins
-   under 13 cents left by terms that cancel, off by at most 6e-9 USD. No
-   disagreement of reading had to be settled. What that does not show: a
-   passage both sides read the same wrong way (section 5), nor the refusals,
-   which are not compared.*
+   are for its members. *Done 2026-12-22: its 4,000 portfolios (91,345 rows)
+   and 7,000 drawn by the script (2,000 with seed 38, 5,000 with seed 2026;
+   706,141 rows), 1,397,000 figures, equal to 1e-9 in relative terms, but for
+   four curvature margins under 13 cents left by terms that cancel, off by at
+   most 6e-9 USD. No disagreement: no bug on either side, no passage read two
+   ways. Not shown by it: the passages both read alike without the text
+   settling them (section 5, B1 to B10), and the refusals, not compared.*
 5. The per-path SIMM keeps its numbers on the CPU, and the card's stays the
-   CPU's within the tolerances of WP 23. *@@GPU@@*
+   CPU's within the tolerances of WP 23. *Done: the margins
+   of the former engine and 80,000 random ones are the same bits on the CPU; the
+   17 `GpuExposureTest` pass on the V100s, 2.9+2606 included.*
 
 **Lot 2: the back-test per netting set** (to do). What Article 14(3) of
 Delegated Regulation (EU) 2016/2251 requires and Article 24 of the EBA's final
@@ -244,6 +287,10 @@ and fall by 11 to 18 %, 15 % and 14 %.
 
 ## 8. Sources
 
+- [CRIF] ISDA, *Risk Data Standards*, v1.36, 2017:
+  <https://www.isda.org/a/owEDE/risk-data-standards-v1-36-public.pdf>.
+- [ORE] Open Source Risk Engine, `OREAnalytics/orea/simm/simmcalculator.cpp`
+  and `simmconfigurationbase.cpp`: <https://github.com/OpenSourceRisk/Engine>.
 - ISDA SIMM Methodology 2.9+2606 (header table), sha256
   `9c74a703059ea2e28bc7334dd9bc459578b5fbf5ef57e9fe541d80a9f9997f8b`.
 - EBA, *Final report, draft RTS on the authorisation of initial margin models
