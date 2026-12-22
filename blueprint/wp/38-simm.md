@@ -28,7 +28,7 @@ whole calculation first.
 | Delta, vega, curvature, concentration, the four product classes, section L of the methodology (add-ons and multipliers) | the same |
 | Parameters per version | `src/risk/simm_parameters/isda-simm-<version>.json`, `scripts/gen_simm_parameters.py`, `risk/simm_parameters.hpp` |
 | SIMM on every path, CPU and card, under the version named | `risk/simm_math.hpp`, `ExposureSimulationSettings::simm_version` |
-| Python | `qm.simm_margin(records, calculation_currency, version, side)`, `qm.simm_versions()` |
+| Python | `qm.simm_margin(records, calculation_currency, version, side)`, `qm.simm_versions()`; a fifth argument, `parameters`, takes the figures of a version the library does not hold (lot 2) |
 
 Out of lot 1: producing the sensitivities of equity, FX and credit trades (the
 input is a list of sensitivities); SIMM of these classes on every path; a page.
@@ -252,8 +252,9 @@ Acceptance:
    of the former engine and 80,000 random ones are the same bits on the CPU; the
    17 `GpuExposureTest` pass on the V100s, 2.9+2606 included.*
 
-**Lot 2: the back-test per netting set** (protocol written 2026-12-22, waiting
-for the maintainer; no overshooting counted on market data). What Article 14(3)
+**Lot 2: the back-test per netting set** (second version of the protocol written
+2026-12-22 after a referee's report, waiting for the maintainer; no overshooting
+counted on market data). What Article 14(3)
 of Delegated Regulation (EU) 2016/2251 requires and Article 24 of the EBA's final
 draft RTS on the authorisation of initial margin models (EBA/RTS/2026/09, 14
 December 2026) describes. It is a final draft: not yet adopted, planned to apply
@@ -272,8 +273,8 @@ their tests. The margin stays here. What the protocol fixes, in short:
 - **Both sides of each.** The margin collected covers a rise in value to us, the
   margin posted a fall. For the option books the two margins differ by the
   curvature, so one side says nothing of the other: 22 back-tests.
-- **Change in value.** Full revaluation of the same trades ten business days
-  later (Article 24(1)(d)), with the passage of time, no cash flow in the window.
+- **Change in value.** The same trades priced again ten business days
+  later, with the passage of time, no cash flow in the window.
   The reading at a constant clock is given beside it.
 - **Zones** (Article 24(1)(f)(ii)), by the "probability that the observed
   deviations are compatible with a model that fulfils regulatory requirements":
@@ -283,10 +284,21 @@ their tests. The margin stays here. What the protocol fixes, in short:
   main reading takes the law of the count from simulation, overlap included. The
   binomial, which a supervisor may compute, and ten series of disjoint windows are
   given beside it. Size and power of the three: section 8 of the protocol.
+- **The hypotheses have their own test**, on the means of blocks of 60 dates: the
+  count assumes a law for the days, and calls a right margin wrong too often when
+  volatility comes in clusters. The zones stay descriptive.
+- **The skew and the calendar are demonstrations**: SIMM gives them nearly no margin by
+  its formulas, so passing it proves nothing on the data.
 - **Version.** Eleven versions of SIMM were in force from December 2019 to
   December 2026. The main reading takes the one of each date, whose calibration
-  ended before it; today's version on every date is in sample, and second. The
-  library lacks nine of them, and the equity and FX tables of 2.8+2512.
+  ended before it; today's version on every date is in sample, and second.
+- **The older versions are not in this repository** (the maintainer's decision,
+  2026-12-22): their figures are transcribed in the private quant-research. The
+  calculation stays here: `simm_margin(..., parameters)` takes a version's figures
+  from the caller, in the layout of `src/risk/simm_parameters/`, with the checks of
+  `gen_simm_parameters.py`. A risk class left out of the file is refused if a row
+  asks for it. Given 2.9+2606 this way, the margins are the library's to the bit on
+  both sides (`api/tests/test_simm_margin.py`).
 - **Data**: what the database holds, 1,668 to 1,752 dates per book. Dollar swaps are
   there since 2024-09-30 only: Treasury yields stand in for them, at the cost of
   4 to 5 bp of standard deviation over ten days against moves of 11 to 15.
@@ -296,8 +308,8 @@ Acceptance of lot 2:
 1. The study's tests on series whose true margin is known, and on a market
    where SIMM is exactly right, from quotes to count. *Done (its `tests/`).*
 2. The protocol approved by the maintainer and frozen by a tag.
-3. The older versions transcribed, each read twice as 2.9+2606 was, their
-   formulas compared with 2.9's.
+3. The rates, equity and FX parts of the eleven versions transcribed in the study, each
+   read twice from the PDF and compared cell by cell.
 4. The eleven books, both sides, every reading, with the dates of the
    overshootings, and every specification tried in the study's list.
 

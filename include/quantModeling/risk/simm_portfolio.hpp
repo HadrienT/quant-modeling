@@ -162,6 +162,16 @@ namespace quantModeling::simm
                                      const std::string &calculation_currency, const std::string &version,
                                      Side side);
 
+    /**
+     * @brief The same under parameters the caller holds: a version the
+     *        library does not carry (a back-test needs the one in force on
+     *        each of its dates). A risk class with no buckets in `set` is
+     *        one the caller has no parameters for: its rows are refused.
+     */
+    PortfolioMargin portfolio_margin(const std::vector<CrifRecord> &records,
+                                     const std::string &calculation_currency, const ParameterSet &set,
+                                     Side side);
+
 } // namespace quantModeling::simm
 
 #endif // QM_RISK_SIMM_PORTFOLIO_HPP

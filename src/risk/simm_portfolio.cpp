@@ -637,6 +637,8 @@ namespace quantModeling::simm
             /// 0-based; the number of buckets for the residual one.
             std::size_t numbered_bucket(const CrifRecord &r, const BucketedParameters &p) const
             {
+                if (p.buckets == 0)
+                    refuse(r.risk_type + ": version " + set.version + " as given has no parameters for this risk class");
                 if (p.residual && r.bucket == "Residual")
                     return p.buckets;
                 for (std::size_t b = 0; b < p.buckets; ++b)
@@ -842,6 +844,9 @@ namespace quantModeling::simm
                         break;
                     }
                     case Kind::BaseCorr:
+                        if (set.portfolio->credit_qualifying.buckets == 0)
+                            refuse(r.risk_type + ": version " + set.version +
+                                   " as given has no parameters for this risk class");
                         book.base_correlation[r.qualifier] += s;
                         break;
                     case Kind::CreditNonQ:
@@ -961,7 +966,13 @@ namespace quantModeling::simm
                                      const std::string &calculation_currency, const std::string &version,
                                      Side side)
     {
-        const ParameterSet &set = parameter_set(version);
+        return portfolio_margin(records, calculation_currency, parameter_set(version), side);
+    }
+
+    PortfolioMargin portfolio_margin(const std::vector<CrifRecord> &records,
+                                     const std::string &calculation_currency, const ParameterSet &set,
+                                     Side side)
+    {
         if (!is_currency(calculation_currency))
             throw InvalidInput("SIMM: the calculation currency must be an ISO code, not '" + calculation_currency +
                                "'");
