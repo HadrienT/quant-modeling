@@ -184,7 +184,7 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | The adjoint equals central differences on every kind of trade, through the calibration of a CDS curve included | met (`tests/testTradeRisks.cpp`) |
 | The values are those of the library's own pricers | met |
 | The capital code prices nothing; the pricing code knows no regulation | met: `frtb_sensitivities` receives derivatives and a revaluation function, `trade_risks` includes nothing of `risk/regulatory/` |
-| Each comparable instrument in the banks' central half, 1 % beyond included, or with a written cause | met for 68 portfolios of 77; of the 9 others, two (2003, 3010) have a cause not found or found in part |
+| Each comparable instrument in the banks' central half, 1 % beyond included, under one convention for all, or with a written cause | 63 portfolios of 77 (45 instruments of 54, 18 combinations of 23); of the 14 others, 2207 has no cause found and 3010 one found in part |
 
 ## 10. Lot 2: sensitivities from the trades
 
@@ -236,27 +236,42 @@ The trades are booked on 30 January 2025, the banks' charges are of 13 June 2025
 - **Observed**: ECB rates and AAA government curve, SOFR swaps, SONIA and gilts, Japanese government bonds, closing prices.
 - **Solved from the banks' median present value**: implied volatilities, one spread per issuer, the level of dividend-adjusted share prices. The present value of these trades is thus not a result, and the comparison is of sensitivities and capital only. It is demanding on the definitions, tenors, buckets, curvature and aggregation, not on the level of a spread.
 - **Assumed**: recovery of 40 %, 25 % for Mexico, Brazil and Turkey; the euro government curve in place of EURIBOR and of the krone curve; coupons 0, 5.5, 4.25 and 0.875 % (the first three are the eighth nearest to what the present values imply); no dividend on Bayer before December.
-- **Expiries.** The annex we hold is that of 2026 and says "September Year T". The published repo sensitivity over that of the spot gives seven days from 13 June (107: 4,581 / 238,898 = 7 / 365), and the EBA's report speaks of options expiring near the submission date: June 2025 is used. An inference.
+- **Terms of the trades.** Annex V of 2025 is Annex II of Implementing Regulation (EU) 2025/379; the EBA's own page only keeps that of 2026. A first version of this lot used the latter and is corrected here: the near equity expiry is June 2025, 201 and 203 mature in September 2029, 529 in June 2029. The day in September is not given: the third Wednesday is assumed, with a short first coupon.
 
-Some inputs were corrected after a first comparison, each on evidence other than the charge: Stellantis is a consumer goods issuer (bucket 5), as Volkswagen among the credit buckets; a CDS quote accrues ACT/360; spreads are quoted on eleven tenors, not on the five prescribed ones (it matters beyond ten years); the options in the money (109, 114, 305, 306) take the volatility of the same underlying's other option, because 13,000 EUR of difference on the forward 301 is worth 1.2 points of volatility on 306; the future on Barclays counts from its booked price, since the FX sensitivity the banks publish is that gain (2,817 EUR, ours to the unit); 204 is published in euros, not in pounds.
+Some inputs were corrected after a first comparison, each on evidence other than the charge: Stellantis is a consumer goods issuer (bucket 5), as Volkswagen among the credit buckets; a CDS quote accrues ACT/360; spreads are quoted on eleven tenors, not on the five prescribed ones (it matters beyond ten years); the options in the money (109, 114, 305, 306) take the volatility of the same underlying's other option, because 13,000 EUR of difference on the forward 301 is worth 1.2 points of volatility on 306; the future on Barclays counts from its booked price, since the FX sensitivity the banks publish is that gain (2,817 EUR, ours to the unit).
 
 ### Results
 
-77 portfolios, the 54 instruments alone and 23 combinations of them. 54 charges are in the banks' central half, 68 with 1 % beyond its ends, 42 within 1 % of the median. The EBA's report itself calls a dispersion of 1 % homogeneous for a sensitivity (paragraph 58).
+**One convention for every portfolio**: the charge in the portfolio's currency, without the foreign exchange risk of its value against the bank's own currency. It is the annex's (section 1, point jj: risk measures "calculated in the same currency of the portfolio currency, not including any FX Risk, also related to the reporting currency"). A charge agrees when it falls in the central half of the banks, 1 % beyond its ends included; the EBA's report itself calls a dispersion of 1 % homogeneous for a sensitivity (paragraph 58). The stricter counts are beside it.
 
-**Two groups of banks.** For a portfolio in dollars or pounds, some banks add the foreign exchange risk of its value against their euro and some do not (paragraph 60 on 2013: 13 of 41 leave it out). The second figure below adds it. The two quartiles are usually these two figures: 5001 is published at 21,390 and 25,186, ours are 21,383 and 25,040.
+| Convention | Portfolios | Agree | Central half, strict | Within 1 % of the median |
+|---|---|---|---|---|
+| **The annex's, everywhere** | 77 | **63** | 37 | 35 |
+| of which single instruments | 54 | 45 | 28 | 28 |
+| of which combinations of them | 23 | 18 | 9 | 7 |
+| In euros with that risk, everywhere | 77 | 66 | 49 | 40 |
+| of which single instruments | 54 | 45 | 35 | 32 |
+| of which combinations of them | 23 | 21 | 14 | 8 |
 
-The 9 gaps:
+The combinations are not independent evidence: they hold the same instruments. The two conventions differ for the 24 portfolios in another currency than the euro, where 16 agree under the first and 19 under the second. Some banks count that risk and some do not (paragraph 60 on 2013: 13 of 41 leave it out), and the two quartiles are usually these two figures: 5001 is published at 21,390 and 25,186, ours are 21,383 and 25,040. No bank by bank figure is published, so nothing says which convention a bank used.
+
+**Before any correction.** The very first comparison gave 50 of 77 under the annex's convention (37 of 54 instruments) and 52 (36 of 54) in euros. The corrections listed above under "Inputs" came after it, so 63 is not a blind result: each has its own evidence, but the charges told where to look. These first counts come from the log of that session; the corrections preceded the first commit and git does not hold that version. An earlier version of this page announced 68, a portfolio counting as soon as either convention agreed.
+
+The 14 gaps under the annex's convention:
 
 | Portfolio | Ours | Median | Cause |
 |---|---|---|---|
-| 2001, 2204, 2205 | 345,337, 352,632, 0 | 312,369, 384,751, 35,180 | Swap 201. All 42 banks report a rate sensitivity 10.7 % smaller than that of 219, which the 2026 annex words as the opposite swap; the terms of 2025 must differ. With the published sensitivity ours are 304,686, 386,164 and 40,651. But 2207, which holds 201 too, agrees only with the annex's terms (477,392 against 476,895): not resolved |
+| 5002, 5005, 5018, 5502, 5504, 5513 | 20,864, 77,601, 72,636, 91,966, 1,541, 293 | 23,354, 79,794, 79,337, 93,810, 4,299, 803 | CDS in dollars, under the lower quartile, in the central half with the exchange risk counted |
 | 1012 | 25,362 | 20,841 | Put one week from expiry and 1.3 % from its strike. With the listed strike 24 in place of 24.22: 23,406 |
 | 1104 | 44,515 | 42,496 | Difference of two positions, 2 % of either; both are in the central half |
-| 2003 | 35,003 | 33,683 | Within the range. Cause not found; the present value differs too |
+| 2004 | 126,100 | 163,000 | The annex says pounds; the banks' present value and charge are ours in euros (164,031) |
+| 2207 | 448,999 | 476,895 | Cause not found. 201 and 202 agree when alone. With 201 maturing in January 2030 the figure is 477,392, but 201 alone is then 11 % over the banks |
 | 3007 | 593,630 | 528,765 | A volatility 0.7 point lower gives the upper quartile; ours is solved over a window in which the pound was 0.6 % higher |
 | 3008 | 1,201,614 | 1,232,562 | 1.2 % under the lower quartile; government yields for the yen, one volatility for an option 6 % in the money |
 | 3010 | 238,374 | 250,069 | No krone curve. With the interest rate weights of the CRR before CRR3 for the krone (§7): 242,192, still short |
+| 5029 | 563,826 | 611,700 | The annex says June 2029 and "on-the-run"; the series on the run in January 2025 matures in December 2029: 638,375, in the central half |
+
+In euros the gaps are 1012, 1104, 2004, 2207, 3007, 3008, 3010 and 5029 again, and 1017, 2003 and 2015.
 
 **Sensitivities.** The EBA publishes them for few instruments. Of the 23 rows with ten banks or more, 20 agree. The others: 505, credit spread 1.2 % under the median, and its foreign exchange risk, equal to the median if read in euros; 306, upward curvature 142,145 against 115,625, within the range, a flat volatility under a 10.6 % move (not explained further).
 
@@ -264,83 +279,83 @@ The 9 gaps:
 
 | Portfolio | Currency | Ours (without / with FX of the value) | Lower quartile | Median | Upper quartile | |
 |---|---|---|---|---|---|---|
-| 1002 | EUR | 82,429 | 82,405 | 82,440 | 82,476 | |
-| 1003 | EUR | 82,505 | 82,455 | 82,528 | 82,540 | |
-| 1004 | EUR | 25,458 | 25,464 | 25,527 | 25,563 | |
-| 1005 | EUR | 1,709,281 | 1,709,095 | 1,709,484 | 1,711,998 | |
-| 1006 | GBP | 15,981 / 16,235 | 15,976 | 16,080 | 16,371 | |
-| 1007 | EUR | 119,486 | 119,101 | 119,484 | 119,508 | |
-| 1008 | EUR | 79,285 | 79,167 | 79,283 | 79,304 | |
-| 1009 | EUR | 82,456 | 82,057 | 82,367 | 82,460 | |
-| 1010 | EUR | 100,900 | 99,919 | 101,323 | 101,604 | |
+| 1002 | EUR | 82,429 | 82,405 | 82,440 | 82,476 |  |
+| 1003 | EUR | 82,505 | 82,455 | 82,528 | 82,540 |  |
+| 1004 | EUR | 25,458 | 25,464 | 25,527 | 25,563 |  |
+| 1005 | EUR | 1,709,281 | 1,709,095 | 1,709,484 | 1,711,998 |  |
+| 1006 | GBP | 15,981 / 16,235 | 15,976 | 16,080 | 16,371 |  |
+| 1007 | EUR | 119,486 | 119,101 | 119,484 | 119,508 |  |
+| 1008 | EUR | 79,285 | 79,167 | 79,283 | 79,304 |  |
+| 1009 | EUR | 82,456 | 82,057 | 82,367 | 82,460 |  |
+| 1010 | EUR | 100,900 | 99,919 | 101,323 | 101,604 |  |
 | 1012 | USD | 25,362 / 25,524 | 19,152 | 20,841 | 22,542 | gap |
-| 1013 | EUR | 84,092 | 83,922 | 84,869 | 85,407 | |
-| 1014 | EUR | 128,143 | 124,883 | 125,963 | 128,574 | |
-| 1017 | JPY | 113,716,065 / 194,023,682 | 3,042,828 | 113,713,027 | 139,379,249 | |
-| 1101 | EUR | 1,732,003 | 1,731,922 | 1,732,427 | 1,735,764 | |
-| 1102 | EUR | 10,228 | 10,088 | 10,418 | 10,916 | |
+| 1013 | EUR | 84,092 | 83,922 | 84,869 | 85,407 |  |
+| 1014 | EUR | 128,143 | 124,883 | 125,963 | 128,574 |  |
+| 1017 | JPY | 113,716,065 / 194,023,682 | 3,042,828 | 113,713,027 | 139,379,249 |  |
+| 1101 | EUR | 1,732,003 | 1,731,922 | 1,732,427 | 1,735,764 |  |
+| 1102 | EUR | 10,228 | 10,088 | 10,418 | 10,916 |  |
 | 1104 | EUR | 44,515 | 39,774 | 42,496 | 43,649 | gap |
-| 1106 | EUR | 48,586 | 48,467 | 48,670 | 49,286 | |
-| 1107 | EUR | 171,113 | 170,785 | 171,094 | 174,214 | |
-| 1110 | EUR | 81,599 | 81,609 | 81,630 | 82,249 | |
-| 2001 | EUR | 345,337 | 308,761 | 312,369 | 316,423 | gap |
-| 2002 | EUR | 500,119 | 494,561 | 497,257 | 506,201 | |
-| 2003 | USD | 35,003 / 37,760 | 32,823 | 33,683 | 34,410 | gap |
-| 2004 | EUR | 164,032 | 157,369 | 163,000 | 173,124 | |
-| 2007 | EUR | 59,214 | 58,019 | 59,115 | 59,316 | |
-| 2012 | EUR | 74,462 | 73,454 | 74,550 | 75,001 | |
-| 2013 | GBP | 76,570 / 182,650 | 76,109 | 79,989 | 181,646 | |
-| 2015 | USD | 56,965 / 146,850 | 57,018 | 59,299 | 144,449 | |
-| 2018 | EUR | 666,609 | 658,678 | 661,460 | 670,512 | |
-| 2019 | EUR | 345,337 | 339,306 | 341,131 | 347,491 | |
-| 2024 | EUR | 265,259 | 252,987 | 260,924 | 281,986 | |
-| 2204 | EUR | 352,632 | 382,433 | 384,751 | 387,007 | gap |
-| 2205 | EUR | 0 | 34,713 | 35,180 | 35,928 | gap |
-| 2206 | EUR | 1,010,931 | 994,047 | 999,539 | 1,017,278 | |
-| 2207 | EUR | 477,392 | 471,205 | 476,895 | 492,954 | |
-| 2209 | USD | 24,016 / 111,145 | 26,212 | 28,695 | 112,808 | |
-| 3001 | EUR | 932,090 | 929,474 | 931,482 | 933,507 | |
-| 3002 | EUR | 1,258,433 | 1,260,185 | 1,262,985 | 1,265,883 | |
-| 3003 | EUR | 921,352 | 919,076 | 921,352 | 932,608 | |
-| 3004 | EUR | 911,914 | 903,530 | 929,401 | 947,912 | |
-| 3005 | EUR | 914,624 | 910,698 | 926,418 | 944,882 | |
-| 3006 | EUR | 1,161,374 | 1,129,407 | 1,139,193 | 1,169,376 | |
+| 1106 | EUR | 48,586 | 48,467 | 48,670 | 49,286 |  |
+| 1107 | EUR | 171,113 | 170,785 | 171,094 | 174,214 |  |
+| 1110 | EUR | 81,599 | 81,609 | 81,630 | 82,249 |  |
+| 2001 | EUR | 313,890 | 308,761 | 312,369 | 316,423 |  |
+| 2002 | EUR | 500,119 | 494,561 | 497,257 | 506,201 |  |
+| 2003 | USD | 32,914 / 35,068 | 32,823 | 33,683 | 34,410 |  |
+| 2004 | GBP | 126,100 / 139,509 | 157,369 | 163,000 | 173,124 | gap |
+| 2007 | EUR | 59,214 | 58,019 | 59,115 | 59,316 |  |
+| 2012 | EUR | 74,462 | 73,454 | 74,550 | 75,001 |  |
+| 2013 | GBP | 76,570 / 182,650 | 76,109 | 79,989 | 181,646 |  |
+| 2015 | USD | 56,965 / 146,850 | 57,018 | 59,299 | 144,449 |  |
+| 2018 | EUR | 666,609 | 658,678 | 661,460 | 670,512 |  |
+| 2019 | EUR | 345,337 | 339,306 | 341,131 | 347,491 |  |
+| 2024 | EUR | 265,259 | 252,987 | 260,924 | 281,986 |  |
+| 2204 | EUR | 379,430 | 382,433 | 384,751 | 387,007 |  |
+| 2205 | EUR | 34,526 | 34,713 | 35,180 | 35,928 |  |
+| 2206 | EUR | 1,010,931 | 994,047 | 999,539 | 1,017,278 |  |
+| 2207 | EUR | 448,999 | 471,205 | 476,895 | 492,954 | gap |
+| 2209 | USD | 26,061 / 113,792 | 26,212 | 28,695 | 112,808 |  |
+| 3001 | EUR | 932,090 | 929,474 | 931,482 | 933,507 |  |
+| 3002 | EUR | 1,258,433 | 1,260,185 | 1,262,985 | 1,265,883 |  |
+| 3003 | EUR | 921,352 | 919,076 | 921,352 | 932,608 |  |
+| 3004 | EUR | 911,914 | 903,530 | 929,401 | 947,912 |  |
+| 3005 | EUR | 914,624 | 910,698 | 926,418 | 944,882 |  |
+| 3006 | EUR | 1,161,374 | 1,129,407 | 1,139,193 | 1,169,376 |  |
 | 3007 | EUR | 593,630 | 498,835 | 528,765 | 563,082 | gap |
 | 3008 | EUR | 1,201,614 | 1,216,502 | 1,232,562 | 1,247,016 | gap |
 | 3010 | EUR | 238,374 | 245,134 | 250,069 | 254,235 | gap |
-| 3301 | EUR | 1,178,571 | 1,179,706 | 1,180,825 | 1,185,307 | |
-| 3302 | EUR | 581,487 | 542,125 | 570,331 | 598,391 | |
-| 3303 | EUR | 807,664 | 803,317 | 821,655 | 845,267 | |
-| 3304 | EUR | 1,565,976 | 1,563,610 | 1,584,289 | 1,612,520 | |
-| 5001 | USD | 21,383 / 25,040 | 21,390 | 23,865 | 25,186 | |
-| 5002 | USD | 20,864 / 23,510 | 21,079 | 23,354 | 23,713 | |
-| 5003 | USD | 21,249 / 24,647 | 21,282 | 23,348 | 24,832 | |
-| 5004 | USD | 19,768 / 19,858 | 19,929 | 20,294 | 20,416 | |
-| 5005 | USD | 77,601 / 79,150 | 78,547 | 79,794 | 80,589 | |
-| 5006 | USD | 21,542 / 25,508 | 21,565 | 24,703 | 25,662 | |
-| 5007 | EUR | 84,039 | 84,136 | 84,490 | 85,196 | |
-| 5008 | EUR | 48,742 | 48,624 | 48,791 | 49,112 | |
-| 5009 | EUR | 212,324 | 212,680 | 213,499 | 215,010 | |
-| 5010 | EUR | 122,102 | 121,915 | 122,303 | 123,146 | |
-| 5011 | EUR | 85,305 | 85,394 | 85,693 | 86,363 | |
-| 5012 | EUR | 127,071 | 127,311 | 127,858 | 128,760 | |
-| 5013 | USD | 62,366 / 65,607 | 62,502 | 63,021 | 65,730 | |
-| 5014 | EUR | 130,259 | 130,343 | 130,547 | 131,281 | |
-| 5015 | EUR | 129,700 | 129,584 | 130,105 | 130,918 | |
-| 5016 | EUR | 121,708 | 122,259 | 122,932 | 123,402 | |
-| 5018 | USD | 72,636 / 80,054 | 73,878 | 79,337 | 81,687 | |
-| 5024 | USD | 63,800 / 72,210 | 64,136 | 71,388 | 74,076 | |
-| 5026 | USD | 81,832 / 93,132 | 82,358 | 92,560 | 97,844 | |
-| 5028 | USD | 87,963 / 94,184 | 88,755 | 94,267 | 96,472 | |
-| 5029 | EUR | 638,375 | 582,431 | 611,700 | 686,806 | |
-| 5501 | USD | 30,876 / 33,782 | 30,953 | 32,758 | 33,911 | |
-| 5502 | USD | 91,966 / 93,425 | 93,073 | 93,810 | 96,428 | |
-| 5503 | EUR | 57,452 | 55,207 | 57,139 | 57,224 | |
-| 5504 | USD | 1,541 / 4,849 | 2,324 | 4,299 | 4,864 | |
-| 5505 | EUR | 144,946 | 139,177 | 144,056 | 144,807 | |
-| 5506 | EUR | 218,355 | 217,521 | 223,808 | 229,744 | |
-| 5513 | USD | 293 / 861 | 329 | 803 | 902 | |
-| 5520 | USD | 188,376 / 214,307 | 188,995 | 210,521 | 222,403 | |
+| 3301 | EUR | 1,178,571 | 1,179,706 | 1,180,825 | 1,185,307 |  |
+| 3302 | EUR | 581,487 | 542,125 | 570,331 | 598,391 |  |
+| 3303 | EUR | 807,664 | 803,317 | 821,655 | 845,267 |  |
+| 3304 | EUR | 1,565,976 | 1,563,610 | 1,584,289 | 1,612,520 |  |
+| 5001 | USD | 21,383 / 25,040 | 21,390 | 23,865 | 25,186 |  |
+| 5002 | USD | 20,864 / 23,510 | 21,079 | 23,354 | 23,713 | gap |
+| 5003 | USD | 21,249 / 24,647 | 21,282 | 23,348 | 24,832 |  |
+| 5004 | USD | 19,768 / 19,858 | 19,929 | 20,294 | 20,416 |  |
+| 5005 | USD | 77,601 / 79,150 | 78,547 | 79,794 | 80,589 | gap |
+| 5006 | USD | 21,542 / 25,508 | 21,565 | 24,703 | 25,662 |  |
+| 5007 | EUR | 84,039 | 84,136 | 84,490 | 85,196 |  |
+| 5008 | EUR | 48,742 | 48,624 | 48,791 | 49,112 |  |
+| 5009 | EUR | 212,324 | 212,680 | 213,499 | 215,010 |  |
+| 5010 | EUR | 122,102 | 121,915 | 122,303 | 123,146 |  |
+| 5011 | EUR | 85,305 | 85,394 | 85,693 | 86,363 |  |
+| 5012 | EUR | 127,071 | 127,311 | 127,858 | 128,760 |  |
+| 5013 | USD | 62,366 / 65,607 | 62,502 | 63,021 | 65,730 |  |
+| 5014 | EUR | 130,259 | 130,343 | 130,547 | 131,281 |  |
+| 5015 | EUR | 129,700 | 129,584 | 130,105 | 130,918 |  |
+| 5016 | EUR | 121,708 | 122,259 | 122,932 | 123,402 |  |
+| 5018 | USD | 72,636 / 80,054 | 73,878 | 79,337 | 81,687 | gap |
+| 5024 | USD | 63,800 / 72,210 | 64,136 | 71,388 | 74,076 |  |
+| 5026 | USD | 81,832 / 93,132 | 82,358 | 92,560 | 97,844 |  |
+| 5028 | USD | 87,963 / 94,184 | 88,755 | 94,267 | 96,472 |  |
+| 5029 | EUR | 563,826 | 582,431 | 611,700 | 686,806 | gap |
+| 5501 | USD | 30,876 / 33,782 | 30,953 | 32,758 | 33,911 |  |
+| 5502 | USD | 91,966 / 93,425 | 93,073 | 93,810 | 96,428 | gap |
+| 5503 | EUR | 57,452 | 55,207 | 57,139 | 57,224 |  |
+| 5504 | USD | 1,541 / 4,849 | 2,324 | 4,299 | 4,864 | gap |
+| 5505 | EUR | 144,946 | 139,177 | 144,056 | 144,807 |  |
+| 5506 | EUR | 218,355 | 217,521 | 223,808 | 229,744 |  |
+| 5513 | USD | 293 / 861 | 329 | 803 | 902 | gap |
+| 5520 | USD | 188,376 / 214,307 | 188,995 | 210,521 | 222,403 |  |
 
 </details>
 

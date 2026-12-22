@@ -36,5 +36,6 @@ frtb_eba_trades_2025.json is not covered by the MIT licence either.
   York; SOFR swap rates, our averages of the trades reported to the DTCC.
 "closes_over_their_mean": ratios of closing prices, no price.
 The trades of tests/frtb_eba_trades.py are those of Annex V of the benchmarking
-standards, 2026 version, © European Union (terms above):
-  https://www.eba.europa.eu/sites/default/files/2025-08/38fa0d0a-4a4c-461e-aab5-d6b011b9b6f3/Annex%202_ITS_2026_rep_Annex_5.docx
+standards for 2025, Annex II of Commission Implementing Regulation (EU) 2025/379
+of 26 February 2025 (OJ L, 2025/379), © European Union (terms above):
+  http://data.europa.eu/eli/reg_impl/2025/379/oj

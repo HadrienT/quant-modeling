@@ -1,6 +1,7 @@
 """The instruments of the EBA's 2025 benchmarking exercise, for our pricers.
 
-Annex V of the benchmarking standards describes the trades in words and the
+Annex V of the benchmarking standards (Implementing Regulation (EU) 2025/379,
+Annex II) describes the trades in words and the
 market is the one of the day, so three kinds of inputs meet here
 (blueprint/wp/37-frtb-sa.md, "Lot 2"):
 
@@ -163,8 +164,7 @@ SHARES = {  # instrument: share, currency, bucket of Art. 325ap, portfolio
     "108": ("ACA", "EUR", "8", "1008"),
     "117": ("NKY", "JPY", "12", "1017"),
 }
-#: Expiry of the equity futures and options of the annex's "September Year T",
-#: June in the exercise of 2025, and of its "December Year T".
+#: Expiries "June Year T" and "December Year T": the third Friday.
 NEAR, FAR = "2025-06-20", "2025-12-19"
 OPTIONS = {  # share, strike over the booked level, expiry, call, quantity
     "109": ("BAYN", 1.0, NEAR, True, 1e4),
@@ -173,12 +173,13 @@ OPTIONS = {  # share, strike over the booked level, expiry, call, quantity
     "113": ("BAYN", 1.1, FAR, True, 1e4),
     "114": ("BAYN", 1.1, NEAR, True, -1e4),
 }
-SWAPS = {  # currency, notional, years, payer, months of the floating coupon
-    "201": ("EUR", 1e7, 5, False, 6),
-    "203": ("USD", 1e6, 5, False, 3),
-    "204": ("GBP", 1e7, 2, False, 3),
-    "218": ("EUR", 1e7, 10, True, 3),
-    "219": ("EUR", 1e7, 5, True, 6),
+#: "September Year T+4": the third Wednesday, coupons rolled back from it.
+SWAPS = {  # currency, notional, maturity, payer, months of the floating coupon
+    "201": ("EUR", 1e7, "2029-09-19", False, 6),
+    "203": ("USD", 1e6, "2029-09-19", False, 3),
+    "204": ("GBP", 1e7, "2027-01-30", False, 3),
+    "218": ("EUR", 1e7, "2035-01-30", True, 3),
+    "219": ("EUR", 1e7, "2030-01-30", True, 6),
 }
 SWAPTIONS = {"202": (False, 0.0), "224": (True, 0.01)}  # payer, strike over ATM
 BONDS = {  # currency, maturity, coupons a year, notional
@@ -220,7 +221,7 @@ CDS = {  # currency, protection bought, maturity, bucket of Art. 325ah
     "524": ("USD", True, "2040-06-20", "1"),
     "526": ("USD", True, "2045-06-20", "1"),
     "528": ("USD", True, "2055-06-20", "1"),
-    "529": ("EUR", True, "2029-12-20", "19"),
+    "529": ("EUR", True, "2029-06-20", "19"),
 }
 #: Issuers with one name for a bond or two contracts.
 NAMES = {"508": "507", "510": "509", "212": "207"}
@@ -265,11 +266,9 @@ def portfolio_of(instrument):
 
 def currency_of(portfolio):
     """The currency the banks report in (sections 2 to 4 of the annex)."""
-    first = instruments(portfolio)[0]
-    # 204: the annex says pounds; the present value (144,423) and the charge
-    # published are ours in euros (124,896 pounds).
-    if portfolio in ("1107", "2004"):
+    if portfolio == "1107":
         return "EUR"
+    first = instruments(portfolio)[0]
     if first in SHARES:
         return SHARES[first][1]
     for table in (SWAPS, BONDS, CDS):
@@ -278,15 +277,23 @@ def currency_of(portfolio):
     return "USD" if first == "112" else "EUR"
 
 
-def _fixed(day, start, months, step, notional, basis):
+def _periods(start, end, step):
+    """Periods of `step` months rolled back from `end`; a short one first."""
+    dates, k = [end], step
+    while _after(end, -k) > start:
+        dates.insert(0, _after(end, -k))
+        k += step
+    dates.insert(0, start)
+    return list(zip(dates, dates[1:]))
+
+
+def _coupons(day, start, end, step, basis):
     """(start, end, payment, accrual) of the coupons paid after `day`."""
     out = []
-    for k in range(0, months, step):
-        a, b = _after(start, k), _after(start, k + step)
+    for a, b in _periods(start, end, step):
         if b > day:
-            out.append(
-                (max(_years(day, a), 0.0), _years(day, b), _years(day, b), basis(a, b))
-            )
+            t = _years(day, b)
+            out.append((max(_years(day, a), 0.0), t, t, basis(a, b)))
     return out
 
 
@@ -294,25 +301,28 @@ def _act(days):
     return lambda a, b: (_date(b) - _date(a)).days / days
 
 
-def _whole(a, b):
-    return round((_date(b) - _date(a)).days / 365.25 * 12) / 12
+def _thirty(a, b):
+    """30/360."""
+    x, y = _date(a), _date(b)
+    days = min(y.day, 30) - min(x.day, 30)
+    return y.year - x.year + (y.month - x.month) / 12 + days / 360
 
 
-def _swap_legs(day, currency, start, years, months):
-    fixed_basis = {"EUR": _whole, "USD": _act(360), "GBP": _act(365)}[currency]
+def _swap_legs(day, currency, start, end, months):
+    fixed_basis = {"EUR": _thirty, "USD": _act(360), "GBP": _act(365)}[currency]
     floating_basis = _act(365 if currency == "GBP" else 360)
     legs = {
-        "fixed_leg": _fixed(day, start, 12 * years, 12, 1.0, fixed_basis),
-        "floating_leg": _fixed(day, start, 12 * years, months, 1.0, floating_basis),
+        "fixed_leg": _coupons(day, start, end, 12, fixed_basis),
+        "floating_leg": _coupons(day, start, end, months, floating_basis),
     }
     return legs
 
 
 @cache
-def par_rate(currency, start, years, months):
+def par_rate(currency, start, end, months):
     """The fixed rate of a swap worth zero on the booking date."""
     curve = curves(BOOKING)[currency]
-    legs = _swap_legs(BOOKING, currency, start, years, months)
+    legs = _swap_legs(BOOKING, currency, start, end, months)
     annuity = sum(a * discount(curve, p) for _, _, p, a in legs["fixed_leg"])
     floating = discount(curve, _years(BOOKING, start)) - discount(
         curve, legs["fixed_leg"][-1][1]
@@ -333,21 +343,17 @@ def _compounded(day, start, index, days):
 
 
 def _swap(day, instrument):
-    currency, notional, years, payer, months = SWAPS[instrument]
-    legs = _swap_legs(day, currency, BOOKING, years, months)
-    rate = par_rate(currency, BOOKING, years, months)
+    currency, notional, end, payer, months = SWAPS[instrument]
+    legs = _swap_legs(day, currency, BOOKING, end, months)
+    rate = par_rate(currency, BOOKING, end, months)
+    started = next(a for a, b in _periods(BOOKING, end, months) if a <= day < b)
     # The coupon in progress leaves the floating leg for the known flows.
-    _, end, payment, accrual = legs["floating_leg"].pop(0)
-    started = next(
-        _after(BOOKING, k)
-        for k in range(0, 12 * years, months)
-        if _after(BOOKING, k) <= day < _after(BOOKING, k + months)
-    )
+    _, _, payment, _ = legs["floating_leg"].pop(0)
     side = notional if payer else -notional
     if (
         currency == "EUR"
     ):  # fixed in advance; the curve of that day in the index's place
-        reset = DATA["reset"]["EUR.AAA_SPOT_3M"].get(started)
+        reset = DATA["reset"].get(f"EUR.AAA_SPOT_{months}M", {}).get(started)
         rate_then = (
             curves(started)["EUR"]
             if reset is None
@@ -425,14 +431,15 @@ def trade(instrument, day=REFERENCE, booked=False):
     if instrument in SWAPTIONS:
         payer, over = SWAPTIONS[instrument]
         start = _after(BOOKING, 24)
+        end = _after(start, 60)
         return {
             "type": "SWAPTION",
             "currency": "EUR",
             "discount": "EUR",
             "projection": "EUR",
             "volatility": instrument,
-            **_swap_legs(day, "EUR", start, 5, 6),
-            "fixed_rate": par_rate("EUR", start, 5, 6) + over,
+            **_swap_legs(day, "EUR", start, end, 6),
+            "fixed_rate": par_rate("EUR", start, end, 6) + over,
             "notional": 1e7,
             "payer": payer,
             "expiry": _years(day, start),
