@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
 
 namespace quantModeling::simm
 {
@@ -17,17 +18,10 @@ namespace quantModeling::simm
      *        netting set of swaps and swaptions in one currency needs
      *        (blueprint/wp/23-xva.md §5.3, lot X5b).
      *
-     * The parameters are data (item S6 of blueprint/wp/23-xva.md §20): the
-     * risk weights, correlations, concentration thresholds, VRW and HVR of
-     * the ISDA SIMM Methodology live in
-     * src/risk/simm_parameters/isda-simm-<version>.json, with the version,
-     * its source and the paragraph of each table, and
-     * scripts/gen_simm_parameters.py turns that file into the `constexpr`
-     * tables of risk/simm_parameters.hpp (`simm::version` says which; today
-     * 2.8+2512, calibrated to December 2025, effective 11 July 2026). ISDA
-     * recalibrates them every year (Gregory, The xVA Challenge, §9.4.4): a
-     * new version is a new data file and a regenerated header, not a change
-     * of this code. Nothing is read from disk at run time.
+     * The parameters are data, one set per version of the methodology
+     * (risk/simm_parameters.hpp): a margin names the version it is computed
+     * under, `simm::default_version` otherwise. A new version is a new data
+     * file, not a change of this code.
      *
      * The margin is built from sensitivities, not from a simulation:
      *
@@ -40,35 +34,13 @@ namespace quantModeling::simm
      * ρ the correlation between vertices, CR a concentration factor that is
      * 1 below a threshold.
      *
-     * Covered: one currency, one sub-curve (the overnight curve). Not
-     * covered: several currencies or sub-curves (§7c, §7d), inflation and
-     * cross-currency basis, the other risk classes and the aggregation
-     * across them (§6). Using SIMM commercially takes a licence from ISDA.
+     * Covered here: one currency, one sub-curve (the overnight curve), which
+     * is what a kernel computes on every path. The whole methodology --
+     * several currencies and sub-curves, inflation, cross-currency basis, the
+     * other risk classes, the product classes -- is in
+     * risk/simm_portfolio.hpp, which gives the same figure on such a book.
+     * Using SIMM commercially takes a licence from ISDA.
      */
-
-    /// What depends on the currency: its risk weights (§33) and its
-    /// concentration thresholds (§74, §81).
-    struct CurrencyParameters
-    {
-        /// RW_k, per vertex: the move of the yield, in basis points, the
-        /// margin covers.
-        std::array<Real, vertices> risk_weight;
-        /// T_b: net PV01 (currency per basis point) above which the delta
-        /// is scaled up. The document gives it in USD millions per bp.
-        Real delta_concentration_threshold;
-        /// VT_b: net vega exposure (currency) above which the vega is
-        /// scaled up.
-        Real vega_concentration_threshold;
-    };
-
-    /// USD, EUR, GBP (Table 1; "regular volatility, well-traded").
-    CurrencyParameters regular_well_traded();
-    /// AUD, CAD, CHF, DKK, HKD, KRW, NOK, NZD, SEK, SGD, TWD (Table 1).
-    CurrencyParameters regular_less_traded();
-    /// JPY (Table 2).
-    CurrencyParameters low_volatility();
-    /// Every other currency (Table 3).
-    CurrencyParameters high_volatility();
 
     /// The sensitivities of a netting set to one currency's curve, by vertex.
     struct Sensitivities
@@ -123,12 +95,15 @@ namespace quantModeling::simm
         Real squared_volatility_ratio;
     };
 
-    MarginTable margin_table(const CurrencyParameters &currency = regular_well_traded());
+    /// @throws InvalidInput on an unknown version.
+    MarginTable margin_table(CurrencyGroup group = CurrencyGroup::RegularWellTraded,
+                             const std::string &version = default_version);
 
     /// @throws InvalidInput on a non-finite sensitivity.
     Margin interest_rate_margin(const Sensitivities &s, const MarginTable &table);
+    /// Under the default version.
     Margin interest_rate_margin(const Sensitivities &s,
-                                const CurrencyParameters &currency = regular_well_traded());
+                                CurrencyGroup group = CurrencyGroup::RegularWellTraded);
 
 } // namespace quantModeling::simm
 

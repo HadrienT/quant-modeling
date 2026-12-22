@@ -46,7 +46,7 @@ namespace quantModeling
         /// neighbouring vertices (flat beyond the first and the last).
         Real bump(std::size_t k, Time t)
         {
-            const auto &v = simm::vertex_years;
+            const auto &v = simm::parameter_set().rates.vertex_years;
             if (k == 0 && t <= v[0])
                 return 1e-4;
             if (k == simm::vertices - 1 && t >= v[k])
@@ -186,6 +186,23 @@ namespace quantModeling
         EXPECT_GT(paths.simm_today.total(), 100000.0);
         EXPECT_LT(paths.simm_today.total(), 600000.0);
         ASSERT_EQ(paths.simm.size(), paths.paths * paths.dates());
+
+        // The version is the simulation's, and is said (WP 38): the default
+        // when none is named, and the same sensitivities under the other
+        // parameters otherwise.
+        EXPECT_EQ(paths.simm_version, simm::default_version);
+        settings.simm_version = "2.9+2606";
+        const ExposurePaths newer = engine.simulate(settings);
+        EXPECT_EQ(newer.simm_version, "2.9+2606");
+        const Real expected_newer =
+            simm::interest_rate_margin(
+                direct, simm::margin_table(simm::CurrencyGroup::RegularWellTraded, "2.9+2606"))
+                .delta;
+        EXPECT_NEAR(newer.simm_today.delta, expected_newer, 0.01 * expected_newer);
+        EXPECT_LT(newer.simm_today.total(), paths.simm_today.total()); // 49 bp at 10y, 60 before
+        EXPECT_NE(newer.simm, paths.simm);
+        settings.simm_version = "2.7";
+        EXPECT_THROW(engine.simulate(settings), InvalidInput);
     }
 
     TEST(SimmPaths, OnAPathTheSimmIsThatOfTheSameTradeRevaluedInThatScenario)

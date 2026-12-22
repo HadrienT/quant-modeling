@@ -696,7 +696,7 @@ namespace quantModeling
         }
 
         // SIMM from the exposures the trades report.
-        const simm::MarginTable simm_table = simm::margin_table(settings.simm_currency);
+        const simm::MarginTable simm_table = simm::margin_table(settings.simm_currency_group, settings.simm_version);
         const auto margin_of = [&simm_table](const std::vector<BondExposure> &bonds,
                                              const std::vector<VolExposure> &vols, Time t)
         {
@@ -733,6 +733,7 @@ namespace quantModeling
                 scale(bonds, vols, nb, nv, trades_[k].quantity);
             }
             out.simm_today = margin_of(bonds, vols, 0.0);
+            out.simm_version = settings.simm_version;
             out.simm.resize(N * n);
         }
 

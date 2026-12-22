@@ -114,8 +114,13 @@ namespace quantModeling
         /// takes the delta at future moneyness from (#154 B5). Computed on
         /// the CPU from the same draws when the values run on the GPU.
         bool option_underlying = false;
-        /// The currency's SIMM parameters; USD, EUR and GBP by default.
-        simm::CurrencyParameters simm_currency = simm::regular_well_traded();
+        /// The currency's SIMM group (§33 of the methodology); that of USD,
+        /// EUR and GBP by default.
+        simm::CurrencyGroup simm_currency_group = simm::CurrencyGroup::RegularWellTraded;
+        /// The version of the methodology (risk/simm_parameters.hpp), kept in
+        /// ExposurePaths::simm_version: a replay names the version it was
+        /// recorded under.
+        std::string simm_version = simm::default_version;
         /// Standard deviation of the state the pilot paths start from;
         /// unset is automatic: 0 under the pricing measure, what covers the
         /// scenarios under the historical one.

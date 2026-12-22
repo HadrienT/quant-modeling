@@ -118,6 +118,8 @@ target_sources(quantModeling
         src/risk/capital.cpp
         src/risk/wrong_way_risk.cpp
         src/risk/simm.cpp
+        src/risk/simm_parameters.cpp
+        src/risk/simm_portfolio.cpp
         src/risk/xva_report.cpp
         src/market/historical_rate_dynamics.cpp
         src/engines/xva/hull_white_future_value.cpp
@@ -611,6 +613,7 @@ if(QM_BUILD_TESTS)
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
+    tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
     tests/testXvaRisks.cpp
     tests/testXvaMarketRisks.cpp

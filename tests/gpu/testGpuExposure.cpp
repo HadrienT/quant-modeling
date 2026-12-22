@@ -891,6 +891,15 @@ namespace quantModeling
         swaps.device = ComputeDevice::Cpu;
         expect_same("swaps", linear_card.simm, linear.simulate(swaps).simm, test_support::kCpuGpuPriceRel);
 
+        // Another version of the methodology is another table (WP 38).
+        ExposureSimulationSettings newer = s;
+        newer.simm_version = "2.9+2606";
+        const ExposurePaths newer_card = engine.simulate(newer);
+        EXPECT_EQ(newer_card.simm_version, "2.9+2606");
+        EXPECT_NE(newer_card.simm, card.simm);
+        newer.device = ComputeDevice::Cpu;
+        expect_same("version 2.9+2606", newer_card.simm, engine.simulate(newer).simm, test_support::kCpuGpuRiskRel);
+
         // The cube beside it does not know SIMM was asked for.
         ExposureSimulationSettings without = s;
         without.simm = false;

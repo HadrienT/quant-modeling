@@ -13,7 +13,7 @@
  *        device (blueprint/wp/23-xva.md §20, lots S7 and G5): a kernel
  *        computes the SIMM of every path at every date with the functions
  *        simm.cpp calls. The parameters come in a MarginTable, a plain
- *        struct a kernel takes by value: the `constexpr` arrays of
+ *        struct a kernel takes by value: the parameter sets of
  *        simm_parameters.hpp are the host's.
  */
 
