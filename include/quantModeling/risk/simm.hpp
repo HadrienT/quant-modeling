@@ -76,6 +76,23 @@ namespace quantModeling::simm
         Real total() const { return delta + vega + curvature; }
     };
 
+    /**
+     * @brief The margins of one netting set seen from both sides (#824).
+     *
+     * The sensitivities are ours. As they stand they give the margin we
+     * **receive**, which covers what the netting set would gain in value
+     * before a defaulted counterparty is closed out; the margin we **post**
+     * covers the counterparty's gain, so it is the SIMM of the opposite
+     * sensitivities -- its own calculation. Delta and vega are even in the
+     * sensitivities; curvature is not: long options (Σ CVR > 0) are received
+     * on more than they are posted on. Without options the two are equal.
+     */
+    struct TwoSidedMargin
+    {
+        Margin received;
+        Margin posted;
+    };
+
     /// SF(t) = 0.5 min(1, 14 days / t), the link between vega and gamma of
     /// a vanilla option (§11a); t in years of 365 days.
     Real scaling_function(Time expiry_years);
@@ -99,8 +116,12 @@ namespace quantModeling::simm
     MarginTable margin_table(CurrencyGroup group = CurrencyGroup::RegularWellTraded,
                              const std::string &version = default_version);
 
+    /// The margin received on these sensitivities (TwoSidedMargin).
     /// @throws InvalidInput on a non-finite sensitivity.
     Margin interest_rate_margin(const Sensitivities &s, const MarginTable &table);
+    /// The margins received and posted, from one set of sensitivities.
+    /// @throws InvalidInput on a non-finite sensitivity.
+    TwoSidedMargin two_sided_interest_rate_margin(const Sensitivities &s, const MarginTable &table);
     /// Under the default version.
     Margin interest_rate_margin(const Sensitivities &s,
                                 CurrencyGroup group = CurrencyGroup::RegularWellTraded);

@@ -100,12 +100,27 @@ namespace quantModeling::simm
         return 1.0 < c ? c : 1.0;
     }
 
-    /// interest_rate_margin() without its check: a sensitivity that is not
-    /// finite gives a margin that is not.
-    QM_HOST_DEVICE inline Margin margin_of(const MarginTable &table, const Sensitivities &s)
+    /// The curvature margin (§11) of exposures that sum to `total`, their
+    /// absolute values to `absolute` > 0, K = `aggregated`.
+    QM_HOST_DEVICE inline Real curvature_margin(const MarginTable &table, Real total, Real absolute,
+                                                Real aggregated)
+    {
+        const Real ratio = total / absolute;
+        const Real theta = ratio < 0.0 ? ratio : 0.0;
+        const Real lambda = table.lambda_scale * (1.0 + theta) - theta;
+        const Real sum = total + lambda * aggregated;
+        return (sum < 0.0 ? 0.0 : sum) / table.squared_volatility_ratio;
+    }
+
+    /// two_sided_interest_rate_margin() without its check: a sensitivity that
+    /// is not finite gives a margin that is not. Negating every sensitivity
+    /// leaves delta, vega and the curvature's K as they are and changes the
+    /// sign of Σ CVR: the second side costs one more evaluation of §11's λ.
+    QM_HOST_DEVICE inline TwoSidedMargin two_sided_margin_of(const MarginTable &table, const Sensitivities &s)
     {
         using std::fabs;
-        Margin margin;
+        TwoSidedMargin both;
+        Margin &margin = both.received;
         Real weighted[vertices];
 
         // Delta (§7): one currency, one sub-curve, so the margin is K.
@@ -128,17 +143,22 @@ namespace quantModeling::simm
             total += s.curvature[k];
             absolute += fabs(s.curvature[k]);
         }
+        both.posted = margin;
         if (absolute > 0.0)
         {
-            const Real ratio = total / absolute;
-            const Real theta = ratio < 0.0 ? ratio : 0.0;
-            const Real lambda = table.lambda_scale * (1.0 + theta) - theta;
-            const Real sum = total + lambda * aggregate(table, &s.curvature[0], true);
-            margin.curvature = (sum < 0.0 ? 0.0 : sum) / table.squared_volatility_ratio;
+            const Real aggregated = aggregate(table, &s.curvature[0], true);
+            margin.curvature = curvature_margin(table, total, absolute, aggregated);
+            both.posted.curvature = curvature_margin(table, -total, absolute, aggregated);
         }
         else if (!(absolute == 0.0))
-            margin.curvature = absolute; // not a number: said, not hidden
-        return margin;
+            margin.curvature = both.posted.curvature = absolute; // not a number: said, not hidden
+        return both;
+    }
+
+    /// The margin received alone.
+    QM_HOST_DEVICE inline Margin margin_of(const MarginTable &table, const Sensitivities &s)
+    {
+        return two_sided_margin_of(table, s).received;
     }
 } // namespace quantModeling::simm
 

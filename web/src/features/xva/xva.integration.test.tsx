@@ -196,6 +196,37 @@ describe("margin and capital", () => {
 		expect(screen.getByText("Expected initial margin")).toBeInTheDocument();
 		expect(screen.getByText(/without collateral/)).toBeInTheDocument();
 	});
+
+	it("shows the margin received and the margin posted apart when they differ", () => {
+		const im = book.initial_margin!;
+		// The book is long an option: the bank receives more than it posts.
+		expect(im.posted_today).toBeLessThan(im.today);
+		const { unmount } = wrap(<MarginCapitalPanel data={book} />);
+		for (const [label, value] of [
+			["Margin received today", im.today],
+			["Margin posted today", im.posted_today],
+		] as const) {
+			expect(screen.getByText(label).parentElement).toHaveTextContent(
+				amount(value),
+			);
+		}
+		expect(screen.queryByText("Margin today")).not.toBeInTheDocument();
+		unmount();
+
+		// Swaps alone: one amount both ways, and one figure.
+		const one = {
+			...book,
+			initial_margin: {
+				...im,
+				posted_today: im.today,
+				expected_posted: im.expected,
+			},
+		};
+		wrap(<MarginCapitalPanel data={one} />);
+		expect(screen.getByText("Margin today")).toBeInTheDocument();
+		expect(screen.getByText("received and posted")).toBeInTheDocument();
+		expect(screen.queryByText("Margin posted today")).not.toBeInTheDocument();
+	});
 });
 
 describe("exposure", () => {

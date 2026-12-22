@@ -625,6 +625,33 @@ def test_the_replay_of_an_xva_reports_a_code_change_or_a_different_result(store)
     )
 
 
+def test_a_record_from_before_the_two_sided_margin_says_it_cannot_give_its_dva(store):
+    # #824: the engine posted what it received. On options the two differ.
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    event = _recorded(store, portfolio="sold_swaption", csa=csa)
+    assert event["payload"]["engine"]["scheme"] == "exact, two-sided margin"
+    assert xva_record.replay(event).limits == []
+
+    def before(event) -> dict:
+        event["payload"]["engine"]["scheme"] = "exact"
+        event["payload"]["code"] = {"api_sha": "0ld", "lib_build": "0ld"}
+        return event
+
+    # The figure the engine gave then, under the margin received.
+    old = before(event)
+    old["payload"]["result"]["dva"] *= 1.5
+    result = xva_record.replay(old)
+    assert result.outcome == valuation_replay.ReplayOutcome.DRIFTED_CODE
+    assert [d.name for d in result.differences] == ["dva"]
+    (limit,) = result.limits
+    assert "margin posted" in limit and "cannot be reproduced" in limit
+
+    # Swaps alone, or no initial margin: nothing changed, nothing to say.
+    for body in ({"portfolio": "balanced", "csa": csa}, {"portfolio": "sold_swaption"}):
+        result = xva_record.replay(before(_recorded(store, **body)))
+        assert result.limits == [] and result.differences == []
+
+
 def test_an_xva_of_a_portfolios_netting_set_is_not_replayable(store):
     event = _recorded(store)
     event["payload"]["request"]["portfolio"] = "ledger"
@@ -1014,6 +1041,10 @@ def test_the_margin_is_simm_when_every_trade_can_give_its_sensitivities():
         regression["adjustments"]["cva"]["value"]
     )
 
+    # One amount both ways without options.
+    assert margin["posted_today"] == margin["today"]
+    assert margin["expected_posted"] == margin["expected"]
+
     # An option adds vega and curvature.
     option = run(portfolio="bought_swaption", csa=csa)["initial_margin"]["simm_today"]
     assert option["delta"] > 0 and option["vega"] > 0 and option["curvature"] > 0
@@ -1064,6 +1095,26 @@ def test_the_simm_version_is_named_in_the_result_and_kept_for_the_replay(store):
 
     unknown = client.post("/api/xva/netting-set", json={"simm_version": "2.7"})
     assert unknown.status_code == 422
+
+
+def test_a_sold_swaption_posts_what_the_bought_one_receives():
+    # #824: SIMM's curvature charges the side facing the holder's gains.
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    bought, sold = (
+        run(portfolio=p, csa=csa, borrowing_spread=0.005)
+        for p in ("bought_swaption", "sold_swaption")
+    )
+    ours, theirs = bought["initial_margin"], sold["initial_margin"]
+    assert ours["today"] > 1.1 * ours["posted_today"] > 0
+    assert theirs["posted_today"] == pytest.approx(ours["today"])
+    assert theirs["today"] == pytest.approx(ours["posted_today"])
+    assert theirs["expected_posted"] == pytest.approx(ours["expected"])
+    assert theirs["simm_today"]["total_posted"] == pytest.approx(ours["today"])
+    assert theirs["simm_today"]["curvature_posted"] == pytest.approx(
+        ours["simm_today"]["curvature"]
+    )
+    # What is posted is what is funded: the seller pays more.
+    assert sold["adjustments"]["mva"] < 1.1 * bought["adjustments"]["mva"] < 0
 
 
 def test_a_trade_valued_by_regression_takes_the_regression_model_and_says_why():

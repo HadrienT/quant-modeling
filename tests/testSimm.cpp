@@ -3,6 +3,8 @@
 #include "quantModeling/risk/simm.hpp"
 
 #include <cmath>
+#include <numeric>
+#include <random>
 #include <limits>
 
 // Lot X5b of blueprint/wp/23-xva.md: ISDA SIMM for the interest rate risk
@@ -191,6 +193,72 @@ namespace quantModeling
         EXPECT_DOUBLE_EQ(m.delta, 419542.65192850173);
         EXPECT_DOUBLE_EQ(m.vega, 8817.8183242795385);
         EXPECT_DOUBLE_EQ(m.curvature, 5190.0919661584749);
+    }
+
+    // #824: the margin posted is the counterparty's own calculation.
+    TEST(Simm, TheMarginPostedIsTheMarginReceivedOnTheOppositeSensitivities)
+    {
+        const MarginTable table = margin_table();
+        const auto opposite = [](Sensitivities s)
+        {
+            for (std::size_t k = 0; k < vertices; ++k)
+            {
+                s.delta[k] = -s.delta[k];
+                s.vega[k] = -s.vega[k];
+                s.curvature[k] = -s.curvature[k];
+            }
+            return s;
+        };
+        std::mt19937_64 rng(824);
+        std::uniform_real_distribution<Real> amount(-1.0, 1.0), expiry(0.02, 12.0);
+        int differ = 0;
+        for (int trial = 0; trial < 500; ++trial)
+        {
+            Sensitivities s;
+            for (int j = 0; j < 4; ++j)
+                s.add_delta(expiry(rng), 5e3 * amount(rng));
+            // Long books, short books and mixed ones, some concentrated.
+            const Real tilt = static_cast<Real>(trial % 3) - 1.0;
+            for (int j = 0; j < trial % 5; ++j)
+                s.add_vega(expiry(rng), (trial % 7 == 0 ? 1e9 : 1e5) * (tilt + amount(rng)));
+            const TwoSidedMargin both = two_sided_interest_rate_margin(s, table);
+            const Margin received = interest_rate_margin(s, table);
+            const Margin theirs = interest_rate_margin(opposite(s), table);
+            // To the bit: negation does not round.
+            ASSERT_EQ(both.received.delta, received.delta);
+            ASSERT_EQ(both.received.vega, received.vega);
+            ASSERT_EQ(both.received.curvature, received.curvature);
+            ASSERT_EQ(both.posted.delta, theirs.delta);
+            ASSERT_EQ(both.posted.vega, theirs.vega);
+            ASSERT_EQ(both.posted.curvature, theirs.curvature);
+            // Only the curvature has a side, the larger for who is long.
+            ASSERT_EQ(both.posted.delta, both.received.delta);
+            ASSERT_EQ(both.posted.vega, both.received.vega);
+            const Real net = std::accumulate(s.curvature.begin(), s.curvature.end(), 0.0);
+            if (net > 0.0)
+                ASSERT_GE(both.received.curvature, both.posted.curvature);
+            else if (net < 0.0)
+                ASSERT_LE(both.received.curvature, both.posted.curvature);
+            else
+                ASSERT_EQ(both.received.curvature, both.posted.curvature);
+            differ += both.received.curvature != both.posted.curvature;
+        }
+        EXPECT_GT(differ, 300);
+    }
+
+    TEST(Simm, TheTwoCurvaturesOfAMixedBookByHand)
+    {
+        // CVR of 3 at one year and -1 at five: Σ = 2, Σ| | = 4.
+        Sensitivities s;
+        s.curvature[4] = 3.0;
+        s.curvature[7] = -1.0;
+        const MarginTable table = margin_table();
+        const Real rho = table.correlation[4][7], k = std::sqrt(9.0 + 1.0 - 6.0 * rho * rho);
+        const Real q2 = 2.5758293035489 * 2.5758293035489, hvr2 = 0.74 * 0.74;
+        const TwoSidedMargin both = two_sided_interest_rate_margin(s, table);
+        // Received: θ = 0. Posted: θ = -1/2, λ = (q² - 1)/2 + 1/2 = q²/2.
+        EXPECT_NEAR(both.received.curvature, (2.0 + (q2 - 1.0) * k) / hvr2, 1e-9);
+        EXPECT_NEAR(both.posted.curvature, (-2.0 + 0.5 * q2 * k) / hvr2, 1e-9);
     }
 
     TEST(Simm, RejectsASensitivityThatIsNotANumber)

@@ -6,12 +6,17 @@ Every run of `/api/xva/netting-set` and `/api/xva/portfolio` emits an
 hashes of what was read from the store. `replay` runs the request again and
 says what came of it, with the verdicts of the pricing replay (`replay.py`).
 
-Two limits, stated in the response or as an explicit refusal:
+Three limits, stated in the response or as an explicit refusal:
 
 - The market is the one the store holds **now**: the xVA service reads the
   latest curve, vols and spreads, not those of a past date. A replay made
   after data-ingest has run again reports `drifted_inputs` and names them; it
   is `reproduced` only while the market inputs are unchanged.
+- A run recorded before the margin posted was computed apart from the margin
+  received (#824) used the received one on both sides. On a netting set with
+  options its DVA is not reproducible by this engine, and there is no switch
+  to bring the defect back: the replay reports `drifted_code`, gives both
+  figures and says so in `limits`. CVA, EPE and PFE are not concerned.
 - A netting set of a portfolio is recorded with the terms of its trades, not
   with the ledger they came from: it cannot be run again, and is refused.
 """
@@ -42,6 +47,11 @@ EVENT_TYPE = "xva.valuation"
 #: The version of ISDA SIMM the runs recorded before a request named one were
 #: computed under. A fact about the past: it does not follow the default.
 FIRST_RECORDED_SIMM_VERSION = "2.8+2512"
+#: The scheme an event names: how the state is drawn and, under initial margin,
+#: that each side has its own amount. A record under initial margin without the
+#: suffix comes from an engine that posted what it received (#824).
+SCHEME = "exact"
+TWO_SIDED_MARGIN = "two-sided margin"
 
 
 def _market_inputs(response: XvaResponse) -> list[MarketInput]:
@@ -65,6 +75,12 @@ def _result(response: XvaResponse) -> XvaResult:
         dva_std_error=response.adjustments.dva.error,
         epe=response.exposure.epe,
         peak_pfe=max(response.exposure.pfe),
+    )
+
+
+def _scheme(response: XvaResponse) -> str:
+    return (
+        SCHEME if response.initial_margin is None else f"{SCHEME}, {TWO_SIDED_MARGIN}"
     )
 
 
@@ -97,7 +113,7 @@ def payload(
             name="hull_white_exposure",
             n_paths=response.paths,
             seed=response.seed,
-            scheme="exact",
+            scheme=_scheme(response),
             device=response.device,
         ),
         market_inputs=_market_inputs(response),
@@ -129,8 +145,28 @@ class XvaReplayResponse(BaseModel):
     #: Where the paths ran: the GPU and the CPU agree to 1e-12, not bit for bit.
     recorded_device: str | None
     replayed_device: str
+    #: What this engine cannot reproduce of the record, in plain terms.
+    limits: list[str]
     recorded_code: valuation_replay.CodeBuild
     current_code: valuation_replay.CodeBuild
+
+
+def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
+    margin = response.initial_margin
+    recorded_scheme = body.get("engine", {}).get("scheme") or ""
+    if (
+        margin is None
+        or TWO_SIDED_MARGIN in recorded_scheme
+        or margin.expected_posted == margin.expected
+    ):
+        return []
+    return [
+        "This run was recorded by an engine that took the margin received for the "
+        "margin posted as well. The netting set holds options, for which ISDA SIMM "
+        "gives two amounts: the recorded DVA was computed under the wrong one and "
+        "cannot be reproduced. CVA, EPE and PFE are under the margin received and "
+        "are not concerned."
+    ]
 
 
 def replay(event: dict[str, Any]) -> XvaReplayResponse:
@@ -184,6 +220,7 @@ def replay(event: dict[str, Any]) -> XvaReplayResponse:
         drifted_inputs=drifted,
         recorded_device=body.get("engine", {}).get("device"),
         replayed_device=response.device,
+        limits=_limits(body, response),
         recorded_code=recorded_code,
         current_code=current_code,
     )

@@ -99,12 +99,17 @@ namespace quantModeling::simm
         return t;
     }
 
-    Margin interest_rate_margin(const Sensitivities &s, const MarginTable &table)
+    TwoSidedMargin two_sided_interest_rate_margin(const Sensitivities &s, const MarginTable &table)
     {
         require_finite(s.delta);
         require_finite(s.vega);
         require_finite(s.curvature);
-        return margin_of(table, s);
+        return two_sided_margin_of(table, s);
+    }
+
+    Margin interest_rate_margin(const Sensitivities &s, const MarginTable &table)
+    {
+        return two_sided_interest_rate_margin(s, table).received;
     }
 
     Margin interest_rate_margin(const Sensitivities &s, CurrencyGroup group)

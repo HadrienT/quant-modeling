@@ -1,3 +1,5 @@
+#include "support/xva_book.hpp"
+
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/analytic/swap.hpp"
@@ -643,6 +645,174 @@ namespace quantModeling
         EXPECT_NEAR(small.exposure.pfe_error[20] / large.exposure.pfe_error[20], 2.0, 0.5);
         // Too few paths for two batches: no batch error, and no crash.
         EXPECT_EQ(xva_report(book(m, 12), in).exposure.epe_error, 0.0);
+    }
+
+    // ── #824: whose margin each figure reads ─────────────────────────────────
+
+    namespace
+    {
+        namespace xb = test_support::xva_book;
+
+        /// The book of xva_book.hpp, or the counterparty's view of it, with
+        /// SIMM on every path.
+        ExposurePaths option_book(Real side)
+        {
+            static const HullWhiteCurveModel m = xb::model();
+            HullWhiteExposureEngine engine(m);
+            engine.add(xb::swap(m, 0.0, 10.0, true), side);
+            engine.add(Swaption{xb::swap(m, 2.0, 5.0, true, 0.002), 2.0}, 2.0 * side);
+            engine.add(Swaption{xb::swap(m, 3.0, 4.0, false, -0.001), 3.0}, -0.5 * side);
+            ExposureSimulationSettings s;
+            s.paths = 3000;
+            s.seed = 824;
+            s.keep_cashflows = true;
+            s.simm = true;
+            s.grid.margin_period_of_risk = kTenDays;
+            return engine.simulate(s);
+        }
+
+        std::vector<sa_ccr::Trade> option_book_trades()
+        {
+            const HullWhiteCurveModel m = xb::model();
+            return {xb::regulatory(m, xb::swap(m, 0.0, 10.0, true), 0.0, 1.0),
+                    xb::regulatory(m, xb::swap(m, 2.0, 5.0, true, 0.002), 2.0, 2.0),
+                    xb::regulatory(m, xb::swap(m, 3.0, 4.0, false, -0.001), 3.0, -0.5)};
+        }
+
+        XvaInputs option_book_inputs(XvaInputs::MarginModel model, Real wrong_way_b)
+        {
+            XvaInputs in = margined_inputs();
+            in.collateral.cashflows = MarginPeriodCashflows::Withheld;
+            in.collateral_spread = 0.003;
+            in.initial_margin = DimSettings{};
+            in.margin_model = model;
+            in.wrong_way_b = wrong_way_b;
+            in.capital = xb::capital(option_book_trades(), ExposureMethod::SaCcr);
+            in.capital->margin = xb::agreement(*in.csa);
+            in.cost_of_capital = 0.12;
+            return in;
+        }
+    } // namespace
+
+    TEST(XvaReport, EachFigureReadsItsOwnSideOfTheMargin)
+    {
+        // Take a fifth off one side and see what moves: CVA, EE, PFE, the trades'
+        // shares and KVA read the margin received; DVA, ENE and MVA the
+        // margin posted; FCA, FBA and ColVA neither.
+        const ExposurePaths paths = option_book(1.0);
+        ExposurePaths less_posted = paths, less_received = paths;
+        for (Real &x : less_posted.simm_posted)
+            x *= 0.8;
+        less_posted.simm_today_posted.delta *= 0.8;
+        less_posted.simm_today_posted.vega *= 0.8;
+        less_posted.simm_today_posted.curvature *= 0.8;
+        for (Real &x : less_received.simm)
+            x *= 0.8;
+        less_received.simm_today.delta *= 0.8;
+        less_received.simm_today.vega *= 0.8;
+        less_received.simm_today.curvature *= 0.8;
+        for (const auto model : {XvaInputs::MarginModel::SimmPerPath, XvaInputs::MarginModel::RegressionOnSimm})
+            for (const Real b : {0.0, 1e-6})
+            {
+                SCOPED_TRACE(b + 10.0 * static_cast<int>(model));
+                const XvaInputs in = option_book_inputs(model, b);
+                const XvaReport base = xva_report(paths, in);
+                const XvaReport posted = xva_report(less_posted, in), received = xva_report(less_received, in);
+
+                // The margin posted moved.
+                EXPECT_NEAR(posted.mva, 0.8 * base.mva, 1e-9 * std::abs(base.mva));
+                EXPECT_NEAR(posted.mva_error, 0.8 * base.mva_error, 1e-9 * base.mva_error);
+                EXPECT_GT(posted.dva.value, 1.1 * base.dva.value);
+                EXPECT_NEAR(posted.initial_margin_posted_today, 0.8 * base.initial_margin_posted_today, 1e-6);
+                EXPECT_EQ(posted.initial_margin_today, base.initial_margin_today);
+                EXPECT_EQ(posted.expected_initial_margin, base.expected_initial_margin);
+                EXPECT_EQ(posted.cva.value, base.cva.value);
+                EXPECT_EQ(posted.cva_independent.value, base.cva_independent.value);
+                EXPECT_EQ(posted.cva_unilateral, base.cva_unilateral);
+                EXPECT_EQ(posted.exposure.ee, base.exposure.ee);
+                EXPECT_EQ(posted.exposure.pfe, base.exposure.pfe);
+                EXPECT_EQ(posted.kva, base.kva);
+                for (std::size_t j = 0; j < base.contributions.size(); ++j)
+                {
+                    EXPECT_EQ(posted.contributions[j].standalone_cva, base.contributions[j].standalone_cva);
+                    EXPECT_EQ(posted.contributions[j].incremental_cva, base.contributions[j].incremental_cva);
+                }
+
+                // The margin received moved.
+                EXPECT_LT(received.cva.value, 1.1 * base.cva.value);
+                EXPECT_LT(received.kva, base.kva);
+                EXPECT_NEAR(received.initial_margin_today, 0.8 * base.initial_margin_today, 1e-6);
+                EXPECT_EQ(received.initial_margin_posted_today, base.initial_margin_posted_today);
+                EXPECT_NEAR(received.mva, base.mva, 1e-12 * std::abs(base.mva));
+                EXPECT_NEAR(received.dva.value, base.dva.value, 1e-9 * base.dva.value);
+                for (std::size_t r = 0; r < base.exposure.ene.size(); ++r)
+                    EXPECT_NEAR(received.exposure.ene[r], base.exposure.ene[r], 1e-6) << r;
+
+                for (const XvaReport *other : {&posted, &received})
+                {
+                    EXPECT_EQ(other->fca, base.fca);
+                    EXPECT_EQ(other->fba, base.fba);
+                    EXPECT_EQ(other->colva, base.colva);
+                }
+            }
+    }
+
+    TEST(XvaReport, TheMarginPostedIsWhatTheCounterpartysReportReceives)
+    {
+        // The same trades from the other side of the table, the two credits
+        // exchanged: our DVA is their CVA, our margin posted the one they
+        // receive (Gregory, The xVA Challenge, on the symmetry of bilateral
+        // CVA). With one figure for both sides this holds for swaps alone.
+        const ExposurePaths ours = option_book(1.0), theirs = option_book(-1.0);
+        for (const auto model : {XvaInputs::MarginModel::SimmPerPath, XvaInputs::MarginModel::RegressionOnSimm})
+        {
+            XvaInputs in = option_book_inputs(model, 0.0);
+            in.capital.reset();
+            XvaInputs mirrored = in;
+            std::swap(mirrored.counterparty, mirrored.own);
+            std::swap(mirrored.lgd_counterparty, mirrored.lgd_own);
+            const XvaReport a = xva_report(ours, in), b = xva_report(theirs, mirrored);
+            // Long options on balance: 884,880 received, 850,349 posted.
+            EXPECT_GT(a.initial_margin_today, 1.03 * a.initial_margin_posted_today);
+            EXPECT_NEAR(a.initial_margin_posted_today, b.initial_margin_today, 1e-9 * b.initial_margin_today);
+            EXPECT_NEAR(a.initial_margin_today, b.initial_margin_posted_today, 1e-9 * a.initial_margin_today);
+            for (std::size_t r = 0; r < a.exposure.times.size(); ++r)
+            {
+                EXPECT_NEAR(a.expected_initial_margin_posted[r], b.expected_initial_margin[r],
+                            1e-9 * a.initial_margin_today);
+                EXPECT_NEAR(a.expected_initial_margin_posted_error[r], b.expected_initial_margin_error[r],
+                            1e-9 * a.initial_margin_today);
+            }
+            EXPECT_GT(a.dva.value, 0.0);
+            EXPECT_NEAR(a.dva.value, -b.cva.value, 1e-6 * a.dva.value);
+            EXPECT_NEAR(a.cva.value, -b.dva.value, 1e-6 * b.dva.value);
+        }
+        // The MVA is the funding of the margin posted, date by date.
+        const XvaInputs in = option_book_inputs(XvaInputs::MarginModel::SimmPerPath, 0.0);
+        const XvaReport r = xva_report(ours, in);
+        const std::vector<Real> weights =
+            running_cost_weights(r.exposure.times, in.counterparty, in.own, in.initial_margin_spread);
+        Real cost = 0.0;
+        for (std::size_t i = 0; i < weights.size(); ++i)
+        {
+            const auto at = std::lower_bound(ours.times.begin(), ours.times.end(), r.exposure.times[i] - 1e-12);
+            const Real discount = ours.discount[static_cast<std::size_t>(at - ours.times.begin())];
+            cost += weights[i] * discount * r.expected_initial_margin_posted[i];
+        }
+        EXPECT_NEAR(r.mva, cost, 1e-12 * std::abs(cost));
+        // Swaps alone: one amount both ways, to the bit.
+        const HullWhiteCurveModel m = xb::model();
+        HullWhiteExposureEngine linear(m);
+        linear.add(xb::swap(m, 0.0, 10.0, true));
+        ExposureSimulationSettings s;
+        s.paths = 500;
+        s.simm = s.keep_cashflows = true;
+        s.grid.margin_period_of_risk = kTenDays;
+        XvaInputs swaps = in;
+        swaps.capital.reset();
+        const XvaReport one = xva_report(linear.simulate(s), swaps);
+        EXPECT_EQ(one.initial_margin_posted_today, one.initial_margin_today);
+        EXPECT_EQ(one.expected_initial_margin_posted, one.expected_initial_margin);
     }
 
     // ── Lot X5b: the margin from SIMM ────────────────────────────────────────
