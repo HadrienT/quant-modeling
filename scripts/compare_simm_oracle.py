@@ -23,7 +23,8 @@ add-on factor, which this library refuses, are left out and counted.
 
 --fixture writes the sample of its portfolios that tests/testSimmPortfolio.cpp
 reads, with its margins: the first portfolio of each of its features, and its
-ten smallest mixed ones. The choice does not look at the figures.
+ten smallest mixed ones, those refused left out. The choice does not look at
+the figures.
 
 Exits 1 when a figure differs by more than the tolerance, relative to the
 largest of the two and to one cent. A figure left over from terms that cancel

@@ -241,10 +241,11 @@ Acceptance:
    that cancel, off by at most 2e-6 USD. No disagreement: no bug on either side,
    no passage read two ways. Not shown by it: the passages both read alike without
    the text settling them (section 5), and the refusals, not compared.*
-   **In the CI**: 128 of its portfolios with their margins on both sides
+   **In the CI**: 127 of its portfolios with their margins on both sides
    (`tests/data/simm_oracle/`, synthetic, written by `--fixture`): the first of each
    of its features and its ten smallest mixed ones, chosen without looking at the
-   figures. Its code is in the repository quant-research,
+   figures. One feature is not there, the notional add-on alone: its two
+   portfolios are the two refused. Its code is in the repository quant-research,
    `studies/simm-backtest/oracle/`.
 5. The per-path SIMM keeps its numbers on the CPU, and the card's stays the
    CPU's within the tolerances of WP 23. *Done: the margins
