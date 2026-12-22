@@ -385,8 +385,10 @@ namespace quantModeling::frtb
                     b.s = std::max(std::min(b.s, b.k), -b.k);
                 sum = across_buckets(out.buckets, gamma);
             }
-            // The text states no floor here: it guards the rounding of a sum
-            // that the alternative S_b makes non-negative.
+            // The text states no floor here, and one is needed: the prescribed
+            // correlations between buckets are not positive semi-definite (credit
+            // in Basel, equity and credit in the high scenario), so the sum can
+            // stay negative with the alternative S_b (WP 37, "Readings").
             out.value = std::sqrt(std::max(sum, 0.0));
             return out;
         }

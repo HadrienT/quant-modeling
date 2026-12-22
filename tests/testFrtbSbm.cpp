@@ -408,6 +408,26 @@ namespace quantModeling
         EXPECT_NEAR(d.value, std::sqrt(a2 + b2 - 2.0 * 0.1125 * std::sqrt(a2 * b2)), 1e-8);
     }
 
+    TEST(FrtbDelta, TheAlternativeSumCanStayNegative)
+    {
+        // Two index buckets long 2 each against the ten sector buckets short 1
+        // each, one name per bucket, so that K_b = |S_b| and the alternative S_b
+        // changes nothing. High scenario: 0.1875 between sectors, 0.9375 between
+        // the indices, 0.5625 across. The text gives no value: 0 is taken.
+        std::vector<Sensitivity> s;
+        for (const EquityBucket &b : basel.equity.buckets)
+            if (!b.other_sector)
+                s.push_back(equity(b.id, "X", (b.index ? 2.0 : -1.0) / b.spot_risk_weight));
+        const Capital k = capital(basel, "EUR", s, {});
+        const Real high = 10.0 + 8.0 + 90.0 * 0.1875 + 8.0 * 0.9375 - 40.0 * 2.0 * 0.5625;
+        ASSERT_NEAR(high, -2.625, 1e-12);
+        EXPECT_EQ(k.of(Scenario::High).of(RiskClass::Equity).delta.value, 0.0);
+        EXPECT_TRUE(k.of(Scenario::High).of(RiskClass::Equity).delta.alternative_s);
+        // The low scenario is the one that binds, and it is positive.
+        EXPECT_EQ(k.binding, Scenario::Low);
+        EXPECT_NEAR(k.requirement, std::sqrt(10.0 + 8.0 + 90.0 * 0.1125 + 8.0 * 0.5625 - 40.0 * 2.0 * 0.3375), 1e-12);
+    }
+
     TEST(FrtbVega, MaturitiesNamesAndWeights)
     {
         const Real half = std::exp(-0.01 * (1.0 - 0.5) / 0.5); // MAR21.93
