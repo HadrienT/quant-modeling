@@ -266,7 +266,7 @@ their tests. The margin stays here. What the protocol fixes, in short:
 - **Netting sets.** Eleven, rebuilt every day: 2y and 10y swaps, a seasoned swap
   book, a 2s10s steepener, a 2s5s10s butterfly, a dollar and euro book, a EUR/USD
   forward, and on the S&P 500 a hedged straddle, a skew position, a calendar
-  spread and a book of thirty options. The hedged ones are where SIMM should do
+  spread and a book of twenty-five options. The hedged ones are where SIMM should do
   badly: it nets equity vega across strikes and expiries (§10c), and the
   butterfly rests on three correlations.
 - **Both sides of each.** The margin collected covers a rise in value to us, the
@@ -287,7 +287,7 @@ their tests. The margin stays here. What the protocol fixes, in short:
   December 2026. The main reading takes the one of each date, whose calibration
   ended before it; today's version on every date is in sample, and second. The
   library lacks nine of them, and the equity and FX tables of 2.8+2512.
-- **Data**: what the database holds, about 1,750 dates per book. Dollar swaps are
+- **Data**: what the database holds, 1,668 to 1,752 dates per book. Dollar swaps are
   there since 2024-09-30 only: Treasury yields stand in for them, at the cost of
   4 to 5 bp of standard deviation over ten days against moves of 11 to 15.
 
