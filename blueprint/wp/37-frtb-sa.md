@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-22). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lots 2 to 5 (§8) remain; the issue is #816. |
+| **Status** | *In progress* (2026-12-22). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lots 3 to 5 (§8) remain; the issue is #816. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -16,7 +16,7 @@ In: the sensitivities-based method (SBM) from **given** net sensitivities and cu
 
 Out, and refused by name (`risk_class_from_name`): credit spread risk of securitisations (`CSR_SEC_NON_CTP`, `CSR_SEC_CTP`), the default risk charge (`DRC`, MAR22) and the residual risk add-on (`RRAO`, MAR23). The result is therefore a part of the standardised approach, never the whole of it.
 
-Also out: computing the sensitivities and assigning them to the prescribed tenors (lot 2; a tenor that is not prescribed is refused); look-through of indices and funds (MAR21.31 to 21.36, Art. 325i and 325j); the multiplier of Art. 495v; any API route or page.
+Also out: computing the sensitivities and assigning them to the prescribed tenors (lot 2, §10; the aggregation refuses a tenor that is not prescribed); look-through of indices and funds (MAR21.31 to 21.36, Art. 325i and 325j); the multiplier of Art. 495v; any API route or page.
 
 | Piece | Where |
 |---|---|
@@ -163,7 +163,7 @@ What this does not show: the medium and low scenarios (not published), any sensi
 ## 8. Lots
 
 1. **SBM from given sensitivities.** Delivered.
-2. **Sensitivities from trades**: the definitions of MAR21.15 to 21.26 and Art. 325r to 325t on the library's pricers, the assignment to the prescribed tenors, the curvature shocks (`curvature_loss` and `curvature_risk_weight` are there for it). Checked on the EBA's instruments, whose sensitivities are published.
+2. **Sensitivities from trades.** Delivered, §10.
 3. **Default risk charge** (MAR22; Art. 325v to 325ad), non-securitisations first.
 4. **Residual risk add-on** (MAR23; Art. 325u), the two securitisation classes, look-through of indices and funds.
 5. **UK and US rule sets**, as data; then the route, the page and the audit event.
@@ -178,3 +178,189 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | Second implementation within $10^{-12}$ of the gross size on thousands of portfolios | met |
 | Each EBA row at the median or with a written cause; no parameter tuned | met, except that three pairs of rows (N087/N088, C080/C081, F022/F023) and N103/N104 have a cause located but not reproduced |
 | Refusals name what is missing: a class, a tenor, a currency outside ISO 4217, a field without a meaning for the class, a charge that overflows, a call without a rule set or a reporting currency | met |
+
+| Lot 2 | |
+|---|---|
+| The adjoint equals central differences on every kind of trade, through the calibration of a CDS curve included | met (`tests/testTradeRisks.cpp`) |
+| The values are those of the library's own pricers | met |
+| The capital code prices nothing; the pricing code knows no regulation | met: `frtb_sensitivities` receives derivatives and a revaluation function, `trade_risks` includes nothing of `risk/regulatory/` |
+| Each comparable instrument in the banks' central half, 1 % beyond included, or with a written cause | met for 68 portfolios of 77; of the 9 others, two (2003, 3010) have a cause not found or found in part |
+
+## 10. Lot 2: sensitivities from the trades
+
+### Design
+
+| Piece | Where |
+|---|---|
+| Derivatives of a value in its market inputs, shocks | `include/quantModeling/risk/market_factors.hpp` |
+| Trades, market, value, adjoint risks, bumped risks | `risk/trade_risks.hpp`, `src/risk/trade_risks.cpp` |
+| Formulas of the legs, shared by the pricers (`double`) and the tape (`aad::Number`) | `src/engines/analytic/linear_legs.hpp` |
+| Regulatory definitions, tenors, curvature | `risk/regulatory/frtb_sensitivities.hpp` |
+| Bindings `trade_risks`, `frtb_trade_sensitivities` | `bindings/python/bind_trade_risks.cpp` |
+| EBA trades and comparison | `api/tests/frtb_eba_trades.py`, `api/tests/test_frtb_trades.py`, `api/tests/data/frtb_eba_trades_2025.json` |
+
+One backward sweep gives every derivative of a trade. Two places need more than a tape:
+
+- **CDS.** The hazards $h$ solve $F(h, s, r) = 0$ (each quote worth zero). With $\lambda$ from $F_h^\top \lambda = V_h$, the derivatives of $V$ in the quotes and the rates are those of $V - \lambda \cdot F$ at constant $h$: no bump of the calibration.
+- **American options.** Price and delta come from the ALO representation; the derivatives in the rate, the carry and the volatility are central differences of that price (step $10^{-4}$), put on the tape as partials.
+
+Not covered: Bermudans, callables, barriers, anything path-dependent. A trade outside the list is refused.
+
+### Definitions
+
+| Sensitivity | Prescribed | Computed |
+|---|---|---|
+| Rates, credit spreads, repo rates | $[V(x + 1\,bp) - V(x)] / 0.0001$ (Art. 325r) | $\partial V / \partial x$ |
+| Equity spot, foreign exchange | $[V(1.01x) - V(x)] / 0.01$ | $x\, \partial V / \partial x$ |
+| Vega | (Art. 325s) | $\sigma\, \partial V / \partial \sigma$ |
+| Curvature | full revaluation at $\pm RW$ (Art. 325g) | the same |
+
+MAR21.16 FAQ 1 accepts a formulation very close to the prescribed one; the two differ by the convexity over the shift (0.4 % on an at-the-money two-year swaption, less elsewhere). A maturity is shared linearly between the two tenors around it, or goes to the end tenor (Art. 325l). Curvature: one parallel shift per currency, per issuer, per equity, per foreign currency, none for repo; only for trades with optionality.
+
+### Which of the 105 instruments
+
+| | Instruments | What is missing |
+|---|---|---|
+| **Compared (54)** | shares, futures, American options 102 to 110, 112 to 114, 117; swaps and swaptions 201 to 204, 218, 219, 224; bonds 207, 212, 213, 215; foreign exchange 301 to 308, 310; CDS 501 to 516, 518, 524, 526, 528, 529 | |
+| Priceable, not the data (18) | 101; 115, 116; 309; 311; 209, 210, 211, 214, 517, 519 to 523, 525, 527; 221 | index level; level and dividend of Aviva; Australian curve; real curve; coupons, and issuer curves to infer them; EURIBOR basis |
+| Nothing to compare (1) | 111 | worth 0 to 32 USD on the day |
+| A small addition (7) | 220; 401 to 405; 205 | resetting notional and a basis curve; a commodity forward and option, with gold and Brent prices; caps and floors on a note, with their volatilities |
+| Out of scope (25) | 118 to 121; 206, 208, 222, 223; 216, 217, 531 to 534; 530; 601 to 610 | look-through of indices (lot 4) and their surfaces; inflation; callable bonds; option on a CDS index; tranches (lot 4) |
+
+No data was added for this lot: the database of `data-ingest` and the EBA's documents, read only.
+
+### Inputs
+
+The trades are booked on 30 January 2025, the banks' charges are of 13 June 2025, their present values are averages over 2 to 13 June.
+
+- **Observed**: ECB rates and AAA government curve, SOFR swaps, SONIA and gilts, Japanese government bonds, closing prices.
+- **Solved from the banks' median present value**: implied volatilities, one spread per issuer, the level of dividend-adjusted share prices. The present value of these trades is thus not a result, and the comparison is of sensitivities and capital only. It is demanding on the definitions, tenors, buckets, curvature and aggregation, not on the level of a spread.
+- **Assumed**: recovery of 40 %, 25 % for Mexico, Brazil and Turkey; the euro government curve in place of EURIBOR and of the krone curve; coupons 0, 5.5, 4.25 and 0.875 % (the first three are the eighth nearest to what the present values imply); no dividend on Bayer before December.
+- **Expiries.** The annex we hold is that of 2026 and says "September Year T". The published repo sensitivity over that of the spot gives seven days from 13 June (107: 4,581 / 238,898 = 7 / 365), and the EBA's report speaks of options expiring near the submission date: June 2025 is used. An inference.
+
+Some inputs were corrected after a first comparison, each on evidence other than the charge: Stellantis is a consumer goods issuer (bucket 5), as Volkswagen among the credit buckets; a CDS quote accrues ACT/360; spreads are quoted on eleven tenors, not on the five prescribed ones (it matters beyond ten years); the options in the money (109, 114, 305, 306) take the volatility of the same underlying's other option, because 13,000 EUR of difference on the forward 301 is worth 1.2 points of volatility on 306; the future on Barclays counts from its booked price, since the FX sensitivity the banks publish is that gain (2,817 EUR, ours to the unit); 204 is published in euros, not in pounds.
+
+### Results
+
+77 portfolios, the 54 instruments alone and 23 combinations of them. 54 charges are in the banks' central half, 68 with 1 % beyond its ends, 42 within 1 % of the median. The EBA's report itself calls a dispersion of 1 % homogeneous for a sensitivity (paragraph 58).
+
+**Two groups of banks.** For a portfolio in dollars or pounds, some banks add the foreign exchange risk of its value against their euro and some do not (paragraph 60 on 2013: 13 of 41 leave it out). The second figure below adds it. The two quartiles are usually these two figures: 5001 is published at 21,390 and 25,186, ours are 21,383 and 25,040.
+
+The 9 gaps:
+
+| Portfolio | Ours | Median | Cause |
+|---|---|---|---|
+| 2001, 2204, 2205 | 345,337, 352,632, 0 | 312,369, 384,751, 35,180 | Swap 201. All 42 banks report a rate sensitivity 10.7 % smaller than that of 219, which the 2026 annex words as the opposite swap; the terms of 2025 must differ. With the published sensitivity ours are 304,686, 386,164 and 40,651. But 2207, which holds 201 too, agrees only with the annex's terms (477,392 against 476,895): not resolved |
+| 1012 | 25,362 | 20,841 | Put one week from expiry and 1.3 % from its strike. With the listed strike 24 in place of 24.22: 23,406 |
+| 1104 | 44,515 | 42,496 | Difference of two positions, 2 % of either; both are in the central half |
+| 2003 | 35,003 | 33,683 | Within the range. Cause not found; the present value differs too |
+| 3007 | 593,630 | 528,765 | A volatility 0.7 point lower gives the upper quartile; ours is solved over a window in which the pound was 0.6 % higher |
+| 3008 | 1,201,614 | 1,232,562 | 1.2 % under the lower quartile; government yields for the yen, one volatility for an option 6 % in the money |
+| 3010 | 238,374 | 250,069 | No krone curve. With the interest rate weights of the CRR before CRR3 for the krone (§7): 242,192, still short |
+
+**Sensitivities.** The EBA publishes them for few instruments. Of the 23 rows with ten banks or more, 20 agree. The others: 505, credit spread 1.2 % under the median, and its foreign exchange risk, equal to the median if read in euros; 306, upward curvature 142,145 against 115,625, within the range, a flat volatility under a 10.6 % move (not explained further).
+
+<details><summary>All the charges</summary>
+
+| Portfolio | Currency | Ours (without / with FX of the value) | Lower quartile | Median | Upper quartile | |
+|---|---|---|---|---|---|---|
+| 1002 | EUR | 82,429 | 82,405 | 82,440 | 82,476 | |
+| 1003 | EUR | 82,505 | 82,455 | 82,528 | 82,540 | |
+| 1004 | EUR | 25,458 | 25,464 | 25,527 | 25,563 | |
+| 1005 | EUR | 1,709,281 | 1,709,095 | 1,709,484 | 1,711,998 | |
+| 1006 | GBP | 15,981 / 16,235 | 15,976 | 16,080 | 16,371 | |
+| 1007 | EUR | 119,486 | 119,101 | 119,484 | 119,508 | |
+| 1008 | EUR | 79,285 | 79,167 | 79,283 | 79,304 | |
+| 1009 | EUR | 82,456 | 82,057 | 82,367 | 82,460 | |
+| 1010 | EUR | 100,900 | 99,919 | 101,323 | 101,604 | |
+| 1012 | USD | 25,362 / 25,524 | 19,152 | 20,841 | 22,542 | gap |
+| 1013 | EUR | 84,092 | 83,922 | 84,869 | 85,407 | |
+| 1014 | EUR | 128,143 | 124,883 | 125,963 | 128,574 | |
+| 1017 | JPY | 113,716,065 / 194,023,682 | 3,042,828 | 113,713,027 | 139,379,249 | |
+| 1101 | EUR | 1,732,003 | 1,731,922 | 1,732,427 | 1,735,764 | |
+| 1102 | EUR | 10,228 | 10,088 | 10,418 | 10,916 | |
+| 1104 | EUR | 44,515 | 39,774 | 42,496 | 43,649 | gap |
+| 1106 | EUR | 48,586 | 48,467 | 48,670 | 49,286 | |
+| 1107 | EUR | 171,113 | 170,785 | 171,094 | 174,214 | |
+| 1110 | EUR | 81,599 | 81,609 | 81,630 | 82,249 | |
+| 2001 | EUR | 345,337 | 308,761 | 312,369 | 316,423 | gap |
+| 2002 | EUR | 500,119 | 494,561 | 497,257 | 506,201 | |
+| 2003 | USD | 35,003 / 37,760 | 32,823 | 33,683 | 34,410 | gap |
+| 2004 | EUR | 164,032 | 157,369 | 163,000 | 173,124 | |
+| 2007 | EUR | 59,214 | 58,019 | 59,115 | 59,316 | |
+| 2012 | EUR | 74,462 | 73,454 | 74,550 | 75,001 | |
+| 2013 | GBP | 76,570 / 182,650 | 76,109 | 79,989 | 181,646 | |
+| 2015 | USD | 56,965 / 146,850 | 57,018 | 59,299 | 144,449 | |
+| 2018 | EUR | 666,609 | 658,678 | 661,460 | 670,512 | |
+| 2019 | EUR | 345,337 | 339,306 | 341,131 | 347,491 | |
+| 2024 | EUR | 265,259 | 252,987 | 260,924 | 281,986 | |
+| 2204 | EUR | 352,632 | 382,433 | 384,751 | 387,007 | gap |
+| 2205 | EUR | 0 | 34,713 | 35,180 | 35,928 | gap |
+| 2206 | EUR | 1,010,931 | 994,047 | 999,539 | 1,017,278 | |
+| 2207 | EUR | 477,392 | 471,205 | 476,895 | 492,954 | |
+| 2209 | USD | 24,016 / 111,145 | 26,212 | 28,695 | 112,808 | |
+| 3001 | EUR | 932,090 | 929,474 | 931,482 | 933,507 | |
+| 3002 | EUR | 1,258,433 | 1,260,185 | 1,262,985 | 1,265,883 | |
+| 3003 | EUR | 921,352 | 919,076 | 921,352 | 932,608 | |
+| 3004 | EUR | 911,914 | 903,530 | 929,401 | 947,912 | |
+| 3005 | EUR | 914,624 | 910,698 | 926,418 | 944,882 | |
+| 3006 | EUR | 1,161,374 | 1,129,407 | 1,139,193 | 1,169,376 | |
+| 3007 | EUR | 593,630 | 498,835 | 528,765 | 563,082 | gap |
+| 3008 | EUR | 1,201,614 | 1,216,502 | 1,232,562 | 1,247,016 | gap |
+| 3010 | EUR | 238,374 | 245,134 | 250,069 | 254,235 | gap |
+| 3301 | EUR | 1,178,571 | 1,179,706 | 1,180,825 | 1,185,307 | |
+| 3302 | EUR | 581,487 | 542,125 | 570,331 | 598,391 | |
+| 3303 | EUR | 807,664 | 803,317 | 821,655 | 845,267 | |
+| 3304 | EUR | 1,565,976 | 1,563,610 | 1,584,289 | 1,612,520 | |
+| 5001 | USD | 21,383 / 25,040 | 21,390 | 23,865 | 25,186 | |
+| 5002 | USD | 20,864 / 23,510 | 21,079 | 23,354 | 23,713 | |
+| 5003 | USD | 21,249 / 24,647 | 21,282 | 23,348 | 24,832 | |
+| 5004 | USD | 19,768 / 19,858 | 19,929 | 20,294 | 20,416 | |
+| 5005 | USD | 77,601 / 79,150 | 78,547 | 79,794 | 80,589 | |
+| 5006 | USD | 21,542 / 25,508 | 21,565 | 24,703 | 25,662 | |
+| 5007 | EUR | 84,039 | 84,136 | 84,490 | 85,196 | |
+| 5008 | EUR | 48,742 | 48,624 | 48,791 | 49,112 | |
+| 5009 | EUR | 212,324 | 212,680 | 213,499 | 215,010 | |
+| 5010 | EUR | 122,102 | 121,915 | 122,303 | 123,146 | |
+| 5011 | EUR | 85,305 | 85,394 | 85,693 | 86,363 | |
+| 5012 | EUR | 127,071 | 127,311 | 127,858 | 128,760 | |
+| 5013 | USD | 62,366 / 65,607 | 62,502 | 63,021 | 65,730 | |
+| 5014 | EUR | 130,259 | 130,343 | 130,547 | 131,281 | |
+| 5015 | EUR | 129,700 | 129,584 | 130,105 | 130,918 | |
+| 5016 | EUR | 121,708 | 122,259 | 122,932 | 123,402 | |
+| 5018 | USD | 72,636 / 80,054 | 73,878 | 79,337 | 81,687 | |
+| 5024 | USD | 63,800 / 72,210 | 64,136 | 71,388 | 74,076 | |
+| 5026 | USD | 81,832 / 93,132 | 82,358 | 92,560 | 97,844 | |
+| 5028 | USD | 87,963 / 94,184 | 88,755 | 94,267 | 96,472 | |
+| 5029 | EUR | 638,375 | 582,431 | 611,700 | 686,806 | |
+| 5501 | USD | 30,876 / 33,782 | 30,953 | 32,758 | 33,911 | |
+| 5502 | USD | 91,966 / 93,425 | 93,073 | 93,810 | 96,428 | |
+| 5503 | EUR | 57,452 | 55,207 | 57,139 | 57,224 | |
+| 5504 | USD | 1,541 / 4,849 | 2,324 | 4,299 | 4,864 | |
+| 5505 | EUR | 144,946 | 139,177 | 144,056 | 144,807 | |
+| 5506 | EUR | 218,355 | 217,521 | 223,808 | 229,744 | |
+| 5513 | USD | 293 / 861 | 329 | 803 | 902 | |
+| 5520 | USD | 188,376 / 214,307 | 188,995 | 210,521 | 222,403 | |
+
+</details>
+
+### Cost
+
+Median of 30 runs from Python, one thread, on a machine loaded by other builds: orders of magnitude. The conversion of the dictionaries is included and dominates the linear trades.
+
+| Trade | Inputs | Adjoint | Bumps (two values per input) | Sensitivities, tenors and curvature |
+|---|---|---|---|---|
+| Swap (201) | 11 | 0.04 ms | 0.09 ms | 0.05 ms |
+| Swaption (202) | 12 | 0.04 ms | 0.10 ms | 0.07 ms |
+| Bond with spread (213) | 15 | 0.04 ms | 0.12 ms | 0.05 ms |
+| FX option (306) | 28 | 0.04 ms | 0.25 ms | 0.11 ms |
+| American option (110) | 14 | 1.3 ms | 1.3 ms | 1.3 ms |
+| CDS (501) | 26 | 9.7 ms | 357 ms | 11.6 ms |
+
+The adjoint is 2 to 6 times faster on the closed forms and 37 times on a CDS, whose curve every bump calibrates again; it gains nothing on an American option, whose rate, carry and volatility are differenced inside. The tape is the thread's and is kept between trades: allocating a new one took 0.17 ms, four times the rest.
+
+### Open
+
+- The two readings of a value in a foreign currency need a choice per bank; ours is the caller's, through `reporting_currency`.
+- One spread per issuer and one volatility per option: no smile in the curvature.
+- Index and fund look-through, and the inflation and basis curves, stay out.
