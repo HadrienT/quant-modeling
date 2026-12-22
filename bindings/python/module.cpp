@@ -11,6 +11,7 @@ PYBIND11_MODULE(quantmodeling, m)
     register_market(m);
     register_xva(m);
     register_frtb(m);
+    register_trade_risks(m);
     register_scripting(m);
     register_book(m);
 }
