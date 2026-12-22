@@ -30,6 +30,7 @@ from api.app import (
     xva,
     xva_fx,
     xva_record,
+    xva_schemas,
 )
 from api.app import replay as valuation_replay
 from api.app.audit.store import set_store_for_testing
@@ -1023,11 +1024,17 @@ def test_the_simm_version_is_named_in_the_result_and_kept_for_the_replay(store):
     library's and moves only when the maintainer moves it; an xVA recorded
     under a version is replayed under it."""
     csa = {"cashflows": "withheld", "initial_margin": True}
-    before = run(csa=csa, borrowing_spread=0.005)["initial_margin"]
+    older = run(csa=csa, borrowing_spread=0.005)
+    before = older["initial_margin"]
     assert before["simm_today"]["version"] == "2.8+2512"
     newer = run(csa=csa, borrowing_spread=0.005, simm_version="2.9+2606")
     margin = newer["initial_margin"]
     assert margin["simm_today"]["version"] == "2.9+2606"
+    # The text beside the figures names the version of the figures.
+    for body, version in ((older, "2.8+2512"), (newer, "2.9+2606")):
+        text = str(body["methodology"])
+        assert f"methodology version {version}," in text
+        assert text.count("methodology version") == 1
     # Lower risk weights at the long end (49 bp at 10y against 60).
     assert 0.75 < margin["today"] / before["today"] < 0.9
     assert store["events"][-1][1].request["simm_version"] == "2.9+2606"
@@ -1042,13 +1049,15 @@ def test_the_simm_version_is_named_in_the_result_and_kept_for_the_replay(store):
     result = xva_record.replay(event)
     assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
     # A run recorded before versions were named was computed under 2.8+2512,
-    # whatever the default is today.
+    # whatever the default is by then: here, another one.
     event = _recorded(store, csa=csa, borrowing_spread=0.005)
     del event["payload"]["request"]["simm_version"]
     seen = []
     with pytest.MonkeyPatch.context() as patch:
         compute = xva.compute
         patch.setattr(xva, "compute", lambda req: seen.append(req) or compute(req))
+        patch.setattr(xva_schemas, "DEFAULT_SIMM_VERSION", "2.9+2606")
+        assert xva_schemas.XvaRequest().simm_version == "2.9+2606"
         result = xva_record.replay(event)
     assert seen[0].simm_version == xva_record.FIRST_RECORDED_SIMM_VERSION == "2.8+2512"
     assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED

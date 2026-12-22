@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-22): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site still shows version 2.8+2512: changing the default is the maintainer's decision, §7 says what it moves. Lot 2 (the back-test per netting set) is specified in §6 and not started. What remains: issue #817 |
+| **Status** | *In progress* (2026-12-22): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site still shows version 2.8+2512: changing the default is the maintainer's decision, section 7 says what it moves. Lot 2 (the back-test per netting set) is specified in section 6 and not started. What remains: issue #817 |
 | **Depends on** | WP 23 (§5.3, §14.10: SIMM of the rates of one currency, on every path; §14.11: the same on the card) |
 | **Unlocks** | an initial margin for netting sets with equity options, FX or two currencies, which the xVA page projects by regression today; the SIMM of a book against its own P&L (lot 2) |
 | **Reference** | ISDA SIMM Methodology, version 2.9+2606 (based on v2.9+2606.4, 07 October 2026), in force since 5 December 2026: <https://www.isda.org/a/ZYxiE/ISDA-SIMM_v2.92606_PUBLIC.pdf>. "§n" in this file is a paragraph of that document, except §1 to §8 of this file, written "section n" |
@@ -28,7 +28,7 @@ whole calculation first.
 | Delta, vega, curvature, concentration, the four product classes, section L of the methodology (add-ons and multipliers) | the same |
 | Parameters per version | `src/risk/simm_parameters/isda-simm-<version>.json`, `scripts/gen_simm_parameters.py`, `risk/simm_parameters.hpp` |
 | SIMM on every path, CPU and card, under the version named | `risk/simm_math.hpp`, `ExposureSimulationSettings::simm_version` |
-| Python | `qm.simm_margin(records, calculation_currency, version)`, `qm.simm_versions()` |
+| Python | `qm.simm_margin(records, calculation_currency, version, side)`, `qm.simm_versions()` |
 
 Out of lot 1: producing the sensitivities of equity, FX and credit trades (the
 input is a list of sensitivities); SIMM of these classes on every path; a page.
@@ -52,7 +52,9 @@ input is a list of sensitivities); SIMM of these classes on every path; a page.
   (`initial_margin.simm_today.version`).
 - **Replay.** The audit record holds the request, so the version. A record
   older than the field is replayed under 2.8+2512 whatever the default is
-  (`xva_record.FIRST_RECORDED_SIMM_VERSION`). The margins of 2.8+2512 are the
+  (`xva_record.FIRST_RECORDED_SIMM_VERSION`; the test replays one while the
+  default is another). The methodology text of a response names the version of
+  that response. The margins of 2.8+2512 are the
   same to the bit as before this lot (80,000 random ones compared, four
   currency groups), and one is pinned in `testSimm.cpp`.
 - A version transcribed for rates only refuses anything else, by name.
@@ -98,13 +100,36 @@ $MS \ge 1$.
 currency* is not a unit here: it removes its own FX delta factor (§19, §28,
 §69) and picks the FX risk weights (§69) and correlations (§72).
 
+**Side.** The amounts are the changes of value to the firm that computes. As
+they stand they give the margin it **collects**; the margin it **posts** is the
+one its counterparty collects, on the same trades with every sensitivity
+negated. Delta, vega and base correlation do not see the sign; the curvature
+does. The holder of a one-month index option with a vega of 100,000 USD a point
+collects 5.92 M and posts 0.56 M. The methodology never says whose margin it
+computes, so `simm_margin` asks for the side and returns it. The terms of
+section L have no sign.
+
 **Input.** Rows of ISDA's Common Risk Interchange Format: `ProductClass,
 RiskType, Qualifier, Bucket, Label1, Label2, Amount, AmountCurrency, AmountUSD`.
-An unknown product class, risk type, bucket, tenor, sub-curve or currency, a
-label or a bucket the risk type does not have, a missing amount in USD, a
-multiplier below 1, an add-on factor with no notional: each is refused, with
-the row. Nothing is ignored except what §28 says to: the calculation
-currency's own FX sensitivity.
+Refused, with the row:
+
+- an unknown product class, risk type, bucket, tenor or sub-curve; a currency
+  that is not an active code of ISO 4217 (CNH is accepted beside them, and ZWL,
+  which §67 names): three other capitals would pass for a high-volatility
+  currency;
+- a label, a bucket or, on a parameter, a product class the risk type does not
+  have;
+- a missing amount in USD; `Amount` and `AmountUSD` of opposite signs, or
+  different when the currency is USD or the row is a pure number;
+- one name in two buckets, delta and vega together (§38 assigns an issuer to
+  one; read the same way for tranches, equities and commodities): opposite
+  positions would not net;
+- a non-qualifying tranche without a group name, or with two (§48, B9);
+- a multiplier below 1; an add-on factor without a notional, and a notional
+  without a factor, which would add nothing.
+
+One thing is ignored, because §28 says to: the calculation currency's own FX
+sensitivity.
 
 ## 5. What the text leaves open
 
@@ -112,7 +137,10 @@ The first list of readings is in commit 85267a11 (A1 to A10 there), before the
 other implementation's own list was opened. It is not a blind list: its author
 had already seen that implementation's portfolio generator and part of its
 script of alternative readings. The *calculation* was committed before any of
-that (c0027b58) and has not changed since, but for the name of one risk type.
+that (c0027b58) and its formulas have not changed since. A review of 22 December
+2026 then wrote a third list from the PDF alone, before opening the code, this
+file or the other implementation; what it found that both had missed is marked
+"review" below.
 
 **Vega amounts.** `simm_margin` takes $\sigma\,\partial V/\partial\sigma$ for
 rates, inflation and credit, and $\partial V/\partial\sigma$ per volatility
@@ -126,6 +154,13 @@ Two outside witnesses, besides the PDF: [CRIF], ISDA's *Risk Data Standards*
 v1.36 (2017, marked "subject to substantive change"), and [ORE], the SIMM of
 the Open Source Risk Engine (master, read 2026-12-22), a third implementation.
 They are evidence of usage, not of the 2.9 text.
+
+**Whose margin** (review; the whole text is silent). Section 4, "Side". Usage is
+not in doubt: [ORE] multiplies the curvature exposures by -1 on the post side.
+On the other implementation's portfolios the two sides differ for 1,351 of 2,984
+small ones (median 21 %) and for all 1,000 mixed ones (median 0.7 %, −92 to
++341 %). SIMM on every path (`exposure_engine.cpp`) copies the margin collected
+into the margin posted: section 7 says which figures that touches.
 
 **Settled by the text or by [CRIF].**
 
@@ -152,15 +187,24 @@ netting set.
 | # | Passage | Reading taken | The other one, and its effect | Recommendation |
 |---|---|---|---|---|
 | B1 | §8b, §16, §48: concentration of non-qualifying credit, "same issuer and seniority" | By tranche (`Qualifier`) | By group (CMBX): small 7 changed, median 30 %, +14.5 to +30.9 %; mixed 186, −2.7 to +2.2 % | Keep: §16 makes the tranche the risk factor, and [ORE] does the same. **Ask ISDA**: the other reading usually asks for more |
-| B2 | CNH, in no list (§33, §67, §80) | As written: high volatility for rates, regular for FX, category 3, apart from CNY | CNH as CNY: small 5 changed, median 42 %, −85.9 to +0.1 %; mixed 335, −66 to +7.9 % | Keep, usually the higher margin. **Ask ISDA** before a real CNH book |
+| B2 | CNH, in no list (§33, §67, §80) | As written: high volatility for rates, regular for FX, category 3, apart from CNY | CNH as CNY: small 5 changed, median 42 %, −85.9 to +0.1 %; mixed 335, −66 to +7.9 %. **[ORE] maps CNH to CNY** in every risk type (`Crif::currencyOverrides`, whose comment asks whether it should), so a dealer may well too: +100,000 of 10y PV01 in CNY against −100,000 in CNH is 9.6 M here and nothing there | Keep, usually the higher margin. **Ask ISDA** before a real CNH book |
 | B3 | §61, §64, §65: commodity bucket 16, zero correlation, not called residual | An ordinary bucket | Added outside the root: small 38 changed, median 8.5 %, −9.2 to +28.6 %; mixed 379, −0.03 to +25.7 % | Keep: only "Residual" is treated apart in §8d; [ORE] does the same |
 | B4 | §10a, §10c: inflation volatility by expiry or by currency | One factor per currency; expiries only set $SF$ | One per expiry: small 4 changed, median 9.2 %, +2.4 to +37.2 %; mixed 152, under 0.12 % | Keep: §10c defines "the inflation vega" as one sum, and no correlation is given; [ORE] does the same in the curvature |
 | B5 | §11a: netting across expiries for rates and credit | The expiry is the factor (§10a); two meet through $\rho^2$ | Netted per currency or issuer: small 116 changed, median 1 %, −93.4 to +12.7 %; mixed 590, −0.7 to +0.3 % | Keep; [ORE] does the same |
-| B6 | §11d: $\theta$ of the credit curvature | $\lvert CVR_{b,k}\rvert$ by vertex, $k$ being issuer and vertex | [ORE] nets an issuer's vertices first: small 4 changed, median 2.2 %, −4.2 to −0.1 %; mixed 87, under 0.003 % | Keep: §11d sums over $k$. In neither list; found by reading [ORE] |
 | B7 | §15, §11b: credit curvature across payment currencies | Factors apart, as for vega | Netted: small 3 changed, −1.0 to +0.1 %; mixed 16, under 0.003 % | Keep |
 | B8 | §36: sub-curve correlation "(to one decimal place)" 97.2 % | 0.972 | 0.9715 or 0.9725: at most 0.8 % | Keep |
-| B9 | §48: a tranche with no group name | A group of its own: 50 % between two such tranches | [ORE] compares the labels, so two blanks are one group, 85 %. Not measured, no portfolio has one | **To decide**: ours is the lower margin for two tranches the same way. Until then, fill `Label2` |
+| B9 | §48: a tranche with no group name | Refused | A group of its own, 50 % with another such tranche, or, as [ORE] compares the labels, one group of all blanks, 85 %: 3.64 M against 4.04 M on two equal tranches (review) | Keep: whoever writes the row knows the group |
 | B10 | `Label2` of credit rows: payment currency (§15), group (§48) | An agreement between the two implementations | [CRIF] of 2017 says "Sec" for a securitisation, blank for non-qualifying; [ORE] reads the group there since SIMM 2.2, as here. A row with "Sec" is refused here | Check against the current CRIF, which is for licensees |
+| B11 | §17, §58: a delta to a volatility index (a VIX future) (review) | Both inputs are accepted: `Risk_EquityVol` in bucket 12, or `Risk_Equity` in bucket 12 at its risk weight of 16 | §17: the index risk "should be treated as equity volatility risk", so the vega. Not measured | Send it as `Risk_EquityVol`; the table has a delta weight for bucket 12, so the other row is not refused |
+| B12 | §10a, §15: credit vega has five expiries, 1y to 10y; index options are mostly under six months (review) | A shorter tenor is refused; the caller maps to 1y | Its own expiry: $SF$ is 1.9 % at one year and 23 % at one month, twelve times the curvature | **Ask ISDA**: the text gives no vertex for the usual credit option |
+| B13 | §11a: $SF$ at the standard tenor the vega is put on, or at the option's true expiry (review) | At the tenor: that is all a row carries | At the true expiry, then spread, as SIMM on every path does: the same at a tenor, less between two, $SF$ being convex. −22 % of the curvature at 45 days, −12 % at 9 months, −11 % at 18 months, −6 % at 4 years (`ThePathsCurvatureIsLowerBetweenTwoTenors`) | Keep here. The per-path engine: #825 |
+| B14 | §73, §11c: is 50 % for "vega and curvature" already the curvature's, or squared like the others (review) | Squared, 25 % | 50 %: small 15 changed, −12 to +2.5 %; mixed at most 0.6 % | Keep: §11c squares every $\rho$; [ORE] does the same |
+
+B6 of the first version said that [ORE] nets an issuer's vertices before taking
+$\lvert CVR\rvert$. It does not: its credit classes take the absolute value row
+by row, as here; only equity, commodity and FX net by name. The review found the
+misreading. One more difference with [ORE]: it accepts a product class multiplier
+under 1.
 
 The input also departs from the 2017 [CRIF] where the methodology has moved
 since: equity has a bucket 12, commodity a bucket 17, USD a Municipal curve.
@@ -174,20 +218,34 @@ Acceptance:
 1. Every parameter with its paragraph, two readings of the PDF equal. *Done.*
 2. A case worked by hand for each risk class and margin type; homogeneity below
    the thresholds, independence of the order and of how rows are split,
-   opposite positions leaving nothing, the sign of a book moving its curvature
-   only. *Done, `tests/testSimmPortfolio.cpp`.*
+   opposite positions leaving nothing, the margin posted equal to the margin
+   collected on the opposite book. *Done, `tests/testSimmPortfolio.cpp`. The
+   review planted 14 faults of one line in the aggregation: 11 passed the first
+   version of these tests. With the
+   cases added since, and with the sample of acceptance 4, each on its own: none
+   does.**
 3. A book of one currency gives the per-path engine's figure under the same
-   version. *Done, to 1e-13, both versions, four currency groups.*
+   version. *Done for the aggregation, given the same vector of curvature, to
+   1e-13, both versions, four currency groups. Not true of the curvature vector
+   itself between two standard tenors: B13. The first version of this file
+   claimed the whole.*
 4. **An independent implementation**, written from the public document by
    someone who has not seen this code, gives the same figures on thousands of
    random portfolios: `scripts/compare_simm_oracle.py`. ISDA's own test cases
-   are for its members. *Done 2026-12-22: its 4,000 portfolios (91,345 rows)
-   and 7,000 drawn by the script (2,000 with seed 38, 5,000 with seed 2026;
-   706,141 rows), 1,397,000 figures, equal to 1e-9 in relative terms, but for
-   four curvature margins under 13 cents left by terms that cancel, off by at
-   most 6e-9 USD. No disagreement: no bug on either side, no passage read two
-   ways. Not shown by it: the passages both read alike without the text
-   settling them (section 5, B1 to B10), and the refusals, not compared.*
+   are for its members. *Done 2026-12-22, on the margin collected and on the
+   margin posted (the other implementation has no side: it is run on the opposite
+   amounts): its 4,000 portfolios, but for two with a notional and no factor,
+   refused here since the review, and 5,000 drawn by the script (seed 38; 595,133
+   rows in all). **491,302 figures that are not zero**, out of 2,285,492 compared,
+   equal to 1e-9 in relative terms, but for seven curvature margins left by terms
+   that cancel, off by at most 2e-6 USD. No disagreement: no bug on either side,
+   no passage read two ways. Not shown by it: the passages both read alike without
+   the text settling them (section 5), and the refusals, not compared.*
+   **In the CI**: 128 of its portfolios with their margins on both sides
+   (`tests/data/simm_oracle/`, synthetic, written by `--fixture`): the first of each
+   of its features and its ten smallest mixed ones, chosen without looking at the
+   figures. Its code is in the repository quant-research,
+   `studies/simm-backtest/oracle/`.
 5. The per-path SIMM keeps its numbers on the CPU, and the card's stays the
    CPU's within the tolerances of WP 23. *Done: the margins
    of the former engine and 80,000 random ones are the same bits on the CPU; the
@@ -284,6 +342,16 @@ are multiplied by 3.5 to 5 but stay small in dollars, with a Monte Carlo
 error of 3 to 12 % of their value. PFE and the incremental CVA of each trade move
 with them. The delta, vega and curvature of the margin today are also shown,
 and fall by 11 to 18 %, 15 % and 14 %.
+
+**The two swaption rows carry a defect older than this lot** (#824, found by the
+review, not fixed here). The engine uses the margin collected for
+the margin posted as well (section 4, "Side"). The sold swaption should post what
+the bought one collects: about 359,854 today where MVA counts 287,910, 20 % too
+little. The bought one should post about 287,910 and counts 359,854, 25 % too
+much. The gap, 71,944, is the curvature, and falls by 14 % with $HVR^{-2}$. MVA
+and DVA of these two rows, and of any netting set with swaptions, are off by an
+amount not measured path by path; the change from one version to the other is
+hardly touched. Netting sets of swaps are not affected.
 
 ## 8. Sources
 

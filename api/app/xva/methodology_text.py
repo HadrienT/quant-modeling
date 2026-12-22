@@ -159,7 +159,7 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "SIMM works from sensitivities): if you give today's actual margin, the "
             "whole profile is scaled to start from it.",
             "When every trade is a swap or a European swaption, the margin is "
-            "instead ISDA SIMM itself (methodology version 2.8+2512, interest rate "
+            "instead ISDA SIMM itself (methodology version {simm_version}, interest rate "
             "risk class), computed in every scenario at every date from the "
             "sensitivities of that scenario: the PV01 at each of the twelve "
             "vertices of the curve, weighted by ISDA's risk weights and aggregated "
@@ -595,14 +595,21 @@ _EQUITY_SECTIONS = [
 
 
 def methodology(
-    two_currencies: bool = False, equity: bool = False
+    simm_version: str, two_currencies: bool = False, equity: bool = False
 ) -> List[MethodologySection]:
+    """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
     )
-    return [MethodologySection(title=t, paragraphs=p) for t, p in sections]
+    return [
+        MethodologySection(
+            title=t,
+            paragraphs=[x.replace("{simm_version}", simm_version) for x in p],
+        )
+        for t, p in sections
+    ]
 
 
 #: The move of the netting set's value the explanations are written for, as a

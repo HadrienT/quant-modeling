@@ -419,7 +419,9 @@ def compute(
         compute_ms=(time.perf_counter() - started) * 1000.0,
         warnings=warnings,
         methodology=methodology(
-            two_currencies=foreign is not None, equity=asset_argument is not None
+            req.simm_version,
+            two_currencies=foreign is not None,
+            equity=asset_argument is not None,
         ),
     )
 

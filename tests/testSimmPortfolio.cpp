@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <limits>
+#include <map>
 #include <random>
 
 // WP 38 lot 1: ISDA SIMM of a whole portfolio, version 2.9+2606. The expected
@@ -27,9 +29,11 @@ namespace quantModeling
             return {product, type, qualifier, bucket, label1, label2, usd, "USD", usd};
         }
 
-        PortfolioMargin margin(const std::vector<CrifRecord> &rows, const std::string &currency = "USD")
+        /// The margin collected, unless said otherwise.
+        PortfolioMargin margin(const std::vector<CrifRecord> &rows, const std::string &currency = "USD",
+                               Side side = Side::Collect)
         {
-            return portfolio_margin(rows, currency, v29);
+            return portfolio_margin(rows, currency, v29, side);
         }
 
         RiskClassMargin risk(const std::vector<CrifRecord> &rows, RiskClass r, ProductClass p,
@@ -43,7 +47,7 @@ namespace quantModeling
         {
             try
             {
-                portfolio_margin(rows, currency, version);
+                portfolio_margin(rows, currency, version, Side::Collect);
             }
             catch (const InvalidInput &e)
             {
@@ -75,15 +79,18 @@ namespace quantModeling
                                                      "3y", "5y", "10y", "15y", "20y", "30y"};
             const std::vector<std::string> credit = {"1y", "2y", "3y", "5y", "10y"};
             const std::vector<std::string> currencies = {"USD", "EUR", "JPY", "BRL", "SEK", "ZAR"};
-            const auto bucket = [&rng](int n, bool residual)
-            {
-                const int b = static_cast<int>(rng() % static_cast<unsigned>(n + (residual ? 1 : 0)));
-                return b == n ? std::string("Residual") : std::to_string(b + 1);
-            };
             std::vector<CrifRecord> rows;
             for (int i = 0; i < 20; ++i)
             {
-                const std::string p = pick(products), name = "N" + std::to_string(rng() % 6);
+                const int id = static_cast<int>(rng() % 40);
+                const std::string p = pick(products), name = "N" + std::to_string(id);
+                // A name keeps its bucket and its group.
+                const auto bucket = [id](int n, bool residual)
+                {
+                    const int b = id % (n + (residual ? 1 : 0));
+                    return b == n ? std::string("Residual") : std::to_string(b + 1);
+                };
+                const std::string group = id % 2 == 0 ? "CMBX" : "ABX";
                 const auto add = [&](const char *type, const std::string &qualifier, const std::string &b,
                                      const std::string &l1, const std::string &l2)
                 { rows.push_back(row(p, type, qualifier, b, l1, l2, scale * 1000.0 * gauss(rng))); };
@@ -95,8 +102,8 @@ namespace quantModeling
                 add("Risk_CreditQ", name, bucket(12, true), pick(credit), pick({"USD", "EUR"}));
                 add("Risk_CreditVol", name, bucket(12, true), pick(credit), pick({"USD", "EUR"}));
                 add("Risk_BaseCorr", pick({"CDX IG", "CDX HY", "iTraxx Main"}), "", "", "");
-                add("Risk_CreditNonQ", name, bucket(2, true), pick(credit), pick({"CMBX", "ABX"}));
-                add("Risk_CreditVolNonQ", name, bucket(2, true), pick(credit), pick({"CMBX", "ABX"}));
+                add("Risk_CreditNonQ", name, bucket(2, true), pick(credit), group);
+                add("Risk_CreditVolNonQ", name, bucket(2, true), pick(credit), group);
                 add("Risk_Equity", name, bucket(12, true), "", "");
                 add("Risk_EquityVol", name, bucket(12, true), pick(tenors), "");
                 add("Risk_Commodity", name, bucket(17, false), "", "");
@@ -294,11 +301,6 @@ namespace quantModeling
         const Real K = std::sqrt(a * a + b * b + c * c + 2.0 * 0.85 * a * b + 2.0 * 0.50 * (a + b) * c);
         EXPECT_NEAR(risk(rows, RiskClass::CreditNonQualifying, ProductClass::Credit).delta,
                     std::sqrt(K * K + d * d + 2.0 * 0.78 * std::min(a + b + c, K) * d), 1e-8);
-        // Without a group, a tranche is its own.
-        std::vector<CrifRecord> alone = {rows[0], rows[1]};
-        alone[0].label2 = alone[1].label2 = "";
-        EXPECT_NEAR(risk(alone, RiskClass::CreditNonQualifying, ProductClass::Credit).delta,
-                    std::sqrt(a * a + b * b + 2.0 * 0.50 * a * b), 1e-8);
     }
 
     TEST(SimmPortfolio, Equity)
@@ -400,6 +402,111 @@ namespace quantModeling
                     2.0 * 0.33 * 4.0 * 1500e6, 1.0);
     }
 
+    // ── Where a correlation or a threshold applies ──────────────────────
+    // One case for each fault a review planted in the aggregation and the
+    // cases above let through (#817).
+
+    TEST(SimmPortfolio, TheBasisStaysOutOfTheConcentrationOfItsCurrency)
+    {
+        // CR = 2 from the 10y; the basis is weighted without it (§7b).
+        const Real big = 4.0 * 220e6;
+        const Real a = 2.0 * 49.0 * big, x = 21.0 * big;
+        EXPECT_NEAR(risk({row("RatesFX", "Risk_IRCurve", "USD", "", "10y", "OIS", big),
+                          row("RatesFX", "Risk_XCcyBasis", "USD", "", "", "", big)},
+                         RiskClass::InterestRate, ProductClass::RatesFx)
+                        .delta,
+                    std::sqrt(a * a + x * x - 2.0 * 0.09 * a * x), 1.0);
+    }
+
+    TEST(SimmPortfolio, RatesVegaConcentrationAndItsFactorBetweenCurrencies)
+    {
+        const Real T = 3800e6; // USD and EUR (§81)
+        const auto of = [](const std::vector<CrifRecord> &rows)
+        { return risk(rows, RiskClass::InterestRate, ProductClass::RatesFx); };
+        // Inflation counts (§10d): 2 T and 2 T make VCR = 2.
+        const Real v = 2.0 * 0.17 * 2.0 * T;
+        EXPECT_NEAR(of({row("RatesFX", "Risk_IRVol", "USD", "", "1y", "", 2.0 * T),
+                        row("RatesFX", "Risk_InflationVol", "USD", "", "1y", "", 2.0 * T)})
+                        .vega,
+                    v * std::sqrt(2.0 + 2.0 * 0.44), 1.0);
+        // g = 1/2 between VCR 2 and 1 (§7d), and γ² in the curvature (§11d).
+        const RiskClassMargin m = of({row("RatesFX", "Risk_IRVol", "USD", "", "1y", "", 4.0 * T),
+                                      row("RatesFX", "Risk_IRVol", "EUR", "", "1y", "", T)});
+        const Real usd = 2.0 * 0.17 * 4.0 * T, eur = 0.17 * T;
+        EXPECT_NEAR(m.vega, std::sqrt(usd * usd + eur * eur + 2.0 * 0.30 * 0.5 * usd * eur), 1.0);
+        const Real c = sf(365.0) * 4.0 * T, d = sf(365.0) * T;
+        EXPECT_NEAR(m.curvature,
+                    (c + d + (q995 * q995 - 1.0) * std::sqrt(c * c + d * d + 2.0 * 0.30 * 0.30 * c * d)) /
+                        (0.80 * 0.80),
+                    1.0);
+    }
+
+    TEST(SimmPortfolio, EquityCurvatureAcrossBucketsAndTheResidualApart)
+    {
+        const auto of = [](const std::vector<CrifRecord> &rows)
+        { return risk(rows, RiskClass::Equity, ProductClass::Equity).curvature; };
+        const Real a = sf(365.0) * 31.0 * vol_scale * 100.0, b = sf(365.0) * 16.0 * vol_scale * 200.0;
+        const CrifRecord apple = row("Equity", "Risk_EquityVol", "AAPL", "8", "1y", "", 100.0);
+        EXPECT_NEAR(of({apple, row("Equity", "Risk_EquityVol", "SPX", "11", "1y", "", 200.0)}),
+                    a + b + (q995 * q995 - 1.0) * std::sqrt(a * a + b * b + 2.0 * 0.33 * 0.33 * a * b), 1e-7);
+        // The residual bucket is charged on its own (§11d): a long there adds
+        // its whole charge, a short takes nothing off.
+        const Real r = sf(365.0) * 44.0 * vol_scale * 60.0;
+        EXPECT_NEAR(of({apple, row("Equity", "Risk_EquityVol", "X", "Residual", "1y", "", 60.0)}),
+                    q995 * q995 * (a + r), 1e-7);
+        EXPECT_NEAR(of({apple, row("Equity", "Risk_EquityVol", "X", "Residual", "1y", "", -60.0)}),
+                    q995 * q995 * a, 1e-7);
+    }
+
+    TEST(SimmPortfolio, ConcentrationBetweenNamesOfABucket)
+    {
+        // Two names of one bucket, VCR 2 and 1, measured before VRW (§10d):
+        // f = 1/2 (§10e).
+        const auto expected = [](Real vrw, Real rho, Real T)
+        {
+            const Real a = 2.0 * vrw * 4.0 * T, b = vrw * T;
+            return std::sqrt(a * a + b * b + 2.0 * rho * 0.5 * a * b);
+        };
+        Real T = 1100e6; // §84, bucket 8
+        Real unit = T / (0.55 * 31.0 * vol_scale);
+        EXPECT_NEAR(risk({row("Equity", "Risk_EquityVol", "AAPL", "8", "1y", "", 4.0 * unit),
+                          row("Equity", "Risk_EquityVol", "MSFT", "8", "1y", "", 0.999999999 * unit)},
+                         RiskClass::Equity, ProductClass::Equity)
+                        .vega,
+                    expected(0.29, 0.30, T), 10.0);
+        T = 2200e6; // §85, bucket 2
+        unit = T / (0.75 * 23.0 * vol_scale);
+        EXPECT_NEAR(risk({row("Commodity", "Risk_CommodityVol", "WTI", "2", "1y", "", 4.0 * unit),
+                          row("Commodity", "Risk_CommodityVol", "Brent", "2", "1y", "", 0.999999999 * unit)},
+                         RiskClass::Commodity, ProductClass::Commodity)
+                        .vega,
+                    expected(0.35, 0.96, T), 10.0);
+    }
+
+    TEST(SimmPortfolio, FxConcentrationByCategoryAndBetweenFactors)
+    {
+        const auto of = [](const std::vector<CrifRecord> &rows)
+        { return risk(rows, RiskClass::Fx, ProductClass::RatesFx); };
+        // EUR in category 1 (2,100 M), CNY in 2 (710 M), THB in 3 (120 M)
+        // (§79, §80); all in the regular group (§67).
+        const Real eur = 2100e6, cny = 710e6, thb = 120e6;
+        for (const auto &[currency, T] : {std::pair{"EUR", eur}, std::pair{"CNY", cny}, std::pair{"THB", thb}})
+            EXPECT_NEAR(of({row("RatesFX", "Risk_FX", currency, "", "", "", 4.0 * T)}).delta, 2.0 * 7.2 * 4.0 * T, 10.0);
+        // f = 1/2 between CR 2 and 1 (§8c).
+        Real a = 2.0 * 7.2 * 4.0 * eur, b = 7.2 * cny;
+        EXPECT_NEAR(of({row("RatesFX", "Risk_FX", "EUR", "", "", "", 4.0 * eur),
+                        row("RatesFX", "Risk_FX", "CNY", "", "", "", cny)})
+                        .delta,
+                    std::sqrt(a * a + b * b + 2.0 * 0.50 * 0.5 * a * b), 10.0);
+        // The same for the vega: EURUSD 2,900 M, USDTHB 840 M (§86).
+        const Real scale = 0.66 * 7.2 * vol_scale;
+        a = 2.0 * 0.33 * 4.0 * 2900e6, b = 0.33 * 840e6;
+        EXPECT_NEAR(of({row("RatesFX", "Risk_FXVol", "EURUSD", "", "1y", "", 4.0 * 2900e6 / scale),
+                        row("RatesFX", "Risk_FXVol", "USDTHB", "", "1y", "", 0.999999999 * 840e6 / scale)})
+                        .vega,
+                    std::sqrt(a * a + b * b + 2.0 * 0.50 * 0.5 * a * b), 10.0);
+    }
+
     // ── The whole ───────────────────────────────────────────────────────
 
     TEST(SimmPortfolio, ProductClassesDoNotOffsetAndRiskClassesDiversify)
@@ -435,6 +542,11 @@ namespace quantModeling
         EXPECT_NEAR(m.add_on, 700.0 + 0.05 * 4000.0, 1e-9);
         EXPECT_NEAR(m.additional, m.add_on + 0.5 * 16000.0, 1e-9);
         EXPECT_NEAR(m.total(), 1.5 * 16000.0 + 900.0, 1e-9);
+        // The add-ons have no sign: the same on both sides.
+        EXPECT_NEAR(margin(rows, "USD", Side::Post).additional, m.additional, 1e-9);
+        std::vector<CrifRecord> no_factor = rows;
+        no_factor.erase(no_factor.begin() + 3);
+        EXPECT_NE(refusal(no_factor).find("no Param_AddOnNotionalFactor row"), std::string::npos);
         rows.resize(4); // a factor and no notional
         EXPECT_NE(refusal(rows).find("no Notional row"), std::string::npos);
     }
@@ -466,8 +578,10 @@ namespace quantModeling
             std::vector<CrifRecord> halves;
             for (CrifRecord r : rows)
             {
+                r.amount *= 0.25;
                 *r.amount_usd *= 0.25;
                 halves.push_back(r);
+                r.amount *= 3.0;
                 *r.amount_usd *= 3.0;
                 halves.push_back(r);
             }
@@ -490,12 +604,22 @@ namespace quantModeling
         EXPECT_EQ(margin({}).total(), 0.0);
     }
 
-    TEST(SimmPortfolio, TheSignOfABookMattersToItsCurvatureOnly)
+    TEST(SimmPortfolio, TheMarginPostedIsThatOfTheOppositeBook)
     {
-        std::vector<CrifRecord> rows = everything(5, 1e4), opposite = rows;
+        const std::vector<CrifRecord> rows = everything(5, 1e4);
+        std::vector<CrifRecord> opposite = rows;
         for (CrifRecord &r : opposite)
+        {
+            r.amount = -r.amount;
             *r.amount_usd = -*r.amount_usd;
-        const PortfolioMargin a = margin(rows), b = margin(opposite);
+        }
+        const PortfolioMargin a = margin(rows), b = margin(rows, "USD", Side::Post);
+        EXPECT_EQ(a.side, Side::Collect);
+        EXPECT_EQ(b.side, Side::Post);
+        // What one party posts, the other collects, on the opposite amounts.
+        expect_same(b, margin(opposite), 1.0, 1e-15);
+        expect_same(a, margin(opposite, "USD", Side::Post), 1.0, 1e-15);
+        // The two sides differ by the curvature only.
         for (std::size_t p = 0; p < product_classes; ++p)
             for (std::size_t r = 0; r < risk_classes; ++r)
             {
@@ -504,16 +628,23 @@ namespace quantModeling
                 EXPECT_NEAR(x.vega, y.vega, 1e-9 * (1.0 + x.vega));
                 EXPECT_NEAR(x.base_correlation, y.base_correlation, 1e-9 * (1.0 + x.base_correlation));
             }
-        // Long options pay, short ones of one factor do not (§11d).
-        const auto curvature = [](Real vega)
-        { return risk({row("Equity", "Risk_EquityVol", "SPX", "11", "1y", "", vega)}, RiskClass::Equity,
-                      ProductClass::Equity)
-              .curvature; };
-        EXPECT_GT(curvature(100.0), 0.0);
-        EXPECT_NEAR(curvature(-100.0), 0.0, 1e-9);
+        // The holder of an index option of one month, 100,000 USD of vega a
+        // point, collects 5.92 M and posts 0.56 M: the curvature is a loss
+        // its writer can cause and it cannot (§11d).
+        const std::vector<CrifRecord> option = {row("Equity", "Risk_EquityVol", "SPX", "11", "1m", "", 1e5)};
+        const Real sigma = 16.0 * vol_scale;
+        const Real vega = 0.29 * 0.55 * sigma * 1e5, curvature = q995 * q995 * sf(365.0 / 12.0) * sigma * 1e5;
+        EXPECT_NEAR(margin(option).total(), vega + curvature, 1e-6);
+        EXPECT_NEAR(margin(option, "USD", Side::Post).total(), vega, 1e-6);
+        EXPECT_NEAR(margin(option).total(), 5.92e6, 5e3);
+        EXPECT_NEAR(margin(option, "USD", Side::Post).total(), 0.56e6, 5e3);
+        EXPECT_EQ(side_named("post"), Side::Post);
+        EXPECT_THROW(side_named("Call"), InvalidInput);
     }
 
-    TEST(SimmPortfolio, ASingleCurrencyRatesBookIsTheOldEnginesFigure)
+    /// Of the aggregation only: the curvature of each vertex is given here.
+    /// How the per-path engine finds it is the next test.
+    TEST(SimmPortfolio, OneCurrencyIsAggregatedAsOnThePaths)
     {
         const std::array<const char *, vertices> tenors = {"2w", "1m", "3m", "6m", "1y", "2y",
                                                            "3y", "5y", "10y", "15y", "20y", "30y"};
@@ -536,13 +667,123 @@ namespace quantModeling
                     }
                     const Margin old = interest_rate_margin(
                         s, margin_table(set.rates.group_of(currency), set.version));
-                    const PortfolioMargin m = portfolio_margin(rows, "USD", set.version);
+                    const PortfolioMargin m = portfolio_margin(rows, "USD", set.version, Side::Collect);
                     const RiskClassMargin &r = m.of(ProductClass::RatesFx).of(RiskClass::InterestRate);
                     EXPECT_NEAR(r.delta, old.delta, 1e-13 * old.delta);
                     EXPECT_NEAR(r.vega, old.vega, 1e-13 * old.vega);
                     EXPECT_NEAR(r.curvature, old.curvature, 1e-12 * old.total());
                     EXPECT_NEAR(m.total(), old.total(), 1e-13 * old.total());
                 }
+    }
+
+    TEST(SimmPortfolio, ThePathsCurvatureIsLowerBetweenTwoTenors)
+    {
+        // A row carries the vega of a standard tenor, scaled at that tenor
+        // (§11a). Sensitivities::add_vega scales at the true expiry, then
+        // spreads. The two agree at the tenors only; between them SF is
+        // convex, so the paths have less (WP 38, section 5).
+        const std::array<const char *, vertices> tenors = {"2w", "1m", "3m", "6m", "1y", "2y",
+                                                           "3y", "5y", "10y", "15y", "20y", "30y"};
+        const auto ratio_at = [&](Time expiry)
+        {
+            Sensitivities s;
+            s.add_vega(expiry, 1e5);
+            std::vector<CrifRecord> rows;
+            for (std::size_t k = 0; k < vertices; ++k)
+                rows.push_back(row("RatesFX", "Risk_IRVol", "USD", "", tenors[k], "", s.vega[k]));
+            const Margin path = interest_rate_margin(s, margin_table(CurrencyGroup::RegularWellTraded, v29));
+            const RiskClassMargin r = risk(rows, RiskClass::InterestRate, ProductClass::RatesFx);
+            EXPECT_NEAR(path.vega, r.vega, 1e-12 * r.vega);
+            return path.curvature / r.curvature;
+        };
+        for (const Time t : parameter_set(v29).rates.vertex_years)
+            EXPECT_NEAR(ratio_at(t), 1.0, 1e-12) << t;
+        EXPECT_NEAR(ratio_at(45.0 / 365.0), 0.78, 0.005);
+        EXPECT_NEAR(ratio_at(0.75), 0.88, 0.005);
+        EXPECT_NEAR(ratio_at(1.5), 0.89, 0.005);
+        EXPECT_NEAR(ratio_at(4.0), 0.94, 0.005);
+    }
+
+    // ── An independent implementation ───────────────────────────────────
+
+    TEST(SimmPortfolio, TheFiguresOfAnIndependentImplementation)
+    {
+        // Synthetic portfolios, each margin computed on both sides by a
+        // program written from the public document alone (WP 38, section 6).
+        // Written by scripts/compare_simm_oracle.py --fixture, which compares
+        // thousands more.
+        const auto read = [](const std::string &name)
+        {
+            std::ifstream in(std::string(QM_TEST_DATA_DIR) + "/simm_oracle/" + name);
+            std::vector<std::vector<std::string>> lines;
+            for (std::string line; std::getline(in, line);)
+            {
+                std::vector<std::string> cells(1);
+                for (const char c : line)
+                    if (c == ',')
+                        cells.emplace_back();
+                    else
+                        cells.back() += c;
+                lines.push_back(cells);
+            }
+            if (!lines.empty())
+                lines.erase(lines.begin()); // the header
+            return lines;
+        };
+        struct Portfolio
+        {
+            std::string currency;
+            std::vector<CrifRecord> rows;
+        };
+        std::map<std::string, Portfolio> portfolios;
+        for (const auto &x : read("sensitivities.csv"))
+        {
+            ASSERT_EQ(x.size(), 9u);
+            Portfolio &p = portfolios[x[0]];
+            p.currency = x[1];
+            p.rows.push_back(row(x[2], x[3], x[4], x[5], x[6], x[7], std::stod(x[8])));
+        }
+        std::map<std::array<std::string, 5>, Real> expected; // the others are zero
+        for (const auto &x : read("margins.csv"))
+        {
+            ASSERT_EQ(x.size(), 6u);
+            expected[{x[0], x[1], x[2], x[3], x[4]}] = std::stod(x[5]);
+        }
+        EXPECT_GE(portfolios.size(), 100u);
+
+        std::size_t found = 0;
+        for (const auto &[id, p] : portfolios)
+            for (const Side side : {Side::Collect, Side::Post})
+            {
+                const PortfolioMargin m = margin(p.rows, p.currency, side);
+                const auto same = [&](const std::string &product, const std::string &risk_class,
+                                      const std::string &type, Real value)
+                {
+                    const auto at = expected.find({id, name_of(side), product, risk_class, type});
+                    const Real other = at == expected.end() ? 0.0 : at->second;
+                    found += at != expected.end();
+                    EXPECT_NEAR(value, other, 1e-9 * std::max(1.0, std::fabs(other)))
+                        << id << " " << name_of(side) << " " << product << " " << risk_class << " " << type;
+                };
+                for (std::size_t i = 0; i < product_classes; ++i)
+                {
+                    const auto product = static_cast<ProductClass>(i);
+                    for (std::size_t r = 0; r < risk_classes; ++r)
+                    {
+                        const std::string name = name_of(static_cast<RiskClass>(r));
+                        const RiskClassMargin &x = m.product[i].risk[r];
+                        same(name_of(product), name, "delta", x.delta);
+                        same(name_of(product), name, "vega", x.vega);
+                        same(name_of(product), name, "curvature", x.curvature);
+                        same(name_of(product), name, "base_correlation", x.base_correlation);
+                    }
+                    same(name_of(product), "", "simm", m.product[i].simm);
+                }
+                same("", "", "simm", m.simm);
+                same("", "", "total", m.total());
+            }
+        // Every figure of the file has been met.
+        EXPECT_EQ(found, expected.size());
     }
 
     // ── What is refused ─────────────────────────────────────────────────
@@ -567,7 +808,15 @@ namespace quantModeling
         refused(row("Credit", "Risk_CreditQ", "A", "13", "5y", "USD", 1.0), "unknown bucket '13'");
         refused(row("Credit", "Risk_CreditQ", "A", "2", "6m", "USD", 1.0), "unknown tenor '6m'");
         refused(row("Credit", "Risk_CreditQ", "A", "2", "5y", "dollars", 1.0), "payment currency");
-        refused(row("Credit", "Risk_CreditNonQ", "A", "3", "5y", "", 1.0), "unknown bucket '3'");
+        refused(row("Credit", "Risk_CreditNonQ", "A", "3", "5y", "CMBX", 1.0), "unknown bucket '3'");
+        refused(row("Credit", "Risk_CreditNonQ", "A", "1", "5y", "", 1.0), "group name of the tranche");
+        // Three capitals are not a currency: any of these would have had the
+        // high-volatility risk weights.
+        for (const std::string code : {"UDS", "XXX", "GBX", "D C", "XAU"})
+            refused(row("RatesFX", "Risk_IRCurve", code, "", "10y", "OIS", 1.0), "must be an ISO currency");
+        refused(row("RatesFX", "Risk_FXVol", "USDXYZ", "", "1y", "", 1.0), "pair of currencies");
+        refused(row("Equity", "Notional", "FlexiCallable", "", "", "", 1.0), "has no product class, not 'Equity'");
+        refused(row("Bonds", "Param_AddOnFixedAmount", "", "", "", "", 1.0), "has no product class, not 'Bonds'");
         refused(row("Equity", "Risk_Equity", "", "3", "", "", 1.0), "the qualifier is empty");
         refused(row("Equity", "Risk_Equity", "A", "", "", "", 1.0), "unknown bucket ''");
         refused(row("Equity", "Risk_Equity", "A", "3", "5y", "", 1.0), "has no Label1");
@@ -578,6 +827,18 @@ namespace quantModeling
         refused(row("", "Param_AddOnFixedAmount", "", "", "", "", -1.0), "negative");
         refused(row("RatesFX", "Risk_FX", "EUR", "", "", "", std::numeric_limits<Real>::quiet_NaN()), "not finite");
 
+        // Two amounts that are not one.
+        CrifRecord two = row("RatesFX", "Risk_FX", "EUR", "", "", "", -5000.0);
+        two.amount_usd = 1000.0;
+        refused(two, "should be the same");
+        two.amount_currency = "EUR";
+        refused(two, "opposite signs");
+        two.amount_currency = "EUX";
+        refused(two, "unknown currency of the amount 'EUX'");
+        two = row("", "Param_ProductClassMultiplier", "Equity", "", "", "", 1.5);
+        two.amount_usd = 1.2;
+        refused(two, "should be the same");
+
         CrifRecord euros = row("RatesFX", "Risk_FX", "EUR", "", "", "", 1.0);
         euros.amount_currency = "EUR";
         euros.amount_usd.reset();
@@ -586,14 +847,39 @@ namespace quantModeling
         euros.amount_currency = "USD";
         EXPECT_NEAR(margin({euros}).total(), 7.2, 1e-12);
         EXPECT_NE(refusal({}, v29, "dollar").find("ISO code"), std::string::npos);
+        EXPECT_NE(refusal({}, v29, "XYZ").find("ISO code"), std::string::npos);
         EXPECT_NE(refusal({}, "2.7").find("unknown version '2.7' (2.8+2512, 2.9+2606)"), std::string::npos);
+    }
+
+    TEST(SimmPortfolio, ANameHasOneBucketAndATrancheOneGroup)
+    {
+        // +1 and -1 of one name in two buckets would leave a margin.
+        const auto refused = [](const CrifRecord &a, const CrifRecord &b, const std::string &why)
+        {
+            const std::string message = refusal({a, b});
+            EXPECT_NE(message.find(why), std::string::npos) << message;
+            EXPECT_NE(message.find("row 2"), std::string::npos) << message;
+        };
+        refused(row("Equity", "Risk_Equity", "AAPL", "8", "", "", 1.0),
+                row("Equity", "Risk_EquityVol", "AAPL", "7", "1y", "", 1.0), "in bucket '7' here and '8'");
+        refused(row("Credit", "Risk_CreditQ", "A", "2", "5y", "USD", 1.0),
+                row("Equity", "Risk_CreditVol", "A", "Residual", "5y", "USD", 1.0), "in bucket 'Residual' here and '2'");
+        refused(row("Credit", "Risk_CreditNonQ", "T", "1", "5y", "CMBX", 1.0),
+                row("Credit", "Risk_CreditVolNonQ", "T", "1", "5y", "ABX", 1.0), "in group 'ABX' here and 'CMBX'");
+        refused(row("Commodity", "Risk_Commodity", "WTI", "2", "", "", 1.0),
+                row("Commodity", "Risk_CommodityVol", "WTI", "3", "1y", "", 1.0), "in bucket '3' here and '2'");
+        // The classes have their own names: a share and its issuer.
+        EXPECT_EQ(refusal({row("Equity", "Risk_Equity", "AAPL", "8", "", "", 1.0),
+                           row("Equity", "Risk_CreditQ", "AAPL", "5", "5y", "USD", 1.0),
+                           row("Equity", "Risk_CreditNonQ", "AAPL", "1", "5y", "ABX", 1.0)}),
+                  "");
     }
 
     TEST(SimmPortfolio, AVersionTranscribedForRatesRefusesTheRest)
     {
         const std::string v28 = "2.8+2512";
         const CrifRecord usd = row("RatesFX", "Risk_IRCurve", "USD", "", "10y", "OIS", 100.0);
-        EXPECT_NEAR(portfolio_margin({usd}, "USD", v28).total(), 6000.0, 1e-9);
+        EXPECT_NEAR(portfolio_margin({usd}, "USD", v28, Side::Collect).total(), 6000.0, 1e-9);
         EXPECT_NE(refusal({usd, row("RatesFX", "Risk_FX", "EUR", "", "", "", 1.0)}, v28).find("not covered"),
                   std::string::npos);
         EXPECT_NE(refusal({usd, row("RatesFX", "Risk_IRCurve", "EUR", "", "10y", "OIS", 1.0)}, v28)

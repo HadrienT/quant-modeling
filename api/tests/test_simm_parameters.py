@@ -45,9 +45,13 @@ def test_every_table_names_its_paragraph(path):
     assert path.name == f"isda-simm-{data['version']}.json"
 
 
-def test_the_methodology_text_names_the_version_the_site_uses():
-    text = (ROOT / "api/app/xva/methodology_text.py").read_text(encoding="utf-8")
-    assert f"methodology version {_default_version()}" in text
+@pytest.mark.parametrize("version", [p.stem.removeprefix("isda-simm-") for p in DATA])
+def test_the_methodology_text_names_the_version_of_the_run(version):
+    from api.app.xva.methodology_text import methodology
+
+    text = " ".join(p for s in methodology(version) for p in s.paragraphs)
+    assert re.findall(r"methodology version (\S+),", text) == [version]
+    assert "{simm_version}" not in text
 
 
 def test_the_api_and_the_library_agree_on_the_versions_and_the_default():

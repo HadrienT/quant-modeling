@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <string_view>
 #include <tuple>
 
 namespace quantModeling::simm
@@ -63,8 +64,8 @@ namespace quantModeling::simm
             /// The payment currency of a credit sensitivity (§15); empty is
             /// "not stated", a risk factor apart.
             PaymentCurrency,
-            /// The group of a non-qualifying tranche, CMBX say (§48); empty
-            /// is the qualifier itself.
+            /// The group of a non-qualifying tranche, CMBX say (§48). It
+            /// decides between 85 % and 50 %, so it cannot be empty.
             GroupName
         };
 
@@ -110,11 +111,26 @@ namespace quantModeling::simm
                                                             "Libor12m", "Prime", "Municipal"};
         constexpr std::size_t usd_only_sub_curve = 5;
 
+        /// The active codes of ISO 4217, funds included, metals, baskets
+        /// and test codes left out; and two that are not in it: CNH, the
+        /// offshore renminbi, a currency apart here (WP 38, B2), and ZWL,
+        /// withdrawn in 2024 and named by §67. A code that is not one would
+        /// pass for a high-volatility currency (§33).
+        constexpr std::string_view currencies =
+            "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BHD BIF BMD BND BOB BOV BRL BSD "
+            "BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNH CNY COP COU CRC CUP CVE CZK DJF "
+            "DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
+            "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK "
+            "LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN "
+            "NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR "
+            "SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY "
+            "TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XOF "
+            "XPF YER ZAR ZMW ZWG ZWL";
+
         bool is_currency(const std::string &s)
         {
-            return s.size() == 3 &&
-                   std::all_of(s.begin(), s.end(), [](char c)
-                               { return c >= 'A' && c <= 'Z'; });
+            return s.size() == 3 && s.find(' ') == std::string::npos &&
+                   currencies.find(s) != std::string_view::npos;
         }
 
         // ── Aggregation ─────────────────────────────────────────────────
@@ -576,11 +592,16 @@ namespace quantModeling::simm
         struct Reader
         {
             const ParameterSet &set;
+            /// 1 on the collect side, -1 on the post side.
+            Real sign;
             std::array<Book, product_classes> books;
             std::array<std::optional<Real>, product_classes> multipliers;
             Real fixed_add_on = 0.0;
             std::map<std::string, Real> add_on_factors;
             std::map<std::string, Real> notionals;
+            /// What a row said of a name (its bucket, its group), by risk
+            /// class and name: another row cannot say otherwise.
+            std::map<std::pair<std::string, std::string>, std::string> buckets, groups;
 
             std::size_t row = 0;
 
@@ -629,15 +650,51 @@ namespace quantModeling::simm
             Real usd(const CrifRecord &r) const
             {
                 if (r.amount_usd)
-                {
-                    if (!std::isfinite(*r.amount_usd))
-                        refuse(r.risk_type + ": the amount in USD is not finite");
                     return *r.amount_usd;
-                }
                 if (r.amount_currency != "USD")
                     refuse(r.risk_type + ": an amount in '" + r.amount_currency +
                            "' needs its value in USD, the currency of the concentration thresholds");
                 return r.amount;
+            }
+
+            /// The two amounts of a row are one amount.
+            void check_amounts(const CrifRecord &r, const RiskType &t) const
+            {
+                if (!std::isfinite(r.amount))
+                    refuse(r.risk_type + ": the amount is not finite");
+                if (!r.amount_currency.empty() && !is_currency(r.amount_currency))
+                    refuse(r.risk_type + ": unknown currency of the amount '" + r.amount_currency + "'");
+                if (!r.amount_usd)
+                    return;
+                const Real usd = *r.amount_usd;
+                if (!std::isfinite(usd))
+                    refuse(r.risk_type + ": the amount in USD is not finite");
+                if (r.amount == usd)
+                    return;
+                const bool a_pure_number = t.kind == Kind::Multiplier || t.kind == Kind::AddOnFactor;
+                if (a_pure_number || r.amount_currency.empty() || r.amount_currency == "USD")
+                    refuse(r.risk_type + ": Amount " + std::to_string(r.amount) + " and AmountUSD " +
+                           std::to_string(usd) + " should be the same");
+                if (r.amount * usd < 0.0 || r.amount == 0.0)
+                    refuse(r.risk_type + ": Amount " + std::to_string(r.amount) + " " + r.amount_currency +
+                           " and AmountUSD " + std::to_string(usd) + " have opposite signs");
+            }
+
+            /// One name has one bucket (§38, §45, §56, §61) and one group
+            /// (§48), whatever the row: two would not net, and each would be
+            /// measured against a threshold of its own.
+            void check_same(std::map<std::pair<std::string, std::string>, std::string> &said, const CrifRecord &r,
+                            const char *what, const std::string &value)
+            {
+                std::string risk_class = r.risk_type;
+                if (const auto vol = risk_class.find("Vol"); vol != std::string::npos)
+                    risk_class.erase(vol, 3);
+                if (risk_class == "Risk_Credit") // the vega of Risk_CreditQ is Risk_CreditVol
+                    risk_class += "Q";
+                const auto [known, first] = said.try_emplace({risk_class, r.qualifier}, value);
+                if (!first && known->second != value)
+                    refuse(r.risk_type + ": '" + r.qualifier + "' is in " + what + " '" + value +
+                           "' here and '" + known->second + "' on an earlier row");
             }
 
             const RiskType &type_of(const CrifRecord &r) const
@@ -649,10 +706,9 @@ namespace quantModeling::simm
             }
 
             /// Everything a row must satisfy whatever its risk class.
-            void check(const CrifRecord &r, const RiskType &t) const
+            void check(const CrifRecord &r, const RiskType &t)
             {
-                if (!std::isfinite(r.amount))
-                    refuse(r.risk_type + ": the amount is not finite");
+                check_amounts(r, t);
                 switch (t.qualifier)
                 {
                     case Qualifier::Currency:
@@ -695,12 +751,23 @@ namespace quantModeling::simm
                     refuse(r.risk_type + " has no Label2, not '" + r.label2 + "'");
                 if (t.label2 == Label::PaymentCurrency && !r.label2.empty() && !is_currency(r.label2))
                     refuse(r.risk_type + ": Label2 is the payment currency, not '" + r.label2 + "'");
+                if (t.label2 == Label::GroupName && r.label2.empty())
+                    refuse(r.risk_type + ": Label2 is empty; it is the group name of the tranche (CMBX, ABX, ...), "
+                                         "on which the correlation of §48 depends");
+                if (t.bucket == Bucket::Numbered)
+                    check_same(buckets, r, "bucket", r.bucket);
+                if (t.label2 == Label::GroupName)
+                    check_same(groups, r, "group", r.label2);
             }
 
             void read(const CrifRecord &r)
             {
                 const RiskType &t = type_of(r);
                 check(r, t);
+                const bool parameter = t.kind == Kind::Multiplier || t.kind == Kind::AddOnFixed ||
+                                       t.kind == Kind::AddOnFactor || t.kind == Kind::Notional;
+                if (parameter && !r.product_class.empty())
+                    refuse(r.risk_type + " has no product class, not '" + r.product_class + "'");
 
                 switch (t.kind)
                 {
@@ -733,7 +800,7 @@ namespace quantModeling::simm
                 }
 
                 Book &book = books[product_class(r.product_class)];
-                const Real s = usd(r);
+                const Real s = sign * usd(r);
                 if (!set.portfolio && t.kind != Kind::IrCurve && t.kind != Kind::IrVol)
                     refuse(r.risk_type + " is not covered by the parameters of version " + set.version +
                            ", transcribed for the interest rates of one currency");
@@ -783,7 +850,7 @@ namespace quantModeling::simm
                         const std::size_t b = numbered_bucket(r, set.portfolio->credit_non_qualifying);
                         auto &net = t.kind == Kind::CreditNonQ ? book.credit_non_qualifying.delta
                                                                : book.credit_non_qualifying.vega;
-                        net[b][{r.qualifier, r.label2.empty() ? r.qualifier : r.label2, "", vertex(r, t.label1)}] += s;
+                        net[b][{r.qualifier, r.label2, "", vertex(r, t.label1)}] += s;
                         break;
                     }
                     case Kind::Equity:
@@ -834,6 +901,26 @@ namespace quantModeling::simm
         }
     } // namespace
 
+    const char *name_of(Side s)
+    {
+        switch (s)
+        {
+            case Side::Collect:
+                return "collect";
+            case Side::Post:
+                return "post";
+        }
+        throw InvalidInput("SIMM: unknown side");
+    }
+
+    Side side_named(const std::string &name)
+    {
+        for (const Side s : {Side::Collect, Side::Post})
+            if (name == name_of(s))
+                return s;
+        throw InvalidInput("SIMM: the side is 'collect' or 'post', not '" + name + "'");
+    }
+
     const char *name_of(RiskClass r)
     {
         switch (r)
@@ -871,13 +958,14 @@ namespace quantModeling::simm
     }
 
     PortfolioMargin portfolio_margin(const std::vector<CrifRecord> &records,
-                                     const std::string &calculation_currency, const std::string &version)
+                                     const std::string &calculation_currency, const std::string &version,
+                                     Side side)
     {
         const ParameterSet &set = parameter_set(version);
         if (!is_currency(calculation_currency))
             throw InvalidInput("SIMM: the calculation currency must be an ISO code, not '" + calculation_currency +
                                "'");
-        Reader reader{set, {}, {}, 0.0, {}, {}, 0};
+        Reader reader{set, side == Side::Post ? -1.0 : 1.0, {}, {}, 0.0, {}, {}, {}, {}, 0};
         for (const CrifRecord &r : records)
         {
             ++reader.row;
@@ -886,6 +974,7 @@ namespace quantModeling::simm
 
         PortfolioMargin out;
         out.version = set.version;
+        out.side = side;
         out.calculation_currency = calculation_currency;
         for (std::size_t i = 0; i < product_classes; ++i)
         {
@@ -922,6 +1011,9 @@ namespace quantModeling::simm
 
         // Section L.
         out.add_on = reader.fixed_add_on;
+        for (const auto &[product, notional] : reader.notionals)
+            if (!reader.add_on_factors.contains(product))
+                throw InvalidInput("SIMM: a notional for '" + product + "', and no Param_AddOnNotionalFactor row for it");
         for (const auto &[product, percent] : reader.add_on_factors)
         {
             const auto notional = reader.notionals.find(product);

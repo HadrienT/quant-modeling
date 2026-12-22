@@ -52,14 +52,15 @@ namespace
     }
 
     py::dict simm_margin_impl(const std::vector<py::dict> &rows, const std::string &calculation_currency,
-                              const std::string &version)
+                              const std::string &version, const std::string &side)
     {
         namespace simm = qm_::simm;
         std::vector<simm::CrifRecord> records;
         records.reserve(rows.size());
         for (const py::dict &row : rows)
             records.push_back(record_of(row, records.size() + 1));
-        const simm::PortfolioMargin m = simm::portfolio_margin(records, calculation_currency, version);
+        const simm::PortfolioMargin m = simm::portfolio_margin(records, calculation_currency, version,
+                                                               simm::side_named(side));
 
         py::dict products;
         for (std::size_t p = 0; p < simm::product_classes; ++p)
@@ -85,6 +86,7 @@ namespace
         }
         py::dict out;
         out["version"] = m.version;
+        out["side"] = simm::name_of(m.side);
         out["calculation_currency"] = m.calculation_currency;
         out["product_classes"] = products;
         out["simm"] = m.simm;
@@ -115,12 +117,15 @@ namespace
 void register_simm(py::module_ &m)
 {
     m.def("simm_margin", &simm_margin_impl, py::arg("records"), py::arg("calculation_currency"),
-          py::arg("version"),
+          py::arg("version"), py::arg("side"),
           "ISDA SIMM of a portfolio from its sensitivities: records are dicts with the columns "
           "ProductClass, RiskType, Qualifier, Bucket, Label1, Label2, Amount, AmountCurrency and "
           "AmountUSD (risk/simm_portfolio.hpp says what each risk type reads). Margins are in USD, by "
           "product class, risk class and margin type. The version of the methodology has to be named "
-          "(simm_versions()).");
+          "(simm_versions()), and so has the side: amounts are changes of value to the caller; 'collect' "
+          "is the margin the caller receives, on the amounts as given, 'post' the margin it gives, on "
+          "their opposites; the two differ by the curvature. Param_AddOnNotionalFactor is a percentage: "
+          "5 is 5 %, 0.05 is 0.05 %.");
     m.def("simm_versions", &simm_versions_impl,
           "The versions of the ISDA SIMM methodology the library carries, oldest first: version, "
           "effective_date, calibration, source, every_risk_class (False: the rates of one currency "

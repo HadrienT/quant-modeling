@@ -37,16 +37,37 @@ namespace quantModeling::simm
      *                        ∂V/∂σ for +1 point of lognormal volatility
      *                        (§30); σ comes from the risk weight (§10b)
      *   Param_ProductClassMultiplier, Param_AddOnFixedAmount,
-     *   Param_AddOnNotionalFactor (a percentage), Notional
-     *                        the terms of section L
+     *   Param_AddOnNotionalFactor (a percentage: 5 is 5 %), Notional
+     *                        the terms of section L; ProductClass empty
+     *
+     * Whose margin. The amounts are the changes of value of the netting set
+     * to the firm that computes. As they stand they give the margin it
+     * collects, which covers what it would lose if the counterparty
+     * defaulted; the margin it posts covers the counterparty's loss, on the
+     * same trades with every sensitivity negated. The two differ by the
+     * curvature: long options are collected on, not posted on. The
+     * methodology does not say it, so the side has to be named.
      *
      * Margins are in USD, the currency of the concentration thresholds
      * (section J). The calculation currency decides which FX risk factor does
      * not exist (§19) and the FX risk weights and correlations (§69, §72).
      *
      * A row the methodology does not describe is refused, never ignored: a
-     * dropped sensitivity is a margin that looks right.
+     * dropped sensitivity is a margin that looks right. So are rows that
+     * contradict each other: an Amount and an AmountUSD of opposite signs,
+     * a name in two buckets, a tranche in two groups or in none.
      */
+
+    /// Whose margin (above).
+    enum class Side
+    {
+        Collect, ///< the margin the firm receives, on the amounts as given
+        Post     ///< the margin the firm gives, on their opposites
+    };
+
+    const char *name_of(Side s);
+    /// "collect" or "post". @throws InvalidInput on anything else.
+    Side side_named(const std::string &name);
 
     /// One row. Fields a risk type does not use must be empty.
     struct CrifRecord
@@ -59,7 +80,8 @@ namespace quantModeling::simm
         std::string label2;
         Real amount = 0.0; ///< in amount_currency
         std::string amount_currency;
-        /// The amount in USD; may be left out when amount_currency is USD.
+        /// The amount in USD, the one used; may be left out when
+        /// amount_currency is USD.
         std::optional<Real> amount_usd;
     };
 
@@ -109,6 +131,7 @@ namespace quantModeling::simm
     struct PortfolioMargin
     {
         std::string version; ///< of the methodology
+        Side side = Side::Collect;
         std::string calculation_currency;
         std::array<ProductClassMargin, product_classes> product; ///< by ProductClass
         Real simm = 0.0;                                         ///< the sum over product classes (§6)
@@ -126,13 +149,18 @@ namespace quantModeling::simm
      * @brief The SIMM of a portfolio.
      * @param calculation_currency ISO code.
      * @param version which has to be named: there is no silent choice here.
+     * @param side whose margin, which has to be named too. The add-ons of
+     *        section L have no sign and are the same on both sides.
      * @throws InvalidInput naming the row, on an unknown product class, risk
-     *         type, bucket, tenor, sub-curve or currency, a label the risk
-     *         type does not read, an amount that is not finite, or a risk
-     *         the version's parameters do not cover.
+     *         type, bucket, tenor, sub-curve or currency (ISO 4217, and the
+     *         offshore CNH), a label the risk type does not read, an amount
+     *         that is not finite, rows that contradict each other, an add-on
+     *         factor without a notional or the reverse, or a risk the
+     *         version's parameters do not cover.
      */
     PortfolioMargin portfolio_margin(const std::vector<CrifRecord> &records,
-                                     const std::string &calculation_currency, const std::string &version);
+                                     const std::string &calculation_currency, const std::string &version,
+                                     Side side);
 
 } // namespace quantModeling::simm
 
