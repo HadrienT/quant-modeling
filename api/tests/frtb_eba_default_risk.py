@@ -173,10 +173,17 @@ def currency_of(portfolio):
     return CURRENCY.get(instruments(portfolio)[0], "EUR")
 
 
+def needs_shares(portfolio):
+    """Whether the charge rests on closing prices, which are not in git; for the
+    call on Aviva it rests on the banks' published value alone."""
+    return any(n in EQUITY and n != "115" for n in instruments(portfolio))
+
+
 def portfolios():
-    """Those whose every instrument is above."""
+    """Those whose every instrument is above, and whose data is there."""
     single = [n[0] + "0" + n[1:] for n in (*EQUITY, *BONDS, *CDS)]
-    return sorted(single + list(COMBINATIONS), key=int)
+    every = sorted(single + list(COMBINATIONS), key=int)
+    return [p for p in every if eba.LOCAL or not needs_shares(p)]
 
 
 def _equity(instrument):
@@ -195,7 +202,7 @@ def _equity(instrument):
     return value, 0.0
 
 
-def exposure(instrument, currency, quality=None):
+def exposure(instrument, currency):
     """The dictionary of frtb_default_risk_charge, in `currency`."""
     rates = eba.fx(eba.REFERENCE)
     unit = rates[currency] / rates[CURRENCY.get(instrument, "EUR")]
@@ -230,22 +237,87 @@ def exposure(instrument, currency, quality=None):
     out.update(
         obligor=obligor,
         bucket="SOVEREIGN" if state else "CORPORATE",
-        quality=quality or f"CQS{step(obligor)}",
+        quality=f"CQS{step(obligor)}",
         # Art. 325y(2) with Art. 114(2), Table 1, and 114(4).
         zero_weight=instrument in HOME or (state and step(obligor) == 1),
     )
     return out
 
 
-def charge(portfolio, equity_quality=None, **options):
-    """Default risk charge under the CRR, in the portfolio's currency."""
+def charge(portfolio, alter=lambda book: book, **options):
+    """Default risk charge under the CRR, in the portfolio's currency. `alter`:
+    a mistake made on purpose in the exposures."""
     currency = currency_of(portfolio)
-    book = [
-        exposure(n, currency, equity_quality if n in EQUITY else None)
-        for n in instruments(portfolio)
-        if n not in NO_ISSUER
+    book = [exposure(n, currency) for n in instruments(portfolio) if n not in NO_ISSUER]
+    return qm.frtb_default_risk_charge(alter(book), rules="EU", **options)
+
+
+def _each(change):
+    return lambda book: [{**x, **change(x)} for x in book]
+
+
+def _amounts(factor):
+    fields = ("value", "notional", "value_at_zero")
+    return _each(lambda x: {k: factor * x[k] for k in fields if k in x})
+
+
+def _lgd(lgd):
+    """Senior debt at another loss given default than 75 %."""
+    return _each(
+        lambda x: (
+            {"value": x["value"] + (lgd - 0.75) * x["notional"]}
+            if "notional" in x
+            else {}
+        )
+    )
+
+
+def _no_value(x):
+    """The jump of a bond or a CDS is 75 % of its notional."""
+    if "notional" not in x:
+        return {}
+    return {"value": x["notional"] if x["instrument"] == "BOND" else 0.0}
+
+
+def _direction(x):
+    return x.get("notional", x["value"] - x.get("value_at_zero", 0.0))
+
+
+def _full_hedge(book):
+    """A hedge benefit ratio of 1: an immense long exposure at 0 %."""
+    return book + [
+        {
+            "obligor": f"nobody {bucket}",
+            "bucket": bucket,
+            "quality": "CQS1",
+            "zero_weight": True,
+            "seniority": "EQUITY",
+            "instrument": "EQUITY",
+            "value": 1e16,
+        }
+        for bucket in ("CORPORATE", "SOVEREIGN")
     ]
-    return qm.frtb_default_risk_charge(book, rules="EU", **options)
+
+
+#: Calculations made wrong on purpose, chosen before the banks' charges were
+#: read: what the comparison cannot tell from the right one, it does not test.
+CONTROLS = {
+    "every direction reversed": _amounts(-1.0),
+    "amounts 5 % too large": _amounts(1.05),
+    "amounts 5 % too small": _amounts(0.95),
+    "LGD of 100 % for senior debt": _lgd(1.0),
+    "LGD of 60 % for senior debt": _lgd(0.6),
+    "value left out": _each(_no_value),
+    "shorts ignored": lambda book: [x for x in book if _direction(x) > 0.0],
+    "hedge benefit ratio of 1": _full_hedge,
+    "no scaling by the maturity": _each(
+        lambda x: {"maturity": 1.0} if "maturity" in x else {}
+    ),
+    "euro states at their step": _each(lambda x: {"zero_weight": False}),
+    "one credit quality step worse": _each(
+        lambda x: {"quality": f"CQS{min(int(x['quality'][3:]) + 1, 6)}"}
+    ),
+}
 
 
 #: Residual risks: gross notional and risks, None where no opinion is possible.

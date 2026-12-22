@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-22). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lots 3 to 5 (§8) remain; the issue is #816. |
+| **Status** | *In progress* (2026-12-22). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). Securitisations, look-through, the UK and US rule sets and any route or page remain (§8); the issue is #816. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -14,7 +14,7 @@ A trading desk is charged capital on its sensitivities. The rule is public, long
 
 In: the sensitivities-based method (SBM) from **given** net sensitivities and curvature results; five risk classes; the three correlation scenarios; the rule sets `BASEL`, `EU` and `EU_RELIEF`.
 
-Out, and refused by name (`risk_class_from_name`): credit spread risk of securitisations (`CSR_SEC_NON_CTP`, `CSR_SEC_CTP`), the default risk charge (`DRC`, MAR22) and the residual risk add-on (`RRAO`, MAR23). The result is therefore a part of the standardised approach, never the whole of it.
+Out, and refused by name (`risk_class_from_name`): credit spread risk of securitisations (`CSR_SEC_NON_CTP`, `CSR_SEC_CTP`), the default risk charge (`DRC`, MAR22) and the residual risk add-on (`RRAO`, MAR23), which are separate calculations (lot 3, §11). The result is therefore a part of the standardised approach, never the whole of it.
 
 Also out: computing the sensitivities and assigning them to the prescribed tenors (lot 2, §10; the aggregation refuses a tenor that is not prescribed); look-through of indices and funds (MAR21.31 to 21.36, Art. 325i and 325j); the multiplier of Art. 495v; any API route or page.
 
@@ -166,8 +166,8 @@ What this does not show: the medium and low scenarios (not published), any sensi
 
 1. **SBM from given sensitivities.** Delivered.
 2. **Sensitivities from trades.** Delivered, §10.
-3. **Default risk charge** (MAR22; Art. 325v to 325ad), non-securitisations first.
-4. **Residual risk add-on** (MAR23; Art. 325u), the two securitisation classes, look-through of indices and funds.
+3. **Default risk charge of non-securitisations** (MAR22; Art. 325v to 325y) and **residual risk add-on** (MAR23; Art. 325u). Delivered, §11.
+4. **Securitisations**: the two sensitivity classes and their default risk, which need the banking book's securitisation framework first; look-through of indices and funds.
 5. **UK and US rule sets**, as data; then the route, the page and the audit event.
 
 ## 9. Acceptance criteria
@@ -426,3 +426,118 @@ The adjoint is 2 to 6 times faster on the closed forms and 37 times on a CDS, wh
 - The two readings of a value in a foreign currency need a choice per bank; ours is the caller's, through `reporting_currency`.
 - One spread per issuer and one volatility per option: no smile in the curvature.
 - Index and fund look-through, and the inflation and basis curves, stay out.
+
+## 11. Lot 3: default risk and residual risks
+
+### Scope
+
+In: the default risk charge (DRC) of non-securitisations (MAR22.9 to 22.26; Art. 325v to 325y with Delegated Regulation (EU) 2022/2257, and Art. 495q for the relief) from the values of the positions, and the residual risk add-on (RRAO; MAR23; Art. 325u with Delegated Regulation (EU) 2022/2328, and Art. 495p).
+
+Out, and refused by name: the default risk of securitisations, inside the correlation trading portfolio or not (MAR22.27 to 22.45, Art. 325z to 325ad). Their weights are those of the banking book's securitisation framework (SEC-IRBA, SEC-ERBA, SEC-SA), which needs the pool's own capital, delinquencies and tranche points. The library has no such framework, and nothing public would test it: the EBA's exercise has no securitisation outside the correlation trading portfolio, and for the iTraxx tranches the capital of the pool is not published. Also out: look-through of indices and funds, the caller's, and the hedges of Art. 325u(4a), which need a supervisor's permission.
+
+| Piece | Where |
+|---|---|
+| Default risk | `risk/regulatory/frtb_drc.hpp`, `src/risk/regulatory/frtb_drc.cpp` |
+| Residual risks | `risk/regulatory/frtb_rrao.hpp`, `src/risk/regulatory/frtb_rrao.cpp` |
+| Parameters | `DefaultRules`, `ResidualRules` of `frtb_sbm_rules.hpp` |
+| Bindings `frtb_default_risk_charge`, `frtb_residual_risk_add_on` | `bindings/python/bind_frtb.cpp` |
+| Hand cases and properties | `tests/testFrtbDefaultRisk.cpp` |
+| Second implementation and comparison | `api/tests/frtb_drc_reference.py`, `api/tests/test_frtb_drc_reference.py` |
+| EBA's instruments and portfolios | `api/tests/frtb_eba_default_risk.py`, `api/tests/data/frtb_eba_default_risk_2025.json` |
+
+### The formulas
+
+For each exposure, a long one losing on default: $JTD = \max(LGD \cdot N + P\&L, 0)$, $P\&L = V - N$ for a bond and the mark-to-market for a CDS (MAR22.11 to 22.14; Art. 325w). A short exposure takes the minimum with 0. LGD: 100 % for shares and non-senior debt, 75 % senior, 25 % covered bonds. A derivative on a share jumps by $V - V(0)$. Below one year the jump is multiplied by the maturity (MAR22.15 to 22.18; Art. 325x). Within an obligor a short offsets a long of the same or a higher seniority (MAR22.19; Art. 325x(1)). In each of the three buckets (corporates, sovereigns, local governments):
+
+$$HBR = \frac{\sum JTD^{long}}{\sum JTD^{long} + \sum |JTD^{short}|}, \qquad DRC_b = \max\Big(\sum RW\, JTD^{long} - HBR \sum RW\, |JTD^{short}|,\ 0\Big)$$
+
+and the buckets add up (MAR22.23 to 22.26; Art. 325y).
+
+The RRAO is 1 % of the gross notional of an instrument with an exotic underlying and 0.1 % of that of an instrument with another residual risk (MAR23.8; Art. 325u(3)).
+
+### Where Basel and the CRR differ
+
+| | Basel | CRR |
+|---|---|---|
+| Weights | eight ratings and defaulted: 0.5, 2, 3, 6, 15, 30, 50 %, unrated 15 %, defaulted 100 % (MAR22.24) | six credit quality steps, unrated and defaulted: 0.5, 3, 6, 15, 30, 50, 15, 100 % (Art. 325y(1)) |
+| Floor of three months on the maturity | always (MAR22.15 and FAQ1) | only "where no offsetting is possible" (Art. 325x(3)) |
+| Weight of 0 % | at national discretion (MAR22.7) | the exposures that have it under the credit risk rules (Art. 325y(2) with 114) |
+| Relief from 2027 to 2029 | none | shares at the maturity of the derivative they hedge, equity derivatives at three months (Art. 495q); no add-on for a future realised volatility, a Bermudan or a spread of one currency's swap rates that bears no other residual risk (Art. 495p) |
+| A listed or clearable instrument on an exotic underlying | 1 % (MAR23.7) | exempt (Art. 325u(4)(a), (b)) |
+
+### Readings
+
+1. **The three-month floor, CRR.** Read exposure by exposure: it holds for one that no other exposure of the obligor can offset.
+2. **Which short offsets which long.** The texts say what may, not in what order. Taken: the largest offset, the least senior longs first, each against the shorts of its own rank first; what is left of a rank is shared between its exposures in proportion.
+3. **One obligor with two weights.** The weight stays with each exposure.
+4. **Exposures at 0 %** count in the hedge benefit ratio, which "is not risk-weighted" (MAR22.23).
+5. **An exotic underlying with another residual risk**: 1 % once, not 1.1 %.
+6. **Two risks each relieved by Art. 495p** in one instrument: not relieved, each being "another reason" for the other.
+
+### Independent check
+
+`frtb_drc_reference.py` was written from the texts by a separate agent that did not see the C++. On 96,000 random portfolios under the three rule sets the two agree to $4\cdot10^{-15}$ of the gross size; CI runs a part of them. On reading 2 the agreement proves nothing: the list of ambiguities of the second implementation was known before the C++ was written.
+
+### The protocol of the comparison
+
+**Committed before any default risk or residual risk charge of the banks was read** (Tables 3 and 4 of the EBA's report on the 2025 exercise). What was known then, from the text of the report outside the tables and earlier work: 59 of 138 portfolios have a default risk charge; the relative dispersion is small for Italy, some banks giving it 0 %; residual risks were reported for 1018 mainly, and by a few banks for 5031 to 5034 and the tranches.
+
+- **One convention**: the CRR's rules (`EU`), the portfolio's own currency, shares at one year (Art. 325x(4), the general case).
+- **Agreement**: ours in the central half of the banks, 1 % beyond its ends included, as in §10. Beside it: the strict count, the distance to the median, and single instruments apart from combinations. Portfolios for which we expect zero are counted apart: zero against zero proves little.
+- **Values**: the EBA's median present value of each instrument (average of 2 to 13 June 2025). Shares and their derivatives: the trades of §10 on 13 June; Aviva's option: the banks' value.
+- **Credit quality**: long-term ratings of S&P, Moody's and Fitch on 13 June 2025 (`RATINGS`, collected before), mapped by Implementing Regulation (EU) 2016/1799, Annex III, and combined by Art. 138(d) to (f): the higher of the two lowest weights. Not found: S&P for Pfizer, Fitch for Eli Lilly; Fitch withdrew Pfizer and Unilever.
+- **Weight of 0 %**: states of the euro area in euros (Art. 114(4)); states of step 1 in any currency (Art. 114(2)). Spain, Italy, Portugal in dollar CDS: their step.
+- **Seniority**: all bonds and CDS senior; shares 100 %.
+- **Residual risks**: 1018, an autocallable on a notional of 1m, 0.1 %; each tranche of the correlation trading portfolio (6601 to 6605), 0.1 % of 5m, its hedges left out. Callable bonds: none, being listed (Art. 325u(4)(a)).
+- **Left out**: 101, 111, 116, 117, 119 to 121 (indices or worthless), 529 to 531 (index, option on an index), commodities (no obligor), securitisations.
+
+**Agreement that is arithmetic, named in advance.** A bond at its published value jumps by $V - 25\,\%\,N$, and a weight follows from a rating: for one bond the test is of the weight and of the 75 % only. For a CDS the value is a few per cent of the notional, so the charge is nearly $75\,\% \times RW \times N$. For a share the charge is its value times the weight. Only the combinations test the offsetting, the maturities and the hedge ratio.
+
+**Fragile by construction**, small differences of large amounts: 5501, 5504, 5505, 5509, 5516, 5517.
+
+**Controls**, run with the comparison and published with it (`CONTROLS`): every direction reversed; amounts 5 % too large, 5 % too small; LGD of 100 % and of 60 % for senior debt; the value left out ($JTD = 75\,\%\,N$); the shorts ignored; a hedge benefit ratio of 1; no scaling by the maturity; euro-area states weighted by their step; one credit quality step worse for everyone.
+
+**Our figures, in the portfolio's currency:**
+
+| Portfolio | Instruments | | Ours |
+|---|---|---|---|
+| 1002 | 102 | EUR | not published |
+| 1009 | 109 | EUR | not published |
+| 1013 | 113 | EUR | not published |
+| 1015 | 115 | GBP | 107 |
+| 1106 | 102, 114 | EUR | not published |
+| 1110 | 102, 104 | EUR | not published |
+| 2005 | 205 | USD | 22,994 |
+| 2016 | 216 | USD | 114,143 |
+| 2017 | 217 | USD | 40,931 |
+| 5003 | 503 | USD | 23,459 |
+| 5007 | 507 | EUR | 46,017 |
+| 5009 | 509 | EUR | 23,228 |
+| 5011 | 511 | EUR | 46,496 |
+| 5012 | 512 | EUR | 23,162 |
+| 5013 | 513 | USD | 23,414 |
+| 5014 | 514 | EUR | 23,582 |
+| 5017 | 517 | USD | 119,331 |
+| 5019 | 519 | EUR | 44,145 |
+| 5020 | 520 | EUR | 41,744 |
+| 5022 | 522 | EUR | 3,155 |
+| 5032 | 532 | USD | 42,498 |
+| 5033 | 533 | EUR | 40,397 |
+| 5034 | 534 | EUR | 43,590 |
+| 5501 | 501, 502, 503 | USD | 71 |
+| 5504 | 503, 504 | USD | 479 |
+| 5505 | 509, 510 | EUR | 133 |
+| 5506 | 511, 512, 514, 515, 516 | EUR | 63,791 |
+| 5507 | 517, 518 | USD | 17,371 |
+| 5508 | 519, 520, 522 | EUR | 89,044 |
+| 5509 | 520, 521 | EUR | 43 |
+| 5513 | 506, 503 | USD | 23,459 |
+| 5516 | 505, 216 | USD | 3,863 |
+| 5517 | 504, 217, 505, 216 | USD | 2,740 |
+| 15000 | 507, 508, 511, 512, 514, 515, 516, 519, 520, 522, 523, 524, 525, 526, 527, 528 | EUR | 133,733 |
+
+Zero for the 58 others: 1003, 1004, 1005, 1006, 1007, 1008, 1010, 1012, 1014, 1101, 1102, 1104, 1107, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2022, 2201, 2202, 2203, 2209, 2210, 2211, 5001, 5002, 5004, 5005, 5006, 5008, 5010, 5015, 5016, 5018, 5021, 5023, 5024, 5025, 5026, 5027, 5028, 5502, 5503, 5510, 5511, 5512, 5514, 5515, 5518, 5519, 5520, 5521. "Not published": the charge on a share gives its price back (§10).
+
+Residual risks: 1,000 for 1018 and 5,000 for each of 6601 to 6605; zero for every other instrument, callable bonds included.
+
+If a figure disagrees, it stays, with its cause if one is found.
