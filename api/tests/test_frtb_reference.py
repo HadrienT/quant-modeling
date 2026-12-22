@@ -1,0 +1,248 @@
+"""The C++ sensitivities-based method against a second implementation.
+
+`frtb_reference.py` was written from the regulation alone, by a separate agent
+that had not seen the C++ (blueprint/wp/37-frtb-sa.md, "Independent check").
+Both compute the same random portfolios here, compared charge by charge, so
+that an error of either shows up unless both misread the text in the same way.
+
+`FRTB_PORTFOLIOS=5000 pytest api/tests/test_frtb_reference.py` runs more than
+the default four hundred portfolios per rule set.
+"""
+
+import collections
+import os
+import random
+
+import frtb_reference as reference
+import pytest
+import quantmodeling as qm
+
+PORTFOLIOS = int(os.environ.get("FRTB_PORTFOLIOS", "400"))
+#: Relative to the gross size of the class: a hedged charge is a small difference,
+#: and the square root of a rounding. Twelve thousand portfolios stay below 1e-15.
+TOLERANCE = 1e-12
+
+CURRENCIES = ("EUR", "USD", "GBP", "JPY", "CHF", "PLN", "DKK", "CNY")
+GIRR_FACTORS = ("YIELD", "YIELD", "YIELD", "INFLATION", "XCCY")
+
+
+@pytest.fixture(autouse=True)
+def readings(monkeypatch):
+    """The readings of the EU text taken in the C++ (WP 37, "Readings")."""
+    monkeypatch.setattr(reference, "EU_ONE_CURVE_PER_ISSUER", False)
+    monkeypatch.setattr(reference, "EU_INFLATION_AND_BASIS_VEGA", True)
+    monkeypatch.setattr(reference, "ERM_II_BANDS", {"DKK": 0.0225})
+
+
+def random_portfolio(rng: random.Random, rules: str) -> list:
+    """Positions in the reference's format.
+
+    Few buckets and names, so that positions net, hedge and meet in one bucket;
+    signs that lean one way per bucket, so that the alternative S_b occurs.
+    """
+    eu = rules != "BASEL"
+    basel_or_eu = "EU" if eu else "BASEL"
+    credit = rng.sample(sorted(reference.CSR_BUCKETS[basel_or_eu]), 5)
+    equity = rng.sample(sorted(reference.EQUITY_BUCKETS), 4)
+    goods = sorted(reference.COMMODITY_BUCKETS)
+    goods = rng.sample(goods + (["3a", "3b"] if eu else []), 4)
+    # The reference has no zero maturity in the EU (Art. 325p(2)); the C++
+    # accepts it, for the EBA's portfolios.
+    goods_tenors = reference.COMMODITY_TENORS[basel_or_eu]
+    lean = collections.defaultdict(lambda: rng.choice((-0.9, 0.0, 0.9)))
+    names = [f"N{i}" for i in range(rng.choice((2, 5, 20)))]
+
+    def amount(bucket):
+        sign = 1.0 if rng.random() < 0.5 * (1.0 + lean[bucket]) else -1.0
+        return sign * rng.lognormvariate(8.0, 1.0)
+
+    out = []
+    for _ in range(rng.randint(1, 60)):
+        cls = rng.choice(reference.CLASSES)
+        measure = rng.choice(reference.MEASURES)
+        p = {"risk_class": cls, "measure": measure, "factor": ""}
+        if cls in ("GIRR", "FX"):
+            p["bucket"] = rng.choice(CURRENCIES if cls == "GIRR" else CURRENCIES[1:])
+        else:
+            buckets = {"CSR_NON_SEC": credit, "EQUITY": equity, "COMMODITY": goods}
+            p["bucket"] = rng.choice(buckets[cls])
+            p["name"] = rng.choice(names)
+        if measure == "CURVATURE":
+            p["cvr_up"], p["cvr_down"] = amount(p["bucket"]), amount(p["bucket"])
+            if cls == "FX":
+                p["fx_no_reporting_currency"] = rng.random() < 0.3
+            out.append(p)
+            continue
+        p["amount"] = amount(p["bucket"])
+        if cls == "GIRR":
+            p["factor"] = rng.choice(GIRR_FACTORS)
+            p["name"] = rng.choice(
+                ("USD", "EUR") if p["factor"] == "XCCY" else ("OIS", "3M", "6M")
+            )
+        if measure == "VEGA":
+            p["tenor"] = rng.choice(reference.VEGA_TENORS)
+            if cls == "GIRR" and p["factor"] == "YIELD":
+                p["underlying_tenor"] = rng.choice(reference.VEGA_TENORS)
+            if cls == "FX":
+                p["bucket"] = "_".join(rng.sample(CURRENCIES, 2))
+        elif cls == "GIRR" and p["factor"] == "YIELD":
+            p["tenor"] = rng.choice(reference.GIRR_TENORS)
+        elif cls == "CSR_NON_SEC":
+            p["factor"] = rng.choice(("BOND", "CDS"))
+            p["tenor"] = rng.choice(reference.CSR_TENORS)
+        elif cls == "EQUITY":
+            p["factor"] = rng.choice(("SPOT", "REPO"))
+            if p["factor"] == "REPO":
+                p["amount"] *= 100.0
+        elif cls == "COMMODITY":
+            p["tenor"] = rng.choice(goods_tenors)
+            p["location"] = rng.choice(("", "ARA", "NYH"))
+        out.append(p)
+    return out
+
+
+def spread_portfolio(rng: random.Random) -> list:
+    """Many names long in one bucket and short in another: |S_b| is above K_b
+    where names are weakly correlated, and the aggregate can turn negative
+    (MAR21.4(5)(b)). A random portfolio almost never gets there."""
+    cls, buckets = rng.choice(
+        (("EQUITY", ("5", "9", "10")), ("COMMODITY", ("8", "9", "10")))
+    )
+    long, short = rng.sample(buckets, 2)
+    legs = [(long, 1.0), (short, -1.0)] * rng.randint(10, 60)
+    common = dict(risk_class=cls, measure="DELTA")
+    if cls == "EQUITY":
+        common["factor"] = "SPOT"
+        weights = {b: reference.EQUITY_BUCKETS[b][0] for b in buckets}
+    else:
+        common["tenor"] = 1.0
+        weights = {b: reference.COMMODITY_BUCKETS[b][0] for b in buckets}
+    return [
+        {
+            **common,
+            "bucket": bucket,
+            "name": f"N{i}",
+            "amount": sign * rng.uniform(0.5, 1.5) / weights[bucket],
+        }
+        for i, (bucket, sign) in enumerate(legs)
+    ]
+
+
+def library(positions: list, rules: str) -> dict:
+    linear, bent = [], []
+    for p in positions:
+        if p["measure"] != "CURVATURE":
+            linear.append(p)
+            continue
+        bent.append(
+            {
+                "risk_class": p["risk_class"],
+                "bucket": p["bucket"],
+                "name": p.get("name", ""),
+                "up": p["cvr_up"],
+                "down": p["cvr_down"],
+                "fx_without_reporting_currency": p.get(
+                    "fx_no_reporting_currency", False
+                ),
+            }
+        )
+    return qm.frtb_sbm_capital(linear, bent, rules, "EUR")
+
+
+def gross(positions: list) -> dict:
+    """A scale per class and measure: the sum of the absolute positions."""
+    size = collections.Counter()
+    for p in positions:
+        numbers = [p.get(k, 0.0) for k in ("amount", "cvr_up", "cvr_down")]
+        size[p["risk_class"], p["measure"]] += sum(map(abs, numbers))
+    return size
+
+
+@pytest.mark.parametrize("rules", ["BASEL", "EU", "EU_RELIEF"])
+@pytest.mark.parametrize("part", range(4))
+def test_random_portfolios_agree(rules, part):
+    rng = random.Random(f"{rules}-{part}")
+    seen = collections.Counter()
+    worst = 0.0
+    for i in range(-(-PORTFOLIOS // 4)):
+        spread = i % 5 == 4
+        positions = spread_portfolio(rng) if spread else random_portfolio(rng, rules)
+        theirs = reference.sbm(positions, rules, "EUR")
+        ours = library(positions, rules)
+        size = gross(positions)
+        for scenario, classes in theirs["scenarios"].items():
+            for cls, measures in classes.items():
+                for measure, value in measures.items():
+                    charge = ours["scenarios"][scenario]["classes"][cls][measure]
+                    if not size[cls, measure]:
+                        assert charge["value"] == 0.0
+                        continue
+                    error = abs(charge["value"] - value) / size[cls, measure]
+                    worst = max(worst, error)
+                    assert error < TOLERANCE, (i, scenario, cls, measure, positions)
+                    seen["charges"] += 1
+                    seen["alternative_s"] += charge.get("alternative_s", False)
+        assert ours["requirement"] == pytest.approx(theirs["requirement"], rel=1e-10)
+        seen[ours["binding_scenario"]] += 1
+    # The branches the comparison is there for were taken.
+    print(rules, part, dict(seen), f"worst {worst:.1e}")  # pytest -s
+    assert seen["LOW"] and seen["HIGH"] and seen["alternative_s"]
+
+
+def test_the_readings_where_the_two_differ(monkeypatch):
+    """The reference's own reading of three passages of the CRR (WP 37)."""
+
+    def both(*positions):
+        theirs = reference.sbm(list(positions), "EU", "EUR")["requirement"]
+        return library(list(positions), "EU")["requirement"], theirs
+
+    # Art. 325m(1) and 325ai(1): a bond against a CDS of one issuer.
+    monkeypatch.setattr(reference, "EU_ONE_CURVE_PER_ISSUER", True)
+    leg = dict(risk_class="CSR_NON_SEC", measure="DELTA", bucket="5", name="X")
+    ours, theirs = both(
+        {**leg, "factor": "BOND", "tenor": 5.0, "amount": 1e6},
+        {**leg, "factor": "CDS", "tenor": 5.0, "amount": -1e6},
+    )
+    assert theirs == 0.0
+    # 99.80 % in the low scenario, 3 % of 1e6.
+    assert ours == pytest.approx(30000.0 * (2.0 * 0.002) ** 0.5)
+
+    # Art. 325l(7): the vega of an inflation option.
+    monkeypatch.setattr(reference, "EU_INFLATION_AND_BASIS_VEGA", False)
+    ours, theirs = both(
+        dict(
+            risk_class="GIRR",
+            measure="VEGA",
+            bucket="USD",
+            factor="INFLATION",
+            tenor=1.0,
+            amount=100.0,
+        )
+    )
+    assert (ours, theirs) == (pytest.approx(100.0), 0.0)
+
+
+def test_binding_refuses_what_it_does_not_read():
+    fx = dict(risk_class="FX", measure="DELTA", bucket="USD", amount=1.0)
+    qm.frtb_sbm_capital([fx])
+    for bad in (
+        {**fx, "tenors": 1.0},
+        {**fx, "measure": "GAMMA"},
+        {**fx, "risk_class": "DRC"},
+        {k: v for k, v in fx.items() if k != "amount"},
+        dict(
+            risk_class="GIRR",
+            measure="DELTA",
+            bucket="USD",
+            factor="YIELD",
+            name="OIS",
+            amount=1.0,
+        ),  # no tenor
+        dict(risk_class="COMMODITY", measure="DELTA", bucket="2", name="X", amount=1.0),
+    ):
+        with pytest.raises(RuntimeError):
+            qm.frtb_sbm_capital([bad])
+    with pytest.raises(RuntimeError):
+        qm.frtb_sbm_capital([fx], rules="UK")
+    with pytest.raises(RuntimeError):
+        qm.frtb_sbm_capital([fx], rules="BASEL", erm2_bands={"DKK": 0.0225})
