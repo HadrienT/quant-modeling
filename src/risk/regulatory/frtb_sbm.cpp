@@ -149,9 +149,13 @@ namespace quantModeling::frtb
                         {
                             tenor_index(rules.vega.tenors, s.underlying_tenor, "a residual maturity");
                             f.underlying_tenor = s.underlying_tenor;
+                            break;
                         }
+                        // The delta correlation needs the delta factor.
+                        if (!rules.vega.girr_delta_correlation)
+                            break;
                     }
-                    else if (s.factor == Factor::Yield)
+                    if (s.factor == Factor::Yield)
                     {
                         need_name("curve");
                         tenor_index(rules.girr.tenors, s.tenor, "a GIRR tenor");
@@ -366,7 +370,8 @@ namespace quantModeling::frtb
                 // MAR21.93. The volatilities of inflation and of the basis have
                 // no residual maturity (MAR21.8 FAQ4), so that term drops out;
                 // the paragraph brings in no delta correlation, which MAR21.94
-                // does for the other classes only: an option of the rule set.
+                // does for the other classes only. The banks apply one: the
+                // default of the rule set, an option.
                 if (a.factor == Factor::Yield && b.factor == Factor::Yield)
                     rho *= maturity_correlation(rules.vega.alpha, a.underlying_tenor, b.underlying_tenor);
                 else if (rules.vega.girr_delta_correlation)

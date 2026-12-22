@@ -272,7 +272,7 @@ void register_frtb(py::module_ &m)
           "CORRELATION_TRADING), listed, clearable, back_to_back.");
     m.def("frtb_sbm_capital", &frtb_sbm_capital, py::arg("sensitivities"), py::arg("curvature") = py::list(),
           py::kw_only(), py::arg("rules"), py::arg("reporting_currency"), py::arg("erm2_bands") = py::none(),
-          py::arg("girr_vega_delta_correlation") = false,
+          py::arg("girr_vega_delta_correlation") = true,
           "Sensitivities-based requirement of the FRTB standardised approach (MAR21; CRR Art. 325d to 325ay) from "
           "given sensitivities.\n\n"
           "sensitivities: dicts with risk_class (GIRR, CSR_NON_SEC, EQUITY, COMMODITY, FX), measure (DELTA, VEGA), "
@@ -288,8 +288,9 @@ void register_frtb(py::module_ &m)
           "function takes no date and returns applies_from and applies_to). Neither the rules nor the reporting "
           "currency has a default: the CRR numbers the credit buckets otherwise than Basel. erm2_bands replaces the "
           "EU's ERM II currencies and fluctuation bands.\n"
-          "girr_vega_delta_correlation: also multiplies the correlation of an inflation or basis vega with another "
-          "GIRR vega by their delta correlation (40 %, 0 %), which MAR21.93 does not say (WP 37, reading 3).\n\n"
+          "girr_vega_delta_correlation: multiplies the correlation of an inflation or basis vega with another GIRR "
+          "vega by their delta correlation (40 %, 0 %), as most banks do; False is the letter of MAR21.93, the option "
+          "maturities alone (WP 37, reading 3).\n\n"
           "In each charge, floored says that the sum over the buckets was negative and taken as 0.\n"
           "Securitisations are not covered; the default risk charge and the residual risk add-on are "
           "frtb_default_risk_charge and frtb_residual_risk_add_on.");

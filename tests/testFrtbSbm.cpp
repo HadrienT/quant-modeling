@@ -55,9 +55,10 @@ namespace quantModeling
         {
             return {c, Measure::Vega, bucket, Factor::None, name, maturity, 0.0, "", false, amount};
         }
-        Sensitivity rate_vega(const std::string &ccy, Factor f, Time maturity, Time residual, Real amount)
+        Sensitivity rate_vega(const std::string &ccy, Factor f, Time maturity, Time residual, Real amount,
+                              const std::string &name = "USD")
         {
-            return {RiskClass::Girr, Measure::Vega, ccy, f, "", maturity, residual, "", false, amount};
+            return {RiskClass::Girr, Measure::Vega, ccy, f, f == Factor::Yield ? "" : name, maturity, residual, "", false, amount};
         }
 
         Real delta(const RuleSet &r, const std::vector<Sensitivity> &s, RiskClass c, Scenario x = Scenario::Medium)
@@ -483,19 +484,29 @@ namespace quantModeling
                                 {rate_vega("USD", Factor::Yield, 0.5, 5.0, 1e4), rate_vega("USD", Factor::Yield, 1.0, 10.0, -1e4)},
                                 RiskClass::Girr),
                     pair(1e4, -1e4, half * std::exp(-0.01)), 1e-9);
-        // Inflation has an option maturity only (MAR21.8 FAQ4).
-        EXPECT_NEAR(vega_charge(basel,
+        // Inflation has an option maturity only (MAR21.8 FAQ4). By the letter
+        // of MAR21.93, nothing else enters.
+        RuleSet letter = basel;
+        letter.vega.girr_delta_correlation = false;
+        EXPECT_NEAR(vega_charge(letter,
                                 {rate_vega("USD", Factor::Yield, 0.5, 5.0, 1e4), rate_vega("USD", Factor::Inflation, 1.0, 0.0, -1e4)},
                                 RiskClass::Girr),
                     pair(1e4, -1e4, half), 1e-9);
-        // The other reading: times 40 % with a yield, 0 % with a basis.
-        RuleSet other = basel;
-        other.vega.girr_delta_correlation = true;
+        // The default, the banks' practice: times 40 % with a yield, 0 % with a basis.
         const auto two = [&](Factor f, Factor g, Real b)
-        { return vega_charge(other, {rate_vega("USD", f, 0.5, f == Factor::Yield ? 5.0 : 0.0, 1e4), rate_vega("USD", g, 1.0, 0.0, b)}, RiskClass::Girr); };
+        { return vega_charge(basel, {rate_vega("USD", f, 0.5, f == Factor::Yield ? 5.0 : 0.0, 1e4), rate_vega("USD", g, 1.0, 0.0, b)}, RiskClass::Girr); };
         EXPECT_NEAR(two(Factor::Yield, Factor::Inflation, -1e4), pair(1e4, -1e4, 0.4 * half), 1e-9);
         EXPECT_NEAR(two(Factor::Yield, Factor::Basis, -1e4), 1e4 * std::sqrt(2.0), 1e-9);
         EXPECT_NEAR(two(Factor::Inflation, Factor::Inflation, -1e4), pair(1e4, -1e4, half), 1e-9);
+        // Two bases are two delta factors at 0 %, two inflation curves at 99.90 %
+        // in Basel and one factor in the CRR; by the letter, the maturity alone.
+        const auto names = [&](const RuleSet &r, Factor f)
+        { return vega_charge(r, {rate_vega("USD", f, 1.0, 0.0, 1e4, "USD"), rate_vega("USD", f, 1.0, 0.0, -1e4, "EUR")}, RiskClass::Girr); };
+        EXPECT_NEAR(names(basel, Factor::Basis), 1e4 * std::sqrt(2.0), 1e-9);
+        EXPECT_NEAR(names(basel, Factor::Inflation), pair(1e4, -1e4, 0.999), 1e-9);
+        EXPECT_EQ(names(eu, Factor::Inflation), 0.0);
+        EXPECT_EQ(names(letter, Factor::Basis), 0.0);
+        EXPECT_THROW(vega_charge(basel, {rate_vega("USD", Factor::Basis, 1.0, 0.0, 1.0, "")}, RiskClass::Girr), InvalidInput);
         // The order of a pair of currencies does not matter.
         EXPECT_EQ(vega_charge(basel, {vega(RiskClass::Fx, "USD_EUR", "", 1.0, 1e4), vega(RiskClass::Fx, "EUR_USD", "", 1.0, -1e4)},
                               RiskClass::Fx),

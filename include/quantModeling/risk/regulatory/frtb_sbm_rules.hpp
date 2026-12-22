@@ -165,12 +165,13 @@ namespace quantModeling::frtb
         Real alpha = 0.0;         ///< Decay of the maturity correlation.
         Real risk_weight = 0.0;   ///< Every class but equity (EquityBucket).
         /// Two readings of the correlation of the vega of inflation, or of the
-        /// cross-currency basis, with another GIRR vega. False, the letter of
-        /// MAR21.93 and Art. 325ay(1): the option maturities alone. True: times
-        /// the delta correlation of the two factors (40 % and 0 %), as
-        /// MAR21.94 has it for the other classes and as most banks of the
-        /// EBA's 2025 exercise compute (WP 37 §5, reading 3).
-        bool girr_delta_correlation = false;
+        /// cross-currency basis, with another GIRR vega. True: the option
+        /// maturities times the delta correlation of the two factors (40 % and
+        /// 0 %), as MAR21.94 has it for the other classes. It is the practice
+        /// of most banks of the EBA's 2025 exercise, chosen as such by the
+        /// maintainer, not the text. False, the letter of MAR21.93 and
+        /// Art. 325ay(1): the option maturities alone (WP 37 §5, reading 3).
+        bool girr_delta_correlation = true;
     };
 
     /// The exchange rate mechanism of the EU, which has rules of its own

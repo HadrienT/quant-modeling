@@ -5,8 +5,10 @@ sensitivities and curvature results, so nothing has to be priced; the EBA's
 report gives, for 386 of them, the distribution of the banks' charges in the
 high correlation scenario. Every row must match the median to the unit the
 report prints, or be listed below with our figure and the cause of the gap
-(blueprint/wp/37-frtb-sa.md, "The EBA's portfolios"). Nothing is tuned: a new
-gap is to be explained from the text, not absorbed. The causes say what the
+(blueprint/wp/37-frtb-sa.md, "The EBA's portfolios"). No parameter is tuned: a
+new gap is to be explained from the text, not absorbed. One reading follows the
+banks and not the text, by the maintainer's choice: the vega of inflation and of
+the basis, four rows below. The causes say what the
 figures are consistent with: the EBA does not give the banks' own.
 
 158 of the 393 rows hold one instrument and test a weight more than an
@@ -32,10 +34,6 @@ BANDS = {"DKK": 0.0225, "BGN": 0.15}
 #: Half a unit, the rounding of the report, and that of an average of two.
 ROUNDING = 0.5001
 
-_VEGA_FLAT = """The published median multiplies the vega of inflation or of the
-basis by the delta correlation of 40 % or 0 %. MAR21.93 and Art. 325ay(1) give
-GIRR vega the option and residual maturities only. With the other reading
-(girr_vega_delta_correlation) ours is the median."""
 _ERM = """Consistent with full interest rate weights for the Danish krone, as
 in the CRR before CRR3: Art. 325bd(5a), which counts the ERM II currencies as
 liquid, hence divided by sqrt(2), was inserted by Regulation (EU) 2024/1623.
@@ -58,10 +56,6 @@ lower one (the lower quartile); the upper one's reading was not identified."""
 
 #: Rows whose published median is not ours: our figure and the cause.
 GAPS = {
-    ("G040", "GIRR", "VEGA"): (250.0, _VEGA_FLAT),
-    ("G041", "GIRR", "VEGA"): (0.0, _VEGA_FLAT),
-    ("G045", "GIRR", "VEGA"): (3524.7, _VEGA_FLAT),
-    ("G054", "GIRR", "VEGA"): (3524.7, _VEGA_FLAT),
     ("G054", "GIRR", "DELTA"): (1049.3, _ERM),
     ("G056", "GIRR", "DELTA"): (2.4, _ERM),
     ("N040", "CSR_NON_SEC", "DELTA"): (2036.5, _INDEX),
@@ -130,19 +124,25 @@ def test_every_gap_is_a_row():
     assert GAPS.keys() <= rows
 
 
-def test_the_other_reading_of_the_vega_of_inflation_and_basis():
-    """It turns the four gaps of cause A into matches and loses none: known when
-    the option was added, and no reason by itself to change the default."""
-    matched = {
-        (r["portfolio"], r["risk_class"], r["measure"])
+def test_the_letter_of_the_text_for_the_vega_of_inflation_and_basis():
+    """MAR21.93 and Art. 325ay(1) give GIRR vega the option and residual
+    maturities only. The default multiplies by the delta correlation, 40 % or
+    0 %, the banks' practice, which the maintainer chose knowing that it turns
+    these four gaps into matches: not an argument from the text."""
+    lost = {
+        r["portfolio"]: charge(r, girr_vega_delta_correlation=False)
         for r in DATA["rows"]
-        if charge(r, girr_vega_delta_correlation=True)
-        == pytest.approx(r["published"]["median"], abs=ROUNDING)
+        if (r["risk_class"], r["measure"]) == ("GIRR", "VEGA")
+        and charge(r, girr_vega_delta_correlation=False)
+        != pytest.approx(r["published"]["median"], abs=ROUNDING)
     }
-    assert len(matched) == len(DATA["rows"]) - len(GAPS) + 4
-    assert GAPS.keys() & matched == {k for k in GAPS if k[2] == "VEGA"} - {
-        ("N059", "CSR_NON_SEC", "VEGA")
-    }
+    assert lost == pytest.approx(
+        {"G040": 250.0, "G041": 0.0, "G045": 3524.7, "G054": 3524.7}, abs=0.05
+    )
+
+
+def test_how_many_rows_match():
+    assert (len(DATA["rows"]), len(GAPS)) == (393, 15)
 
 
 # The CRR as Regulation (EU) 2019/876 left it, before Regulation (EU) 2024/1623.

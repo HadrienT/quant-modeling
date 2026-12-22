@@ -20,6 +20,11 @@ EU_ONE_CURVE_PER_ISSUER = False
 # Art. 325l(7) only lists implied volatilities of risk-free rates. True: also charge vega
 # on inflation and cross-currency basis, as MAR21.8 FAQ4 has it.
 EU_INFLATION_AND_BASIS_VEGA = False
+# Vega of inflation and of the basis with another GIRR vega. True: the option maturities
+# times the delta correlation of the two factors, the practice of the banks, which the
+# maintainer chose. False: the option maturities alone, the letter of MAR21.93 and
+# Art. 325ay(1), and what this file did first.
+GIRR_VEGA_DELTA_CORRELATION = True
 # Art. 325ah(1) Table 4 leaves the credit quality of bucket 9 blank, but bucket 13 takes the
 # covered bonds of steps 4 to 6, so bucket 9 is read as steps 1 to 3. False: no category.
 EU_BUCKET_9_IS_INVESTMENT_GRADE = True
@@ -213,12 +218,18 @@ def risk_factors(p, eu):
             # but Art. 325ay(1) correlates them at 100%, which gives the same figure.
             if factor == "YIELD":
                 residual = map_to_tenors(p["underlying_tenor"], VEGA_TENORS)
-                return [((t, u), x * y) for t, x in maturities for u, y in residual]
+                return [
+                    ((t, u, None), x * y) for t, x in maturities for u, y in residual
+                ]
             if factor not in ("INFLATION", "XCCY"):
                 raise ValueError(f"unknown GIRR factor {factor!r}")
             if eu and not EU_INFLATION_AND_BASIS_VEGA:
                 return []
-            return [((t, None), x) for t, x in maturities]  # MAR21.8 FAQ4
+            # MAR21.8 FAQ4. The factor as in delta; it only matters for the correlation.
+            flat = (factor, "" if eu and factor == "INFLATION" else name, None)
+            if not GIRR_VEGA_DELTA_CORRELATION:
+                flat = None
+            return [((t, None, flat), x) for t, x in maturities]
         if cls == "EQUITY" and factor == "REPO":
             return []  # MAR21.12(2)(b), Art. 325o(3)
         # Name and option maturity only: MAR21.94 FAQ1; Art. 325m(2), 325o(3), 325p(3)
@@ -326,7 +337,13 @@ def vega_rho(cls, bucket, k, l, eu):
     if cls == "GIRR":  # MAR21.93, Art. 325ay(1); no residual maturity for flat factors
         rho = maturity_rho(0.01, k[0], l[0])
         flat = k[1] is None or l[1] is None
-        return rho if flat else rho * maturity_rho(0.01, k[1], l[1])
+        if not flat:
+            return rho * maturity_rho(0.01, k[1], l[1])
+        if not GIRR_VEGA_DELTA_CORRELATION:
+            return rho
+        # The curve of the yield does not matter: 40 % or 0 % with any.
+        i, j = (x[2] or ("YIELD", "", None) for x in (k, l))
+        return rho if i == j else rho * delta_rho(cls, bucket, i, j, eu, False)
     # MAR21.94, Art. 325ay(2)
     return name_rho(cls, bucket, k[0] == l[0], eu) * maturity_rho(0.01, k[1], l[1])
 

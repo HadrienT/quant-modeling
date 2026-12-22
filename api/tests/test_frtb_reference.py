@@ -127,7 +127,7 @@ def spread_portfolio(rng: random.Random) -> list:
     ]
 
 
-def library(positions: list, rules: str) -> dict:
+def library(positions: list, rules: str, **readings) -> dict:
     linear, bent = [], []
     for p in positions:
         if p["measure"] != "CURVATURE":
@@ -145,7 +145,9 @@ def library(positions: list, rules: str) -> dict:
                 ),
             }
         )
-    return qm.frtb_sbm_capital(linear, bent, rules=rules, reporting_currency="EUR")
+    return qm.frtb_sbm_capital(
+        linear, bent, rules=rules, reporting_currency="EUR", **readings
+    )
 
 
 def gross(positions: list) -> dict:
@@ -211,6 +213,20 @@ def test_a_bond_against_a_cds_and_the_reading_where_the_two_differ(monkeypatch):
         {**bent, "cvr_up": -100.0, "cvr_down": 0.0},
     )
     assert ours == theirs == 0.0
+
+    # MAR21.93 or the banks: the vega of inflation against a yield's.
+    rate = dict(risk_class="GIRR", measure="VEGA", bucket="USD", tenor=1.0, amount=1e2)
+    book = [
+        {**rate, "factor": "YIELD", "underlying_tenor": 5.0},
+        {**rate, "factor": "INFLATION"},
+    ]
+    for banks, rho in ((True, 0.4), (False, 1.0)):
+        monkeypatch.setattr(reference, "GIRR_VEGA_DELTA_CORRELATION", banks)
+        ours = library(book, "EU", girr_vega_delta_correlation=banks)
+        theirs = reference.sbm(book, "EU", "EUR")["scenarios"]["MEDIUM"]
+        ours = ours["scenarios"]["MEDIUM"]["classes"]["GIRR"]["VEGA"]["value"]
+        assert ours == pytest.approx(1e2 * (2.0 + 2.0 * rho) ** 0.5)
+        assert theirs["GIRR"]["VEGA"] == pytest.approx(ours)
 
     # Art. 325l(7): the vega of an inflation option.
     monkeypatch.setattr(reference, "EU_INFLATION_AND_BASIS_VEGA", False)

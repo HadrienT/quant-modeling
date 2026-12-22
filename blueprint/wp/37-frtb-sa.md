@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-22). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). Securitisations, look-through, the UK and US rule sets and any route or page remain (§8); the issue is #816. |
+| **Status** | *In progress* (2026-12-23). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). All three lots were reviewed independently. Securitisations, look-through, the UK and US rule sets and any route or page remain (§8); the issue is #816. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -79,11 +79,11 @@ The UK and US texts are not implemented; each is a function returning a `RuleSet
 
 ## 5. Readings
 
-Passages that can be read in more than one way, and what the code does. None was chosen to fit a published figure.
+Passages that can be read in more than one way, and what the code does. None was chosen to fit a published figure, except reading 3, which follows the banks by decision.
 
 1. **A bond against a CDS of one issuer, CRR: settled.** Art. 325m(1) defines one factor per issuer and tenor, Art. 325ai(1) a 99.90 % correlation between two curves. EBA Q&A 2023_6746 (final, 16 June 2023) answers: two curves at 99.90 % for delta, one curve specific to the issuer for curvature. The code does both. The second implementation had read Art. 325m(1) alone and netted them; its default follows the Q&A since.
 2. **Vega of inflation and of the basis, CRR.** Art. 325l(7) lists the implied volatilities of risk-free rates only; Art. 325l(1) counts inflation and basis among the class's factors and MAR21.8 FAQ4 charges them. Taken: charged in both rule sets. The EBA's portfolios 40, 41 and 45 contain such vegas and the banks charge them.
-3. **Correlation of that vega with the vega of yields.** MAR21.93 gives rates the product of an option-maturity and a residual-maturity term, and no delta correlation; MAR21.94 brings the delta correlation in for the other classes only. These vegas have no residual maturity, so only the option term is left. Most banks apply 40 % and 0 % as well (§7). Both are in the code: `VegaRules::girr_delta_correlation`, false by default until the maintainer decides. The option was added knowing that it moves the match with the EBA's medians from 374 to 378 rows; that is a fact about the banks, not an argument about the text.
+3. **Correlation of that vega with the vega of yields.** MAR21.93 gives rates the product of an option-maturity and a residual-maturity term, and no delta correlation; MAR21.94 brings the delta correlation in for the other classes only. These vegas have no residual maturity, so by the letter only the option term is left. Most banks apply the delta correlations as well, 40 % for inflation and 0 % for the basis (§7). **The maintainer decided on 2026-12-23 to follow the banks**, knowing that it moves the match with the EBA's medians from 374 to 378 of 393: this is a market practice, not an argument from the text. It follows that a basis over the dollar and one over the euro do not offset in vega either, as in delta (MAR21.49); no published row tests that. The letter stays as an option, `VegaRules::girr_delta_correlation = false` (`girr_vega_delta_correlation=False` in Python).
 4. **The rating factor and the index buckets, CRR.** Taken as Art. 325aj(c) and (d) are written: bucket 19 counts as steps 1 to 3, bucket 20 as 4 to 6. The banks are split three ways (§7).
 5. **CRR bucket 9** has no credit quality in Table 4. Read as steps 1 to 3, since bucket 13 takes the covered bonds of steps 4 to 6.
 6. **CRR buckets 3a and 3b** have no row in Table 10 of Art. 325at(3), whose row 3 is still "electricity and carbon trading": 40 % within, 20 % between them.
@@ -97,9 +97,9 @@ Passages that can be read in more than one way, and what the code does. None was
 
 `frtb_reference.py` was written by a separate agent given only the texts, before the C++ existed. On 12,000 random portfolios (4,000 per rule set) and 340,000 class charges, in all three scenarios, the two agree to $8\cdot10^{-16}$ of the gross size of the class; the alternative $S_b$ was taken in 877 of the charges. CI runs 1,200 of them.
 
-They differed by reading, not by error, on three points of the CRR: reading 1, since settled by the EBA; reading 2, which the reference holds the other way by default (the comparison aligns them and a test records both answers); and the zero commodity maturity, which it maps to 0.25 years. It also has no 1.5 % weight for the best covered bonds, which the C++ took from MAR21.53 (footnote 17) and Art. 325ah(1): those are excluded from the random portfolios and checked by hand and by the EBA's portfolio 9.
+They differed by reading, not by error, on three points of the CRR: reading 1, since settled by the EBA; reading 2, which the reference holds the other way by default (the comparison aligns them and a test records both answers); and the zero commodity maturity, which it maps to 0.25 years. Reading 3 was changed in both after the maintainer's decision, by the same hand, and both answers are compared. It also has no 1.5 % weight for the best covered bonds, which the C++ took from MAR21.53 (footnote 17) and Art. 325ah(1): those are excluded from the random portfolios and checked by hand and by the EBA's portfolio 9.
 
-**Planted faults.** 41 single faults in the parameters and the aggregation (a weight, a correlation, a missing square, a wrong tie rule), each run against the C++ tests and against the two Python files, which CI runs too. The C++ tests alone let 12 pass, mostly single weights of the tables; the Python files catch 10 of these. Of the two others, one cannot change a result (the cap of the vega correlation at 1, never reached), and one was a real hole: a currency missing from the list of the liquid ones, now tested currency by currency.
+**Planted faults.** 41 single faults in the parameters and the aggregation (a weight, a correlation, a missing square, a wrong tie rule), each run against the C++ tests and against the two Python files, which CI runs too. The C++ tests alone let 12 pass, mostly single weights of the tables; the Python files catch 10 of these. Of the two others, one cannot change a result (the cap of the vega correlation at 1, never reached), and one was a real hole: a currency missing from the list of the liquid ones, now tested currency by currency. Four more, on the change of reading 3, are caught by the C++ tests.
 
 An agreement does not exclude that both misread a passage in the same way; §7 is the check against that.
 
@@ -107,25 +107,22 @@ An agreement does not exclude that both misread a passage in the same way; §7 i
 
 Annex X of the benchmarking standards (Implementing Regulation (EU) 2016/2070) defines 387 portfolios for the validation of the aggregation as **sensitivities and curvature results already computed**: nothing is priced, and every one can be compared exactly. The EBA's report on the 2025 exercise prints, for 386 of them (E117 is absent), 393 rows of statistics (minimum, quartiles, maximum) of the banks' charges, in the high correlation scenario, in whole units. Only 10 banks submitted these portfolios.
 
-**374 of 393 medians are met to the unit; all 393 figures are within the banks' range.** Reporting currency EUR, ERM II bands DKK 2.25 % and BGN 15 % (the exercise predates the changeover); for FX curvature, where the annex has a bucket for the euro itself, USD, which plays no part in figures given as curvature results.
+**378 of 393 medians are met to the unit, 374 by the letter of the text (reading 3); all 393 figures are within the banks' range.** Reporting currency EUR, ERM II bands DKK 2.25 % and BGN 15 % (the exercise predates the changeover); for FX curvature, where the annex has a bucket for the euro itself, USD, which plays no part in figures given as curvature results.
 
-What that is worth: 158 of the 393 rows hold one instrument, so they check a weight and little else; of the 235 others, 216 match (91.9 %). 16 medians are zero. Each row has 8 to 10 banks, and only the high correlation scenario is published.
+What that is worth: 158 of the 393 rows hold one instrument, so they check a weight and little else; of the 235 others, 220 match (93.6 %), 216 by the letter. 16 medians are zero. Each row has 8 to 10 banks, and only the high correlation scenario is published.
 
 | Class | Delta | Vega | Curvature |
 |---|---|---|---|
-| Interest rates | 36 / 38 | 8 / 12 | 8 / 8 |
+| Interest rates | 36 / 38 | 12 / 12 | 8 / 8 |
 | Credit spreads | 44 / 46 | 21 / 22 | 36 / 42 |
 | Equities | 50 / 50 | 37 / 37 | 29 / 29 |
 | Commodities | 32 / 32 | 20 / 20 | 29 / 31 |
 | Foreign exchange | 8 / 8 | 8 / 8 | 8 / 10 |
 
-The 19 others:
+The 15 others (cause A below is that of four more, matched since reading 3 follows the banks):
 
 | Portfolio | Ours | Median | Quartiles | Range | Cause |
 |---|---|---|---|---|---|
-| G040 rates vega | 250.0 | 664 | 250 to 664 | 0 to 664 | A: with a 40 % factor we get 664 |
-| G041 rates vega | 0.0 | 707 | 354 to 707 | 0 to 707 | A: with 0 %, 707; 354 is the average of the two groups |
-| G045, G054 rates vega | 3524.7 | 3543 | 3525 to 3543 | 0 to 3543 (4573) | A: with the delta correlations, 3543 |
 | G054 rates delta | 1049.3 | 1783 | 1048 to 4573 | 1048 to 4925 | B gives 1048; the upper quartile is delta + vega (1048 + 3525 = 4573), reported by some banks in both rows; the median is an average whose upper half was not identified |
 | G056 rates delta | 2.4 | 3 | 3 to 3 | 2 to 3 | B: 2.9 with the full weight |
 | N040 credit delta | 2036.5 | 2040 | 2036 to 2111 | 2036 to 2697 | C: 2036, 2040, 2111 |
@@ -150,7 +147,7 @@ The 19 others:
 
 Many figures away from the median are what one of these passages gives, to the unit: the maxima of N029, N030, N031, N050, N051, N087 and N088 (35 %), of N035 and N056, the minimum of N038 and the lower quartile of N094 (rating factor), the maxima of G011, G012 and G055 and the minimum of G033 (relief on risk-free rates only), the minimum and lower quartile of G034 and G054 and the median of G056 (krone). `test_figures_that_the_text_before_crr3_gives` reproduces the first fifteen. This is consistent with some banks still using, passage by passage, the text before CRR3; no EBA text says so, and no bank uses all of it: the old text as a whole matches about 350 medians only, fewer than today's.
 
-- **A. Vega of inflation and of the basis**: reading 3. The EBA notes "some dispersion in portfolio 40 and 41" (paragraph 94) without a cause. The four rows match with the other reading.
+- **A. Vega of inflation and of the basis**: reading 3. The EBA notes "some dispersion in portfolio 40 and 41" (paragraph 94) without a cause. By the letter of the text ours are 250 in G040 (median 664, lower quartile 250), 0 in G041 (707; 354, the average of the two groups) and 3525 in G045 and G054 (3543; 3525), consistent with some banks following the letter. With the delta correlations, now the default, ours are the medians.
 - **B. The Danish krone's interest rate weights**: consistent with full weights, the text before Art. 325bd(5a). The EBA names 54 and 56 as inconsistent (paragraph 93).
 - **C. The rating factor and the index buckets**: reading 4. The figures are consistent with three readings of today's text (always; only between 19 and 20; never) and, in N035, N038, N056 and N094, with the old one. Where the literal reading is not the median it is the lower quartile, or the upper one in N059; it is the median in N035, N038, N056, N061, N062, N094 and N097.
 - **D. Two names of an index bucket.** The maxima are what the old 35 % gives instead of 80 %; the figures 15540 and 7267 were not identified.
@@ -158,7 +155,7 @@ Many figures away from the median are what one of these passages gives, to the u
 
 **Matches that prove less.** With an even number of banks the median is an average of two, and where neither quartile equals it a match can be the middle of two groups. In G034 delta, ours is 1049.3 and the median 1049, between groups at 1048 and 1050: 1048 is the krone at full weight, so this row, counted as a match, points to cause B and not to our weights; what gives 1050 was not identified. The same caution applies to N043 delta (2824, 2846, 2847), N104 delta (2821, 2846, 2938), N062 vega (1318, 1394, 1415), N064 vega (3228, 3279, 3283) and N104 vega (3200, 3279, 3381).
 
-What this does not show: the medium and low scenarios (not published), any sensitivity computed from a trade, and more than the practice of ten banks. The annex used is the version of the 2026 standards, the results those of the 2025 exercise; the 374 matches say that the portfolios did not change in between, at least for those.
+What this does not show: the medium and low scenarios (not published), any sensitivity computed from a trade, and more than the practice of ten banks. The annex used is the version of the 2026 standards, the results those of the 2025 exercise; the matches say that the portfolios did not change in between, at least for those.
 
 **Rights.** The figures are © EBA, reproduced under its legal notice and reformatted; the annex is a legislative text under the EUR-Lex terms. `api/tests/data/frtb_eba_2025.NOTICE` has the sources; the repository's MIT licence does not cover that file.
 
@@ -178,7 +175,7 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | Hand cases for each class and measure, the worked examples of the footnotes of MAR21 (13, 14, 18, 21) and MAR21.4(2), 21.101 | met; MAR21 has no worked portfolio |
 | Properties: homogeneity, sign symmetry of delta and vega, perfect hedges, order and splits, bucket permutation, scenario ordering, no curvature for a linear trade | met |
 | Second implementation within $10^{-12}$ of the gross size on thousands of portfolios | met |
-| Each EBA row at the median or with a written cause; no parameter tuned | met, except that three pairs of rows (N087/N088, C080/C081, F022/F023) and N103/N104 have a cause located but not reproduced |
+| Each EBA row at the median or with a written cause; no parameter tuned | met, one reading being the banks' and not the text's (reading 3), and except that three pairs of rows (N087/N088, C080/C081, F022/F023) and N103/N104 have a cause located but not reproduced |
 | Refusals name what is missing: a class, a tenor, a currency outside ISO 4217, a field without a meaning for the class, a charge that overflows, a call without a rule set or a reporting currency | met |
 
 | Lot 2 | |
@@ -192,9 +189,9 @@ What this does not show: the medium and low scenarios (not published), any sensi
 |---|---|
 | Every parameter has its paragraph; the weights are checked against the printed tables | met |
 | Hand cases for each kind of instrument, the examples of MAR22, both texts and the relief | met (`tests/testFrtbDefaultRisk.cpp`) |
-| Second implementation within $10^{-12}$ of the gross size | met |
+| Second implementation within $10^{-12}$ of the gross size | met, but both had misread the floor (reading 1), which a review found |
 | Convention, inputs, our figures and the controls committed before the banks' charges are read | met: the commit "the protocol of the comparison" precedes the results |
-| Each charge in the banks' central half, 1 % beyond included, or with a cause | 23 of 34 under the convention chosen in advance; of the 11 others, 5507 and 1015 have no verified cause |
+| Each charge in the banks' central half, 1 % beyond included, or with a cause | 23 of 34 as committed in advance, 24 of 35 after two corrections made on Q&As of the EBA once the charges were read; of the 11 others, 1015 has no verified cause |
 | What is not covered is refused by name | met: securitisations |
 
 ## 10. Lot 2: sensitivities from the trades
@@ -444,6 +441,8 @@ In: the default risk charge (DRC) of non-securitisations (MAR22.9 to 22.26; Art.
 
 Out, and refused by name: the default risk of securitisations, inside the correlation trading portfolio or not (MAR22.27 to 22.45, Art. 325z to 325ad). Their weights are those of the banking book's securitisation framework (SEC-IRBA, SEC-ERBA, SEC-SA), which needs the pool's own capital, delinquencies and tranche points. The library has no such framework, and nothing public would test it: the EBA's exercise has no securitisation outside the correlation trading portfolio, and for the iTraxx tranches the capital of the pool is not published. Also out: look-through of indices and funds, the caller's, and the hedges of Art. 325u(4a), which need a supervisor's permission.
 
+The caller's, written in `frtb_drc.hpp`: the obligor is the legal entity, not its group (EBA Q&A 2024_7230); whether a guarantee moves a bond to its guarantor (MAR22.19(2)); the net jump of zero when a derivative and its hedge can be closed out together at the first expiry (Art. 325x(5), MAR22.18 FAQ); a fund that is not looked through, unrated and charged apart (MAR22.8).
+
 | Piece | Where |
 |---|---|
 | Default risk | `risk/regulatory/frtb_drc.hpp`, `src/risk/regulatory/frtb_drc.cpp` |
@@ -469,24 +468,24 @@ The RRAO is 1 % of the gross notional of an instrument with an exotic underlying
 
 | | Basel | CRR |
 |---|---|---|
-| Weights | eight ratings and defaulted: 0.5, 2, 3, 6, 15, 30, 50 %, unrated 15 %, defaulted 100 % (MAR22.24) | six credit quality steps, unrated and defaulted: 0.5, 3, 6, 15, 30, 50, 15, 100 % (Art. 325y(1)) |
-| Floor of three months on the maturity | always (MAR22.15 and FAQ1) | only "where no offsetting is possible" (Art. 325x(3)) |
+| Weights | seven ratings and defaulted: 0.5, 2, 3, 6, 15, 30, 50 %, unrated 15 %, defaulted 100 % (MAR22.24) | six credit quality steps, unrated and defaulted: 0.5, 3, 6, 15, 30, 50, 15, 100 % (Art. 325y(1)) |
+| Floor of three months on the maturity | always (MAR22.15 and FAQ1) | always: Art. 325x(3) says "where no offsetting is possible", EBA Q&A 2024_7129 "regardless of whether offsetting is possible or not" |
 | Weight of 0 % | at national discretion (MAR22.7) | the exposures that have it under the credit risk rules (Art. 325y(2) with 114) |
-| Relief from 2027 to 2029 | none | shares at the maturity of the derivative they hedge, equity derivatives at three months (Art. 495q); no add-on for a future realised volatility, a Bermudan or a spread of one currency's swap rates that bears no other residual risk (Art. 495p) |
+| Relief from 2027 to 2029 | none | shares at the maturity of the derivative they hedge, equity derivatives at three months (Art. 495q); no add-on for a future realised volatility, a Bermudan or a spread of one currency's swap rates that bears no residual risk outside these three (Art. 495p) |
 | A listed or clearable instrument on an exotic underlying | 1 % (MAR23.7) | exempt (Art. 325u(4)(a), (b)) |
 
 ### Readings
 
-1. **The three-month floor, CRR.** Read exposure by exposure: it holds for one that no other exposure of the obligor can offset.
+1. **The three-month floor, CRR.** For every exposure: EBA Q&A 2024_7129, final, 13 September 2024. Before a reviewer found it, both implementations kept to the letter of Art. 325x(2) and (3), with no floor between exposures that offset. `DefaultRules::floor_when_offsetting` still holds that reading.
 2. **Which short offsets which long.** The texts say what may, not in what order. Taken: the largest offset, the least senior longs first, each against the shorts of its own rank first; what is left of a rank is shared between its exposures in proportion.
 3. **One obligor with two weights.** The weight stays with each exposure.
 4. **Exposures at 0 %** count in the hedge benefit ratio, which "is not risk-weighted" (MAR22.23).
 5. **An exotic underlying with another residual risk**: 1 % once, not 1.1 %.
-6. **Two risks each relieved by Art. 495p** in one instrument: not relieved, each being "another reason" for the other.
+6. **Two risks each relieved by Art. 495p** in one instrument: relieved. The article asks for no add-on "for other reasons"; recital 11 of Regulation 2026/1221 says "only for those reasons", in the plural. Both implementations first read the article alone and did not relieve it.
 
 ### Independent check
 
-`frtb_drc_reference.py` was written from the texts by a separate agent that did not see the C++. On 96,000 random portfolios under the three rule sets the two agree to $4\cdot10^{-15}$ of the gross size; CI runs a part of them. On reading 2 the agreement proves nothing: the list of ambiguities of the second implementation was known before the C++ was written.
+`frtb_drc_reference.py` was written from the texts by a separate agent that did not see the C++. On 96,000 random portfolios under the three rule sets the two agree to $4\cdot10^{-15}$ of the gross size; CI runs a part of them. On readings 1 and 2 the agreement proves nothing: the list of ambiguities of the second implementation was known before the C++ was written, and on reading 1 both were wrong together. An independent reviewer then compared 87 parameters with the texts and worked 90 cases by hand before opening the code: 84 agreed, the six others were readings 1 and 6. All 90 agree now; those that no test covered are tests.
 
 ### The protocol of the comparison
 
@@ -554,7 +553,7 @@ If a figure disagrees, it stays, with its cause if one is found.
 
 ### Results
 
-Nothing above this line was changed after the banks' charges were read, but for the row naming the test file. The EBA gives a figure only for the portfolios where at least five banks have a charge, and counts those banks alone.
+Between "The protocol of the comparison" and this line nothing was changed after the banks' charges were read. The figures below are those of the committed calculation; what the corrections change follows in "After the review". The EBA gives a figure only for the portfolios where at least five banks have a charge, and counts those banks alone.
 
 **Our 34 charges**, against the banks' (convention chosen in advance, local data):
 
@@ -572,10 +571,10 @@ The 11 gaps:
 | Portfolio | Ours | Median | Cause |
 |---|---|---|---|
 | 1002, 1110 | not published | 4,122, 3,149 | The banks take three months for the maturity of a share, we took a year. Art. 325x(4) leaves it "at the institution's discretion". With three months both are in the central half |
-| 1106 | not published | 3,600 | The same, and the short call that offsets the share expires in a week. The banks give it a maturity of three months, as Basel does (MAR22.15); Art. 325x(2)(b) has no floor between exposures that offset (reading 1). With both, ours is in the central half |
+| 1106 | not published | 3,600 | The same, and the short call that offsets the share expires in a week. The banks give it a maturity of three months, as Q&A 2024_7129 asks (reading 1); the committed calculation did not. With both, ours is in the central half |
 | 5501, 5504, 5505, 5509, 5516, 5517 | 71, 479, 133, 43, 3,863, 2,740 | 69, 453, 125, 105, 4,169, 3,033 | The six named as fragile in advance: small differences of large jumps. The gap is 0.00 to 0.14 % of the two sides weighted. Our values are ten-day averages, the charge is of 13 June |
-| 5507 | 17,371 | 18,797 | Also a small difference (0.64 % of the two sides), not foreseen as one; 2 % under the lower quartile. Not explained. The upper quartile (35,069) is ours at 30 %, the weight of Turkey's lowest rating, B1, where Art. 138 takes 15 % |
-| 1015 | 107 | 97 | A bought call: the charge is its value. The value of 13 June may be under the ten-day average; not verified, the database has no price of Aviva |
+| 5507 | 17,371 | 18,797 | Also a small difference (0.64 % of the two sides), not foreseen as one; 2 % under the lower quartile. Explained afterwards by the value of 13 June (below). The upper quartile (35,069) is ours at 30 %, the weight of Turkey's lowest rating, B1, where Art. 138 takes 15 % |
+| 1015 | 107 | 97 | A bought call: the charge is its value. The median is that of an option worth 10 % less than its ten-day average, a share about 8 pence lower. Likely, not verified: the database has no price of Aviva |
 
 **Our 58 zeros.** For 47 of them fewer than five banks have a charge. That is weak evidence: the EBA does not say how many banks reported a zero and how many reported nothing. For the 11 others:
 
@@ -583,7 +582,7 @@ The 11 gaps:
 |---|---|---|
 | 2008, 2009, 2010, 2014, 2022, 2202, 2203, 2210, 2211 | 6 to 8 | Euro-area states in euros. The EBA's report (paragraph 113): "exposures to "Italy" were not correctly assigned a 0% risk weight". With the weight of their step our figures are in the range of those banks |
 | 2013 | 19 | The United Kingdom in pounds: 0.5 %. Rated AA, Aa3 and AA-, it is of step 1, hence 0 % by Art. 114(2) and 325y(2). Ours would be 3,785 against 3,774 |
-| 5510 | 9 | A bond and a CDS of Telefonica that these banks do not offset. The bond's issuer is a company of the group: "nearly the same issuer" (paragraph 110). Ours without the offset: 21,611 against 21,633 |
+| 5510 | 9 | **Our mistake**, not the banks': the bond and the CDS are of two legal entities, which do not offset. Corrected below |
 
 **What the comparison can see**, controls chosen in advance:
 
@@ -604,11 +603,36 @@ The 11 gaps:
 
 So the banks confirm the jump, the LGD, the weights and the directions. They hardly test the offsetting, the hedge benefit ratio and the maturities: these rest on the hand cases and the second implementation.
 
+**After the review.** An independent review found two mistakes. Both corrections were made **after the banks' charges were read**; each rests on an answer the EBA had published before its exercise.
+
+1. *The floor of three months* holds between exposures that offset (Q&A 2024_7129). No portfolio changes side by this alone; 1106 does with shares at three months.
+2. *The obligor is the legal entity* (Q&A 2024_7230, "should not be based on an alternative concept such as a "group of issuers/obligors""). By their ISIN (OpenFIGI), bond 519 is issued by Telefonica Emisiones SAU, as paragraph 101 of the EBA's report says, 520 and 521 by Volkswagen International Finance NV, 522 by TotalEnergies Capital International. The CDS name Telefonica SA, Volkswagen AG and Total SA. 5510 goes from 0 to 21,611, 0.1 % under the lower quartile (21,627), and agrees. 5511 goes from 0 to 1,407; four banks have a charge there and the EBA prints no figure. 15000 goes from 133,733 to 146,099, 0.1 % over the upper quartile (145,922): it still agrees, but it was at the median (133,596), so about half of the banks seem to offset within the group. 5509, two bonds of one issuer, still offsets.
+
+| | Portfolios | Agree | Strict | Single instruments | Combinations | Public data (CI) |
+|---|---|---|---|---|---|---|
+| Committed in advance | 34 | **23** | 10 | 19 of 21 | 4 of 13 | 21 of 29 |
+| Corrected by the two Q&As | 35 | 24 | 9 | 19 of 21 | 5 of 14 | 22 of 30 |
+| Corrected, shares at three months | 35 | 27 | 12 | 20 of 21 | 7 of 14 | 22 of 30 |
+
+The portfolio more is 5510. The expected zeros are 56, of which ten have a figure, the first two rows of the table above. The controls keep their place: of 35, the shorts ignored 21, a hedge benefit ratio of 1 and no scaling by the maturity 22, against 24 when right.
+
+**Sources of the ratings**, collected before the comparison, most of them read through search summaries and not in the agencies' own releases: [Austria](https://www.oebfa.at/dam/jcr:94a0ac09-3d44-4095-a35d-e8d6779d90bd/Fitch_Republic%20of%20Austria_6Jun2025.pdf), [Belgium](https://www.debtagency.be/en/datafederalstaterating), [Brazil](https://www.gov.br/tesouronacional/en/news/ratings-agency-moody2019s-affirms-brazil2019s-sovereign-credit-rating-and-revises-outlook-to-stable), [France](https://applis.finances.gouv.fr/en/frances-credit-ratings), [Germany](https://www.deutsche-finanzagentur.de/en/federal-funding/government-as-issuer/ratings), [Italy](https://en.ilsole24ore.com/art/public-accounts-today-comes-fitch-rating-heres-how-they-went-before-AHeBfCiC), [Mexico](https://www.fxstreet.com/news/fitch-affirms-mexico-at-bbb-outlook-stable-202504161723), [Netherlands](https://nltimes.nl/2025/03/02/moodys-maintains-netherlands-aaa-rating-citing-economic-strength), [Portugal](https://portugaldecoded.substack.com/p/portugals-credit-rating-upgraded), [Spain](https://www.bloomberg.com/news/articles/2025-09-26/spain-wins-double-upgrade-at-moody-s-and-fitch-on-strong-economy), [Turkey](https://www.bloomberg.com/news/articles/2025-07-25/turkey-upgraded-by-moody-s-to-ba3-on-improved-policymaking), [United Kingdom](https://www.ajbell.co.uk/news/articles/moodys-affirms-uk-credit-rating-and-outlook-budget), [United States](https://www.pbs.org/newshour/economy/moodys-strips-u-s-government-of-top-credit-rating-over-failure-to-rein-in-debt), [other states](https://en.wikipedia.org/wiki/List_of_countries_by_credit_rating), [Allianz](https://www.allianz.com/en/investor_relations/bonds/rating.html), [AT&T](https://investors.att.com/financial-reports/debt), [Aviva](https://www.aviva.com/investors/credit-investors/), [Barclays](https://home.barclays/barclays-investor-relations/credit-ratings.html), [Bayer](https://www.bayer.com/de/investoren/anleihen), [Credit Agricole](https://www.credit-agricole.com/en/finance/debt-and-ratings), [Deutsche Bank](https://investor-relations.db.com/creditors/ratings), [Eli Lilly](https://investor.lilly.com/node/43486), [Eni](https://www.agi.it/economia/news/2025-11-25/eni-moody-s-alza-rating-ad-a3-34361102/), [Orange](https://www.orange.com/en/debt-and-rating), [Pfizer](https://ng.investing.com/news/stock-market-news/pfizer-subsidiary-receives-a2-rating-from-moodys-with-stable-outlook-93CH-1920284), [Stellantis](https://en.ilsole24ore.com/art/moody-s-cuts-stellantis-baa2-rating-AHe7uof), [Telefonica](https://www.telefonica.com/en/shareholders-investors/rating/credit-ratings/), [Total](https://totalenergies.com/node/21546), [UBS](https://www.ubs.com/ratings), [Unilever](https://www.unilever.com/investors/debt-investors), [Vodafone](https://www.vodafone.com/investors/debt-investors), [Volkswagen](https://annualreport2025.volkswagen-group.com/group-management-report/shares-and-bonds/ratings.html). Where a page is later than 13 June 2025 or has no date, the rating is taken as in force because no change in between was found. The sources disagree on Fitch's rating of UBS (A+ or AA; at AA the bond of 2005 would weigh 0.5 % and not 3 %).
+
+**The values of 13 June**, an explanation found by the reviewer after the results, not a part of the count. The banks' charge on one bond or one CDS alone gives its value that day: the charge over the weight is the jump. With these values for the long positions, and the ten-day averages for the short ones, which have no charge alone:
+
+| Portfolio | Ours | With the values of 13 June | Banks: lower quartile, median, upper | Hedge benefit ratio of 1 | No offsetting |
+|---|---|---|---|---|---|
+| 5504 | 479 | 444 | 444, 453, 453 | 0 | 444 |
+| 5507 | 17,371 | 18,137 | 17,721, 18,797, 35,069 | 18,137 | 64,954 |
+| 5516 | 3,863 | 4,173 | 4,105, 4,169, 4,593 | 4,173 | 58,289 |
+| 5517 | 2,740 | 3,037 | 2,986, 3,033, 3,285 | 614 | 79,106 |
+
+5517 is thus a test of the offsetting and of the hedge benefit ratio together. The same values take 5501, 5505 and 5509 further from the banks (49, 56 and 20): these three stay unexplained but for their fragility.
+
 **Residual risks.** One comparison: 1018, the autocallable, 1,000 for us and for 18 of 19 banks. For the callable bonds (2016, 2017, 5031 to 5034 and the combinations that hold 2016's and 2017's) five to eight banks charge 0.1 %, we charge nothing, and the others are not counted. The tranches have no figure. Outside our list, 1021, a call on the VIX: five banks charge 18,399, consistent with the 1 % of an exotic underlying.
 
-**Planted faults.** 34 single faults in the default risk, the residual risks and their parameters, with the C++ tests alone: 33 were caught. The last, which long a short offsets first when it could offset two, was caught by the second implementation only, and now by a hand case.
+**Planted faults.** 34 single faults in the default risk, the residual risks and their parameters, with the C++ tests alone: 33 were caught. The last, which long a short offsets first when it could offset two, was caught by the second implementation only, and now by a hand case. The reviewer planted 19 others: two passed every test, an unlinked pay-off with the seniority of a share and non-senior debt whose value at the recovery differs from its value at zero. Both now have a hand case and are drawn at random against the second implementation. Twelve more faults, in what the review changed, are all caught by the C++ tests.
 
 ### Open
 
-- **Reading 1.** The CRR's text has no three-month floor between exposures that offset; the banks behave as if it did. The code follows the text; `DefaultRules::floor_when_offsetting` holds the other reading.
 - Securitisations, and the look-through of indices.
