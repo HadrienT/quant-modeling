@@ -73,7 +73,7 @@ $K_b = \max(K_b^+, K_b^-)$, $S_b$ is the sum of the $CVR_k$ of the side chosen, 
 | Credit buckets | 18 | 20: Member States' sovereigns apart (bucket 2), covered bonds split (9 and 10) |
 | Rating factor with an index bucket | none (MAR21.57(1)) | 50 % when the qualities differ (Art. 325aj(c), (d)) |
 | Carbon | in bucket 3, 60 % | bucket 3a (EU ETS) 40 %, 3b 60 % |
-| Relief 2027-2029 | none | requirement × 0.9; EU ETS tenors at 99 % / 99.1 % |
+| Relief, 2027-01-01 to 2029-12-31 | none | requirement × 0.9; EU ETS tenors at 99 % / 99.1 %. The engine takes no date: `EU_RELIEF` returns the two bounds and the caller chooses |
 
 The UK and US texts are not implemented; each is a function returning a `RuleSet`.
 
@@ -81,21 +81,23 @@ The UK and US texts are not implemented; each is a function returning a `RuleSet
 
 Passages that can be read in more than one way, and what the code does. None was chosen to fit a published figure.
 
-1. **A bond against a CDS of one issuer, CRR.** Art. 325m(1) defines one factor per issuer and tenor, whether inferred from bonds or CDS; Art. 325ai(1) gives a 99.90 % correlation between the two curves, which would then never apply. Taken: two factors at 99.90 %, as in MAR21.9(1). The second implementation nets them by default. The EBA's results do not decide: 1.25 × 99.90 % is capped at 1 in the high scenario, the only one published.
+1. **A bond against a CDS of one issuer, CRR: settled.** Art. 325m(1) defines one factor per issuer and tenor, Art. 325ai(1) a 99.90 % correlation between two curves. EBA Q&A 2023_6746 (final, 16 June 2023) answers: two curves at 99.90 % for delta, one curve specific to the issuer for curvature. The code does both. The second implementation had read Art. 325m(1) alone and netted them; its default follows the Q&A since.
 2. **Vega of inflation and of the basis, CRR.** Art. 325l(7) lists the implied volatilities of risk-free rates only; Art. 325l(1) counts inflation and basis among the class's factors and MAR21.8 FAQ4 charges them. Taken: charged in both rule sets. The EBA's portfolios 40, 41 and 45 contain such vegas and the banks charge them.
-3. **Correlation of that vega with the vega of yields.** MAR21.93 gives rates the product of an option-maturity and a residual-maturity term, and no delta correlation; MAR21.94 brings the delta correlation in for the other classes only. These vegas have no residual maturity, so only the option term is left. Most banks apply 40 % and 0 % as well (§7).
+3. **Correlation of that vega with the vega of yields.** MAR21.93 gives rates the product of an option-maturity and a residual-maturity term, and no delta correlation; MAR21.94 brings the delta correlation in for the other classes only. These vegas have no residual maturity, so only the option term is left. Most banks apply 40 % and 0 % as well (§7). Both are in the code: `VegaRules::girr_delta_correlation`, false by default until the maintainer decides. The option was added knowing that it moves the match with the EBA's medians from 374 to 378 rows; that is a fact about the banks, not an argument about the text.
 4. **The rating factor and the index buckets, CRR.** Taken as Art. 325aj(c) and (d) are written: bucket 19 counts as steps 1 to 3, bucket 20 as 4 to 6. The banks are split three ways (§7).
 5. **CRR bucket 9** has no credit quality in Table 4. Read as steps 1 to 3, since bucket 13 takes the covered bonds of steps 4 to 6.
 6. **CRR buckets 3a and 3b** have no row in Table 10 of Art. 325at(3), whose row 3 is still "electricity and carbon trading": 40 % within, 20 % between them.
 7. **A zero commodity maturity, CRR.** Art. 325p(2) starts at 0.25 years, Annex X of the benchmarking standards uses 0: accepted.
-8. **A negative sum after the alternative $S_b$.** The texts give no value. It happens because the prescribed $\gamma$ are not positive semi-definite: the smallest eigenvalue is -0.22 for Basel credit (prescribed scenario), -0.53, -0.13 and -0.23 in the high scenario for Basel credit, CRR credit and equity. Two index buckets long 2 each against the ten sector buckets short 1 each is enough. The charge is then taken as 0. In the low scenario all the matrices are positive semi-definite, so it is not affected and still bounds the requirement from below.
+8. **A negative sum after the alternative $S_b$.** The texts give no value. It happens because the prescribed $\gamma$ are not positive semi-definite: the smallest eigenvalue is -0.22 for Basel credit (prescribed scenario), -0.53, -0.13 and -0.23 in the high scenario for Basel credit, CRR credit and equity. Two index buckets long 2 each against the ten sector buckets short 1 each is enough. The charge is then taken as 0, and `floored` says so in the result, per class, measure and scenario. In the low scenario all the matrices are positive semi-definite, so it is not affected and still bounds the requirement from below.
 9. **ERM II.** The CRR names neither the currencies nor their bands: they are an input (`erm2_bands`). Default: the Danish krone, ±2.25 % (ECB, Economic Bulletin 8/2020). Bulgaria joined the euro area on 2026-01-01.
+10. **Repo against repo in an index bucket, CRR.** Art. 325aq(3) sends two repo sensitivities of one bucket to points (a) to (d) of paragraph 2, i.e. buckets 1 to 10, and says nothing of buckets 12 and 13. Taken: 80 %, as between two spots there and as Basel (MAR21.78).
+11. **Several inflation curves of a currency, Basel.** MAR21.8(2)(a) aggregates "all inflation risks for a currency" to one number by simple sum; MAR21.47 FAQ1 gives 99.90 % between two inflation curves. Taken: the FAQ, the more specific, hence two factors. The CRR has one factor (Art. 325l(5)).
 
 ## 6. Independent check
 
 `frtb_reference.py` was written by a separate agent given only the texts, before the C++ existed. On 12,000 random portfolios (4,000 per rule set) and 340,000 class charges, in all three scenarios, the two agree to $8\cdot10^{-16}$ of the gross size of the class; the alternative $S_b$ was taken in 877 of the charges. CI runs 1,200 of them.
 
-They differed by reading, not by error, on three points of the CRR: readings 1 and 2 above, which the reference holds the other way by default (the comparison aligns them and a test records both answers), and the zero commodity maturity, which it maps to 0.25 years. It also has no 1.5 % weight for the best covered bonds, which the C++ took from MAR21.53 (footnote 17) and Art. 325ah(1): those are excluded from the random portfolios and checked by hand and by the EBA's portfolio 9.
+They differed by reading, not by error, on three points of the CRR: reading 1, since settled by the EBA; reading 2, which the reference holds the other way by default (the comparison aligns them and a test records both answers); and the zero commodity maturity, which it maps to 0.25 years. It also has no 1.5 % weight for the best covered bonds, which the C++ took from MAR21.53 (footnote 17) and Art. 325ah(1): those are excluded from the random portfolios and checked by hand and by the EBA's portfolio 9.
 
 An agreement does not exclude that both misread a passage in the same way; §7 is the check against that.
 
@@ -103,7 +105,9 @@ An agreement does not exclude that both misread a passage in the same way; §7 i
 
 Annex X of the benchmarking standards (Implementing Regulation (EU) 2016/2070) defines 387 portfolios for the validation of the aggregation as **sensitivities and curvature results already computed**: nothing is priced, and every one can be compared exactly. The EBA's report on the 2025 exercise prints, for 386 of them (E117 is absent), 393 rows of statistics (minimum, quartiles, maximum) of the banks' charges, in the high correlation scenario, in whole units. Only 10 banks submitted these portfolios.
 
-**374 of 393 medians are met to the unit; all 393 figures are within the banks' range.** Reporting currency EUR, ERM II bands DKK 2.25 % and BGN 15 % (the exercise predates the changeover).
+**374 of 393 medians are met to the unit; all 393 figures are within the banks' range.** Reporting currency EUR, ERM II bands DKK 2.25 % and BGN 15 % (the exercise predates the changeover); for FX curvature, where the annex has a bucket for the euro itself, USD, which plays no part in figures given as curvature results.
+
+What that is worth: 158 of the 393 rows hold one instrument, so they check a weight and little else; of the 235 others, 216 match (91.9 %). 16 medians are zero. Each row has 8 to 10 banks, and only the high correlation scenario is published.
 
 | Class | Delta | Vega | Curvature |
 |---|---|---|---|
@@ -133,13 +137,28 @@ The 19 others:
 | C080, C081 commodity curvature | 45980.2 | 48188 | 45980 to 50396 (113970) | 0 to 187386 | E: average of 45980 and 50396 |
 | F022, F023 FX curvature | 62891.5 | 63036 | 62892 to 63181 (67255) | 0 to 128243 (129425) | E: average of 62892 and 63181 |
 
-- **A. Vega of inflation and of the basis**: reading 3. The EBA notes "some dispersion in portfolio 40 and 41" (paragraph 94) without a cause.
-- **B. The Danish krone's interest rate weights**: the banks do not divide them by √2. Art. 325bd(5a) counts ERM II currencies as liquid and Art. 325ae(3) divides the weights of liquid currencies. The EBA names 54 and 56 as inconsistent (paragraph 93).
-- **C. The rating factor and the index buckets**: reading 4. The three readings (always; only between 19 and 20; never) reproduce the banks' groups to the unit. Where the literal one is not the median it is the lower quartile, or the upper one in N059; it is the median in N035, N038, N056, N061, N062, N094 and N097, where the third reading gives the other group.
-- **D. Two names of an index bucket.** The maxima are what 35 % instead of 80 % gives; the figures 15540 and 7267 were not identified.
+**The text before CRR3.** Four passages the engine applies were written or changed by Regulation (EU) 2024/1623. Under the CRR as Regulation (EU) 2019/876 had left it:
+
+| Passage | Before | Now |
+|---|---|---|
+| Art. 325ai(1), two names of a bucket | 35 % in every bucket | 80 % in the index buckets 19 and 20, which did not exist |
+| Art. 325aj, rating factor | 50 % unless both buckets are of steps 1 to 3 or both of steps 4 to 6; the index buckets have no step | the quality in the name of buckets 19 and 20 counts, points (c) and (d) |
+| Art. 325bd(5a), rates of an ERM II currency | absent: not liquid, full weights | liquid, divided by √2 |
+| Art. 325ae(3), relief of the liquid currencies | on the weights of the risk-free rates | on those of inflation and of the basis too |
+
+Many figures away from the median are what one of these passages gives, to the unit: the maxima of N029, N030, N031, N050, N051, N087 and N088 (35 %), of N035 and N056, the minimum of N038 and the lower quartile of N094 (rating factor), the maxima of G011, G012 and G055 and the minimum of G033 (relief on risk-free rates only), the minimum and lower quartile of G034 and G054 and the median of G056 (krone). `test_figures_that_the_text_before_crr3_gives` reproduces the first fifteen. This is consistent with some banks still using, passage by passage, the text before CRR3; no EBA text says so, and no bank uses all of it: the old text as a whole matches about 350 medians only, fewer than today's.
+
+- **A. Vega of inflation and of the basis**: reading 3. The EBA notes "some dispersion in portfolio 40 and 41" (paragraph 94) without a cause. The four rows match with the other reading.
+- **B. The Danish krone's interest rate weights**: consistent with full weights, the text before Art. 325bd(5a). The EBA names 54 and 56 as inconsistent (paragraph 93).
+- **C. The rating factor and the index buckets**: reading 4. The figures are consistent with three readings of today's text (always; only between 19 and 20; never) and, in N035, N038, N056 and N094, with the old one. Where the literal reading is not the median it is the lower quartile, or the upper one in N059; it is the median in N035, N038, N056, N061, N062, N094 and N097.
+- **D. Two names of an index bucket.** The maxima are what the old 35 % gives instead of 80 %; the figures 15540 and 7267 were not identified.
 - **E. Not identified.** Ours is the lower quartile. Tried without success, one at a time: another tie rule, the clamped $S_b$, no $\psi$, unsquared correlations, the scenario applied before the square.
 
+**Matches that prove less.** With an even number of banks the median is an average of two, and where neither quartile equals it a match can be the middle of two groups. In G034 delta, ours is 1049.3 and the median 1049, between groups at 1048 and 1050: 1048 is the krone at full weight, so this row, counted as a match, points to cause B and not to our weights; what gives 1050 was not identified. The same caution applies to N043 delta (2824, 2846, 2847), N104 delta (2821, 2846, 2938), N062 vega (1318, 1394, 1415), N064 vega (3228, 3279, 3283) and N104 vega (3200, 3279, 3381).
+
 What this does not show: the medium and low scenarios (not published), any sensitivity computed from a trade, and more than the practice of ten banks. The annex used is the version of the 2026 standards, the results those of the 2025 exercise; the 374 matches say that the portfolios did not change in between, at least for those.
+
+**Rights.** The figures are © EBA, reproduced under its legal notice and reformatted; the annex is a legislative text under the EUR-Lex terms. `api/tests/data/frtb_eba_2025.NOTICE` has the sources; the repository's MIT licence does not cover that file.
 
 ## 8. Lots
 
@@ -158,4 +177,4 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | Properties: homogeneity, sign symmetry of delta and vega, perfect hedges, order and splits, bucket permutation, scenario ordering, no curvature for a linear trade | met |
 | Second implementation within $10^{-12}$ of the gross size on thousands of portfolios | met |
 | Each EBA row at the median or with a written cause; no parameter tuned | met, except that three pairs of rows (N087/N088, C080/C081, F022/F023) and N103/N104 have a cause located but not reproduced |
-| Refusals name what is missing | met |
+| Refusals name what is missing: a class, a tenor, a currency outside ISO 4217, a field without a meaning for the class, a charge that overflows, a call without a rule set or a reporting currency | met |

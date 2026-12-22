@@ -66,6 +66,18 @@ namespace quantModeling::frtb
      *        the text defines it: the change of value divided by the size of
      *        the shift (MAR21.19 to 21.24), or vega times the implied
      *        volatility (MAR21.25). Entries on the same factor are netted.
+     *
+     * A field without a meaning for the class and measure is refused when it is
+     * set, so that a misfiled entry does not pass. Two fields are accepted and
+     * not used, because a position carries them and the text drops the
+     * dimension: the curve of a rate vega (MAR21.8(4)) and the location of a
+     * commodity vega (MAR21.94 FAQ1).
+     *
+     * The unit of `amount`, in the reporting currency:
+     *  - GIRR, CSR and equity repo delta: change of value for 1 bp, divided by
+     *    0.0001 (Art. 325r(1), (2), (4)), i.e. per 100 % of rate;
+     *  - equity spot, commodity and FX delta: change for 1 %, divided by 0.01;
+     *  - vega: ∂V/∂σ times σ (MAR21.25), whatever the convention of σ.
      */
     struct Sensitivity
     {
@@ -104,6 +116,7 @@ namespace quantModeling::frtb
         RiskClass risk_class = RiskClass::Girr;
         std::string bucket; ///< As Sensitivity::bucket for a delta.
         std::string name;   ///< Issuer or commodity; empty for GIRR and FX.
+        /// Losses in the reporting currency.
         Real up = 0.0;
         Real down = 0.0;
         /// FX: the instrument does not reference the reporting currency, so
@@ -116,10 +129,17 @@ namespace quantModeling::frtb
         Real up = 0.0;
         Real down = 0.0;
     };
-    /// MAR21.5(2) for one instrument: its value now and after each shock, the
-    /// curvature risk weight and its delta sensitivity (summed over the tenors
-    /// for a curve). Zero when the value is linear in the factor.
-    CurvatureLoss curvature_loss(Real value, Real value_up, Real value_down, Real risk_weight, Real delta);
+    /// One instrument revalued under the two shocks of a curvature factor.
+    struct Revaluation
+    {
+        Real value = 0.0;
+        Real value_up = 0.0;
+        Real value_down = 0.0;
+        Real risk_weight = 0.0; ///< The size of the shock, curvature_risk_weight().
+        Real delta = 0.0;       ///< Delta sensitivity, summed over the tenors of a curve.
+    };
+    /// MAR21.5(2) for one instrument. Zero when the value is linear in the factor.
+    CurvatureLoss curvature_loss(const Revaluation &r);
 
     enum class Scenario
     {
@@ -145,6 +165,11 @@ namespace quantModeling::frtb
         Real value = 0.0;
         /// Delta and vega: S_b was replaced by its alternative (MAR21.4(5)(b)).
         bool alternative_s = false;
+        /// The sum over the buckets was negative and the charge was taken as 0.
+        /// Prescribed for curvature (MAR21.5(4)); for delta and vega, where it
+        /// means that the alternative S_b did not help, the text says nothing
+        /// (WP 37 §5, reading 8).
+        bool floored = false;
         std::vector<BucketCharge> buckets;
     };
 
@@ -178,8 +203,9 @@ namespace quantModeling::frtb
      *        currency, MAR21.14(1)(b)); the FX buckets are against it, and its
      *        interest rates take the reduced weights (MAR21.44).
      * @throws InvalidInput on an unknown bucket, a tenor that is not a
-     *         prescribed one, a missing name, a factor that does not belong to
-     *         the class, or an amount that is not finite.
+     *         prescribed one, a missing name, a factor or a field that does not
+     *         belong to the class, a code that is not a currency of ISO 4217 (the
+     *         ERM II bands included), or a charge that is not finite.
      */
     Capital capital(const RuleSet &rules, const std::string &reporting_currency,
                     const std::vector<Sensitivity> &sensitivities, const std::vector<CurvatureExposure> &curvature);

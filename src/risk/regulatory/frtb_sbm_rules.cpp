@@ -271,6 +271,8 @@ namespace quantModeling::frtb
             RuleSet r = make_eu();
             r.name = "EU_RELIEF";
             r.multiplier = 0.9; // Art. 495s(1)
+            r.applies_from = "2027-01-01";
+            r.applies_to = "2029-12-31";
             // Art. 495r: the tenor correlation divided by 99.1 % for EU ETS
             // carbon (bucket 3a); between equal tenors it stays 1.
             for (CommodityBucket &b : r.commodity.buckets)

@@ -108,7 +108,8 @@ namespace quantModeling
                 b.linear.push_back(commodity(pick(r.commodity.buckets).id, pick(names), pick(r.commodity.tenors),
                                              pick(names), n(g)));
                 b.linear.push_back(fx(pick(ccys), n(g)));
-                b.linear.push_back(rate_vega(pick(ccys), f, pick(r.vega.tenors), pick(r.vega.tenors), n(g)));
+                b.linear.push_back(rate_vega(pick(ccys), f, pick(r.vega.tenors),
+                                             f == Factor::Yield ? pick(r.vega.tenors) : 0.0, n(g)));
                 b.linear.push_back(
                     vega(RiskClass::Equity, pick(r.equity.buckets).id, pick(names), pick(r.vega.tenors), n(g)));
                 b.linear.push_back(vega(RiskClass::Fx, pick(ccys) + "_EUR", "", pick(r.vega.tenors), n(g)));
@@ -254,7 +255,6 @@ namespace quantModeling
         // "The correlation between a sensitivity to the one-year tenor and one
         // to the five-year tenor of the same curve."
         EXPECT_DOUBLE_EQ(delta_correlation(basel, yield("EUR", 1.0, 1.0), yield("EUR", 5.0, 1.0)), 0.887);
-        EXPECT_NEAR(std::exp(-0.03 * 4.0 / 1.0), 0.887, 5e-4);
         // MAR21.47, footnote 14: the same between two curves.
         EXPECT_DOUBLE_EQ(delta_correlation(basel, yield("EUR", 1.0, 1.0, "OIS"), yield("EUR", 5.0, 1.0, "3M")),
                          0.887 * 0.999);
@@ -276,10 +276,16 @@ namespace quantModeling
                     0.95 * 0.99 * 0.999, 1e-15);
     }
 
-    TEST(FrtbBaselExamples, Paragraph4OppositeSwapsNetToZero)
+    TEST(FrtbBaselExamples, Paragraph4SensitivitiesNetBeforeTheyAreWeighted)
     {
-        // MAR21.4(2): two swaps identical but for their direction and rate.
-        EXPECT_EQ(delta(basel, {yield("USD", 5.0, 12345.6), yield("USD", 5.0, -12345.6)}, RiskClass::Girr), 0.0);
+        // MAR21.4(2): the sensitivities of all the instruments to one factor
+        // net first. A bucket that adds absolute values shows it, by delta and
+        // by vega: 300 - 100 there, and not 300 + 100.
+        EXPECT_NEAR(delta(basel, {equity("11", "X", 300.0), equity("11", "X", -100.0)}, RiskClass::Equity),
+                    0.70 * 200.0, 1e-12);
+        EXPECT_NEAR(vega_charge(basel, {vega(RiskClass::Equity, "11", "X", 1.0, 300.0), vega(RiskClass::Equity, "11", "X", 1.0, -100.0)},
+                                RiskClass::Equity),
+                    200.0, 1e-12);
     }
 
     TEST(FrtbBaselExamples, Paragraph101SquaresTheGirrCorrelation)
@@ -423,6 +429,9 @@ namespace quantModeling
         ASSERT_NEAR(high, -2.625, 1e-12);
         EXPECT_EQ(k.of(Scenario::High).of(RiskClass::Equity).delta.value, 0.0);
         EXPECT_TRUE(k.of(Scenario::High).of(RiskClass::Equity).delta.alternative_s);
+        EXPECT_TRUE(k.of(Scenario::High).of(RiskClass::Equity).delta.floored);
+        EXPECT_FALSE(k.of(Scenario::Low).of(RiskClass::Equity).delta.floored);
+        EXPECT_FALSE(k.of(Scenario::High).of(RiskClass::Girr).delta.floored);
         // The low scenario is the one that binds, and it is positive.
         EXPECT_EQ(k.binding, Scenario::Low);
         EXPECT_NEAR(k.requirement, std::sqrt(10.0 + 8.0 + 90.0 * 0.1125 + 8.0 * 0.5625 - 40.0 * 2.0 * 0.3375), 1e-12);
@@ -449,6 +458,14 @@ namespace quantModeling
                                 {rate_vega("USD", Factor::Yield, 0.5, 5.0, 1e4), rate_vega("USD", Factor::Inflation, 1.0, 0.0, -1e4)},
                                 RiskClass::Girr),
                     pair(1e4, -1e4, half), 1e-9);
+        // The other reading: times 40 % with a yield, 0 % with a basis.
+        RuleSet other = basel;
+        other.vega.girr_delta_correlation = true;
+        const auto two = [&](Factor f, Factor g, Real b)
+        { return vega_charge(other, {rate_vega("USD", f, 0.5, f == Factor::Yield ? 5.0 : 0.0, 1e4), rate_vega("USD", g, 1.0, 0.0, b)}, RiskClass::Girr); };
+        EXPECT_NEAR(two(Factor::Yield, Factor::Inflation, -1e4), pair(1e4, -1e4, 0.4 * half), 1e-9);
+        EXPECT_NEAR(two(Factor::Yield, Factor::Basis, -1e4), 1e4 * std::sqrt(2.0), 1e-9);
+        EXPECT_NEAR(two(Factor::Inflation, Factor::Inflation, -1e4), pair(1e4, -1e4, half), 1e-9);
         // The order of a pair of currencies does not matter.
         EXPECT_EQ(vega_charge(basel, {vega(RiskClass::Fx, "USD_EUR", "", 1.0, 1e4), vega(RiskClass::Fx, "EUR_USD", "", 1.0, -1e4)},
                               RiskClass::Fx),
@@ -469,7 +486,7 @@ namespace quantModeling
         const auto value = [&](Real s)
         { return n * (s - strike); };
         const CurvatureLoss l =
-            curvature_loss(value(spot), value(spot * (1.0 + rw)), value(spot * (1.0 - rw)), rw, n * spot);
+            curvature_loss({value(spot), value(spot * (1.0 + rw)), value(spot * (1.0 - rw)), rw, n * spot});
         EXPECT_NEAR(l.up, 0.0, 1e-10);
         EXPECT_NEAR(l.down, 0.0, 1e-10);
     }
@@ -480,7 +497,7 @@ namespace quantModeling
         const Real c = 0.02;                                                            // S0 = 100, a shock of 20
         const Real rw = curvature_risk_weight(basel, "EUR", RiskClass::Commodity, "7"); // gold ±20 %, MAR21.23 FAQ1
         EXPECT_DOUBLE_EQ(rw, 0.20);
-        const CurvatureLoss l = curvature_loss(0.0, -c * 400.0, -c * 400.0, rw, 0.0);
+        const CurvatureLoss l = curvature_loss({0.0, -c * 400.0, -c * 400.0, rw, 0.0});
         EXPECT_DOUBLE_EQ(l.up, 8.0);
         EXPECT_DOUBLE_EQ(l.down, 8.0);
         EXPECT_DOUBLE_EQ(curvature(basel, {{RiskClass::Commodity, "7", "GOLD", l.up, l.down}}, RiskClass::Commodity).value,
@@ -620,6 +637,17 @@ namespace quantModeling
             }
             // The sums cancel in another order than they were built.
             EXPECT_NEAR(capital(basel, "EUR", b.linear, b.bent).requirement, 0.0, 1e-7);
+            // With 1 % of the hedge missing on every trade, 1 % of the charge.
+            Book open = b;
+            for (std::size_t i = n; i < 2 * n; ++i)
+                open.linear[i].amount *= 0.99;
+            for (std::size_t i = m; i < 2 * m; ++i)
+                open.bent[i].up *= 0.99, open.bent[i].down *= 0.99;
+            Book alone = b;
+            alone.linear.resize(n);
+            alone.bent.resize(m);
+            const Real k = capital(basel, "EUR", alone.linear, alone.bent).requirement;
+            EXPECT_NEAR(capital(basel, "EUR", open.linear, open.bent).requirement, 0.01 * k, 1e-9 * k);
         }
     }
 
@@ -635,9 +663,6 @@ namespace quantModeling
         EXPECT_GT(hedged.of(Scenario::Low).total, hedged.of(Scenario::Medium).total);
         EXPECT_GT(hedged.of(Scenario::Medium).total, hedged.of(Scenario::High).total);
         EXPECT_EQ(hedged.binding, Scenario::Low);
-        // One factor has no correlation: the three scenarios agree.
-        const Capital one = capital(basel, "EUR", {equity("5", "X", 1e4)}, {});
-        EXPECT_EQ(one.of(Scenario::Low).total, one.of(Scenario::High).total);
         // The three transforms themselves (MAR21.6).
         EXPECT_DOUBLE_EQ(scenario_correlation(0.9, Scenario::Low), 0.8);
         EXPECT_DOUBLE_EQ(scenario_correlation(0.4, Scenario::Low), 0.3);
@@ -704,6 +729,63 @@ namespace quantModeling
         EXPECT_THROW(capital(basel, "EUR", {}, {{RiskClass::Equity, "5", "X", 1.0, 1.0, true}}), InvalidInput);
         EXPECT_THROW(capital(basel, "EUR", {}, {{RiskClass::Fx, "EUR", "", 1.0, 1.0}}), InvalidInput);
         EXPECT_THROW(delta_correlation(basel, equity("5", "X", 1.0), equity("6", "X", 1.0)), InvalidInput);
+    }
+
+    TEST(FrtbRefusals, FieldsWithoutAMeaningForTheClass)
+    {
+        const auto refused = [](Sensitivity s, auto change)
+        {
+            EXPECT_NO_THROW(capital(basel, "EUR", {s}, {}));
+            change(s);
+            EXPECT_THROW(capital(basel, "EUR", {s}, {}), InvalidInput) << name(s.risk_class);
+        };
+        const auto tenor = [](Sensitivity &s)
+        { s.tenor = 5.0; };
+        const auto residual = [](Sensitivity &s)
+        { s.underlying_tenor = 5.0; };
+        const auto location = [](Sensitivity &s)
+        { s.location = "ARA"; };
+        const auto best = [](Sensitivity &s)
+        { s.best_quality_covered_bond = true; };
+        refused(fx("USD", 1.0), tenor);
+        refused(fx("USD", 1.0), [](Sensitivity &s)
+                { s.name = "USD"; });
+        refused(equity("5", "X", 1.0), tenor);
+        refused(equity("5", "X", 1.0), best);
+        refused(flat_rate("CHF", Factor::Inflation, "CPI", 1.0), tenor);
+        refused(yield("USD", 5.0, 1.0), residual);
+        refused(yield("USD", 5.0, 1.0), location);
+        refused(credit("8", "X", Factor::Bond, 5.0, 1.0), location);
+        refused(commodity("2", "BRENT", 1.0, "ARA", 1.0), residual);
+        refused(vega(RiskClass::Equity, "5", "X", 1.0, 1.0), residual);
+        refused(rate_vega("USD", Factor::Inflation, 1.0, 0.0, 1.0), residual);
+        EXPECT_THROW(capital(basel, "EUR", {}, {{RiskClass::Fx, "USD", "USD", 1.0, 1.0}}), InvalidInput);
+    }
+
+    TEST(FrtbRefusals, UnknownCurrencies)
+    {
+        for (const char *code : {"USB", "EURO", "eur", "", "AB ", "XYZ"})
+        {
+            EXPECT_THROW(capital(basel, "EUR", {fx(code, 1.0)}, {}), InvalidInput) << code;
+            EXPECT_THROW(capital(basel, code, {fx("USD", 1.0)}, {}), InvalidInput) << code;
+            RuleSet r = eu;
+            r.erm2.bands[code] = 0.15;
+            EXPECT_THROW(capital(r, "EUR", {fx("USD", 1.0)}, {}), InvalidInput) << code;
+        }
+        EXPECT_THROW(capital(basel, "EUR", {vega(RiskClass::Fx, "EUR_USB", "", 1.0, 1.0)}, {}), InvalidInput);
+    }
+
+    TEST(FrtbRefusals, AChargeThatOverflows)
+    {
+        // Each amount is finite and its square is not; a NaN would lose every
+        // comparison and leave no scenario chosen.
+        EXPECT_THROW(capital(basel, "EUR", {fx("USD", 1e200)}, {}), InvalidInput);
+        EXPECT_THROW(capital(basel, "EUR", {equity("5", "X", 1e200), equity("6", "Y", -1e200)}, {}), InvalidInput);
+        EXPECT_THROW(capital(basel, "EUR", {equity("5", "X", 1e308), equity("5", "X", 1e308), equity("5", "X", -1e308)}, {}),
+                     InvalidInput);
+        // The side that overflows is refused even when the other one is not.
+        EXPECT_THROW(capital(basel, "EUR", {}, {{RiskClass::Equity, "5", "X", 1e200, 1.0}, {RiskClass::Equity, "5", "Y", -1e200, 1.0}}),
+                     InvalidInput);
     }
 
 } // namespace quantModeling

@@ -102,9 +102,11 @@ namespace
     }
 
     /// A named rule set, with the ERM II bands of another date when given.
-    frtb::RuleSet rules_with(const std::string &name, const std::optional<std::map<std::string, qm_::Real>> &bands)
+    frtb::RuleSet rules_with(const std::string &name, const std::optional<std::map<std::string, qm_::Real>> &bands,
+                             bool girr_vega_delta_correlation)
     {
         frtb::RuleSet r = frtb::rule_set(name);
+        r.vega.girr_delta_correlation = girr_vega_delta_correlation;
         if (bands)
         {
             if (r.erm2.standard_risk_weight <= 0.0)
@@ -123,6 +125,7 @@ namespace
         out["value"] = c.value;
         if (!curvature)
             out["alternative_s"] = c.alternative_s;
+        out["floored"] = c.floored;
         py::list buckets;
         for (const frtb::BucketCharge &b : c.buckets)
         {
@@ -140,7 +143,8 @@ namespace
 
     py::dict frtb_sbm_capital(const std::vector<py::dict> &sensitivities, const std::vector<py::dict> &curvature,
                               const std::string &rules, const std::string &reporting_currency,
-                              const std::optional<std::map<std::string, qm_::Real>> &erm2_bands)
+                              const std::optional<std::map<std::string, qm_::Real>> &erm2_bands,
+                              bool girr_vega_delta_correlation)
     {
         std::vector<frtb::Sensitivity> s;
         for (const py::dict &d : sensitivities)
@@ -148,7 +152,7 @@ namespace
         std::vector<frtb::CurvatureExposure> x;
         for (const py::dict &d : curvature)
             x.push_back(curvature_exposure(d));
-        const frtb::RuleSet r = rules_with(rules, erm2_bands);
+        const frtb::RuleSet r = rules_with(rules, erm2_bands, girr_vega_delta_correlation);
         const frtb::Capital k = frtb::capital(r, reporting_currency, s, x);
 
         const std::map<frtb::Scenario, const char *> names{
@@ -172,6 +176,8 @@ namespace
             scenarios[label] = item;
         }
         out["rules"] = r.name;
+        out["applies_from"] = r.applies_from.empty() ? py::object(py::none()) : py::object(py::str(r.applies_from));
+        out["applies_to"] = r.applies_to.empty() ? py::object(py::none()) : py::object(py::str(r.applies_to));
         out["reporting_currency"] = reporting_currency;
         out["scenarios"] = scenarios;
         out["binding_scenario"] = names.at(k.binding);
@@ -184,16 +190,26 @@ namespace
 void register_frtb(py::module_ &m)
 {
     m.def("frtb_sbm_capital", &frtb_sbm_capital, py::arg("sensitivities"), py::arg("curvature") = py::list(),
-          py::arg("rules") = "BASEL", py::arg("reporting_currency") = "EUR", py::arg("erm2_bands") = py::none(),
+          py::kw_only(), py::arg("rules"), py::arg("reporting_currency"), py::arg("erm2_bands") = py::none(),
+          py::arg("girr_vega_delta_correlation") = false,
           "Sensitivities-based requirement of the FRTB standardised approach (MAR21; CRR Art. 325d to 325ay) from "
           "given sensitivities.\n\n"
           "sensitivities: dicts with risk_class (GIRR, CSR_NON_SEC, EQUITY, COMMODITY, FX), measure (DELTA, VEGA), "
           "bucket, factor (YIELD, INFLATION, XCCY, BOND, CDS, SPOT, REPO), name, tenor, underlying_tenor, location, "
-          "best_quality_covered_bond, amount.\n"
+          "best_quality_covered_bond, amount. A field without a meaning for the class is refused.\n"
+          "amount, in the reporting currency:\n"
+          "- DELTA of GIRR, CSR_NON_SEC and equity REPO: change of value for 1 bp divided by 0.0001;\n"
+          "- DELTA of equity SPOT, COMMODITY and FX: change of value for 1 % divided by 0.01;\n"
+          "- VEGA: vega times the implied volatility.\n"
           "curvature: dicts with risk_class, bucket, name, up, down (CVR+ and CVR-, a loss positive), "
           "fx_without_reporting_currency.\n"
-          "rules: BASEL, EU, or EU_RELIEF (Delegated Regulation (EU) 2026/1221). erm2_bands replaces the EU's "
-          "ERM II currencies and fluctuation bands.\n\n"
+          "rules: BASEL, EU, or EU_RELIEF (Delegated Regulation (EU) 2026/1221, from 2027-01-01 to 2029-12-31; the "
+          "function takes no date and returns applies_from and applies_to). Neither the rules nor the reporting "
+          "currency has a default: the CRR numbers the credit buckets otherwise than Basel. erm2_bands replaces the "
+          "EU's ERM II currencies and fluctuation bands.\n"
+          "girr_vega_delta_correlation: also multiplies the correlation of an inflation or basis vega with another "
+          "GIRR vega by their delta correlation (40 %, 0 %), which MAR21.93 does not say (WP 37, reading 3).\n\n"
+          "In each charge, floored says that the sum over the buckets was negative and taken as 0.\n"
           "Securitisations, the default risk charge and the residual risk add-on are not covered.");
     m.def(
         "frtb_curvature_risk_weight",
@@ -203,6 +219,6 @@ void register_frtb(py::module_ &m)
             return frtb::curvature_risk_weight(frtb::rule_set(rules), reporting_currency,
                                                frtb::risk_class_from_name(risk_class), bucket);
         },
-        py::arg("risk_class"), py::arg("bucket"), py::arg("rules") = "BASEL", py::arg("reporting_currency") = "EUR",
+        py::arg("risk_class"), py::arg("bucket"), py::kw_only(), py::arg("rules"), py::arg("reporting_currency"),
         "Size of the curvature shock of a bucket (MAR21.98, 21.99): the highest delta risk weight.");
 }

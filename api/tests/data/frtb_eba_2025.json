@@ -1,6 +1,7 @@
 {
-"instruments_source": "EBA benchmarking ITS (Implementing Regulation (EU) 2016/2070 as amended), Annex X, sheets Instruments and Portfolios: the sensitivities the banks were given",
-"published_source": "EBA, 2025 market risk benchmarking exercise, report's annex tables on the alternative standardised approach (own funds requirement by risk class and component, high correlation scenario)",
+"attribution": "© EBA, reproduced under its legal notice (https://www.eba.europa.eu/find-out-about-us/legal-notice), reformatted. Not covered by this repository's MIT licence: see frtb_eba_2025.NOTICE",
+"published_source": "EBA/REP/2026/14, EBA report on the results from the 2025 market risk benchmarking exercise, alternative standardised approach: own funds requirement by risk class and component in the high correlation scenario. https://eba.europa.eu/sites/default/files/2026-06/15f27c99-5c42-429b-bbac-d64cce671672/EBA%20Report%20results%20from%20the%202025%20Market%20Risk%20Benchmarking%20Exercise%20-%20ASA.pdf",
+"instruments_source": "Annex X of the benchmarking standards (Implementing Regulation (EU) 2016/2070 as amended), 2026 version, sheets Instruments and Portfolios: the sensitivities the banks were given. https://www.eba.europa.eu/sites/default/files/2025-08/8463e62a-c2aa-496d-915d-968c2d6fe5f3/Annex%205_ITS_2026_rep_Annex%2010.xlsx",
 "not_published": ["E117"],
 "instruments": {
 "S_IRV_b25": {"risk_class": "GIRR", "measure": "VEGA", "bucket": "USD", "factor": "YIELD", "tenor": 10.0, "underlying_tenor": 10.0, "amount": 400.0},

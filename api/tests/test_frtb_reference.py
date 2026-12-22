@@ -29,7 +29,6 @@ GIRR_FACTORS = ("YIELD", "YIELD", "YIELD", "INFLATION", "XCCY")
 @pytest.fixture(autouse=True)
 def readings(monkeypatch):
     """The readings of the EU text taken in the C++ (WP 37, "Readings")."""
-    monkeypatch.setattr(reference, "EU_ONE_CURVE_PER_ISSUER", False)
     monkeypatch.setattr(reference, "EU_INFLATION_AND_BASIS_VEGA", True)
     monkeypatch.setattr(reference, "ERM_II_BANDS", {"DKK": 0.0225})
 
@@ -146,7 +145,7 @@ def library(positions: list, rules: str) -> dict:
                 ),
             }
         )
-    return qm.frtb_sbm_capital(linear, bent, rules, "EUR")
+    return qm.frtb_sbm_capital(linear, bent, rules=rules, reporting_currency="EUR")
 
 
 def gross(positions: list) -> dict:
@@ -189,23 +188,29 @@ def test_random_portfolios_agree(rules, part):
     assert seen["LOW"] and seen["HIGH"] and seen["alternative_s"]
 
 
-def test_the_readings_where_the_two_differ(monkeypatch):
-    """The reference's own reading of three passages of the CRR (WP 37)."""
+def test_a_bond_against_a_cds_and_the_reading_where_the_two_differ(monkeypatch):
+    """One passage settled by the EBA, one the reference reads otherwise (WP 37)."""
 
     def both(*positions):
         theirs = reference.sbm(list(positions), "EU", "EUR")["requirement"]
         return library(list(positions), "EU")["requirement"], theirs
 
-    # Art. 325m(1) and 325ai(1): a bond against a CDS of one issuer.
-    monkeypatch.setattr(reference, "EU_ONE_CURVE_PER_ISSUER", True)
+    # EBA Q&A 2023_6746: a bond against a CDS of one issuer, two curves at
+    # 99.90 % for delta and one curve for curvature.
     leg = dict(risk_class="CSR_NON_SEC", measure="DELTA", bucket="5", name="X")
     ours, theirs = both(
         {**leg, "factor": "BOND", "tenor": 5.0, "amount": 1e6},
         {**leg, "factor": "CDS", "tenor": 5.0, "amount": -1e6},
     )
-    assert theirs == 0.0
     # 99.80 % in the low scenario, 3 % of 1e6.
     assert ours == pytest.approx(30000.0 * (2.0 * 0.002) ** 0.5)
+    assert theirs == pytest.approx(ours)
+    bent = dict(risk_class="CSR_NON_SEC", measure="CURVATURE", bucket="5", name="X")
+    ours, theirs = both(
+        {**bent, "cvr_up": 100.0, "cvr_down": 0.0},
+        {**bent, "cvr_up": -100.0, "cvr_down": 0.0},
+    )
+    assert ours == theirs == 0.0
 
     # Art. 325l(7): the vega of an inflation option.
     monkeypatch.setattr(reference, "EU_INFLATION_AND_BASIS_VEGA", False)
@@ -224,9 +229,13 @@ def test_the_readings_where_the_two_differ(monkeypatch):
 
 def test_binding_refuses_what_it_does_not_read():
     fx = dict(risk_class="FX", measure="DELTA", bucket="USD", amount=1.0)
-    qm.frtb_sbm_capital([fx])
+    book = dict(rules="BASEL", reporting_currency="EUR")
+    qm.frtb_sbm_capital([fx], **book)
     for bad in (
         {**fx, "tenors": 1.0},
+        {**fx, "tenor": 1.0},
+        {**fx, "bucket": "USB"},
+        {**fx, "amount": 1e200},
         {**fx, "measure": "GAMMA"},
         {**fx, "risk_class": "DRC"},
         {k: v for k, v in fx.items() if k != "amount"},
@@ -241,8 +250,28 @@ def test_binding_refuses_what_it_does_not_read():
         dict(risk_class="COMMODITY", measure="DELTA", bucket="2", name="X", amount=1.0),
     ):
         with pytest.raises(RuntimeError):
-            qm.frtb_sbm_capital([bad])
+            qm.frtb_sbm_capital([bad], **book)
     with pytest.raises(RuntimeError):
-        qm.frtb_sbm_capital([fx], rules="UK")
+        qm.frtb_sbm_capital([fx], rules="UK", reporting_currency="EUR")
     with pytest.raises(RuntimeError):
-        qm.frtb_sbm_capital([fx], rules="BASEL", erm2_bands={"DKK": 0.0225})
+        qm.frtb_sbm_capital([fx], **book, erm2_bands={"DKK": 0.0225})
+    with pytest.raises(RuntimeError):
+        qm.frtb_sbm_capital(
+            [fx], rules="EU", reporting_currency="EUR", erm2_bands={"DKR": 0.0225}
+        )
+
+
+def test_no_default_rule_set_nor_currency():
+    fx = dict(risk_class="FX", measure="DELTA", bucket="USD", amount=1.0)
+    for missing in (dict(rules="EU"), dict(reporting_currency="EUR"), {}):
+        with pytest.raises(TypeError):
+            qm.frtb_sbm_capital([fx], **missing)
+        with pytest.raises(TypeError):
+            qm.frtb_curvature_risk_weight("FX", "USD", **missing)
+    relief = qm.frtb_sbm_capital([fx], rules="EU_RELIEF", reporting_currency="EUR")
+    assert (relief["applies_from"], relief["applies_to"]) == (
+        "2027-01-01",
+        "2029-12-31",
+    )
+    eu = qm.frtb_sbm_capital([fx], rules="EU", reporting_currency="EUR")
+    assert eu["applies_from"] is None and eu["applies_to"] is None

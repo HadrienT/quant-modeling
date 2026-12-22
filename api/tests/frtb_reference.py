@@ -13,9 +13,10 @@ MEASURES = ("DELTA", "VEGA", "CURVATURE")
 SCENARIOS = ("LOW", "MEDIUM", "HIGH")
 
 # --- Readings of ambiguous EU passages: flip one to measure what it is worth -------------
-# Art. 325m(1): one factor per issuer and maturity, whether inferred from bonds or CDS, so
-# the two net. False: bond and CDS curves are distinct factors, as MAR21.9(1) has it.
-EU_ONE_CURVE_PER_ISSUER = True
+# Bond and CDS curves of an issuer are distinct factors for delta, as MAR21.9(1) has it:
+# EBA Q&A 2023_6746 on Art. 325ai. Written as True, from Art. 325m(1) alone (one factor per
+# issuer and maturity), and changed when the Q&A was found.
+EU_ONE_CURVE_PER_ISSUER = False
 # Art. 325l(7) only lists implied volatilities of risk-free rates. True: also charge vega
 # on inflation and cross-currency basis, as MAR21.8 FAQ4 has it.
 EU_INFLATION_AND_BASIS_VEGA = False

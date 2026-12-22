@@ -162,6 +162,13 @@ namespace quantModeling::frtb
         std::vector<Time> tenors; ///< Option maturities and residual maturities.
         Real alpha = 0.0;         ///< Decay of the maturity correlation.
         Real risk_weight = 0.0;   ///< Every class but equity (EquityBucket).
+        /// Two readings of the correlation of the vega of inflation, or of the
+        /// cross-currency basis, with another GIRR vega. False, the letter of
+        /// MAR21.93 and Art. 325ay(1): the option maturities alone. True: times
+        /// the delta correlation of the two factors (40 % and 0 %), as
+        /// MAR21.94 has it for the other classes and as most banks of the
+        /// EBA's 2025 exercise compute (WP 37 §5, reading 3).
+        bool girr_delta_correlation = false;
     };
 
     /// The exchange rate mechanism of the EU, which has rules of its own
@@ -179,6 +186,9 @@ namespace quantModeling::frtb
     struct RuleSet
     {
         std::string name;
+        /// First and last day of a temporary text, ISO 8601; empty for the
+        /// others. Information: capital() takes no date and does not check it.
+        std::string applies_from, applies_to;
         GirrRules girr;
         CsrRules csr;
         EquityRules equity;

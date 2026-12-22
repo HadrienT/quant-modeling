@@ -4,6 +4,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <map>
+#include <string_view>
 #include <tuple>
 
 namespace quantModeling::frtb
@@ -22,6 +23,14 @@ namespace quantModeling::frtb
             return x;
         }
 
+        /// Finite amounts can still overflow when they are squared.
+        Real finite_charge(Real x)
+        {
+            if (!std::isfinite(x))
+                refuse("a charge is not finite: the amounts are too large");
+            return x;
+        }
+
         template <class Bucket>
         const Bucket &find(const std::vector<Bucket> &buckets, const std::string &id, const RuleSet &rules,
                            RiskClass c)
@@ -32,11 +41,35 @@ namespace quantModeling::frtb
             refuse("no " + std::string(name(c)) + " bucket '" + id + "' in the rule set " + rules.name);
         }
 
+        /// The currencies of ISO 4217, with the two that joined the euro after
+        /// the EBA's portfolios were written (BGN, HRK). An unknown code would
+        /// otherwise be charged as an illiquid currency of its own.
+        constexpr std::string_view currencies =
+            "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP "
+            "BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP "
+            "GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS "
+            "KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR "
+            "MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF "
+            "SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD "
+            "TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG ";
+
         void check_currency(const std::string &code)
         {
-            if (code.size() != 3 || !std::all_of(code.begin(), code.end(), [](char x)
-                                                 { return x >= 'A' && x <= 'Z'; }))
-                refuse("'" + code + "' is not a currency code");
+            if (code.size() != 3 || code.find(' ') != std::string::npos ||
+                currencies.find(code + " ") == std::string_view::npos)
+                refuse("'" + code + "' is not a currency code of ISO 4217");
+        }
+
+        /// A field the class and measure of an entry do not have.
+        void refuse_if(bool set, const Sensitivity &s, const char *field)
+        {
+            if (set)
+                refuse(std::string("a ") + name(s.risk_class) + (s.measure == Measure::Vega ? " vega" : " delta") +
+                       " has no " + field);
+        }
+        bool given(Time t)
+        {
+            return std::isfinite(t) && t != 0.0;
         }
 
         /// "USD_EUR" and "EUR_USD" are one volatility: alphabetical order.
@@ -75,6 +108,16 @@ namespace quantModeling::frtb
             f.measure = s.measure;
             f.bucket = s.bucket;
             const bool vega = s.measure == Measure::Vega;
+            const bool girr = s.risk_class == RiskClass::Girr;
+            const bool has_tenor = vega || s.risk_class == RiskClass::CsrNonSecuritisation ||
+                                   s.risk_class == RiskClass::Commodity || (girr && s.factor == Factor::Yield);
+            refuse_if(!has_tenor && given(s.tenor), s, "tenor");
+            refuse_if(!(vega && girr && s.factor == Factor::Yield) && given(s.underlying_tenor), s,
+                      "underlying tenor for this factor");
+            refuse_if(s.risk_class != RiskClass::Commodity && !s.location.empty(), s, "location");
+            refuse_if(s.risk_class == RiskClass::Fx && !s.name.empty(), s, "name: its bucket says what it is to");
+            refuse_if((s.risk_class != RiskClass::CsrNonSecuritisation || vega) && s.best_quality_covered_bond, s,
+                      "covered bond of the best quality");
             const auto expect = [&](std::initializer_list<Factor> allowed)
             {
                 if (std::find(allowed.begin(), allowed.end(), s.factor) == allowed.end())
@@ -269,7 +312,18 @@ namespace quantModeling::frtb
             refuse("unknown risk class");
         }
 
-        // The two correlations below take canonical factors of one bucket.
+        // The correlations below take canonical factors of one bucket.
+
+        /// Between a yield curve, an inflation curve and a basis, whatever the
+        /// tenors (MAR21.47 to 21.49, Art. 325af).
+        Real girr_factor_correlation(const GirrRules &g, const Sensitivity &a, const Sensitivity &b)
+        {
+            if (a.factor == Factor::Basis || b.factor == Factor::Basis)
+                return a.factor == b.factor && a.name == b.name ? 1.0 : g.basis_correlation;
+            if (a.factor != b.factor)
+                return g.inflation_correlation;
+            return a.name == b.name ? 1.0 : g.curve_correlation;
+        }
 
         Real delta_rho(const RuleSet &rules, const Sensitivity &a, const Sensitivity &b)
         {
@@ -279,12 +333,8 @@ namespace quantModeling::frtb
                 case RiskClass::Girr:
                 {
                     const GirrRules &g = rules.girr;
-                    if (a.factor == Factor::Basis || b.factor == Factor::Basis)
-                        return a.factor == b.factor && a.name == b.name ? 1.0 : g.basis_correlation;
-                    if (a.factor != b.factor)
-                        return g.inflation_correlation;
-                    const Real curve = a.name == b.name ? 1.0 : g.curve_correlation;
-                    if (a.tenor == b.tenor) // also two inflation curves
+                    const Real curve = girr_factor_correlation(g, a, b);
+                    if (a.factor != Factor::Yield || b.factor != Factor::Yield || a.tenor == b.tenor)
                         return curve;
                     Real tenor = std::max(maturity_correlation(g.theta, a.tenor, b.tenor), g.correlation_floor);
                     if (g.tenor_correlation_rounded_to_table)
@@ -316,9 +366,11 @@ namespace quantModeling::frtb
                 // MAR21.93. The volatilities of inflation and of the basis have
                 // no residual maturity (MAR21.8 FAQ4), so that term drops out;
                 // the paragraph brings in no delta correlation, which MAR21.94
-                // does for the other classes only.
+                // does for the other classes only: an option of the rule set.
                 if (a.factor == Factor::Yield && b.factor == Factor::Yield)
                     rho *= maturity_correlation(rules.vega.alpha, a.underlying_tenor, b.underlying_tenor);
+                else if (rules.vega.girr_delta_correlation)
+                    rho *= girr_factor_correlation(rules.girr, a, b);
             }
             else if (a.name != b.name) // MAR21.94 and its FAQ1
                 rho *= name_correlation(rules, a.risk_class, a.bucket);
@@ -389,7 +441,8 @@ namespace quantModeling::frtb
             // correlations between buckets are not positive semi-definite (credit
             // in Basel, equity and credit in the high scenario), so the sum can
             // stay negative with the alternative S_b (WP 37, "Readings").
-            out.value = std::sqrt(std::max(sum, 0.0));
+            out.floored = sum < 0.0;
+            out.value = finite_charge(std::sqrt(std::max(sum, 0.0)));
             return out;
         }
 
@@ -424,7 +477,9 @@ namespace quantModeling::frtb
                         positive += p;
                         b.s += x;
                     }
-                    b.k = absolute ? positive : std::sqrt(std::max(squares, 0.0));
+                    // Before the choice of a side, where a comparison with a
+                    // NaN would quietly pick the other one.
+                    b.k = finite_charge(absolute ? positive : std::sqrt(std::max(squares, 0.0)));
                     return b;
                 };
                 BucketCharge up = side(&CurvatureLoss::up);
@@ -441,7 +496,8 @@ namespace quantModeling::frtb
                     const Real g = cross_bucket_correlation(rules, c, b.bucket, d.bucket); // squared: MAR21.101
                     return scenario_correlation(g * g, scenario) * psi(b.s, d.s);
                 });
-            out.value = std::sqrt(std::max(sum, 0.0));
+            out.floored = sum < 0.0;
+            out.value = finite_charge(std::sqrt(std::max(sum, 0.0)));
             return out;
         }
 
@@ -527,10 +583,10 @@ namespace quantModeling::frtb
         return key(x) == key(y) ? 1.0 : vega_rho(rules, x, y);
     }
 
-    CurvatureLoss curvature_loss(Real value, Real value_up, Real value_down, Real risk_weight, Real delta)
+    CurvatureLoss curvature_loss(const Revaluation &r)
     {
-        const Real linear = risk_weight * delta;
-        return {-(value_up - value - linear), -(value_down - value + linear)};
+        const Real linear = r.risk_weight * r.delta;
+        return {-(r.value_up - r.value - linear), -(r.value_down - r.value + linear)};
     }
 
     Real curvature_risk_weight(const RuleSet &rules, const std::string &reporting, RiskClass c,
@@ -559,6 +615,8 @@ namespace quantModeling::frtb
                     const std::vector<Sensitivity> &sensitivities, const std::vector<CurvatureExposure> &curvature)
     {
         check_currency(reporting);
+        for (const auto &entry : rules.erm2.bands)
+            check_currency(entry.first);
         std::array<std::array<WeightedBuckets, 2>, risk_class_count> linear;
         std::array<CurvatureBuckets, risk_class_count> bent;
 
@@ -580,6 +638,8 @@ namespace quantModeling::frtb
                                x.risk_class == RiskClass::Commodity;
             if (named && x.name.empty())
                 refuse(std::string(name(x.risk_class)) + ": a curvature exposure has no name");
+            if (!named && !x.name.empty())
+                refuse(std::string("a ") + name(x.risk_class) + " curvature exposure has no name: its bucket says what it is to");
             if (x.fx_without_reporting_currency && x.risk_class != RiskClass::Fx)
                 refuse("the 1.5 scalar of MAR21.98 is for FX curvature only");
             const Real scalar = x.fx_without_reporting_currency ? rules.fx.curvature_scalar : 1.0;
@@ -590,7 +650,6 @@ namespace quantModeling::frtb
         }
 
         Capital out;
-        Real largest = -1.0;
         for (Scenario scenario : scenarios)
         {
             ScenarioCharges &result = out.scenarios[static_cast<std::size_t>(scenario)];
@@ -603,13 +662,11 @@ namespace quantModeling::frtb
                 charges.curvature = curvature_charge(rules, c, bent[i], scenario);
                 result.total += charges.total();
             }
-            if (result.total > largest)
-            {
-                largest = result.total;
+            finite_charge(result.total);
+            if (scenario == scenarios.front() || result.total > out.of(out.binding).total)
                 out.binding = scenario;
-            }
         }
-        out.requirement = rules.multiplier * largest;
+        out.requirement = rules.multiplier * out.of(out.binding).total;
         return out;
     }
 
