@@ -661,9 +661,10 @@ def positions(portfolio, currency=None):
     )
 
 
-def capital(portfolio, currency=None):
+def capital(portfolio, currency=None, alter=lambda p: p):
+    """`alter`: a mistake made on purpose in the positions."""
     currency = currency or currency_of(portfolio)
-    p = positions(portfolio, currency)
+    p = alter(positions(portfolio, currency))
     return qm.frtb_sbm_capital(
         p["sensitivities"],
         p["curvature"],

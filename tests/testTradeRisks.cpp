@@ -145,6 +145,15 @@ namespace quantModeling
         const Real r = -std::log(usd.discount(0.7)) / 0.7;
         EXPECT_NEAR(value("american put"), x * 1e4 * alo_american_price(false, 50.0, 52.0, 0.7, r, 0.024, 0.28), 1e-6);
 
+        // The receiver by parity: payer - receiver = the forward swap.
+        SwaptionTrade receiver = swaption;
+        receiver.quantity = 1.0;
+        receiver.swaption.swap.payer = false;
+        EXPECT_NEAR(-value("swaption") - trade_value(receiver, m), x * 1e7 * f.annuity * (f.forward - 0.04), 1e-6);
+
+        // F = S e^{(r - repo - q) T}: 4.3 % - 0.4 % - 2 % over half a year.
+        EXPECT_NEAR(value("future"), x * -1e4 * (50.0 * std::exp(0.5 * (0.043 - 0.004 - 0.02)) - 48.0), 1e-6);
+
         // Garman-Kohlhagen in dollars, turned into euros.
         const DiscountCurve eur = curve(m, "EUR");
         const Real S = 1.0 / x, K = 1.12, T = 0.63, sd = 0.08 * std::sqrt(T);
@@ -352,6 +361,214 @@ namespace quantModeling
         EXPECT_NEAR(fa.up + fb.up, 0.0, 1e-6);
         EXPECT_NEAR(fa.down + fb.down, 0.0, 1e-6);
         EXPECT_LT(fa.up, -1e4);
+    }
+
+    TEST(MarketShocks, MoveOneInputByTheSizeAsked)
+    {
+        // Relative for a spot or a currency, V(x (1 + RW)) and not
+        // V(x e^RW); absolute for rates and spreads (Art. 325g(1), 325ax).
+        const TradeMarket m = market();
+        using Kind = MarketShock::Kind;
+        EXPECT_DOUBLE_EQ(shocked(m, {Kind::Equity, "X", 0.3}).equities.at("X").spot, 65.0);
+        EXPECT_DOUBLE_EQ(shocked(m, {Kind::Fx, "USD", -0.1}).fx.at("USD"), 0.783);
+        EXPECT_DOUBLE_EQ(shocked(m, {Kind::Fx, "USD", -0.1}).fx.at("JPY"), 0.006);
+        const TradeMarket rates = shocked(m, {Kind::Rates, "USD", 0.01}), spreads = shocked(m, {Kind::Spreads, "CORP", 0.01});
+        for (const char *curve : {"USD", "USD3M"})
+            for (std::size_t i = 0; i < 5; ++i)
+                EXPECT_NEAR(rates.curves.at(curve).rates[i], m.curves.at(curve).rates[i] + 0.01, 1e-15);
+        EXPECT_EQ(rates.curves.at("EUR").rates, m.curves.at("EUR").rates);
+        for (std::size_t i = 0; i < 5; ++i)
+            EXPECT_NEAR(spreads.issuers.at("CORP").spreads[i], m.issuers.at("CORP").spreads[i] + 0.01, 1e-15);
+        EXPECT_EQ(spreads.issuers.at("CORP BONDS").spreads, m.issuers.at("CORP BONDS").spreads);
+    }
+
+    TEST(FrtbSensitivities, CurvatureIsTheLossBeyondTheWholeDelta)
+    {
+        // Art. 325g(1), written out here: -(V(shocked) - V -/+ RW s), s the sum
+        // of the deltas over every tenor. The weights are read from the printed
+        // tables: equity bucket 5, 30 %; FX, 15 %; the highest rate weight of the
+        // dollar, 1.7 % / sqrt 2 (Art. 325ae(1) and (3), 325ap, 325av, 325ax(6)).
+        const TradeMarket m = market();
+        const auto book = trades();
+        const auto check = [&](const char *name, MarketShock::Kind kind, const std::string &what, RiskClass c, Real rw,
+                               Real s)
+        {
+            const Trade &t = book.at(name);
+            const Real v = trade_value(t, m);
+            const Real up = -(trade_value(t, shocked(m, {kind, what, rw})) - v - rw * s);
+            const Real down = -(trade_value(t, shocked(m, {kind, what, -rw})) - v + rw * s);
+            ASSERT_GT(std::abs(up), 100.0) << name;
+            int found = 0;
+            for (const CurvatureExposure &e : bent(t, m))
+                if (e.risk_class == c)
+                {
+                    ++found;
+                    EXPECT_NEAR(e.up, up, 1e-3 * std::abs(up)) << name;
+                    EXPECT_NEAR(e.down, down, 1e-3 * std::abs(down)) << name;
+                }
+            EXPECT_EQ(found, 1) << name;
+        };
+        // The deltas by bumps of the value, not by the code under test.
+        const auto slope = [&](const char *name, MarketShock::Kind kind, const char *what)
+        {
+            const Real h = 1e-5;
+            return (trade_value(book.at(name), shocked(m, {kind, what, h})) -
+                    trade_value(book.at(name), shocked(m, {kind, what, -h}))) /
+                   (2.0 * h);
+        };
+        using Kind = MarketShock::Kind;
+        check("swaption", Kind::Rates, "USD", RiskClass::Girr, 0.017 / std::sqrt(2.0),
+              slope("swaption", Kind::Rates, "USD"));
+        check("american put", Kind::Equity, "X", RiskClass::Equity, 0.30, slope("american put", Kind::Equity, "X"));
+        // EUR/USD is a liquid pair: 15 % / sqrt 2.
+        check("fx call", Kind::Fx, "USD", RiskClass::Fx, 0.15 / std::sqrt(2.0), slope("fx call", Kind::Fx, "USD"));
+    }
+
+    TEST(FrtbSensitivities, CurvatureOfAnIssuersSpreads)
+    {
+        // No trade of the library is an option on a spread, so the value is a
+        // formula: V = 5 (a + b) + 400 (a + b)^2 on two tenors moved together.
+        // The loss keeps the square alone, 400 (2 RW)^2, whatever the slope.
+        const auto value = [](Real move)
+        { return 5e4 * 2.0 * move + 4e6 * 4.0 * move * move; };
+        std::vector<FactorRisk> risks(2);
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            risks[i].factor = MarketFactor::CreditSpread;
+            risks[i].name = "CORP";
+            risks[i].time = i == 0 ? 3.0 : 5.0;
+            risks[i].derivative = 5e4;
+        }
+        const auto x = curvature(eu_crr(), "EUR", 0.0, risks, classes(), [&](const MarketShock &s)
+                                 {
+                                     EXPECT_EQ(s.kind, MarketShock::Kind::Spreads);
+                                     EXPECT_EQ(s.name, "CORP");
+                                     return value(s.size); });
+        ASSERT_EQ(x.size(), 1u);
+        EXPECT_EQ(x[0].risk_class, RiskClass::CsrNonSecuritisation);
+        EXPECT_EQ(x[0].bucket, "6");
+        const Real rw = curvature_risk_weight(eu_crr(), "EUR", RiskClass::CsrNonSecuritisation, "6");
+        EXPECT_NEAR(x[0].up, -1.6e7 * rw * rw, 1e-6);
+        EXPECT_NEAR(x[0].down, -1.6e7 * rw * rw, 1e-6);
+    }
+
+    TEST(FrtbSensitivities, WhatEachRowCarries)
+    {
+        TradeMarket m = market();
+        // Quoted at 2 years, a tenor of the rates and not of the spreads.
+        m.issuers.at("CORP").tenors = m.issuers.at("CORP BONDS").tenors = {0.5, 1.0, 2.0, 5.0, 10.0};
+        const auto book = trades();
+        const auto rows = [&](const char *name, const FactorClasses &c)
+        { return sensitivities(eu_crr(), trade_risks(book.at(name), m).risks, c); };
+        // FX vega: sigma dV/dsigma, by a bump of 1 % of the volatility.
+        TradeMarket up = m, down = m;
+        up.volatilities.at("EURUSD").level *= 1.01;
+        down.volatilities.at("EURUSD").level *= 0.99;
+        const Real vega = (trade_value(book.at("fx call"), up) - trade_value(book.at("fx call"), down)) / 0.02;
+        Real fx = 0.0;
+        for (const Sensitivity &s : rows("fx call", classes()))
+            fx += s.measure == Measure::Vega ? s.amount : 0.0;
+        EXPECT_NEAR(fx, vega, 1e-3 * std::abs(vega));
+        // Repo: dV/drepo itself, for a share worth 50 dollars; -T times the spot's.
+        Real spot = 0.0, repo = 0.0;
+        for (const Sensitivity &s : rows("future", classes()))
+        {
+            spot += s.factor == Factor::Spot ? s.amount : 0.0;
+            repo += s.factor == Factor::Repo ? s.amount : 0.0;
+        }
+        EXPECT_NEAR(repo, -0.5 * spot, 1e-7);
+        // Credit: its own five tenors, not those of the rates (0.25, 2, 15...).
+        FactorClasses covered = classes();
+        covered.issuers.at("CORP BONDS").best_quality_covered_bond = true;
+        covered.issuers.at("CORP BONDS").bucket = "8";
+        int credit = 0;
+        for (const char *name : {"cds", "bond"})
+            for (const Sensitivity &s : rows(name, covered))
+                if (s.risk_class == RiskClass::CsrNonSecuritisation)
+                {
+                    ++credit;
+                    EXPECT_TRUE(s.tenor == 0.5 || s.tenor == 1.0 || s.tenor == 3.0 || s.tenor == 5.0 || s.tenor == 10.0)
+                        << s.tenor;
+                    EXPECT_EQ(s.best_quality_covered_bond, std::string(name) == "bond");
+                }
+        EXPECT_GE(credit, 10);
+    }
+
+    TEST(FrtbSensitivities, TheVegaOfAFourYearSwapIsSharedBetweenThreeAndFive)
+    {
+        TradeMarket m = market();
+        m.volatilities["2Yx4Y"] = {VolatilityOf::Rate, "USD", 2.0, 4.5, 0.0085};
+        const Swaption four(make_swap(2.0, 4.5, 0.04, 2, 4, 1e7, true), 2.0);
+        const TradeRisks r = trade_risks(SwaptionTrade{"USD", "USD", "USD3M", "2Yx4Y", four, 1.0}, m);
+        Real three = 0.0, five = 0.0, all = 0.0;
+        for (const Sensitivity &s : sensitivities(eu_crr(), r.risks, classes()))
+            if (s.measure == Measure::Vega)
+            {
+                all += s.amount;
+                three += s.underlying_tenor == 3.0 ? s.amount : 0.0;
+                five += s.underlying_tenor == 5.0 ? s.amount : 0.0;
+            }
+        ASSERT_GT(all, 0.0);
+        EXPECT_NEAR(three, 0.25 * all, 1e-9 * all);
+        EXPECT_NEAR(five, 0.75 * all, 1e-9 * all);
+    }
+
+    TEST(TradeRefusals, WhatIsPastOrQuotedForAnotherTrade)
+    {
+        const TradeMarket m = market();
+        const auto book = trades();
+        const auto refused = [&](const Trade &t, const TradeMarket &market)
+        {
+            EXPECT_THROW(trade_value(t, market), InvalidInput);
+            EXPECT_THROW(trade_risks(t, market), InvalidInput);
+        };
+        FxTrade option = std::get<FxTrade>(book.at("fx call")), forward = std::get<FxTrade>(book.at("forward"));
+        option.time = -0.1;
+        refused(option, m);
+        option.time = 0.0;
+        refused(option, m);
+        option.time = 0.8; // the quote is at 0.63
+        refused(option, m);
+        forward.time = -0.1;
+        refused(forward, m);
+        option = std::get<FxTrade>(book.at("fx call"));
+        option.volatility = "EURJPY";
+        TradeMarket other = m;
+        other.volatilities["EURJPY"] = {VolatilityOf::Fx, "EUR_JPY", 0.63, 0.0, 0.08};
+        refused(option, other);
+        for (const Real level : {-0.08, 0.0, std::nan("")})
+        {
+            other = m;
+            other.volatilities.at("EURUSD").level = level;
+            refused(book.at("fx call"), other);
+        }
+        other = m;
+        other.volatilities.at("X").underlying = "Y";
+        refused(book.at("american put"), other);
+        other = m;
+        other.volatilities.at("2Yx5Y").underlying_tenor = 10.0;
+        refused(book.at("swaption"), other);
+        other = m;
+        other.volatilities.at("2Yx5Y").underlying = "EUR";
+        refused(book.at("swaption"), other);
+
+        BondTrade bond = std::get<BondTrade>(book.at("bond"));
+        bond.flows.push_back({-0.2, 3e4});
+        refused(bond, m);
+        bond.issuer.clear();
+        refused(bond, m);
+        EquityFutureTrade future = std::get<EquityFutureTrade>(book.at("future"));
+        future.expiry = -0.01;
+        refused(future, m);
+        SwapTrade swap = std::get<SwapTrade>(book.at("swap"));
+        swap.known.push_back({-0.1, 1.0});
+        refused(swap, m);
+        swap = std::get<SwapTrade>(book.at("swap"));
+        swap.swap.fixed_leg.front().payment = -0.1;
+        refused(swap, m);
+        swap = std::get<SwapTrade>(book.at("swap"));
+        swap.swap.floating_leg.front().start = -0.1; // already fixed: it belongs in `known`
+        refused(swap, m);
     }
 
     TEST(TradeRefusals, WhatTheMarketDoesNotHave)

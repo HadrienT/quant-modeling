@@ -36,6 +36,17 @@ namespace quantModeling
             TapeScope &operator=(const TapeScope &) = delete;
         };
 
+        /// Two times closer than this are the same date.
+        constexpr Time same_day = 0.5 / 365.0;
+
+        /// A flow or an expiry before the valuation has no value left, and the
+        /// curves would extend to it without a word.
+        void refuse_past(Time t, const char *what)
+        {
+            if (!(t >= 0.0) || !std::isfinite(t))
+                throw InvalidInput("trade: the " + std::string(what) + " is before the valuation date");
+        }
+
         template <class M>
         const typename M::mapped_type &find(const M &inputs, const std::string &name, const char *what)
         {
@@ -185,11 +196,24 @@ namespace quantModeling
                     return amount;
                 return T(amount * scalar(MarketFactor::FxSpot, currency, "", find(market_.fx, currency, "rate of")));
             }
-            const T &volatility(const std::string &name, VolatilityOf of)
+            /// The quote must be the trade's own: a risk goes to the tenor and
+            /// the bucket the quote names.
+            const T &volatility(const std::string &name, VolatilityOf of, const std::string &underlying, Time expiry,
+                                Time underlying_tenor = 0.0)
             {
                 const VolatilityQuote &q = find(market_.volatilities, name, "volatility");
                 if (q.of != of)
                     throw InvalidInput("trade: volatility '" + name + "' is of another kind of underlying");
+                if (q.underlying != underlying)
+                    throw InvalidInput("trade: volatility '" + name + "' is of " + q.underlying + ", not of " +
+                                       underlying);
+                if (!(expiry > 0.0) || !(std::abs(q.expiry - expiry) <= same_day))
+                    throw InvalidInput("trade: volatility '" + name + "' is not at the option's expiry, or it is past");
+                // A tenor is quoted in years, a swap runs between two dates.
+                if (!(std::abs(q.underlying_tenor - underlying_tenor) <= 0.05))
+                    throw InvalidInput("trade: volatility '" + name + "' is of a swap of another maturity");
+                if (!(q.level > 0.0) || !std::isfinite(q.level))
+                    throw InvalidInput("trade: volatility '" + name + "' must be positive");
                 const T &v = scalar(MarketFactor::ImpliedVolatility, name, q.underlying, q.level);
                 FactorRisk &d = scalars_.at({MarketFactor::ImpliedVolatility, name})->description;
                 d.time = q.expiry;
@@ -288,6 +312,8 @@ namespace quantModeling
         {
             T sum = T(0.0);
             for (const auto &[t, amount] : flows)
+                refuse_past(t, "flow");
+            for (const auto &[t, amount] : flows)
                 sum += amount * in.curve(curve, currency).discount(t);
             return sum;
         }
@@ -308,6 +334,7 @@ namespace quantModeling
             T operator()(const EquityFutureTrade &t) const
             {
                 using std::exp;
+                refuse_past(t.expiry, "expiry of the future");
                 const EquityQuote &q = find(in.market().equities, t.equity, "equity");
                 const T log_carry = -in.curve(t.curve, q.currency).log_discount(t.expiry) -
                                     (in.repo(t.equity) + q.dividend_yield) * t.expiry;
@@ -317,22 +344,25 @@ namespace quantModeling
             T operator()(const AmericanOptionTrade &t) const
             {
                 const EquityQuote &q = find(in.market().equities, t.equity, "equity");
+                const T &sigma = in.volatility(t.volatility, VolatilityOf::Equity, t.equity, t.expiry);
                 const T r = -in.curve(t.curve, q.currency).log_discount(t.expiry) / t.expiry;
                 const T carry = in.repo(t.equity) + q.dividend_yield;
-                const T v = american(t.is_call, in.spot(t.equity), t.strike, t.expiry, r, carry,
-                                     in.volatility(t.volatility, VolatilityOf::Equity));
+                const T v = american(t.is_call, in.spot(t.equity), t.strike, t.expiry, r, carry, sigma);
                 return in.converted(T(t.quantity * v), q.currency);
             }
 
             T operator()(const FxTrade &t) const
             {
+                refuse_past(t.time, "settlement");
                 const T receive = in.converted(
                     T(t.receive * in.curve(t.receive_curve, t.receive_currency).discount(t.time)), t.receive_currency);
                 const T pay = in.converted(T(t.pay * in.curve(t.pay_curve, t.pay_currency).discount(t.time)),
                                            t.pay_currency);
                 if (t.volatility.empty())
                     return T(t.quantity * (receive - pay));
-                const T sd = in.volatility(t.volatility, VolatilityOf::Fx) * std::sqrt(t.time);
+                const auto &[first, second] = std::minmax(t.receive_currency, t.pay_currency);
+                const T sd =
+                    in.volatility(t.volatility, VolatilityOf::Fx, first + "_" + second, t.time) * std::sqrt(t.time);
                 return T(t.quantity * linear_legs::exchange_option<T>(receive, pay, sd));
             }
 
@@ -353,7 +383,9 @@ namespace quantModeling
                 const auto legs = legs_of(swap, t);
                 const T forward = legs.floating / legs.annuity;
                 const T v = linear_legs::bachelier<T>(swap.payer, forward, swap.fixed_rate, t.swaption.expiry,
-                                                      in.volatility(t.volatility, VolatilityOf::Rate), legs.annuity);
+                                                      in.volatility(t.volatility, VolatilityOf::Rate, t.currency,
+                                                                    t.swaption.expiry, swap.maturity() - swap.start()),
+                                                      legs.annuity);
                 return in.converted(T(t.quantity * swap.notional * v), t.currency);
             }
 
@@ -362,6 +394,8 @@ namespace quantModeling
                 using std::exp;
                 if (t.issuer.empty())
                     return in.converted(flows_value(in, t.flows, t.curve, t.currency), t.currency);
+                for (const auto &[time, amount] : t.flows)
+                    refuse_past(time, "flow");
                 T sum = T(0.0);
                 auto &curve = in.curve(t.curve, t.currency); // read first: the order of the risks
                 auto &spread = in.bond_spread(t.issuer);
@@ -372,6 +406,8 @@ namespace quantModeling
 
             T operator()(const CdsTrade &t) const
             {
+                for (const Time paid : t.cds.payment_times)
+                    refuse_past(paid, "coupon of the CDS");
                 in.curve(t.curve, t.currency);
                 const auto [protection, annuity] = cds_legs_of(in, t.cds, t.curve, t.issuer);
                 const Real side = (t.cds.protection_buyer ? 1.0 : -1.0) * t.cds.notional;
@@ -386,6 +422,10 @@ namespace quantModeling
             template <class Booked>
             linear_legs::SwapLegs<T> legs_of(const InterestRateSwap &swap, const Booked &t) const
             {
+                for (const CouponPeriod &c : swap.fixed_leg)
+                    refuse_past(c.payment, "fixed coupon");
+                for (const CouponPeriod &c : swap.floating_leg)
+                    refuse_past(std::min(c.start, c.payment), "floating coupon to fix");
                 auto &discount = in.curve(t.discount, t.currency);
                 auto &projection = in.curve(t.projection, t.currency);
                 return linear_legs::swap_legs<T>(

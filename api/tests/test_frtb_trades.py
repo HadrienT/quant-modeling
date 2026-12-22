@@ -139,6 +139,44 @@ def test_the_capital_of_the_trades(data, portfolio, convention):
         assert agrees(ours, SBM[portfolio]), (ours, SBM[portfolio])
 
 
+def _scaled(sensitivities, curvature, only_delta=False):
+    def alter(p):
+        rows = [
+            {**x, "amount": sensitivities * x["amount"]}
+            for x in p["sensitivities"]
+            if not (only_delta and x["measure"] == "VEGA")
+        ]
+        bent = [
+            {**x, "up": curvature * x["up"], "down": curvature * x["down"]}
+            for x in p["curvature"]
+        ]
+        return {"sensitivities": rows, "curvature": bent}
+
+    return alter
+
+
+#: Portfolios that agree when the calculation is wrong on purpose, on the public
+#: and on the local data: 39 of 58 and 63 of 77 when it is right.
+CONTROLS = {
+    "every delta and vega reversed": (_scaled(-1.0, 1.0), 39, 63),
+    "5 % too much": (_scaled(1.05, 1.05), 24, 25),
+    "5 % too little": (_scaled(0.95, 0.95), 3, 5),
+    "no vega": (_scaled(1.0, 1.0, only_delta=True), 32, 53),
+}
+
+
+@pytest.mark.parametrize("mistake", CONTROLS)
+def test_what_the_comparison_sees(data, mistake):
+    # The size, sharply; not the signs. The other controls are in the WP.
+    alter, *expected = CONTROLS[mistake]
+    found = sum(
+        agrees(eba.capital(p, alter=alter)["requirement"], SBM[p])
+        for p in SBM
+        if data == "local" or not eba.needs_shares(p)
+    )
+    assert found == expected[data == "local"]
+
+
 def test_the_two_groups_of_banks_on_a_dollar_cds():
     # 5001: the quartiles are the charge without and with the FX risk, within
     # 1.1 % on Treasury yields and 0.6 % on SOFR swaps.
