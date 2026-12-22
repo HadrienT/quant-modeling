@@ -20,3 +20,28 @@ frtb_eba_2025.json is not covered by the MIT licence of this repository.
 What was changed: tables turned into JSON, the annex's labels mapped to the
 arguments of quantmodeling.frtb_sbm_capital. No figure was altered.
 Neither the EBA nor the European Union endorses this repository.
+
+frtb_eba_trades_2025.json is not covered by the MIT licence either.
+
+"present_value", "initial_value":
+  © EBA, reproduced under its legal notice (above), reformatted.
+  Results from the 2025 market risk benchmarking exercise, internal models:
+  https://www.eba.europa.eu/sites/default/files/2026-06/5430e673-4f48-4852-9018-31c1fc38118f/EBA%20Report%20results%20from%20the%202025%20Market%20Risk%20Benchmarking%20Exercise%20-%20IMA.pdf
+"sensitivities", "sbm":
+  © EBA, likewise, from the report on the alternative standardised approach.
+"observed", "overnight", "reset", market data of the day, each reproduced with
+its source as its terms ask:
+  euro reference rates and AAA government curve: European Central Bank;
+  Treasury par yield curve rates: U.S. Department of the Treasury (work of the
+  U.S. government);
+  SOFR: Federal Reserve Bank of New York, under its terms of use;
+  gilt par yields: Bank of England, Open Government Licence v3.0. SONIA data
+  licensed under the Open Government Licence v3.0 and copyright the Governor
+  and Company of the Bank of England;
+  TONA: Bank of Japan; government bond yields: Ministry of Finance Japan.
+No closing price of a share and no average of DTCC trades is in this
+repository: the tests that need them read a file ignored by git.
+The trades of tests/frtb_eba_trades.py are those of Annex V of the benchmarking
+standards for 2025, Annex II of Commission Implementing Regulation (EU) 2025/379
+of 26 February 2025 (OJ L, 2025/379), © European Union (terms above):
+  http://data.europa.eu/eli/reg_impl/2025/379/oj
