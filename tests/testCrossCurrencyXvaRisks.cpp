@@ -451,29 +451,45 @@ namespace quantModeling
             Real fx_vol = 0.085;
         };
 
-        /// The model of these quotes: bootstrap, Hull-White fit, σ_S at the
-        /// market volatility of the exchange rate. The dollar side is still.
-        CrossCurrencyHullWhiteModel model(const EuroQuotes &q)
+        DiscountCurve euro_curve(const EuroQuotes &q)
         {
-            const Market m;
             std::vector<ParRateQuote> par;
             for (const auto &[tenor, rate] : q.swaps)
                 par.push_back(make_ois_quote(tenor, rate));
-            const DiscountCurve euro = bootstrap_curve({}, par);
+            return bootstrap_curve({}, par);
+        }
+
+        /// (a, σ) of the Hull-White fit to these quotes.
+        std::array<Real, 2> euro_fit(const EuroQuotes &q)
+        {
+            const DiscountCurve euro = euro_curve(q);
             const HullWhiteCalibration fit = calibrate_hull_white(euro, euro, q.vols, 1, 1);
+            return {fit.mean_reversion, fit.sigma};
+        }
+
+        /// The model of these quotes at a given (a, σ): bootstrap, σ_S at the
+        /// market volatility of the exchange rate. The dollar side is still.
+        CrossCurrencyHullWhiteModel model(const EuroQuotes &q, const std::array<Real, 2> &a_sigma)
+        {
+            const Market m;
             const HullWhiteCurveModel domestic(m.a_d, m.sigma_d, curve(m.pillars, m.zero_d));
-            const HullWhiteCurveModel foreign(fit.mean_reversion, fit.sigma, euro);
+            const HullWhiteCurveModel foreign(a_sigma[0], a_sigma[1], euro_curve(q));
             const CrossCurrencyHullWhiteModel::Correlations rho{m.rho_df, m.rho_ds, m.rho_fs};
             return CrossCurrencyHullWhiteModel(
                 domestic, foreign, m.spot, calibrated_fx_volatility(domestic, foreign, rho, q.fx_expiry, q.fx_vol),
                 rho);
         }
 
-        /// The bump of a quote, the fold test's. Between two noises: at 1e-8
-        /// the stopping rule of the Hull-White fit shows (7e-4 of the
-        /// smallest risk); from 1e-6 up a path's exposure changes sign inside
-        /// the bump, which moves the estimate by up to 3e-2 where the risk is
-        /// exact (that gap is 1e-4 at 3e-7 and 3e-8 at 1e-7).
+        /// A quote is bumped twice, because the two halves of the chain need
+        /// bumps a hundred times apart (issue #821). The fit stops where its
+        /// cost no longer decreases: (a, σ) are its optimum to about 1e-11,
+        /// an error the difference divides by the bump. At 1e-7 it moved the
+        /// 15Y risks, small sums of large terms, by 1e-6 or by 4e-4 with the
+        /// compiler. The fit is smooth in the quotes: it is differenced at 1e-5.
+        constexpr Real kFitBump = 1e-5;
+        /// The paths are not: one whose exposure changes sign inside the bump
+        /// moves the estimate, by up to 2e-2 at 1e-5. At 1e-7 none does here:
+        /// at a given (a, σ) risk and bump agree to 1e-7.
         constexpr Real kQuoteBump = 1e-7;
 
         XvaMarketQuotes market_quotes(const EuroQuotes &q)
@@ -492,9 +508,10 @@ namespace quantModeling
             engine.add(CrossCurrencySwap(8.0, 60.0, 68.0, 0.027, 0.043));
         }
 
-        std::array<Real, kXvaOutputs> euro_values(const EuroQuotes &q, const std::vector<Real> &widths)
+        std::array<Real, kXvaOutputs> euro_values(const EuroQuotes &q, const std::array<Real, 2> &a_sigma,
+                                                  const std::vector<Real> &widths)
         {
-            const CrossCurrencyHullWhiteModel cc = model(q);
+            const CrossCurrencyHullWhiteModel cc = model(q, a_sigma);
             CrossCurrencyExposureEngine engine(cc);
             euro_book(engine);
             XvaRiskInputs in = inputs(Market{});
@@ -509,7 +526,8 @@ namespace quantModeling
         struct EuroRun
         {
             EuroQuotes quotes;
-            CrossCurrencyHullWhiteModel cc = model(quotes);
+            std::array<Real, 2> fit = euro_fit(quotes);
+            CrossCurrencyHullWhiteModel cc = model(quotes, fit);
             XvaRisks risks;
             XvaMarketRisks market;
 
@@ -523,18 +541,29 @@ namespace quantModeling
                 market = xva_foreign_market_risks(risks, cc, market_quotes(quotes));
             }
 
-            /// Everything rebuilt from quotes moved by ±h: `move` adds its
+            /// Everything rebuilt from moved quotes, the curve and σ_S at
+            /// ±kQuoteBump and the fit at its own bump: `move` adds its
             /// second argument to what it moves.
-            std::array<Real, kXvaOutputs> bump(const std::function<void(EuroQuotes &, Real)> &move, Real h) const
+            std::array<Real, kXvaOutputs> bump(const std::function<void(EuroQuotes &, Real)> &move) const
             {
-                EuroQuotes up = quotes, down = quotes;
-                move(up, h);
-                move(down, -h);
-                const auto high = euro_values(up, risks.smoothing_widths);
-                const auto low = euro_values(down, risks.smoothing_widths);
+                const auto moved = [&](Real h)
+                {
+                    EuroQuotes q = quotes;
+                    move(q, h);
+                    return q;
+                };
+                const std::array<Real, 2> fit_up = euro_fit(moved(kFitBump)), fit_down = euro_fit(moved(-kFitBump));
+                const auto at = [&](Real h)
+                {
+                    std::array<Real, 2> a_sigma = fit;
+                    for (std::size_t p = 0; p < 2; ++p)
+                        a_sigma[p] += h * (fit_up[p] - fit_down[p]) / (2.0 * kFitBump);
+                    return euro_values(moved(h), a_sigma, risks.smoothing_widths);
+                };
+                const auto high = at(kQuoteBump), low = at(-kQuoteBump);
                 std::array<Real, kXvaOutputs> d{};
                 for (std::size_t o = 0; o < kXvaOutputs; ++o)
-                    d[o] = (high[o] - low[o]) / (2.0 * h);
+                    d[o] = (high[o] - low[o]) / (2.0 * kQuoteBump);
                 return d;
             }
         };
@@ -543,13 +572,14 @@ namespace quantModeling
     TEST(CrossCurrencyXvaRisks, AEuroQuoteRiskIsRebuildRecalibrateReprice)
     {
         const EuroRun run;
-        // Relative to the bump itself, with no floor, on every adjustment:
-        // the tolerance of the fold's test above. Measured: 2.3e-5 at worst
-        // (the DVA to the 3Y rate, a hundredth of the largest one).
-        constexpr Real tolerance = 1e-4;
+        // Relative to the bump itself, with no floor, on every adjustment.
+        // Measured: 3.5e-5 at worst (the 1Y into 2Y vol), the same with gcc
+        // 14 and 15, all of it from the calibration's derivatives, central
+        // differences good to about 1e-5 (hull_white_calibration.hpp).
+        constexpr Real tolerance = 5e-5;
         const auto expect_bump = [&](const XvaQuoteRisk &risk, const std::function<void(EuroQuotes &, Real)> &move)
         {
-            const std::array<Real, kXvaOutputs> bump = run.bump(move, kQuoteBump);
+            const std::array<Real, kXvaOutputs> bump = run.bump(move);
             for (std::size_t o = 0; o < kXvaOutputs; ++o)
             {
                 EXPECT_NE(bump[o], 0.0) << risk.label << ", output " << o;
@@ -578,18 +608,18 @@ namespace quantModeling
         // Vols that rise with the tenor ask for no mean reversion, as the
         // traded euro ones did on 2026-12-18: the fit stops at its lower
         // bound, only σ follows the quotes, and every vol weighs about the
-        // same. Measured: 1.2e-5 at worst over the 13 quotes; four are run.
+        // same. Four quotes of the 13 are run. Measured: 9.4e-8 at worst.
         EuroQuotes q;
         q.vols = {{0.5, 5.0, 0.0080}, {1.0, 2.0, 0.0075}, {1.0, 5.0, 0.0080}, {2.0, 5.0, 0.0082}, {2.0, 10.0, 0.0088}, {5.0, 5.0, 0.0085}};
         const EuroRun run(q);
         ASSERT_NEAR(run.cc.foreign().mean_reversion(), 1e-4, 1e-9);
         const auto expect_bump = [&](const XvaQuoteRisk &risk, const std::function<void(EuroQuotes &, Real)> &move)
         {
-            const std::array<Real, kXvaOutputs> bump = run.bump(move, kQuoteBump);
+            const std::array<Real, kXvaOutputs> bump = run.bump(move);
             for (std::size_t o = 0; o < kXvaOutputs; ++o)
             {
                 EXPECT_NE(bump[o], 0.0) << risk.label << ", output " << o;
-                EXPECT_NEAR(risk.risk[o].value, bump[o], 1e-4 * std::abs(bump[o])) << risk.label << ", output " << o;
+                EXPECT_NEAR(risk.risk[o].value, bump[o], 1e-6 * std::abs(bump[o])) << risk.label << ", output " << o;
             }
         };
         for (const std::size_t j : {1u, 4u})
@@ -603,7 +633,7 @@ namespace quantModeling
     TEST(CrossCurrencyXvaRisks, TheEuroQuoteRisksAddUpToAParallelMove)
     {
         const EuroRun run;
-        // Measured: 1.3e-6 at worst.
+        // Measured: 1.7e-7 at worst.
         const auto expect_sum = [](const std::vector<XvaQuoteRisk> &risks, const std::array<Real, kXvaOutputs> &bump)
         {
             for (std::size_t o = 0; o < kXvaOutputs; ++o)
@@ -611,13 +641,13 @@ namespace quantModeling
                 Real sum = 0.0;
                 for (const XvaQuoteRisk &q : risks)
                     sum += q.risk[o].value;
-                EXPECT_NEAR(sum, bump[o], 1e-4 * std::abs(bump[o])) << "output " << o;
+                EXPECT_NEAR(sum, bump[o], 1e-6 * std::abs(bump[o])) << "output " << o;
             }
         };
         expect_sum(run.market.swap_rates, run.bump([](EuroQuotes &q, Real x)
-                                                   { for (auto &s : q.swaps) s.second += x; }, kQuoteBump));
+                                                   { for (auto &s : q.swaps) s.second += x; }));
         expect_sum(run.market.swaption_vols, run.bump([](EuroQuotes &q, Real x)
-                                                      { for (auto &v : q.vols) v.normal_vol += x; }, kQuoteBump));
+                                                      { for (auto &v : q.vols) v.normal_vol += x; }));
     }
 
     TEST(CrossCurrencyXvaRisks, QuotesThatAreNotTheEuroModelsAreRefused)
