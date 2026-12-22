@@ -20,3 +20,21 @@ frtb_eba_2025.json is not covered by the MIT licence of this repository.
 What was changed: tables turned into JSON, the annex's labels mapped to the
 arguments of quantmodeling.frtb_sbm_capital. No figure was altered.
 Neither the EBA nor the European Union endorses this repository.
+
+frtb_eba_trades_2025.json is not covered by the MIT licence either.
+
+"present_value", "initial_value":
+  © EBA, reproduced under its legal notice (above), reformatted.
+  Results from the 2025 market risk benchmarking exercise, internal models:
+  https://www.eba.europa.eu/sites/default/files/2026-06/5430e673-4f48-4852-9018-31c1fc38118f/EBA%20Report%20results%20from%20the%202025%20Market%20Risk%20Benchmarking%20Exercise%20-%20IMA.pdf
+"sensitivities", "sbm":
+  © EBA, likewise, from the report on the alternative standardised approach.
+"observed", "overnight", "reset", market data of the day:
+  euro reference rates and AAA government curve, European Central Bank;
+  SONIA and gilt par yields, Bank of England; TONA, Bank of Japan; government
+  bond yields, Ministry of Finance Japan; SOFR, Federal Reserve Bank of New
+  York; SOFR swap rates, our averages of the trades reported to the DTCC.
+"closes_over_their_mean": ratios of closing prices, no price.
+The trades of tests/frtb_eba_trades.py are those of Annex V of the benchmarking
+standards, 2026 version, © European Union (terms above):
+  https://www.eba.europa.eu/sites/default/files/2025-08/38fa0d0a-4a4c-461e-aab5-d6b011b9b6f3/Annex%202_ITS_2026_rep_Annex_5.docx
