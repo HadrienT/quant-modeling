@@ -2,6 +2,7 @@
 // (risk/regulatory/frtb_sbm.hpp, WP 37): positions as plain dictionaries.
 
 #include "common.hpp"
+#include "dictionaries.hpp"
 
 #include "quantModeling/risk/regulatory/frtb_sbm.hpp"
 
@@ -15,36 +16,7 @@ namespace
 {
     namespace frtb = qm_::frtb;
 
-    std::string text(const py::handle &h)
-    {
-        return py::cast<std::string>(h);
-    }
-
-    /// Refuses a key the function does not read: a misspelt one would
-    /// otherwise be ignored and change the capital in silence.
-    void check_keys(const py::dict &d, std::initializer_list<const char *> known)
-    {
-        for (const auto &item : d)
-        {
-            const std::string k = text(item.first);
-            if (std::find_if(known.begin(), known.end(), [&](const char *x)
-                             { return k == x; }) == known.end())
-                throw qm_::InvalidInput("FRTB: unknown key '" + k + "' in a position");
-        }
-    }
-
-    py::handle need(const py::dict &d, const char *key)
-    {
-        if (!d.contains(key))
-            throw qm_::InvalidInput(std::string("FRTB: a position has no '") + key + "'");
-        return d[key];
-    }
-
-    template <class T>
-    T optional(const py::dict &d, const char *key, T fallback)
-    {
-        return d.contains(key) && !d[key].is_none() ? py::cast<T>(d[key]) : fallback;
-    }
+    using namespace dictionaries;
 
     frtb::Factor factor_from_name(const std::string &wanted)
     {
