@@ -222,8 +222,11 @@ namespace quantModeling::calibration
         }
         const Real a = xy / xx;
         Real sq = 0.0;
-        for (const Real r : fit.fit.residuals({a, 1.0 - a}))
+        for (std::size_t i = 0; i < fit.fit.x.size(); ++i)
+        {
+            const Real r = a * fit.fit.x[i] + (1.0 - a) - fit.fit.y[i];
             sq += r * r;
+        }
         const Real best = std::sqrt(sq / 20.0);
         Real x_y = 0.0, x_x = 0.0; // the slope alone, intercept 0
         for (std::size_t i = 0; i < fit.fit.x.size(); ++i)
