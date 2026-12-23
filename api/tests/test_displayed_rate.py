@@ -222,7 +222,13 @@ def test_the_messages_show_the_zero_rate_and_the_days(store):
     text = message("rate_override", rate=0.03, days=1)
     assert "typed rate 3.0000% replaces the market's 4.5000%" in text
     assert "over 1 day where the market's discount counts 3 days" in text
+    assert "so the price differs even at the same rate" in text
     assert "13.5" not in text
+    text = message("market_carry", rate=0.045, days=1)
+    # 12.2 % of carry against 4.5 % typed: a number of the pricing, and the
+    # market's dividend yield stays 1.3 %.
+    assert "pricing yield of -7.7000%, which is not the market's" in text
+    assert "so a dividend yield" not in text
     assert "rate 4.5000%" not in message("market_carry", rate=0.03, days=1)
 
 

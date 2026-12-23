@@ -530,8 +530,10 @@ def carry_numbers(carry: "chain_iv.MarketCarry") -> str:
     )
     if carry.typed:
         return (
-            f"{head}typed rate {carry.rate:.4%}, so a {tail} {counted}: the "
-            "carry and the yield hold that interest, per year to the horizon."
+            f"{head}typed rate {carry.rate:.4%}, so a pricing yield of "
+            f"{carry.dividend:.4%}, which is not the market's dividend yield. "
+            f"{counted}: the carry and the pricing yield hold that interest, per "
+            "year to the horizon."
         )
     if carry.zero_rate is None:
         return (
@@ -559,7 +561,8 @@ def rate_override_message(carry: "chain_iv.MarketCarry") -> str:
     else:
         what = (
             f"{carry.zero_rate:.4%} for discounting, over {_days(carry.horizon)} "
-            f"where the market's discount counts {_days(carry.interest)} of interest"
+            f"where the market's discount counts {_days(carry.interest)} of "
+            "interest, so the price differs even at the same rate"
         )
     return (
         f"The typed rate {carry.rate:.4%} replaces the market's {what}; the "
