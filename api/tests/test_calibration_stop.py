@@ -3,6 +3,9 @@
 cache. A refusal that depends on the surface alone is kept there instead."""
 
 import asyncio
+import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -120,6 +123,36 @@ def test_every_native_calibration_reads_the_flag(name):
     with pytest.raises(cancellation.Cancelled):
         cancellation.run_with(stops, fit)
     assert stops.readings < never.readings
+
+
+_READINGS = """
+import itertools, os, sys
+os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[: int(sys.argv[1])])
+import quantmodeling as qm
+
+n = itertools.count()
+strikes, ttms = [80.0, 90.0, 100.0, 110.0, 120.0] * 2, [0.5] * 5 + [1.0] * 5
+qm.calibrate_heston(
+    strikes, ttms, [0.22 - 0.001 * (k - 100.0) for k in strikes], 100.0, 0.03, 0.01,
+    hull_white=dict(mean_reversion=0.05, sigma=0.01, rho=0.2, rho_variance=0.0),
+    cancel=lambda: next(n) < 0,
+)
+print(next(n))
+"""
+
+
+def test_the_flag_is_read_between_the_exact_surfaces_of_a_slope():
+    """On a hard surface most of a Heston-Hull-White fit goes into the six
+    exact surfaces of the slope of its gap, priced one per CPU at a time. One
+    CPU makes six batches of them and two make three, each with its reading;
+    nothing else in the fit depends on the CPUs."""
+    if len(os.sched_getaffinity(0)) < 2:
+        pytest.skip("needs two CPUs")
+    one, two = (
+        int(subprocess.check_output([sys.executable, "-c", _READINGS, cpus]))
+        for cpus in "12"
+    )
+    assert one - two == 3
 
 
 def test_a_failing_stop_test_is_raised_not_swallowed():

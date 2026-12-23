@@ -77,25 +77,6 @@ namespace quantModeling
             return numbers(calibrate_heston_hull_white(smile(), 100.0, 0.03, 0.01, {0.05, 0.01, 0.2, 0.0}, s)); });
     }
 
-    TEST(CalibrationStop, HestonUnderHullWhiteRatesBetweenTheExactSurfacesOfItsSlope)
-    {
-        // The slope of the gap to the exact prices is the longest part on a
-        // hard surface: six exact surfaces, in batches of `jacobian_threads`.
-        // On one thread it has more batches than on six, and reads the stop
-        // test more often; the rest of the fit does not depend on it.
-        const auto readings = [](std::size_t threads)
-        {
-            std::atomic<std::size_t> n{0};
-            auto s = heston_lm_settings();
-            s.jacobian_threads = threads;
-            s.stop = [&n]
-            { ++n; return false; };
-            calibrate_heston_hull_white(smile(), 100.0, 0.03, 0.01, {0.05, 0.01, 0.2, 0.0}, s);
-            return n.load();
-        };
-        EXPECT_GE(readings(1), readings(6) + 5);
-    }
-
     TEST(CalibrationStop, SabrSlice)
     {
         expect_stoppable([](const StopTest &stop)
