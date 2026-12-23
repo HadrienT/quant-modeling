@@ -96,23 +96,12 @@ namespace quantModeling
         /// tail is below ~e^{-m}. The mean's larger end stands for n c, m = 8:
         /// at most e^{-8} = 3e-4 of the law is past the end, where h is
         /// carried linearly, not lost (convergence in v_max: WP 34 "§ #769").
-        /// `speed` stands for kappa, the drift at 0 stays kappa theta.
-        Real far_variance(const HestonParams &p, Real T, Real speed)
+        Real far_variance(const HestonParams &p, Real T)
         {
-            const Real c = -p.xi * p.xi * std::expm1(-speed * T) / (4.0 * speed);
-            const Real level = p.kappa * p.theta / speed;
-            const Real mean_end = level + (p.v0 - level) * std::exp(-speed * T);
+            const Real c = -p.xi * p.xi * std::expm1(-p.kappa * T) / (4.0 * p.kappa);
+            const Real mean_end = p.theta + (p.v0 - p.theta) * std::exp(-p.kappa * T);
             const Real root = std::sqrt(std::max(p.v0, mean_end)) + std::sqrt(2.0 * 8.0 * c);
             return root * root;
-        }
-
-        /// Re D(u), D of heston_c: the speed at which v reverts under the
-        /// measure tilted by Heston's transform, whose drift in v is
-        /// kappa (theta - v) + iu xi rho v + xi^2 v C, with xi^2 C -> beta - D.
-        Real tilted_speed(Real u, const HestonParams &p)
-        {
-            const C beta(p.kappa, -p.rho * p.xi * u);
-            return std::sqrt(beta * beta + p.xi * p.xi * C(u * u, u)).real();
         }
 
         /// Heston's C(u, tau), the coefficient of v_0.
@@ -157,22 +146,17 @@ namespace quantModeling
         Lanes solve(const std::array<Real, kLanes> &u, const HestonParams &p, const HullWhiteRatesForEquity &r, Real T,
                     std::size_t M, std::size_t N, bool control, bool logarithm)
         {
-            const Real speed = logarithm ? tilted_speed(*std::min_element(u.begin(), u.end()), p) : p.kappa;
-            const std::vector<Node> g = grid(M, far_variance(p, T, speed));
+            const std::vector<Node> g = grid(M, far_variance(p, T));
             std::vector<Lanes> h(M + 1, uniform(0.0)), cp(M + 1), dp(M + 1);
-            // ln h's slope at the start of this step and of the one before.
-            std::vector<Lanes> slope(logarithm ? M + 1 : 0, uniform(0.0)), before(slope);
             const Real xi2 = p.xi * p.xi;
 
-            Real tau0 = 0.0, last_half = 1.0;
+            Real tau0 = 0.0;
             for (std::size_t n = 0; n < N; ++n)
             {
                 const Real x = static_cast<Real>(n + 1) / static_cast<Real>(N);
                 const Real tau1 = T * x * x, tau = 0.5 * (tau0 + tau1), half = 0.5 * (tau1 - tau0);
                 const Real s = -r.sigma * std::expm1(-r.mean_reversion * tau) / r.mean_reversion;
                 tau0 = tau1;
-                const Real ahead = n == 0 ? 0.0 : 0.5 * half / last_half;
-                last_half = half;
 
                 // Per u: C, and the coefficients of sqrt(v) and v in the potential.
                 Lanes cc, pot_sqrt, pot_v;
@@ -215,25 +199,22 @@ namespace quantModeling
                     }
                     if (logarithm)
                     {
-                        // w_v^2 = 2 p w_v - p^2, p the slope at the midpoint
-                        // extrapolated from the last two steps.
-                        Lanes now = uniform(0.0);
+                        // w_v^2 = 2 p w_v - p^2, p the slope at the step's start.
+                        Lanes p_v = uniform(0.0);
                         for (std::size_t k = 0; k < 3; ++k)
                             for (std::size_t l = 0; l < kLanes; ++l)
                             {
-                                now.re[l] += nd.d1[k] * h[first + k].re[l];
-                                now.im[l] += nd.d1[k] * h[first + k].im[l];
+                                p_v.re[l] += nd.d1[k] * h[first + k].re[l];
+                                p_v.im[l] += nd.d1[k] * h[first + k].im[l];
                             }
                         for (std::size_t l = 0; l < kLanes; ++l)
                         {
-                            const Real pr = now.re[l] + ahead * (now.re[l] - before[j].re[l]);
-                            const Real pi = now.im[l] + ahead * (now.im[l] - before[j].im[l]);
+                            const Real pr = p_v.re[l], pi = p_v.im[l];
                             mu.re[l] += 2.0 * half * diff * pr;
                             mu.im[l] += 2.0 * half * diff * pi;
                             rhs.re[l] -= 2.0 * half * diff * (pr * pr - pi * pi);
                             rhs.im[l] -= 4.0 * half * diff * pr * pi;
                         }
-                        slope[j] = now;
                     }
                     for (std::size_t k = 0; k < 3; ++k)
                     {
@@ -296,7 +277,6 @@ namespace quantModeling
                     h[j] = dp[j];
                     sub_mul(h[j], cp[j], h[j + 1]);
                 }
-                std::swap(slope, before);
             }
 
             return at(g, h, p.v0);

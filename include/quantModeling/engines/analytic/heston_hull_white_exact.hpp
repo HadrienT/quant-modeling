@@ -102,14 +102,12 @@ namespace quantModeling
      *         + s sqrt(v) [rho_{v,r} xi (iu - 1) C + iu (iu - 1) rho_{S,r}],  w(0, v) = 0.
      *
      * w is smooth, of order u^2, and the potential is a source. The square is
-     * linearised at the slope p extrapolated to the midpoint, w_v^2 = 2 p w_v
-     * - p^2 + O(dtau^4): one tridiagonal solve a step, as for h, and second
-     * order. The equation is not linear, so noise at the far end of the grid,
-     * where the transform is far below its value at v_0, can grow until w
+     * linearised at the slope p of the step's start, w_v^2 = 2 p w_v - p^2 +
+     * O(dtau^2): one tridiagonal solve a step, as for h, and second order.
+     * The equation is not linear, so noise at the far end of the grid, where
+     * the transform is far below its value at v_0, can grow until w
      * overflows; h does not suffer from it. This happens at a large u and on
-     * fine grids first. The domain follows the law of v tilted by Heston's
-     * transform, which reverts at the speed Re D(u) >= kappa and not kappa,
-     * and ends where that law does.
+     * fine grids first.
      *
      * At v = 0 the equation itself, where only kappa theta h_v is left, is
      * the boundary condition, with the Feller condition or without it: it is

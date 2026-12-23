@@ -1391,14 +1391,15 @@ Both solves of the extrapolation carry it, so its step did not show it.
 - The linear solve carries h - 1, with the potential as a source. The noise is gone, at no cost.
 - `logarithm`: the PDE for w = ln h, the Cole-Hopf transformation (E, Han & Jentzen 2017, arXiv 1706.04702, Lemma 4.2,
   for the heat equation; our terms are derived in the header). w is smooth, of order u^2. Its w_v^2 is linearised at the
-  slope extrapolated to the midpoint: one tridiagonal solve a step, second order (2.000 to 2.018 measured on Heston's
+  slope of the step's start: one tridiagonal solve a step, second order (2.000 to 2.018 measured on Heston's
   closed form). As xi -> 0 it meets the deterministic-variance limit, a closed form, with an error in xi^2.
 - ln h is not used everywhere: its equation is not linear, and at a large u on a fine grid it can overflow where h does
-  not. Its domain follows the law of v tilted by Heston's transform, which delays that.
+  not. (Extrapolating the slope to the midpoint, and a
+  domain tilted by Heston's transform, were tried: no measurable gain, not kept.)
 - So the ordinary route is the linear one. When the Richardson step moves a put by more than 0.1 bp of vol at the money,
   the series is solved for ln h, on 1, 2 then 4 times the grid, then for h on 4 times; the smallest step is kept. Over
   1 bp there is still no price (the bar of #840), nor for a put outside its bounds.
 - The series stops once its terms are worth less than `cutoff_tolerance` where the stand-in never meets the PDE. It ran
   to 8192 terms, 0.5 s a maturity.
 
-@@RESULTS@@
+(figures to follow)

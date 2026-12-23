@@ -367,7 +367,7 @@ namespace quantModeling
         // refused, 80 to 1e5 bp off, or 0.4 bp from converged (the third, on
         // which refining h's grid made it worse). In the last two the drift
         // at v = 0 dominates: carried as h and not h - 1, the solution came
-        // out 0.3 and 0.6 bp off, with nothing to show it.
+        // out up to 0.2 bp off, with nothing to show it.
         // The reference is a Monte Carlo conditional on the variance's path,
         // which knows no characteristic function of Heston-Hull-White: QE
         // variance, 1600 steps, 5.1 million paths, Heston's closed form as a
