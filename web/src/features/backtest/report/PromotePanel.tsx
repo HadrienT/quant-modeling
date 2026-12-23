@@ -10,12 +10,13 @@ import { useMe, useSessionActions } from "@/shared/session";
 import { Button } from "@/shared/ui";
 
 /** Hands the package to the browser as the JSON file quant-trading's
- * `qt strategy register` reads. */
+ * `qt strategy register` reads. The text is the server's, saved as it came:
+ * `JSON.stringify(p.package)` would write 0.0 as 0, and the file would no
+ * longer have the digests the package states (issue 836). */
 function downloadPackage(p: BacktestPromotion) {
-	if (!p.package) return;
-	const body = JSON.stringify(p.package, null, 2);
+	if (!p.package_json) return;
 	const url = URL.createObjectURL(
-		new Blob([body], { type: "application/json" }),
+		new Blob([p.package_json], { type: "application/json" }),
 	);
 	const a = document.createElement("a");
 	a.href = url;

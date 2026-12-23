@@ -22,8 +22,14 @@ returns is one quant-trading can register with the same wheel.
 
 `report_sha256` is the SHA-256 of the canonical JSON (`canonical_json`) of
 the report carried in the package's `report` field, its timing left out
-(`compute_ms` measures this server, not the strategy): anyone holding the
-package recomputes it.
+(`compute_ms` measures this server, not the strategy).
+
+The file the page saves is `package_json`, the canonical JSON itself, sent as
+one string (issue #836). JavaScript has one number type: a page that parsed the
+package and wrote it again would write `0.0` as `0`, and neither digest would
+be that of its file. Saved as sent, the file's own SHA-256 is `package_sha256`
+(the digest quant-trading records on registration), and the bytes of its
+`report` field have the SHA-256 `report_sha256`.
 
 Nothing is computed here either (see `engine.py`): the figures are the
 engine's, this module compares them with thresholds and says which fail.
@@ -183,9 +189,13 @@ class PromotionResponse(BaseModel):
     checks: list[PromotionCheck]
     #: Why not, naming every check that failed (None when promotable).
     refusal: Optional[str] = None
-    #: The package to download (None when refused).
+    #: The package, to read (None when refused). Not to be written to a file:
+    #: a JavaScript client would change its numbers' text (issue #836).
     package: Optional[PromotionPackage] = None
-    #: SHA-256 of `canonical_json(package)`.
+    #: The file to download: `canonical_json(package)`, to save byte for byte
+    #: in UTF-8.
+    package_json: Optional[str] = None
+    #: SHA-256 of `package_json`, so of the file.
     package_sha256: Optional[str] = None
     filename: Optional[str] = None
 
@@ -511,11 +521,12 @@ def promote(
         ),
         report=report_document(report),
     )
-    document = package.model_dump(mode="json")
+    document = canonical_json(package.model_dump(mode="json"))
     return PromotionResponse(
         promotable=True,
         checks=checks,
         package=package,
-        package_sha256=hashlib.sha256(canonical_json(document)).hexdigest(),
+        package_json=document.decode("utf-8"),
+        package_sha256=hashlib.sha256(document).hexdigest(),
         filename=f"promotion-{trial.strategy_fingerprint[:12]}.json",
     )
