@@ -135,7 +135,7 @@ def test_a_fit_that_did_not_converge_says_so(store, monkeypatch):
 
 
 def test_a_maturity_without_a_model_price_is_named(store, monkeypatch):
-    # An absurd exact price (issue 840) leaves its maturity out of the error.
+    # An exact price outside its bounds leaves its maturity out of the error.
     qm = heston_hull_white.qm
     real = qm.calibrate_heston
     missing, maturities = [], set()

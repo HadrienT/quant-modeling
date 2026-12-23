@@ -64,7 +64,7 @@ namespace quantModeling
 
         /// Infinite where the route has no price: an affine approximation
         /// refused, or an exact price outside its no-arbitrage bounds or not
-        /// finite (issue 840).
+        /// finite.
         std::vector<Real> residuals(const std::vector<Real> &params) const override;
         std::vector<Real> weights() const override;
         std::vector<Real> lower_bounds() const override;

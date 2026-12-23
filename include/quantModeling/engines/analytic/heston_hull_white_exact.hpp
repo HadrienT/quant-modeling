@@ -122,6 +122,18 @@ namespace quantModeling
      *   for an exponential one (Heston's at large u).
      * Beyond, phi is the linear stand-in's, as it is for every u when
      * xi < kHhwExactMinVolOfVol.
+     *
+     * The second condition is that of a distribution's transform, which the
+     * stand-in's need not be (h1hw_cos_prices' comment): it can fall, turn
+     * and grow, up to NaN (issue 840). A put's cosine coefficients are at
+     * most 4 / ((b - a) u^2), so the terms that have grown back above the
+     * smallest modulus m weigh at most (4 / pi) int (|phi_linear| - m) / u^2
+     * du. Once that passes cutoff_tolerance, the PDE is solved on from the
+     * turn, where |phi_linear| = m, and the series stops at the first block
+     * whose last term satisfies 4 |phi| / (pi u) <= cutoff_tolerance: phi is
+     * then the model's own, and decays. Below kHhwExactMinVolOfVol, without a
+     * PDE, the series stops at the turn if that holds there; if not,
+     * InvalidInput.
      */
     std::vector<Real> hhw_exact_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
                                            Real discount_factor, const HestonParams &heston,
@@ -129,10 +141,9 @@ namespace quantModeling
                                            const HestonCOSSettings &settings = {},
                                            const HestonHullWhitePdeSettings &pde = {});
 
-    /// The puts of the same series before the floor at the intrinsic value.
-    /// The stand-in's last terms can grow (issue 840): these puts then leave
-    /// their no-arbitrage bounds (first_put_outside_its_bounds), which the
-    /// floor hides half of the time.
+    /// The puts of the same series before the floor at the intrinsic value,
+    /// which would hide a series that has not converged: such puts leave
+    /// their no-arbitrage bounds (first_put_outside_its_bounds).
     std::vector<Real> hhw_exact_unfloored_puts(Real forward, const std::vector<Real> &strikes, Real ttm,
                                                Real discount_factor, const HestonParams &heston,
                                                const HullWhiteRatesForEquity &rates,

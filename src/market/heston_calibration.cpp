@@ -101,7 +101,9 @@ namespace quantModeling
     {
         std::vector<Real> out(n_quotes_);
         const bool exact = exact_route();
-        // hhw_exact_cos_prices, except where its series is absurd (#840).
+        // hhw_exact_cos_prices, except where a put is outside its bounds: the
+        // PDE's grid or the cap on the terms can still leave one (WP 34
+        // "§ #840").
         const auto exact_calls = [&](const Slice &s)
         {
             std::vector<Real> puts = hhw_exact_unfloored_puts(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, cos_, pde_);
