@@ -14,7 +14,9 @@
 //
 // CRR and the trinomial read delta and gamma from the nodes of the first steps
 // (Hull 11e, section 21.1; issue #832): they are held to the true derivatives.
-// Their error is first order, C / n on n steps, and C is what the tests bound.
+// Their error is first order, C / n on n steps, and C is what the tests bound,
+// except near the exercise boundary of an American, where delta's is of order
+// one half and gamma jumps.
 // The trinomial's vega and rho are central bumps, its theta drops one step.
 
 #include <gtest/gtest.h>
@@ -275,10 +277,11 @@ namespace quantModeling
         }
     }
 
-    // Exercised at once: the option is its intrinsic value around the spot, so
-    // delta is -1 or 1 and gamma 0. Across the exercise boundary gamma jumps;
-    // the nodes on both sides give a value between 0 and the one just inside
-    // (0.0284 here), never outside.
+    // Exercised at once, far from the boundary: the option is its intrinsic
+    // value at every node read, so delta is -1 or 1 and gamma 0. Across the
+    // boundary gamma jumps, from 0 to 0.0284 here; the nodes on both sides
+    // give a value in between, or just above: the largest measured on spots
+    // 0.05 apart is 0.02840 for CRR and 0.02873 for the trinomial.
     TEST(TreeGreeks, ExercisedAtOnce)
     {
         const Case put{60, 100, 1.0, 0.05, 0.02, 0.2, false}, call{100, 60, 0.5, 0.01, 0.06, 0.2, true};
@@ -296,12 +299,44 @@ namespace quantModeling
                 {
                     const Greeks g = run(tree, {S, 100, 1.0, 0.05, 0.02, 0.2, false}, true, n).greeks;
                     EXPECT_GE(*g.delta, -1.0 - 1e-11) << S << " n=" << n;
-                    if (n > 3)
-                    {
-                        EXPECT_GE(*g.gamma, -1e-10) << S << " n=" << n;
-                        EXPECT_LE(*g.gamma, 0.0295) << S << " n=" << n;
-                    }
+                    EXPECT_GE(*g.gamma, -1e-10) << S << " n=" << n;
+                    EXPECT_LE(*g.gamma, 0.0288) << S << " n=" << n;
                 }
+            }
+    }
+
+    // The same put across its exercise boundary (77.85), where the nodes mix
+    // both regions: the largest delta error falls like the node spacing. Times
+    // sqrt(n), it is 0.103 to 0.107 (CRR) and 0.175 to 0.187 (trinomial).
+    TEST(TreeGreeks, NodeDeltaAcrossTheExerciseBoundary)
+    {
+        for (const EngineKind tree : {EngineKind::BinomialTree, EngineKind::TrinomialTree})
+            for (const int n : {50, 200, 800})
+            {
+                Real worst = 0.0;
+                for (Real S = 76.0; S <= 82.0; S += 0.25)
+                {
+                    const Case c{S, 100, 1.0, 0.05, 0.02, 0.2, false};
+                    worst = std::max(worst, std::abs(*run(tree, c, true, n).greeks.delta -
+                                                     *run(EngineKind::Analytic, c, true).greeks.delta));
+                }
+                EXPECT_LT(worst * std::sqrt(Real(n)), tree == EngineKind::BinomialTree ? 0.11 : 0.19) << n;
+            }
+    }
+
+    // Under 2 % vol the bump is half the vol, not one point, which would go
+    // through zero. It is wide for the vol (exact 5.35 at K = 102.02 and 1 %,
+    // 6.30 with the bump), so the reference takes it too; what is left is the
+    // lattice's error, 0.011 at most.
+    TEST(TreeGreeks, TrinomialVegaAtLowVol)
+    {
+        for (const Real vol : {0.02, 0.01, 0.005, 0.002})
+            for (const Real m : {-1.5, 1.0, 2.0})
+            {
+                const Case c{100, 100.0 * std::exp(m * vol), 1.0, 0.02, 0.02, vol, true};
+                EXPECT_NEAR(*run(EngineKind::TrinomialTree, c, false, 400).greeks.vega,
+                            central(c, false, &Case::vol, 0.5 * vol), 0.012)
+                    << c.tag();
             }
     }
 

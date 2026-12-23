@@ -18,8 +18,14 @@ namespace quantModeling
      * - constant volatility: reads the model's vol_sigma(), flat r and q
      * - European and American exercise
      * - delta and gamma from the nodes of the first step (Hull 11e, section
-     *   21.1), gamma unset on a single step; vega and rho by central bumps;
-     *   theta from the same tree one step shorter, unset on a single step
+     *   21.1), gamma unset on a single step
+     * - vega and rho by central bumps; one-sided when the drift per step
+     *   leaves one of the two bumped trees without probabilities, unset when
+     *   it leaves neither
+     * - theta from the same tree one step shorter, unset on a single step
+     * - an American that the tree exercises at once has a rho and a theta of
+     *   0, also where the exact price is still a little above the intrinsic
+     *   value: just inside the exercise boundary, on a coarse tree
      */
     class TrinomialVanillaEngine final : public EngineBase
     {
