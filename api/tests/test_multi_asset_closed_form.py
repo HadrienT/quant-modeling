@@ -11,6 +11,7 @@ x its spot and the expiry, and the response says which vol it used; a
 forward start, a quanto and the rainbow call are refused.
 """
 
+import math
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -138,6 +139,34 @@ def test_johnson_inclusion_exclusion_through_the_binding():
         for i, j in ((0, 1), (0, 2), (1, 2))
     ]
     assert cmax == pytest.approx(sum(one) - sum(pairs) + cmin, abs=1e-13)
+
+
+@pytest.mark.parametrize("product", ["worst-of-call", "best-of-call"])
+def test_a_slow_asset_with_the_strike_at_its_forward_prices(product):
+    # issue 819: the quadrature practically never returned here, and the vega
+    # bump of a vol of 1e-4 reaches a vol of 0, which was refused
+    vol, K = 1e-4, 1.0
+    request = _typed(
+        product,
+        terms={"strike": K},
+        engine="analytic",
+        rate=0.0,
+        underlyings=[
+            {"spot": 50.0, "vol": vol},
+            {"spot": 120.0, "vol": 0.35},
+            {"spot": 10.0, "vol": 0.28},
+        ],
+    )
+    exact = ps.price_scripted_product(request)
+    assert len(exact.risks) == 6
+    assert all(math.isfinite(r.value) for r in exact.risks)
+    # the payoff is 1-Lipschitz in each performance: within E|S - 1| <= vol
+    # sqrt(T) of the price with that asset still
+    f, T = [1.0, 1.0, 1.0], 1.0
+    slow = mcf.unit_price(product, {"strike": K}, f, [vol, 0.35, 0.28], CORR3, T, 1.0)
+    still = mcf.unit_price(product, {"strike": K}, f, [0.0, 0.35, 0.28], CORR3, T, 1.0)
+    assert abs(slow - still) <= vol
+    assert slow > 0.0
 
 
 class _Smile:

@@ -7,14 +7,16 @@
 // evaluations (never by a time); the prices, against 40-digit values and the
 // closed form at zero vol.
 //
-// Rounding. A correlation 1 - O(sd^2) in a double holds sd to about 1.1e-16 /
-// sd, and a price moves by at most F times that: `tolerance` below. Measured
-// against the mpmath values on 100 random cases of sd down to 1e-9: at most
-// 0.27 x 1.1e-16 F / sd.
+// Rounding. When ln S_i or ln(S_i / S_j) has a small standard deviation sd at
+// the maturity, Johnson's formula holds it through a correlation 1 - O(sd^2),
+// whose rounding moves sd by about 1.1e-16 / sd and the price by at most F
+// times that: `tolerance` below. Measured against mpmath on 160 random cases,
+// sd down to 1e-9: at most 0.27 x 1.1e-16 F / sd.
 
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/analytic/multi_asset.hpp"
+#include "quantModeling/utils/gauss_kronrod.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,6 +24,7 @@
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace quantModeling
@@ -49,7 +52,13 @@ namespace quantModeling
         double tolerance(const LognormalAssets &a, double K)
         {
             const double F = std::max({a.forwards[0], a.forwards[1], a.forwards[2], K});
-            const double sd = *std::min_element(a.vols.begin(), a.vols.end()) * std::sqrt(a.maturity);
+            double var = std::numeric_limits<double>::infinity();
+            for (std::size_t i = 0; i < 3; ++i)
+            {
+                const double u = a.vols[i], v = a.vols[(i + 1) % 3], rho = a.correlation[3 * i + (i + 1) % 3];
+                var = std::min({var, u * u, (u - v) * (u - v) + 2.0 * (1.0 - rho) * u * v});
+            }
+            const double sd = std::sqrt(var * a.maturity);
             // the quadrature's 1e-14 on each of its four probabilities, and the correlation's rounding
             return F * (4e-14 + (sd > 0.0 ? 1.1e-16 / sd : 0.0));
         }
@@ -61,6 +70,40 @@ namespace quantModeling
             return call ? F * N(d) - K * N(d - sd) : K * N(sd - d) - F * N(-d);
         }
     } // namespace
+
+    TEST(GaussKronrodAdaptive, ConvergesOrStopsAtItsCapAndSaysSo)
+    {
+        const double inf = std::numeric_limits<double>::infinity();
+        const auto smooth = gauss_kronrod_adaptive([](double x)
+                                                   { return std::exp(x); }, 0.0, 1.0, 1e-14, 1e-10);
+        EXPECT_NEAR(smooth.value, std::expm1(1.0), 1e-15);
+        EXPECT_LE(smooth.error_estimate, 1e-14);
+        EXPECT_EQ(smooth.evaluations, 15);
+        // A step and an integrable singularity: bisection finds them.
+        const auto step = gauss_kronrod_adaptive([](double x)
+                                                 { return x < 0.3 ? 0.0 : 1.0; }, 0.0, 1.0, 1e-14, 1e-10);
+        EXPECT_NEAR(step.value, 0.7, 1e-14);
+        EXPECT_LT(step.evaluations, kMostEvaluations);
+        const auto root = gauss_kronrod_adaptive([](double x)
+                                                 { return 0.5 / std::sqrt(x); }, 0.0, 1.0, 1e-8, 1e-8);
+        EXPECT_NEAR(root.value, 1.0, 1e-8);
+        // Noise of 1e-9 at every scale, far above the tolerance: it stops at
+        // its cap, and throws when the estimate is above what it may return.
+        std::uint64_t state = 819;
+        const auto noise = [&state](double x)
+        {
+            state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+            return x + 1e-9 * static_cast<double>(state >> 11) * 0x1p-53;
+        };
+        const auto capped = gauss_kronrod_adaptive(noise, 0.0, 1.0, 1e-14, 1e-9);
+        EXPECT_EQ(capped.evaluations, kMostEvaluations);
+        EXPECT_GT(capped.error_estimate, 1e-14);
+        EXPECT_NEAR(capped.value, 0.5, 1e-9);
+        EXPECT_THROW(gauss_kronrod_adaptive(noise, 0.0, 1.0, 1e-14, 1e-13), PricingError);
+        EXPECT_THROW(gauss_kronrod_adaptive([inf](double x)
+                                            { return x < 0.5 ? x : inf - inf; }, 0.0, 1.0, 1e-14, 1e-10),
+                     PricingError);
+    }
 
     TEST(MinMaxLowVol, TheIssuesTableTakesAFewDozenPanels)
     {
@@ -200,7 +243,7 @@ namespace quantModeling
                                         << call;
                                 }
                         }
-        EXPECT_LE(most, 4 * kMostEvaluations);
+        EXPECT_LE(most, 1600); // 780 measured
         RecordProperty("most_evaluations", std::to_string(most));
     }
 
@@ -235,8 +278,9 @@ namespace quantModeling
     {
         // Hostile arguments: correlations up to 1e-16 from +-1, matrices up
         // to 1e-16 from singular, the third bound within a few conditional
-        // standard deviations of its conditional mean. The count is bounded
-        // by construction; that the estimate stays small is measured.
+        // standard deviations of its conditional mean. The bound on the count
+        // holds by construction; on a million such cases the most was 1,065,
+        // and the tolerance was always met.
         std::mt19937_64 gen(819);
         const auto U = [&](double lo, double hi)
         { return lo + (hi - lo) * static_cast<double>(gen() >> 11) * 0x1p-53; };
@@ -264,8 +308,9 @@ namespace quantModeling
             ASSERT_GE(p.value, 0.0);
             ASSERT_LE(p.value, 1.0);
         }
-        EXPECT_LE(worst, 1e-10);
+        EXPECT_LE(most, 2000);
+        EXPECT_LE(worst, 1e-14);
         RecordProperty("most_evaluations", std::to_string(most));
-        RecordProperty("worst_estimate", std::to_string(worst));
+        RecordProperty("worst_estimate_e18", std::to_string(worst * 1e18));
     }
 } // namespace quantModeling

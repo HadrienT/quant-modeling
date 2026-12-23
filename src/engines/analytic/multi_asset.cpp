@@ -1,11 +1,11 @@
 #include "quantModeling/engines/analytic/multi_asset.hpp"
 
+#include "quantModeling/utils/gauss_kronrod.hpp"
 #include "quantModeling/utils/stats.hpp"
 
 #include <Eigen/Dense>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -630,73 +630,9 @@ namespace quantModeling::analytic
     }
     namespace
     {
-        /// Most panels of one quadrature below, so at most 15 (2 kMaxPanels - 1)
-        /// evaluations of its integrand. TVPACK's own cap.
-        constexpr int kMaxPanels = 100;
-        /// Largest error estimate a capped quadrature may return with; above,
-        /// it throws.
+        /// Largest error estimate a trivariate CDF returns with; above, it
+        /// throws.
         constexpr Real kWorstError = 1e-10;
-
-        /// Gauss-Kronrod (7, 15) of f on [a, b], globally adaptive: the panel
-        /// of the largest |Kronrod - Gauss| is cut in two until these add up
-        /// to `tol` or kMaxPanels are in place, as ADONET of Genz's TVPACK
-        /// and QUADPACK's dqage do. The Kronrod value's error is far below
-        /// the estimate (of order its 1.5th power).
-        template <class F>
-        QuadraturePrice gauss_kronrod_adaptive(const F &f, Real a, Real b, Real tol)
-        {
-            static const Real xk[8] = {0.991455371120812639206854697526329, 0.949107912342758524526189684047851,
-                                       0.864864423359769072789712788640926, 0.741531185599394439863864773280788,
-                                       0.586087235467691130294144845693013, 0.405845151377397166906606412076961,
-                                       0.207784955007898467600689403773245, 0.0};
-            static const Real wk[8] = {0.022935322010529224963732008058970, 0.063092092629978553290700663189204,
-                                       0.104790010322250183839876322541518, 0.140653259715525918745189590510238,
-                                       0.169004726639267902826583426598550, 0.190350578064785409913256402421014,
-                                       0.204432940075298892414161999234649, 0.209482141084727828012999174891714};
-            static const Real wg[4] = {0.129484966168869693270611432679082, 0.279705391489276667901467771423780,
-                                       0.381830050505118944950369775488975, 0.417959183673469387755102040816327};
-            struct Panel
-            {
-                Real a, b, value, error;
-            };
-            long evaluations = 0;
-            const auto rule = [&](Real lo, Real hi)
-            {
-                const Real c = 0.5 * (lo + hi), h = 0.5 * (hi - lo);
-                Real k = 0.0, g = 0.0;
-                for (int i = 0; i < 7; ++i)
-                {
-                    const Real s = f(c - h * xk[i]) + f(c + h * xk[i]);
-                    k += wk[i] * s;
-                    if (i % 2 == 1)
-                        g += wg[i / 2] * s;
-                }
-                const Real f0 = f(c);
-                k = h * (k + wk[7] * f0);
-                g = h * (g + wg[3] * f0);
-                evaluations += 15;
-                return Panel{lo, hi, k, std::abs(k - g)};
-            };
-            std::array<Panel, kMaxPanels> panels;
-            panels[0] = rule(a, b);
-            for (int n = 1;; ++n)
-            {
-                Real value = 0.0, error = 0.0;
-                int worst = 0;
-                for (int i = 0; i < n; ++i)
-                {
-                    value += panels[i].value;
-                    error += panels[i].error;
-                    if (panels[i].error > panels[worst].error)
-                        worst = i;
-                }
-                if (error <= tol || n == kMaxPanels)
-                    return {value, error, evaluations};
-                const Real lo = panels[worst].a, hi = panels[worst].b, mid = 0.5 * (lo + hi);
-                panels[worst] = rule(lo, mid);
-                panels[n] = rule(mid, hi);
-            }
-        }
 
         constexpr Real kInf = std::numeric_limits<Real>::infinity();
 
@@ -764,11 +700,8 @@ namespace quantModeling::analytic
                          conditional(-s * gap * b2 - a_bc * h1 + s * (e - b * delta) * h3, b2 * det);
                 return v / kTwoPi;
             };
-            QuadraturePrice p = gauss_kronrod_adaptive(f, 0.0, 1.0, 1e-14);
-            if (!(p.error_estimate <= kWorstError))
-                throw PricingError("trivariate_normal_cdf: the quadrature did not converge");
-            p.value = std::clamp(base + p.value, Real(0.0), Real(1.0));
-            return p;
+            const QuadratureSum q = gauss_kronrod_adaptive(f, 0.0, 1.0, 1e-14, kWorstError);
+            return {std::clamp(base + q.value, Real(0.0), Real(1.0)), q.error_estimate, q.evaluations};
         }
 
         /// P(X_i < h_i), k <= 3 standard normals of correlation R (row-major
