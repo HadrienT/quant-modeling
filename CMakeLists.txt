@@ -76,6 +76,7 @@ target_sources(quantModeling
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
         src/engines/analytic/future.cpp
+        src/engines/analytic/bond_yield.cpp
         src/engines/analytic/bonds.cpp
         src/engines/mc/black_scholes.cpp
         src/engines/tree/binomial.cpp

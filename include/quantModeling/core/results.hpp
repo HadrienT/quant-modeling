@@ -47,6 +47,13 @@ namespace quantModeling
         std::optional<Real> rho_std_error;
     };
 
+    /// A bond's duration, convexity and DV01 at its own yield: the y,
+    /// compounded as often as the coupon is paid (once a year for a zero
+    /// coupon), that gives the price back, whatever curve or model gave that
+    /// price (engines/analytic/bond_yield.hpp has the formulas). So
+    /// y = frequency · (macaulay_duration / modified_duration - 1), and the
+    /// DV01 is the money lost when that yield rises by one basis point: not
+    /// the move of the whole curve by one.
     struct BondAnalytics
     {
         std::optional<Real> macaulay_duration;

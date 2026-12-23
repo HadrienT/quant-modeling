@@ -20,11 +20,13 @@
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "support/bond_yield_oracle.hpp"
 
 #include <Eigen/Dense>
 
 #include <cmath>
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace quantModeling;
@@ -418,49 +420,98 @@ TEST(ShortRateAnalyticEngine, VasicekZCB)
     EXPECT_NEAR(*res.bond_analytics.macaulay_duration, 5.0, 1e-12);
 }
 
-// Durations, convexity and DV01 (#822), each flow priced by the model as a
-// zero coupon of its own. The engine takes r0 for the bond's yield (issue
-// #831), so the growth 1 + y / f is read from the two durations and only
-// what does not depend on that choice is held here.
-TEST(ShortRateAnalyticEngine, BondAnalyticsAreTheWeightedFlowTimes)
+// Durations, convexity and DV01 (#822, #831): at the bond's own yield, the one
+// that gives the model's price back, not at the short rate of today. Each flow
+// is priced by the model as a zero coupon of its own.
+TEST(ShortRateAnalyticEngine, BondAnalyticsAreAtTheBondsOwnYield)
 {
     const std::shared_ptr<const IShortRateModel> models[] = {
         std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03), std::make_shared<CIRModel>(0.5, 0.05, 0.05, 0.04),
-        std::make_shared<HullWhiteModel>(0.1, 0.01, 0.0, 0.004)};
+        std::make_shared<HullWhiteModel>(0.1, 0.01, 0.0, 0.004), std::make_shared<VasicekModel>(0.2, 0.005, 0.01, -0.01)};
     for (const auto &model : models)
-        for (const Real T : {0.5, 5.0, 30.0})
-            for (const int f : {1, 2})
-                for (const Real c : {0.0, 0.06})
+        for (const Real T : {0.25, 0.5, 2.4, 5.0, 30.0})
+            for (const int f : {1, 2, 4})
+                for (const Real c : {0.0, 0.06, -0.01})
                     for (const Real notional : {100.0, -100.0})
                     {
-                        if (T * f < 1.0)
-                            continue;
                         PricingContext ctx{MarketView{}, PricingSettings{}, model};
                         ShortRateAnalyticEngine engine(ctx);
-                        const auto zcb = [&](Real t)
-                        { return price(ZeroCouponBond(t, 1.0), engine).npv; };
-                        Real pv = 0.0, first = 0.0, second = 0.0;
-                        for (int i = 1; i <= static_cast<int>(T * f); ++i)
+                        const auto flows = bond_yield_oracle::payments(T, c, f, notional);
+                        const long double pv = bond_yield_oracle::price_on(flows, [&](Real t)
+                                                                           { return price(ZeroCouponBond(t, 1.0), engine).npv; });
+                        const auto check = [&](const PricingResult &res, const char *kind)
                         {
-                            const Real t = static_cast<Real>(i) / f;
-                            const Real flow = notional * (c / f + (i == static_cast<int>(T * f) ? 1.0 : 0.0)) * zcb(t);
-                            pv += flow;
-                            first += t * flow;
-                            second += t * (t + 1.0 / f) * flow;
-                        }
-                        const auto check = [&](const PricingResult &res, const char *what)
-                        {
+                            const std::string what = std::string(kind) + " " + model->model_name() + " T=" + std::to_string(T) +
+                                                     " f=" + std::to_string(f) + " c=" + std::to_string(c);
                             const BondAnalytics &a = res.bond_analytics;
-                            ASSERT_TRUE(a.macaulay_duration && a.modified_duration && a.convexity && a.dv01);
-                            EXPECT_NEAR(*a.macaulay_duration, first / pv, 1e-14 * T) << what;
-                            EXPECT_NEAR(*a.dv01 / (*a.modified_duration * pv * 1e-4), 1.0, 1e-14) << what;
-                            const Real growth = *a.macaulay_duration / *a.modified_duration;
-                            EXPECT_NEAR(*a.convexity * growth * growth, second / pv, 1e-14 * T * (T + 1.0)) << what;
+                            ASSERT_TRUE(a.macaulay_duration && a.modified_duration && a.convexity && a.dv01) << what;
+                            EXPECT_NEAR(res.npv / static_cast<Real>(pv), 1.0, 1e-14) << what;
+                            // the weighted times at the oracle's yield: rounding only, 3e-15 at most as measured
+                            const auto w = bond_yield_oracle::weighted_times(flows, f, pv);
+                            EXPECT_NEAR(*a.macaulay_duration / w.macaulay, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.modified_duration / w.modified, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.convexity / w.convexity, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.dv01 / w.dv01, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.dv01 / (*a.modified_duration * static_cast<Real>(pv) * 1e-4), 1.0, 1e-14) << what;
+                            // five-point differences of the price in that yield: 3e-10 of truncation, a third on the convexity
+                            const auto d = bond_yield_oracle::numbers(flows, f, pv);
+                            EXPECT_NEAR(*a.macaulay_duration / d.macaulay, 1.0, 5e-10) << what;
+                            EXPECT_NEAR(*a.modified_duration / d.modified, 1.0, 5e-10) << what;
+                            EXPECT_NEAR(*a.convexity / d.convexity, 1.0, 2e-10) << what;
+                            EXPECT_NEAR(*a.dv01 / d.dv01, 1.0, 5e-10) << what;
                         };
                         check(price(FixedRateBond(c, T, f, notional), engine), "fixed");
                         if (c == 0.0 && f == 1)
                             check(price(ZeroCouponBond(T, notional), engine), "zero coupon");
                     }
+}
+
+// A short rate that starts at its mean and does not move is a flat rate: the
+// numbers of the flat-rate engine. The volatility has to be positive; at 1e-9
+// its weight in ln P, sigma^2 T^3 / 6 at most, is under 5e-15 at 30 years, and
+// what is measured is 1.1e-15. (CIR's closed form multiplies 2ab / sigma^2 by a
+// difference, so it has no such limit in double precision.)
+TEST(ShortRateAnalyticEngine, WithoutVolatilityAFlatRateGivesTheFlatEnginesNumbers)
+{
+    for (const Real r : {-0.01, 0.0, 0.05, 0.12})
+        for (const char *type : {"vasicek", "hull_white"})
+            for (const Real T : {0.25, 2.0, 30.0})
+                for (const int f : {0, 1, 2, 4}) // 0: the zero coupon
+                {
+                    const std::string what = std::string(type) + " r=" + std::to_string(r) + " T=" + std::to_string(T) +
+                                             " f=" + std::to_string(f);
+                    const BondAnalytics moving =
+                        f == 0 ? price_zcb_short_rate({type, 0.1, r, 1e-9, r, T, 100.0}).bond_analytics
+                               : price_fixed_bond_short_rate({type, 0.1, r, 1e-9, r, T, 0.04, f, 100.0}).bond_analytics;
+                    const PricingInput input = f == 0 ? PricingInput{ZeroCouponBondInput{T, r, 100.0, {}, {}}}
+                                                      : PricingInput{FixedRateBondInput{T, r, 0.04, f, 100.0, {}, {}}};
+                    const BondAnalytics flat =
+                        default_registry()
+                            .price({f == 0 ? InstrumentKind::ZeroCouponBond : InstrumentKind::FixedRateBond,
+                                    ModelKind::FlatRate, EngineKind::Analytic, input})
+                            .bond_analytics;
+                    EXPECT_NEAR(*moving.macaulay_duration / *flat.macaulay_duration, 1.0, 1e-14) << what;
+                    EXPECT_NEAR(*moving.modified_duration / *flat.modified_duration, 1.0, 1e-14) << what;
+                    EXPECT_NEAR(*moving.convexity / *flat.convexity, 1.0, 1e-14) << what;
+                    EXPECT_NEAR(*moving.dv01 / *flat.dv01, 1.0, 1e-14) << what;
+                }
+}
+
+// Coupons so negative that the bond is worth less than nothing: two yields give
+// that price back, or none, so there is no duration to report (#831).
+TEST(ShortRateAnalyticEngine, ABondWithoutOneYieldIsRefused)
+{
+    PricingContext ctx{MarketView{}, PricingSettings{}, std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03)};
+    ShortRateAnalyticEngine engine(ctx);
+    for (const Real notional : {100.0, -100.0})
+        EXPECT_THROW(price(FixedRateBond(-0.4, 5.0, 1, notional), engine), InvalidInput) << notional;
+    EXPECT_THROW(price(FixedRateBond(0.04, 5.0, 0, 100.0), engine), InvalidInput);
+    // No notional: the bond's durations, and no money.
+    const PricingResult none = price(FixedRateBond(0.04, 5.0, 2, 0.0), engine);
+    const PricingResult one = price(FixedRateBond(0.04, 5.0, 2, 1.0), engine);
+    EXPECT_EQ(none.npv, 0.0);
+    EXPECT_EQ(*none.bond_analytics.dv01, 0.0);
+    EXPECT_EQ(*none.bond_analytics.modified_duration, *one.bond_analytics.modified_duration);
 }
 
 TEST(ShortRateAnalyticEngine, CIRZCB)
