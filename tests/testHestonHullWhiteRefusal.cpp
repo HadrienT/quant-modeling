@@ -362,6 +362,79 @@ namespace quantModeling
         EXPECT_THROW(hhw_exact_cos_prices(refused.F, K, refused.T, refused.P, refused.h, refused.r, true), InvalidInput);
     }
 
+    TEST(HestonHullWhiteRefusal, ThePdeGoesOnWhereTheTurnIsNotWorthNothing)
+    {
+        // At the turn 4 |phi| / (pi u) is still above cutoff_tolerance: the
+        // PDE's own terms come next. Against the PDE on every term, same grid
+        // and same range, what is left apart is the hand-over gap and the last
+        // term. The tolerance allows 3e-7 for them; that would not see a wrong
+        // term here, so the bound is three times the 1.1e-9 measured. A PDE
+        // solved at half the frequency past the turn is 6.9e-9 off.
+        const Point p{{0.00088359515957997152, 0.23319953186049944, 0.097017264994139776, 0.34547789602237733, -0.20992776434021265},
+                      {0.016873520709038962, 0.045214061730436975, -0.42787543139143369, -0.66179922956103343},
+                      0.16663175078229492,
+                      100.0,
+                      1.0};
+        std::vector<double> K;
+        for (const double m : {-4.0, -2.0, -1.0, 0.0, 1.0, 2.0, 4.0})
+            K.push_back(p.F * std::exp(m * deviation(p)));
+        const auto [grid, phi] = solved_on_every_term(p, 1e-10);
+        const auto reference = cos_unfloored_puts(grid, phi, p.F, K, p.P);
+        const auto puts = hhw_exact_unfloored_puts(p.F, K, p.T, p.P, p.h, p.r);
+        for (std::size_t j = 0; j < K.size(); ++j)
+            EXPECT_NEAR(puts[j], reference[j], 3e-9 * K[j]) << K[j];
+    }
+
+    TEST(HestonHullWhiteRefusal, AnExactPriceThatHasNotConvergedIsRefused)
+    {
+        // Issue 852: the PDE's default grid is too coarse at a small xi. At
+        // the first point puts leave their bounds: 19.8, 3.7, 0, 0 and 62.9
+        // were returned for calls on F = 1. At the second they stay inside,
+        // 44 bp of vol off: only the extrapolation, which moves them by more
+        // than 1 bp, shows it.
+        const Point outside{{0.127, 0.336, 0.00149, 0.05, 0.439}, {0.0313, 0.0412, -0.915, -0.0748}, 8.13, 1.0, 1.0};
+        const Point inside{{0.24067884380714125, 0.10038961948909746, 0.007463061550899699, 0.07927130130776122, 0.2303851168909643}, {0.043747001338428924, 0.041869774709482874, -0.8921304831718401, 0.14778612295935423}, 5.298213800800114, 1.0, 1.0};
+        for (const Point &p : {outside, inside})
+        {
+            std::vector<double> K;
+            for (const double m : {-4.0, -2.0, -1.0, 0.0, 1.0, 2.0, 4.0})
+                K.push_back(std::exp(m * std::min(deviation(p), 1.0)));
+            for (const bool is_call : {true, false})
+                EXPECT_THROW(hhw_exact_cos_prices(p.F, K, p.T, p.P, p.h, p.r, is_call), InvalidInput) << p.T;
+            // What the default grid gives on every term.
+            const auto series = [&](const HestonHullWhitePdeSettings &pde)
+            {
+                const auto [grid, phi] = solved_on_every_term(p, 1e-7, pde);
+                return cos_unfloored_puts(grid, phi, p.F, K, p.P);
+            };
+            const auto coarse = series({});
+            EXPECT_EQ(first_put_outside_its_bounds(coarse, p.F, K, p.T, p.P) < K.size(), p.T == outside.T);
+            if (p.T == outside.T) // no grid tried converges here, up to 800 cells
+                continue;
+            HestonHullWhitePdeSettings fine; // 400 cells give the same 44.4 bp
+            fine.cells = 200;
+            fine.steps = 40;
+            const auto good = series(fine);
+            double worst = 0.0;
+            for (std::size_t j = 0; j < K.size(); ++j)
+                worst = std::max(worst, std::abs(coarse[j] - good[j]) / (K[j] * one_bp(p)));
+            std::cout << "[hhw] T = " << p.T << ": default grid " << worst << " bp from the fine one\n";
+            EXPECT_GT(worst, 40.0);
+        }
+        // The calibration takes that maturity for unpriced, and goes on.
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double T : {0.5, outside.T})
+            for (const double K : {80.0, 100.0, 120.0})
+                quotes.push_back({K, T, 0.2, 1.0});
+        const HestonSurfaceObjective objective(quotes, 100.0, 0.0, 0.0, {}, outside.r);
+        std::vector<double> errors;
+        ASSERT_NO_THROW(errors = objective.implied_vol_errors(outside.h));
+        for (std::size_t i = 0; i < quotes.size(); ++i)
+            EXPECT_EQ(std::isfinite(errors[i]), quotes[i].ttm == 0.5) << quotes[i].ttm << " " << quotes[i].strike;
+        for (const double e : objective.residuals(HestonSurfaceObjective::pack(outside.h)))
+            EXPECT_TRUE(std::isinf(e));
+    }
+
     TEST(HestonHullWhiteRefusal, RefusesANegativePutOfATransformThatDecays)
     {
         // |phi| falls to the end of the series, and the put is still worth
@@ -448,7 +521,7 @@ namespace quantModeling
         { return lo + (hi - lo) * static_cast<double>(gen() >> 11) * 0x1.0p-53; };
         const auto log_uniform = [&](double lo, double hi)
         { return std::exp(uniform(std::log(lo), std::log(hi))); };
-        std::size_t kept[3] = {}, refused[3] = {};
+        std::size_t kept[3] = {}, refused[3] = {}, unconverged = 0;
         for (int i = 0; i < 120; ++i)
         {
             Point p;
@@ -471,12 +544,18 @@ namespace quantModeling
                 if (prices)
                     expect_inside_the_bounds(*prices, p, K, is_call, kRoutes[q].name);
             }
-            // The exact route never refuses from xi = 0.05 on, also where its
-            // stand-in grows (issue 840).
-            std::vector<double> exact;
-            EXPECT_NO_THROW(exact = hhw_exact_cos_prices(p.F, K, p.T, p.P, p.h, p.r, is_call));
-            expect_inside_the_bounds(exact, p, K, is_call, "exact");
+            // The exact route has a price where its stand-in grows (issue 840),
+            // and none where its PDE has not converged (issue 852).
+            try
+            {
+                expect_inside_the_bounds(hhw_exact_cos_prices(p.F, K, p.T, p.P, p.h, p.r, is_call), p, K, is_call, "exact");
+            }
+            catch (const InvalidInput &)
+            {
+                ++unconverged;
+            }
         }
+        EXPECT_LE(unconverged, 1u); // of 120: 0.65 bp off at v0 0.07, kappa 0.09, xi 0.7 over 23 years
         for (std::size_t q = 0; q < 3; ++q)
         {
             std::cout << "[hhw] " << kRoutes[q].name << ": " << kept[q] << " sets priced, " << refused[q] << " refused\n";
@@ -659,6 +738,16 @@ namespace quantModeling
                     EXPECT_EQ(std::isinf(r), absurd);
             }
         }
+        // A maturity without a price leaves the others theirs: the same cut
+        // series, at T = 0.5 and T = 2 for one set of parameters.
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double T : {0.5, 2.0})
+            for (const double K : strikes)
+                quotes.push_back({K, T, 0.2, 1.0});
+        const std::vector<double> errors =
+            HestonSurfaceObjective(quotes, kSpot, kRate, kDividend, cut, points[1].rates).implied_vol_errors(points[1].h);
+        for (std::size_t i = 0; i < quotes.size(); ++i)
+            EXPECT_EQ(std::isfinite(errors[i]), quotes[i].ttm == 2.0) << quotes[i].ttm << " " << quotes[i].strike;
         // The test itself, on puts at F = 100, T = 1, DF = 1: 1 bp of vol at
         // the money is 0.004 on a strike of 100.
         const std::vector<double> K{90.0, 110.0};
@@ -700,7 +789,7 @@ namespace quantModeling
         EXPECT_EQ(fit.n_unpriced, 0u);
     }
 
-    TEST(HestonHullWhiteRefusal, AStartingGuessIsNotAFit)
+    TEST(HestonHullWhiteRefusal, AQuietSurfaceIsFitted)
     {
         // 7 % of vol against 1 % a year of rate vol at rho_{S,r} = -0.8, on
         // the site's default route: no start has an H1-HW price, and the exact
@@ -719,6 +808,31 @@ namespace quantModeling
         EXPECT_TRUE(fit.report.converged);
         EXPECT_EQ(fit.n_unpriced, 0u);
         EXPECT_LT(1e4 * fit.iv_rmse, 20.0);
+    }
+
+    TEST(HestonHullWhiteRefusal, AStartingGuessIsNotAFit)
+    {
+        // 11.4 % of vol against 5.1 % a year of rate vol at rho_{S,r} = -0.93:
+        // no start has an H1-HW price, and the exact route's PDE has not
+        // converged at the first (issue 852). Nothing can move it: refused,
+        // not returned as a fit.
+        const double v = 0.11404240477713315, T = 0.5344946698281009;
+        const HullWhiteRatesForEquity rates{0.022016181925477801, 0.051102524285593656, -0.9285823519229951, 0.16548158993016926};
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double z : {-1.0, 0.0, 1.0})
+            quotes.push_back({kSpot * std::exp(0.03 * T + z * v * std::sqrt(T)), T, v * std::sqrt(1.0 - 0.25 * z + 0.06 * z * z), 1.0});
+        HullWhiteRatesForEquity scout = rates;
+        scout.approximation = HestonHullWhiteApproximation::H1;
+        EXPECT_EQ(refused_starts(HestonSurfaceObjective(quotes, kSpot, 0.03, 0.0, {}, scout)), 8u);
+        try
+        {
+            const HestonCalibration fit = calibrate_heston_hull_white(quotes, kSpot, 0.03, 0.0, rates);
+            FAIL() << "a fit: kappa " << fit.params.kappa << " xi " << fit.params.xi << " rmse " << fit.iv_rmse;
+        }
+        catch (const InvalidInput &e)
+        {
+            EXPECT_NE(std::string(e.what()).find("never left its starting guess (kappa = 1, xi = 0.3)"), std::string::npos) << e.what();
+        }
     }
 
     TEST(HestonHullWhiteRefusal, AStartThatIsTheAnswerIsKept)

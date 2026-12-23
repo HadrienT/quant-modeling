@@ -1322,13 +1322,26 @@ Going on with the PDE in every case was tried first. It is worse: at a small xi 
 and one of 20,000 sets of the calibration's box was 4.3 bp off (xi 0.056, T 0.61; 0.0004 bp now). The PDE is still
 needed past the turn on 27 of 40,000 sets (20,000 over the box, 20,000 with xi under 0.15).
 
+**What the grid cannot price.** The bad PDE of #852 also acts before the hand-over, where #840 stops hiding it: NaN
+became 63 for a call on F = 1 (xi 0.05, T 8.13). `hhw_exact_cos_prices` now refuses a put outside its no-arbitrage
+bounds, and one that the PDE's Richardson step alone, (fine - coarse) / 3, moves by more than 1 bp of vol at the money:
+the grid has not converged there. The two solves exist already, so the test costs one more sum of the series. The
+calibration takes such a maturity for unpriced.
+
+Against 200 cells and 40 steps, on random sets where the PDE is weakest (xi 0.05 to 0.12, rho_{S,r} -0.95 to -0.1):
+of the 48 found inside their bounds and more than 0.5 bp off, up to 44 bp, 36 are refused. The 12 that pass are 0.5 to
+2.0 bp off. Of 3,000 market sets none is refused; of 3,000 wide ones 17 are, 7 of them more than 1 bp off and 10 less
+than 0.7 bp off, mostly over 10 to 25 years: a price lost for an error that the extrapolation had mostly removed. The
+test does not see the cap on the terms (#851), nor an error common to both solves: one wide set over 0.05 years passes
+5.9 bp off. #852 stays open for the grid itself.
+
 **Prices.** The same 6,000 sets, seven strikes to four deviations, against the PDE on every term with a range that reads
 no approximation, in bp of vol at the money:
 
 | Family | Identical | Moved | Moved: worst before | Moved: worst now | Identical: 99 % / worst |
 |---|---|---|---|---|---|
 | market | 2950 | 50 | NaN | 0.0018 | 0.0005 / 0.0023 |
-| wide | 2969 | 31 | NaN | 0.0008 | 0.027 / 33 |
+| wide | 2952 | 31 | NaN | 0.0008 | 0.025 / 33 |
 
 - Eleven of the moved sets were inside their bounds, and gave no sign of the error: 145, 127, 0.7, 0.2 and 0.08 bp for
   the worst five. They are now within 2e-4 bp.
@@ -1344,10 +1357,14 @@ no approximation, in bp of vol at the money:
 (six had not converged). The quiet surfaces (6 to 8 % of vol, rho_{S,r} -0.6 to -0.8), refused or stopped before, fit
 to 11 to 16 bp, but two of the four take 30 s, more than the 20 s a pricing may.
 
-The refusal of a starting guess never fired on the default route: of 38 surfaces priced by the model at a start's
-parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to 30 %), 37 come back at 0.00 bp. Five took 51 to
-181 s. The last one stops at its iteration cap after 192 s, 7 bp away, and says so.
+Of 38 surfaces priced by the model at a start's parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to
+30 %), 37 come back at 0.00 bp and none is refused as a starting guess. Five took 51 to 181 s. The last one stops at its
+iteration cap after 192 s, 7 bp away, and says so. That refusal still serves: of 2,606 random quiet surfaces under
+strong rates (sigma_r up to 6 %), 21 have no price at the first start on any route; 19 are refused, 2 are fitted. The
+default grid is 1.1 to 103 bp off at each of these 21 starts.
 
-**The guard on puts outside their bounds** in the calibration never fired in these fits. It stays: over the
-calibration's whole box 16 of 12,000 random sets still trip it, from the PDE's grid at xi under 0.2 with rho_{S,r} near
--0.9 (#852) or from the cap on the terms (#851).
+**The guard in the calibration** never fired in these fits. Over the calibration's whole box 161 of 12,000 random sets
+trip it, 16 of them for a put outside its bounds.
+
+**Below xi = 0.05** the linear stand-in is used alone. It is exact in the limit only: 12 bp off a Monte Carlo at xi
+0.0386, T 14.5 (#854). The calibration does not go there.
