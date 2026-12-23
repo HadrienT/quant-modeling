@@ -510,30 +510,46 @@ namespace quantModeling
 
     TEST(HestonHullWhiteRefusal, AnAbsurdExactPriceIsNoValue)
     {
-        // Issue 840: at T = 2 the last terms of the exact route's series
-        // grow. The calibration takes such a maturity for unpriced.
-        const HestonParams h{0.04, 1.5, 0.05, 0.6, -0.7};
-        const HullWhiteRatesForEquity rates{1.0, 0.025, -0.4, 0.0};
+        // Issue 840: the last terms of the exact route's series grow. The
+        // calibration takes such a maturity for unpriced: the first point's
+        // calls are NaN at T = 2, the second's 1e133.
+        struct Absurd
+        {
+            HestonParams h;
+            HullWhiteRatesForEquity rates;
+            double T;
+        };
+        const Absurd points[] = {
+            {{0.04, 1.5, 0.05, 0.6, -0.7}, {1.0, 0.025, -0.4, 0.0}, 2.0},
+            {{0.04, 0.5, 0.02, 0.9, -0.4}, {0.27, 0.02, -0.5, 0.0}, 0.5},
+        };
+        const std::vector<double> strikes{80.0, 100.0, 120.0};
+        for (const Absurd &p : points)
+        {
+            std::vector<HestonCalibrationQuote> quotes;
+            for (const double K : strikes)
+                quotes.push_back({K, p.T, 0.2, 1.0});
+            const HestonSurfaceObjective objective(quotes, kSpot, kRate, kDividend, {}, p.rates);
+            const double F = kSpot * std::exp(p.T * (kRate - kDividend)), P = std::exp(-p.T * kRate);
+            const std::vector<double> calls = hhw_exact_cos_prices(F, strikes, p.T, P, p.h, p.rates, true);
+            // True until issue 840 is fixed; right after that.
+            const bool absurd = std::any_of(calls.begin(), calls.end(), [&](double c)
+                                            { return !(c > 0.0 && c < P * F); });
+            std::cout << "[hhw] exact calls at T = " << p.T << ": " << calls[0] << " " << calls[1] << " " << calls[2] << "\n";
+            for (const double e : objective.implied_vol_errors(p.h))
+                EXPECT_EQ(std::isnan(e), absurd);
+            for (const double r : objective.residuals(HestonSurfaceObjective::pack(p.h)))
+                EXPECT_EQ(std::isinf(r), absurd);
+        }
+        // The first point's other maturity keeps its prices.
         std::vector<HestonCalibrationQuote> quotes;
         for (const double T : {1.0, 2.0})
-            for (const double K : {80.0, 100.0, 120.0})
+            for (const double K : strikes)
                 quotes.push_back({K, T, 0.2, 1.0});
-        const HestonSurfaceObjective objective(quotes, kSpot, kRate, kDividend, {}, rates);
-        const std::vector<double> errors = objective.implied_vol_errors(h);
-        const std::vector<double> residuals = objective.residuals(HestonSurfaceObjective::pack(h));
-        const double F = kSpot * std::exp(2.0 * (kRate - kDividend)), P = std::exp(-2.0 * kRate);
-        const std::vector<double> calls = hhw_exact_cos_prices(F, {80.0, 100.0, 120.0}, 2.0, P, h, rates, true);
-        // All three are NaN until issue 840 is fixed; right after that.
-        const bool absurd = std::any_of(calls.begin(), calls.end(), [&](double c)
-                                        { return !(c > 0.0 && c < P * F); });
-        std::cout << "[hhw] exact call at T = 2: " << calls[1] << "\n";
+        const std::vector<double> errors =
+            HestonSurfaceObjective(quotes, kSpot, kRate, kDividend, {}, points[0].rates).implied_vol_errors(points[0].h);
         for (std::size_t i = 0; i < 3; ++i)
-        {
             EXPECT_TRUE(std::isfinite(errors[i])) << quotes[i].strike;
-            EXPECT_EQ(std::isnan(errors[3 + i]), absurd) << quotes[3 + i].strike;
-        }
-        for (const double r : residuals)
-            EXPECT_EQ(std::isinf(r), absurd);
         // The test itself, on puts at F = 100, T = 1, DF = 1: 1 bp of vol at
         // the money is 0.004 on a strike of 100.
         const std::vector<double> K{90.0, 110.0};
@@ -544,10 +560,6 @@ namespace quantModeling
         EXPECT_EQ(first_put_outside_its_bounds({3.0, 9.9}, 100.0, K, 1.0, 1.0), 1u);
         EXPECT_EQ(first_put_outside_its_bounds({3.0, 110.1}, 100.0, K, 1.0, 1.0), 1u);
         EXPECT_EQ(first_put_outside_its_bounds({3.0, nan}, 100.0, K, 1.0, 1.0), 1u);
-        // Without the absurd maturity the point has a value.
-        quotes.resize(3);
-        for (const double r : HestonSurfaceObjective(quotes, kSpot, kRate, kDividend, {}, rates).residuals(HestonSurfaceObjective::pack(h)))
-            EXPECT_TRUE(std::isfinite(r));
     }
 
     TEST(HestonHullWhiteRefusal, ASteepEquitySmileIsFittedOrNotConverged)
@@ -573,7 +585,10 @@ namespace quantModeling
         const HestonCalibration fit = calibrate_heston_hull_white(quotes, kSpot, 0.03, 0.0, {0.03, 0.01, -0.4, 0.0});
         std::cout << "[hhw] steep smile: iv_rmse " << 1e4 * fit.iv_rmse << " bp, " << fit.n_unpriced << " unpriced, converged "
                   << fit.report.converged << ", " << fit.report.wall_time_seconds << " s\n";
-        EXPECT_TRUE(!fit.report.converged || (fit.n_unpriced == 0 && 1e4 * fit.iv_rmse < 100.0));
+        // 42 bp measured on the 12 quotes with a price; it ends where the
+        // last maturities have none, and says so.
+        EXPECT_LT(1e4 * fit.iv_rmse, 60.0);
+        EXPECT_EQ(fit.report.converged, fit.n_unpriced == 0);
     }
 
     TEST(HestonHullWhiteRefusal, ACalibrationWithoutAnyPriceSaysWhy)

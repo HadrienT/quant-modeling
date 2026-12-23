@@ -76,6 +76,7 @@ namespace quantModeling::calibration
             Real largest_slope = std::numeric_limits<Real>::infinity();
             Real largest_sum = std::numeric_limits<Real>::infinity();
             std::optional<Real> only_intercept;
+            bool analytic_jacobian = false;
 
             std::size_t num_params() const override { return 2; }
             std::size_t num_residuals() const override { return fit.num_residuals(); }
@@ -85,6 +86,15 @@ namespace quantModeling::calibration
                 if (p[0] > largest_slope || p[0] + p[1] > largest_sum || p[1] != only_intercept.value_or(p[1]))
                     return std::vector<Real>(num_residuals(), std::numeric_limits<Real>::infinity());
                 return fit.residuals(p);
+            }
+
+            std::vector<Real> jacobian(const std::vector<Real> &) const override
+            {
+                std::vector<Real> J;
+                if (analytic_jacobian)
+                    for (const Real x : fit.x)
+                        J.insert(J.end(), {x, 1.0});
+                return J;
             }
         };
 
@@ -215,24 +225,43 @@ namespace quantModeling::calibration
         for (const Real r : fit.fit.residuals({a, 1.0 - a}))
             sq += r * r;
         const Real best = std::sqrt(sq / 20.0);
+        Real x_y = 0.0, x_x = 0.0; // the slope alone, intercept 0
+        for (std::size_t i = 0; i < fit.fit.x.size(); ++i)
+        {
+            x_y += fit.fit.x[i] * fit.fit.y[i];
+            x_x += fit.fit.x[i] * fit.fit.x[i];
+        }
+        const Real best_slope = x_y / x_x;
         for (const bool central : {true, false})
         {
             LevenbergMarquardtSettings s;
             s.central_differences = central;
-            fit.only_intercept.reset();
             const auto edge = levenberg_marquardt(fit, {0.0, 0.0}, s);
             std::cout << "[lm] stopped at " << edge.rmse << ", the edge's best is " << best << "\n";
             EXPECT_GT(edge.rmse, 1.01 * best);
             EXPECT_FALSE(edge.converged);
             EXPECT_TRUE(edge.met_no_value);
+            // Also when only the trial steps are refused: an analytic
+            // Jacobian needs no bump.
+            HalfPlaneFit exact_slopes = fit;
+            exact_slopes.analytic_jacobian = true;
+            const auto trials = levenberg_marquardt(exact_slopes, {0.0, 0.0}, s);
+            EXPECT_GT(trials.rmse, 1.01 * best);
+            EXPECT_FALSE(trials.converged);
             // The multi-start search says so too.
             EXPECT_FALSE(multi_start_levenberg_marquardt(fit, {{0.0, 0.0}, {0.5, 0.0}}, s).converged);
             // Both bumps of the intercept refused: the slope alone is fitted,
-            // to its own minimum, and nothing is known of the intercept.
-            fit.only_intercept = 0.0;
-            const auto blind = levenberg_marquardt(fit, {0.0, 0.0}, s);
+            // to its own minimum, and nothing is known of the intercept. Nor
+            // from a start at that minimum, where the gradient is zero.
+            HalfPlaneFit line = fit;
+            line.largest_sum = std::numeric_limits<Real>::infinity();
+            line.only_intercept = 0.0;
+            const auto blind = levenberg_marquardt(line, {0.0, 0.0}, s);
             EXPECT_EQ(blind.params[1], 0.0);
+            EXPECT_LT(blind.rmse, 1.01 * levenberg_marquardt(line, {best_slope, 0.0}, s).rmse);
             EXPECT_FALSE(blind.converged);
+            s.gradient_tol = 1e-6;
+            EXPECT_FALSE(levenberg_marquardt(line, {best_slope, 0.0}, s).converged);
         }
     }
 

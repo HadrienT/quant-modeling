@@ -1290,3 +1290,13 @@ by 4.4 bp). `converged` is now false when the last iteration met a point without
 The exact route's absurd prices (#840) are treated in the same way in the calibration only: a maturity with a put
 outside its no-arbitrage bounds has no value. `hhw_exact_cos_prices` itself is unchanged to the bit. Quotes left
 without a price are counted, and the site shows a warning that names their maturities.
+
+On 15 site-like surfaces (5 maturities x 8 strikes, rho_{S,r} -0.60 to 0.28, two cores), with every fit repriced by the
+corrected exact route of #840 so that they compare: `main` was at 75 to 392 bp on 7 of them, and failed on 2. This
+branch is within 0.1 bp of the corrected route's own fit on all 15, 27 to 75 bp, in 2.7 to 15.3 s. On 7 of them it
+leaves 8 or 16 of the 40 quotes without a price and says it did not converge, until #840 is fixed. The table is in the
+pull request.
+
+The other calibrations on the same Levenberg-Marquardt, on random synthetic targets: 40 rough Bergomi, 120
+Hull-White and 16 Heston are identical to the bit. Of 1,200 SABR smiles, 3 moved, all to a lower RMSE, and 1 kept its
+parameters but no longer says "converged"; they are absurd smiles, whose trial steps have no value.
