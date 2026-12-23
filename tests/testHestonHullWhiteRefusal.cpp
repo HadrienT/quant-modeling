@@ -615,7 +615,8 @@ namespace quantModeling
         // T = 0.5, and these maturities unpriced. They have prices now.
         // The calibration still takes puts outside their bounds for no price
         // (its PDE's grid or the cap on the terms leaves some, WP 34
-        // "§ #840"): here a series cut at 12 terms at T = 0.5, not at T = 2.
+        // "§ #840"): here a series cut at 20 terms gives the put on 120 30 bp
+        // too little at T = 0.5, and three puts inside their bounds at T = 2.
         struct Priced
         {
             HestonParams h;
@@ -628,7 +629,7 @@ namespace quantModeling
         };
         const std::vector<double> strikes{80.0, 100.0, 120.0};
         HestonCOSSettings cut;
-        cut.n_terms = cut.max_terms = 12;
+        cut.n_terms = cut.max_terms = 20;
         for (const Priced &p : points)
         {
             std::vector<HestonCalibrationQuote> quotes;
@@ -640,7 +641,7 @@ namespace quantModeling
                 const auto puts = hhw_exact_unfloored_puts(F, strikes, p.T, P, p.h, p.rates, cos);
                 const bool absurd = first_put_outside_its_bounds(puts, F, strikes, p.T, P) < strikes.size();
                 std::cout << "[hhw] exact puts at T = " << p.T << ", at most " << cos.max_terms << " terms: " << puts[0] << " " << puts[1] << " " << puts[2] << "\n";
-                EXPECT_EQ(absurd, cos.max_terms == 12);
+                EXPECT_EQ(absurd, cos.max_terms == 20 && p.T == 0.5);
                 const HestonSurfaceObjective objective(quotes, kSpot, kRate, kDividend, cos, p.rates);
                 for (const double e : objective.implied_vol_errors(p.h))
                     EXPECT_EQ(std::isnan(e), absurd);
@@ -692,9 +693,9 @@ namespace quantModeling
     TEST(HestonHullWhiteRefusal, AStartingGuessIsNotAFit)
     {
         // 7 % of vol against 1 % a year of rate vol at rho_{S,r} = -0.8, on
-        // the site's default route: no start has an H1-HW price, and the
-        // exact route has none next to the first. It came back as the fit,
-        // 117 bp from the surface: v0 = theta, kappa 1, xi 0.3.
+        // the site's default route: no start has an H1-HW price, and the exact
+        // route had none next to the first (issue 840). It came back as the
+        // fit, 117 bp from the surface: v0 = theta, kappa 1, xi 0.3.
         std::vector<HestonCalibrationQuote> quotes;
         for (const double T : {0.1, 0.25, 0.5, 1.0, 2.0})
             for (const double z : {-1.0, 0.0, 1.0})
@@ -703,17 +704,11 @@ namespace quantModeling
         HullWhiteRatesForEquity scout = rates;
         scout.approximation = HestonHullWhiteApproximation::H1;
         EXPECT_EQ(refused_starts(HestonSurfaceObjective(quotes, kSpot, 0.03, 0.0, {}, scout)), 8u);
-        try
-        {
-            // Once issue 840 is fixed the exact route may fit from there.
-            const HestonCalibration fit = calibrate_heston_hull_white(quotes, kSpot, 0.03, 0.0, rates);
-            EXPECT_TRUE(fit.report.converged) << "kappa " << fit.params.kappa << " xi " << fit.params.xi << " rmse " << fit.iv_rmse;
-            EXPECT_EQ(fit.n_unpriced, 0u);
-        }
-        catch (const InvalidInput &e)
-        {
-            EXPECT_NE(std::string(e.what()).find("never left its starting guess (kappa = 1, xi = 0.3)"), std::string::npos) << e.what();
-        }
+        const HestonCalibration fit = calibrate_heston_hull_white(quotes, kSpot, 0.03, 0.0, rates);
+        std::cout << "[hhw] quiet surface: iv_rmse " << 1e4 * fit.iv_rmse << " bp, kappa " << fit.params.kappa << ", xi " << fit.params.xi << "\n";
+        EXPECT_TRUE(fit.report.converged);
+        EXPECT_EQ(fit.n_unpriced, 0u);
+        EXPECT_LT(1e4 * fit.iv_rmse, 20.0);
     }
 
     TEST(HestonHullWhiteRefusal, AStartThatIsTheAnswerIsKept)
