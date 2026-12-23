@@ -647,7 +647,10 @@ def test_a_record_from_before_the_two_sided_margin_says_it_cannot_give_its_dva(s
     assert "margin posted" in limit and "cannot be reproduced" in limit
 
     # Swaps alone, or no initial margin: nothing changed, nothing to say.
-    for body in ({"portfolio": "balanced", "csa": csa}, {"portfolio": "sold_swaption"}):
+    for body in (
+        {"portfolio": "directional", "csa": csa},
+        {"portfolio": "sold_swaption"},
+    ):
         result = xva_record.replay(before(_recorded(store, **body)))
         assert result.limits == [] and result.differences == []
 
@@ -1113,8 +1116,9 @@ def test_a_sold_swaption_posts_what_the_bought_one_receives():
     assert theirs["simm_today"]["curvature_posted"] == pytest.approx(
         ours["simm_today"]["curvature"]
     )
-    # What is posted is what is funded: the seller pays more.
-    assert sold["adjustments"]["mva"] < 1.1 * bought["adjustments"]["mva"] < 0
+    # What is posted is what is funded: the seller pays more, over the
+    # option's year (a swap follows, the same margin both ways).
+    assert sold["adjustments"]["mva"] < 1.04 * bought["adjustments"]["mva"] < 0
 
 
 def test_a_trade_valued_by_regression_takes_the_regression_model_and_says_why():
