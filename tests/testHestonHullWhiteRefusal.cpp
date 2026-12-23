@@ -173,6 +173,82 @@ namespace quantModeling
         }
     }
 
+    TEST(HestonHullWhiteRefusal, CorrectsAWrongPriceInsideItsBounds)
+    {
+        // The bounds alone do not make a guard. Three sets of a random scan
+        // whose series summed terms past the turn: every price stayed inside
+        // its bounds, up to 3772, 40 and 65 bp of vol (at the money) from the
+        // exact transform. Stopped at the turn they are 1.7, 2.2 and 2.5 bp
+        // from it, the approximation's own error. The reference is the PDE on
+        // every term: hhw_exact_cos_prices ends on the linear stand-in's
+        // (issue 840).
+        struct Case
+        {
+            const Route &route;
+            Point p;
+            double wrong_bp; ///< at least, before the guard
+        };
+        const Case cases[] = {
+            {kRoutes[1],
+             {{0.007983807222614455, 0.7817371353537874, 0.015554033633437483, 1.5332492948559293, -0.6138164941626847},
+              {0.8936207881338556, 0.019210628249597315, -0.4443298192518833, 0.14442425989035634},
+              0.17325998425024605,
+              100.0,
+              1.0},
+             1000.0},
+            {kRoutes[1],
+             {{0.013291799220573648, 0.3549207233745816, 0.01191898093476849, 0.711668541732972, -0.3232076843232179},
+              {0.7594773010247778, 0.00618470743535798, -0.26389905240395645, -0.354392314480123},
+              2.8397550890511796,
+              100.0,
+              1.0},
+             20.0},
+            {kRoutes[0],
+             {{0.006938434683119111, 1.6276194363449394, 0.1030709311295759, 1.820849746652743, -0.9449124483116023},
+              {0.07154562683834009, 0.013616862562391465, -0.005972141404019249, -0.1018993694534619},
+              1.6443056075235318,
+              100.0,
+              1.0},
+             20.0},
+        };
+        for (const Case &c : cases)
+        {
+            const Point &p = c.p;
+            std::vector<double> K;
+            for (const double m : {-4.0, -2.0, -1.0, 0.0, 1.0, 2.0, 4.0})
+                K.push_back(p.F * std::exp(m * deviation(p)));
+
+            COSGrid grid = cos_grid(kRoutes[1].phi(p));
+            std::vector<std::complex<double>> phi{1.0};
+            for (double left = 1.0; left > 0.01 * one_bp(p) && phi.size() < grid.n_terms;)
+            {
+                std::vector<double> u;
+                for (std::size_t l = 0; l < 8; ++l)
+                    u.push_back(grid.omega(phi.size() + l));
+                for (const auto &z : hhw_exact_characteristic_function(u, p.h, p.r, p.T))
+                    phi.push_back(z);
+                left = 4.0 / std::numbers::pi * std::abs(phi.back()) / u.back();
+            }
+            grid.n_terms = phi.size();
+            const auto exact = cos_prices(grid, phi, p.F, K, p.P, true);
+            const auto unguarded = cos_prices(c.route.phi(p), p.F, K, p.P, true);
+            const auto prices = priced(c.route, p, K, true);
+            ASSERT_TRUE(prices);
+            expect_inside_the_bounds(unguarded, p, K, true, "unguarded");
+            const auto worst = [&](const std::vector<double> &v)
+            {
+                double w = 0.0;
+                for (std::size_t j = 0; j < K.size(); ++j)
+                    w = std::max(w, std::abs(v[j] - exact[j]) / (p.P * K[j] * one_bp(p)));
+                return w;
+            };
+            std::cout << "[hhw] " << c.route.name << " T = " << p.T << ": " << worst(unguarded) << " bp unguarded, "
+                      << worst(*prices) << " bp guarded, " << grid.n_terms << " exact terms\n";
+            EXPECT_GT(worst(unguarded), c.wrong_bp);
+            EXPECT_LT(worst(*prices), 4.0);
+        }
+    }
+
     TEST(HestonHullWhiteRefusal, RefusesANegativePutOfATransformThatDecays)
     {
         // |phi| falls to the end of the series, and the put is still worth
@@ -219,9 +295,8 @@ namespace quantModeling
     {
         // The issue's point and its mirror image over maturity, vol of vol
         // and correlations, its two shorter cases (T = 0.94, xi = 0.48;
-        // T = 0.57, xi = 1.17) among them. Before the guard H1 was out of its
-        // bounds or NaN on 104 of the 240 cells (50 NaN), H1-linear on 64
-        // (19) and H2 on 58 (42).
+        // T = 0.57, xi = 1.17) among them. Without the guard this test fails
+        // on every route, NaN included.
         std::size_t kept[3] = {}, refused[3] = {};
         for (const double T : {0.57, 0.94, 10.0})
             for (const auto point : {issue_829, falling_variance})

@@ -1233,6 +1233,10 @@ less, the price is the old one to the bit. Past it the series stops at the turn 
 same tolerance; otherwise `HestonHullWhiteApproximationRefused` names the regime. A put outside its no-arbitrage
 bounds by more than the tolerance is refused too: some transforms decay and still give a negative put.
 
+The bounds alone would not do: on one market set (H1-linear, T = 0.17) all seven calls were inside them, 3772 bp of
+vol from the exact price at the worst strike, 1.7 bp once stopped at the turn
+(`CorrectsAWrongPriceInsideItsBounds`).
+
 9000 random sets of prices per route and family (three seeds, 1500 parameter sets, calls and puts; "market":
 xi 0.1 to 2, T 0.1 to 10, |rho_{S,r}| <= 0.6, |rho_{v,r}| <= 0.5; "wide": the calibration's box and beyond):
 
