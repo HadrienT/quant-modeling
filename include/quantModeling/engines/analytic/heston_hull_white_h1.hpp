@@ -230,22 +230,65 @@ namespace quantModeling
         Mesh coarse_, fine_;    ///< n and 2n intervals (fine_ empty without extrapolation)
     };
 
-    /// European prices under the linear stand-in by the COS method, as h1hw_cos_prices.
+    /// Thrown by h1hw_cos_prices, h1linear_hw_cos_prices and h2hw_cos_prices
+    /// where the approximation is not a distribution and gives no price; the
+    /// message names the regime (issue 829).
+    struct HestonHullWhiteApproximationRefused : InvalidInput
+    {
+        using InvalidInput::InvalidInput;
+    };
+
+    /**
+     * European prices under H1-HW by the COS method (cos_prices): one
+     * maturity, several strikes; `forward` = S e^{-qT} / P(0, T),
+     * `discount_factor` = P(0, T).
+     *
+     * An affine approximation need not be a distribution (issue 829). Its
+     * stand-in for sqrt(v) stays at some m > 0 when v reaches 0, where the
+     * model's is 0. At v = 0, with s = sigma_r B, the approximate dynamics
+     * then give ln F and v the instantaneous covariance matrix
+     *
+     *   [ s^2 + 2 rho_{S,r} s m   xi rho_{v,r} s m ]
+     *   [ xi rho_{v,r} s m        0                ],
+     *
+     * which is not positive semi-definite when rho_{v,r} != 0 or s < -2
+     * rho_{S,r} m (Grzelak & Oosterlee 2011's own matrix, (A.1), is not
+     * either where sigma_t < rho_{x,r}^2 E[sqrt(sigma_t)]^2). For H1-HW it
+     * reads on the transform at large u, from C ~ -(u / xi) (sqrt(1 -
+     * rho_{S,v}^2) + i rho_{S,v}) (derived here, checked against the ODEs):
+     *
+     *   ln|phi(u)| ~ -sqrt(1 - rho_{S,v}^2) (v_0 + kappa theta T) / xi u - 1/2 Q u^2,
+     *   Q = int_0^T s^2 + 2 (rho_{S,r} - rho_{S,v} rho_{v,r}) s E[sqrt(v_t)] dt,
+     *
+     * up to a term in rho_{v,r} sigma_r u.
+     * Q < 0 is common (any equity with rho_{S,r} < 0) and harmless while
+     * |phi| is negligible before the square takes over. A large vol of vol
+     * and a long maturity bring the turn to where |phi| still counts: the
+     * series then sums terms that grow, 3e20 for a call on 120.
+     *
+     * The three functions return the price as long as those terms, and a put
+     * outside its no-arbitrage bounds, are worth less than 1 bp of implied
+     * vol at the money (strike x discount factor x 1e-4 sqrt(T / 2 pi)).
+     * They stop the series at the turn when it has converged there to the
+     * same 1 bp, and throw HestonHullWhiteApproximationRefused otherwise.
+     * That is a test of the transform, not of the approximation's error: a
+     * genuine distribution can be the wrong one (WP 34 "§ #829").
+     */
+    std::vector<Real> h1hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
+                                      Real discount_factor, const HestonParams &heston,
+                                      const HullWhiteRatesForEquity &rates, bool is_call,
+                                      const HestonCOSSettings &settings = {});
+
+    /// European prices under the linear stand-in by the COS method, as
+    /// h1hw_cos_prices, refusal included.
     std::vector<Real> h1linear_hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
                                              Real discount_factor, const HestonParams &heston,
                                              const HullWhiteRatesForEquity &rates, bool is_call,
                                              const HestonCOSSettings &settings = {});
 
-    /// European prices under H2-HW by the COS method, as h1hw_cos_prices.
+    /// European prices under H2-HW by the COS method, as h1hw_cos_prices,
+    /// refusal included.
     std::vector<Real> h2hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
-                                      Real discount_factor, const HestonParams &heston,
-                                      const HullWhiteRatesForEquity &rates, bool is_call,
-                                      const HestonCOSSettings &settings = {});
-
-    /// European prices under H1-HW by the COS method (cos_prices): one
-    /// maturity, several strikes; `forward` = S e^{-qT} / P(0, T),
-    /// `discount_factor` = P(0, T).
-    std::vector<Real> h1hw_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
                                       Real discount_factor, const HestonParams &heston,
                                       const HullWhiteRatesForEquity &rates, bool is_call,
                                       const HestonCOSSettings &settings = {});

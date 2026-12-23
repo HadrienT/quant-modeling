@@ -4926,7 +4926,7 @@
         "type": "object"
       },
       "HestonHullWhiteFit": {
-        "description": "model='heston_hull_white': Heston fitted to the stored surface under\nthe Hull-White rates and the two rates correlations, each quote priced\nby the model's own characteristic function (C++\nmarket/heston_calibration.hpp, calibrate_heston_hull_white).\niv_rmse / iv_worst: implied-vol errors over the fitted points, in vol\n(0.01 = one vol point).",
+        "description": "model='heston_hull_white': Heston fitted to the stored surface under\nthe Hull-White rates and the two rates correlations, each quote priced\nby the model's own characteristic function (C++\nmarket/heston_calibration.hpp, calibrate_heston_hull_white).\niv_rmse / iv_worst: implied-vol errors over the fitted points, in vol\n(0.01 = one vol point). n_quotes / n_maturities: the points they cover;\nthe warning heston_hull_white_unpriced counts the others.",
         "properties": {
           "feller": {
             "description": "2 kappa theta > xi^2.",

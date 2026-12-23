@@ -139,8 +139,8 @@ namespace quantModeling
         return cos_prices(grid, phi, forward, strikes, discount_factor, is_call);
     }
 
-    std::vector<Real> cos_prices(const COSGrid &grid, const std::vector<C> &phi, Real forward,
-                                 const std::vector<Real> &strikes, Real discount_factor, bool is_call)
+    std::vector<Real> cos_unfloored_puts(const COSGrid &grid, const std::vector<C> &phi, Real forward,
+                                         const std::vector<Real> &strikes, Real discount_factor)
     {
         if (phi.size() != grid.n_terms)
             throw InvalidInput("cos_prices: one value of phi per term of the grid");
@@ -156,8 +156,8 @@ namespace quantModeling
         for (std::size_t k = 0; k < n_terms; ++k)
             phi_rotated[k] = (phi[k] * std::exp(C(0.0, grid.omega(k) * x_minus_a))).real();
 
-        std::vector<Real> prices;
-        prices.reserve(strikes.size());
+        std::vector<Real> puts;
+        puts.reserve(strikes.size());
         for (const Real strike : strikes)
         {
             const Real x = std::log(forward / strike);
@@ -170,16 +170,51 @@ namespace quantModeling
                 const Real term = phi_rotated[k] * put_u_k(k, a, b);
                 sum += (k == 0 ? 0.5 : 1.0) * term; // the cosine series' k=0 term is weighted by one-half
             }
+            puts.push_back(discount_factor * strike * sum);
+        }
+        return puts;
+    }
 
-            const Real put_price = discount_factor * strike * sum;
+    Real one_bp_at_the_money(Real ttm)
+    {
+        return 1e-4 * std::sqrt(ttm / (2.0 * std::numbers::pi_v<Real>));
+    }
+
+    std::size_t first_put_outside_its_bounds(const std::vector<Real> &puts, Real forward, const std::vector<Real> &strikes,
+                                             Real ttm, Real discount_factor)
+    {
+        const Real margin = one_bp_at_the_money(ttm);
+        for (std::size_t j = 0; j < puts.size(); ++j)
+        {
+            const Real unit = discount_factor * strikes[j];
+            if (!(puts[j] >= discount_factor * std::max(strikes[j] - forward, Real(0.0)) - margin * unit &&
+                  puts[j] <= (1.0 + margin) * unit))
+                return j;
+        }
+        return puts.size();
+    }
+
+    std::vector<Real> cos_prices_from_puts(std::vector<Real> puts, Real forward, const std::vector<Real> &strikes,
+                                           Real discount_factor, bool is_call)
+    {
+        for (std::size_t j = 0; j < puts.size(); ++j)
+        {
+            const Real put_price = puts[j], strike = strikes[j];
             const Real price = is_call ? put_price + discount_factor * (forward - strike) : put_price;
             // The intrinsic value is the no-arbitrage floor: the truncated
             // series can land a hair below it (below zero out of the money,
             // below the forward's distance to the strike in the money).
             const Real intrinsic = discount_factor * std::max(is_call ? forward - strike : strike - forward, Real(0.0));
-            prices.push_back(std::max(price, intrinsic));
+            puts[j] = std::max(price, intrinsic);
         }
-        return prices;
+        return puts;
+    }
+
+    std::vector<Real> cos_prices(const COSGrid &grid, const std::vector<C> &phi, Real forward,
+                                 const std::vector<Real> &strikes, Real discount_factor, bool is_call)
+    {
+        return cos_prices_from_puts(cos_unfloored_puts(grid, phi, forward, strikes, discount_factor), forward, strikes,
+                                    discount_factor, is_call);
     }
 
 } // namespace quantModeling

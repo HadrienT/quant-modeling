@@ -10,6 +10,8 @@
 #include <future>
 #include <limits>
 #include <map>
+#include <sstream>
+#include <utility>
 
 namespace quantModeling
 {
@@ -99,11 +101,19 @@ namespace quantModeling
     {
         std::vector<Real> out(n_quotes_);
         const bool exact = exact_route();
+        // hhw_exact_cos_prices, except where its series is absurd (#840).
+        const auto exact_calls = [&](const Slice &s)
+        {
+            std::vector<Real> puts = hhw_exact_unfloored_puts(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, cos_, pde_);
+            if (first_put_outside_its_bounds(puts, s.forward, s.strikes, s.ttm, s.discount) < puts.size())
+                return std::vector<Real>(puts.size(), std::numeric_limits<Real>::quiet_NaN());
+            return cos_prices_from_puts(std::move(puts), s.forward, s.strikes, s.discount, true);
+        };
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
                 !rates_ ? heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_)
-                : exact ? hhw_exact_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_, pde_)
+                : exact ? exact_calls(s)
                 : rates_->approximation == HestonHullWhiteApproximation::H2
                     ? h2hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
                 : rates_->approximation == HestonHullWhiteApproximation::H1Linear
@@ -122,10 +132,24 @@ namespace quantModeling
 
     std::vector<Real> HestonSurfaceObjective::residuals(const std::vector<Real> &params) const
     {
-        const std::vector<Real> model = model_prices(unpack(params), false);
+        // An infinite cost, which Levenberg-Marquardt never steps to (#829).
+        const std::vector<Real> no_value(n_quotes_, std::numeric_limits<Real>::infinity());
+        std::vector<Real> model;
+        try
+        {
+            model = model_prices(unpack(params), false);
+        }
+        catch (const HestonHullWhiteApproximationRefused &)
+        {
+            return no_value;
+        }
         std::vector<Real> r(n_quotes_);
         for (std::size_t i = 0; i < n_quotes_; ++i)
+        {
+            if (!std::isfinite(model[i]))
+                return no_value;
             r[i] = (model[i] - market_price_[i]) / market_vega_[i];
+        }
         return r;
     }
 
@@ -392,12 +416,19 @@ namespace quantModeling
             std::vector<Real> residuals = exact.residuals(report.params);
             LinearGap gap{report.params, gap_between(residuals, stand_in.residuals(report.params)), {}};
             gap.slope = gap_slope(stand_in, exact_for_slope, report.params, settings.jacobian_threads);
+            // Either route may have no price at a bumped point (#829).
+            for (const std::vector<Real> &column : gap.slope)
+                for (const Real g : column)
+                    if (!std::isfinite(g))
+                        return false;
             std::size_t iterations = 0;
             for (std::size_t round = 0; round < kExactGapRounds; ++round)
             {
                 const calibration::CalibrationReport fit =
                     calibration::levenberg_marquardt(CorrectedObjective(stand_in, gap), gap.at, settings);
                 iterations += fit.iterations;
+                if (fit.met_no_value) // held at the edge of the stand-in's region
+                    return false;
                 const std::vector<Real> predicted = gap(fit.params);
                 residuals = exact.residuals(fit.params);
                 std::vector<Real> measured = gap_between(residuals, stand_in.residuals(fit.params));
@@ -415,6 +446,7 @@ namespace quantModeling
                 report.params = fit.params;
                 report.iterations = iterations;
                 report.converged = fit.converged;
+                report.met_no_value = fit.met_no_value;
                 Real sq = 0.0;
                 report.worst_residual = 0.0;
                 for (const Real r : residuals)
@@ -428,6 +460,16 @@ namespace quantModeling
                 return true;
             }
             return false;
+        }
+
+        /// Whether `params` is still one of `starts`, to 5 % on each of v0,
+        /// kappa, theta and xi: on a quiet surface ten iterations moved it by
+        /// 1 %. rho is left out: every stage clamps it to its own band.
+        bool at_a_start(const std::vector<Real> &params, const std::vector<std::vector<Real>> &starts)
+        {
+            return std::any_of(starts.begin(), starts.end(), [&](const std::vector<Real> &start)
+                               { return std::equal(params.begin(), params.begin() + 4, start.begin(), [](Real p, Real s)
+                                                   { return std::fabs(p - s) <= 0.05 * std::fabs(s); }); });
         }
 
         HestonCalibration calibrate(const HestonSurfaceObjective &search,
@@ -484,6 +526,15 @@ namespace quantModeling
             Real sq = 0.0;
             std::size_t n = 0;
             result.iv_errors = objective.implied_vol_errors(result.params);
+            // Held at a starting guess by points without a price: the guess
+            // may reprice the surface to 1 vol point and is still no fit.
+            if (result.report.met_no_value && at_a_start(result.report.params, candidates))
+            {
+                std::ostringstream what;
+                what << "the fit never left its starting guess (kappa = " << result.params.kappa << ", xi = " << result.params.xi
+                     << "): the model has no price at the points next to it, so nothing was fitted to this surface";
+                throw InvalidInput(what.str());
+            }
             for (const Real e : result.iv_errors)
             {
                 if (!std::isfinite(e))
