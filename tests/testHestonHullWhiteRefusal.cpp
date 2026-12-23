@@ -391,7 +391,7 @@ namespace quantModeling
         // the PDE is too coarse at a small xi. At the first point puts leave
         // their bounds: 19.8, 3.7, 0, 0 and 62.9 were returned for calls on
         // F = 1. At the second they stay inside, 44 bp of vol off: only the
-        // extrapolation, which moves them by more than 1 bp, shows it. Solved
+        // extrapolation, which moves them by more than 0.3 bp, shows it. Solved
         // again for ln h, both have a price (HestonHullWhiteExact,
         // PricesTheMonteCarloModelAtASmallVolOfVol).
         const Point outside{{0.127, 0.336, 0.00149, 0.05, 0.439}, {0.0313, 0.0412, -0.915, -0.0748}, 8.13, 1.0, 1.0};
@@ -428,6 +428,13 @@ namespace quantModeling
             std::cout << "[hhw] T = " << p.T << ": default grid " << worst << " bp from the fine one\n";
             EXPECT_GT(worst, 40.0);
         }
+        // A set that no grid cures: ln h overflows on each, where |phi| is
+        // 1e-3, and the extrapolation still moves h's best series by 0.7 bp.
+        // The Monte Carlo of PricesTheMonteCarloModelAtASmallVolOfVol is 1.3 bp
+        // away from that series at K = 0.877, seven standard errors.
+        const Point uncured{{0.003069, 0.3851, 0.0004565, 0.1656, -0.8144}, {0.01926, 0.06228, -0.9454, 0.6241}, 1.841, 1.0, 1.0};
+        EXPECT_THROW(hhw_exact_cos_prices(1.0, {std::exp(-2.0 * 0.065465), 1.0, std::exp(2.0 * 0.065465)}, uncured.T, 1.0, uncured.h, uncured.r, false), InvalidInput);
+
         // The calibration takes that maturity for unpriced, and goes on.
         std::vector<HestonCalibrationQuote> quotes;
         for (const double T : {0.5, outside.T})
@@ -727,7 +734,7 @@ namespace quantModeling
         };
         const std::vector<double> strikes{80.0, 100.0, 120.0};
         HestonCOSSettings cut;
-        cut.truncation_L = 0.5;
+        cut.n_terms = cut.max_terms = 20;
         for (const Priced &p : points)
         {
             std::vector<HestonCalibrationQuote> quotes;

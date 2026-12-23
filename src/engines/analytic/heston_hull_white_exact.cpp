@@ -501,7 +501,7 @@ namespace quantModeling
         /// What a series may move by in the extrapolation, bp of vol at the
         /// money: above the first it is solved again, above the second it is
         /// no price.
-        constexpr Real kRefineAboveBp = 0.1, kRefuseAboveBp = 1.0;
+        constexpr Real kRefineAboveBp = 0.1, kRefuseAboveBp = 0.3;
     } // namespace
 
     std::vector<C> hhw_exact_correction(const std::vector<Real> &u, const HestonParams &heston,

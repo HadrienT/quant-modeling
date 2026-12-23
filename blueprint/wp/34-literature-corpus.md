@@ -1060,9 +1060,9 @@ under 0.005 bp; every cell below.
 
 #714's acceptance, 1 s.e. + 5 bp, holds on every cell, the worst by 1.7 bp.
 
-**Small vol of vol.** Below xi = 0.05, the calibration's lower bound, nothing diffuses in v over a
-cell and the centred scheme loses its digits: 0.09 bp at 0.05, up to 10 bp at 0.01, no price at 0.001
-on some cases. The linear stand-in is within 0.1 bp of the solve at 0.05 on this section's market point
+**Small vol of vol.** Below xi = 0.05, the calibration's lower bound, the centred scheme for h
+loses its digits: up to 10 bp at 0.01, no price at 0.001 on some cases (0.09 bp at 0.05 then, 0.03 since
+"§ #852", which has the reason). The linear stand-in is within 0.1 bp of the solve at 0.05 on this section's market point
 (up to 14 bp off elsewhere with a small kappa and theta over a long T, #854), and its error shrinks with xi,
 so it is the route below (`kHhwExactMinVolOfVol`), and the solver itself refuses.
 `MeetsTheLinearStandInAsTheVolOfVolVanishes` holds both sides of the switch.
@@ -1306,8 +1306,8 @@ parameters but no longer says "converged"; they are absurd smiles, whose trial s
 
 ## § #840 Exact Heston-Hull-White: the last terms of the series (2026-12-23)
 
-**Status:** *Done*. Left: the PDE's own grid at a small vol of vol (#852), the cap on the number of terms (#851) and
-the stand-in alone below xi = 0.05 (#854).
+**Status:** *Done*; the PDE's own grid at a small vol of vol followed in "§ #852". Left: the cap on the number of terms
+(#851) and the stand-in alone below xi = 0.05 (#854).
 
 **Observed.** `hhw_exact_cos_prices`, the default route, returned NaN, 0 or 1e170 on 44 of 3,000 random market sets and
 26 of 3,000 wide ones, and prices up to 145 bp of vol off inside their bounds.
@@ -1335,7 +1335,7 @@ of the 48 found inside their bounds and more than 0.5 bp off, up to 44 bp, 36 ar
 2.0 bp off. Of 3,000 market sets none is refused; of 3,000 wide ones 17 are, 7 of them more than 1 bp off and 10 less
 than 0.7 bp off, mostly over 10 to 25 years: a price lost for an error that the extrapolation had mostly removed. The
 test does not see the cap on the terms (#851), nor an error common to both solves: one wide set over 0.05 years passes
-5.9 bp off. #852 stays open for the grid itself.
+5.9 bp off. "§ #852" deals with the grid itself.
 
 **Prices.** The same 6,000 sets, seven strikes to four deviations, against the PDE on every term with a range that reads
 no approximation, in bp of vol at the money:
@@ -1370,3 +1370,35 @@ trip it, 16 of them for a put outside its bounds.
 
 **Below xi = 0.05** the linear stand-in is used alone. It is exact in the limit only: 12 bp off a Monte Carlo at xi
 0.0386, T 14.5 (#854). The calibration does not go there.
+
+## § #852 Exact Heston-Hull-White: the PDE at a small vol of vol (2026-12-23)
+
+**Status:** *Done* for xi >= 0.05. Left: the cap on the number of terms (#851), the stand-in alone below 0.05 (#854).
+
+**Observed.** On the default grid (50 cells, 10 steps, extrapolated) the PDE for h was 1 to 100 bp of vol off, or grew
+without bound, on part of the calibration's box: small xi, strong rho_{S,r}, long T. A finer grid cured some sets and made
+others worse. Since #840 most of them were refused.
+
+**Cause 1: h is a bad unknown.** Along the mean path of v, ln h is about iu (iu - 1) rho_{S,r} int s sqrt(v), tens of
+units from one end of the grid to the other. A cell sees h change by a factor, and Crank-Nicolson multiplies by
+(1 + z/2) / (1 - z/2) where the solution multiplies by e^z: the wrong sign past z = 2.
+
+**Cause 2: rounding.** Next to v = 0 only kappa theta h_v is left and the difference weights reach M^4 / v_max. A solution
+near 1 then carries noise worth 0.2 to 0.6 bp where kappa theta is far above xi^2 v (T 0.05, v0 far under theta).
+Both solves of the extrapolation carry it, so its step did not show it.
+
+**Fix.**
+- The linear solve carries h - 1, with the potential as a source. The noise is gone, at no cost.
+- `logarithm`: the PDE for w = ln h, the Cole-Hopf transformation (E, Han & Jentzen 2017, arXiv 1706.04702, Lemma 4.2,
+  for the heat equation; our terms are derived in the header). w is smooth, of order u^2. Its w_v^2 is linearised at the
+  slope extrapolated to the midpoint: one tridiagonal solve a step, second order (2.000 to 2.018 measured on Heston's
+  closed form). As xi -> 0 it meets the deterministic-variance limit, a closed form, with an error in xi^2.
+- ln h is not used everywhere: its equation is not linear, and at a large u on a fine grid it can overflow where h does
+  not. Its domain follows the law of v tilted by Heston's transform, which delays that.
+- So the ordinary route is the linear one. When the Richardson step moves a put by more than 0.1 bp of vol at the money,
+  the series is solved for ln h, on 1, 2 then 4 times the grid, then for h on 4 times; the smallest step is kept. Over
+  1 bp there is still no price (the bar of #840), nor for a put outside its bounds.
+- The series stops once its terms are worth less than `cutoff_tolerance` where the stand-in never meets the PDE. It ran
+  to 8192 terms, 0.5 s a maturity.
+
+@@RESULTS@@
