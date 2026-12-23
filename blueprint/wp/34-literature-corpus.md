@@ -1345,7 +1345,7 @@ no approximation, in bp of vol at the money:
 to 11 to 16 bp, but two of the four take 30 s, more than the 20 s a pricing may.
 
 The refusal of a starting guess never fired on the default route: of 38 surfaces priced by the model at a start's
-parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to 30 %), 37 come back at 0.00 bp. Six took 50 to
+parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to 30 %), 37 come back at 0.00 bp. Five took 51 to
 181 s. The last one stops at its iteration cap after 192 s, 7 bp away, and says so.
 
 **The guard on puts outside their bounds** in the calibration never fired in these fits. It stays: over the
