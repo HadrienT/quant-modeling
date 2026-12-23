@@ -676,9 +676,10 @@ namespace quantModeling::analytic
 
         /// Where the variance of the variable off the largest correlation,
         /// given the two others, is under this, `near_singular_cdf`. The
-        /// largest error of the other path found by hill climbing, 22 million
-        /// arguments per value and run: 1.8e-13 at 0.05, 2.7e-14 at 0.1, 7e-15
-        /// at 0.2, where ordinary matrices pay for the slower path.
+        /// largest error of the other path that hill climbing found, 22 million
+        /// arguments a run: 1.0e-12 at 0.01, 8.4e-13 at 0.02, 2.9e-14 at 0.05,
+        /// 1.9e-14 in four runs at 0.1. At 0.2 it is no better and ordinary
+        /// matrices pay for the slower path.
         constexpr Real kNearSingular = 0.1;
 
         /// P(X1 < h1, X2 < h2, X3 < h3) from the singular matrix next to the

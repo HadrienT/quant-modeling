@@ -118,7 +118,7 @@ namespace quantModeling::analytic
 
     /// P(X1 < h1, X2 < h2, X3 < h3) for standard normals of a positive
     /// definite correlation (r12, r13, r23); infinite bounds allowed.
-    /// Largest error found: 2.7e-14, by hill climbing (#819).
+    /// Largest error found: 1.9e-14, by hill climbing (#819).
     Real trivariate_normal_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23);
 
     /// The same with the quadrature's error estimate and evaluations.
