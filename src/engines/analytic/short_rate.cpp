@@ -1,9 +1,11 @@
 #include "quantModeling/engines/analytic/short_rate.hpp"
 
+#include "quantModeling/engines/analytic/bond_yield.hpp"
 #include "quantModeling/models/rates/short_rate_model.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace quantModeling
 {
@@ -23,13 +25,8 @@ namespace quantModeling
         out.npv = bond.notional * P;
         out.diagnostics = "ShortRateAnalyticEngine ZCB (" + m.model_name() + ")";
 
-        // Bond analytics
-        const Real r = m.r0();
-        const Real T = bond.maturity;
-        out.bond_analytics.macaulay_duration = T;
-        out.bond_analytics.modified_duration = T / (1.0 + r);
-        out.bond_analytics.convexity = T * (T + 1.0) / ((1.0 + r) * (1.0 + r));
-        out.bond_analytics.dv01 = (T / (1.0 + r)) * out.npv * 0.0001;
+        // to its yield compounded once a year, not to the short rate
+        add_bond_analytics(out, {{bond.maturity, 1.0}}, P, 1, bond.notional);
 
         res_ = out;
     }
@@ -42,6 +39,8 @@ namespace quantModeling
 
         if (bond.maturity <= 0.0)
             throw InvalidInput("ShortRateAnalyticEngine: FixedRateBond maturity must be > 0");
+        if (bond.coupon_frequency < 1)
+            throw InvalidInput("ShortRateAnalyticEngine: FixedRateBond coupon frequency must be >= 1");
 
         const int freq = bond.coupon_frequency;
         const int n = std::max(1, static_cast<int>(std::round(
@@ -50,46 +49,26 @@ namespace quantModeling
         const Real coupon = bond.notional * bond.coupon_rate * dt;
 
         Real pv_coupons = 0.0;
-        Real mac_dur_sum = 0.0;
+        Real unit_price = m.zcb_price(bond.maturity); // per unit of notional
+        std::vector<BondFlow> flows;
 
         for (int i = 1; i <= n; ++i)
         {
             const Real t = dt * static_cast<Real>(i);
             const Real df = m.zcb_price(t);
-            const Real pv_cf = coupon * df;
-            pv_coupons += pv_cf;
-            mac_dur_sum += t * pv_cf;
+            pv_coupons += coupon * df;
+            unit_price += bond.coupon_rate * dt * df;
+            flows.push_back({t, bond.coupon_rate * dt});
         }
+        flows.back().amount += 1.0; // the principal
 
         const Real pv_principal = bond.notional * m.zcb_price(bond.maturity);
-        mac_dur_sum += bond.maturity * pv_principal;
 
         PricingResult out;
-        const Real price = pv_coupons + pv_principal;
-        out.npv = price;
+        out.npv = pv_coupons + pv_principal;
         out.diagnostics = "ShortRateAnalyticEngine FixedRateBond (" + m.model_name() + ")";
-
-        // Bond analytics
-        const Real r = m.r0();
-        const Real mac_dur = (price != 0.0) ? mac_dur_sum / price : 0.0;
-        const Real ry = r / static_cast<Real>(freq);
-        out.bond_analytics.macaulay_duration = mac_dur;
-        out.bond_analytics.modified_duration = mac_dur / (1.0 + ry);
-        out.bond_analytics.dv01 = (mac_dur / (1.0 + ry)) * price * 0.0001;
-
-        // Convexity
-        const Real inv_freq = 1.0 / static_cast<Real>(freq);
-        Real cvx_sum = 0.0;
-        for (int i = 1; i <= n; ++i)
-        {
-            const Real t = dt * static_cast<Real>(i);
-            const Real df = m.zcb_price(t);
-            cvx_sum += t * (t + inv_freq) * coupon * df;
-        }
-        cvx_sum += bond.maturity * (bond.maturity + inv_freq) * bond.notional *
-                   m.zcb_price(bond.maturity);
-        const Real denom = (1.0 + ry) * (1.0 + ry);
-        out.bond_analytics.convexity = (price != 0.0) ? cvx_sum / (price * denom) : 0.0;
+        // to its yield compounded freq times a year, not to the short rate
+        add_bond_analytics(out, flows, unit_price, freq, bond.notional);
 
         res_ = out;
     }
