@@ -508,6 +508,69 @@ def extension_warning(
     }
 
 
+def _days(years: float) -> str:
+    """A time in days, to a tenth: "3 days", "1 day", "541.7 days"."""
+    n = f"{years * 365.0:.1f}".removesuffix(".0")
+    return f"{n} day" if n == "1" else f"{n} days"
+
+
+def carry_numbers(carry: "chain_iv.MarketCarry") -> str:
+    """The flat carry, rate and dividend yield at the horizon, as the
+    `market_carry` note gives them. The rate is the market's zero rate over
+    the days its discount counts (#853); where those are not the calendar
+    days, the note says so, since rate - carry is then not the yield."""
+    head = f"carry {carry.carry:.4%}, "
+    tail = f"dividend yield of {carry.dividend:.4%}."
+    if carry.counts_calendar_time:
+        return f"{head}rate {carry.rate:.4%}, so a {tail}"
+    counted = (
+        f"The market's discount counts {_days(carry.interest)} of interest, from "
+        "the premium's payment to the exercise's, over "
+        f"{_days(carry.horizon)} to the horizon"
+    )
+    if carry.typed:
+        return (
+            f"{head}typed rate {carry.rate:.4%}, so a pricing yield of "
+            f"{carry.dividend:.4%}, which is not the market's dividend yield. "
+            f"{counted}: the carry and the pricing yield hold that interest, per "
+            "year to the horizon."
+        )
+    if carry.zero_rate is None:
+        return (
+            f"{head}no rate (the market's discount counts no interest to this "
+            "horizon: the premium and the exercise are paid on the same day), "
+            f"{tail}"
+        )
+    return (
+        f"{head}rate {carry.zero_rate:.4%}, {tail} {counted}: the rate is per "
+        "year of the former, the carry and the yield per year of the latter."
+    )
+
+
+def rate_override_message(carry: "chain_iv.MarketCarry") -> str:
+    """The `rate_override` warning: the typed rate against the market's zero
+    rate (#853). The typed rate discounts over the calendar time to each
+    date, which the text says where the market's discount counts other days."""
+    if carry.zero_rate is None:
+        what = (
+            "discount, which counts no interest to this horizon (the premium and "
+            "the exercise are paid on the same day)"
+        )
+    elif carry.counts_calendar_time:
+        what = f"{carry.zero_rate:.4%} for discounting"
+    else:
+        what = (
+            f"{carry.zero_rate:.4%} for discounting, over {_days(carry.horizon)} "
+            f"where the market's discount counts {_days(carry.interest)} of "
+            "interest, so the price differs even at the same rate"
+        )
+    return (
+        f"The typed rate {carry.rate:.4%} replaces the market's {what}; the "
+        "forward stays the market's. Leave the rate empty to price on the "
+        "market's discount."
+    )
+
+
 #: The horizon a market is fitted to when the caller names none (a display,
 #: not a product): one year.
 DEFAULT_HORIZON_YEARS = 1.0
@@ -728,9 +791,7 @@ def _local_vol_market(
                     "simulation on one underlying reads every date's own forward "
                     "and discount, and a closed form the curve's at its expiry. "
                     f"Several underlyings and Hull-White take the flat carry at "
-                    f"{carry.horizon:.2f}y: "
-                    f"carry {carry.carry:.4%}, rate {carry.rate:.4%}, so a "
-                    f"dividend yield of {carry.dividend:.4%}."
+                    f"{carry.horizon:.2f}y: {carry_numbers(carry)}"
                 ),
             }
         )
@@ -770,12 +831,7 @@ def _local_vol_market(
                 {
                     "code": "rate_override",
                     "severity": "warning",
-                    "message": (
-                        f"The typed rate {carry.rate:.4%} replaces the market's "
-                        f"{carry.market_rate:.4%} for discounting; the forward "
-                        "stays the market's. Leave the rate empty to price on the "
-                        "market's discount."
-                    ),
+                    "message": rate_override_message(carry),
                 }
             )
     if snap != valuation_date:

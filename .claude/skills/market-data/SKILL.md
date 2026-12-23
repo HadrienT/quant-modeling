@@ -43,6 +43,12 @@ its own forward and discount, and a closed form on its forward and discount at
 its expiry (WP 32). Several underlyings and Hull-White keep the flat carry at
 the product's maturity (WP 31 L6). An empty `rate` means the market's.
 
+A stored `discount` counts `discount_ttm` years, from the premium's payment to
+the exercise's (data-ingest#111), not always `ttm`; NULL or no column means
+`ttm`, and 0 means no interest at all. The pricers read DF(T) alone, so their
+flat rate stays `-ln DF / T`; a rate **shown** to a user is
+`MarketCarry.zero_rate` (#853), None when there is none.
+
 ## Implied-vol surface: `QM_VOL_SURFACE`
 
 `essvi` (WP 30 E2, E4) in production and, since #762, the code's default; `svi`
