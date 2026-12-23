@@ -3004,6 +3004,20 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
                 ),
             }
         )
+    if fit.n_unpriced:
+        missing = ", ".join(f"{t:.2f}" for t in fit.unpriced_maturities)
+        warnings.append(
+            {
+                "code": "heston_hull_white_unpriced",
+                "severity": "warning",
+                "message": (
+                    f"The Heston-Hull-White fit has no model price for {fit.n_unpriced} "
+                    f"of the {fit.n_quotes} quotes of the {market.ticker} surface "
+                    f"(maturities in years: {missing}). Its implied-vol error leaves "
+                    "them out, so nothing says how far it is from them."
+                ),
+            }
+        )
     hw_params = {**hw_params, "rho": rho_sr, "rho_variance": rho_vr}
     if rates_fit is not None and rates_fit.calibrated:
         rates_source = (

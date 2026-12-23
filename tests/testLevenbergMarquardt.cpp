@@ -5,7 +5,9 @@
 
 #include <atomic>
 #include <cmath>
+#include <iostream>
 #include <limits>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -66,18 +68,21 @@ namespace quantModeling::calibration
             std::vector<Real> upper_bounds() const override { return {5.0}; }
         };
 
-        // ── Toy problem 3: the linear fit with no value past a slope ───────
+        // ── Toy problem 3: the linear fit with no value past a slope, or
+        //    past a sum slope + intercept, or off one intercept ────────────
         struct HalfPlaneFit final : public ObjectiveFunction
         {
             LinearFit fit;
-            Real largest_slope = 0.0;
+            Real largest_slope = std::numeric_limits<Real>::infinity();
+            Real largest_sum = std::numeric_limits<Real>::infinity();
+            std::optional<Real> only_intercept;
 
             std::size_t num_params() const override { return 2; }
             std::size_t num_residuals() const override { return fit.num_residuals(); }
 
             std::vector<Real> residuals(const std::vector<Real> &p) const override
             {
-                if (p[0] > largest_slope)
+                if (p[0] > largest_slope || p[0] + p[1] > largest_sum || p[1] != only_intercept.value_or(p[1]))
                     return std::vector<Real>(num_residuals(), std::numeric_limits<Real>::infinity());
                 return fit.residuals(p);
             }
@@ -166,12 +171,15 @@ namespace quantModeling::calibration
             half.largest_slope = 3.0;
             const auto away = levenberg_marquardt(half, {3.0, 0.0}, s);
             EXPECT_TRUE(away.converged);
+            EXPECT_FALSE(away.met_no_value);
             EXPECT_NEAR(away.params[0], 2.5, 1e-6);
             EXPECT_NEAR(away.params[1], -1.0, 1e-6);
             // The optimum past the edge: the fit improves and stays inside.
             half.largest_slope = 2.0;
             const auto inside = levenberg_marquardt(half, {0.0, 0.0}, s);
             EXPECT_LE(inside.params[0], 2.0);
+            EXPECT_FALSE(inside.converged);
+            EXPECT_TRUE(inside.met_no_value);
             EXPECT_TRUE(std::isfinite(inside.rmse));
             EXPECT_LT(inside.rmse, levenberg_marquardt(half, {0.0, 0.0}, {.max_iterations = 0}).rmse);
             // A start without a value comes back as it is, not converged.
@@ -179,6 +187,52 @@ namespace quantModeling::calibration
             EXPECT_FALSE(lost.converged);
             EXPECT_EQ(lost.params, (std::vector<Real>{4.0, 0.5}));
             EXPECT_TRUE(std::isinf(lost.rmse));
+        }
+    }
+
+    TEST(LevenbergMarquardt, NoConvergenceAtTheEdgeOfARegionWithoutAValue)
+    {
+        // y = 2.5 x - 1 with no value where a + b > 1: every step towards the
+        // optimum is refused until lambda makes it tiny, which step_tol took
+        // for convergence, far from the best point of the edge.
+        HalfPlaneFit fit;
+        for (int i = 0; i < 20; ++i)
+        {
+            fit.fit.x.push_back(0.1 * i);
+            fit.fit.y.push_back(2.5 * fit.fit.x.back() - 1.0);
+        }
+        fit.largest_sum = 1.0;
+        // The best of the edge: b = 1 - a, a line through the residuals.
+        Real xy = 0.0, xx = 0.0;
+        for (std::size_t i = 0; i < fit.fit.x.size(); ++i)
+        {
+            const Real slope = fit.fit.x[i] - 1.0;
+            xy += slope * (fit.fit.y[i] - 1.0);
+            xx += slope * slope;
+        }
+        const Real a = xy / xx;
+        Real sq = 0.0;
+        for (const Real r : fit.fit.residuals({a, 1.0 - a}))
+            sq += r * r;
+        const Real best = std::sqrt(sq / 20.0);
+        for (const bool central : {true, false})
+        {
+            LevenbergMarquardtSettings s;
+            s.central_differences = central;
+            fit.only_intercept.reset();
+            const auto edge = levenberg_marquardt(fit, {0.0, 0.0}, s);
+            std::cout << "[lm] stopped at " << edge.rmse << ", the edge's best is " << best << "\n";
+            EXPECT_GT(edge.rmse, 1.01 * best);
+            EXPECT_FALSE(edge.converged);
+            EXPECT_TRUE(edge.met_no_value);
+            // The multi-start search says so too.
+            EXPECT_FALSE(multi_start_levenberg_marquardt(fit, {{0.0, 0.0}, {0.5, 0.0}}, s).converged);
+            // Both bumps of the intercept refused: the slope alone is fitted,
+            // to its own minimum, and nothing is known of the intercept.
+            fit.only_intercept = 0.0;
+            const auto blind = levenberg_marquardt(fit, {0.0, 0.0}, s);
+            EXPECT_EQ(blind.params[1], 0.0);
+            EXPECT_FALSE(blind.converged);
         }
     }
 

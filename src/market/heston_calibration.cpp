@@ -10,6 +10,7 @@
 #include <future>
 #include <limits>
 #include <map>
+#include <utility>
 
 namespace quantModeling
 {
@@ -99,11 +100,19 @@ namespace quantModeling
     {
         std::vector<Real> out(n_quotes_);
         const bool exact = exact_route();
+        // hhw_exact_cos_prices, except where its series is absurd (#840).
+        const auto exact_calls = [&](const Slice &s)
+        {
+            std::vector<Real> puts = hhw_exact_unfloored_puts(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, cos_, pde_);
+            if (first_put_outside_its_bounds(puts, s.forward, s.strikes, s.ttm, s.discount) < puts.size())
+                return std::vector<Real>(puts.size(), std::numeric_limits<Real>::quiet_NaN());
+            return cos_prices_from_puts(std::move(puts), s.forward, s.strikes, s.discount, true);
+        };
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
                 !rates_ ? heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_)
-                : exact ? hhw_exact_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_, pde_)
+                : exact ? exact_calls(s)
                 : rates_->approximation == HestonHullWhiteApproximation::H2
                     ? h2hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
                 : rates_->approximation == HestonHullWhiteApproximation::H1Linear
@@ -122,6 +131,8 @@ namespace quantModeling
 
     std::vector<Real> HestonSurfaceObjective::residuals(const std::vector<Real> &params) const
     {
+        // An infinite cost, which Levenberg-Marquardt never steps to (#829).
+        const std::vector<Real> no_value(n_quotes_, std::numeric_limits<Real>::infinity());
         std::vector<Real> model;
         try
         {
@@ -129,13 +140,15 @@ namespace quantModeling
         }
         catch (const HestonHullWhiteApproximationRefused &)
         {
-            // No price at this trial point (#829): an infinite cost, which
-            // Levenberg-Marquardt never steps to.
-            return std::vector<Real>(n_quotes_, std::numeric_limits<Real>::infinity());
+            return no_value;
         }
         std::vector<Real> r(n_quotes_);
         for (std::size_t i = 0; i < n_quotes_; ++i)
+        {
+            if (!std::isfinite(model[i]))
+                return no_value;
             r[i] = (model[i] - market_price_[i]) / market_vega_[i];
+        }
         return r;
     }
 
@@ -402,7 +415,7 @@ namespace quantModeling
             std::vector<Real> residuals = exact.residuals(report.params);
             LinearGap gap{report.params, gap_between(residuals, stand_in.residuals(report.params)), {}};
             gap.slope = gap_slope(stand_in, exact_for_slope, report.params, settings.jacobian_threads);
-            // The stand-in may be refused at a bumped point (#829).
+            // Either route may have no price at a bumped point (#829).
             for (const std::vector<Real> &column : gap.slope)
                 for (const Real g : column)
                     if (!std::isfinite(g))
@@ -413,6 +426,8 @@ namespace quantModeling
                 const calibration::CalibrationReport fit =
                     calibration::levenberg_marquardt(CorrectedObjective(stand_in, gap), gap.at, settings);
                 iterations += fit.iterations;
+                if (fit.met_no_value) // held at the edge of the stand-in's region
+                    return false;
                 const std::vector<Real> predicted = gap(fit.params);
                 residuals = exact.residuals(fit.params);
                 std::vector<Real> measured = gap_between(residuals, stand_in.residuals(fit.params));

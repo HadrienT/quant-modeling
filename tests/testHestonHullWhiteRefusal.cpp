@@ -482,6 +482,88 @@ namespace quantModeling
         }
     }
 
+    TEST(HestonHullWhiteRefusal, AFitHeldAtTheEdgeIsNotConverged)
+    {
+        // Exact prices of v0 0.0262, kappa 2.66, theta 0.0427, xi 1.95,
+        // rho -0.66, where H1-linear prices every quote and misses by 4.4 bp.
+        // Its fit is stopped by a refusal at 316 bp, and said "converged".
+        const HullWhiteRatesForEquity rates{0.06795728549031782, 0.01881782621025398, -0.47134843302497997, -0.12407200855254308,
+                                            HestonHullWhiteApproximation::H1Linear};
+        const std::vector<std::pair<double, std::vector<std::pair<double, double>>>> surface = {
+            {0.25, {{88.1313728619, 0.228808175642}, {92.0755201748, 0.193651515493}, {96.1961800906, 0.154198806013}, {100.501252086, 0.111122318142}, {104.998989163, 0.0983431321280}, {109.698013670, 0.117536437672}}},
+            {0.5, {{83.1619199966, 0.234714531486}, {88.7286730486, 0.198096395144}, {94.6680574628, 0.157362133431}, {101.005016708, 0.113052719821}, {107.766163938, 0.0989285163087}, {114.979893756, 0.118353856900}}},
+            {1.0, {{76.4711320388, 0.241936967326}, {84.1834996388, 0.205276910869}, {92.6736851213, 0.164705792215}, {102.020134003, 0.120772721629}, {112.309203290, 0.102214842115}, {123.635959381, 0.118721930338}}},
+            {2.0, {{68.2393628986, 0.246691963254}, {78.5501891955, 0.211783521874}, {90.4189599749, 0.173387948243}, {104.081077419, 0.132304575244}, {119.807512492, 0.108456918946}, {137.910179310, 0.117997752625}}},
+            {5.0, {{55.8338850942, 0.245735460047}, {70.1038250765, 0.215937294017}, {88.0208547564, 0.183876876603}, {110.517091808, 0.151224913222}, {138.762883130, 0.126719829489}, {174.227691118, 0.120580166825}}},
+        };
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const auto &[T, slice] : surface)
+            for (const auto &[K, iv] : slice)
+                quotes.push_back({K, T, iv, 1.0});
+        const HestonSurfaceObjective objective(quotes, 100.0, 0.03, 0.01, {}, rates);
+        for (const double e : objective.implied_vol_errors({0.026232056434942298, 2.6621159969164605, 0.04267546367591421, 1.9534675571227917, -0.6597857430156383}))
+            EXPECT_LT(std::fabs(e), 0.01);
+        const HestonCalibration fit = calibrate_heston_hull_white(quotes, 100.0, 0.03, 0.01, rates);
+        std::cout << "[hhw] held at the edge: iv_rmse " << 1e4 * fit.iv_rmse << " bp, converged " << fit.report.converged << "\n";
+        EXPECT_TRUE(!fit.report.converged || 1e4 * fit.iv_rmse < 10.0);
+    }
+
+    TEST(HestonHullWhiteRefusal, AnAbsurdExactPriceIsNoValue)
+    {
+        // Issue 840: at T = 2 the last terms of the exact route's series
+        // grow. The calibration takes such a maturity for unpriced.
+        const HestonParams h{0.04, 1.5, 0.05, 0.6, -0.7};
+        const HullWhiteRatesForEquity rates{1.0, 0.025, -0.4, 0.0};
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double T : {1.0, 2.0})
+            for (const double K : {80.0, 100.0, 120.0})
+                quotes.push_back({K, T, 0.2, 1.0});
+        const HestonSurfaceObjective objective(quotes, kSpot, kRate, kDividend, {}, rates);
+        const std::vector<double> errors = objective.implied_vol_errors(h);
+        const std::vector<double> residuals = objective.residuals(HestonSurfaceObjective::pack(h));
+        const double F = kSpot * std::exp(2.0 * (kRate - kDividend)), P = std::exp(-2.0 * kRate);
+        const std::vector<double> calls = hhw_exact_cos_prices(F, {80.0, 100.0, 120.0}, 2.0, P, h, rates, true);
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            EXPECT_TRUE(std::isfinite(errors[i])) << quotes[i].strike;
+            EXPECT_TRUE(std::isnan(errors[3 + i])) << quotes[3 + i].strike;
+            // Until issue 840 is fixed; then this test needs another point.
+            EXPECT_FALSE(calls[i] > 0.0 && calls[i] < P * F) << calls[i];
+        }
+        for (const double r : residuals)
+            EXPECT_TRUE(std::isinf(r));
+        // Without the absurd maturity the point has a value.
+        quotes.resize(3);
+        for (const double r : HestonSurfaceObjective(quotes, kSpot, kRate, kDividend, {}, rates).residuals(HestonSurfaceObjective::pack(h)))
+            EXPECT_TRUE(std::isfinite(r));
+    }
+
+    TEST(HestonHullWhiteRefusal, ASteepEquitySmileIsFittedOrNotConverged)
+    {
+        // An SVI smile (a 0.005, b 0.16, rho -0.75, sigma 0.08) at
+        // rho_{S,r} = -0.4, on the site's default route. The exact route is
+        // absurd next to its fits (issue 840): the first start came back
+        // "converged" at 385 bp.
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double T : {0.1, 0.25, 0.5, 1.0, 2.0})
+        {
+            const auto variance = [T](double k)
+            {
+                const double x = k * std::sqrt(0.5 / T);
+                return 0.005 + 0.16 * (-0.75 * x + std::sqrt(x * x + 0.0064));
+            };
+            for (const double z : {-2.0, -1.0, 0.0, 1.0})
+            {
+                const double k = z * std::sqrt(variance(0.0) * T);
+                quotes.push_back({kSpot * std::exp(0.03 * T + k), T, std::sqrt(variance(k)), 1.0});
+            }
+        }
+        const HestonCalibration fit = calibrate_heston_hull_white(quotes, kSpot, 0.03, 0.0, {0.03, 0.01, -0.4, 0.0});
+        std::cout << "[hhw] steep smile: iv_rmse " << 1e4 * fit.iv_rmse << " bp, " << fit.n_unpriced << " unpriced, converged "
+                  << fit.report.converged << ", " << fit.report.wall_time_seconds << " s\n";
+        EXPECT_TRUE(!fit.report.converged || (fit.n_unpriced == 0 && 1e4 * fit.iv_rmse < 100.0));
+    }
+
     TEST(HestonHullWhiteRefusal, ACalibrationWithoutAnyPriceSaysWhy)
     {
         // 10 % of vol against 4.5 % a year of rate vol at rho_{S,r} = -0.6:

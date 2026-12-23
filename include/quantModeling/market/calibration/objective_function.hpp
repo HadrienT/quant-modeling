@@ -30,7 +30,7 @@ namespace quantModeling::calibration
 
         /// Infinite where `params` have no value (an infeasible point):
         /// Levenberg-Marquardt never steps there, takes the slope from the
-        /// other side, and returns such a start unconverged.
+        /// other side, and reports no convergence next to one.
         virtual std::vector<Real> residuals(const std::vector<Real> &params) const = 0;
 
         /// Per-residual weight. Uniform by default.

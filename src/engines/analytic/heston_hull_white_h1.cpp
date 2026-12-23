@@ -45,10 +45,6 @@ namespace quantModeling
             }
         }
 
-        /// What a transform that is no characteristic function may cost a
-        /// price: the price of this much implied vol at the money.
-        constexpr Real kGuardVol = 1e-4;
-
         /**
          * cos_prices for an affine approximation, or a refusal (issue 829).
          * cos_grid's number of terms and the floor at the intrinsic value both
@@ -56,7 +52,8 @@ namespace quantModeling
          * not be one (h1hw_cos_prices' comment). A put's cosine coefficients
          * are at most 4 / ((b - a) u^2), so that terms of modulus m(u) move a
          * price by at most (4 / pi) int m / u^2 du, in units of strike x
-         * discount factor. Of the terms cos_prices sums, with that bound:
+         * discount factor. Of the terms cos_prices sums, with that bound and
+         * tol = 1 bp of implied vol at the money:
          * - while the ones that have grown back above the smallest modulus met
          *   weigh less than tol, by their excess, the price is cos_prices' own;
          * - past tol the series stops at that smallest modulus, the turn, if
@@ -80,12 +77,12 @@ namespace quantModeling
                   << " sqrt(v) does not vanish with v, so that (ln F, v) has no covariance matrix near v = 0 (T = " << ttm
                   << ", xi = " << h.xi << ", 2 kappa theta / xi^2 = " << 2.0 * h.kappa * h.theta / (h.xi * h.xi)
                   << ", rho_{S,r} - rho_{S,v} rho_{v,r} = " << r.rho_spot - h.rho * r.rho_variance
-                  << ", sigma_r = " << r.sigma << "). hhw_exact_cos_prices (hull_white_approximation = 'exact') prices the"
-                  << " model itself.";
+                  << ", sigma_r = " << r.sigma << "). The exact route (hhw_exact_cos_prices, hull_white_approximation ="
+                  << " 'exact') prices the model itself, but its last terms can grow in the same way: check its prices too"
+                  << " until issue 840 is fixed.";
                 throw HestonHullWhiteApproximationRefused(m.str());
             };
-            // At the money vega is strike x discount factor x sqrt(T / (2 pi)).
-            const Real tol = kGuardVol * std::sqrt(ttm / (2.0 * std::numbers::pi_v<Real>));
+            const Real tol = one_bp_at_the_money(ttm);
 
             COSGrid grid = cos_grid(phi_of, settings);
             if (!std::isfinite(grid.half_width))
@@ -122,17 +119,12 @@ namespace quantModeling
             }
 
             const std::vector<Real> puts = cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
-            for (std::size_t j = 0; j < strikes.size(); ++j)
+            if (const std::size_t j = first_put_outside_its_bounds(puts, forward, strikes, ttm, discount_factor); j < puts.size())
             {
-                const Real unit = discount_factor * strikes[j];
-                if (!(puts[j] >= discount_factor * std::max(strikes[j] - forward, Real(0.0)) - tol * unit &&
-                      puts[j] <= (1.0 + tol) * unit))
-                {
-                    std::ostringstream what;
-                    what << "the put of strike " << strikes[j] << " (forward " << forward << ") is worth " << puts[j]
-                         << ", outside its no-arbitrage bounds";
-                    refuse(what.str());
-                }
+                std::ostringstream what;
+                what << "the put of strike " << strikes[j] << " (forward " << forward << ") is worth " << puts[j]
+                     << ", outside its no-arbitrage bounds";
+                refuse(what.str());
             }
             return cos_prices_from_puts(puts, forward, strikes, discount_factor, is_call);
         }

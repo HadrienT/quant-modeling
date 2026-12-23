@@ -133,6 +133,52 @@ def test_a_fit_that_did_not_converge_says_so(store, monkeypatch):
     assert "before converging" in warning.message
 
 
+def test_a_maturity_without_a_model_price_is_named(store, monkeypatch):
+    # An absurd exact price (issue 840) leaves its maturity out of the error.
+    qm = heston_hull_white.qm
+    real = qm.calibrate_heston
+    missing = []
+
+    def calibrate(strikes, ttms, vols, *args, **kw):
+        fit = dict(real(strikes, ttms, vols, *args, **kw))
+        last = max(ttms)
+        missing[:] = [
+            math.nan if t == last else e for t, e in zip(ttms, fit["iv_errors"])
+        ]
+        n = sum(math.isnan(e) for e in missing)
+        return {**fit, "iv_errors": missing, "n_unpriced": n}
+
+    assert "heston_hull_white_unpriced" not in _codes(
+        pricing_service.price_script(_req())
+    )
+    heston_hull_white._cache.clear()
+    monkeypatch.setattr(qm, "calibrate_heston", calibrate)
+    warning = _codes(pricing_service.price_script(_req()))["heston_hull_white_unpriced"]
+    n = sum(math.isnan(e) for e in missing)
+    assert 0 < n < len(missing)
+    assert warning.severity == "warning"
+    assert f"no model price for {n} of the {len(missing)} quotes" in warning.message
+    assert "maturities in years: " in warning.message
+
+
+def test_a_fit_without_any_model_price_is_refused(store, monkeypatch):
+    qm = heston_hull_white.qm
+    real = qm.calibrate_heston
+
+    def calibrate(*args, **kw):
+        fit = dict(real(*args, **kw))
+        return {
+            **fit,
+            "iv_rmse": math.nan,
+            "iv_errors": [math.nan] * fit["n_quotes"],
+            "n_unpriced": fit["n_quotes"],
+        }
+
+    monkeypatch.setattr(qm, "calibrate_heston", calibrate)
+    with pytest.raises(ValueError, match="no price at, for any quote"):
+        pricing_service.price_script(_req())
+
+
 def test_the_historical_correlation_is_the_default(store, monkeypatch):
     seen = []
     monkeypatch.setattr(xva_equity, "_correlation", _history(-0.27, -0.4, -0.13, seen))

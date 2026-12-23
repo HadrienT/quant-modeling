@@ -41,6 +41,12 @@ namespace quantModeling::calibration
         Real worst_residual = 0.0; ///< max |residual|, unweighted
         bool converged = false;
         double wall_time_seconds = 0.0;
+        /// The last iteration met a point the objective has no value at
+        /// (objective_function.hpp), as a trial step or a finite-difference
+        /// bump. The fit may be held at the edge of that region, where a step
+        /// is small because the longer ones were refused: `converged` is then
+        /// false, whatever the step and the cost say (#829).
+        bool met_no_value = false;
     };
 
     /**

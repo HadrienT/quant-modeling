@@ -315,6 +315,15 @@ namespace quantModeling
                                            const HullWhiteRatesForEquity &rates, bool is_call,
                                            const HestonCOSSettings &settings, const HestonHullWhitePdeSettings &pde)
     {
+        return cos_prices_from_puts(hhw_exact_unfloored_puts(forward, strikes, ttm, discount_factor, heston, rates, settings, pde),
+                                    forward, strikes, discount_factor, is_call);
+    }
+
+    std::vector<Real> hhw_exact_unfloored_puts(Real forward, const std::vector<Real> &strikes, Real ttm,
+                                               Real discount_factor, const HestonParams &heston,
+                                               const HullWhiteRatesForEquity &rates, const HestonCOSSettings &settings,
+                                               const HestonHullWhitePdeSettings &pde)
+    {
         const H1LinearHWCharacteristicFunction linear(heston, rates, ttm);
         const COSGrid grid = cos_grid([&linear](Real u)
                                       { return linear(u); }, settings);
@@ -341,7 +350,7 @@ namespace quantModeling
         }
         for (; k < grid.n_terms; ++k)
             phi[k] = linear(grid.omega(k));
-        return cos_prices(grid, phi, forward, strikes, discount_factor, is_call);
+        return cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
     }
 
 } // namespace quantModeling

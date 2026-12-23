@@ -53,17 +53,19 @@ namespace quantModeling::calibration
 
         /// Finite-difference Jacobian (residuals x params), unweighted:
         /// central, or forward from the current residuals r0 (half the
-        /// objective calls; backward at an upper bound).
+        /// objective calls; backward at an upper bound). `no_value` is set
+        /// when a bump has none.
         Eigen::MatrixXd numerical_jacobian(const ObjectiveFunction &objective,
                                            const std::vector<Real> &params,
                                            const std::vector<Real> &r0,
                                            const std::vector<Real> &lower,
                                            const std::vector<Real> &upper,
-                                           Real fd_step, bool central, std::size_t threads)
+                                           Real fd_step, bool central, std::size_t threads, bool &no_value)
         {
             const auto m = static_cast<Eigen::Index>(objective.num_residuals());
             const auto n = static_cast<Eigen::Index>(objective.num_params());
             Eigen::MatrixXd J(m, n);
+            std::vector<char> refused(params.size(), 0);
 
             const auto column = [&](Eigen::Index j)
             {
@@ -80,7 +82,10 @@ namespace quantModeling::calibration
                         return {params[jj], r0};
                     std::vector<Real> r = objective.residuals(p);
                     if (!all_finite(r))
+                    {
+                        refused[jj] = 1;
                         return {params[jj], r0};
+                    }
                     return {p[jj], std::move(r)};
                 };
                 const auto [up, r_up] = moved(h);
@@ -98,6 +103,7 @@ namespace quantModeling::calibration
             {
                 for (Eigen::Index j = 0; j < n; ++j)
                     column(j);
+                no_value = std::find(refused.begin(), refused.end(), 1) != refused.end();
                 return J;
             }
             // Columns in batches of `threads`, each writing its own column.
@@ -111,6 +117,7 @@ namespace quantModeling::calibration
                 for (auto &f : batch)
                     f.get();
             }
+            no_value = std::find(refused.begin(), refused.end(), 1) != refused.end();
             return J;
         }
 
@@ -191,6 +198,7 @@ namespace quantModeling::calibration
 
         Real lambda = settings.initial_lambda;
         bool converged = false;
+        bool no_value = !std::isfinite(cost); // met by the current iteration
         std::size_t iterations_done = 0;
 
         // A start the objective cannot value has no slope to follow: it is
@@ -198,6 +206,7 @@ namespace quantModeling::calibration
         for (std::size_t iter = 0; std::isfinite(cost) && iter < settings.max_iterations; ++iter)
         {
             ++iterations_done;
+            no_value = false;
 
             Eigen::MatrixXd J;
             if (const std::vector<Real> analytic = objective.jacobian(params); !analytic.empty())
@@ -210,7 +219,7 @@ namespace quantModeling::calibration
             }
             else
                 J = numerical_jacobian(objective, params, r, lower, upper, settings.fd_step,
-                                       settings.central_differences, settings.jacobian_threads);
+                                       settings.central_differences, settings.jacobian_threads, no_value);
 
             Eigen::VectorXd rw(static_cast<Eigen::Index>(m));
             Eigen::MatrixXd Jw = J;
@@ -239,7 +248,7 @@ namespace quantModeling::calibration
             }
             if (projected_gradient < settings.gradient_tol)
             {
-                converged = true;
+                converged = !no_value;
                 break;
             }
 
@@ -247,7 +256,7 @@ namespace quantModeling::calibration
             for (Eigen::Index j = 0; j < diag.size(); ++j)
                 diag(j) = std::max(diag(j), Real(1e-15));
 
-            bool step_accepted = false;
+            bool step_accepted = false, settled = false;
             for (std::size_t retry = 0; retry < settings.max_lambda_retries && !step_accepted; ++retry)
             {
                 Eigen::MatrixXd augmented = JTJ;
@@ -261,6 +270,7 @@ namespace quantModeling::calibration
 
                 const std::vector<Real> r_candidate = objective.residuals(candidate);
                 const Real candidate_cost = weighted_cost(r_candidate, w);
+                no_value = no_value || !std::isfinite(candidate_cost);
 
                 if (candidate_cost < cost)
                 {
@@ -274,7 +284,7 @@ namespace quantModeling::calibration
 
                     const Real params_inf = std::max(Real(1.0), max_abs(params));
                     if (step_inf < settings.step_tol * params_inf || rel_decrease < settings.cost_tol)
-                        converged = true;
+                        settled = true;
                 }
                 else
                 {
@@ -282,7 +292,9 @@ namespace quantModeling::calibration
                 }
             }
 
-            if (!step_accepted || converged)
+            // A step made small by the refusal of longer ones is no optimum.
+            converged = settled && !no_value;
+            if (!step_accepted || settled)
                 break;
         }
 
@@ -290,6 +302,7 @@ namespace quantModeling::calibration
         report.params = params;
         report.iterations = iterations_done;
         report.converged = converged;
+        report.met_no_value = no_value;
 
         Real sum_sq = 0.0;
         Real worst = 0.0;

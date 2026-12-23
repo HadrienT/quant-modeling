@@ -175,6 +175,25 @@ namespace quantModeling
         return puts;
     }
 
+    Real one_bp_at_the_money(Real ttm)
+    {
+        return 1e-4 * std::sqrt(ttm / (2.0 * std::numbers::pi_v<Real>));
+    }
+
+    std::size_t first_put_outside_its_bounds(const std::vector<Real> &puts, Real forward, const std::vector<Real> &strikes,
+                                             Real ttm, Real discount_factor)
+    {
+        const Real margin = one_bp_at_the_money(ttm);
+        for (std::size_t j = 0; j < puts.size(); ++j)
+        {
+            const Real unit = discount_factor * strikes[j];
+            if (!(puts[j] >= discount_factor * std::max(strikes[j] - forward, Real(0.0)) - margin * unit &&
+                  puts[j] <= (1.0 + margin) * unit))
+                return j;
+        }
+        return puts.size();
+    }
+
     std::vector<Real> cos_prices_from_puts(std::vector<Real> puts, Real forward, const std::vector<Real> &strikes,
                                            Real discount_factor, bool is_call)
     {

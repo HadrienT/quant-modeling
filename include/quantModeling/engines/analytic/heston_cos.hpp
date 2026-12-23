@@ -133,6 +133,13 @@ namespace quantModeling
     /// characteristic function (issue 829):
     std::vector<Real> cos_unfloored_puts(const COSGrid &grid, const std::vector<std::complex<Real>> &phi, Real forward,
                                          const std::vector<Real> &strikes, Real discount_factor);
+    /// the price of 1 bp of implied vol at the money, 1e-4 sqrt(T / (2 pi)),
+    /// in units of strike x discount factor;
+    Real one_bp_at_the_money(Real ttm);
+    /// the first put outside its no-arbitrage bounds, DF (K - F)^+ and DF K, by
+    /// more than one_bp_at_the_money, or puts.size(). The floor below hides it;
+    std::size_t first_put_outside_its_bounds(const std::vector<Real> &puts, Real forward, const std::vector<Real> &strikes,
+                                             Real ttm, Real discount_factor);
     /// and the prices asked for, by put-call parity, floored at the intrinsic value.
     std::vector<Real> cos_prices_from_puts(std::vector<Real> puts, Real forward, const std::vector<Real> &strikes,
                                            Real discount_factor, bool is_call);
