@@ -1340,13 +1340,13 @@ no approximation, in bp of vol at the money:
 - Under xi = 0.05, 16 of 16,000 wide sets were NaN: 8 have a price, 8 are refused.
 
 **Calibration.** On the 15 site-like surfaces of "§ #829" every quote has a price and every fit converges: 27 to 75 bp,
-2.9 to 20.9 s on two cores (seven had 8 or 16 of 40 quotes unpriced). So do the 48 random surfaces, in 18.2 s at most
+1.8 to 15.2 s on two cores (seven had 8 or 16 of 40 quotes unpriced). So do the 48 random surfaces, in 17.9 s at most
 (six had not converged). The quiet surfaces (6 to 8 % of vol, rho_{S,r} -0.6 to -0.8), refused or stopped before, fit
-to 11 to 16 bp, but two of the four take 34 and 37 s, more than the 20 s a pricing may.
+to 11 to 16 bp, but two of the four take 30 s, more than the 20 s a pricing may.
 
-The refusal of a starting guess has no false case left on the default route: of 42 surfaces priced by the model at a
-start's parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to 30 %), 41 come back at 0.00 bp, in up to
-90 s. The last one converges to another minimum, 19 bp away, after 116 s.
+The refusal of a starting guess never fired on the default route: of 38 surfaces priced by the model at a start's
+parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to 30 %), 37 come back at 0.00 bp. Six took 50 to
+181 s. The last one stops at its iteration cap after 192 s, 7 bp away, and says so.
 
 **The guard on puts outside their bounds** in the calibration never fired in these fits. It stays: over the
 calibration's whole box 16 of 12,000 random sets still trip it, from the PDE's grid at xi under 0.2 with rho_{S,r} near
