@@ -84,9 +84,9 @@ namespace quantModeling
     // ── Duration, convexity and DV01 (#822) ─────────────────────────────────
     //
     // The library's units: the rate is continuous; the four numbers are at the
-    // bond's own yield y, the one that gives the price back, compounded as
-    // often as the coupon is paid (once a year for a zero coupon). At a flat
-    // rate 1 + y / f = e^{r / f}; on a curve y is solved from the price (#831).
+    // bond's own yield y, the one that gives the price back, compounded
+    // coupon_frequency times a year (once for a zero coupon). At a flat rate
+    // 1 + y / f = e^{r / f}; on a curve y is solved from the price (#831).
     // The convexity is P'' / P, in years squared, with no factor 1/2; the DV01
     // is the money lost when y rises by one basis point.
 
@@ -432,6 +432,11 @@ namespace quantModeling
             return flows;
         }
 
+        bool says(const std::string &message, const char *part)
+        {
+            return message.find(part) != std::string::npos;
+        }
+
         Real value_at(const std::vector<BondFlow> &flows, Real z)
         {
             long double out = 0.0L;
@@ -493,13 +498,11 @@ namespace quantModeling
             {
                 return "solved: " + std::to_string(continuous_yield(flows, price));
             }
-            catch (const InvalidInput &e)
+            catch (const NoBondYield &e)
             {
                 return e.what();
             }
         };
-        const auto says = [](const std::string &message, const char *part)
-        { return message.find(part) != std::string::npos; };
 
         // -0.6, -0.6, 0.4 at 1, 2, 3 years: worth -0.5 at two rates...
         const std::vector<BondFlow> flows{{1.0, -0.6}, {2.0, -0.6}, {3.0, 0.4}};
@@ -512,12 +515,54 @@ namespace quantModeling
         const std::vector<BondFlow> plain{{1.0, 0.05}, {2.0, 1.05}};
         EXPECT_PRED2(says, refusal(plain, -0.5), "change sign 0 times");
         EXPECT_PRED2(says, refusal({}, 1.0), "change sign 0 times");
-        // A price of zero has no duration; one that is not a number, nothing.
-        for (const Real price : {0.0, std::nan(""), std::numeric_limits<Real>::infinity()})
-            EXPECT_PRED2(says, refusal(plain, price), "the price is") << price;
+        // A price of zero has no duration, one that is not a number nothing; one
+        // under 2.2e-308 has lost digits: 5e-324 is the price at any rate that
+        // rounds to it.
+        for (const Real price : {0.0, std::nan(""), std::numeric_limits<Real>::infinity(), 1e-310, 5e-324})
+            EXPECT_PRED2(says, refusal(plain, price), "the price per unit of notional is") << price;
+        // A payment today is worth itself at every rate.
+        EXPECT_PRED2(says, refusal({{0.0, 1.0}}, 1.0), "not after today");
+        EXPECT_PRED2(says, refusal({{-1.0, 1.0}}, 0.9), "not after today");
+        EXPECT_PRED2(says, refusal({{std::nan(""), 1.0}}, 0.9), "not after today");
         // Two payments that all but cancel: the price is their rounding.
         EXPECT_PRED2(says, refusal({{1.0, -1.0}, {1.0 + 1e-9, 1.0}}, 1e-16), "cancel too much");
+        // The smallest price with 53 bits and a payment in 1e-17 years: t x
+        // price is under the smallest double, the rate is not.
+        const Real z = continuous_yield({{1e-17, 1.0}}, 1e-307);
+        EXPECT_NEAR(z * 1e-17 / -std::log(1e-307), 1.0, 1e-14);
+
+        // A frequency of 0 is a wrong call, not a bond without a yield.
+        PricingResult out;
         EXPECT_THROW(bond_analytics_at_own_yield({{1.0, 1.0}}, 0.9, 0, 1.0), InvalidInput);
+        EXPECT_THROW(add_bond_analytics(out, {{1.0, 1.0}}, 0.9, 0, 1.0), InvalidInput);
+    }
+
+    // The price is right when its yield does not exist: it is returned, the
+    // four numbers are empty, and the diagnostics say why.
+    TEST(BondAnalytics, APriceWithoutAYieldIsReturnedWithoutThem)
+    {
+        const auto expect_none = [](const BondCase &b, Real npv, const char *why)
+        {
+            const PricingResult res = price_bond(b);
+            EXPECT_EQ(res.npv, npv) << b.tag();
+            const BondAnalytics &a = res.bond_analytics;
+            EXPECT_FALSE(a.macaulay_duration || a.modified_duration || a.convexity || a.dv01) << b.tag();
+            EXPECT_PRED2(says, res.diagnostics, "no duration, convexity or DV01") << b.tag();
+            EXPECT_PRED2(says, res.diagnostics, why) << b.tag();
+        };
+        for (const bool zero : {true, false})
+        {
+            // e^{-900} is 0 in double precision
+            expect_none({zero, 30.0, 30.0, 0.0, 1}, 0.0, "the price per unit of notional is 0");
+            // e^{-744.25} is 1 % of rounding: these numbers were NaN
+            expect_none({zero, 0.25, 2977.0, 0.0, 1}, 100.0 * std::exp(-0.25 * 2977.0), "the price per unit of notional is");
+            // 1 + y = e^{-50000} is 0: the modified duration has no double
+            expect_none({zero, 0.01, -5e4, 0.0, 1}, 100.0 * std::exp(500.0), "does not fit in a double");
+        }
+        // An ordinary bond has the four, and no such sentence.
+        const PricingResult res = price_bond({false, 5.0, 0.03, 0.04, 2});
+        EXPECT_TRUE(res.bond_analytics.dv01.has_value());
+        EXPECT_FALSE(says(res.diagnostics, "no duration"));
     }
 
 } // namespace quantModeling

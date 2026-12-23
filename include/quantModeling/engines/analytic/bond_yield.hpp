@@ -9,11 +9,18 @@
 namespace quantModeling
 {
 
-    /// A payment of a bond, per unit of its notional.
+    /// A payment of a bond, per unit of its notional, at a time t > 0.
     struct BondFlow
     {
         Time t;
         Real amount;
+    };
+
+    /// No single yield gives the price back, so there is no duration,
+    /// convexity or DV01 either. The price itself may be right.
+    struct NoBondYield : InvalidInput
+    {
+        using InvalidInput::InvalidInput;
     };
 
     /**
@@ -31,11 +38,13 @@ namespace quantModeling
      * case. A negative coupon is while the price keeps the sign of the last
      * payment; past that, two yields or none give the price back.
      *
-     * The yield returned gives the price back to better than 1e-12 relative.
+     * The yield returned is finite and gives the price back to better than
+     * 1e-12 relative.
      *
-     * @throws InvalidInput when the price is zero or not finite, when the
-     *         yield is not unique, or when the flows cancel so much that no
-     *         rate gives the price back to 1e-12.
+     * @throws NoBondYield when a payment is not at a t > 0; when the price is
+     *         zero, too small to have a double's 53 bits, or not finite; when
+     *         the yield is not unique; or when the flows cancel so much that
+     *         no rate gives the price back to 1e-12.
      */
     Real continuous_yield(const std::vector<BondFlow> &flows, Real price);
 
@@ -48,17 +57,27 @@ namespace quantModeling
      *   modified duration  D* = D / (1 + y / f) = -(dP / dy) / P
      *   convexity          Σ t (t + 1 / f) · amount · e^{-z t} / (price · (1 + y / f)²)
      *                         = (d²P / dy²) / P
-     *   DV01               D* · price · notional · 1e-4
      * (Hull 11e, section 4.10, equations 4.8 and 4.13, and section 4.11; the
      * convexity there is to z, here to y.) Every flow is discounted at the
      * yield, not at a zero rate of its own (section 4.10 says so of the
      * duration), whatever curve or model gave the price.
      *
+     * The DV01 is D* · price · notional · 1e-4: what a long bond loses, a
+     * positive number, when its own yield y rises by one basis point. Hull's
+     * is another number, "the price change from a 1-basis-point increase in
+     * all rates" (section 4.10): a move of the curve, negative for a long bond.
+     *
      * @param price per unit of notional, like the flows.
-     * @throws InvalidInput as continuous_yield, and for a frequency below 1.
+     * @throws NoBondYield as continuous_yield, and when one of the four numbers
+     *         does not fit in a double; InvalidInput for a frequency below 1.
      */
     BondAnalytics bond_analytics_at_own_yield(const std::vector<BondFlow> &flows, Real price, int frequency,
                                               Real notional);
+
+    /// Fills out.bond_analytics with those numbers. A bond without a yield
+    /// keeps its price: the four fields stay empty and out.diagnostics says why.
+    void add_bond_analytics(PricingResult &out, const std::vector<BondFlow> &flows, Real price, int frequency,
+                            Real notional);
 
 } // namespace quantModeling
 

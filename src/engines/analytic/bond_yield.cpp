@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <limits>
+#include <sstream>
 #include <string>
 
 namespace quantModeling
@@ -11,9 +12,15 @@ namespace quantModeling
     {
         void check_one_yield(const std::vector<BondFlow> &flows, Real price)
         {
-            if (!std::isfinite(price) || price == 0.0)
-                throw InvalidInput("Bond yield: the price is " + std::to_string(price) +
-                                   ", so the bond has no yield, duration or convexity");
+            if (!std::isnormal(price)) // a subnormal price has lost digits the yield needs
+            {
+                std::ostringstream message;
+                message << "the price per unit of notional is " << price << ", so the bond has no yield";
+                throw NoBondYield(message.str());
+            }
+            for (const BondFlow &flow : flows)
+                if (!(flow.t > 0.0))
+                    throw NoBondYield("a payment is not after today");
             int changes = 0;
             bool positive = price < 0.0; // the sign of -price
             for (const BondFlow &flow : flows)
@@ -23,9 +30,9 @@ namespace quantModeling
                     ++changes;
                 }
             if (changes != 1)
-                throw InvalidInput("Bond yield: the price and the flows change sign " + std::to_string(changes) +
-                                   " times, not once, so no yield or several give this price back (is the coupon "
-                                   "rate very negative?); the durations, the convexity and the DV01 are to that yield");
+                throw NoBondYield("the price and the flows change sign " + std::to_string(changes) +
+                                  " times, not once, so no yield or several give the price back (is the coupon rate "
+                                  "very negative?)");
         }
     } // namespace
 
@@ -58,7 +65,7 @@ namespace quantModeling
             const Real gap = std::log(value / price); // NaN when the value has the other sign: z too high
             const Real newton = z + gap * value / moment;
             if (std::abs(gap) <= tolerance)
-                return newton; // quadratic: what is left of the gap is rounding
+                return std::isfinite(newton) ? newton : z; // quadratic: what is left of the gap is rounding
             (gap > 0.0 ? low : high) = z;
 
             Real next = newton;
@@ -72,8 +79,7 @@ namespace quantModeling
                     stride *= 2.0;
                 }
                 if (!(next > low && next < high))
-                    throw InvalidInput("Bond yield: the flows cancel too much for a yield to give the price back "
-                                       "to 1e-12");
+                    throw NoBondYield("the flows cancel too much for a yield to give the price back to 1e-12");
             }
             last_gap = std::abs(gap);
             z = next;
@@ -104,8 +110,24 @@ namespace quantModeling
         out.macaulay_duration = first / value;
         out.modified_duration = *out.macaulay_duration / growth;
         out.convexity = second / (value * growth * growth);
-        out.dv01 = *out.modified_duration * price * notional * 0.0001;
+        out.dv01 = *out.modified_duration * price * 0.0001 * notional;
+        for (const auto &number : {out.macaulay_duration, out.modified_duration, out.convexity, out.dv01})
+            if (!std::isfinite(*number))
+                throw NoBondYield("a duration, the convexity or the DV01 at the bond's yield does not fit in a double");
         return out;
+    }
+
+    void add_bond_analytics(PricingResult &out, const std::vector<BondFlow> &flows, Real price, int frequency,
+                            Real notional)
+    {
+        try
+        {
+            out.bond_analytics = bond_analytics_at_own_yield(flows, price, frequency, notional);
+        }
+        catch (const NoBondYield &reason)
+        {
+            out.diagnostics += std::string("; no duration, convexity or DV01: ") + reason.what();
+        }
     }
 
 } // namespace quantModeling

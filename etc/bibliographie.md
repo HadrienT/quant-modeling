@@ -141,6 +141,7 @@ Reprise exacte des `references` de `web/src/shared/products/docs.ts`.
 | Vasicek, « An Equilibrium Characterization of the Term Structure », *JFE* 5(2), 177–188, 1977 | `models/rates/vasicek*.hpp` |
 | Cox, Ingersoll & Ross, « A Theory of the Term Structure of Interest Rates », *Econometrica* 53(2), 385–407, 1985 | `models/rates/cir.hpp` |
 | Hull & White, « Pricing Interest-Rate-Derivative Securities », *RFS* 3(4), 573–592, 1990 | `models/rates/hull_white*.hpp`, `market/hull_white_calibration.hpp` |
+| Hull (2021), sections 4.6, 4.10 and 4.11: bond yield, duration, modified duration, convexity | `engines/analytic/bond_yield.hpp`, `analytic/bonds.cpp`, `analytic/short_rate.cpp` |
 | Jamshidian, « An Exact Bond Option Formula », *Journal of Finance* 44(1), 205–209, 1989 | `engines/analytic/hull_white_swaption.hpp`, options sur zéro-coupon |
 | Mercurio, « Interest Rates and The Credit Crunch: New Formulas and Market Models », Bloomberg Portfolio Research Paper, 2009 | Spread multiplicatif vers la courbe de projection |
 | Ametrano & Bianchetti, « Everything You Always Wanted to Know About Multiple Interest Rate Curve Bootstrapping but Were Afraid to Ask », SSRN, 2013 | `market/multi_curve_bootstrap.hpp` |

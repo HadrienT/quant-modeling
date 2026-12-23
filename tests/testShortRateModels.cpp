@@ -498,14 +498,39 @@ TEST(ShortRateAnalyticEngine, WithoutVolatilityAFlatRateGivesTheFlatEnginesNumbe
 }
 
 // Coupons so negative that the bond is worth less than nothing: two yields give
-// that price back, or none, so there is no duration to report (#831).
-TEST(ShortRateAnalyticEngine, ABondWithoutOneYieldIsRefused)
+// that price back, or none, so there is no duration to report (#831). The price
+// is right all the same: it is returned, and the diagnostics say what is missing.
+TEST(ShortRateAnalyticEngine, ABondWithoutOneYieldKeepsItsPrice)
+{
+    const std::shared_ptr<const IShortRateModel> models[] = {
+        std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03), std::make_shared<CIRModel>(0.5, 0.05, 0.05, 0.04),
+        std::make_shared<HullWhiteModel>(0.5, 0.01, 0.03, 0.025)};
+    for (const auto &model : models)
+        for (const Real notional : {100.0, -100.0})
+            for (const FixedRateBond &bond : {FixedRateBond(-0.02, 30.0, 2, notional), FixedRateBond(-0.4, 5.0, 1, notional)})
+            {
+                PricingContext ctx{MarketView{}, PricingSettings{}, model};
+                ShortRateAnalyticEngine engine(ctx);
+                const PricingResult res = price(bond, engine);
+                const auto flows = bond_yield_oracle::payments(bond.maturity, bond.coupon_rate, bond.coupon_frequency, notional);
+                const Real pv = static_cast<Real>(bond_yield_oracle::price_on(flows, [&](Real t)
+                                                                              { return model->zcb_price(t); }));
+                ASSERT_LT(pv / notional, 0.0);
+                EXPECT_NEAR(res.npv / pv, 1.0, 1e-13) << model->model_name() << " " << bond.maturity;
+                const BondAnalytics &a = res.bond_analytics;
+                EXPECT_FALSE(a.macaulay_duration || a.modified_duration || a.convexity || a.dv01);
+                EXPECT_NE(res.diagnostics.find("no duration, convexity or DV01"), std::string::npos) << res.diagnostics;
+                EXPECT_NE(res.diagnostics.find("change sign 2 times"), std::string::npos) << res.diagnostics;
+            }
+}
+
+TEST(ShortRateAnalyticEngine, BondContractEdges)
 {
     PricingContext ctx{MarketView{}, PricingSettings{}, std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03)};
     ShortRateAnalyticEngine engine(ctx);
-    for (const Real notional : {100.0, -100.0})
-        EXPECT_THROW(price(FixedRateBond(-0.4, 5.0, 1, notional), engine), InvalidInput) << notional;
-    EXPECT_THROW(price(FixedRateBond(0.04, 5.0, 0, 100.0), engine), InvalidInput);
+    // No payment can be placed: refused as a contract, as the flat engine does.
+    for (const int f : {0, -1})
+        EXPECT_THROW(price(FixedRateBond(0.04, 5.0, f, 100.0), engine), InvalidInput) << f;
     // No notional: the bond's durations, and no money.
     const PricingResult none = price(FixedRateBond(0.04, 5.0, 2, 0.0), engine);
     const PricingResult one = price(FixedRateBond(0.04, 5.0, 2, 1.0), engine);

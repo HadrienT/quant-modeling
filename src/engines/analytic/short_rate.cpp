@@ -26,7 +26,7 @@ namespace quantModeling
         out.diagnostics = "ShortRateAnalyticEngine ZCB (" + m.model_name() + ")";
 
         // to its yield compounded once a year, not to the short rate
-        out.bond_analytics = bond_analytics_at_own_yield({{bond.maturity, 1.0}}, P, 1, bond.notional);
+        add_bond_analytics(out, {{bond.maturity, 1.0}}, P, 1, bond.notional);
 
         res_ = out;
     }
@@ -39,6 +39,8 @@ namespace quantModeling
 
         if (bond.maturity <= 0.0)
             throw InvalidInput("ShortRateAnalyticEngine: FixedRateBond maturity must be > 0");
+        if (bond.coupon_frequency < 1)
+            throw InvalidInput("ShortRateAnalyticEngine: FixedRateBond coupon frequency must be >= 1");
 
         const int freq = bond.coupon_frequency;
         const int n = std::max(1, static_cast<int>(std::round(
@@ -65,8 +67,8 @@ namespace quantModeling
         PricingResult out;
         out.npv = pv_coupons + pv_principal;
         out.diagnostics = "ShortRateAnalyticEngine FixedRateBond (" + m.model_name() + ")";
-        // to its yield compounded as often as it pays, not to the short rate
-        out.bond_analytics = bond_analytics_at_own_yield(flows, unit_price, freq, bond.notional);
+        // to its yield compounded freq times a year, not to the short rate
+        add_bond_analytics(out, flows, unit_price, freq, bond.notional);
 
         res_ = out;
     }

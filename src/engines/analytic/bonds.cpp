@@ -23,7 +23,7 @@ namespace quantModeling
         out.npv = bond.notional * df;
         out.diagnostics = "Flat-rate analytic zero coupon bond";
         // to its yield compounded once a year, whatever the curve
-        out.bond_analytics = bond_analytics_at_own_yield({{T, 1.0}}, df, 1, bond.notional);
+        add_bond_analytics(out, {{T, 1.0}}, df, 1, bond.notional);
 
         res_ = out;
     }
@@ -63,8 +63,8 @@ namespace quantModeling
         PricingResult out;
         out.npv = pv_coupons + pv_principal;
         out.diagnostics = "Flat-rate analytic fixed-rate bond";
-        // to its yield compounded as often as it pays, whatever the curve
-        out.bond_analytics = bond_analytics_at_own_yield(flows, unit_price, freq, bond.notional);
+        // to its yield compounded freq times a year, whatever the curve
+        add_bond_analytics(out, flows, unit_price, freq, bond.notional);
 
         res_ = out;
     }
