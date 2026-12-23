@@ -6,21 +6,30 @@
 // its theta comes from the pricing equation) for an American one. Theta is per
 // year, theta = -dV/dT, as in every engine.
 //
-// The engines differentiate by bumps: spot 1 %, vol 1 point, rate 10 bp,
-// maturity one day (a tenth of it when shorter); the trinomial's vega is
-// one-sided and its theta drops one step. Except for theta, which is held to
-// the true derivative as well, the reference takes the same bumps, so that the
-// tolerances are the lattice's own error, measured below, and not the bumps'.
+// Leisen-Reimer and BBSR differentiate by bumps: spot 1 %, vol 1 point, rate
+// 10 bp, maturity one day (a tenth of it when shorter). Except for theta, which
+// is held to the true derivative as well, the reference takes the same bumps, so
+// that the tolerances are the lattice's own error, measured below, and not the
+// bumps'.
 //
-// Not held here: gamma of the CRR and trinomial trees at a maturity where 1 %
-// of the spot spans few nodes. It is wrong there (issue #832).
+// CRR and the trinomial read delta and gamma from the nodes of the first steps
+// (Hull 11e, section 21.1; issue #832): they are held to the true derivatives.
+// Their error is first order, C / n on n steps, and C is what the tests bound.
+// The trinomial's vega and rho are central bumps, its theta drops one step.
 
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/tree/binomial.hpp"
+#include "quantModeling/engines/tree/trinomial.hpp"
+#include "quantModeling/instruments/equity/vanilla.hpp"
+#include "quantModeling/models/equity/black_scholes.hpp"
+#include "quantModeling/pricers/context.hpp"
+#include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -69,6 +78,13 @@ namespace quantModeling
         Real central(const Case &c, bool american, Real Case::*field, Real h)
         {
             return (reference(c, american, field, h) - reference(c, american, field, -h)) / (2.0 * h);
+        }
+
+        /// Gamma's unit: the errors of all cases compare once multiplied by it
+        /// (the at-the-money gamma is about 0.4 of its inverse).
+        Real gamma_unit(const Case &c)
+        {
+            return c.S * c.vol * std::sqrt(c.T);
         }
 
         Real theta_bump(const Case &c)
@@ -151,23 +167,199 @@ namespace quantModeling
         const auto check = [](const Case &c, bool american)
         {
             const Greeks g = run(EngineKind::TrinomialTree, c, american, 800).greeks;
-            const Real exact = *run(EngineKind::Analytic, c, american).greeks.theta;
-            EXPECT_NEAR(*g.theta, exact, 1.5e-3 * std::abs(exact)) << c.tag();
-            EXPECT_NEAR(*g.delta, central(c, american, &Case::S, 1.0), 5e-3) << c.tag();
-            const Real v = reference(c, american, &Case::S, 0.0);
-            const Real vega = (reference(c, american, &Case::vol, 0.01) - v) / 0.01;
-            EXPECT_NEAR(*g.vega, vega, 6e-3 * vega) << c.tag();
-            if (c.T < 0.05) // 1 % of the spot is 6 nodes or more
-            {
-                const Real gamma =
-                    reference(c, american, &Case::S, 1.0) - 2.0 * v + reference(c, american, &Case::S, -1.0);
-                EXPECT_NEAR(*g.gamma, gamma, 6e-3 * gamma) << c.tag();
-            }
+            const Greeks exact = run(EngineKind::Analytic, c, american).greeks;
+            EXPECT_NEAR(*g.theta, *exact.theta, 1.5e-3 * std::abs(*exact.theta)) << c.tag();
+            // The vol bump moves the nodes against the strike: 4.3e-3 at most,
+            // 3.4e-4 where the strike stays on a node (at the money).
+            EXPECT_NEAR(*g.vega, *exact.vega, (c.K == c.S ? 5e-4 : 6e-3) * *exact.vega) << c.tag();
+            // The rate does not move the nodes: 6.6e-5 at most. An American's
+            // exercise boundary does move with it: 9.3e-4.
+            EXPECT_NEAR(*g.rho, *exact.rho, (american ? 1.2e-3 : 1e-4) * std::abs(*exact.rho)) << c.tag();
         };
         for (const Case &c : kEuropean)
             check(c, false);
         for (const Case &c : kAmerican)
             check(c, true);
+    }
+
+    // Delta and gamma of both trees, odd and even step counts, strikes on and
+    // off the nodes. The largest n * error measured from 50 to 1600 steps is
+    // 0.112 (CRR) and 0.114 (trinomial) on delta, 0.319 and 0.252 on gamma in
+    // the unit above. Trees rebuilt at bumped spots were off by 0.70 and 0.54
+    // of that unit at the money, one year, on 200 steps.
+    TEST(TreeGreeks, NodeDeltaAndGammaAgainstTheReferences)
+    {
+        for (const EngineKind tree : {EngineKind::BinomialTree, EngineKind::TrinomialTree})
+        {
+            const bool crr = tree == EngineKind::BinomialTree;
+            const auto check = [&](const Case &c, bool american)
+            {
+                const Greeks exact = run(EngineKind::Analytic, c, american).greeks;
+                for (const int n : {50, 51, 200, 201, 800})
+                {
+                    const Greeks g = run(tree, c, american, n).greeks;
+                    const auto where = c.tag() + (crr ? " CRR" : " trinomial") + (american ? " American" : "") +
+                                       " n=" + std::to_string(n);
+                    EXPECT_NEAR(*g.delta, *exact.delta, 0.12 / n) << where;
+                    EXPECT_NEAR(*g.gamma * gamma_unit(c), *exact.gamma * gamma_unit(c), (crr ? 0.33 : 0.26) / n)
+                        << where;
+                }
+            };
+            for (const Case &c : kEuropean)
+                check(c, false);
+            for (const Case &c : kAmerican)
+                check(c, true);
+            // Close to expiry: an hour, then a minute.
+            for (const Real T : {1.0 / (365 * 24), 1.0 / (365 * 24 * 60)})
+                check({100, 100, T, 0.05, 0.02, 0.2, true}, false);
+        }
+    }
+
+    // At the money the strike stays on a node (even step counts), so the
+    // error's constant does not move and the order can be measured.
+    TEST(TreeGreeks, NodeGammaConvergesAtFirstOrder)
+    {
+        for (const EngineKind tree : {EngineKind::BinomialTree, EngineKind::TrinomialTree})
+            for (const bool american : {false, true})
+                for (const Case &c : kEuropean)
+                {
+                    if (c.K != c.S || (american && (c.call || c.r <= 0.0)))
+                        continue;
+                    const Real exact = *run(EngineKind::Analytic, c, american).greeks.gamma;
+                    const auto error = [&](int n)
+                    { return *run(tree, c, american, n).greeks.gamma - exact; };
+                    const Real e100 = error(100), e400 = error(400), e1600 = error(1600);
+                    EXPECT_NEAR(std::log2(e100 / e400), 2.0, 0.03) << c.tag();
+                    EXPECT_NEAR(std::log2(e400 / e1600), 2.0, 0.03) << c.tag();
+                }
+    }
+
+    // Hull 11e, section 21.1, Example 21.2: an American put, S = K = 50,
+    // r = 10 %, vol 40 %, five months. By hand on 5 steps: delta -0.41, gamma
+    // 0.03; DerivaGem on 50 steps: delta -0.415, gamma 0.034, vega 0.123 and
+    // rho -0.072 per point.
+    TEST(TreeGreeks, HullExample212)
+    {
+        const Case c{50, 50, 5.0 / 12.0, 0.10, 0.0, 0.40, false};
+        const Greeks five = run(EngineKind::BinomialTree, c, true, 5).greeks;
+        EXPECT_NEAR(*five.delta, -0.41, 0.005);
+        EXPECT_NEAR(*five.gamma, 0.03, 0.005);
+        const Greeks fifty = run(EngineKind::BinomialTree, c, true, 50).greeks;
+        EXPECT_NEAR(*fifty.delta, -0.415, 5e-4);
+        EXPECT_NEAR(*fifty.gamma, 0.034, 5e-4);
+        EXPECT_NEAR(*fifty.vega / 100.0, 0.123, 5e-4);
+        EXPECT_NEAR(*fifty.rho / 100.0, -0.072, 5e-4);
+    }
+
+    // The nodes gamma is read from must come before expiry: at expiry they hold
+    // the payoff's kink, off by up to 0.96 (CRR) and 0.61 (trinomial) of the
+    // at-the-money gamma for strikes from 80 to 120.
+    TEST(TreeGreeks, GammaIsUnsetWhenTheTreeIsTooShort)
+    {
+        const Case &c = kEuropean[0];
+        for (const bool american : {false, true})
+        {
+            for (const int n : {1, 2})
+                EXPECT_FALSE(run(EngineKind::BinomialTree, c, american, n).greeks.gamma) << n;
+            EXPECT_FALSE(run(EngineKind::TrinomialTree, c, american, 1).greeks.gamma);
+            // The first count that has a gamma, and delta at every count.
+            EXPECT_GT(*run(EngineKind::BinomialTree, c, american, 3).greeks.gamma, 0.0);
+            EXPECT_GT(*run(EngineKind::TrinomialTree, c, american, 2).greeks.gamma, 0.0);
+            for (const EngineKind tree : {EngineKind::BinomialTree, EngineKind::TrinomialTree})
+                for (const int n : {1, 2, 3})
+                {
+                    const Real delta = *run(tree, c, american, n).greeks.delta;
+                    EXPECT_GT(delta, 0.4) << n;
+                    EXPECT_LT(delta, 0.8) << n;
+                }
+        }
+    }
+
+    // Exercised at once: the option is its intrinsic value around the spot, so
+    // delta is -1 or 1 and gamma 0. Across the exercise boundary gamma jumps;
+    // the nodes on both sides give a value between 0 and the one just inside
+    // (0.0284 here), never outside.
+    TEST(TreeGreeks, ExercisedAtOnce)
+    {
+        const Case put{60, 100, 1.0, 0.05, 0.02, 0.2, false}, call{100, 60, 0.5, 0.01, 0.06, 0.2, true};
+        for (const EngineKind tree : {EngineKind::BinomialTree, EngineKind::TrinomialTree})
+            for (const int n : {3, 200, 801})
+            {
+                const PricingResult p = run(tree, put, true, n), k = run(tree, call, true, n);
+                EXPECT_EQ(p.npv, 40.0);
+                EXPECT_NEAR(*p.greeks.delta, -1.0, 1e-11);
+                EXPECT_NEAR(*p.greeks.gamma, 0.0, 1e-10);
+                EXPECT_EQ(k.npv, 40.0);
+                EXPECT_NEAR(*k.greeks.delta, 1.0, 1e-11);
+                EXPECT_NEAR(*k.greeks.gamma, 0.0, 1e-10);
+                for (Real S = 74.0; S <= 82.0; S += 0.5)
+                {
+                    const Greeks g = run(tree, {S, 100, 1.0, 0.05, 0.02, 0.2, false}, true, n).greeks;
+                    EXPECT_GE(*g.delta, -1.0 - 1e-11) << S << " n=" << n;
+                    if (n > 3)
+                    {
+                        EXPECT_GE(*g.gamma, -1e-10) << S << " n=" << n;
+                        EXPECT_LE(*g.gamma, 0.0295) << S << " n=" << n;
+                    }
+                }
+            }
+    }
+
+    // A vol so low for the drift per step that a bumped lattice has no
+    // probabilities: the price is still given, and the difference is taken on
+    // the side that exists, here checked against the tree's own prices. With
+    // neither side, the greek is unset.
+    TEST(TreeGreeks, TrinomialBumpsAtTheEdgeOfTheProbabilities)
+    {
+        const auto tree = [](Case c, Real d_rate, Real d_vol, int n)
+        {
+            c.r += d_rate;
+            c.vol += d_vol;
+            return run(EngineKind::TrinomialTree, c, false, n);
+        };
+        // |r - q - vol^2 / 2| sqrt(dt) / vol must stay below sqrt(2): it is
+        // 0.79 here, 1.58 with the vol one point lower.
+        const Case low{100, 105, 1.0, 0.05, 0.0, 0.02, true};
+        const PricingResult at_low = tree(low, 0.0, 0.0, 10);
+        EXPECT_THROW(tree(low, 0.0, -0.01, 10), InvalidInput);
+        EXPECT_NEAR(*at_low.greeks.vega, (tree(low, 0.0, 0.01, 10).npv - at_low.npv) / 0.01, 1e-9);
+        EXPECT_NEAR(*at_low.greeks.rho, (tree(low, 1e-3, 0.0, 10).npv - tree(low, -1e-3, 0.0, 10).npv) / 2e-3, 1e-8);
+        // 1.40 here, 1.43 with the rate 10 bp higher.
+        const Case edge{100, 104.5, 1.0, 0.0444, 0.0, 0.01, true};
+        const PricingResult at_edge = tree(edge, 0.0, 0.0, 10);
+        EXPECT_THROW(tree(edge, 1e-3, 0.0, 10), InvalidInput);
+        EXPECT_NEAR(*at_edge.greeks.rho, (at_edge.npv - tree(edge, -1e-3, 0.0, 10).npv) / 1e-3, 1e-8);
+        // A driftless vol of 0.01 % on one step: 10 bp is out on both sides.
+        const PricingResult one = tree({100, 100, 1.0, 0.02, 0.02, 1e-4, true}, 0.0, 0.0, 1);
+        EXPECT_GT(one.npv, 0.0);
+        EXPECT_FALSE(one.greeks.rho);
+        EXPECT_TRUE(one.greeks.vega);
+    }
+
+    TEST(TreeGreeks, ScaleWithTheNotional)
+    {
+        const auto greeks = [](bool crr, Real notional)
+        {
+            const auto model = std::make_shared<BlackScholesModel>(100.0, 0.05, 0.02, 0.2);
+            VanillaOption opt(std::make_shared<PlainVanillaPayoff>(OptionType::Put, 105.0),
+                              std::make_shared<AmericanExercise>(1.0), notional);
+            PricingSettings settings;
+            settings.tree_steps = 60;
+            const PricingContext ctx{MarketView{}, settings, model};
+            if (crr)
+            {
+                BinomialVanillaEngine engine(ctx);
+                return price(opt, engine).greeks;
+            }
+            TrinomialVanillaEngine engine(ctx);
+            return price(opt, engine).greeks;
+        };
+        for (const bool crr : {true, false})
+        {
+            const Greeks one = greeks(crr, 1.0), many = greeks(crr, 250.0);
+            for (const auto field : {&Greeks::delta, &Greeks::gamma, &Greeks::vega, &Greeks::rho, &Greeks::theta})
+                EXPECT_NEAR(*(many.*field), 250.0 * *(one.*field), 1e-12 * std::abs(*(many.*field)));
+        }
     }
 
     // CRR at the money, European: the strike on a node, first order as well.
