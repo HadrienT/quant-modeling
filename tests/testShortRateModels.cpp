@@ -528,7 +528,7 @@ TEST(ShortRateAnalyticEngine, BondContractEdges)
 {
     PricingContext ctx{MarketView{}, PricingSettings{}, std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03)};
     ShortRateAnalyticEngine engine(ctx);
-    // No payment can be placed: refused as a contract, as the flat engine does.
+    // Not a contract: refused, as the flat engine does.
     for (const int f : {0, -1})
         EXPECT_THROW(price(FixedRateBond(0.04, 5.0, f, 100.0), engine), InvalidInput) << f;
     // No notional: the bond's durations, and no money.
