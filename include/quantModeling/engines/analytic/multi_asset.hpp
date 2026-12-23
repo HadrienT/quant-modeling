@@ -41,7 +41,7 @@
  *   (derived here, see multi_asset.cpp): the first path then ends in a layer
  *   its quadrature may not see. Both by globally adaptive Gauss-Kronrod
  *   (utils/gauss_kronrod.hpp) until the sum of |Kronrod - Gauss| is under
- *   1e-14. The work is bounded: 100 panels, 2,985 evaluations of the
+ *   3e-15. The work is bounded: 100 panels, 2,985 evaluations of the
  *   integrand (#819). Should the estimate still be above
  *   kTrivariateWorstError there, it throws a PricingError.
  *
@@ -96,12 +96,13 @@ namespace quantModeling::analytic
     /// the min or the max of the n <= 3 assets at their maturity. Vols >= 0,
     /// a positive definite correlation. K <= 0: the call is E[m] - K.
     ///
-    /// Rounding: when ln S_i or ln(S_i / S_j) has a small standard deviation
-    /// sd at the maturity (a low vol, a short maturity, a correlation near
-    /// 1), some of Johnson's correlations are within sd^2 of 1, and their
-    /// rounding moves the price by about 1.1e-16 F / sd (at most 2.6 times
-    /// that on 20,000 hostile cases, #819). An asset of vol sqrt(T) <= 1e-8 is taken at its forward, an
-    /// error of at most vol sqrt(T) F.
+    /// Rounding: when ln S_i, alone or given another asset, or ln(S_i / S_j)
+    /// has a small standard deviation sd at the maturity (a low vol, a short
+    /// maturity, a correlation near +-1), some of Johnson's correlations are
+    /// within sd^2 of +-1, and their rounding moves the price by up to 1.1e-16
+    /// F / sd (at most 0.6 of it on 60,000 hostile cases, #819). An asset of
+    /// vol sqrt(T) <= 1e-8 is taken at its forward, an error of at most vol
+    /// sqrt(T) F.
     Real min_max_option(const LognormalAssets &assets, Real K, bool call, bool on_max);
 
     /// The same price with its quadratures' summed error estimate and
@@ -117,6 +118,7 @@ namespace quantModeling::analytic
 
     /// P(X1 < h1, X2 < h2, X3 < h3) for standard normals of a positive
     /// definite correlation (r12, r13, r23); infinite bounds allowed.
+    /// Largest error found: 2.7e-14, by hill climbing (#819).
     Real trivariate_normal_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23);
 
     /// The same with the quadrature's error estimate and evaluations.

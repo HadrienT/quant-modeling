@@ -5,12 +5,14 @@
 // bisect the rounding of its own integrand, 12 million panels at a vol of
 // 1e-3 with the strike at the forward. Held here: the work, by its count of
 // evaluations (never by a time); the prices, against 40-digit values and the
-// closed form at zero vol.
+// closed form at zero vol; the CDF itself, against true values on hostile
+// arguments, never against its own error estimate.
 //
 // Rounding. When ln S_i or ln(S_i / S_j) has a small standard deviation sd at
 // the maturity, Johnson's formula holds it through a correlation 1 - O(sd^2),
 // whose rounding moves sd by about 1.1e-16 / sd and the price by at most F
-// times that: `tolerance` below.
+// times that. `tolerance` below is half of it; the errors here are under half
+// of what it allows.
 
 #include <gtest/gtest.h>
 
@@ -59,8 +61,8 @@ namespace quantModeling
                 var = std::min({var, u * u, (u - v) * (u - v) + 2.0 * (1.0 - rho) * u * v});
             }
             const double sd = std::sqrt(var * a.maturity);
-            // the rounding of four probabilities, and of the correlations
-            return F * (2e-15 + (sd > 0.0 ? 1.1e-16 / sd : 0.0));
+            // the rounding of four probabilities, and half the correlations'
+            return F * (1e-15 + (sd > 0.0 ? 0.55e-16 / sd : 0.0));
         }
         double black(double F, double K, double sd, bool call)
         {
@@ -173,28 +175,6 @@ namespace quantModeling
         EXPECT_NEAR(q.error_estimate, 5.0 * p.error_estimate, 1e-3 * q.error_estimate + 1e-15);
         // what the header promises of a CDF that stops at its cap
         EXPECT_LE(analytic::kTrivariateWorstError, 1e-10);
-    }
-
-    TEST(MinMaxLowVol, CorrelationsThatRoundAboveOne)
-    {
-        // A leg's correlations are quotients: one within 1e-16 of +-1 may
-        // round above. It is taken at +-1. Such a leg has an asset that hardly
-        // moves next to one that does: the price is within E|S - F| of the one
-        // with that asset still.
-        std::mt19937_64 gen(819);
-        const auto U = [&](double lo, double hi)
-        { return lo + (hi - lo) * static_cast<double>(gen() >> 11) * 0x1p-53; };
-        for (int k = 0; k < 4000; ++k)
-        {
-            const std::array<double, 3> v = {std::pow(10.0, U(-7.9, -6.0)), U(0.1, 0.5), U(0.1, 0.5)};
-            const std::array<double, 3> rho = {U(-0.6, 0.6), U(-0.6, 0.6), U(-0.2, 0.2)};
-            const std::array<double, 3> F = {100.0, 95.0, 108.0};
-            const bool call = k % 2 == 0, on_max = k % 4 < 2;
-            const LognormalAssets a = three(F, v, rho), still = three(F, {0.0, v[1], v[2]}, rho);
-            double p = std::numeric_limits<double>::quiet_NaN();
-            ASSERT_NO_THROW(p = min_max_option(a, 100.0, call, on_max)) << v[0] << " " << v[1] << " " << v[2];
-            EXPECT_NEAR(p, min_max_option(still, 100.0, call, on_max), 100.0 * v[0] + tolerance(a, 100.0));
-        }
     }
 
     TEST(MinMaxLowVol, FortyDigitValues)
@@ -318,6 +298,28 @@ namespace quantModeling
                         }
         EXPECT_LE(most, 1600); // 780 measured
         RecordProperty("most_evaluations", std::to_string(most));
+    }
+
+    TEST(MinMaxLowVol, ThreeCorrelationsThatRoundToOne)
+    {
+        // Two assets that hardly move and a very volatile one: in the leg of
+        // the third, the correlations of ln S_3, ln(S_3 / S_1) and ln(S_3 /
+        // S_2) are within 3e-17 of 1. The leg is then the normal CDF of the
+        // smallest bound, whichever of the three it is.
+        for (const std::array<double, 2> F : {std::array<double, 2>{90.0, 100.0}, {100.0, 90.0}})
+            for (const double K : {80.0, 95.0, 105.0})
+                for (std::size_t at = 0; at < 3; ++at) // the volatile asset's place
+                    for (const bool on_max : {true, false})
+                        for (const bool call : {true, false})
+                        {
+                            std::array<double, 3> f = {F[0], F[1], 0.0}, v = {1.1e-8, 2.2e-8, 0.0}, zero = {};
+                            f[2] = f[at], v[2] = v[at];
+                            f[at] = 97.0, v[at] = zero[at] = 3.0;
+                            const LognormalAssets a = three(f, v, {0.3, 0.2, -0.1}), still = three(f, zero, {0.3, 0.2, -0.1});
+                            EXPECT_NEAR(min_max_option(a, K, call, on_max), min_max_option(still, K, call, on_max),
+                                        100.0 * 3.3e-8 + tolerance(a, K))
+                                << F[0] << " " << K << " " << at << " " << on_max << call;
+                        }
     }
 
     TEST(MinMaxLowVol, InclusionExclusionAndParity)
@@ -458,6 +460,9 @@ namespace quantModeling
             EXPECT_NEAR(conditioned_cdf(c[0], c[1], c[2], c[3], c[4], c[5]), c[6], 5e-15) << c[0]; // the next test's truth
             EXPECT_LE(p.evaluations, 300);
         }
+        // a bound so far that its square overflows
+        EXPECT_NEAR(analytic::trivariate_normal_cdf(1e300, 0.2, -0.3, 0.5, 0.3, 0.4),
+                    analytic::bivariate_normal_cdf(0.2, -0.3, 0.4), 1e-15);
     }
 
     TEST(MinMaxLowVol, NearSingularLegsAndNearTwins)
@@ -484,6 +489,7 @@ namespace quantModeling
             {"twins, 1 - 1e-10", three({100.0, 100.0002, 108.0}, {0.2, 0.200002, 0.3}, {0.9999999999, 0.3, 0.3}), 100.0, 20.5510622334330083, 3.48620097887783335, 4.21763679650165764, 13.2823978472941056},
             {"twins, 1 - 1e-8", three({100.0, 100.002, 108.0}, {0.2, 0.20002, 0.3}, {0.99999999, 0.3, 0.30001}), 100.0, 20.5520847769728213, 3.48601312134685429, 4.21759653892823333, 13.2827014383893956},
             {"twins, 1 - 1e-6", three({100.0, 100.02, 108.0}, {0.2, 0.2002, 0.3}, {0.999999, 0.3, 0.3001}), 100.0, 20.5623550062527855, 3.48411635780043076, 4.21718728843609587, 13.2857541691400711},
+            {"triplets, 1 - 1e-10", three({100.0, 100.0001, 99.9999}, {0.3, 0.300002, 0.299999}, {0.9999999999, 0.9999999998, 0.99999999985}), 100.0, 11.9237489134204961, 11.9234100329275603, 11.9233402792391265, 11.9236912370570083},
             {"triplets, 1 - 1e-8", three({100.0, 100.00001, 99.99999}, {0.001, 0.00100001, 0.00099999}, {0.99999999, 0.99999998, 0.999999985}), 100.0, 0.0399008866775319026, 0.0398880319150630841, 0.0398868715880303066, 0.0399010781292379468},
         };
         for (const Case &c : cases)
@@ -556,8 +562,9 @@ namespace quantModeling
             h[1] = U(0.0, 1.0) < 0.3 ? 0.0 : U(-4.0, 4.0);
             h[0] = U(0.0, 1.0) < 0.15 ? h[1] : r[0] * h[1] + std::sin(al) * U(-6.0, 6.0);
             h[2] = U(0.0, 1.0) < 0.15 ? h[1] : r[2] * h[1] + std::sin(ga) * U(-6.0, 6.0);
-            const double det = 1.0 - r[0] * r[0] - r[1] * r[1] - r[2] * r[2] + 2.0 * r[0] * r[1] * r[2];
-            if (!(det > 0.0) || !(std::max({std::abs(r[0]), std::abs(r[1]), std::abs(r[2])}) < 1.0))
+            const long double a = r[0], b = r[1], c = r[2], top = std::max({std::abs(a), std::abs(b), std::abs(c)});
+            const double det = static_cast<double>(1.0L - a * a - b * b - c * c + 2.0L * a * b * c);
+            if (!(top < 1.0L) || !(det > 1e-18 + 1e-15 * static_cast<double>(1.0L - top * top))) // or its rounding
                 continue;
             if (U(0.0, 1.0) < 0.5) // the three events nearly meet
             {
@@ -579,8 +586,8 @@ namespace quantModeling
             const double truth = conditioned_cdf(h1, h2, h3, r12, r13, r23);
             most = std::max(most, p.evaluations);
             worst = std::max(worst, std::abs(p.value - truth));
-            EXPECT_NEAR(p.value, truth, 1.5e-14) << h1 << " " << h2 << " " << h3 << " " << r12 << " " << r13 << " " << r23;
-            EXPECT_LE(p.error_estimate, 1e-14);
+            EXPECT_NEAR(p.value, truth, 1e-14) << h1 << " " << h2 << " " << h3 << " " << r12 << " " << r13 << " " << r23;
+            EXPECT_LE(p.error_estimate, 3e-15);
         }
         EXPECT_LE(most, kMostEvaluations);
         RecordProperty("most_evaluations", std::to_string(most));

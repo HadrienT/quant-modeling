@@ -654,17 +654,38 @@ namespace quantModeling::analytic
         /// (1.1e-16 / sd, relative to the forward) passes sd itself.
         constexpr Real kStillStdev = 1e-8;
 
+        /// Of a trivariate CDF, on the summed estimates. At 1e-14 the largest
+        /// error of 40,000 ordinary prices doubles; at 1e-15 some take 1.5
+        /// times as long.
+        constexpr Real kTolerance = 3e-15;
+
+        /// Determinant of a 3 x 3 correlation. With c the largest of the three
+        /// in size, (1 - a^2)(1 - c^2) - (b - ac)^2 with b - ac in gaps: right
+        /// to a few 1e-16 of its first term, where the textbook sum is right to
+        /// 1e-16 and turns 0 or negative for three correlations near +-1.
+        Real correlation_determinant(Real a, Real b, Real c)
+        {
+            if (std::abs(a) > std::abs(c) && std::abs(a) >= std::abs(b))
+                std::swap(a, c);
+            else if (std::abs(b) > std::abs(c))
+                std::swap(b, c);
+            const Real s = c < 0.0 ? -1.0 : 1.0, e = 1.0 - std::abs(c);
+            const Real b_ac = (b - s * a) + s * a * e;
+            return (1.0 - a) * (1.0 + a) * e * (1.0 + std::abs(c)) - b_ac * b_ac;
+        }
+
         /// Where the variance of the variable off the largest correlation,
-        /// given the two others, is under this, `near_singular_cdf`. Hill
-        /// climbing on the error of the other path, 22 million arguments per
-        /// value: 1.8e-13 at 0.05, 2.1e-14 at 0.1, 7e-15 at 0.2, where
-        /// ordinary matrices pay for the slower path.
+        /// given the two others, is under this, `near_singular_cdf`. The
+        /// largest error of the other path found by hill climbing, 22 million
+        /// arguments per value and run: 1.8e-13 at 0.05, 2.7e-14 at 0.1, 7e-15
+        /// at 0.2, where ordinary matrices pay for the slower path.
         constexpr Real kNearSingular = 0.1;
 
         /// P(X1 < h1, X2 < h2, X3 < h3) from the singular matrix next to the
-        /// given one. Right for any correlation, but 5 times slower on an
-        /// ordinary one than `trivariate_quadrature`, which calls it where its
-        /// own path ends near a singular matrix.
+        /// given one, r23 the largest of the three in size. Right for any
+        /// correlation, but 5 times slower on an ordinary one than
+        /// `trivariate_quadrature`, which calls it where its own path ends near
+        /// a singular matrix.
         ///
         /// The correlations as unit vectors: variables 1 and 3 at angles
         /// alpha = acos |r12| and gamma = acos |r23| of variable 2, the signs
@@ -692,15 +713,10 @@ namespace quantModeling::analytic
         /// that three correlations within 1e-16 of +-1 keep their digits.
         QuadraturePrice near_singular_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
         {
-            if (std::abs(r12) <= std::abs(r13) && std::abs(r12) <= std::abs(r23))
-            { // smallest r12: variables 2 and 3 exchanged
+            if (std::abs(r12) < std::abs(r13))
+            { // r13 the smallest: variables 2 and 3 exchanged
                 std::swap(h2, h3);
                 std::swap(r12, r13);
-            }
-            else if (std::abs(r23) < std::abs(r13))
-            { // smallest r23: variables 1 and 2 exchanged
-                std::swap(h1, h2);
-                std::swap(r13, r23);
             }
             const Real s1 = r12 < 0.0 ? -1.0 : 1.0, s3 = r23 < 0.0 ? -1.0 : 1.0;
             const Real y1 = s1 * h1, y3 = s3 * h3, g1 = y1 - h2, g3 = y3 - h2;
@@ -772,7 +788,7 @@ namespace quantModeling::analytic
             while (x > last && n > 1)
                 edges[--n] = x *= 0.25;
             edges[--n] = 0.0;
-            const QuadratureSum q = gauss_kronrod_adaptive(f, std::span<const Real>(edges).subspan(n), 1e-14, kTrivariateWorstError);
+            const QuadratureSum q = gauss_kronrod_adaptive(f, std::span<const Real>(edges).subspan(n), kTolerance, kTrivariateWorstError);
             return {std::clamp(base + q.value, Real(0.0), Real(1.0)), q.error_estimate, q.evaluations};
         }
 
@@ -809,10 +825,6 @@ namespace quantModeling::analytic
         /// `near_singular_cdf`.
         QuadraturePrice trivariate_quadrature(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
         {
-            // Phi(+-40) is 0 or 1 in double precision
-            h1 = std::clamp(h1, Real(-40.0), Real(40.0));
-            h2 = std::clamp(h2, Real(-40.0), Real(40.0));
-            h3 = std::clamp(h3, Real(-40.0), Real(40.0));
             // The variable left alone at t = 0 is the one off the largest
             // correlation, so that the two scaled correlations are the smaller.
             if (std::abs(r12) > std::abs(r23) && std::abs(r12) >= std::abs(r13))
@@ -828,8 +840,7 @@ namespace quantModeling::analytic
             const Real s = r23 < 0.0 ? -1.0 : 1.0, e = 1.0 - std::abs(r23), gap = h3 - s * h2;
             const Real c2 = e * (1.0 + std::abs(r23)); // 1 - c^2
             // var(X1 | X2, X3) = det / c2 at t = 1, the smallest on the path
-            const Real reg = (r13 - s * r12) + s * r12 * e;
-            if (!((1.0 - r12) * (1.0 + r12) * c2 - reg * reg > kNearSingular * c2))
+            if (!(correlation_determinant(r12, r13, r23) > kNearSingular * c2))
                 return near_singular_cdf(h1, h2, h3, r12, r13, r23);
             const Real base = norm_cdf(h1) * bivariate_normal_cdf(h2, h3, r23);
             if (r12 == 0.0 && r13 == 0.0)
@@ -857,7 +868,7 @@ namespace quantModeling::analytic
                 return v;
             };
             static constexpr std::array<Real, 2> unit = {0.0, 1.0};
-            const QuadratureSum q = gauss_kronrod_adaptive(f, unit, 1e-14, kTrivariateWorstError);
+            const QuadratureSum q = gauss_kronrod_adaptive(f, unit, kTolerance, kTrivariateWorstError);
             return {std::clamp(base + q.value, Real(0.0), Real(1.0)), q.error_estimate, q.evaluations};
         }
 
@@ -903,8 +914,8 @@ namespace quantModeling::analytic
 
     QuadraturePrice trivariate_normal_quadrature(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
     {
-        const Real det = 1.0 - r12 * r12 - r13 * r13 - r23 * r23 + 2.0 * r12 * r13 * r23;
-        if (!(std::abs(r12) < 1.0 && std::abs(r13) < 1.0 && std::abs(r23) < 1.0) || !(det > 0.0))
+        if (!(std::abs(r12) < 1.0 && std::abs(r13) < 1.0 && std::abs(r23) < 1.0) ||
+            !(correlation_determinant(r12, r13, r23) > 0.0))
             throw InvalidInput("trivariate_normal_cdf: a positive definite correlation");
         if (std::isnan(h1) || std::isnan(h2) || std::isnan(h3))
             throw InvalidInput("trivariate_normal_cdf: bounds are not numbers");
@@ -937,13 +948,8 @@ namespace quantModeling::analytic
                     (i != j && !(std::abs(rho(i, j)) < 1.0)))
                     throw InvalidInput("min_max_option: a symmetric correlation, unit diagonal, |rho| < 1");
         }
-        if (n == 3)
-        {
-            const Real det = 1.0 - rho(0, 1) * rho(0, 1) - rho(0, 2) * rho(0, 2) - rho(1, 2) * rho(1, 2) +
-                             2.0 * rho(0, 1) * rho(0, 2) * rho(1, 2);
-            if (!(det > 0.0))
-                throw InvalidInput("min_max_option: the correlation is not positive definite");
-        }
+        if (n == 3 && !(correlation_determinant(rho(0, 1), rho(0, 2), rho(1, 2)) > 0.0))
+            throw InvalidInput("min_max_option: the correlation is not positive definite");
         // An asset that does not move is its forward F: a floor under the max,
         // a cap on the min, m' of the others. With x = (F - K)^+ (call) or
         // (K - F)^+ (put):
@@ -980,14 +986,11 @@ namespace quantModeling::analytic
         const auto sig = [&](std::size_t i, std::size_t j)
         { return std::sqrt(ratio_variance(s[i], s[j], rho(i, j))); };
         // cov(ln S_i / S_j, ln S_i / S_l) per unit time, s_i^2 - rho_il s_i s_l
-        // - rho_ij s_i s_j + rho_jl s_j s_l, in the gaps of i and the closer
-        // of the two others.
+        // - rho_ij s_i s_j + rho_jl s_j s_l, in the gaps too.
         const auto covariance = [&](std::size_t i, std::size_t j, std::size_t l)
         {
-            if (sig(i, l) < sig(i, j))
-                std::swap(j, l);
             return (s[i] - s[j]) * (s[i] - s[l]) + (1.0 - rho(i, j)) * s[i] * s[j] +
-                   s[l] * ((1.0 - rho(i, l)) * (s[i] - s[j]) + (rho(j, l) - rho(i, l)) * s[j]);
+                   (1.0 - rho(i, l)) * s[i] * s[l] - (1.0 - rho(j, l)) * s[j] * s[l];
         };
         // Johnson 1987: E[S_i 1{S_i the max (min), S_i > K}] = F_i P^i(...),
         // under the measure of numeraire S_i: ln S_i has its mean raised by
