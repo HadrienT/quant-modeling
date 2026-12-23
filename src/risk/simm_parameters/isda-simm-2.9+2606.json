@@ -1,0 +1,304 @@
+{
+  "methodology": "ISDA SIMM",
+  "version": "2.9+2606",
+  "calibration": "June 2026",
+  "effective_date": "2026-12-05",
+  "source": "ISDA SIMM Methodology, version 2.9 calibrated to June 2026 (based on v2.9+2606.4: 07 October 2026; effective 5 December 2026), public document published by ISDA (https://www.isda.org/a/ZYxiE/ISDA-SIMM_v2.92606_PUBLIC.pdf, sha256 9c74a703059ea2e28bc7334dd9bc459578b5fbf5ef57e9fe541d80a9f9997f8b); paragraph and table numbers below are that document's",
+  "interest_rate": {
+    "vertices": {
+      "paragraph": "§14; in years with the curvature convention of §11a: 12m is 365 days, 1m is 365/12 days, 2w is 14 days",
+      "labels": ["2w", "1m", "3m", "6m", "1y", "2y", "3y", "5y", "10y", "15y", "20y", "30y"],
+      "years": ["14/365", "1/12", 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30]
+    },
+    "correlation": {
+      "paragraph": "§36",
+      "matrix": [
+        [1.0, 0.72, 0.64, 0.53, 0.38, 0.28, 0.24, 0.2, 0.17, 0.15, 0.13, 0.11],
+        [0.72, 1.0, 0.82, 0.66, 0.48, 0.36, 0.31, 0.27, 0.22, 0.17, 0.15, 0.13],
+        [0.64, 0.82, 1.0, 0.89, 0.69, 0.55, 0.49, 0.43, 0.36, 0.3, 0.26, 0.25],
+        [0.53, 0.66, 0.89, 1.0, 0.85, 0.74, 0.67, 0.6, 0.52, 0.47, 0.44, 0.42],
+        [0.38, 0.48, 0.69, 0.85, 1.0, 0.95, 0.89, 0.82, 0.73, 0.68, 0.63, 0.61],
+        [0.28, 0.36, 0.55, 0.74, 0.95, 1.0, 0.96, 0.92, 0.84, 0.79, 0.74, 0.72],
+        [0.24, 0.31, 0.49, 0.67, 0.89, 0.96, 1.0, 0.97, 0.9, 0.85, 0.8, 0.78],
+        [0.2, 0.27, 0.43, 0.6, 0.82, 0.92, 0.97, 1.0, 0.96, 0.92, 0.88, 0.86],
+        [0.17, 0.22, 0.36, 0.52, 0.73, 0.84, 0.9, 0.96, 1.0, 0.98, 0.95, 0.95],
+        [0.15, 0.17, 0.3, 0.47, 0.68, 0.79, 0.85, 0.92, 0.98, 1.0, 0.98, 0.97],
+        [0.13, 0.15, 0.26, 0.44, 0.63, 0.74, 0.8, 0.88, 0.95, 0.98, 1.0, 0.99],
+        [0.11, 0.13, 0.25, 0.42, 0.61, 0.72, 0.78, 0.86, 0.95, 0.97, 0.99, 1.0]
+      ]
+    },
+    "vega_risk_weight": {"paragraph": "§35", "value": 0.17},
+    "historical_volatility_ratio": {"paragraph": "§34", "value": 0.8},
+    "currency_groups": {
+      "paragraph": "risk weights §33 (Tables 1 to 3); thresholds §74 (delta, USD millions per bp) and §81 (vega, USD millions); groups §33 and §75",
+      "regular_well_traded": {
+        "table": "Table 1",
+        "currencies": ["USD", "EUR", "GBP"],
+        "risk_weight": [100, 93, 83, 68, 60, 57, 54, 51, 49, 51, 54, 63],
+        "delta_concentration_threshold_usd_mm_per_bp": 220,
+        "vega_concentration_threshold_usd_mm": 3800
+      },
+      "regular_less_traded": {
+        "table": "Table 1",
+        "currencies": ["AUD", "CAD", "CHF", "CNY", "DKK", "HKD", "KRW", "NOK", "NZD", "SEK", "SGD", "TWD"],
+        "risk_weight": [100, 93, 83, 68, 60, 57, 54, 51, 49, 51, 54, 63],
+        "delta_concentration_threshold_usd_mm_per_bp": 110,
+        "vega_concentration_threshold_usd_mm": 540
+      },
+      "low_volatility": {
+        "table": "Table 2",
+        "currencies": ["JPY"],
+        "risk_weight": [21, 22, 12, 11, 15, 21, 23, 25, 26, 24, 26, 28],
+        "delta_concentration_threshold_usd_mm_per_bp": 370,
+        "vega_concentration_threshold_usd_mm": 1100
+      },
+      "high_volatility": {
+        "table": "Table 3",
+        "currencies": ["every other currency"],
+        "risk_weight": [306, 61, 56, 74, 92, 95, 96, 94, 99, 95, 97, 95],
+        "delta_concentration_threshold_usd_mm_per_bp": 17,
+        "vega_concentration_threshold_usd_mm": 170
+      }
+    }
+  },
+  "interest_rate_portfolio": {
+    "inflation_risk_weight": {"paragraph": "§33", "value": 46},
+    "cross_currency_basis_risk_weight": {"paragraph": "§33", "value": 21},
+    "sub_curve_correlation": {"paragraph": "§36", "value": 0.972},
+    "inflation_correlation": {"paragraph": "§36", "value": 0.44},
+    "cross_currency_basis_correlation": {"paragraph": "§36", "value": -0.09},
+    "currency_correlation": {"paragraph": "§37", "value": 0.3}
+  },
+  "credit_qualifying": {
+    "buckets": 12,
+    "residual": true,
+    "risk_weight": {
+      "paragraph": "§39",
+      "values": [68, 75, 75, 47, 53, 44, 182, 255, 130, 207, 345, 200, 345]
+    },
+    "vega_risk_weight": {
+      "paragraph": "§40",
+      "values": [0.44, 0.44, 0.44, 0.44, 0.44, 0.44, 0.44, 0.44, 0.44, 0.44, 0.44, 0.44, 0.44]
+    },
+    "same_name_correlation": {
+      "paragraph": "§42 (same issuer/seniority, different vertex or currency)",
+      "values": [0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.5]
+    },
+    "other_name_correlation": {
+      "paragraph": "§42 (different issuer/seniority)",
+      "values": [0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.5]
+    },
+    "bucket_correlation": {
+      "paragraph": "§43",
+      "matrix": [
+        [1.0, 0.4, 0.4, 0.38, 0.38, 0.38, 0.41, 0.29, 0.35, 0.36, 0.31, 0.36],
+        [0.4, 1.0, 0.45, 0.44, 0.43, 0.45, 0.41, 0.31, 0.39, 0.4, 0.35, 0.38],
+        [0.4, 0.45, 1.0, 0.47, 0.46, 0.49, 0.42, 0.31, 0.42, 0.42, 0.37, 0.41],
+        [0.38, 0.44, 0.47, 1.0, 0.46, 0.5, 0.41, 0.29, 0.4, 0.41, 0.36, 0.4],
+        [0.38, 0.43, 0.46, 0.46, 1.0, 0.48, 0.4, 0.28, 0.39, 0.39, 0.36, 0.4],
+        [0.38, 0.45, 0.49, 0.5, 0.48, 1.0, 0.42, 0.29, 0.4, 0.41, 0.37, 0.43],
+        [0.41, 0.41, 0.42, 0.41, 0.4, 0.42, 1.0, 0.29, 0.37, 0.39, 0.34, 0.36],
+        [0.29, 0.31, 0.31, 0.29, 0.28, 0.29, 0.29, 1.0, 0.28, 0.28, 0.24, 0.28],
+        [0.35, 0.39, 0.42, 0.4, 0.39, 0.4, 0.37, 0.28, 1.0, 0.36, 0.32, 0.35],
+        [0.36, 0.4, 0.42, 0.41, 0.39, 0.41, 0.39, 0.28, 0.36, 1.0, 0.32, 0.39],
+        [0.31, 0.35, 0.37, 0.36, 0.36, 0.37, 0.34, 0.24, 0.32, 0.32, 1.0, 0.32],
+        [0.36, 0.38, 0.41, 0.4, 0.4, 0.43, 0.36, 0.28, 0.35, 0.39, 0.32, 1.0]
+      ]
+    },
+    "delta_concentration_threshold_usd_mm": {
+      "paragraph": "§76",
+      "values": [1, 0.19, 0.19, 0.19, 0.19, 0.19, 1, 0.19, 0.19, 0.19, 0.19, 0.19, 0.19]
+    },
+    "vega_concentration_threshold_usd_mm": {
+      "paragraph": "§83",
+      "values": [300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300]
+    }
+  },
+  "base_correlation": {
+    "risk_weight": {"paragraph": "§41", "value": 9.7},
+    "correlation": {"paragraph": "§42", "value": 0.12}
+  },
+  "credit_non_qualifying": {
+    "buckets": 2,
+    "residual": true,
+    "risk_weight": {
+      "paragraph": "§46",
+      "values": [210, 2700, 2700]
+    },
+    "vega_risk_weight": {
+      "paragraph": "§47",
+      "values": [0.44, 0.44, 0.44]
+    },
+    "same_name_correlation": {
+      "paragraph": "§48 (same group name)",
+      "values": [0.85, 0.85, 0.5]
+    },
+    "other_name_correlation": {
+      "paragraph": "§48 (different group name)",
+      "values": [0.5, 0.5, 0.5]
+    },
+    "bucket_correlation": {
+      "paragraph": "§49",
+      "matrix": [
+        [1.0, 0.78],
+        [0.78, 1.0]
+      ]
+    },
+    "delta_concentration_threshold_usd_mm": {
+      "paragraph": "§76",
+      "values": [0.19, 0.19, 0.19]
+    },
+    "vega_concentration_threshold_usd_mm": {
+      "paragraph": "§83",
+      "values": [2.1, 2.1, 2.1]
+    }
+  },
+  "equity": {
+    "buckets": 12,
+    "residual": true,
+    "historical_volatility_ratio": {"paragraph": "§57", "value": 0.55},
+    "risk_weight": {
+      "paragraph": "§56",
+      "values": [29, 33, 32, 32, 24, 26, 27, 31, 35, 44, 16, 16, 44]
+    },
+    "vega_risk_weight": {
+      "paragraph": "§58",
+      "values": [0.29, 0.29, 0.29, 0.29, 0.29, 0.29, 0.29, 0.29, 0.29, 0.29, 0.29, 0.73, 0.29]
+    },
+    "other_name_correlation": {
+      "paragraph": "§59",
+      "values": [0.14, 0.18, 0.26, 0.2, 0.19, 0.27, 0.28, 0.3, 0.2, 0.2, 0.41, 0.41, 0.0]
+    },
+    "bucket_correlation": {
+      "paragraph": "§60",
+      "matrix": [
+        [1.0, 0.15, 0.17, 0.15, 0.11, 0.13, 0.13, 0.13, 0.15, 0.1, 0.16, 0.16],
+        [0.15, 1.0, 0.2, 0.17, 0.11, 0.15, 0.15, 0.15, 0.18, 0.11, 0.18, 0.18],
+        [0.17, 0.2, 1.0, 0.19, 0.12, 0.16, 0.19, 0.15, 0.2, 0.12, 0.19, 0.19],
+        [0.15, 0.17, 0.19, 1.0, 0.14, 0.19, 0.18, 0.19, 0.17, 0.15, 0.23, 0.23],
+        [0.11, 0.11, 0.12, 0.14, 1.0, 0.21, 0.2, 0.22, 0.1, 0.18, 0.25, 0.25],
+        [0.13, 0.15, 0.16, 0.19, 0.21, 1.0, 0.25, 0.27, 0.14, 0.22, 0.32, 0.32],
+        [0.13, 0.15, 0.19, 0.18, 0.2, 0.25, 1.0, 0.25, 0.14, 0.21, 0.3, 0.3],
+        [0.13, 0.15, 0.15, 0.19, 0.22, 0.27, 0.25, 1.0, 0.13, 0.22, 0.33, 0.33],
+        [0.15, 0.18, 0.2, 0.17, 0.1, 0.14, 0.14, 0.13, 1.0, 0.1, 0.16, 0.16],
+        [0.1, 0.11, 0.12, 0.15, 0.18, 0.22, 0.21, 0.22, 0.1, 1.0, 0.24, 0.24],
+        [0.16, 0.18, 0.19, 0.23, 0.25, 0.32, 0.3, 0.33, 0.16, 0.24, 1.0, 0.41],
+        [0.16, 0.18, 0.19, 0.23, 0.25, 0.32, 0.3, 0.33, 0.16, 0.24, 0.41, 1.0]
+      ]
+    },
+    "delta_concentration_threshold_usd_mm": {
+      "paragraph": "§77",
+      "values": [4, 4, 4, 4, 20, 20, 20, 20, 0.98, 0.4, 650, 650, 0.4]
+    },
+    "vega_concentration_threshold_usd_mm": {
+      "paragraph": "§84",
+      "values": [370, 370, 370, 370, 1100, 1100, 1100, 1100, 100, 260, 3800, 3800, 100]
+    }
+  },
+  "commodity": {
+    "buckets": 17,
+    "residual": false,
+    "historical_volatility_ratio": {"paragraph": "§62", "value": 0.75},
+    "risk_weight": {
+      "paragraph": "§61",
+      "values": [22, 23, 23, 23, 27, 25, 30, 32, 32, 55, 20, 22, 14, 17, 10, 55, 16]
+    },
+    "vega_risk_weight": {
+      "paragraph": "§63",
+      "values": [0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35]
+    },
+    "other_name_correlation": {
+      "paragraph": "§64",
+      "values": [0.76, 0.96, 0.98, 0.98, 0.98, 0.92, 0.92, 0.4, 0.59, 0.56, 0.62, 0.71, 0.62, 0.18, 0.2, 0.0, 0.31]
+    },
+    "bucket_correlation": {
+      "paragraph": "§65",
+      "matrix": [
+        [1.0, 0.34, 0.29, 0.35, 0.36, 0.19, 0.58, 0.11, 0.34, 0.14, 0.07, 0.08, 0.27, 0.12, 0.01, 0.0, 0.22],
+        [0.34, 1.0, 0.94, 0.93, 0.9, 0.2, 0.36, 0.14, 0.16, 0.14, 0.39, 0.24, 0.35, 0.2, 0.14, 0.0, 0.6],
+        [0.29, 0.94, 1.0, 0.92, 0.87, 0.16, 0.35, 0.11, 0.13, 0.17, 0.38, 0.22, 0.36, 0.22, 0.12, 0.0, 0.62],
+        [0.35, 0.93, 0.92, 1.0, 0.84, 0.25, 0.38, 0.18, 0.17, 0.17, 0.35, 0.21, 0.36, 0.18, 0.1, 0.0, 0.61],
+        [0.36, 0.9, 0.87, 0.84, 1.0, 0.13, 0.41, 0.12, 0.17, 0.17, 0.39, 0.24, 0.35, 0.21, 0.12, 0.0, 0.59],
+        [0.19, 0.2, 0.16, 0.25, 0.13, 1.0, 0.28, 0.57, 0.13, 0.05, 0.19, 0.1, 0.17, 0.01, 0.05, 0.0, 0.25],
+        [0.58, 0.36, 0.35, 0.38, 0.41, 0.28, 1.0, 0.17, 0.52, 0.03, 0.07, 0.1, 0.28, 0.14, 0.02, 0.0, 0.34],
+        [0.11, 0.14, 0.11, 0.18, 0.12, 0.57, 0.17, 1.0, 0.14, 0.01, 0.13, 0.03, 0.12, 0.04, 0.0, 0.0, 0.21],
+        [0.34, 0.16, 0.13, 0.17, 0.17, 0.13, 0.52, 0.14, 1.0, 0.0, 0.13, 0.07, 0.16, 0.07, 0.02, 0.0, 0.17],
+        [0.14, 0.14, 0.17, 0.17, 0.17, 0.05, 0.03, 0.01, 0.0, 1.0, 0.16, 0.16, 0.1, 0.07, 0.02, 0.0, 0.12],
+        [0.07, 0.39, 0.38, 0.35, 0.39, 0.19, 0.07, 0.13, 0.13, 0.16, 1.0, 0.4, 0.25, 0.18, 0.16, 0.0, 0.38],
+        [0.08, 0.24, 0.22, 0.21, 0.24, 0.1, 0.1, 0.03, 0.07, 0.16, 0.4, 1.0, 0.19, 0.17, 0.16, 0.0, 0.22],
+        [0.27, 0.35, 0.36, 0.36, 0.35, 0.17, 0.28, 0.12, 0.16, 0.1, 0.25, 0.19, 1.0, 0.18, 0.08, 0.0, 0.35],
+        [0.12, 0.2, 0.22, 0.18, 0.21, 0.01, 0.14, 0.04, 0.07, 0.07, 0.18, 0.17, 0.18, 1.0, 0.12, 0.0, 0.19],
+        [0.01, 0.14, 0.12, 0.1, 0.12, 0.05, 0.02, 0.0, 0.02, 0.02, 0.16, 0.16, 0.08, 0.12, 1.0, 0.0, 0.14],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        [0.22, 0.6, 0.62, 0.61, 0.59, 0.25, 0.34, 0.21, 0.17, 0.12, 0.38, 0.22, 0.35, 0.19, 0.14, 0.0, 1.0]
+      ]
+    },
+    "delta_concentration_threshold_usd_mm": {
+      "paragraph": "§78",
+      "values": [310, 2500, 1700, 1700, 1700, 2300, 2300, 1600, 1600, 52, 570, 1600, 100, 100, 100, 52, 4000]
+    },
+    "vega_concentration_threshold_usd_mm": {
+      "paragraph": "§85",
+      "values": [200, 2200, 230, 230, 230, 3300, 3300, 730, 730, 89, 450, 770, 630, 630, 630, 56, 56]
+    }
+  },
+  "fx": {
+    "high_volatility": {
+      "paragraph": "§67",
+      "currencies": ["KRW", "ZAR", "PLN", "TRY", "HUF", "ARS", "AMD", "BYN", "CDF", "EGP", "ETB", "GHS", "IRR", "ISK", "KPW", "KZT", "LBP", "LSL", "LYD", "MVR", "MWK", "NAD", "NGN", "RWF", "SDG", "SLE", "SRD", "SSP", "SYP", "SZL", "TMT", "UAH", "VES", "XCG", "ZMW", "ZWG", "ZWL"]
+    },
+    "risk_weight": {
+      "paragraph": "§69 (row: the currency's group, column: the calculation currency's; regular, high)",
+      "matrix": [
+        [7.2, 11.3],
+        [11.3, 8.4]
+      ]
+    },
+    "historical_volatility_ratio": {"paragraph": "§70", "value": 0.66},
+    "vega_risk_weight": {"paragraph": "§71", "value": 0.33},
+    "correlation_regular_calculation_currency": {
+      "paragraph": "§72, first table",
+      "matrix": [
+        [0.5, 0.32],
+        [0.32, 0.21]
+      ]
+    },
+    "correlation_high_calculation_currency": {
+      "paragraph": "§72, second table",
+      "matrix": [
+        [0.79, 0.63],
+        [0.63, 0.5]
+      ]
+    },
+    "vega_correlation": {"paragraph": "§73", "value": 0.5},
+    "categories": {
+      "paragraph": "§80 (every other currency is in category 3)",
+      "category_1": ["USD", "EUR", "JPY", "GBP", "AUD", "CHF", "CAD"],
+      "category_2": ["BRL", "CNY", "HKD", "INR", "KRW", "MXN", "NOK", "NZD", "RUB", "SEK", "SGD", "TRY", "ZAR"]
+    },
+    "delta_concentration_threshold_usd_mm": {
+      "paragraph": "§79",
+      "values": [2100, 710, 120]
+    },
+    "vega_concentration_threshold_usd_mm": {
+      "paragraph": "§86 (category by category)",
+      "matrix": [
+        [2900, 1500, 840],
+        [1500, 760, 490],
+        [840, 490, 310]
+      ]
+    }
+  },
+  "risk_class_correlation": {
+    "paragraph": "§88",
+    "order": ["interest_rate", "credit_qualifying", "credit_non_qualifying", "equity", "commodity", "fx"],
+    "matrix": [
+      [1.0, 0.05, 0.06, 0.06, 0.42, 0.16],
+      [0.05, 1.0, 0.61, 0.61, 0.23, 0.27],
+      [0.06, 0.61, 1.0, 0.44, 0.18, 0.16],
+      [0.06, 0.61, 0.44, 1.0, 0.29, 0.27],
+      [0.42, 0.23, 0.18, 0.29, 1.0, 0.26],
+      [0.16, 0.27, 0.16, 0.27, 0.26, 1.0]
+    ]
+  }
+}

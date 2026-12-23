@@ -7608,6 +7608,11 @@ export interface components {
             total: number;
             /** Vega */
             vega: number;
+            /**
+             * Version
+             * @description Version of the ISDA SIMM methodology
+             */
+            version: string;
         };
         /** SimulationCalibrateRequest */
         SimulationCalibrateRequest: {
@@ -9126,6 +9131,12 @@ export interface components {
              * @default 42
              */
             seed: number;
+            /**
+             * Simm Version
+             * @description Version of the ISDA SIMM methodology, when the initial margin is SIMM: its parameters, recalibrated by ISDA. The current default when left out; the response names it
+             * @enum {string}
+             */
+            simm_version?: "2.8+2512" | "2.9+2606";
             /**
              * Wrong Way Risk
              * @description Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this × change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional
