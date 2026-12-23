@@ -528,9 +528,17 @@ TEST(ShortRateAnalyticEngine, BondContractEdges)
 {
     PricingContext ctx{MarketView{}, PricingSettings{}, std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03)};
     ShortRateAnalyticEngine engine(ctx);
-    // Not a contract: refused, as the flat engine does.
+    // Not a contract: refused before anything is priced, as the flat engine does.
     for (const int f : {0, -1})
-        EXPECT_THROW(price(FixedRateBond(0.04, 5.0, f, 100.0), engine), InvalidInput) << f;
+        try
+        {
+            price(FixedRateBond(0.04, 5.0, f, 100.0), engine);
+            ADD_FAILURE() << "priced with a frequency of " << f;
+        }
+        catch (const InvalidInput &e)
+        {
+            EXPECT_STREQ(e.what(), "ShortRateAnalyticEngine: FixedRateBond coupon frequency must be >= 1");
+        }
     // No notional: the bond's durations, and no money.
     const PricingResult none = price(FixedRateBond(0.04, 5.0, 2, 0.0), engine);
     const PricingResult one = price(FixedRateBond(0.04, 5.0, 2, 1.0), engine);
