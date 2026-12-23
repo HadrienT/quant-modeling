@@ -140,10 +140,10 @@ namespace quantModeling
             out.greeks.gamma = opt.notional * tree::node_gamma(S0, ratio, f_down, f_mid, f_up);
 
         // Vega and rho: central differences, each bump on its own tree, as on
-        // the binomial tree (vol 1 point, rate 10 bp). Where the drift per
-        // step leaves one bumped lattice without probabilities, the difference
-        // is one-sided; where it leaves neither, the greek is unset. The price
-        // is not refused for a greek's sake.
+        // the binomial tree (vol 1 point, rate 10 bp). The drift per step can
+        // leave a bumped lattice without probabilities: the difference is
+        // one-sided when that happens to one of the two, the greek unset when
+        // it happens to both. The price is not refused for a greek's sake.
         const auto slope = [&](Real d_rate, Real d_vol) -> std::optional<Real>
         {
             const bool up = Branches(r + d_rate, q, sigma + d_vol, dt).valid();

@@ -307,7 +307,8 @@ namespace quantModeling
 
     // The same put across its exercise boundary (77.85), where the nodes mix
     // both regions: the largest delta error falls like the node spacing. Times
-    // sqrt(n), it is 0.103 to 0.107 (CRR) and 0.175 to 0.187 (trinomial).
+    // sqrt(n), it is 0.103 to 0.107 (CRR) and 0.175 to 0.187 (trinomial) on
+    // spots 0.05 apart, a little less on the ones below.
     TEST(TreeGreeks, NodeDeltaAcrossTheExerciseBoundary)
     {
         for (const EngineKind tree : {EngineKind::BinomialTree, EngineKind::TrinomialTree})
@@ -327,7 +328,9 @@ namespace quantModeling
     // Under 2 % vol the bump is half the vol, not one point, which would go
     // through zero. It is wide for the vol (exact 5.35 at K = 102.02 and 1 %,
     // 6.30 with the bump), so the reference takes it too; what is left is the
-    // lattice's error, 0.011 at most.
+    // lattice's error, 0.011 at most on these three strikes. The money is left
+    // out: the strike sits on a node there at every vol, and the error is
+    // 0.0245, twice the bound (0.06 % of the vega, and falling like 1 / n).
     TEST(TreeGreeks, TrinomialVegaAtLowVol)
     {
         for (const Real vol : {0.02, 0.01, 0.005, 0.002})
