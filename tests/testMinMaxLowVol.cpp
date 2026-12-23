@@ -10,8 +10,7 @@
 // Rounding. When ln S_i or ln(S_i / S_j) has a small standard deviation sd at
 // the maturity, Johnson's formula holds it through a correlation 1 - O(sd^2),
 // whose rounding moves sd by about 1.1e-16 / sd and the price by at most F
-// times that: `tolerance` below. Measured against mpmath on 160 random cases,
-// sd down to 1e-9: at most 0.27 x 1.1e-16 F / sd.
+// times that: `tolerance` below.
 
 #include <gtest/gtest.h>
 
@@ -23,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -59,8 +59,8 @@ namespace quantModeling
                 var = std::min({var, u * u, (u - v) * (u - v) + 2.0 * (1.0 - rho) * u * v});
             }
             const double sd = std::sqrt(var * a.maturity);
-            // the quadrature's 1e-14 on each of its four probabilities, and the correlation's rounding
-            return F * (4e-14 + (sd > 0.0 ? 1.1e-16 / sd : 0.0));
+            // the rounding of four probabilities, and of the correlations
+            return F * (2e-15 + (sd > 0.0 ? 1.1e-16 / sd : 0.0));
         }
         double black(double F, double K, double sd, bool call)
         {
@@ -74,18 +74,19 @@ namespace quantModeling
     TEST(GaussKronrodAdaptive, ConvergesOrStopsAtItsCapAndSaysSo)
     {
         const double inf = std::numeric_limits<double>::infinity();
+        constexpr std::array<double, 2> unit = {0.0, 1.0};
         const auto smooth = gauss_kronrod_adaptive([](double x)
-                                                   { return std::exp(x); }, 0.0, 1.0, 1e-14, 1e-10);
+                                                   { return std::exp(x); }, unit, 1e-14, 1e-10);
         EXPECT_NEAR(smooth.value, std::expm1(1.0), 1e-15);
         EXPECT_LE(smooth.error_estimate, 1e-14);
         EXPECT_EQ(smooth.evaluations, 15);
         // A step and an integrable singularity: bisection finds them.
         const auto step = gauss_kronrod_adaptive([](double x)
-                                                 { return x < 0.3 ? 0.0 : 1.0; }, 0.0, 1.0, 1e-14, 1e-10);
+                                                 { return x < 0.3 ? 0.0 : 1.0; }, unit, 1e-14, 1e-10);
         EXPECT_NEAR(step.value, 0.7, 1e-14);
         EXPECT_LT(step.evaluations, kMostEvaluations);
         const auto root = gauss_kronrod_adaptive([](double x)
-                                                 { return 0.5 / std::sqrt(x); }, 0.0, 1.0, 1e-8, 1e-8);
+                                                 { return 0.5 / std::sqrt(x); }, unit, 1e-8, 1e-8);
         EXPECT_NEAR(root.value, 1.0, 1e-8);
         // Noise of 1e-9 at every scale, far above the tolerance: it stops at
         // its cap, and throws when the estimate is above what it may return.
@@ -95,14 +96,40 @@ namespace quantModeling
             state = state * 6364136223846793005ULL + 1442695040888963407ULL;
             return x + 1e-9 * static_cast<double>(state >> 11) * 0x1p-53;
         };
-        const auto capped = gauss_kronrod_adaptive(noise, 0.0, 1.0, 1e-14, 1e-9);
+        const auto capped = gauss_kronrod_adaptive(noise, unit, 1e-14, 1e-9);
         EXPECT_EQ(capped.evaluations, kMostEvaluations);
         EXPECT_GT(capped.error_estimate, 1e-14);
         EXPECT_NEAR(capped.value, 0.5, 1e-9);
-        EXPECT_THROW(gauss_kronrod_adaptive(noise, 0.0, 1.0, 1e-14, 1e-13), PricingError);
+        EXPECT_THROW(gauss_kronrod_adaptive(noise, unit, 1e-14, 1e-13), PricingError);
         EXPECT_THROW(gauss_kronrod_adaptive([inf](double x)
-                                            { return x < 0.5 ? x : inf - inf; }, 0.0, 1.0, 1e-14, 1e-10),
+                                            { return x < 0.5 ? x : inf - inf; }, unit, 1e-14, 1e-10),
                      PricingError);
+    }
+
+    TEST(GaussKronrodAdaptive, TheStartPanelsShowWhatTheNodesMiss)
+    {
+        // A step in the last 1e-5 of the interval, past the last node: from
+        // one panel the value is 0 and so is the estimate. From panels that
+        // shrink towards the end it is found.
+        const auto f = [](double x)
+        { return x < 1.0 - 1e-5 ? 0.0 : 1.0; };
+        const auto blind = gauss_kronrod_adaptive(f, std::array<double, 2>{0.0, 1.0}, 1e-14, 1e-10);
+        EXPECT_EQ(blind.value, 0.0);
+        EXPECT_EQ(blind.error_estimate, 0.0);
+        std::vector<double> edges = {0.0};
+        for (double z = 0.0625; z > 1e-7; z *= 0.0625)
+            edges.push_back(1.0 - z);
+        edges.push_back(1.0);
+        const auto seen = gauss_kronrod_adaptive(f, edges, 1e-14, 1e-10);
+        EXPECT_NEAR(seen.value, 1e-5, 1e-14);
+        // the cap holds from any start
+        std::vector<double> many;
+        for (int i = 0; i <= kMaxPanels; ++i)
+            many.push_back(i);
+        EXPECT_EQ(gauss_kronrod_adaptive(f, many, 0.0, 1e300).evaluations, 15 * kMaxPanels);
+        many.push_back(kMaxPanels + 1.0);
+        EXPECT_THROW(gauss_kronrod_adaptive(f, many, 0.0, 1e300), InvalidInput);
+        EXPECT_THROW(gauss_kronrod_adaptive(f, std::array<double, 1>{0.0}, 0.0, 1.0), InvalidInput);
     }
 
     TEST(MinMaxLowVol, TheIssuesTableTakesAFewDozenPanels)
@@ -122,6 +149,52 @@ namespace quantModeling
                         EXPECT_EQ(p.value, min_max_option(issue(v, F1), 100.0, call, on_max));
                     }
         RecordProperty("most_evaluations", std::to_string(most));
+    }
+
+    TEST(MinMaxLowVol, ThePriceCarriesItsQuadraturesEstimates)
+    {
+        // At least the one of P(all < K) x K, the last of its four CDFs, and in
+        // money: 10 times the amounts, 10 times the estimate.
+        const LognormalAssets a = three({100.0, 95.0, 108.0}, {0.2, 0.25, 0.3}, {0.7, 0.6, 0.65});
+        const double K = 100.0;
+        std::array<double, 3> h;
+        for (std::size_t i = 0; i < 3; ++i)
+            h[i] = (std::log(K / a.forwards[i]) + 0.5 * a.vols[i] * a.vols[i]) / a.vols[i];
+        const auto all = analytic::trivariate_normal_quadrature(h[0], h[1], h[2], 0.7, 0.6, 0.65);
+        const auto p = min_max_option_quadrature(a, K, true, true);
+        ASSERT_GT(all.error_estimate, 0.0);
+        EXPECT_GT(p.error_estimate, K * all.error_estimate);
+        EXPECT_GE(p.evaluations, all.evaluations + 3 * 15);
+        LognormalAssets b = a;
+        for (double &F : b.forwards)
+            F *= 10.0;
+        b.discount = 0.5;
+        const auto q = min_max_option_quadrature(b, 10.0 * K, true, true);
+        EXPECT_NEAR(q.error_estimate, 5.0 * p.error_estimate, 1e-3 * q.error_estimate + 1e-15);
+        // what the header promises of a CDF that stops at its cap
+        EXPECT_LE(analytic::kTrivariateWorstError, 1e-10);
+    }
+
+    TEST(MinMaxLowVol, CorrelationsThatRoundAboveOne)
+    {
+        // A leg's correlations are quotients: one within 1e-16 of +-1 may
+        // round above. It is taken at +-1. Such a leg has an asset that hardly
+        // moves next to one that does: the price is within E|S - F| of the one
+        // with that asset still.
+        std::mt19937_64 gen(819);
+        const auto U = [&](double lo, double hi)
+        { return lo + (hi - lo) * static_cast<double>(gen() >> 11) * 0x1p-53; };
+        for (int k = 0; k < 4000; ++k)
+        {
+            const std::array<double, 3> v = {std::pow(10.0, U(-7.9, -6.0)), U(0.1, 0.5), U(0.1, 0.5)};
+            const std::array<double, 3> rho = {U(-0.6, 0.6), U(-0.6, 0.6), U(-0.2, 0.2)};
+            const std::array<double, 3> F = {100.0, 95.0, 108.0};
+            const bool call = k % 2 == 0, on_max = k % 4 < 2;
+            const LognormalAssets a = three(F, v, rho), still = three(F, {0.0, v[1], v[2]}, rho);
+            double p = std::numeric_limits<double>::quiet_NaN();
+            ASSERT_NO_THROW(p = min_max_option(a, 100.0, call, on_max)) << v[0] << " " << v[1] << " " << v[2];
+            EXPECT_NEAR(p, min_max_option(still, 100.0, call, on_max), 100.0 * v[0] + tolerance(a, 100.0));
+        }
     }
 
     TEST(MinMaxLowVol, FortyDigitValues)
@@ -274,43 +347,243 @@ namespace quantModeling
                 }
     }
 
-    TEST(MinMaxLowVol, TheTrivariateCdfHasAWorstCaseBound)
+    // P(X1 < h1, X2 < h2, X3 < h3) as the integral over one variable of the
+    // bivariate CDF of the two others given it: no Plackett. The variable
+    // integrated is one of the closest pair (the largest |r|). Gauss-Legendre
+    // panels shrink by 4 towards every point where the conditional CDF may turn
+    // sharply: where a conditional bound crosses 0, and where the two bounds
+    // cross. The arguments are formed in long double. Its own error, against
+    // 33-digit values of 20,000 hostile cases: 8.6e-15 at most.
+    double conditioned_cdf(double h1, double h2, double h3, double r12, double r13, double r23)
     {
-        // Hostile arguments: correlations up to 1e-16 from +-1, matrices up
-        // to 1e-16 from singular, the third bound within a few conditional
-        // standard deviations of its conditional mean. The bound on the count
-        // holds by construction; on a million such cases the most was 1,065,
-        // and the tolerance was always met.
+        using L = long double;
+        static const auto rule = [] { // Gauss-Legendre of 16 points, by Newton
+            std::array<std::array<double, 2>, 16> g{};
+            for (int i = 0; i < 16; ++i)
+            {
+                L z = std::cos(std::numbers::pi_v<L> * (i + 0.75L) / 16.5L), slope = 0.0L;
+                for (int it = 0; it < 50; ++it)
+                {
+                    L p0 = 1.0L, p1 = z;
+                    for (int k = 2; k <= 16; ++k)
+                    {
+                        const L p2 = (static_cast<L>(2 * k - 1) * z * p1 - static_cast<L>(k - 1) * p0) / static_cast<L>(k);
+                        p0 = p1;
+                        p1 = p2;
+                    }
+                    slope = 16.0L * (z * p1 - p0) / (z * z - 1.0L);
+                    z -= p1 / slope;
+                }
+                g[static_cast<std::size_t>(i)] = {static_cast<double>(z),
+                                                  static_cast<double>(2.0L / ((1.0L - z * z) * slope * slope))};
+            }
+            return g;
+        }();
+        if (std::abs(r23) > std::abs(r12) && std::abs(r23) > std::abs(r13))
+        {
+            std::swap(h1, h2);
+            std::swap(r13, r23);
+        }
+        const auto left = [](L r)
+        { return (1.0L - std::abs(r)) * (1.0L + std::abs(r)); };
+        const L v2 = left(r12), v3 = left(r13), s2 = std::sqrt(v2), s3 = std::sqrt(v3);
+        const L c = static_cast<L>(r23) - static_cast<L>(r12) * r13, det = std::max(v2 * v3 - c * c, 0.0L);
+        const double rho = std::clamp(static_cast<double>(c / (s2 * s3)), -1.0, 1.0);
+        const double lo = -9.0, hi = std::min(h1, 9.0);
+        if (hi <= lo)
+            return 0.0;
+        std::vector<double> edges = {hi};
+        for (int i = -9; i < 9; ++i)
+            edges.push_back(i);
+        const auto towards = [&edges](L at, L width)
+        {
+            edges.push_back(static_cast<double>(at));
+            for (L w = 0.25L * std::max(width, 1e-17L); w < 20.0L; w *= 4.0L)
+                for (const L x : {at - w, at + w})
+                    edges.push_back(static_cast<double>(x));
+        };
+        if (r12 != 0.0)
+            towards(h2 / static_cast<L>(r12), s2 / std::abs(r12));
+        if (r13 != 0.0)
+            towards(h3 / static_cast<L>(r13), s3 / std::abs(r13));
+        for (const L sign : {1.0L, -1.0L})
+            if (const L slope = r12 * s3 - sign * r13 * s2; slope != 0.0L)
+                towards((h2 * s3 - sign * h3 * s2) / slope, std::sqrt(det) / std::abs(slope));
+        for (double &x : edges)
+            x = std::clamp(x, lo, hi);
+        std::sort(edges.begin(), edges.end());
+        double sum = 0.0;
+        for (std::size_t i = 0; i + 1 < edges.size(); ++i)
+        {
+            const double mid = 0.5 * (edges[i] + edges[i + 1]), half = 0.5 * (edges[i + 1] - edges[i]);
+            if (half > 0.0)
+                for (const auto &[node, weight] : rule)
+                {
+                    const L x = mid + static_cast<L>(half) * node;
+                    const double y2 = static_cast<double>((h2 - r12 * x) / s2);
+                    const double y3 = static_cast<double>((h3 - r13 * x) / s3), xd = static_cast<double>(x);
+                    if (y2 > -9.0 && y3 > -9.0)
+                        sum += half * weight * std::exp(-0.5 * xd * xd) *
+                               analytic::bivariate_normal_cdf(std::min(y2, 40.0), std::min(y3, 40.0), rho);
+                }
+        }
+        return sum / std::sqrt(2.0 * std::numbers::pi);
+    }
+
+    TEST(MinMaxLowVol, TheTrivariateCdfNextToASingularMatrix)
+    {
+        // Here all of Plackett's integrand sits in a layer at the end of its
+        // path, past the last node: one panel, or any number of wide ones,
+        // gives the CDF without it and an estimate of 0. 36-digit values
+        // (mpmath).
+        const double cases[][7] = {
+            {0.3433976112373348, -0.25046665125958517, -0.3816015917348553, -0.9997979431542514, -0.9999614913520143, 0.9995830350732815, 1.30095471287210936e-9},
+            {4.214630219821691, -0.43128762665618486, -3.1596874121464387, 0.3346154194671918, -0.9320978133715246, -0.6532203825776217, 2.13754545921634707e-8},
+            {-1.5784062699817902, -0.3178686799238018, 3.1330128936576447, -0.9034425205687889, -0.9260351716842934, 0.6748111075737112, 8.05908915697439418e-8},
+            {-3.715314485107364, -0.29567802644240593, 3.697798024472729, 0.35295551448565654, -0.9990062261797859, -0.394262727445852, 1.4779155743692778e-6},
+            {0.33804419579901157, -0.3964086793798752, -0.3479261371681596, -0.9998858194452458, -0.999996413875076, 0.9999227008791917, 2.20745911607507323e-8},
+            {-3.7002238729865042, -3.707212507472588, -0.3479261371681596, 0.964024016027804, 0.14837056584881278, 0.4056586227811074, 0.0000540263230667535851},
+            {5.434282062274139e-06, -0.38625404709388433, -4.731176827605959e-05, -0.7494458724842299, -0.8913287673087633, 0.9681094287721876, 0.050012340706691157},
+            {0.38624997441037956, -0.38625404709388433, -0.38620824430681006, -0.9999999999566169, -0.9999999997713986, 0.9999999995290476, 4.89026238181943006e-7},
+            {4.253943809507762e-05, -4.731176827605959e-05, -0.38620824430681006, -0.9983215163624546, 0.9809724138573657, -0.9681017395053496, 0.00203934314774202829},
+            {8.07757904051663e-05, 0.0017987174838877491, -0.0010329491532259814, -0.9999996736491954, -0.9999998756219203, 0.9999991516676706, 5.0571640661062622e-7},
+            {-0.08352837768848376, 0.07941696388170937, -0.08068344928040672, -0.9999980786773882, 0.9999991372282315, -0.9999997871362767, 2.26959667435441038e-6},
+            {-0.00027347549978582364, -0.00030211637413073237, 3.279376990272517e-05, -0.9999999394065333, -0.9999999858085387, 0.9999999834892705, 1.91518544022093237e-6},
+            {-0.11108789523243054, -0.11198380656672402, 0.11041532971041487, 0.9999999061409871, -0.9999999264681931, -0.9999996685765093, 2.11645961269234743e-6},
+        };
+        for (const auto &c : cases)
+        {
+            const auto p = analytic::trivariate_normal_quadrature(c[0], c[1], c[2], c[3], c[4], c[5]);
+            EXPECT_NEAR(p.value, c[6], 1e-15) << c[0] << " " << c[3] << " " << c[4] << " " << c[5];
+            EXPECT_NEAR(conditioned_cdf(c[0], c[1], c[2], c[3], c[4], c[5]), c[6], 5e-15) << c[0]; // the next test's truth
+            EXPECT_LE(p.evaluations, 300);
+        }
+    }
+
+    TEST(MinMaxLowVol, NearSingularLegsAndNearTwins)
+    {
+        // 36-digit values of Johnson's formula (mpmath), every argument formed
+        // at 36 digits. The first six are legs next to a singular matrix. In
+        // the others two or three assets are near twins: the vol of their
+        // ratio, their correlations and ln(F_i / F_j) are the small difference
+        // of ordinary numbers. The first has legs whose matrix, singular up to
+        // rounding, `trivariate_normal_cdf` would refuse.
+        struct Case
+        {
+            const char *name;
+            LognormalAssets a;
+            double K, max_call, max_put, min_call, min_put;
+        };
+        const Case cases[] = {
+            {"two slow, one volatile", three({100.0, 100.0, 100.0}, {1.0868564124548278e-05, 0.7724999488207591, 8.507887619015523e-05}, {-0.7494397054256475, -0.8635764758414797, 0.9809765649454492}), 100.0, 30.0695539623817422, 0.0000264117697376090973, 0.0000193591341535475191, 30.0691689189645656},
+            {"two slow, near -1", three({93.03627837701282, 100.0, 100.0}, {0.4750565050900904, 1.064298804104454e-05, 0.00013234761917310856}, {-0.96338378457016, 0.9981615844623198, -0.97784857564642}), 100.0, 14.8452929047107111, 4.35832472160258734e-6, 4.12584880451159175e-7, 21.8085792569234837},
+            {"an out-of-reach max put", three({96.57433407443779, 100.0, 100.0}, {0.011243020158690898, 0.69613447680751, 0.0018851855446717647}, {0.3670538494985812, 0.9749135997549777, 0.15101849533047088}), 100.70017841873106, 26.9675611426854797, 0.457303379100276101, 2.86460243973238678e-6, 29.0507842444872967},
+            {"the largest miss, -1.3e-7", three({100.0, 106.3576980084292, 97.79569399779253}, {0.6867952224746696, 0.014650170307086305, 0.014058998165651364}, {0.3534906126904197, -0.8996454356485712, -0.7264450801344449}), 100.0, 30.8160875975976664, -2.40741243048404482e-35, 3.79919595059602973e-9, 28.1601863765485766},
+            {"three close to a plane", three({108.74564038242107, 100.0, 100.0}, {0.03327075594075394, 1.1021088386335096e-05, 4.989710455865901e-05}, {0.7420095696795558, -0.9243195371906764, -0.9416873356508257}), 100.0, 8.7522551717718942, 0.0, 0.0000105427873104939826, 0.00893978919479480836},
+            {"a worthless min call", three({99.18946476305122, 100.0, 100.0}, {2.6041191129821456e-05, 0.4713853058670013, 0.0001173699672875132}, {-0.6581363643554519, 0.7115064665483891, -0.9971992944777115}), 100.0, 18.6375652410939823, 0.000141047448511152403, 2.31792763926475915e-37, 18.9660144674926473},
+            {"twins, 1 - 1e-10", three({100.0, 100.0002, 108.0}, {0.2, 0.200002, 0.3}, {0.9999999999, 0.3, 0.3}), 100.0, 20.5510622334330083, 3.48620097887783335, 4.21763679650165764, 13.2823978472941056},
+            {"twins, 1 - 1e-8", three({100.0, 100.002, 108.0}, {0.2, 0.20002, 0.3}, {0.99999999, 0.3, 0.30001}), 100.0, 20.5520847769728213, 3.48601312134685429, 4.21759653892823333, 13.2827014383893956},
+            {"twins, 1 - 1e-6", three({100.0, 100.02, 108.0}, {0.2, 0.2002, 0.3}, {0.999999, 0.3, 0.3001}), 100.0, 20.5623550062527855, 3.48411635780043076, 4.21718728843609587, 13.2857541691400711},
+            {"triplets, 1 - 1e-8", three({100.0, 100.00001, 99.99999}, {0.001, 0.00100001, 0.00099999}, {0.99999999, 0.99999998, 0.999999985}), 100.0, 0.0399008866775319026, 0.0398880319150630841, 0.0398868715880303066, 0.0399010781292379468},
+        };
+        for (const Case &c : cases)
+        {
+            const double tol = tolerance(c.a, c.K);
+            EXPECT_NEAR(min_max_option(c.a, c.K, true, true), c.max_call, tol) << c.name;
+            EXPECT_NEAR(min_max_option(c.a, c.K, false, true), c.max_put, tol) << c.name;
+            EXPECT_NEAR(min_max_option(c.a, c.K, true, false), c.min_call, tol) << c.name;
+            EXPECT_NEAR(min_max_option(c.a, c.K, false, false), c.min_put, tol) << c.name;
+        }
+        // Two assets, both overloads. The first pair moves by 1e-7, its ratio
+        // by 1.4e-13.
+        struct Pair
+        {
+            double F2, v1, v2, rho;
+            std::array<double, 4> value; // max call, max put, min call, min put
+        };
+        const Pair pairs[] = {
+            {99.99999999998809, 7.752643494254892e-08, 7.752643494254892e-08, 0.999999999998478, {3.09285797867453602e-6, 3.0928565707993994e-6, 3.09285061645555766e-6, 3.09286393302694562e-6}},
+            {100.0002, 0.2, 0.200002, 0.9999999999, {7.96576532289612818, 7.96550471087870729, 7.96555694446478887, 7.96561755648220312}},
+        };
+        for (const Pair &c : pairs)
+        {
+            const LognormalAssets two{{100.0, c.F2}, {c.v1, c.v2}, {1.0, c.rho, c.rho, 1.0}, 1.0, 1.0};
+            const double tol = 100.0 * (1e-15 + 1.1e-16 / c.v1);
+            for (std::size_t i = 0; i < 4; ++i)
+            {
+                const bool call = i % 2 == 0, on_max = i < 2;
+                EXPECT_NEAR(min_max_option(two, 100.0, call, on_max), c.value[i], tol) << c.rho << " " << i;
+                EXPECT_NEAR(min_max_option(100.0, c.F2, c.v1, c.v2, c.rho, 100.0, 1.0, 1.0, call, on_max), c.value[i], tol)
+                    << c.rho << " " << i;
+            }
+        }
+    }
+
+    TEST(MinMaxLowVol, TheTrivariateCdfOnHostileArguments)
+    {
+        // True values, not estimates: the quadrature once returned wrong and
+        // even negative values with an estimate of 0. The correlations are
+        // drawn as angles of three unit vectors, from 1e-8 to pi / 2 of each
+        // other, and as close to one plane; the bounds a few conditional
+        // standard deviations from where the events meet; one correlation in
+        // five one rounding away; every sign and order.
         std::mt19937_64 gen(819);
         const auto U = [&](double lo, double hi)
         { return lo + (hi - lo) * static_cast<double>(gen() >> 11) * 0x1p-53; };
-        const auto near_one = [&]
-        { return 1.0 - std::pow(10.0, U(-16.0, -1.0)); };
-        const auto rho = [&]
-        { return U(0.0, 1.0) < 0.4 ? U(-0.99, 0.99) : (U(0.0, 1.0) < 0.5 ? near_one() : -near_one()); };
+        const auto small = [&](double lo)
+        { return std::pow(10.0, U(lo, 0.0)); };
+        const double pi = std::numbers::pi;
         long most = 0;
         double worst = 0.0;
-        for (int done = 0; done < 20000;)
+        for (int done = 0; done < 6000;)
         {
-            const double a = rho(), b = rho(), w = std::sqrt((1.0 - a * a) * (1.0 - b * b));
-            const double c = a * b + w * (U(0.0, 1.0) < 0.5 ? U(-1.0, 1.0) : (U(0.0, 1.0) < 0.5 ? 1.0 : -1.0) * near_one());
-            const double det = 1.0 - a * a - b * b - c * c + 2.0 * a * b * c;
-            if (!(det > 0.0) || !(std::max({std::abs(a), std::abs(b), std::abs(c)}) < 1.0))
+            const auto angle = [&]
+            { return U(0.0, 1.0) < 0.35 ? 0.5 * pi * U(0.0, 1.0) : small(-7.8); };
+            const double al = angle(), ga = U(0.0, 1.0) < 0.3 ? al * small(-3.0) : angle(), u = U(0.0, 1.0);
+            const double turn = u < 0.2 ? pi * U(0.0, 1.0) : (u < 0.6 ? small(-8.0) : pi - small(-8.0));
+            const auto sq = [](double x)
+            { return x * x; };
+            std::array<double, 3> r = {1.0 - 2.0 * sq(std::sin(0.5 * al)),
+                                       1.0 - 2.0 * sq(std::sin(0.5 * (al - ga))) -
+                                           2.0 * std::sin(al) * std::sin(ga) * sq(std::sin(0.5 * turn)),
+                                       1.0 - 2.0 * sq(std::sin(0.5 * ga))}; // r12, r13, r23
+            if (U(0.0, 1.0) < 0.2)
+            {
+                double &x = r[gen() % 3];
+                x = std::nextafter(x, U(-1.0, 1.0) * 3.0);
+            }
+            std::array<double, 3> h;
+            h[1] = U(0.0, 1.0) < 0.3 ? 0.0 : U(-4.0, 4.0);
+            h[0] = U(0.0, 1.0) < 0.15 ? h[1] : r[0] * h[1] + std::sin(al) * U(-6.0, 6.0);
+            h[2] = U(0.0, 1.0) < 0.15 ? h[1] : r[2] * h[1] + std::sin(ga) * U(-6.0, 6.0);
+            const double det = 1.0 - r[0] * r[0] - r[1] * r[1] - r[2] * r[2] + 2.0 * r[0] * r[1] * r[2];
+            if (!(det > 0.0) || !(std::max({std::abs(r[0]), std::abs(r[1]), std::abs(r[2])}) < 1.0))
                 continue;
+            if (U(0.0, 1.0) < 0.5) // the three events nearly meet
+            {
+                const double left = 1.0 - r[1] * r[1];
+                h[1] = ((r[0] - r[2] * r[1]) * h[0] + (r[2] - r[0] * r[1]) * h[2]) / left +
+                       std::sqrt(det / left) * U(-8.0, 8.0);
+            }
+            if (gen() % 2)
+                h[0] = -h[0], r[0] = -r[0], r[1] = -r[1];
+            if (gen() % 2)
+                h[2] = -h[2], r[2] = -r[2], r[1] = -r[1];
+            std::array<std::size_t, 3> o = {0, 1, 2};
+            std::shuffle(o.begin(), o.end(), gen);
+            const auto rho = [&](std::size_t i, std::size_t j)
+            { return r[o[i] + o[j] - 1]; }; // (0, 1), (0, 2), (1, 2) at 0, 1, 2
             ++done;
-            const double x = U(-3.0, 3.0), y = a * x + std::sqrt(1.0 - a * a) * U(-1.0, 1.0) * std::pow(10.0, U(-3.0, 1.0));
-            const double mean = ((b - a * c) * x + (c - a * b) * y) / (1.0 - a * a);
-            const double z = mean + std::sqrt(det / (1.0 - a * a)) * U(-4.0, 4.0);
-            const auto p = analytic::trivariate_normal_quadrature(x, y, z, a, b, c);
+            const double h1 = h[o[0]], h2 = h[o[1]], h3 = h[o[2]], r12 = rho(0, 1), r13 = rho(0, 2), r23 = rho(1, 2);
+            const auto p = analytic::trivariate_normal_quadrature(h1, h2, h3, r12, r13, r23);
+            const double truth = conditioned_cdf(h1, h2, h3, r12, r13, r23);
             most = std::max(most, p.evaluations);
-            worst = std::max(worst, p.error_estimate);
-            ASSERT_LE(p.evaluations, kMostEvaluations) << x << " " << y << " " << z << " " << a << " " << b << " " << c;
-            ASSERT_GE(p.value, 0.0);
-            ASSERT_LE(p.value, 1.0);
+            worst = std::max(worst, std::abs(p.value - truth));
+            EXPECT_NEAR(p.value, truth, 1.5e-14) << h1 << " " << h2 << " " << h3 << " " << r12 << " " << r13 << " " << r23;
+            EXPECT_LE(p.error_estimate, 1e-14);
         }
-        EXPECT_LE(most, 2000);
-        EXPECT_LE(worst, 1e-14);
+        EXPECT_LE(most, kMostEvaluations);
         RecordProperty("most_evaluations", std::to_string(most));
-        RecordProperty("worst_estimate_e18", std::to_string(worst * 1e18));
+        RecordProperty("worst_error_e18", std::to_string(worst * 1e18));
     }
 } // namespace quantModeling

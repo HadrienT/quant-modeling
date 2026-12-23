@@ -592,10 +592,26 @@ namespace quantModeling::analytic
         return out;
     }
 
+    namespace
+    {
+        /// Variance per unit time of ln(S1 / S2), s1^2 + s2^2 - 2 rho s1 s2,
+        /// in the gaps that make it small: for near twins the textbook form is
+        /// the rounding of s1^2.
+        Real ratio_variance(Real s1, Real s2, Real rho)
+        {
+            return (s1 - s2) * (s1 - s2) + 2.0 * (1.0 - rho) * s1 * s2;
+        }
+
+        /// ln(a / b), a and b > 0, to its own relative precision near a = b.
+        Real log_ratio(Real a, Real b)
+        {
+            return std::abs(a - b) < 0.5 * b ? std::log1p((a - b) / b) : std::log(a / b);
+        }
+    } // namespace
+
     Real exchange_option(Real F1, Real F2, Real sigma1, Real sigma2, Real rho, Time T, Real df)
     {
-        const Real var = std::max(Real(0.0), sigma1 * sigma1 + sigma2 * sigma2 - 2.0 * rho * sigma1 * sigma2) * T;
-        return df * black_call(F1, F2, std::sqrt(var));
+        return df * black_call(F1, F2, std::sqrt(std::max(Real(0.0), ratio_variance(sigma1, sigma2, rho)) * T));
     }
 
     Real min_max_option(Real F1, Real F2, Real sigma1, Real sigma2, Real rho, Real K, Time T, Real df, bool call,
@@ -612,11 +628,12 @@ namespace quantModeling::analytic
         else
         {
             const Real sT = std::sqrt(T);
-            const Real sigma = std::sqrt(sigma1 * sigma1 + sigma2 * sigma2 - 2.0 * rho * sigma1 * sigma2);
-            const Real d = (std::log(F1 / F2) + 0.5 * sigma * sigma * T) / (sigma * sT);
+            const Real sigma = std::sqrt(ratio_variance(sigma1, sigma2, rho));
+            const Real d = (log_ratio(F1, F2) + 0.5 * sigma * sigma * T) / (sigma * sT);
             const Real y1 = (std::log(F1 / K) + 0.5 * sigma1 * sigma1 * T) / (sigma1 * sT);
             const Real y2 = (std::log(F2 / K) + 0.5 * sigma2 * sigma2 * T) / (sigma2 * sT);
-            const Real rho1 = (sigma1 - rho * sigma2) / sigma, rho2 = (sigma2 - rho * sigma1) / sigma;
+            const Real rho1 = std::clamp(((sigma1 - sigma2) + (1.0 - rho) * sigma2) / sigma, Real(-1.0), Real(1.0));
+            const Real rho2 = std::clamp(((sigma2 - sigma1) + (1.0 - rho) * sigma1) / sigma, Real(-1.0), Real(1.0));
             const auto M = bivariate_normal_cdf;
             if (on_max)
                 c = F1 * M(y1, d, rho1) + F2 * M(y2, -d + sigma * sT, rho2) -
@@ -630,16 +647,134 @@ namespace quantModeling::analytic
     }
     namespace
     {
-        /// Largest error estimate a trivariate CDF returns with; above, it
-        /// throws.
-        constexpr Real kWorstError = 1e-10;
-
         constexpr Real kInf = std::numeric_limits<Real>::infinity();
 
         /// An asset whose log-return has a standard deviation sd up to this is
         /// taken at its forward: below it, the rounding of the correlations
         /// (1.1e-16 / sd, relative to the forward) passes sd itself.
         constexpr Real kStillStdev = 1e-8;
+
+        /// Where the variance of the variable off the largest correlation,
+        /// given the two others, is under this, `near_singular_cdf`. Hill
+        /// climbing on the error of the other path, 22 million arguments per
+        /// value: 1.8e-13 at 0.05, 2.1e-14 at 0.1, 7e-15 at 0.2, where
+        /// ordinary matrices pay for the slower path.
+        constexpr Real kNearSingular = 0.1;
+
+        /// P(X1 < h1, X2 < h2, X3 < h3) from the singular matrix next to the
+        /// given one. Right for any correlation, but 5 times slower on an
+        /// ordinary one than `trivariate_quadrature`, which calls it where its
+        /// own path ends near a singular matrix.
+        ///
+        /// The correlations as unit vectors: variables 1 and 3 at angles
+        /// alpha = acos |r12| and gamma = acos |r23| of variable 2, the signs
+        /// s1, s3 taken off with Y1 = s1 X1 and Y3 = s3 X3, and beta the angle
+        /// of Y1 and Y3. With r13 the smallest of the three, max(alpha,
+        /// gamma) <= beta <= alpha + gamma. At beta = alpha + gamma the three
+        /// are in one plane, X2 is a combination of Y1 and Y3 with positive
+        /// weights and one of the eight events {X1 <> h1, X2 <> h2, X3 <> h3}
+        /// is empty: inclusion-exclusion then gives the CDF from bivariate
+        /// ones. From there to the given beta, dP / dr13 = phi_2(h1, h3; r13)
+        /// Phi(z) (Plackett 1954), z the score of h2 given X1 = h1, X3 = h3.
+        ///
+        /// The variable of integration is chi, pi less the dihedral angle at
+        /// variable 2: cos beta = cos alpha cos gamma - sin alpha sin gamma
+        /// cos chi, chi = 0 at the singular matrix. Nothing hides there. beta
+        /// stays within a factor 2 and the density varies on chi's scale 1; z
+        /// is z0 / chi + O(chi), |z0| any size, so it varies on the scale of
+        /// chi itself and never faster: panels that shrink geometrically
+        /// towards chi = 0 resolve it, wherever it changes sign. The term
+        /// integrated is the one that goes to 0 with chi, Phi(z) or Phi(-z)
+        /// (the bivariate P(X1 < h1, X3 < h3) is then in the closed form, at
+        /// the given r13).
+        ///
+        /// Everything small is written in versines (1 - cos) and in gaps, so
+        /// that three correlations within 1e-16 of +-1 keep their digits.
+        QuadraturePrice near_singular_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
+        {
+            if (std::abs(r12) <= std::abs(r13) && std::abs(r12) <= std::abs(r23))
+            { // smallest r12: variables 2 and 3 exchanged
+                std::swap(h2, h3);
+                std::swap(r12, r13);
+            }
+            else if (std::abs(r23) < std::abs(r13))
+            { // smallest r23: variables 1 and 2 exchanged
+                std::swap(h1, h2);
+                std::swap(r13, r23);
+            }
+            const Real s1 = r12 < 0.0 ? -1.0 : 1.0, s3 = r23 < 0.0 ? -1.0 : 1.0;
+            const Real y1 = s1 * h1, y3 = s3 * h3, g1 = y1 - h2, g3 = y3 - h2;
+            const auto angle = [](Real r)
+            { return 2.0 * std::asin(std::sqrt(0.5 * (1.0 - r))); };
+            const Real ca = std::abs(r12), cg = std::abs(r23), va = 1.0 - ca, vg = 1.0 - cg;
+            const Real sa = std::sqrt(va * (1.0 + ca)), sg = std::sqrt(vg * (1.0 + cg)), sag = sa * sg;
+            const Real alpha = angle(ca), beta = angle(s1 * s3 * r13), gamma = angle(cg);
+            const Real half_sum = std::sin(0.5 * (alpha + gamma)), v0 = 2.0 * half_sum * half_sum;
+            // tan^2(chi / 2), by the half-angle formula of the spherical triangle
+            const Real defect = 0.5 * (alpha + gamma - beta); // <= 0: singular up to rounding
+            const Real chi = defect > 0.0 && sag > 0.0 ? 2.0 * std::atan(std::sqrt(
+                                                                   std::sin(0.5 * (alpha + beta + gamma)) * std::sin(defect) /
+                                                                   (std::sin(0.5 * (beta + gamma - alpha)) *
+                                                                    std::sin(0.5 * (alpha + beta - gamma)))))
+                                                       : 0.0;
+            // z = numerator / (sin beta sin alpha sin gamma sin chi), here at
+            // cos chi = cx, 1 - cos beta = vb
+            const auto numerator = [&](Real cx, Real vb)
+            {
+                return h2 * vb * (va * vg - sag * cx) - sg * (ca * sg + sa * cg * cx) * g1 -
+                       sa * (cg * sa + sg * ca * cx) * g3;
+            };
+            const Real n0 = numerator(1.0, v0);
+            // h2 above X2's value at Y1 = y1, Y3 = y3 (|r| = 1 all three: n0 = 0)
+            const bool above = n0 > 0.0 || (n0 == 0.0 && !(g1 > 0.0 && g3 > 0.0));
+            const auto pair = bivariate_normal_cdf;
+            Real base;
+            if (above) // {Y1 < y1, Y3 < y3, X2 > h2} is empty
+            {
+                base = pair(h1, h3, r13);
+                if (s3 < 0.0)
+                    base += pair(h1, h2, r12) - norm_cdf(h1);
+                if (s1 < 0.0)
+                    base += pair(h2, h3, r23) - norm_cdf(h3);
+                if (s1 < 0.0 && s3 < 0.0)
+                    base += norm_cdf(-h2);
+            }
+            else // {Y1 > y1, Y3 > y3, X2 < h2} is
+            {
+                base = 0.0;
+                if (s3 > 0.0)
+                    base += pair(h1, h2, r12);
+                if (s1 > 0.0)
+                    base += pair(h2, h3, r23);
+                if (s1 > 0.0 && s3 > 0.0)
+                    base -= norm_cdf(h2);
+            }
+            if (!(chi > 0.0))
+                return {std::clamp(base, Real(0.0), Real(1.0)), 0.0, 0};
+            const Real weight = (above ? -s1 * s3 : s1 * s3) / kTwoPi;
+            const auto f = [&](Real x)
+            {
+                const Real sh = std::sin(0.5 * x), sx = std::sin(x), lag = 2.0 * sh * sh;
+                const Real vb = v0 - sag * lag, sb = std::sqrt(vb * (2.0 - vb));
+                const Real k = (y1 - y3 + vb * y3) / sb, step = sag * sx / sb;
+                const Real z = numerator(1.0 - lag, vb) / (sb * sag * sx);
+                return weight * step * std::exp(-0.5 * (k * k + y3 * y3)) * norm_cdf(above ? -z : z);
+            };
+            // Panels shrinking by 4 towards chi = 0, until what is left is
+            // under 1e-17 (f <= min(sin alpha, sin gamma) chi / 2 pi) or under
+            // Phi(-40).
+            const Real sb0 = std::sqrt(v0 * (2.0 - v0));
+            const Real last = std::max(1e-8 / std::sqrt(std::min(sa, sg)), std::abs(n0) / (60.0 * sb0 * sag));
+            std::array<Real, 20> edges;
+            std::size_t n = edges.size();
+            Real x = chi;
+            edges[--n] = x;
+            while (x > last && n > 1)
+                edges[--n] = x *= 0.25;
+            edges[--n] = 0.0;
+            const QuadratureSum q = gauss_kronrod_adaptive(f, std::span<const Real>(edges).subspan(n), 1e-14, kTrivariateWorstError);
+            return {std::clamp(base + q.value, Real(0.0), Real(1.0)), q.error_estimate, q.evaluations};
+        }
 
         /// P(X1 < h1, X2 < h2, X3 < h3), finite bounds, a correlation that is
         /// positive semi-definite up to rounding.
@@ -662,8 +797,22 @@ namespace quantModeling::analytic
         ///   num = gap (1 - a^2) - (b - ac) h1 + (s e + a delta) h2,
         /// and the other term's, h2 and h3 exchanged,
         ///   num = -s gap (1 - b^2) - (a - bc) h1 + s (e - b delta) h3.
+        ///
+        /// Where the variance of X1 given X2 and X3, det / (1 - c^2), goes to 0
+        /// at t = 1, num / den can cross 0 in a layer next to t = 1 that no
+        /// node sees: the value is wrong and the estimate 0. With gamma =
+        /// acos c, U and V the sum and the difference of the two angles, that
+        /// variance is (cos gamma + cos tU)(cos tV - cos gamma) / sin^2 gamma,
+        /// two factors that decrease with t. So its value at t = 1 bounds the
+        /// slope of num / den over the path, and one panel to start from is
+        /// enough where it is over kNearSingular. Elsewhere,
+        /// `near_singular_cdf`.
         QuadraturePrice trivariate_quadrature(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
         {
+            // Phi(+-40) is 0 or 1 in double precision
+            h1 = std::clamp(h1, Real(-40.0), Real(40.0));
+            h2 = std::clamp(h2, Real(-40.0), Real(40.0));
+            h3 = std::clamp(h3, Real(-40.0), Real(40.0));
             // The variable left alone at t = 0 is the one off the largest
             // correlation, so that the two scaled correlations are the smaller.
             if (std::abs(r12) > std::abs(r23) && std::abs(r12) >= std::abs(r13))
@@ -676,17 +825,19 @@ namespace quantModeling::analytic
                 std::swap(h1, h2);
                 std::swap(r13, r23); // (2, 1, 3): r21 = r12, r23 -> r13, r13 -> r23
             }
+            const Real s = r23 < 0.0 ? -1.0 : 1.0, e = 1.0 - std::abs(r23), gap = h3 - s * h2;
+            const Real c2 = e * (1.0 + std::abs(r23)); // 1 - c^2
+            // var(X1 | X2, X3) = det / c2 at t = 1, the smallest on the path
+            const Real reg = (r13 - s * r12) + s * r12 * e;
+            if (!((1.0 - r12) * (1.0 + r12) * c2 - reg * reg > kNearSingular * c2))
+                return near_singular_cdf(h1, h2, h3, r12, r13, r23);
             const Real base = norm_cdf(h1) * bivariate_normal_cdf(h2, h3, r23);
             if (r12 == 0.0 && r13 == 0.0)
                 return {base, 0.0, 0};
             const Real u12 = std::asin(r12), u13 = std::asin(r13);
-            const Real s = r23 < 0.0 ? -1.0 : 1.0, e = 1.0 - std::abs(r23), gap = h3 - s * h2;
-            const Real c2 = e * (1.0 + std::abs(r23)); // 1 - c^2
             const Real w12 = u12 / kTwoPi, w13 = u13 / kTwoPi;
             // half the sum and half the difference of the angles of b and s a
             const Real mean = 0.5 * (u13 + s * u12), half = 0.5 * (u13 - s * u12);
-            const auto conditional = [](Real num, Real den2)
-            { return den2 > 0.0 ? norm_cdf(num / std::sqrt(den2)) : (num > 0.0 ? 1.0 : (num < 0.0 ? 0.0 : 0.5)); };
             const auto f = [&](Real t)
             {
                 const Real sm = std::sin(t * mean), cm = std::cos(t * mean);
@@ -699,13 +850,14 @@ namespace quantModeling::analytic
                 Real v = 0.0;
                 if (w12 != 0.0)
                     v += w12 * std::exp(-0.5 * ((h1 - a * h2) * (h1 - a * h2) / a2 + h2 * h2)) *
-                         conditional(gap * a2 - b_ac * h1 + (s * e + a * delta) * h2, a2 * det);
+                         norm_cdf((gap * a2 - b_ac * h1 + (s * e + a * delta) * h2) / std::sqrt(a2 * det));
                 if (w13 != 0.0)
                     v += w13 * std::exp(-0.5 * ((h1 - b * h3) * (h1 - b * h3) / b2 + h3 * h3)) *
-                         conditional(-s * gap * b2 - a_bc * h1 + s * (e - b * delta) * h3, b2 * det);
+                         norm_cdf((-s * gap * b2 - a_bc * h1 + s * (e - b * delta) * h3) / std::sqrt(b2 * det));
                 return v;
             };
-            const QuadratureSum q = gauss_kronrod_adaptive(f, 0.0, 1.0, 1e-14, kWorstError);
+            static constexpr std::array<Real, 2> unit = {0.0, 1.0};
+            const QuadratureSum q = gauss_kronrod_adaptive(f, unit, 1e-14, kTrivariateWorstError);
             return {std::clamp(base + q.value, Real(0.0), Real(1.0)), q.error_estimate, q.evaluations};
         }
 
@@ -826,7 +978,17 @@ namespace quantModeling::analytic
             }
         // vol of ln(S_i / S_j) per unit sqrt time
         const auto sig = [&](std::size_t i, std::size_t j)
-        { return std::sqrt(std::max(Real(0.0), s[i] * s[i] + s[j] * s[j] - 2.0 * rho(i, j) * s[i] * s[j])); };
+        { return std::sqrt(ratio_variance(s[i], s[j], rho(i, j))); };
+        // cov(ln S_i / S_j, ln S_i / S_l) per unit time, s_i^2 - rho_il s_i s_l
+        // - rho_ij s_i s_j + rho_jl s_j s_l, in the gaps of i and the closer
+        // of the two others.
+        const auto covariance = [&](std::size_t i, std::size_t j, std::size_t l)
+        {
+            if (sig(i, l) < sig(i, j))
+                std::swap(j, l);
+            return (s[i] - s[j]) * (s[i] - s[l]) + (1.0 - rho(i, j)) * s[i] * s[j] +
+                   s[l] * ((1.0 - rho(i, l)) * (s[i] - s[j]) + (rho(j, l) - rho(i, l)) * s[j]);
+        };
         // Johnson 1987: E[S_i 1{S_i the max (min), S_i > K}] = F_i P^i(...),
         // under the measure of numeraire S_i: ln S_i has its mean raised by
         // s_i^2 T and ln(S_i / S_j) by s_ij^2 T / 2. With K <= 0, the strike
@@ -855,20 +1017,16 @@ namespace quantModeling::analytic
                 const Real sij = sig(i, j);
                 if (!(sij > 0.0))
                     throw InvalidInput("min_max_option: two assets of equal vol perfectly correlated");
-                const Real d = (std::log(F[i] / F[j]) + 0.5 * sij * sij * T) / (sij * sT);
+                const Real d = (log_ratio(F[i], F[j]) + 0.5 * sij * sij * T) / (sij * sT);
                 h[a + 1] = on_max ? d : -d;
                 // corr(ln S_i, ln S_i / S_j), signed by the event's direction
-                const Real c0 = (s[i] * s[i] - rho(i, j) * s[i] * s[j]) / (s[i] * sij);
+                const Real c0 = ((s[i] - s[j]) + (1.0 - rho(i, j)) * s[j]) / sij;
                 R[a + 1] = R[(a + 1) * k] = on_max ? c0 : -c0;
                 for (std::size_t b = 0; b < o.size(); ++b)
                 {
                     const std::size_t l = o[b];
                     const Real sil = sig(i, l);
-                    R[(a + 1) * k + b + 1] =
-                        a == b ? 1.0
-                               : (s[i] * s[i] - rho(i, l) * s[i] * s[l] - rho(i, j) * s[i] * s[j] +
-                                  rho(j, l) * s[j] * s[l]) /
-                                     (sij * sil);
+                    R[(a + 1) * k + b + 1] = a == b ? 1.0 : covariance(i, j, l) / (sij * sil);
                 }
             }
             R[0] = 1.0;

@@ -3,17 +3,26 @@
  * @file gauss_kronrod.hpp
  * @brief Globally adaptive Gauss-Kronrod quadrature of bounded work (#819).
  *
- * The scheme of QUADPACK's dqage (Piessens et al. 1983) and of ADONET in
- * Genz's TVPACK: the panel of the largest |Kronrod - Gauss| is cut in two
- * until the estimates add up to the tolerance, or until kMaxPanels panels are
- * in place. A recursion that holds every panel to its share of the tolerance
- * has no such bound: where the integrand's own rounding is above that share,
- * no panel passes and their number doubles at each level.
+ * The scheme of QUADPACK's dqage (Piessens et al. 1983): the panel of the
+ * largest |Kronrod - Gauss| is cut in two until the estimates add up to the
+ * tolerance, or until kMaxPanels panels are in place. ADONET in Genz's TVPACK
+ * does the same with a 23-point Kronrod rule, 100 panels at most, and stops on
+ * 4 times the root of the sum of the squared estimates. A recursion that
+ * holds every panel to its share of the tolerance has no such bound: where the
+ * integrand's own rounding is above that share, no panel passes and their
+ * number doubles at each level.
+ *
+ * |Kronrod - Gauss| sees what the 15 nodes see. A part of f that falls
+ * between two nodes, or between the last node and the end of its panel, leaves
+ * both rules at the same wrong value and the estimate at zero. The caller, who
+ * knows f, gives the panels to start from, none much wider than f's scale of
+ * variation there.
  */
 #include "quantModeling/core/types.hpp"
 
 #include <array>
 #include <cmath>
+#include <span>
 
 namespace quantModeling
 {
@@ -30,12 +39,15 @@ namespace quantModeling
     /// = 2,985 evaluations of the integrand.
     inline constexpr int kMaxPanels = 100;
 
-    /// Gauss-Kronrod (7, 15) of f on [a, b]. It returns once the error
+    /// Gauss-Kronrod (7, 15) of f from the first to the last of `edges`, the
+    /// increasing ends of the panels to start from. It returns once the error
     /// estimate is <= tol. With kMaxPanels in place it returns what it has if
     /// the estimate is <= worst_error, and throws a PricingError otherwise.
     template <class F>
-    QuadratureSum gauss_kronrod_adaptive(const F &f, Real a, Real b, Real tol, Real worst_error)
+    QuadratureSum gauss_kronrod_adaptive(const F &f, std::span<const Real> edges, Real tol, Real worst_error)
     {
+        if (edges.size() < 2 || edges.size() > kMaxPanels + 1)
+            throw InvalidInput("gauss_kronrod_adaptive: 1 to kMaxPanels panels to start from");
         static constexpr Real xk[8] = {0.991455371120812639206854697526329, 0.949107912342758524526189684047851,
                                        0.864864423359769072789712788640926, 0.741531185599394439863864773280788,
                                        0.586087235467691130294144845693013, 0.405845151377397166906606412076961,
@@ -69,8 +81,10 @@ namespace quantModeling
             return Panel{lo, hi, k, std::abs(k - g)};
         };
         std::array<Panel, kMaxPanels> panels;
-        panels[0] = rule(a, b);
-        for (int n = 1;; ++n)
+        const int start = static_cast<int>(edges.size()) - 1;
+        for (int i = 0; i < start; ++i)
+            panels[i] = rule(edges[i], edges[i + 1]);
+        for (int n = start;; ++n)
         {
             out.value = out.error_estimate = 0.0;
             int worst = 0;

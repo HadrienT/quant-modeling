@@ -35,11 +35,15 @@
  * - `trivariate_normal_cdf`: Plackett's 1954 reduction as in Genz 2004 and
  *   his TVPACK code: the angles (arc sines) of the two smaller correlations
  *   scaled from 0 to 1, the bivariate CDF times a normal at 0 plus the
- *   integral of Plackett's derivative, by globally adaptive Gauss-Kronrod
+ *   integral of Plackett's derivative. When the variance of one variable given
+ *   the two others is under 0.1 of its own, the path starts from the singular
+ *   matrix next to the given one instead, whose CDF is a sum of bivariate ones
+ *   (derived here, see multi_asset.cpp): the first path then ends in a layer
+ *   its quadrature may not see. Both by globally adaptive Gauss-Kronrod
  *   (utils/gauss_kronrod.hpp) until the sum of |Kronrod - Gauss| is under
  *   1e-14. The work is bounded: 100 panels, 2,985 evaluations of the
- *   integrand (#819). Should the estimate still be above 1e-10 there, it
- *   throws a PricingError.
+ *   integrand (#819). Should the estimate still be above
+ *   kTrivariateWorstError there, it throws a PricingError.
  *
  * Cost (measured, one core): a four-asset basket in a few milliseconds,
  * Choi's seven-asset G-7 basket in 0.2 to 1 s (10 s at worst) at the default
@@ -95,9 +99,9 @@ namespace quantModeling::analytic
     /// Rounding: when ln S_i or ln(S_i / S_j) has a small standard deviation
     /// sd at the maturity (a low vol, a short maturity, a correlation near
     /// 1), some of Johnson's correlations are within sd^2 of 1, and their
-    /// rounding moves the price by up to 1.1e-16 F / sd (at most 0.3 of it
-    /// measured, #819). An asset of vol sqrt(T) <= 1e-8 is taken at its
-    /// forward, an error of at most vol sqrt(T) F.
+    /// rounding moves the price by about 1.1e-16 F / sd (at most 2.6 times
+    /// that on 20,000 hostile cases, #819). An asset of vol sqrt(T) <= 1e-8 is taken at its forward, an
+    /// error of at most vol sqrt(T) F.
     Real min_max_option(const LognormalAssets &assets, Real K, bool call, bool on_max);
 
     /// The same price with its quadratures' summed error estimate and
@@ -106,6 +110,10 @@ namespace quantModeling::analytic
 
     /// P(X < a, Y < b) for standard normals of correlation rho in [-1, 1].
     Real bivariate_normal_cdf(Real a, Real b, Real rho);
+
+    /// A trivariate CDF whose quadrature stops at its cap with an error
+    /// estimate above this throws. No argument tried reached the cap.
+    inline constexpr Real kTrivariateWorstError = 1e-10;
 
     /// P(X1 < h1, X2 < h2, X3 < h3) for standard normals of a positive
     /// definite correlation (r12, r13, r23); infinite bounds allowed.
