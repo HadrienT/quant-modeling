@@ -181,6 +181,7 @@ Reprise exacte des `references` de `web/src/shared/products/docs.ts`.
 |---|---|
 | Cox, Ross & Rubinstein (1979) | `engines/tree/binomial.hpp` |
 | Boyle, « Option Valuation Using a Three-Jump Process », *International Options Journal* 3, 7–12, 1986 | `engines/tree/trinomial.hpp` |
+| Hull (2021), section 21.1, eq. 21.8 and 21.9: delta and gamma from the nodes of the first steps | `src/engines/tree/node_greeks.hpp`, CRR and trinomial |
 | Crank & Nicolson, « A Practical Method for Numerical Evaluation of Solutions of Partial Differential Equations of the Heat-Conduction Type », *Proc. Cambridge Phil. Soc.* 43(1), 50–67, 1947 | `engines/pde/european_vanilla.hpp`, `sabr_pde.hpp` |
 | Rannacher, « Finite Element Solution of Diffusion Problems with Irregular Data », *Numerische Mathematik* 43, 309–327, 1984 | Démarrage Rannacher de `sabr_pde.hpp` |
 | ➕ Duffy, *Finite Difference Methods in Financial Engineering: A Partial Differential Equation Approach*, Wiley, 2006 | Manuel pour tout ce qui est EDP |
