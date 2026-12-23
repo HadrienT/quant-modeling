@@ -546,6 +546,7 @@ if(QM_BUILD_TESTS)
     tests/testSABRLiterature.cpp
     tests/testForwardOptionSABR.cpp
     tests/testMultiAssetLiterature.cpp
+    tests/testMinMaxLowVol.cpp
     tests/testVolDerivativesLiterature.cpp
     tests/testSeasonedVarianceSwap.cpp
     tests/testRatesLiterature.cpp

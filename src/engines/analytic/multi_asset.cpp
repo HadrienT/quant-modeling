@@ -5,6 +5,7 @@
 #include <Eigen/Dense>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -629,12 +630,20 @@ namespace quantModeling::analytic
     }
     namespace
     {
-        /// Adaptive Gauss-Kronrod (7, 15) of f on [a, b], by bisection until
-        /// |Kronrod - Gauss| <= tol x the panel's width: the Kronrod value's
-        /// error is far below that estimate (of order its 1.5th power), and
-        /// the width keeps the floor above the panels' rounding.
+        /// Most panels of one quadrature below, so at most 15 (2 kMaxPanels - 1)
+        /// evaluations of its integrand. TVPACK's own cap.
+        constexpr int kMaxPanels = 100;
+        /// Largest error estimate a capped quadrature may return with; above,
+        /// it throws.
+        constexpr Real kWorstError = 1e-10;
+
+        /// Gauss-Kronrod (7, 15) of f on [a, b], globally adaptive: the panel
+        /// of the largest |Kronrod - Gauss| is cut in two until these add up
+        /// to `tol` or kMaxPanels are in place, as ADONET of Genz's TVPACK
+        /// and QUADPACK's dqage do. The Kronrod value's error is far below
+        /// the estimate (of order its 1.5th power).
         template <class F>
-        Real gauss_kronrod_adaptive(const F &f, Real a, Real b, Real tol, int depth = 0)
+        QuadraturePrice gauss_kronrod_adaptive(const F &f, Real a, Real b, Real tol)
         {
             static const Real xk[8] = {0.991455371120812639206854697526329, 0.949107912342758524526189684047851,
                                        0.864864423359769072789712788640926, 0.741531185599394439863864773280788,
@@ -646,41 +655,131 @@ namespace quantModeling::analytic
                                        0.204432940075298892414161999234649, 0.209482141084727828012999174891714};
             static const Real wg[4] = {0.129484966168869693270611432679082, 0.279705391489276667901467771423780,
                                        0.381830050505118944950369775488975, 0.417959183673469387755102040816327};
-            const Real c = 0.5 * (a + b), h = 0.5 * (b - a);
-            Real k = 0.0, g = 0.0;
-            for (int i = 0; i < 7; ++i)
+            struct Panel
             {
-                const Real s = f(c - h * xk[i]) + f(c + h * xk[i]);
-                k += wk[i] * s;
-                if (i % 2 == 1)
-                    g += wg[i / 2] * s;
+                Real a, b, value, error;
+            };
+            long evaluations = 0;
+            const auto rule = [&](Real lo, Real hi)
+            {
+                const Real c = 0.5 * (lo + hi), h = 0.5 * (hi - lo);
+                Real k = 0.0, g = 0.0;
+                for (int i = 0; i < 7; ++i)
+                {
+                    const Real s = f(c - h * xk[i]) + f(c + h * xk[i]);
+                    k += wk[i] * s;
+                    if (i % 2 == 1)
+                        g += wg[i / 2] * s;
+                }
+                const Real f0 = f(c);
+                k = h * (k + wk[7] * f0);
+                g = h * (g + wg[3] * f0);
+                evaluations += 15;
+                return Panel{lo, hi, k, std::abs(k - g)};
+            };
+            std::array<Panel, kMaxPanels> panels;
+            panels[0] = rule(a, b);
+            for (int n = 1;; ++n)
+            {
+                Real value = 0.0, error = 0.0;
+                int worst = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    value += panels[i].value;
+                    error += panels[i].error;
+                    if (panels[i].error > panels[worst].error)
+                        worst = i;
+                }
+                if (error <= tol || n == kMaxPanels)
+                    return {value, error, evaluations};
+                const Real lo = panels[worst].a, hi = panels[worst].b, mid = 0.5 * (lo + hi);
+                panels[worst] = rule(lo, mid);
+                panels[n] = rule(mid, hi);
             }
-            const Real f0 = f(c);
-            k = h * (k + wk[7] * f0);
-            g = h * (g + wg[3] * f0);
-            if (std::abs(k - g) <= tol * (b - a) || depth >= 30)
-                return k;
-            return gauss_kronrod_adaptive(f, a, c, tol, depth + 1) + gauss_kronrod_adaptive(f, c, b, tol, depth + 1);
         }
 
         constexpr Real kInf = std::numeric_limits<Real>::infinity();
 
-        /// phi_2(x, y; r), the bivariate standard normal density, |r| < 1.
-        Real bivariate_density(Real x, Real y, Real r)
+        /// An asset whose log-return has a standard deviation below this is
+        /// taken at its forward.
+        constexpr Real kStillStdev = 1e-8;
+
+        /// P(X1 < h1, X2 < h2, X3 < h3), finite bounds, a correlation that is
+        /// positive semi-definite up to rounding.
+        ///
+        /// Plackett 1954 as Genz's TVTL (TVPACK, the code of Genz 2004): scale
+        /// the angles of r12 and r13 by t in [0, 1], a = sin(t asin r12),
+        /// b = sin(t asin r13), c = r23. At t = 0 variable 1 is independent;
+        /// dP/da = phi_2(h1, h2; a) Phi(num / den) and dP/db likewise, with
+        ///   num = h3 (1 - a^2) - (b - ac) h1 - (c - ab) h2,
+        ///   den^2 = (1 - a^2) det, det = (1 - a^2)(1 - c^2) - (b - ac)^2.
+        /// Over the angle the integrand is bounded, by (|asin r12| + |asin
+        /// r13|) / 2 pi <= 1/2: phi_2's 1 / sqrt(1 - a^2) is gone.
+        ///
+        /// When c is near +-1, num and den are both of order sqrt(1 - c^2),
+        /// but the terms of num are not: their rounding over den is noise in
+        /// the integrand that no panel resolves (#819). So num and det are
+        /// written, exactly, in the gaps that are themselves small, with
+        /// s = sign c, e = 1 - |c|, gap = h3 - s h2 and delta = b - s a:
+        ///   b - ac = delta + s a e,  a - bc = s (b e - delta),
+        ///   num = gap (1 - a^2) - (b - ac) h1 + (s e + a delta) h2,
+        /// and the other term's, h2 and h3 exchanged,
+        ///   num = -s gap (1 - b^2) - (a - bc) h1 + s (e - b delta) h3.
+        QuadraturePrice trivariate_quadrature(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
         {
-            const Real s = 1.0 - r * r;
-            return std::exp(-(x * x - 2.0 * r * x * y + y * y) / (2.0 * s)) / (kTwoPi * std::sqrt(s));
+            // The variable left alone at t = 0 is the one off the largest
+            // correlation, so that the two scaled correlations are the smaller.
+            if (std::abs(r12) > std::abs(r23) && std::abs(r12) >= std::abs(r13))
+            { // largest r12: variable 3 first
+                std::swap(h1, h3);
+                std::swap(r12, r23); // (3, 2, 1): r32 = r23, r31 = r13, r21 = r12
+            }
+            else if (std::abs(r13) > std::abs(r23))
+            { // largest r13: variable 2 first
+                std::swap(h1, h2);
+                std::swap(r13, r23); // (2, 1, 3): r21 = r12, r23 -> r13, r13 -> r23
+            }
+            const Real base = norm_cdf(h1) * bivariate_normal_cdf(h2, h3, r23);
+            if (r12 == 0.0 && r13 == 0.0)
+                return {base, 0.0, 0};
+            const Real u12 = std::asin(r12), u13 = std::asin(r13);
+            const Real s = r23 < 0.0 ? -1.0 : 1.0, e = 1.0 - std::abs(r23), gap = h3 - s * h2;
+            const Real c2 = e * (1.0 + std::abs(r23)); // 1 - c^2
+            const auto conditional = [](Real num, Real den2)
+            { return den2 > 0.0 ? norm_cdf(num / std::sqrt(den2)) : (num > 0.0 ? 1.0 : (num < 0.0 ? 0.0 : 0.5)); };
+            const auto f = [&](Real t)
+            {
+                const Real a = std::sin(t * u12), b = std::sin(t * u13);
+                const Real ca = std::cos(t * u12), cb = std::cos(t * u13);
+                const Real a2 = ca * ca, b2 = cb * cb; // 1 - a^2, 1 - b^2
+                const Real delta = 2.0 * std::sin(0.5 * t * (u13 - s * u12)) * std::cos(0.5 * t * (u13 + s * u12));
+                const Real b_ac = delta + s * a * e, a_bc = s * (b * e - delta);
+                const Real det = a2 * c2 - b_ac * b_ac;
+                Real v = 0.0;
+                if (u12 != 0.0)
+                    v += u12 * std::exp(-0.5 * ((h1 - a * h2) * (h1 - a * h2) / a2 + h2 * h2)) *
+                         conditional(gap * a2 - b_ac * h1 + (s * e + a * delta) * h2, a2 * det);
+                if (u13 != 0.0)
+                    v += u13 * std::exp(-0.5 * ((h1 - b * h3) * (h1 - b * h3) / b2 + h3 * h3)) *
+                         conditional(-s * gap * b2 - a_bc * h1 + s * (e - b * delta) * h3, b2 * det);
+                return v / kTwoPi;
+            };
+            QuadraturePrice p = gauss_kronrod_adaptive(f, 0.0, 1.0, 1e-14);
+            if (!(p.error_estimate <= kWorstError))
+                throw PricingError("trivariate_normal_cdf: the quadrature did not converge");
+            p.value = std::clamp(base + p.value, Real(0.0), Real(1.0));
+            return p;
         }
 
         /// P(X_i < h_i), k <= 3 standard normals of correlation R (row-major
         /// k x k); +inf bounds drop their variable, a -inf one gives 0.
-        Real normal_cdf_upto3(std::vector<Real> h, std::vector<Real> R)
+        QuadraturePrice normal_cdf_upto3(std::vector<Real> h, std::vector<Real> R)
         {
             std::size_t k = h.size();
             for (std::size_t i = 0; i < k;)
             {
                 if (h[i] == -kInf)
-                    return 0.0;
+                    return {};
                 if (h[i] == kInf)
                 {
                     std::vector<Real> h2, R2;
@@ -700,73 +799,34 @@ namespace quantModeling::analytic
                 }
                 ++i;
             }
+            for (Real &r : R)
+                r = std::clamp(r, Real(-1.0), Real(1.0));
             if (k == 0)
-                return 1.0;
+                return {1.0, 0.0, 0};
             if (k == 1)
-                return norm_cdf(h[0]);
+                return {norm_cdf(h[0]), 0.0, 0};
             if (k == 2)
-                return bivariate_normal_cdf(h[0], h[1], std::clamp(R[1], Real(-1.0), Real(1.0)));
-            return trivariate_normal_cdf(h[0], h[1], h[2], R[1], R[2], R[5]);
+                return {bivariate_normal_cdf(h[0], h[1], R[1]), 0.0, 0};
+            return trivariate_quadrature(h[0], h[1], h[2], R[1], R[2], R[5]);
         }
     } // namespace
 
-    Real trivariate_normal_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
+    QuadraturePrice trivariate_normal_quadrature(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
     {
         const Real det = 1.0 - r12 * r12 - r13 * r13 - r23 * r23 + 2.0 * r12 * r13 * r23;
         if (!(std::abs(r12) < 1.0 && std::abs(r13) < 1.0 && std::abs(r23) < 1.0) || !(det > 0.0))
             throw InvalidInput("trivariate_normal_cdf: a positive definite correlation");
         if (std::isnan(h1) || std::isnan(h2) || std::isnan(h3))
             throw InvalidInput("trivariate_normal_cdf: bounds are not numbers");
-        if (h1 == -kInf || h2 == -kInf || h3 == -kInf)
-            return 0.0;
-        if (h1 == kInf || h2 == kInf || h3 == kInf)
-            return normal_cdf_upto3({h1, h2, h3}, {1.0, r12, r13, r12, 1.0, r23, r13, r23, 1.0});
-        // The variable left alone at t = 0 is the one off the largest
-        // correlation, so that the two scaled correlations are the smaller.
-        if (std::abs(r12) > std::abs(r23) && std::abs(r12) >= std::abs(r13))
-        { // largest r12: variable 3 first
-            std::swap(h1, h3);
-            std::swap(r12, r23); // (3, 2, 1): r32 = r23, r31 = r13, r21 = r12
-        }
-        else if (std::abs(r13) > std::abs(r23))
-        { // largest r13: variable 2 first
-            std::swap(h1, h2);
-            std::swap(r13, r23); // (2, 1, 3): r21 = r12, r23 -> r13, r13 -> r23
-        }
-        // Plackett 1954, as Genz 2004 (section 3): scale r12 and r13 by t in
-        // [0, 1]; at t = 0 variable 1 is independent, and
-        // dP/dt = r12 dP/dr12 + r13 dP/dr13, dP/dr_ij = phi_2(h_i, h_j; r_ij)
-        // times the conditional CDF of the third variable.
-        const Real base = norm_cdf(h1) * bivariate_normal_cdf(h2, h3, r23);
-        const Real c = r23;
-        const auto f = [&](Real t)
-        {
-            const Real a = t * r12, b = t * r13;
-            const Real d = std::max(Real(0.0), 1.0 - a * a - b * b - c * c + 2.0 * a * b * c);
-            Real v = 0.0;
-            if (a != 0.0)
-            {
-                const Real num = h3 * (1.0 - a * a) - (b - a * c) * h1 - (c - a * b) * h2;
-                const Real den = std::sqrt((1.0 - a * a) * d);
-                v += r12 * bivariate_density(h1, h2, a) *
-                     (den > 0.0 ? norm_cdf(num / den) : (num > 0.0 ? 1.0 : (num < 0.0 ? 0.0 : 0.5)));
-            }
-            if (b != 0.0)
-            {
-                const Real num = h2 * (1.0 - b * b) - (a - b * c) * h1 - (c - a * b) * h3;
-                const Real den = std::sqrt((1.0 - b * b) * d);
-                v += r13 * bivariate_density(h1, h3, b) *
-                     (den > 0.0 ? norm_cdf(num / den) : (num > 0.0 ? 1.0 : (num < 0.0 ? 0.0 : 0.5)));
-            }
-            return v;
-        };
-        if (r12 == 0.0 && r13 == 0.0)
-            return base;
-        const Real p = base + gauss_kronrod_adaptive(f, 0.0, 1.0, 1e-14);
-        return std::clamp(p, Real(0.0), Real(1.0));
+        return normal_cdf_upto3({h1, h2, h3}, {1.0, r12, r13, r12, 1.0, r23, r13, r23, 1.0});
     }
 
-    Real min_max_option(const LognormalAssets &assets, Real K, bool call, bool on_max)
+    Real trivariate_normal_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
+    {
+        return trivariate_normal_quadrature(h1, h2, h3, r12, r13, r23).value;
+    }
+
+    QuadraturePrice min_max_option_quadrature(const LognormalAssets &assets, Real K, bool call, bool on_max)
     {
         const std::size_t n = assets.forwards.size();
         if (n < 1 || n > 3 || assets.vols.size() != n || assets.correlation.size() != n * n)
@@ -780,8 +840,8 @@ namespace quantModeling::analytic
         { return assets.correlation[i * n + j]; };
         for (std::size_t i = 0; i < n; ++i)
         {
-            if (!(F[i] > 0.0) || !(s[i] > 0.0))
-                throw InvalidInput("min_max_option: positive forwards and vols");
+            if (!(F[i] > 0.0) || !(s[i] >= 0.0))
+                throw InvalidInput("min_max_option: positive forwards, non-negative vols");
             for (std::size_t j = 0; j < n; ++j)
                 if (std::abs(rho(i, j) - rho(j, i)) > 1e-12 || (i == j && std::abs(rho(i, j) - 1.0) > 1e-12) ||
                     (i != j && !(std::abs(rho(i, j)) < 1.0)))
@@ -794,6 +854,38 @@ namespace quantModeling::analytic
             if (!(det > 0.0))
                 throw InvalidInput("min_max_option: the correlation is not positive definite");
         }
+        // An asset that does not move is its forward F: a floor under the max,
+        // a cap on the min, m' of the others. With x = (F - K)^+ (call) or
+        // (K - F)^+ (put):
+        //   (max(m', F) - K)^+ = x + (m' - max(F, K))^+,
+        //   (K - min(m', F))^+ = x + (min(F, K) - m')^+,
+        //   (min(m', F) - K)^+ = (m' - K)^+ - (m' - F)^+ if x > 0, else 0,
+        //   (K - max(m', F))^+ = (K - m')^+ - (F - m')^+ if x > 0, else 0.
+        for (std::size_t i = 0; i < n; ++i)
+            if (s[i] * sT <= kStillStdev)
+            {
+                const Real x = std::max(call ? F[i] - K : K - F[i], Real(0.0));
+                QuadraturePrice out{assets.discount * x, 0.0, 0};
+                if (n == 1 || (call != on_max && x == 0.0))
+                    return out;
+                LognormalAssets others;
+                others.maturity = T;
+                others.discount = assets.discount;
+                for (std::size_t j = 0; j < n; ++j)
+                    if (j != i)
+                    {
+                        others.forwards.push_back(F[j]);
+                        others.vols.push_back(s[j]);
+                        for (std::size_t l = 0; l < n; ++l)
+                            if (l != i)
+                                others.correlation.push_back(rho(j, l));
+                    }
+                if (call == on_max)
+                    out.value += min_max_option(others, call ? std::max(F[i], K) : std::min(F[i], K), call, on_max);
+                else
+                    out.value = min_max_option(others, K, call, on_max) - min_max_option(others, F[i], call, on_max);
+                return out;
+            }
         // vol of ln(S_i / S_j) per unit sqrt time
         const auto sig = [&](std::size_t i, std::size_t j)
         { return std::sqrt(std::max(Real(0.0), s[i] * s[i] + s[j] * s[j] - 2.0 * rho(i, j) * s[i] * s[j])); };
@@ -801,6 +893,14 @@ namespace quantModeling::analytic
         // under the measure of numeraire S_i: ln S_i has its mean raised by
         // s_i^2 T and ln(S_i / S_j) by s_ij^2 T / 2. With K <= 0, the strike
         // condition drops (its bound +inf): the asset's part of E[m].
+        QuadraturePrice out;
+        const auto probability = [&out](std::vector<Real> h, std::vector<Real> R, Real notional)
+        {
+            const QuadraturePrice p = normal_cdf_upto3(std::move(h), std::move(R));
+            out.error_estimate += notional * p.error_estimate;
+            out.evaluations += p.evaluations;
+            return p.value;
+        };
         Real asset_legs = 0.0;
         for (std::size_t i = 0; i < n; ++i)
         {
@@ -834,7 +934,7 @@ namespace quantModeling::analytic
                 }
             }
             R[0] = 1.0;
-            asset_legs += F[i] * normal_cdf_upto3(h, R);
+            asset_legs += F[i] * probability(std::move(h), std::move(R), F[i]);
         }
         Real level = 0.0; // E[m]
         Real c;
@@ -853,12 +953,19 @@ namespace quantModeling::analytic
                 for (std::size_t j = 0; j < n; ++j)
                     R[i * n + j] = rho(i, j);
             }
-            const Real p_all = normal_cdf_upto3(h, R); // P(all < K) (max) or P(all > K) (min)
+            const Real p_all = probability(std::move(h), std::move(R), K); // P(all < K) (max) or P(all > K) (min)
             c = asset_legs - K * (on_max ? 1.0 - p_all : p_all);
             if (!call)
                 level = min_max_option(assets, 0.0, true, on_max) / assets.discount;
         }
         // (K - m)^+ = (m - K)^+ - (m - K)
-        return assets.discount * (call ? c : c - (level - K));
+        out.value = assets.discount * (call ? c : c - (level - K));
+        out.error_estimate *= assets.discount;
+        return out;
+    }
+
+    Real min_max_option(const LognormalAssets &assets, Real K, bool call, bool on_max)
+    {
+        return min_max_option_quadrature(assets, K, call, on_max).value;
     }
 } // namespace quantModeling::analytic
