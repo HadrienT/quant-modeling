@@ -129,6 +129,16 @@ namespace quantModeling
                                            const HestonCOSSettings &settings = {},
                                            const HestonHullWhitePdeSettings &pde = {});
 
+    /// The puts of the same series before the floor at the intrinsic value.
+    /// The stand-in's last terms can grow (issue 840): these puts then leave
+    /// their no-arbitrage bounds (first_put_outside_its_bounds), which the
+    /// floor hides half of the time.
+    std::vector<Real> hhw_exact_unfloored_puts(Real forward, const std::vector<Real> &strikes, Real ttm,
+                                               Real discount_factor, const HestonParams &heston,
+                                               const HullWhiteRatesForEquity &rates,
+                                               const HestonCOSSettings &settings = {},
+                                               const HestonHullWhitePdeSettings &pde = {});
+
 } // namespace quantModeling
 
 #endif

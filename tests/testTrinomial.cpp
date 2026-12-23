@@ -112,6 +112,7 @@ namespace quantModeling
         EXPECT_TRUE(res.greeks.gamma.has_value());
         EXPECT_TRUE(res.greeks.vega.has_value());
         EXPECT_TRUE(res.greeks.theta.has_value());
+        EXPECT_TRUE(res.greeks.rho.has_value());
     }
 
     TEST(TrinomialTree, CallDeltaInBounds)

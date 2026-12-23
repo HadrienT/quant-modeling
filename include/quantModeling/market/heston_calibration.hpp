@@ -62,6 +62,9 @@ namespace quantModeling
         /// Whether the quotes are priced by the PDE of heston_hull_white_exact.hpp.
         bool exact_route() const noexcept;
 
+        /// Infinite where the route has no price: an affine approximation
+        /// refused, or an exact price outside its no-arbitrage bounds or not
+        /// finite (issue 840).
         std::vector<Real> residuals(const std::vector<Real> &params) const override;
         std::vector<Real> weights() const override;
         std::vector<Real> lower_bounds() const override;
@@ -77,7 +80,9 @@ namespace quantModeling
         std::vector<std::vector<Real>> initial_guess_candidates() const;
 
         /// Model implied vol minus market implied vol, per quote, in input
-        /// order (NaN where the model price has no Black-76 implied vol).
+        /// order (NaN where the model price has no Black-76 implied vol, and
+        /// for a whole maturity where one of its exact prices is outside its
+        /// no-arbitrage bounds: they come from one series).
         std::vector<Real> implied_vol_errors(const HestonParams &p) const;
 
       private:
@@ -90,6 +95,7 @@ namespace quantModeling
             std::vector<Real> strikes;
         };
 
+        /// NaN for the maturities the exact route has no price at.
         std::vector<Real> model_prices(const HestonParams &p, bool calls_only) const;
 
         std::vector<HestonCalibrationQuote> quotes_;
@@ -110,7 +116,7 @@ namespace quantModeling
         Real iv_rmse = 0.0;                    ///< exact implied-vol RMSE, vol points
         Real iv_worst = 0.0;                   ///< exact worst |implied-vol error|, vol points
         std::size_t n_quotes = 0;
-        std::size_t n_unpriced = 0; ///< quotes whose model price has no Black-76 implied vol (left out of the RMSE)
+        std::size_t n_unpriced = 0; ///< quotes without a model price or its Black-76 implied vol (left out of the RMSE)
         std::size_t n_maturities = 0;
         std::size_t n_starts = 0;
         bool feller = false; ///< 2 kappa theta > xi^2 (informational, see heston.hpp)
@@ -162,6 +168,9 @@ namespace quantModeling
      * until the gap is the one predicted: the
      * exact route prices every quote of the result. With H1Linear it stops at the
      * stand-in. The report's iterations and wall time cover every stage.
+     *
+     * Throws InvalidInput where no start could be left, for want of a price
+     * next to it: the parameters would be a guess, not a fit (#829).
      */
     HestonCalibration calibrate_heston_hull_white(
         std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,

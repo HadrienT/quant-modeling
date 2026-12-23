@@ -347,9 +347,12 @@ void register_pricing(py::module_ &m)
     m.def("price_future_bs_analytic", &price_future_bs_analytic,
           "Price equity future under Black-Scholes (analytic).");
     m.def("price_zero_coupon_bond_analytic", &price_zero_coupon_bond_analytic,
-          "Price zero coupon bond under flat-rate discounting (analytic).");
+          "Price zero coupon bond at a flat rate or on a discount curve (analytic); bond_analytics is at the bond's own "
+          "yield, compounded once a year (None, and diagnostics says why, when the price has no yield).");
     m.def("price_fixed_rate_bond_analytic", &price_fixed_rate_bond_analytic,
-          "Price fixed-rate bond under flat-rate discounting (analytic).");
+          "Price fixed-rate bond at a flat rate or on a discount curve (analytic); bond_analytics is at the bond's own "
+          "yield, compounded coupon_frequency times a year (None, and diagnostics says why, when the price has no "
+          "yield).");
     m.def("price_digital_bs_analytic", &price_digital_bs_analytic,
           "Price digital option under Black-Scholes (analytic, Cash-or-Nothing / Asset-or-Nothing).");
     m.def("price_digital_bs_pde", &price_digital_bs_pde,

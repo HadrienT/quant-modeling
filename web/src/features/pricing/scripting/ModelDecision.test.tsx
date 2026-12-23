@@ -121,6 +121,10 @@ describe("ModelDecision", () => {
 			screen.getByText(/no stored history of the variance/),
 		).toBeInTheDocument();
 		expect(screen.getByText(/RMSE 1\.21%, worst 4\.02%/)).toBeInTheDocument();
+		// The points the RMSE covers, not the quotes without a model price.
+		expect(
+			screen.getByText(/over 150 points on 12 maturities/),
+		).toBeInTheDocument();
 		expect(
 			screen.getByText("USD government curve of 2026-09-24"),
 		).toBeInTheDocument();

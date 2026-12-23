@@ -4,6 +4,7 @@ script priced by the C++ Monte-Carlo model. The real native module
 calibrates and prices; the database is a synthetic surface and a flat
 government curve."""
 
+import dataclasses
 import math
 from datetime import date
 
@@ -117,10 +118,6 @@ def test_without_history_the_default_is_zero_and_says_so(store):
 
 
 def test_a_fit_that_did_not_converge_says_so(store, monkeypatch):
-    import dataclasses
-
-    from app import heston_hull_white
-
     assert "heston_hull_white_fit" not in _codes(pricing_service.price_script(_req()))
     real = heston_hull_white.calibrate
     monkeypatch.setattr(
@@ -131,6 +128,62 @@ def test_a_fit_that_did_not_converge_says_so(store, monkeypatch):
     warning = _codes(pricing_service.price_script(_req()))["heston_hull_white_fit"]
     assert warning.severity == "warning"
     assert "before converging" in warning.message
+    # True of a fit held next to a region without a price, which more
+    # iterations would not move, as of one stopped by its cap.
+    assert "iteration limit, or next to parameters" in warning.message
+    assert "more iterations" not in warning.message
+
+
+def test_a_maturity_without_a_model_price_is_named(store, monkeypatch):
+    # An absurd exact price (issue 840) leaves its maturity out of the error.
+    qm = heston_hull_white.qm
+    real = qm.calibrate_heston
+    missing, maturities = [], set()
+
+    def calibrate(strikes, ttms, vols, *args, **kw):
+        fit = dict(real(strikes, ttms, vols, *args, **kw))
+        maturities.update(ttms)
+        last = max(ttms)
+        missing[:] = [
+            math.nan if t == last else e for t, e in zip(ttms, fit["iv_errors"])
+        ]
+        n = sum(math.isnan(e) for e in missing)
+        return {**fit, "iv_errors": missing, "n_unpriced": n}
+
+    assert "heston_hull_white_unpriced" not in _codes(
+        pricing_service.price_script(_req())
+    )
+    heston_hull_white._cache.clear()
+    monkeypatch.setattr(qm, "calibrate_heston", calibrate)
+    r = pricing_service.price_script(_req())
+    warning = _codes(r)["heston_hull_white_unpriced"]
+    n = sum(math.isnan(e) for e in missing)
+    assert 0 < n < len(missing)
+    assert warning.severity == "warning"
+    assert f"no model price for {n} of the {len(missing)} quotes" in warning.message
+    assert "maturities in years: " in warning.message
+    # The page says "RMSE ..., over n points on m maturities": those priced.
+    fit = r.model_choice.calibration.heston_hull_white
+    assert fit.n_quotes == len(missing) - n
+    assert fit.n_maturities == len(maturities) - 1
+
+
+def test_a_fit_without_any_model_price_is_refused(store, monkeypatch):
+    qm = heston_hull_white.qm
+    real = qm.calibrate_heston
+
+    def calibrate(*args, **kw):
+        fit = dict(real(*args, **kw))
+        return {
+            **fit,
+            "iv_rmse": math.nan,
+            "iv_errors": [math.nan] * fit["n_quotes"],
+            "n_unpriced": fit["n_quotes"],
+        }
+
+    monkeypatch.setattr(qm, "calibrate_heston", calibrate)
+    with pytest.raises(ValueError, match="no price at, for any quote"):
+        pricing_service.price_script(_req())
 
 
 def test_the_historical_correlation_is_the_default(store, monkeypatch):
@@ -270,6 +323,24 @@ def test_the_rho_sensitivity_adds_the_historical_interval(store, monkeypatch):
     )
 
 
+def test_a_doubtful_refit_of_the_rho_sensitivity_is_said(store, monkeypatch):
+    _frozen_heston(monkeypatch)
+    frozen = heston_hull_white.calibrate
+    hw = {"sigma": 0.01, "rho": 0.1, "rho_spot_rate_risk": True}
+    code = "heston_hull_white_rho_refit"
+    assert code not in _codes(pricing_service.price_script(_req(hull_white=hw)))
+
+    def calibrate(market, a, sigma, rho_sr, rho_vr):
+        return dataclasses.replace(
+            frozen(market, a, sigma, rho_sr, rho_vr), converged=rho_sr > 0
+        )
+
+    monkeypatch.setattr(heston_hull_white, "calibrate", calibrate)
+    codes = _codes(pricing_service.price_script(_req(hull_white=hw)))
+    assert "at rho_S,r = -0.10 uses" in codes[code].message
+    assert "heston_hull_white_fit" not in codes  # the price itself is sound
+
+
 def test_the_rho_sensitivity_is_off_by_default(store):
     # About a minute on a five-year product: beyond the route's 20 s budget.
     r = pricing_service.price_script(_req())
@@ -347,6 +418,19 @@ def test_the_approximation_is_named():
         qm.calibrate_heston(
             [100.0], [1.0], [0.2], 100.0, 0.03, 0.0, hw, hull_white_approximation="h3"
         )
+
+
+def test_an_approximation_without_a_price_says_so():
+    """Issue 829's point: H1-HW used to price it at 1e149 or 0. The error names
+    the approximation and the regime; the default prices the same quotes."""
+    import quantmodeling as qm
+
+    heston = {"v0": 0.01, "kappa": 0.4, "theta": 0.15, "xi": 1.0, "rho": -0.8}
+    hw = dict(mean_reversion=1.0, sigma=0.025, rho=-0.4, rho_variance=0.0)
+    args = ([53.68, 119.72, 239.44], [10.0] * 3, [0.3] * 3, 100.0, 0.03, 0.012)
+    with pytest.raises(RuntimeError, match=r"H1-HW: no price.* xi = 1,.*'exact'"):
+        qm.heston_iv_errors(*args, heston, hw, hull_white_approximation="h1")
+    assert qm.heston_iv_errors(*args, heston, hw)["n_unpriced"] == 0
 
 
 def test_no_approximation_warning_in_the_regime_it_was_for(store):

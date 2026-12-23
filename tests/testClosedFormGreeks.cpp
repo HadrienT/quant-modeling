@@ -231,6 +231,49 @@ namespace quantModeling
         }
     }
 
+    // A spot already beyond the barrier (#822): the knock-out is a bond that
+    // pays the rebate at T, the knock-in is the vanilla, greeks included, on
+    // both routes.
+    TEST(AnalyticGreeks, ABarrierAlreadyCrossedIsTheRebateOrTheVanilla)
+    {
+        const double S = 100.0, K = 104.0, v = 0.27, r = 0.04, q = 0.07, T = 0.8, R = 2.0;
+        for (const bool call : {true, false})
+            for (const bool continuous : {true, false})
+                for (const bool up : {true, false})
+                {
+                    const auto barrier = [&](BarrierType type)
+                    {
+                        BarrierBSInput in{S, K, T, r, q, v, call};
+                        in.barrier_type = type;
+                        in.barrier_level = up ? 95.0 : 105.0;
+                        in.rebate = R;
+                        in.brownian_bridge = continuous;
+                        in.n_steps = 12;
+                        return registry(InstrumentKind::EquityBarrierOption, PricingInput{in});
+                    };
+                    const auto expect = [&](const PricingResult &got, const Greeks &want, double npv)
+                    {
+                        const auto &g = got.greeks;
+                        ASSERT_TRUE(g.delta && g.gamma && g.vega && g.rho && g.theta);
+                        EXPECT_NEAR(got.npv, npv, 1e-13);
+                        EXPECT_NEAR(*g.delta, *want.delta, 1e-13);
+                        EXPECT_NEAR(*g.gamma, *want.gamma, 1e-13);
+                        EXPECT_NEAR(*g.vega, *want.vega, 1e-12);
+                        EXPECT_NEAR(*g.rho, *want.rho, 1e-12);
+                        EXPECT_NEAR(*g.theta, *want.theta, 1e-12);
+                    };
+                    const double bond = R * std::exp(-r * T);
+                    Greeks dead;
+                    dead.delta = dead.gamma = dead.vega = 0.0;
+                    dead.rho = -T * bond;
+                    dead.theta = r * bond;
+                    expect(barrier(up ? BarrierType::UpAndOut : BarrierType::DownAndOut), dead, bond);
+                    const PricingResult vanilla = registry(InstrumentKind::EquityVanillaOption,
+                                                           PricingInput{VanillaBSInput{S, K, T, r, q, v, call}});
+                    expect(barrier(up ? BarrierType::UpAndIn : BarrierType::DownAndIn), vanilla.greeks, vanilla.npv);
+                }
+    }
+
     TEST(AnalyticGreeks, BlackScholesGreeksAreTheTextbookFormulas)
     {
         // Hull 11e section 19: the greeks the engine wrote by hand before #550.

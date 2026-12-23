@@ -76,6 +76,7 @@ target_sources(quantModeling
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
         src/engines/analytic/future.cpp
+        src/engines/analytic/bond_yield.cpp
         src/engines/analytic/bonds.cpp
         src/engines/mc/black_scholes.cpp
         src/engines/tree/binomial.cpp
@@ -546,6 +547,7 @@ if(QM_BUILD_TESTS)
     tests/testSABRLiterature.cpp
     tests/testForwardOptionSABR.cpp
     tests/testMultiAssetLiterature.cpp
+    tests/testMinMaxLowVol.cpp
     tests/testVolDerivativesLiterature.cpp
     tests/testSeasonedVarianceSwap.cpp
     tests/testRatesLiterature.cpp
@@ -567,6 +569,7 @@ if(QM_BUILD_TESTS)
     tests/testDigital.cpp
     tests/testBarrier.cpp
     tests/testBinomial.cpp
+    tests/testTreeGreeks.cpp
     tests/testTrinomial.cpp
     tests/testPDE.cpp
     tests/testPDEAdjoint.cpp
@@ -618,6 +621,7 @@ if(QM_BUILD_TESTS)
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp
+    tests/testHestonHullWhiteRefusal.cpp
     tests/testHybridCurveAdjoints.cpp
     tests/testHybridCarryCurve.cpp
     tests/testCurveAwareBSSimModel.cpp

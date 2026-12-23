@@ -790,12 +790,15 @@ void register_market(py::module_ &m)
           "where the (S, v, r) correlation matrix is positive semi-definite. "
           "hull_white_approximation: what prices the quotes, 'exact' (the model's "
           "own characteristic function, heston_hull_white_exact.hpp), or the affine "
-          "approximations 'linear', 'h1' and 'h2' (heston_hull_white_h1.hpp).");
+          "approximations 'linear', 'h1' and 'h2' (heston_hull_white_h1.hpp). Those "
+          "have no price where they are no distribution: the fit never steps there, "
+          "and a RuntimeError names the regime when it has nowhere else to end.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
           py::arg("hull_white") = std::map<std::string, double>{}, py::arg("hull_white_approximation") = "exact",
           "Implied-vol errors (model - market, vol points) of given Heston parameters on the surface "
-          "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller.");
+          "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller. RuntimeError where "
+          "the approximation asked for is no distribution.");
     m.def("rough_bergomi_iv_errors", &rough_bergomi_iv_errors_impl, py::arg("targets"), py::arg("xi_times"),
           py::arg("xi_values"), py::arg("H"), py::arg("eta"), py::arg("rho"), py::arg("n_paths") = 20000,
           py::arg("steps_per_year") = 400, py::arg("seed") = 1,

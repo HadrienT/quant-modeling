@@ -17,7 +17,9 @@ namespace quantModeling
      * Leisen-Reimer, or Broadie-Detemple's BBSR. It uses the model's spot,
      * rate, yield and a single volatility, on PricingSettings::tree_steps
      * steps, for European and American exercise. Greeks are central
-     * differences of the tree price, with the tree rebuilt at each bump.
+     * differences of the tree price, with the tree rebuilt at each bump,
+     * except CRR's delta and gamma: read from the nodes of the first two
+     * steps (Hull 11e, section 21.1), gamma unset on fewer than 3 steps.
      */
     class BinomialVanillaEngine final : public EngineBase
     {

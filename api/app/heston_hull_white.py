@@ -91,7 +91,8 @@ class HestonHullWhiteFit:
     iv_worst: float
     n_quotes: int
     n_maturities: int
-    #: False: the optimiser stopped at its iteration cap, not at an optimum.
+    #: False: the optimiser stopped at its iteration cap, or next to
+    #: parameters the model has no price at, not at an optimum.
     converged: bool
     feller: bool
     mean_reversion: float
@@ -102,6 +103,12 @@ class HestonHullWhiteFit:
     #: semi-definite inside them.
     rho_bounds: Tuple[float, float]
     seconds: float
+    #: Quotes the model has no price for at the fitted parameters, left out of
+    #: iv_rmse, and their maturities in years (issues #829, #840).
+    n_unpriced: int = 0
+    unpriced_maturities: Tuple[float, ...] = ()
+    #: Maturities with a priced quote: those iv_rmse covers.
+    n_priced_maturities: int = 0
 
 
 @dataclass(frozen=True)
@@ -207,6 +214,12 @@ def paired_changes(
 
 
 def _refuse_poor_fit(market: LocalVolMarket, fit: dict) -> None:
+    if int(fit["n_unpriced"]) == int(fit["n_quotes"]):
+        raise CalibrationUnavailable(
+            f"the Heston-Hull-White fit to the {market.ticker} surface of "
+            f"{market.valuation_date.isoformat()} ends at parameters the model has "
+            "no price at, for any quote"
+        )
     if float(fit["iv_rmse"]) <= MAX_IV_RMSE:
         return
     raise CalibrationUnavailable(
@@ -255,6 +268,13 @@ def _calibrate(
         rho_variance_rate=rho_vr,
         rho_bounds=(max(-0.99, c - h), min(0.99, c + h)),
         seconds=time.perf_counter() - start,
+        n_unpriced=int(fit["n_unpriced"]),
+        unpriced_maturities=tuple(
+            sorted({t for t, e in zip(ttms, fit["iv_errors"]) if not math.isfinite(e)})
+        ),
+        n_priced_maturities=len(
+            {t for t, e in zip(ttms, fit["iv_errors"]) if math.isfinite(e)}
+        ),
     )
 
 

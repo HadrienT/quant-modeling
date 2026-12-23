@@ -136,6 +136,13 @@ namespace quantModeling
         EXPECT_NEAR(*res.greeks.delta, bumped(&QuantoBSInput::spot, 1e-2), 1e-6);
         EXPECT_NEAR(*res.greeks.vega, bumped(&QuantoBSInput::vol, 1e-5), 1e-4);
         EXPECT_NEAR(*res.greeks.rho, bumped(&QuantoBSInput::rate_domestic, 1e-6), 1e-4);
+        // Theta per year (#822): the quanto drift does not depend on T.
+        EXPECT_NEAR(*res.greeks.theta, -bumped(&QuantoBSInput::maturity, 1e-4), 1e-6);
+        QuantoBSInput up = in, dn = in;
+        up.spot += 8.0;
+        dn.spot -= 8.0;
+        EXPECT_NEAR(*res.greeks.gamma,
+                    (reiner(up) - 2.0 * reiner(in) + reiner(dn)) / 64.0, 1e-9);
     }
 
     TEST(Quanto, InvalidInputsAreRefused)

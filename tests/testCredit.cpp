@@ -275,6 +275,23 @@ namespace quantModeling
         EXPECT_LT(buyer.points_upfront, 0.0);
     }
 
+    // The period ends of a CDS whose coupons are paid after them (#822).
+    TEST(Cds, PeriodEndsOutOfOrderAreRejected)
+    {
+        const auto legs = [](std::vector<Time> ends, Time protection_start = 0.0)
+        {
+            CreditDefaultSwap cds = make_cds(1.0, 0.01, 4);
+            cds.period_ends = std::move(ends);
+            cds.protection_start = protection_start;
+            return cds_legs(cds, DiscountCurve(0.03), CreditCurve(0.02), 0.4);
+        };
+        EXPECT_NO_THROW(legs({0.2, 0.45, 0.7, 0.95}));
+        EXPECT_THROW(legs({0.2, 0.7, 0.45, 0.95}), InvalidInput);      // out of order
+        EXPECT_THROW(legs({0.2, 0.45, 0.45, 0.95}), InvalidInput);     // an empty period
+        EXPECT_THROW(legs({0.2, 0.45, 0.7, 0.95}, 0.2), InvalidInput); // ends when protection starts
+        EXPECT_THROW(legs({0.2, 0.45, 0.7}), InvalidInput);            // one missing
+    }
+
     TEST(DatedCds, InvalidSchedulesAreRejected)
     {
         // Traded the day before the maturity: no coupon left after T+1.

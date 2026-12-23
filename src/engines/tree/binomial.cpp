@@ -2,7 +2,11 @@
 #include "quantModeling/engines/base.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
 #include "quantModeling/models/equity/local_vol_model.hpp"
+
+#include "node_greeks.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -44,10 +48,19 @@ namespace quantModeling
             return 0.5 + std::copysign(0.5, z) * std::sqrt(1.0 - std::exp(-a * a * (n + 1.0 / 6.0)));
         }
 
+        /// The option's values at the nodes of the first two steps, from the
+        /// lowest spot up; step i is unset when the tree has fewer steps.
+        struct FirstNodes
+        {
+            Real u = 0.0;
+            std::array<Real, 2> step1{}; // S / u, S u
+            std::array<Real, 3> step2{}; // S / u^2, S, S u^2
+        };
+
         /// One backward induction on n steps. With bbs, the values one step
         /// before maturity are the Black-Scholes price over that step (with
         /// early exercise for an American), not the tree's.
-        Real induce(const Terms &t, int n, bool leisen_reimer, bool bbs)
+        Real induce(const Terms &t, int n, bool leisen_reimer, bool bbs, FirstNodes *first = nullptr)
         {
             const Real dt = t.T / n;
             const Real growth = std::exp((t.r - t.q) * dt);
@@ -76,6 +89,17 @@ namespace quantModeling
             const Real ratio = u / d;
             const int last = bbs ? n - 1 : n;
             std::vector<Real> v(last + 1);
+            const auto keep_first = [&](int i)
+            {
+                if (!first)
+                    return;
+                if (i == 1)
+                    std::copy_n(v.begin(), 2, first->step1.begin());
+                else if (i == 2)
+                    std::copy_n(v.begin(), 3, first->step2.begin());
+            };
+            if (first)
+                first->u = u;
             Real S = t.S * std::pow(d, last);
             for (int j = 0; j <= last; ++j, S *= ratio)
             {
@@ -87,6 +111,7 @@ namespace quantModeling
                 else
                     v[j] = intrinsic(t, S);
             }
+            keep_first(last);
             for (int i = last - 1; i >= 0; --i)
             {
                 S = t.S * std::pow(d, i);
@@ -95,6 +120,7 @@ namespace quantModeling
                     const Real continuation = df * (p * v[j + 1] + (1.0 - p) * v[j]);
                     v[j] = t.american ? std::max(continuation, intrinsic(t, S)) : continuation;
                 }
+                keep_first(i);
             }
             return v[0];
         }
@@ -162,7 +188,9 @@ namespace quantModeling
 
         auto price_at = [&](const Terms &x)
         { return tree_price(x, steps_, method); };
-        const Real v0 = price_at(t);
+        FirstNodes first;
+        const bool crr = method == TreeMethod::CRR;
+        const Real v0 = crr ? induce(t, steps_, false, false, &first) : price_at(t);
 
         PricingResult out;
         out.npv = opt.notional * v0;
@@ -173,7 +201,7 @@ namespace quantModeling
         // rebuilt at each bumped input: spot 1 %, vol 1 point, rate 10 bp,
         // maturity one day (or a tenth of it when shorter). CRR's price
         // oscillates with the position of the strike between nodes, so its
-        // greeks carry that noise; Leisen-Reimer's are smooth.
+        // vega and theta carry that noise; Leisen-Reimer's are smooth.
         auto central = [&](Real Terms::*field, Real h)
         {
             Terms up = t, down = t;
@@ -181,10 +209,25 @@ namespace quantModeling
             down.*field -= h;
             return std::pair{price_at(up), price_at(down)};
         };
-        const Real hS = 0.01 * t.S;
-        const auto [vu, vd] = central(&Terms::S, hS);
-        out.greeks.delta = opt.notional * (vu - vd) / (2.0 * hS);
-        out.greeks.gamma = opt.notional * (vu - 2.0 * v0 + vd) / (hS * hS);
+        if (crr)
+        {
+            // Divided by a squared bump, that noise made gamma up to 3 times
+            // too large at the money on 200 steps, so delta and gamma are read
+            // from the nodes of steps 1 and 2 of the pricing tree (#832). On
+            // one or two steps the nodes of step 2 are missing or hold the
+            // payoff, whose kink is not the option's gamma: it is left unset.
+            out.greeks.delta = opt.notional * tree::node_delta(t.S, first.u, first.step1[0], first.step1[1]);
+            if (steps_ > 2)
+                out.greeks.gamma = opt.notional * tree::node_gamma(t.S, first.u * first.u, first.step2[0],
+                                                                   first.step2[1], first.step2[2]);
+        }
+        else
+        {
+            const Real hS = 0.01 * t.S;
+            const auto [vu, vd] = central(&Terms::S, hS);
+            out.greeks.delta = opt.notional * (vu - vd) / (2.0 * hS);
+            out.greeks.gamma = opt.notional * (vu - 2.0 * v0 + vd) / (hS * hS);
+        }
         const Real hv = std::min(0.01, 0.5 * t.sigma);
         const auto [su, sd] = central(&Terms::sigma, hv);
         out.greeks.vega = opt.notional * (su - sd) / (2.0 * hv);
