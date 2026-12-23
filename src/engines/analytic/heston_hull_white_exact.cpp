@@ -325,8 +325,8 @@ namespace quantModeling
                                                const HestonHullWhitePdeSettings &pde)
     {
         const H1LinearHWCharacteristicFunction linear(heston, rates, ttm);
-        const COSGrid grid = cos_grid([&linear](Real u)
-                                      { return linear(u); }, settings);
+        COSGrid grid = cos_grid([&linear](Real u)
+                                { return linear(u); }, settings);
         std::vector<C> phi(grid.n_terms, C(1.0));
         std::size_t k = 1;                              // phi(0) = 1
         bool solved = heston.xi < kHhwExactMinVolOfVol; // the stand-in alone
@@ -348,8 +348,56 @@ namespace quantModeling
             k += n;
             solved = 2.0 * gap / (std::numbers::pi_v<Real> * u.back()) <= pde.cutoff_tolerance && last <= std::exp(-2.0);
         }
-        for (; k < grid.n_terms; ++k)
-            phi[k] = linear(grid.omega(k));
+        // The stand-in's tail, while what it regains above its smallest
+        // modulus, the turn, is worth less than the tolerance (a put's cosine
+        // coefficients are at most 4 / ((b - a) u^2)). A NaN has grown.
+        const Real scale = 4.0 / std::numbers::pi_v<Real> * grid.omega(1);
+        const Real tol = pde.cutoff_tolerance;
+        Real least = k > 1 ? std::abs(linear(grid.omega(k - 1))) : 1.0, growth = 0.0;
+        std::size_t turn = k;
+        bool grows = false;
+        for (; k < grid.n_terms && !grows; ++k)
+        {
+            const Real u = grid.omega(k);
+            phi[k] = linear(u);
+            const Real modulus = std::abs(phi[k]);
+            if (modulus < least)
+            {
+                least = modulus;
+                turn = k;
+            }
+            else
+            {
+                growth += scale * (modulus - least) / (u * u);
+                grows = !(growth <= tol);
+            }
+        }
+        if (!grows)
+            return cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
+
+        // Past the turn the stand-in's transform is no longer one of a
+        // distribution: the PDE's terms, until they are worth nothing. Below
+        // the PDE's smallest xi there is only the turn to stop at, if the
+        // series has converged there; if not, the PDE refuses.
+        const auto worth_nothing = [&](std::size_t last, Real modulus)
+        { return 4.0 / std::numbers::pi_v<Real> * modulus / grid.omega(last) <= tol; };
+        k = turn;
+        bool finished = heston.xi < kHhwExactMinVolOfVol && worth_nothing(turn, least);
+        if (finished)
+            ++k;
+        while (k < grid.n_terms && !finished)
+        {
+            const std::size_t n = std::min(kLanes, grid.n_terms - k);
+            std::vector<Real> u(n);
+            for (std::size_t l = 0; l < n; ++l)
+                u[l] = grid.omega(k + l);
+            const std::vector<C> exact = hhw_exact_characteristic_function(u, heston, rates, ttm, pde);
+            std::copy(exact.begin(), exact.end(), phi.begin() + static_cast<std::ptrdiff_t>(k));
+            k += n;
+            finished = worth_nothing(k - 1, std::abs(exact.back()));
+        }
+        grid.n_terms = k;
+        phi.resize(k);
         return cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
     }
 
