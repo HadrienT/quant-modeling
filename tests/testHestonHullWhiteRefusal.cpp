@@ -731,6 +731,12 @@ namespace quantModeling
                 const bool absurd = first_put_outside_its_bounds(puts, F, strikes, p.T, P) < strikes.size();
                 std::cout << "[hhw] exact puts at T = " << p.T << ", at most " << cos.max_terms << " terms: " << puts[0] << " " << puts[1] << " " << puts[2] << "\n";
                 EXPECT_EQ(absurd, cos.max_terms == 20 && p.T == 0.5);
+                for (const double put : puts) // the PDE has converged: only the bounds say so
+                    EXPECT_TRUE(std::isfinite(put));
+                if (absurd)
+                    EXPECT_THROW(hhw_exact_cos_prices(F, strikes, p.T, P, p.h, p.rates, true, cos), InvalidInput);
+                else
+                    EXPECT_NO_THROW(hhw_exact_cos_prices(F, strikes, p.T, P, p.h, p.rates, true, cos));
                 const HestonSurfaceObjective objective(quotes, kSpot, kRate, kDividend, cos, p.rates);
                 for (const double e : objective.implied_vol_errors(p.h))
                     EXPECT_EQ(std::isnan(e), absurd);

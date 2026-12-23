@@ -1062,7 +1062,8 @@ under 0.005 bp; every cell below.
 
 **Small vol of vol.** Below xi = 0.05, the calibration's lower bound, nothing diffuses in v over a
 cell and the centred scheme loses its digits: 0.09 bp at 0.05, up to 10 bp at 0.01, no price at 0.001
-on some cases. The linear stand-in is within 0.1 bp of the solve at 0.05 and its error shrinks with xi,
+on some cases. The linear stand-in is within 0.1 bp of the solve at 0.05 on this section's market point
+(up to 14 bp off elsewhere with a small kappa and theta over a long T, #854), and its error shrinks with xi,
 so it is the route below (`kHhwExactMinVolOfVol`), and the solver itself refuses.
 `MeetsTheLinearStandInAsTheVolOfVolVanishes` holds both sides of the switch.
 
@@ -1305,7 +1306,8 @@ parameters but no longer says "converged"; they are absurd smiles, whose trial s
 
 ## § #840 Exact Heston-Hull-White: the last terms of the series (2026-12-23)
 
-**Status:** *Done*. Left: the PDE's own grid at a small vol of vol (#852) and the cap on the number of terms (#851).
+**Status:** *Done*. Left: the PDE's own grid at a small vol of vol (#852), the cap on the number of terms (#851) and
+the stand-in alone below xi = 0.05 (#854).
 
 **Observed.** `hhw_exact_cos_prices`, the default route, returned NaN, 0 or 1e170 on 44 of 3,000 random market sets and
 26 of 3,000 wide ones, and prices up to 145 bp of vol off inside their bounds.
@@ -1353,9 +1355,9 @@ no approximation, in bp of vol at the money:
 - Under xi = 0.05, 16 of 16,000 wide sets were NaN: 8 have a price, 8 are refused.
 
 **Calibration.** On the 15 site-like surfaces of "§ #829" every quote has a price and every fit converges: 27 to 75 bp,
-1.8 to 15.2 s on two cores (seven had 8 or 16 of 40 quotes unpriced). So do the 48 random surfaces, in 17.9 s at most
+1.8 to 15.4 s on two cores (seven had 8 or 16 of 40 quotes unpriced). So do the 48 random surfaces, in 18.8 s at most
 (six had not converged). The quiet surfaces (6 to 8 % of vol, rho_{S,r} -0.6 to -0.8), refused or stopped before, fit
-to 11 to 16 bp, but two of the four take 30 s, more than the 20 s a pricing may.
+to 11 to 16 bp, but two of the four take over 30 s, more than the 20 s a pricing may (#846).
 
 Of 38 surfaces priced by the model at a start's parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to
 30 %), 37 come back at 0.00 bp and none is refused as a starting guess. Five took 51 to 181 s. The last one stops at its
