@@ -168,6 +168,9 @@ namespace quantModeling
      * until the gap is the one predicted: the
      * exact route prices every quote of the result. With H1Linear it stops at the
      * stand-in. The report's iterations and wall time cover every stage.
+     *
+     * Throws InvalidInput where no start could be left, for want of a price
+     * next to it: the parameters would be a guess, not a fit (#829).
      */
     HestonCalibration calibrate_heston_hull_white(
         std::vector<HestonCalibrationQuote> quotes, Real spot, Real rate, Real dividend,

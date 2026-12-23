@@ -1291,6 +1291,12 @@ The exact route's absurd prices (#840) are treated in the same way in the calibr
 outside its no-arbitrage bounds has no value. `hhw_exact_cos_prices` itself is unchanged to the bit. Quotes left
 without a price are counted, and the site shows a warning that names their maturities.
 
+Where none of the eight starts has an H1-HW price, the fit goes on from the first one with H1-linear, then the exact
+route. If neither has a price next to it, that guess came back as the fit (7 % of vol, sigma_r 1 %, rho_{S,r} -0.8:
+kappa 1, xi 0.3, 117 bp, under the site's limit of 400 bp). It is now refused, as is a fit held within 5 % of a
+start. Starting the exact route from the other guesses was not tried: a fit on it alone takes more than the 20 s a
+pricing may.
+
 On 15 site-like surfaces (5 maturities x 8 strikes, rho_{S,r} -0.60 to 0.28, two cores), with every fit repriced by the
 corrected exact route of #840 so that they compare: `main` was at 75 to 392 bp on 7 of them, and failed on 2. This
 branch is within 0.1 bp of the corrected route's own fit on all 15, 27 to 75 bp, in 2.7 to 15.3 s. On 7 of them it

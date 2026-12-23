@@ -107,6 +107,8 @@ class HestonHullWhiteFit:
     #: iv_rmse, and their maturities in years (issues #829, #840).
     n_unpriced: int = 0
     unpriced_maturities: Tuple[float, ...] = ()
+    #: Maturities with a priced quote: those iv_rmse covers.
+    n_priced_maturities: int = 0
 
 
 @dataclass(frozen=True)
@@ -269,6 +271,9 @@ def _calibrate(
         n_unpriced=int(fit["n_unpriced"]),
         unpriced_maturities=tuple(
             sorted({t for t, e in zip(ttms, fit["iv_errors"]) if not math.isfinite(e)})
+        ),
+        n_priced_maturities=len(
+            {t for t, e in zip(ttms, fit["iv_errors"]) if math.isfinite(e)}
         ),
     )
 

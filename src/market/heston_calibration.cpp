@@ -10,6 +10,7 @@
 #include <future>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <utility>
 
 namespace quantModeling
@@ -445,6 +446,7 @@ namespace quantModeling
                 report.params = fit.params;
                 report.iterations = iterations;
                 report.converged = fit.converged;
+                report.met_no_value = fit.met_no_value;
                 Real sq = 0.0;
                 report.worst_residual = 0.0;
                 for (const Real r : residuals)
@@ -458,6 +460,16 @@ namespace quantModeling
                 return true;
             }
             return false;
+        }
+
+        /// Whether `params` is still one of `starts`, to 5 % on each of v0,
+        /// kappa, theta and xi: on a quiet surface ten iterations moved it by
+        /// 1 %. rho is left out: every stage clamps it to its own band.
+        bool at_a_start(const std::vector<Real> &params, const std::vector<std::vector<Real>> &starts)
+        {
+            return std::any_of(starts.begin(), starts.end(), [&](const std::vector<Real> &start)
+                               { return std::equal(params.begin(), params.begin() + 4, start.begin(), [](Real p, Real s)
+                                                   { return std::fabs(p - s) <= 0.05 * std::fabs(s); }); });
         }
 
         HestonCalibration calibrate(const HestonSurfaceObjective &search,
@@ -514,6 +526,15 @@ namespace quantModeling
             Real sq = 0.0;
             std::size_t n = 0;
             result.iv_errors = objective.implied_vol_errors(result.params);
+            // Held at a starting guess by points without a price: the guess
+            // may reprice the surface to 1 vol point and is still no fit.
+            if (result.report.met_no_value && at_a_start(result.report.params, candidates))
+            {
+                std::ostringstream what;
+                what << "the fit never left its starting guess (kappa = " << result.params.kappa << ", xi = " << result.params.xi
+                     << "): the model has no price at the points next to it, so nothing was fitted to this surface";
+                throw InvalidInput(what.str());
+            }
             for (const Real e : result.iv_errors)
             {
                 if (!std::isfinite(e))

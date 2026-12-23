@@ -1054,7 +1054,8 @@ class HestonHullWhiteFit(BaseModel):
     by the model's own characteristic function (C++
     market/heston_calibration.hpp, calibrate_heston_hull_white).
     iv_rmse / iv_worst: implied-vol errors over the fitted points, in vol
-    (0.01 = one vol point)."""
+    (0.01 = one vol point). n_quotes / n_maturities: the points they cover;
+    the warning heston_hull_white_unpriced counts the others."""
 
     iv_rmse: float
     iv_worst: float

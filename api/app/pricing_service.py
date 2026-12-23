@@ -2631,6 +2631,7 @@ def price_script(
                     run, market, hw_params, hhw_fit, hhw_extra, result, req
                 )
             )
+            market_warnings = market_warnings + hhw_extra["risk_warnings"]
     if (
         result.get("risks")
         and market is not None
@@ -2999,8 +3000,9 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
                 "severity": "warning",
                 "message": (
                     f"The Heston-Hull-White fit to the {market.ticker} surface stopped "
-                    "before converging: its parameters, and the price, could still "
-                    "move with more iterations."
+                    "before converging: at its iteration limit, or next to parameters "
+                    "the model has no price at. Its parameters, and the price, are "
+                    "approximate."
                 ),
             }
         )
@@ -3043,8 +3045,9 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     choice["calibration"]["heston_hull_white"] = {
         "iv_rmse": fit.iv_rmse,
         "iv_worst": fit.iv_worst,
-        "n_quotes": fit.n_quotes,
-        "n_maturities": fit.n_maturities,
+        # The quotes the RMSE covers; the others are in the warning above.
+        "n_quotes": fit.n_quotes - fit.n_unpriced,
+        "n_maturities": fit.n_priced_maturities,
         "feller": fit.feller,
         "rho_bounds": list(fit.rho_bounds),
         "parameters": params,
@@ -3059,7 +3062,12 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
             f"rho_v,r = {rho_vr:.2f}: implied-vol RMSE {fit.iv_rmse * 100:.2f} "
             f"vol points ({fit.iv_worst * 100:.2f} at worst). CPU only."
         )
-    extra = {"warnings": warnings, "interval": interval, "risk": hw.rho_spot_rate_risk}
+    extra = {
+        "warnings": warnings,
+        "interval": interval,
+        "risk": hw.rho_spot_rate_risk,
+        "risk_warnings": [],
+    }
     return hw_params, curve_times, curve_dfs, fit, extra
 
 
@@ -3090,8 +3098,13 @@ def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict
             )["npv"]
         )
 
+    doubtful: List[float] = []  # refits that did not converge, or left quotes out
+
     def refit(rho: float) -> Dict[str, float]:
-        return dict(heston_hull_white.calibrate(market, a, sigma, rho, rho_vr).heston)
+        refitted = heston_hull_white.calibrate(market, a, sigma, rho, rho_vr)
+        if not refitted.converged or refitted.n_unpriced:
+            doubtful.append(rho)
+        return dict(refitted.heston)
 
     rows = heston_hull_white.paired_changes(
         price,
@@ -3102,6 +3115,19 @@ def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict
         req.n_paths,
         req.seed,
     )
+    if doubtful:
+        extra["risk_warnings"].append(
+            {
+                "code": "heston_hull_white_rho_refit",
+                "severity": "warning",
+                "message": (
+                    "The price at rho_S,r = "
+                    + ", ".join(f"{rho:.2f}" for rho in doubtful)
+                    + " uses a Heston fit that did not converge or has no model "
+                    "price for some quotes: its change is approximate."
+                ),
+            }
+        )
     npv = float(result["npv"])
     for row in rows:
         if "change" in row:

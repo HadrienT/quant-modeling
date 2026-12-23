@@ -476,6 +476,7 @@ namespace quantModeling
                           << 1e4 * fit.iv_rmse << " bp, " << fit.n_unpriced << " unpriced, kappa " << fit.params.kappa << " xi "
                           << fit.params.xi << "\n";
                 EXPECT_TRUE(fit.report.converged);
+                EXPECT_FALSE(fit.report.met_no_value);
                 EXPECT_EQ(fit.n_unpriced, 0u);
                 EXPECT_LT(1e4 * fit.iv_rmse, misfit_bp);
             }
@@ -589,6 +590,33 @@ namespace quantModeling
         // last maturities have none, and says so.
         EXPECT_LT(1e4 * fit.iv_rmse, 60.0);
         EXPECT_EQ(fit.report.converged, fit.n_unpriced == 0);
+    }
+
+    TEST(HestonHullWhiteRefusal, AStartingGuessIsNotAFit)
+    {
+        // 7 % of vol against 1 % a year of rate vol at rho_{S,r} = -0.8, on
+        // the site's default route: no start has an H1-HW price, and the
+        // exact route has none next to the first. It came back as the fit,
+        // 117 bp from the surface: v0 = theta, kappa 1, xi 0.3.
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const double T : {0.1, 0.25, 0.5, 1.0, 2.0})
+            for (const double z : {-1.0, 0.0, 1.0})
+                quotes.push_back({kSpot * std::exp(0.03 * T + z * 0.07 * std::sqrt(T)), T, 0.07 * std::sqrt(1.0 - 0.25 * z + 0.06 * z * z), 1.0});
+        const HullWhiteRatesForEquity rates{0.03, 0.01, -0.8, 0.0};
+        HullWhiteRatesForEquity scout = rates;
+        scout.approximation = HestonHullWhiteApproximation::H1;
+        EXPECT_EQ(refused_starts(HestonSurfaceObjective(quotes, kSpot, 0.03, 0.0, {}, scout)), 8u);
+        try
+        {
+            // Once issue 840 is fixed the exact route may fit from there.
+            const HestonCalibration fit = calibrate_heston_hull_white(quotes, kSpot, 0.03, 0.0, rates);
+            EXPECT_TRUE(fit.report.converged) << "kappa " << fit.params.kappa << " xi " << fit.params.xi << " rmse " << fit.iv_rmse;
+            EXPECT_EQ(fit.n_unpriced, 0u);
+        }
+        catch (const InvalidInput &e)
+        {
+            EXPECT_NE(std::string(e.what()).find("never left its starting guess (kappa = 1, xi = 0.3)"), std::string::npos) << e.what();
+        }
     }
 
     TEST(HestonHullWhiteRefusal, ACalibrationWithoutAnyPriceSaysWhy)
