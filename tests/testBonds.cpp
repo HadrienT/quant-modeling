@@ -463,44 +463,61 @@ namespace quantModeling
     }
 
     // A negative coupon: the price and the payments change sign once while the
-    // price is positive, and the yield is still unique. Past that the value of
-    // the flows is not monotone in the yield: two yields or none.
+    // price is positive, and the yield is still unique. Newton alone fails on
+    // the last five: from a rate of 0 its first step, or 0 itself, is where the
+    // flows are worth less than nothing (their sum at 0 is -0.5 in two of them).
     TEST(BondYield, ANegativeCouponIsSolvedWhileTheYieldIsUnique)
     {
-        for (const Real rate : {-0.001, -0.01, -0.09})
-            for (const Real z : {-0.05, 0.0, 0.01})
-            {
-                const auto flows = level_flows(10.0, 20, rate);
-                const Real price = value_at(flows, z);
-                ASSERT_GT(price, 0.0);
-                EXPECT_NEAR(continuous_yield(flows, price), z, 1e-15);
-            }
+        struct Case
+        {
+            Real maturity;
+            int payments;
+            Real rate, z;
+        };
+        for (const Case &c : {Case{10.0, 20, -0.001, -0.05}, Case{10.0, 20, -0.01, 0.01}, Case{10.0, 20, -0.09, 0.0},
+                              Case{10.0, 20, -0.05, 0.1}, Case{10.0, 20, -0.09, 0.02}, Case{5.0, 5, -0.099, 0.3},
+                              Case{10.0, 20, -0.15, -0.3}, Case{30.0, 60, -0.05, -0.05}})
+        {
+            const auto flows = level_flows(c.maturity, c.payments, c.rate);
+            const Real price = value_at(flows, c.z);
+            ASSERT_GT(price, 0.0) << c.rate << " " << c.z;
+            EXPECT_NEAR(continuous_yield(flows, price), c.z, 1e-15) << c.rate << " " << c.z;
+        }
     }
 
     TEST(BondYield, NoYieldOrSeveralAreRefused)
     {
+        const auto refusal = [](const std::vector<BondFlow> &flows, Real price) -> std::string
+        {
+            try
+            {
+                return "solved: " + std::to_string(continuous_yield(flows, price));
+            }
+            catch (const InvalidInput &e)
+            {
+                return e.what();
+            }
+        };
+        const auto says = [](const std::string &message, const char *part)
+        { return message.find(part) != std::string::npos; };
+
         // -0.6, -0.6, 0.4 at 1, 2, 3 years: worth -0.5 at two rates...
         const std::vector<BondFlow> flows{{1.0, -0.6}, {2.0, -0.6}, {3.0, 0.4}};
         ASSERT_GT(value_at(flows, -1.0), -0.5);
         ASSERT_LT(value_at(flows, 0.0), -0.5);
         ASSERT_GT(value_at(flows, 1.0), -0.5);
-        EXPECT_THROW(continuous_yield(flows, -0.5), InvalidInput);
+        EXPECT_PRED2(says, refusal(flows, -0.5), "change sign 2 times");
         // ... and never worth -2; nor is a bond that only pays worth less than 0.
-        EXPECT_THROW(continuous_yield(flows, -2.0), InvalidInput);
-        EXPECT_THROW(continuous_yield({{1.0, 0.05}, {2.0, 1.05}}, -0.5), InvalidInput);
+        EXPECT_PRED2(says, refusal(flows, -2.0), "change sign 2 times");
+        const std::vector<BondFlow> plain{{1.0, 0.05}, {2.0, 1.05}};
+        EXPECT_PRED2(says, refusal(plain, -0.5), "change sign 0 times");
+        EXPECT_PRED2(says, refusal({}, 1.0), "change sign 0 times");
         // A price of zero has no duration; one that is not a number, nothing.
         for (const Real price : {0.0, std::nan(""), std::numeric_limits<Real>::infinity()})
-            EXPECT_THROW(continuous_yield({{1.0, 0.05}, {2.0, 1.05}}, price), InvalidInput) << price;
-        EXPECT_THROW(continuous_yield({}, 1.0), InvalidInput);
+            EXPECT_PRED2(says, refusal(plain, price), "the price is") << price;
+        // Two payments that all but cancel: the price is their rounding.
+        EXPECT_PRED2(says, refusal({{1.0, -1.0}, {1.0 + 1e-9, 1.0}}, 1e-16), "cancel too much");
         EXPECT_THROW(bond_analytics_at_own_yield({{1.0, 1.0}}, 0.9, 0, 1.0), InvalidInput);
-        try
-        {
-            continuous_yield(flows, -0.5);
-        }
-        catch (const InvalidInput &e)
-        {
-            EXPECT_NE(std::string(e.what()).find("change sign 2 times"), std::string::npos) << e.what();
-        }
     }
 
 } // namespace quantModeling
