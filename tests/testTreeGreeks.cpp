@@ -307,7 +307,7 @@ namespace quantModeling
 
     // The same put across its exercise boundary (77.85), where the nodes mix
     // both regions: the largest delta error falls like the node spacing. Times
-    // sqrt(n), it is 0.103 to 0.107 (CRR) and 0.175 to 0.187 (trinomial) on
+    // sqrt(n), it is 0.103 to 0.107 (CRR) and 0.175 to 0.186 (trinomial) on
     // spots 0.05 apart, a little less on the ones below.
     TEST(TreeGreeks, NodeDeltaAcrossTheExerciseBoundary)
     {
