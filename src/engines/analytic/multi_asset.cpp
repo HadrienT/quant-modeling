@@ -636,8 +636,9 @@ namespace quantModeling::analytic
 
         constexpr Real kInf = std::numeric_limits<Real>::infinity();
 
-        /// An asset whose log-return has a standard deviation below this is
-        /// taken at its forward.
+        /// An asset whose log-return has a standard deviation sd up to this is
+        /// taken at its forward: below it, the rounding of the correlations
+        /// (1.1e-16 / sd, relative to the forward) passes sd itself.
         constexpr Real kStillStdev = 1e-8;
 
         /// P(X1 < h1, X2 < h2, X3 < h3), finite bounds, a correlation that is
@@ -681,24 +682,28 @@ namespace quantModeling::analytic
             const Real u12 = std::asin(r12), u13 = std::asin(r13);
             const Real s = r23 < 0.0 ? -1.0 : 1.0, e = 1.0 - std::abs(r23), gap = h3 - s * h2;
             const Real c2 = e * (1.0 + std::abs(r23)); // 1 - c^2
+            const Real w12 = u12 / kTwoPi, w13 = u13 / kTwoPi;
+            // half the sum and half the difference of the angles of b and s a
+            const Real mean = 0.5 * (u13 + s * u12), half = 0.5 * (u13 - s * u12);
             const auto conditional = [](Real num, Real den2)
             { return den2 > 0.0 ? norm_cdf(num / std::sqrt(den2)) : (num > 0.0 ? 1.0 : (num < 0.0 ? 0.0 : 0.5)); };
             const auto f = [&](Real t)
             {
-                const Real a = std::sin(t * u12), b = std::sin(t * u13);
-                const Real ca = std::cos(t * u12), cb = std::cos(t * u13);
-                const Real a2 = ca * ca, b2 = cb * cb; // 1 - a^2, 1 - b^2
-                const Real delta = 2.0 * std::sin(0.5 * t * (u13 - s * u12)) * std::cos(0.5 * t * (u13 + s * u12));
+                const Real sm = std::sin(t * mean), cm = std::cos(t * mean);
+                const Real sh = std::sin(t * half), ch = std::cos(t * half);
+                const Real a = s * (sm * ch - cm * sh), b = sm * ch + cm * sh, delta = 2.0 * cm * sh;
+                const Real ca = cm * ch + sm * sh, cb = cm * ch - sm * sh; // the cosines
+                const Real a2 = ca * ca, b2 = cb * cb;                     // 1 - a^2, 1 - b^2
                 const Real b_ac = delta + s * a * e, a_bc = s * (b * e - delta);
                 const Real det = a2 * c2 - b_ac * b_ac;
                 Real v = 0.0;
-                if (u12 != 0.0)
-                    v += u12 * std::exp(-0.5 * ((h1 - a * h2) * (h1 - a * h2) / a2 + h2 * h2)) *
+                if (w12 != 0.0)
+                    v += w12 * std::exp(-0.5 * ((h1 - a * h2) * (h1 - a * h2) / a2 + h2 * h2)) *
                          conditional(gap * a2 - b_ac * h1 + (s * e + a * delta) * h2, a2 * det);
-                if (u13 != 0.0)
-                    v += u13 * std::exp(-0.5 * ((h1 - b * h3) * (h1 - b * h3) / b2 + h3 * h3)) *
+                if (w13 != 0.0)
+                    v += w13 * std::exp(-0.5 * ((h1 - b * h3) * (h1 - b * h3) / b2 + h3 * h3)) *
                          conditional(-s * gap * b2 - a_bc * h1 + s * (e - b * delta) * h3, b2 * det);
-                return v / kTwoPi;
+                return v;
             };
             const QuadratureSum q = gauss_kronrod_adaptive(f, 0.0, 1.0, 1e-14, kWorstError);
             return {std::clamp(base + q.value, Real(0.0), Real(1.0)), q.error_estimate, q.evaluations};
