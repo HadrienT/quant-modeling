@@ -1207,8 +1207,8 @@ rho_{v,r}), the linear stand-in is over on 4 and 2 cells; the exact route on one
 
 ## § #829 Heston-Hull-White: where the affine approximations have no price (2026-12-23)
 
-**Status:** *Done* for H1-HW, H1-linear, H2-HW and the calibration. The exact route has the same defect in its
-last terms: #840, not fixed here.
+**Status:** *Done* for H1-HW, H1-linear and H2-HW. The exact route has the same defect in its last terms: #840, not
+fixed here. Until it is, the default calibration can stop next to such a point; it no longer says it converged.
 
 **Observed.** `h1hw_cos_prices` and its two siblings returned 3e20, 1e149, 0 or NaN for admissible parameters.
 
@@ -1261,12 +1261,32 @@ PDE on every term), on 6000 market sets, the worst of seven strikes to four devi
 
 So the error passes 1 bp before the guard acts (H1: 2537 of the 5775 sets it prices), 10 bp too (515), and
 1 vol point on 3 sets for H1 and 1 for H2, whose transforms decay as a distribution's does. No criterion for
-those was found in the cause. The exact route is the answer, and the default. The wide family's errors are not
-quoted: at extreme parameters the exact route's own grid is not converged (#840).
+those was found in the cause. The exact route is the answer, and the default, once #840 is fixed: of the reviewer's
+market sets it is absurd itself on 14 of the 78 where H1 is refused and 20 of the 49 where H1-linear is stopped.
+
+The largest errors still returned without a word, in bp of implied vol, from an independent review:
+
+| Family | Series | H1 | H1-linear | H2 |
+|---|---|---|---|---|
+| market | whole | 113 | 56 | 74 |
+| market | stopped at the turn | 63 | 16 | 28 |
+| wide | whole | 919 | 256 | 840 |
+| wide | stopped at the turn | 93 | 50 | 179 |
+
+These approximations are not for use in the wide family, and the guard does not say so. Some prices there also break
+the convexity between strikes by more than 5 bp: 6 of 1,929 for H1, 13 of 1,905 for H2, none in the market family.
 
 **Calibration.** A refused trial point has infinite residuals: Levenberg-Marquardt never steps there, reads the
 slope from the other side, and returns such a start unconverged. Before, NaN residuals gave a zero gradient and
 the first start came back "converged". On an ordinary surface (v0 0.04, kappa 1.5, theta 0.05, xi 0.6, rho -0.7;
 a 1, sigma_r 2.5 %, rho_{S,r} -0.4, rho_{v,r} -0.3) the default calibration ended there, 142 bp from the
-surface; it now ends at 1e-4 bp. A fit whose last point is refused throws, with the regime. Fits that meet no
-refusal are unchanged to the last digit (SPY's shape and v0 > theta; H1, linear, exact).
+surface; it now ends at 1e-4 bp. A fit whose last point is refused throws, with the regime.
+
+A fit can be held at the edge of the refused region: the long steps are refused, a tiny one passes, and the step
+tolerance took that for convergence (an H1-linear fit 316 bp from its surface, whose parameters are priced and miss
+by 4.4 bp). `converged` is now false when the last iteration met a point without a value, as a trial or as a bump
+(`CalibrationReport::met_no_value`). The fit is no better; it says so.
+
+The exact route's absurd prices (#840) are treated in the same way in the calibration only: a maturity with a put
+outside its no-arbitrage bounds has no value. `hhw_exact_cos_prices` itself is unchanged to the bit. Quotes left
+without a price are counted, and the site shows a warning that names their maturities.

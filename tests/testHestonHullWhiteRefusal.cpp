@@ -523,15 +523,27 @@ namespace quantModeling
         const std::vector<double> residuals = objective.residuals(HestonSurfaceObjective::pack(h));
         const double F = kSpot * std::exp(2.0 * (kRate - kDividend)), P = std::exp(-2.0 * kRate);
         const std::vector<double> calls = hhw_exact_cos_prices(F, {80.0, 100.0, 120.0}, 2.0, P, h, rates, true);
+        // All three are NaN until issue 840 is fixed; right after that.
+        const bool absurd = std::any_of(calls.begin(), calls.end(), [&](double c)
+                                        { return !(c > 0.0 && c < P * F); });
+        std::cout << "[hhw] exact call at T = 2: " << calls[1] << "\n";
         for (std::size_t i = 0; i < 3; ++i)
         {
             EXPECT_TRUE(std::isfinite(errors[i])) << quotes[i].strike;
-            EXPECT_TRUE(std::isnan(errors[3 + i])) << quotes[3 + i].strike;
-            // Until issue 840 is fixed; then this test needs another point.
-            EXPECT_FALSE(calls[i] > 0.0 && calls[i] < P * F) << calls[i];
+            EXPECT_EQ(std::isnan(errors[3 + i]), absurd) << quotes[3 + i].strike;
         }
         for (const double r : residuals)
-            EXPECT_TRUE(std::isinf(r));
+            EXPECT_EQ(std::isinf(r), absurd);
+        // The test itself, on puts at F = 100, T = 1, DF = 1: 1 bp of vol at
+        // the money is 0.004 on a strike of 100.
+        const std::vector<double> K{90.0, 110.0};
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        EXPECT_EQ(first_put_outside_its_bounds({3.0, 13.0}, 100.0, K, 1.0, 1.0), 2u);
+        EXPECT_EQ(first_put_outside_its_bounds({-0.003, 9.997}, 100.0, K, 1.0, 1.0), 2u);
+        EXPECT_EQ(first_put_outside_its_bounds({-0.005, 13.0}, 100.0, K, 1.0, 1.0), 0u);
+        EXPECT_EQ(first_put_outside_its_bounds({3.0, 9.9}, 100.0, K, 1.0, 1.0), 1u);
+        EXPECT_EQ(first_put_outside_its_bounds({3.0, 110.1}, 100.0, K, 1.0, 1.0), 1u);
+        EXPECT_EQ(first_put_outside_its_bounds({3.0, nan}, 100.0, K, 1.0, 1.0), 1u);
         // Without the absurd maturity the point has a value.
         quotes.resize(3);
         for (const double r : HestonSurfaceObjective(quotes, kSpot, kRate, kDividend, {}, rates).residuals(HestonSurfaceObjective::pack(h)))
