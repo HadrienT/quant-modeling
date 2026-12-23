@@ -25,7 +25,7 @@ from __future__ import annotations
 import bisect
 import enum
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import quantmodeling as qm
@@ -266,6 +266,7 @@ def extended_by_proxy(
             # against it.
             spot=last.spot,
             discount_source=e.discount_source,
+            discount_ttm=e.discount_ttm,
         )
         for e in beyond
     ]
@@ -279,6 +280,33 @@ def extended_by_proxy(
     return own + added, ProxyExtension(
         proxy, t_l, tuple(e.ttm for e in added), basis, expense_ratio
     )
+
+
+#: The least time a rate is read over, in years: one second. Under it a
+#: discount factor counts no interest, and -ln DF / time is rounding.
+MIN_INTEREST_YEARS = 1.0 / (365.0 * 86400.0)
+
+
+def interest_years(expiries: Sequence["db.ChainIvExpiry"], t: float) -> float:
+    """The years of interest the curve's DF(t) counts, not always t: an index
+    option's premium and exercise are each paid a business day later, so its
+    DF runs from payment to payment (data-ingest#111, docs/short-end-curve.md
+    there): 3 days from a Thursday to its Friday, 0 from the Friday before
+    Columbus Day to that Monday.
+
+    Each expiry counts its `discount_ttm`, or its `ttm` on a row without one:
+    the count its own DF was computed with, so a curve may mix the two.
+    Between and past the pillars the count follows ln DF: it is read as
+    MarketCurve.discount reads the DF of a 100 % rate over those years. The
+    rate -ln DF(t) / interest_years(t) between two pillars is then the mean of
+    theirs, weighted by the interest each counts."""
+    unit = [
+        replace(
+            e, discount=math.exp(-(e.ttm if e.discount_ttm is None else e.discount_ttm))
+        )
+        for e in expiries
+    ]
+    return -math.log(MarketCurve.of(unit, 1.0, None).discount(t))
 
 
 @dataclass(frozen=True)
@@ -302,14 +330,36 @@ class MarketCarry:
     the pillars, the last segment's forward rate past the last, #719): the
     flat discount is then the curve's to rounding. A zero rate linear in T,
     flat past the last expiry, missed it by up to 3.5e-3 of the discount
-    past AAPL's last expiry at three years."""
+    past AAPL's last expiry at three years.
+
+    `market_rate`, `rate` and `dividend` are what the pricers take: spread
+    over T, they give back DF(T) and F(T) whatever days the DF counts. The
+    rate to show is `zero_rate`, over the years of interest the DF counts
+    (#853). `dividend` needs no such correction: ln(F DF / S) = -q T, F
+    earning the interest DF takes off."""
 
     horizon: float
-    market_rate: float  # -ln DF(T) / T, DF the curve's
+    market_rate: float  # -ln DF(T) / T, DF the curve's: the pricers', not shown
     carry: float  # ln(F(T) / S) / T
     rate: float
     dividend: float
     typed: bool
+    interest: float  # the years of interest DF(T) counts (interest_years)
+
+    @property
+    def counts_calendar_time(self) -> bool:
+        """DF(T) counts T itself, to a second: every rate below is the same."""
+        return abs(self.interest - self.horizon) <= MIN_INTEREST_YEARS
+
+    @property
+    def zero_rate(self) -> Optional[float]:
+        """The market's zero rate at T, -ln DF(T) / interest: the one to show.
+        None when DF(T) counts no interest: there is no rate to read."""
+        if self.counts_calendar_time:
+            return self.market_rate
+        if not self.interest > MIN_INTEREST_YEARS:
+            return None
+        return self.market_rate * self.horizon / self.interest
 
     @staticmethod
     def at(
@@ -331,7 +381,15 @@ class MarketCarry:
         on = curve if curve.discounts else MarketCurve.of(expiries, spot, None)
         z = -math.log(on.discount(horizon)) / horizon
         r = z if typed_rate is None else float(typed_rate)
-        return MarketCarry(horizon, z, c, r, r - c, typed_rate is not None)
+        return MarketCarry(
+            horizon,
+            z,
+            c,
+            r,
+            r - c,
+            typed_rate is not None,
+            interest_years(expiries, horizon),
+        )
 
 
 #: The two pillars of a dividend, in years: one second, as WP 32 F1 tested

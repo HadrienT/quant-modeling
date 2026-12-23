@@ -769,6 +769,10 @@ class ChainIvExpiry:
     discount: float
     spot: Optional[float]
     discount_source: Optional[str]  # "parity" or "fred"
+    #: The years `discount` counts (data-ingest#111): from the premium's
+    #: payment to the exercise's, 0 when both fall on one day. None on a row
+    #: computed before that count existed: `discount` then counts `ttm`.
+    discount_ttm: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -845,11 +849,16 @@ def options_chain_iv(ticker: str, as_of: date) -> List[ChainIvRow]:
 
 def options_chain_iv_expiries(ticker: str, as_of: date) -> List[ChainIvExpiry]:
     """The accepted expiries of a ticker's computed chain on `as_of`, in
-    maturity order: the market's forwards and discounts."""
+    maturity order: the market's forwards and discounts.
+
+    `discount_ttm` is read through the row's JSON, where a column that does
+    not exist yet is a NULL like any other (data-ingest#111 adds it): one
+    statement serves both schemas, and every database error stays one."""
     with _cursor() as cur:
         cur.execute(
-            "SELECT expiry, root, ttm, forward, discount, spot, discount_source "
-            "FROM options.chain_iv_expiries WHERE ticker = %s AND date = %s "
+            "SELECT expiry, root, ttm, forward, discount, spot, discount_source, "
+            "(to_jsonb(e) ->> 'discount_ttm')::double precision "
+            "FROM options.chain_iv_expiries e WHERE ticker = %s AND date = %s "
             "AND status = 'accepted' AND forward IS NOT NULL AND discount IS NOT NULL "
             "AND ttm > 0 ORDER BY ttm",
             (ticker.upper(), as_of),
@@ -864,6 +873,7 @@ def options_chain_iv_expiries(ticker: str, as_of: date) -> List[ChainIvExpiry]:
             discount=float(r[4]),
             spot=float(r[5]) if r[5] is not None else None,
             discount_source=r[6],
+            discount_ttm=float(r[7]) if r[7] is not None else None,
         )
         for r in rows
     ]
