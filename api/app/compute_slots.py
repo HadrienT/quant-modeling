@@ -75,7 +75,7 @@ async def run(
     the error messages ("pricing", "xVA"...)."""
     if timeout_s is None:
         timeout_s = LONG_TIMEOUT_S
-    flag = threading.Event()
+    flag = cancellation.Flag()
     loop = asyncio.get_running_loop()
 
     def _start_the_clock() -> None:
@@ -118,8 +118,16 @@ async def run(
             "Retry in a few seconds.",
         ) from exc
     except TimeoutError as exc:
+        calibrating = flag.calibrating  # read first: the flag ends the block
         flag.set()
-        if what == "pricing":
+        if calibrating is not None:
+            subject = "Pricing" if what == "pricing" else f"The {what}"
+            detail = (
+                f"{subject} timed out after {timeout_s:g} seconds, during the "
+                f"calibration of {calibrating}. Fewer paths or grid steps would "
+                "not make it faster: choose another model."
+            )
+        elif what == "pricing":
             detail = (
                 f"Pricing timed out after {timeout_s:g} seconds. "
                 "Reduce paths or grid steps and retry."

@@ -395,14 +395,19 @@ static py::dict calibrate_hull_white_impl(std::vector<qm_::Time> dt, std::vector
                                           std::vector<qm_::Time> pt, std::vector<qm_::Real> pd,
                                           const std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>> &quotes,
                                           int fixed_frequency, int float_frequency,
-                                          std::optional<qm_::Real> fixed_mean_reversion)
+                                          std::optional<qm_::Real> fixed_mean_reversion, const py::object &cancel)
 {
+    const qm_::calibration::StopTest stop = stop_test(cancel);
     const qm_::DiscountCurve disc = rate_curve(std::move(dt), std::move(dd));
     const qm_::DiscountCurve proj = rate_curve(std::move(pt), std::move(pd));
     std::vector<qm_::SwaptionVolQuote> q;
     for (const auto &[e, t, v] : quotes)
         q.push_back({e, t, v});
-    const auto c = qm_::calibrate_hull_white(disc, proj, q, fixed_frequency, float_frequency, fixed_mean_reversion);
+    qm_::HullWhiteCalibration c;
+    {
+        py::gil_scoped_release release;
+        c = qm_::calibrate_hull_white(disc, proj, q, fixed_frequency, float_frequency, fixed_mean_reversion, stop);
+    }
     py::dict out;
     out["mean_reversion"] = c.mean_reversion;
     out["sigma"] = c.sigma;
@@ -638,7 +643,7 @@ void register_rates(py::module_ &m)
     m.def("calibrate_hull_white", &calibrate_hull_white_impl, py::arg("discount_times"),
           py::arg("discount_factors"), py::arg("projection_times"), py::arg("projection_factors"),
           py::arg("quotes"), py::arg("fixed_frequency") = 1, py::arg("float_frequency") = 4,
-          py::arg("fixed_mean_reversion") = py::none(),
+          py::arg("fixed_mean_reversion") = py::none(), py::arg("cancel") = py::none(),
           "Calibrate Hull-White (a, sigma) to ATM swaption normal vols [(expiry, tenor, vol)]; the "
-          "report reads in bp of normal vol.");
+          "report reads in bp of normal vol. cancel: as calibrate_heston's.");
 }

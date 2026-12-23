@@ -5,10 +5,31 @@
 #include "quantModeling/market/calibration/objective_function.hpp"
 
 #include <cstddef>
+#include <exception>
+#include <functional>
 #include <vector>
 
 namespace quantModeling::calibration
 {
+
+    /// A stop test: true to give up. A multi-start search calls it from each
+    /// of its threads, at the same time. Empty: never stop.
+    using StopTest = std::function<bool()>;
+
+    /// A calibration its caller stopped (#846). It says nothing of the data or
+    /// the model: not a PricingError nor a std::runtime_error on purpose, so
+    /// that no handler takes it for a refusal of the inputs.
+    struct CalibrationStopped final : std::exception
+    {
+        const char *what() const noexcept override { return "the calibration was stopped by its caller"; }
+    };
+
+    /// Throws CalibrationStopped when `stop` says so.
+    inline void check_stop(const StopTest &stop)
+    {
+        if (stop && stop())
+            throw CalibrationStopped();
+    }
 
     struct LevenbergMarquardtSettings
     {
@@ -31,6 +52,12 @@ namespace quantModeling::calibration
         /// whatever the count); the objective's residuals() must then be
         /// safe to call concurrently.
         std::size_t jacobian_threads = 1;
+        /// Read before the first objective call, at the start of every
+        /// iteration, and before every step after the iteration's first (an
+        /// iteration may try max_lambda_retries of them); true throws
+        /// CalibrationStopped. It never changes an iterate: a run that is not
+        /// stopped gives the same bits with or without it.
+        StopTest stop = {};
     };
 
     struct CalibrationReport
@@ -68,6 +95,8 @@ namespace quantModeling::calibration
      * gradient path yet because nothing in the tree is differentiable end to
      * end before WP17 (AAD). This is the numerical-Jacobian oracle that a
      * future AAD-based Jacobian must reproduce to machine precision.
+     *
+     * Throws CalibrationStopped when `settings.stop` returns true.
      */
     CalibrationReport levenberg_marquardt(
         const ObjectiveFunction &objective,

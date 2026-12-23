@@ -13,6 +13,10 @@ no further one starts. So a pricing that plans its own runs also learns when
 the route gives up (time_left), and sizes them to end before it; a multilevel
 run, which plans its own levels inside the C++, gets that time as its
 time_limit and stops there (engine_time_limit, issue #383).
+
+A calibration to the market does stop inside the C++ (issue #846): run through
+stoppable(), its optimiser reads the flag at every iteration. calibrating()
+names it, so that the 408 says what took the time.
 """
 
 from __future__ import annotations
@@ -20,9 +24,17 @@ from __future__ import annotations
 import contextvars
 import threading
 import time
-from typing import Callable, Optional, TypeVar
+from contextlib import contextmanager
+from typing import Callable, Iterator, Optional, TypeVar
 
 _T = TypeVar("_T")
+
+
+class Flag(threading.Event):
+    """A pricing's cancellation flag, and what it is calibrating."""
+
+    calibrating: Optional[str] = None
+
 
 #: The flag of the pricing running in this thread (None outside a route).
 _CURRENT: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar(
@@ -45,6 +57,37 @@ def check() -> None:
     flag = _CURRENT.get()
     if flag is not None and flag.is_set():
         raise Cancelled("the pricing was abandoned after its timeout")
+
+
+@contextmanager
+def calibrating(what: str) -> Iterator[None]:
+    """While the block runs, the pricing is calibrating `what` ("Heston to
+    the SPY surface"): the route names it if it gives up meanwhile."""
+    flag = _CURRENT.get()
+    if not isinstance(flag, Flag):
+        yield
+        return
+    before, flag.calibrating = flag.calibrating, what
+    try:
+        yield
+    finally:
+        flag.calibrating = before
+
+
+def stoppable(fit: Callable[..., _T], *args, **kwargs) -> _T:
+    """`fit(*args, **kwargs)`, a calibration of the quantmodeling module that
+    takes `cancel`: the C++ reads the pricing's flag at every iteration of
+    its optimiser, and an abandoned one ends in Cancelled. Outside a route
+    there is no flag and the call is unchanged."""
+    flag = _CURRENT.get()
+    if flag is None:
+        return fit(*args, **kwargs)
+    import quantmodeling as qm
+
+    try:
+        return fit(*args, cancel=flag.is_set, **kwargs)
+    except qm.CalibrationStopped as exc:
+        raise Cancelled("the calibration was abandoned after its timeout") from exc
 
 
 def time_left() -> Optional[float]:

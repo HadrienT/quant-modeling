@@ -52,6 +52,8 @@ The correlations, each with its source:
 
 The fit is cached in process on (the surface's store key, a, sigma_r,
 rho_{S,r}, rho_{v,r}): a few seconds, repeated for every price otherwise.
+So is the refusal of a surface it cannot fit. A fit still running when its
+route gives up is stopped, and leaves nothing in the cache (issue #846).
 """
 
 from __future__ import annotations
@@ -64,11 +66,13 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
+from . import cancellation
 from .keyed_cache import KeyedCache
 from .market_snapshot import LocalVolMarket
 from .stochastic_vol import (
     HESTON_KEYS,
     MAX_IV_RMSE,
+    CalibrationRefused,
     CalibrationUnavailable,
     heston_targets,
     store_key,
@@ -215,14 +219,14 @@ def paired_changes(
 
 def _refuse_poor_fit(market: LocalVolMarket, fit: dict) -> None:
     if int(fit["n_unpriced"]) == int(fit["n_quotes"]):
-        raise CalibrationUnavailable(
+        raise CalibrationRefused(
             f"the Heston-Hull-White fit to the {market.ticker} surface of "
             f"{market.valuation_date.isoformat()} ends at parameters the model has "
             "no price at, for any quote"
         )
     if float(fit["iv_rmse"]) <= MAX_IV_RMSE:
         return
-    raise CalibrationUnavailable(
+    raise CalibrationRefused(
         f"the Heston-Hull-White fit to the {market.ticker} surface of "
         f"{market.valuation_date.isoformat()} does not reprice it: implied-vol RMSE "
         f"of {float(fit['iv_rmse']) * 100:.1f} vol points (worst point "
@@ -239,7 +243,8 @@ def _calibrate(
         raise CalibrationUnavailable(too_few_maturities(market))
     rates = dict(mean_reversion=a, sigma=sigma, rho=rho_sr, rho_variance=rho_vr)
     try:
-        fit = qm.calibrate_heston(
+        fit = cancellation.stoppable(
+            qm.calibrate_heston,
             strikes,
             ttms,
             vols,
@@ -248,6 +253,8 @@ def _calibrate(
             market.dividend,
             hull_white=rates,
         )
+    except qm.InvalidInput as exc:
+        raise CalibrationRefused(str(exc)) from exc
     except (RuntimeError, ValueError) as exc:
         raise CalibrationUnavailable(str(exc)) from exc
     _refuse_poor_fit(market, fit)
@@ -293,7 +300,10 @@ def calibrate(
         ):
             return _calibrate(market, a, sigma, rho_sr, rho_vr)
 
-    return _cache.get(key, compute)
+    with cancellation.calibrating(
+        f"Heston under Hull-White rates to the {market.ticker} surface"
+    ):
+        return _cache.get(key, compute, refusals=(CalibrationRefused,))
 
 
 __all__ = [

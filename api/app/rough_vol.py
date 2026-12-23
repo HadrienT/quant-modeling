@@ -34,7 +34,7 @@ from typing import List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import calibration_store
+from . import calibration_store, cancellation
 from .keyed_cache import KeyedCache
 from .market_snapshot import LocalVolMarket
 from .telemetry import tracer
@@ -76,6 +76,11 @@ BOUND_TOLERANCE = 1e-6
 
 class RoughCalibrationUnavailable(RuntimeError):
     """The surface does not support a rough Bergomi calibration."""
+
+
+class RoughCalibrationRefused(RoughCalibrationUnavailable):
+    """The same, and it will not for as long as the surface and the settings
+    are these: the only failure the process cache keeps (issue #846)."""
 
 
 @dataclass(frozen=True)
@@ -188,7 +193,7 @@ def _refuse_poor_fit(rv: RoughVol) -> None:
         f"{rv.snapshot.isoformat()}"
     )
     if not rv.iv_rmse <= MAX_IV_RMSE:
-        raise RoughCalibrationUnavailable(
+        raise RoughCalibrationRefused(
             f"{where} does not reprice it: implied-vol RMSE of "
             f"{rv.iv_rmse * 100:.1f} vol points (worst point "
             f"{rv.iv_worst * 100:.1f}) over {rv.n_quotes} points on "
@@ -196,7 +201,7 @@ def _refuse_poor_fit(rv: RoughVol) -> None:
         )
     bounds = _at_bounds(rv)
     if bounds:
-        raise RoughCalibrationUnavailable(
+        raise RoughCalibrationRefused(
             f"{where} ended on the bounds of its parameters ({'; '.join(bounds)}): "
             "the surface asks for values outside the model's range"
         )
@@ -211,7 +216,8 @@ def _calibrate(market: LocalVolMarket) -> RoughVol:
             f"fewer than two maturities between {MIN_TTM:g} and {MAX_TTM:g} years: not "
             "enough short-dated term structure to fit rough Bergomi"
         )
-    fit = qm.calibrate_rough_bergomi(
+    fit = cancellation.stoppable(
+        qm.calibrate_rough_bergomi,
         tgt,
         atm_t,
         atm_w,
@@ -286,18 +292,22 @@ def calibrate(market: LocalVolMarket) -> RoughVol:
             except (RuntimeError, ValueError) as exc:
                 if isinstance(exc, RoughCalibrationUnavailable):
                     raise
+                if isinstance(exc, qm.InvalidInput):
+                    raise RoughCalibrationRefused(str(exc)) from exc
                 raise RoughCalibrationUnavailable(str(exc)) from exc
         # A refused fit is not stored: the refusal is not a calibration.
         _refuse_poor_fit(result)
         _save(key, result)
         return result
 
-    return _cache.get(key, compute)
+    with cancellation.calibrating(f"rough Bergomi to the {market.ticker} surface"):
+        return _cache.get(key, compute, refusals=(RoughCalibrationRefused,))
 
 
 __all__ = [
     "MAX_IV_RMSE",
     "PARAM_BOUNDS",
+    "RoughCalibrationRefused",
     "RoughCalibrationUnavailable",
     "RoughVol",
     "calibrate",
