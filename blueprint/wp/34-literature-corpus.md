@@ -1204,3 +1204,65 @@ Above the forward, where the standard error is 0.06 to 0.15 bp, the exact route 
 each route's own fit against the plain Monte Carlo (four seeds of 2^18 paths, s.e. 0.4 to 1.5 bp, 16 cells per
 rho_{v,r}), the linear stand-in is over on 4 and 2 cells; the exact route on one each, K/F 1.33 at T = 0.925
 (+2.6 and +2.3 bp for a s.e. of 1.2 and 1.1), the plain run's noise: +0.08 and +0.04 (0.10) above.
+
+## § #829 Heston-Hull-White: where the affine approximations have no price (2026-12-23)
+
+**Status:** *Done* for H1-HW, H1-linear, H2-HW and the calibration. The exact route has the same defect in its
+last terms: #840, not fixed here.
+
+**Observed.** `h1hw_cos_prices` and its two siblings returned 3e20, 1e149, 0 or NaN for admissible parameters.
+
+**Cause.** The approximations replace sqrt(v) by a stand-in that stays at some m > 0 when v reaches 0. With
+s = sigma_r B, ln F and v then have, at v = 0, the covariance matrix [[s^2 + 2 rho_{S,r} s m, xi rho_{v,r} s m],
+[., 0]], which is not positive semi-definite when rho_{v,r} != 0 or s < -2 rho_{S,r} m. Grzelak & Oosterlee
+2011's own matrix, (A.1), has the defect where sigma_t < rho_{x,r}^2 E[sqrt(sigma_t)]^2. The transform is then
+not that of a distribution. For H1-HW (derived here; checked against an independent integration of the ODEs,
+and by `TheTransformGrowsWhereTheStandInDoesNotVanishWithV`):
+
+    ln|phi(u)| ~ -sqrt(1 - rho_{S,v}^2) (v_0 + kappa theta T) / xi u - Q u^2 / 2,
+    Q = int_0^T s^2 + 2 (rho_{S,r} - rho_{S,v} rho_{v,r}) s E[sqrt(v_t)] dt.
+
+For Q < 0, |phi| falls, turns and grows. `cos_grid` doubles the number of terms until the last is negligible, so
+it steps over the turn, goes to its cap of 8192 and sums terms that grow. The NaN are inf - inf past the turn.
+The floor at the intrinsic value hid the negative sums. Neither the range, nor a branch of the logarithm, nor an
+overflow before the turn plays a part.
+
+**Guard.** A put's cosine coefficients are at most 4 / ((b - a) u^2), which bounds what a set of terms is worth.
+The tolerance is 1 bp of implied vol at the money. While the terms regained above the smallest modulus are worth
+less, the price is the old one to the bit. Past it the series stops at the turn if it had converged there to the
+same tolerance; otherwise `HestonHullWhiteApproximationRefused` names the regime. A put outside its no-arbitrage
+bounds by more than the tolerance is refused too: some transforms decay and still give a negative put.
+
+9000 random sets of prices per route and family (three seeds, 1500 parameter sets, calls and puts; "market":
+xi 0.1 to 2, T 0.1 to 10, |rho_{S,r}| <= 0.6, |rho_{v,r}| <= 0.5; "wide": the calibration's box and beyond):
+
+| Family | Route | Identical | Stopped at the turn | Refused | Before: outside the bounds |
+|---|---|---|---|---|---|
+| market | H1 | 8190 | 438 | 372 | 778 |
+| market | H1-linear | 8730 | 206 | 64 | 234 |
+| market | H2 | 8758 | 110 | 132 | 228 |
+| wide | H1 | 8200 | 360 | 440 | 728 |
+| wide | H1-linear | 8740 | 188 | 72 | 228 |
+| wide | H2 | 8492 | 114 | 394 | 420 |
+
+**What the guard does not see.** It tests the transform, not the approximation. Against the exact transform (the
+PDE on every term), on 6000 market sets, the worst of seven strikes to four deviations, in bp of vol at the money
+(median / 90 % / largest):
+
+| Route | Identical | Stopped at the turn | Refused, had it been stopped at the turn |
+|---|---|---|---|
+| H1 | 0.6 / 7.4 / 132 | 5.9 / 16 / 49 | 13 / 40 / 86 |
+| H1-linear | 0.07 / 1.7 / 31 | 1.8 / 7.9 / 23 | 3.4 / 7.8 / 20 |
+| H2 | 0.05 / 1.8 / 113 | 3.7 / 13 / 57 | 21 / 54 / 164 |
+
+So the error passes 1 bp before the guard acts (H1: 2537 of the 5775 sets it prices), 10 bp too (515), and
+1 vol point on 3 sets for H1 and 1 for H2, whose transforms decay as a distribution's does. No criterion for
+those was found in the cause. The exact route is the answer, and the default. The wide family's errors are not
+quoted: at extreme parameters the exact route's own grid is not converged (#840).
+
+**Calibration.** A refused trial point has infinite residuals: Levenberg-Marquardt never steps there, reads the
+slope from the other side, and returns such a start unconverged. Before, NaN residuals gave a zero gradient and
+the first start came back "converged". On an ordinary surface (v0 0.04, kappa 1.5, theta 0.05, xi 0.6, rho -0.7;
+a 1, sigma_r 2.5 %, rho_{S,r} -0.4, rho_{v,r} -0.3) the default calibration ended there, 142 bp from the
+surface; it now ends at 1e-4 bp. A fit whose last point is refused throws, with the regime. Fits that meet no
+refusal are unchanged to the last digit (SPY's shape and v0 > theta; H1, linear, exact).
