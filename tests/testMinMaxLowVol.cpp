@@ -10,9 +10,9 @@
 //
 // Rounding. When ln S_i or ln(S_i / S_j) has a small standard deviation sd at
 // the maturity, Johnson's formula holds it through a correlation 1 - O(sd^2),
-// whose rounding moves sd by about 1.1e-16 / sd and the price by at most F
-// times that. `tolerance` below is half of it; the errors here are under half
-// of what it allows.
+// whose rounding moves sd by about 1.1e-16 / sd and the price by about
+// max(F, K) times that. `tolerance` below is half of it; the errors here are
+// under half of what it allows.
 
 #include <gtest/gtest.h>
 

@@ -99,10 +99,11 @@ namespace quantModeling::analytic
     /// Rounding: when ln S_i, alone or given another asset, or ln(S_i / S_j)
     /// has a small standard deviation sd at the maturity (a low vol, a short
     /// maturity, a correlation near +-1), some of Johnson's correlations are
-    /// within sd^2 of +-1, and their rounding moves the price by up to 1.1e-16
-    /// F / sd (at most 0.6 of it on 60,000 hostile cases, #819). An asset of
-    /// vol sqrt(T) <= 1e-8 is taken at its forward, an error of at most vol
-    /// sqrt(T) F.
+    /// within sd^2 of +-1, and their rounding moves the price by about 1.1e-16
+    /// max(F, K) / sd. Largest seen when climbing on the error (#819): 0.70 of
+    /// it for vols up to 80 %, 1.12 up to 300 %. A price smaller than that can
+    /// come out slightly negative. An asset of vol sqrt(T) <= 1e-8 is taken at
+    /// its forward, an error of at most vol sqrt(T) F.
     Real min_max_option(const LognormalAssets &assets, Real K, bool call, bool on_max);
 
     /// The same price with its quadratures' summed error estimate and

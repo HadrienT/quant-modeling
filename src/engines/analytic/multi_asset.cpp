@@ -712,6 +712,19 @@ namespace quantModeling::analytic
         ///
         /// Everything small is written in versines (1 - cos) and in gaps, so
         /// that three correlations within 1e-16 of +-1 keep their digits.
+        ///
+        /// No published source known: derived here for #819, and checked
+        /// against an integral that does not use Plackett. To check
+        /// `numerator` by hand, with ca = cos alpha, sa = sin alpha, va = 1 -
+        /// ca, the same for gamma (g) and beta (b), cx = cos chi: given Y1 =
+        /// y1 and Y3 = y3, X2 has
+        ///   mean ((ca - cb cg) y1 + (cg - cb ca) y3) / sin^2 beta,
+        ///   standard deviation sin alpha sin gamma sin chi / sin beta,
+        /// and cb = ca cg - sa sg cx gives
+        ///   ca - cb cg = sg (ca sg + sa cg cx), cg - cb ca by symmetry,
+        ///   1 + cb - ca - cg = va vg - sa sg cx.
+        /// The last one times vb is what multiplies h2 once y1 and y3 are
+        /// written as h2 + g1 and h2 + g3.
         QuadraturePrice near_singular_cdf(Real h1, Real h2, Real h3, Real r12, Real r13, Real r23)
         {
             if (std::abs(r12) < std::abs(r13))
