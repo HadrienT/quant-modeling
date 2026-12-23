@@ -9,6 +9,7 @@
 #include <cmath>
 #include <complex>
 #include <iostream>
+#include <numbers>
 #include <vector>
 
 // Heston-Hull-White's exact characteristic function under the T-forward
@@ -244,8 +245,8 @@ namespace quantModeling
         // As xi -> 0, v stays next to its mean path, where sqrt(v) is linear:
         // the stand-in becomes exact and the two independent solves (a PDE in
         // v, a Riccati equation) must meet. Largest gap over the smile:
-        // 2.09, 0.59, 0.07 and 0.06 bp at xi = 0.4, 0.2, 0.1, 0.05 (measured
-        // 2026-12-19; the last is the PDE's own error there). Below 0.05 the
+        // 2.12, 0.66, 0.14 and 0.03 bp at xi = 0.4, 0.2, 0.1, 0.05 (measured
+        // 2026-12-23, since issue 852). Below 0.05 the
         // price is the stand-in's and reaches Rabinovitch's closed form
         // (lognormal forward, rho_{v,r} = 0), to the stand-in's own mesh
         // error: 1.4e-6 relative at worst here.
@@ -355,6 +356,61 @@ namespace quantModeling
             if (c.linear_fails)
             {
                 EXPECT_GT(worst_linear_excess, 0.0) << c.name;
+            }
+        }
+    }
+
+    TEST(HestonHullWhiteExact, PricesTheMonteCarloModelAtASmallVolOfVol)
+    {
+        // Issue 852. The first four sets are the corner where h spans many
+        // powers of e over the grid: solved for h on the first grid they are
+        // refused, 80 to 1e5 bp off, or 0.4 bp from converged (the third, on
+        // which refining h's grid made it worse). In the last two the drift
+        // at v = 0 dominates: carried as h and not h - 1, the solution came
+        // out 0.3 and 0.6 bp off, with nothing to show it.
+        // The reference is a Monte Carlo conditional on the variance's path,
+        // which knows no characteristic function of Heston-Hull-White: QE
+        // variance, 1600 steps, 5.1 million paths, Heston's closed form as a
+        // control. F = 1, strikes at -2, 0 and 2 deviations (1 at most); price
+        // and standard error of the puts.
+        // Bound: three standard errors and 0.1 bp of vol at the money, the
+        // step above which the series is solved again.
+        struct Cell
+        {
+            double mc, se;
+        };
+        struct Case
+        {
+            HestonParams h;
+            HullWhiteRatesForEquity r;
+            double T, deviation;
+            std::vector<Cell> puts;
+            bool one_grid_refused;
+        };
+        const std::vector<Case> cases{
+            {{0.456, 0.322, 0.0209, 0.132, 0.936}, {0.0047, 0.0632, -0.948, -0.835}, 8.28, 1.0, {{-0.00000120, 3.0e-6}, {0.26464727, 1.6e-4}, {6.41056849, 2.5e-3}}, true},
+            {{0.127, 0.336, 0.00149, 0.05, 0.439}, {0.0313, 0.0412, -0.915, -0.0748}, 8.13, 0.601111, {{-0.00000031, 3.8e-7}, {0.10868928, 1.1e-5}, {2.32780616, 4.7e-5}}, true},
+            {{0.0749, 0.0984, 1.49e-4, 0.0778, 0.846}, {0.00773, 0.0824, -0.936, -0.656}, 1.85, 0.355961, {{0.00000204, 8.3e-7}, {0.10833786, 2.0e-5}, {1.04096137, 6.7e-5}}, false},
+            {{0.24067884380714125, 0.10038961948909746, 0.007463061550899699, 0.07927130130776122, 0.2303851168909643}, {0.043747001338428924, 0.041869774709482874, -0.8921304831718401, 0.14778612295935423}, 5.298213800800114, 0.998915, {{0.00034675, 2.6e-7}, {0.31043545, 1.5e-5}, {6.38368687, 1.4e-4}}, true},
+            {{0.0118, 9.4, 0.488, 0.06, 0.292}, {0.101, 0.00203, 0.552, 0.622}, 0.0467, 0.069209, {{0.00053553, 1.4e-10}, {0.02760784, 1.8e-9}, {0.14910200, 3.7e-9}}, false},
+            {{0.036, 5.83, 1.31, 0.0506, 0.342}, {0.0031, 0.0173, -0.0925, -0.0891}, 0.0556, 0.111067, {{0.00082747, 2.6e-10}, {0.04428619, 2.9e-9}, {0.24981141, 6.4e-9}}, false},
+        };
+        for (const Case &c : cases)
+        {
+            const std::vector<double> K{std::exp(-2.0 * c.deviation), 1.0, std::exp(2.0 * c.deviation)};
+            const double bp = 1e-4 * std::sqrt(c.T / (2.0 * std::numbers::pi)); // of vol at the money, per unit of strike
+            const auto puts = hhw_exact_cos_prices(1.0, K, c.T, 1.0, c.h, c.r, false);
+            for (std::size_t j = 0; j < K.size(); ++j)
+            {
+                std::cout << "[hhw-exact] xi " << c.h.xi << " T " << c.T << " K " << K[j] << ": " << (puts[j] - c.puts[j].mc) / (bp * K[j])
+                          << " bp from the Monte Carlo (se " << c.puts[j].se / (bp * K[j]) << ")\n";
+                EXPECT_NEAR(puts[j], c.puts[j].mc, 3.0 * c.puts[j].se + 0.1 * bp * K[j]);
+            }
+            HestonHullWhitePdeSettings once;
+            once.refine = false;
+            if (c.one_grid_refused)
+            {
+                EXPECT_THROW(hhw_exact_cos_prices(1.0, K, c.T, 1.0, c.h, c.r, false, {}, once), InvalidInput) << c.T;
             }
         }
     }
