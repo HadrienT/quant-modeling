@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <sstream>
+#include <utility>
 
 namespace quantModeling
 {
@@ -269,45 +272,74 @@ namespace quantModeling
             const C bond = std::exp(0.5 * iu * (iu - 1.0) * r.sigma * r.sigma * int_b2);
             return control ? bond * heston_log_return_characteristic_function(u, T, p) : bond;
         }
+
+        /// h(T, v_0) at every u, and what the extrapolation added to it: 0
+        /// without extrapolation.
+        struct Extrapolated
+        {
+            std::vector<C> value;
+            std::vector<C> step;
+        };
+
+        Extrapolated correction(const std::vector<Real> &u, const HestonParams &heston,
+                                const HullWhiteRatesForEquity &rates, Real ttm,
+                                const HestonHullWhitePdeSettings &settings)
+        {
+            check(heston, rates, ttm, settings);
+            Extrapolated out{std::vector<C>(u.size()), std::vector<C>(u.size(), C(0.0))};
+            for (std::size_t first = 0; first < u.size(); first += kLanes)
+            {
+                const std::size_t n = std::min(kLanes, u.size() - first);
+                std::array<Real, kLanes> block;
+                for (std::size_t l = 0; l < kLanes; ++l)
+                    block[l] = u[first + std::min(l, n - 1)];
+                Lanes h = solve(block, heston, rates, ttm, settings.cells, settings.steps, settings.heston_control);
+                if (settings.extrapolate)
+                {
+                    const Lanes fine =
+                        solve(block, heston, rates, ttm, 2 * settings.cells, 2 * settings.steps, settings.heston_control);
+                    for (std::size_t l = 0; l < n; ++l)
+                        out.step[first + l] = C((fine.re[l] - h.re[l]) / 3.0, (fine.im[l] - h.im[l]) / 3.0);
+                    for (std::size_t l = 0; l < kLanes; ++l)
+                    {
+                        h.re[l] = fine.re[l] + (fine.re[l] - h.re[l]) / 3.0;
+                        h.im[l] = fine.im[l] + (fine.im[l] - h.im[l]) / 3.0;
+                    }
+                }
+                for (std::size_t l = 0; l < n; ++l)
+                    out.value[first + l] = C(h.re[l], h.im[l]);
+            }
+            return out;
+        }
+
+        /// The same for phi.
+        Extrapolated characteristic_function(const std::vector<Real> &u, const HestonParams &heston,
+                                             const HullWhiteRatesForEquity &rates, Real ttm,
+                                             const HestonHullWhitePdeSettings &settings)
+        {
+            Extrapolated phi = correction(u, heston, rates, ttm, settings);
+            for (std::size_t i = 0; i < u.size(); ++i)
+            {
+                const C factor = closed_form_factor(u[i], heston, rates, ttm, settings.heston_control);
+                phi.value[i] *= factor;
+                phi.step[i] *= factor;
+            }
+            return phi;
+        }
     } // namespace
 
     std::vector<C> hhw_exact_correction(const std::vector<Real> &u, const HestonParams &heston,
                                         const HullWhiteRatesForEquity &rates, Real ttm,
                                         const HestonHullWhitePdeSettings &settings)
     {
-        check(heston, rates, ttm, settings);
-        std::vector<C> out(u.size());
-        for (std::size_t first = 0; first < u.size(); first += kLanes)
-        {
-            const std::size_t n = std::min(kLanes, u.size() - first);
-            std::array<Real, kLanes> block;
-            for (std::size_t l = 0; l < kLanes; ++l)
-                block[l] = u[first + std::min(l, n - 1)];
-            Lanes h = solve(block, heston, rates, ttm, settings.cells, settings.steps, settings.heston_control);
-            if (settings.extrapolate)
-            {
-                const Lanes fine =
-                    solve(block, heston, rates, ttm, 2 * settings.cells, 2 * settings.steps, settings.heston_control);
-                for (std::size_t l = 0; l < kLanes; ++l)
-                {
-                    h.re[l] = fine.re[l] + (fine.re[l] - h.re[l]) / 3.0;
-                    h.im[l] = fine.im[l] + (fine.im[l] - h.im[l]) / 3.0;
-                }
-            }
-            for (std::size_t l = 0; l < n; ++l)
-                out[first + l] = C(h.re[l], h.im[l]);
-        }
-        return out;
+        return correction(u, heston, rates, ttm, settings).value;
     }
 
     std::vector<C> hhw_exact_characteristic_function(const std::vector<Real> &u, const HestonParams &heston,
                                                      const HullWhiteRatesForEquity &rates, Real ttm,
                                                      const HestonHullWhitePdeSettings &settings)
     {
-        std::vector<C> phi = hhw_exact_correction(u, heston, rates, ttm, settings);
-        for (std::size_t i = 0; i < u.size(); ++i)
-            phi[i] *= closed_form_factor(u[i], heston, rates, ttm, settings.heston_control);
-        return phi;
+        return characteristic_function(u, heston, rates, ttm, settings).value;
     }
 
     std::vector<Real> hhw_exact_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
@@ -315,8 +347,17 @@ namespace quantModeling
                                            const HullWhiteRatesForEquity &rates, bool is_call,
                                            const HestonCOSSettings &settings, const HestonHullWhitePdeSettings &pde)
     {
-        return cos_prices_from_puts(hhw_exact_unfloored_puts(forward, strikes, ttm, discount_factor, heston, rates, settings, pde),
-                                    forward, strikes, discount_factor, is_call);
+        std::vector<Real> puts =
+            hhw_exact_unfloored_puts(forward, strikes, ttm, discount_factor, heston, rates, settings, pde);
+        if (first_put_outside_its_bounds(puts, forward, strikes, ttm, discount_factor) < puts.size())
+        {
+            std::ostringstream m;
+            m << "Heston-Hull-White, exact route: no price, the PDE in v or the series has not converged (T = " << ttm
+              << ", v0 = " << heston.v0 << ", kappa = " << heston.kappa << ", theta = " << heston.theta
+              << ", xi = " << heston.xi << ", sigma_r = " << rates.sigma << ", rho_{S,r} = " << rates.rho_spot << ")";
+            throw InvalidInput(m.str());
+        }
+        return cos_prices_from_puts(std::move(puts), forward, strikes, discount_factor, is_call);
     }
 
     std::vector<Real> hhw_exact_unfloored_puts(Real forward, const std::vector<Real> &strikes, Real ttm,
@@ -325,9 +366,23 @@ namespace quantModeling
                                                const HestonHullWhitePdeSettings &pde)
     {
         const H1LinearHWCharacteristicFunction linear(heston, rates, ttm);
-        const COSGrid grid = cos_grid([&linear](Real u)
-                                      { return linear(u); }, settings);
+        COSGrid grid = cos_grid([&linear](Real u)
+                                { return linear(u); }, settings);
         std::vector<C> phi(grid.n_terms, C(1.0));
+        std::vector<C> step(grid.n_terms, C(0.0)); // the extrapolation's part of phi
+        const auto puts = [&]
+        {
+            std::vector<Real> p = cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
+            if (!pde.extrapolate)
+                return p;
+            // The series is linear in phi: this is the extrapolation's part
+            // of the price.
+            const std::vector<Real> moved = cos_unfloored_puts(grid, step, forward, strikes, discount_factor);
+            for (std::size_t j = 0; j < p.size(); ++j)
+                if (!(std::abs(moved[j]) <= one_bp_at_the_money(ttm) * discount_factor * strikes[j]))
+                    return std::vector<Real>(p.size(), std::numeric_limits<Real>::quiet_NaN());
+            return p;
+        };
         std::size_t k = 1;                              // phi(0) = 1
         bool solved = heston.xi < kHhwExactMinVolOfVol; // the stand-in alone
         while (k < grid.n_terms && !solved)
@@ -336,7 +391,8 @@ namespace quantModeling
             std::vector<Real> u(n);
             for (std::size_t l = 0; l < n; ++l)
                 u[l] = grid.omega(k + l);
-            const std::vector<C> exact = hhw_exact_characteristic_function(u, heston, rates, ttm, pde);
+            const auto [exact, moved] = characteristic_function(u, heston, rates, ttm, pde);
+            std::copy(moved.begin(), moved.end(), step.begin() + static_cast<std::ptrdiff_t>(k));
             Real gap = 0.0, last = 1.0;
             for (std::size_t l = 0; l < n; ++l)
             {
@@ -348,9 +404,58 @@ namespace quantModeling
             k += n;
             solved = 2.0 * gap / (std::numbers::pi_v<Real> * u.back()) <= pde.cutoff_tolerance && last <= std::exp(-2.0);
         }
-        for (; k < grid.n_terms; ++k)
-            phi[k] = linear(grid.omega(k));
-        return cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
+        // The stand-in's tail, while what it regains above its smallest
+        // modulus, the turn, is worth less than the tolerance (a put's cosine
+        // coefficients are at most 4 / ((b - a) u^2)). A NaN has grown.
+        const Real scale = 4.0 / std::numbers::pi_v<Real> * grid.omega(1);
+        const Real tol = pde.cutoff_tolerance;
+        Real least = k > 1 ? std::abs(linear(grid.omega(k - 1))) : 1.0, growth = 0.0;
+        std::size_t turn = k;
+        bool grows = false;
+        for (; k < grid.n_terms && !grows; ++k)
+        {
+            const Real u = grid.omega(k);
+            phi[k] = linear(u);
+            const Real modulus = std::abs(phi[k]);
+            if (modulus < least)
+            {
+                least = modulus;
+                turn = k;
+            }
+            else
+            {
+                growth += scale * (modulus - least) / (u * u);
+                grows = !(growth <= tol);
+            }
+        }
+        if (!grows)
+            return puts();
+
+        // Past the turn the stand-in's transform is no longer one of a
+        // distribution. The series stops there if it has converged; if not,
+        // the PDE's terms, until they are worth nothing. Below its smallest
+        // xi the PDE refuses. Converged, its terms are not used: on a coarse
+        // grid they can grow in turn, at a small xi and a large u.
+        const auto worth_nothing = [&](std::size_t last, Real modulus)
+        { return 4.0 / std::numbers::pi_v<Real> * modulus / grid.omega(last) <= tol; };
+        bool finished = worth_nothing(turn, least);
+        k = finished ? turn + 1 : turn;
+        while (k < grid.n_terms && !finished)
+        {
+            const std::size_t n = std::min(kLanes, grid.n_terms - k);
+            std::vector<Real> u(n);
+            for (std::size_t l = 0; l < n; ++l)
+                u[l] = grid.omega(k + l);
+            const auto [exact, moved] = characteristic_function(u, heston, rates, ttm, pde);
+            std::copy(moved.begin(), moved.end(), step.begin() + static_cast<std::ptrdiff_t>(k));
+            std::copy(exact.begin(), exact.end(), phi.begin() + static_cast<std::ptrdiff_t>(k));
+            k += n;
+            finished = worth_nothing(k - 1, std::abs(exact.back()));
+        }
+        grid.n_terms = k;
+        phi.resize(k);
+        step.resize(k);
+        return puts();
     }
 
 } // namespace quantModeling

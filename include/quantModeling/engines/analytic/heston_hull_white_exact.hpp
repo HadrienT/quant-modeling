@@ -37,9 +37,11 @@ namespace quantModeling
     /// The smallest vol of vol the PDE is solved for: the calibration's own
     /// lower bound. Below it nothing diffuses in v over a cell of the grid and
     /// the centred scheme loses its digits (0.09 bp of implied vol at 0.05,
-    /// 10 bp at 0.01, no price at 0.001), while the linear stand-in becomes
-    /// exact: within 0.1 bp of the solve at 0.05 and shrinking as xi^2
-    /// (measured 2026-12-19, WP 34 "§ #769").
+    /// 10 bp at 0.01, no price at 0.001, WP 34 "§ #769"). The linear stand-in
+    /// used there is exact in the limit xi -> 0 only. On the market point of
+    /// "§ #769" it is within 0.1 bp of the solve at 0.05, but with kappa and
+    /// theta small and T long it is not: 12 bp off a Monte Carlo at v0 0.0202,
+    /// kappa 0.0699, theta 0.00203, xi 0.0386, T 14.5 (issue 854).
     inline constexpr Real kHhwExactMinVolOfVol = 0.05;
 
     /**
@@ -122,6 +124,27 @@ namespace quantModeling
      *   for an exponential one (Heston's at large u).
      * Beyond, phi is the linear stand-in's, as it is for every u when
      * xi < kHhwExactMinVolOfVol.
+     *
+     * The second condition is that of a distribution's transform, which the
+     * stand-in's need not be (h1hw_cos_prices' comment): it can fall, turn
+     * and grow, up to NaN (issue 840). A put's cosine coefficients are at
+     * most 4 / ((b - a) u^2), so the terms that have grown back above the
+     * smallest modulus m weigh at most (4 / pi) int (|phi_linear| - m) / u^2
+     * du. Once that passes cutoff_tolerance, the series stops at the turn,
+     * where |phi_linear| = m, if 4 m / (pi u) <= cutoff_tolerance there.
+     * If not, the PDE is solved on from the turn, up to the first block whose
+     * last term satisfies 4 |phi| / (pi u) <= cutoff_tolerance: phi is then
+     * the model's own, and decays. Below kHhwExactMinVolOfVol there is no PDE
+     * to go on with: InvalidInput.
+     *
+     * The PDE's own grid can be too coarse, mostly at a small xi with
+     * rho_{S,r} near -0.9 (issue 852). Its two solves say so: where the
+     * extrapolation alone moves a put by more than 1 bp of implied vol at the
+     * money (one_bp_at_the_money), the grid has not converged, and there is
+     * no price. A put outside its no-arbitrage bounds by more than that is no
+     * price either. InvalidInput in both cases. The test does not see
+     * everything: at xi 0.05 to 0.12, prices up to 2 bp off still pass, and so
+     * does a series stopped by the cap on its terms (issue 851).
      */
     std::vector<Real> hhw_exact_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
                                            Real discount_factor, const HestonParams &heston,
@@ -129,10 +152,11 @@ namespace quantModeling
                                            const HestonCOSSettings &settings = {},
                                            const HestonHullWhitePdeSettings &pde = {});
 
-    /// The puts of the same series before the floor at the intrinsic value.
-    /// The stand-in's last terms can grow (issue 840): these puts then leave
-    /// their no-arbitrage bounds (first_put_outside_its_bounds), which the
-    /// floor hides half of the time.
+    /// The puts of the same series before the floor at the intrinsic value,
+    /// for a caller that takes a missing price for no value instead of an
+    /// exception: NaN where the extrapolation moves one of them by more than
+    /// 1 bp, and possibly outside their no-arbitrage bounds. To test with
+    /// first_put_outside_its_bounds, which sees both.
     std::vector<Real> hhw_exact_unfloored_puts(Real forward, const std::vector<Real> &strikes, Real ttm,
                                                Real discount_factor, const HestonParams &heston,
                                                const HullWhiteRatesForEquity &rates,

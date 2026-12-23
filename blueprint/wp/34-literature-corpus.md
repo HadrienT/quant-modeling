@@ -1062,7 +1062,8 @@ under 0.005 bp; every cell below.
 
 **Small vol of vol.** Below xi = 0.05, the calibration's lower bound, nothing diffuses in v over a
 cell and the centred scheme loses its digits: 0.09 bp at 0.05, up to 10 bp at 0.01, no price at 0.001
-on some cases. The linear stand-in is within 0.1 bp of the solve at 0.05 and its error shrinks with xi,
+on some cases. The linear stand-in is within 0.1 bp of the solve at 0.05 on this section's market point
+(up to 14 bp off elsewhere with a small kappa and theta over a long T, #854), and its error shrinks with xi,
 so it is the route below (`kHhwExactMinVolOfVol`), and the solver itself refuses.
 `MeetsTheLinearStandInAsTheVolOfVolVanishes` holds both sides of the switch.
 
@@ -1207,8 +1208,8 @@ rho_{v,r}), the linear stand-in is over on 4 and 2 cells; the exact route on one
 
 ## § #829 Heston-Hull-White: where the affine approximations have no price (2026-12-23)
 
-**Status:** *Done* for H1-HW, H1-linear and H2-HW. The exact route has the same defect in its last terms: #840, not
-fixed here. Until it is, the default calibration can stop next to such a point; it no longer says it converged.
+**Status:** *Done* for H1-HW, H1-linear and H2-HW. The exact route had the same defect in its last terms, corrected
+next ("§ #840").
 
 **Observed.** `h1hw_cos_prices` and its two siblings returned 3e20, 1e149, 0 or NaN for admissible parameters.
 
@@ -1261,8 +1262,7 @@ PDE on every term), on 6000 market sets, the worst of seven strikes to four devi
 
 So the error passes 1 bp before the guard acts (H1: 2537 of the 5775 sets it prices), 10 bp too (515), and
 1 vol point on 3 sets for H1 and 1 for H2, whose transforms decay as a distribution's does. No criterion for
-those was found in the cause. The exact route is the answer, and the default, once #840 is fixed: of the reviewer's
-market sets it is absurd itself on 14 of the 78 where H1 is refused and 20 of the 49 where H1-linear is stopped.
+those was found in the cause. The exact route is the answer, and the default.
 
 The largest errors still returned without a word, in bp of implied vol, from an independent review:
 
@@ -1287,9 +1287,8 @@ tolerance took that for convergence (an H1-linear fit 316 bp from its surface, w
 by 4.4 bp). `converged` is now false when the last iteration met a point without a value, as a trial or as a bump
 (`CalibrationReport::met_no_value`). The fit is no better; it says so.
 
-The exact route's absurd prices (#840) are treated in the same way in the calibration only: a maturity with a put
-outside its no-arbitrage bounds has no value. `hhw_exact_cos_prices` itself is unchanged to the bit. Quotes left
-without a price are counted, and the site shows a warning that names their maturities.
+A maturity where the exact route gives a put outside its no-arbitrage bounds has no value either. Quotes left without
+a price are counted, and the site shows a warning that names their maturities.
 
 Where none of the eight starts has an H1-HW price, the fit goes on from the first one with H1-linear, then the exact
 route. If neither has a price next to it, that guess came back as the fit (7 % of vol, sigma_r 1 %, rho_{S,r} -0.8:
@@ -1297,12 +1296,77 @@ kappa 1, xi 0.3, 117 bp, under the site's limit of 400 bp). It is now refused, a
 start. Starting the exact route from the other guesses was not tried: a fit on it alone takes more than the 20 s a
 pricing may.
 
-On 15 site-like surfaces (5 maturities x 8 strikes, rho_{S,r} -0.60 to 0.28, two cores), with every fit repriced by the
-corrected exact route of #840 so that they compare: `main` was at 75 to 392 bp on 7 of them, and failed on 2. This
-branch is within 0.1 bp of the corrected route's own fit on all 15, 27 to 75 bp, in 2.7 to 15.3 s. On 7 of them it
-leaves 8 or 16 of the 40 quotes without a price and says it did not converge, until #840 is fixed. The table is in the
-pull request.
+On 15 site-like surfaces (5 maturities x 8 strikes, rho_{S,r} -0.60 to 0.28, two cores), repriced by the exact route of
+"§ #840": before #829, 7 fits were at 75 to 392 bp and 2 failed. After #829 the parameters were right, with 8 or 16 of
+the 40 quotes unpriced on 7 of the surfaces; "§ #840" has the result once these have a price.
 
 The other calibrations on the same Levenberg-Marquardt, on random synthetic targets: 40 rough Bergomi, 120
 Hull-White and 16 Heston are identical to the bit. Of 1,200 SABR smiles, 3 moved, all to a lower RMSE, and 1 kept its
 parameters but no longer says "converged"; they are absurd smiles, whose trial steps have no value.
+
+## § #840 Exact Heston-Hull-White: the last terms of the series (2026-12-23)
+
+**Status:** *Done*. Left: the PDE's own grid at a small vol of vol (#852), the cap on the number of terms (#851) and
+the stand-in alone below xi = 0.05 (#854).
+
+**Observed.** `hhw_exact_cos_prices`, the default route, returned NaN, 0 or 1e170 on 44 of 3,000 random market sets and
+26 of 3,000 wide ones, and prices up to 145 bp of vol off inside their bounds.
+
+**Cause.** It solves the PDE until its transform and the linear stand-in's agree, then finishes on the stand-in's. That
+one need not be a distribution's ("§ #829"): it can turn and grow, and the last terms had no guard.
+
+**Fix.** While what the stand-in regains above its smallest modulus is worth less than `cutoff_tolerance` (1e-7 of
+strike x discount factor, bounded as in "§ #829"), the price is the old one to the bit. Past it, the series stops at the
+turn if 4 |phi| / (pi u) is worth less than that there (derived here). If not, the PDE goes on from the turn, until its
+last term is; under xi = 0.05, where there is no PDE, the price is refused.
+
+Going on with the PDE in every case was tried first. It is worse: at a small xi its default grid grows too at a large u,
+and one of 20,000 sets of the calibration's box was 4.3 bp off (xi 0.056, T 0.61; 0.0004 bp now). The PDE is still
+needed past the turn on 27 of 40,000 sets (20,000 over the box, 20,000 with xi under 0.15).
+
+**What the grid cannot price.** The bad PDE of #852 also acts before the hand-over, where #840 stops hiding it: NaN
+became 63 for a call on F = 1 (xi 0.05, T 8.13). `hhw_exact_cos_prices` now refuses a put outside its no-arbitrage
+bounds, and one that the PDE's Richardson step alone, (fine - coarse) / 3, moves by more than 1 bp of vol at the money:
+the grid has not converged there. The two solves exist already, so the test costs one more sum of the series. The
+calibration takes such a maturity for unpriced.
+
+Against 200 cells and 40 steps, on random sets where the PDE is weakest (xi 0.05 to 0.12, rho_{S,r} -0.95 to -0.1):
+of the 48 found inside their bounds and more than 0.5 bp off, up to 44 bp, 36 are refused. The 12 that pass are 0.5 to
+2.0 bp off. Of 3,000 market sets none is refused; of 3,000 wide ones 17 are, 7 of them more than 1 bp off and 10 less
+than 0.7 bp off, mostly over 10 to 25 years: a price lost for an error that the extrapolation had mostly removed. The
+test does not see the cap on the terms (#851), nor an error common to both solves: one wide set over 0.05 years passes
+5.9 bp off. #852 stays open for the grid itself.
+
+**Prices.** The same 6,000 sets, seven strikes to four deviations, against the PDE on every term with a range that reads
+no approximation, in bp of vol at the money:
+
+| Family | Identical | Moved | Moved: worst before | Moved: worst now | Identical: 99 % / worst |
+|---|---|---|---|---|---|
+| market | 2950 | 50 | NaN | 0.0018 | 0.0005 / 0.0023 |
+| wide | 2952 | 31 | NaN | 0.0008 | 0.025 / 33 |
+
+- Eleven of the moved sets were inside their bounds, and gave no sign of the error: 145, 127, 0.7, 0.2 and 0.08 bp for
+  the worst five. They are now within 2e-4 bp.
+- A Monte Carlo conditional on the variance's path, which uses no Heston-Hull-White transform, agrees on these: 0.05,
+  0.11 and 0.04 bp from it on the first three, for standard errors of 0.09, 0.20 and 0.03. On the sets furthest from it
+  its difference halves with four times the steps: its own bias.
+- Against 200 cells and 40 steps in place of 50 and 10, the 81 moved sets are within 0.022 bp.
+- The 33 bp, on a set that did not move, is the cap of 8192 terms (vol of vol 3.9 over 29 years, #851).
+- Under xi = 0.05, 16 of 16,000 wide sets were NaN: 8 have a price, 8 are refused.
+
+**Calibration.** On the 15 site-like surfaces of "§ #829" every quote has a price and every fit converges: 27 to 75 bp,
+1.8 to 15.4 s on two cores (seven had 8 or 16 of 40 quotes unpriced). So do the 48 random surfaces, in 18.8 s at most
+(six had not converged). The quiet surfaces (6 to 8 % of vol, rho_{S,r} -0.6 to -0.8), refused or stopped before, fit
+to 11 to 16 bp, but two of the four take over 30 s, more than the 20 s a pricing may (#846).
+
+Of 38 surfaces priced by the model at a start's parameters or within 10 % of them (rho_{S,r} -0.8 to -0.2, vol 7 to
+30 %), 37 come back at 0.00 bp and none is refused as a starting guess. Five took 51 to 181 s. The last one stops at its
+iteration cap after 192 s, 7 bp away, and says so. That refusal still serves: of 2,606 random quiet surfaces under
+strong rates (sigma_r up to 6 %), 21 have no price at the first start on any route; 19 are refused, 2 are fitted. The
+default grid is 1.1 to 103 bp off at each of these 21 starts.
+
+**The guard in the calibration** never fired in these fits. Over the calibration's whole box 161 of 12,000 random sets
+trip it, 16 of them for a put outside its bounds.
+
+**Below xi = 0.05** the linear stand-in is used alone. It is exact in the limit only: 12 bp off a Monte Carlo at xi
+0.0386, T 14.5 (#854). The calibration does not go there.

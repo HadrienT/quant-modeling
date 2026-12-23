@@ -78,8 +78,7 @@ namespace quantModeling
                   << ", xi = " << h.xi << ", 2 kappa theta / xi^2 = " << 2.0 * h.kappa * h.theta / (h.xi * h.xi)
                   << ", rho_{S,r} - rho_{S,v} rho_{v,r} = " << r.rho_spot - h.rho * r.rho_variance
                   << ", sigma_r = " << r.sigma << "). The exact route (hhw_exact_cos_prices, hull_white_approximation ="
-                  << " 'exact') prices the model itself, but its last terms can grow in the same way: check its prices too"
-                  << " until issue 840 is fixed.";
+                  << " 'exact') prices the model itself.";
                 throw HestonHullWhiteApproximationRefused(m.str());
             };
             const Real tol = one_bp_at_the_money(ttm);
