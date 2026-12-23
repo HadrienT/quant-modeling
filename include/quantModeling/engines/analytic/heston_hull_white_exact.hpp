@@ -32,6 +32,14 @@ namespace quantModeling
         /// phi by the linear stand-in's moves a price by less than this
         /// times strike x discount factor (see hhw_exact_cos_prices).
         Real cutoff_tolerance = 1e-7;
+        /// Solve for ln h instead of h (hhw_exact_correction's comment): the
+        /// grid then has a smooth function to follow where h spans many
+        /// powers of e, at a small vol of vol or a large u.
+        bool logarithm = false;
+        /// Prices only: where the two solves of the extrapolation are too far
+        /// apart, solve again for ln h, on finer and finer grids (see
+        /// hhw_exact_cos_prices). false: this grid and this unknown only.
+        bool refine = true;
     };
 
     /// The smallest vol of vol the PDE is solved for: the calibration's own
@@ -75,7 +83,34 @@ namespace quantModeling
      *   h_tau = 1/2 xi^2 v h_vv + [drift above + xi^2 v C] h_v
      *         + s sqrt(v) [rho_{v,r} xi (iu - 1) C + iu (iu - 1) rho_{S,r}] h,  h(0, v) = 1,
      *
-     * so h = 1 when both rates correlations are 0.
+     * so h = 1 when both rates correlations are 0. The unknown solved for is
+     * h - 1, not h: next to v = 0, where kappa theta h_v is all there is, the
+     * weights of the differences reach M^4 / v_max and the rounding of a
+     * solution near 1 came out as noise, 0.3 bp and more at a small xi with
+     * v_0 far under theta (issue 852).
+     *
+     * h itself is a bad unknown at a small xi. Along the mean path of v,
+     * ln h is about iu (iu - 1) rho_{S,r} int s sqrt(v): -u^2 rho_{S,r} times a
+     * function of v, tens of units from one end of the grid to the other. A
+     * cell of the grid then sees h change by a factor, and a Crank-Nicolson
+     * step multiplies it by (1 + z / 2) / (1 - z / 2) for e^z, which has the wrong
+     * sign past z = 2. `logarithm` solves for w = ln h, the Cole-Hopf
+     * transformation read from the linear equation to the one with a squared
+     * gradient (E, Han & Jentzen 2017, arXiv 1706.04702, Lemma 4.2, for the
+     * heat equation; the terms below are derived here):
+     *
+     *   w_tau = 1/2 xi^2 v (w_vv + w_v^2) + [drift above + xi^2 v C] w_v
+     *         + s sqrt(v) [rho_{v,r} xi (iu - 1) C + iu (iu - 1) rho_{S,r}],  w(0, v) = 0.
+     *
+     * w is smooth, of order u^2, and the potential is a source. The square is
+     * linearised at the slope p extrapolated to the midpoint, w_v^2 = 2 p w_v
+     * - p^2 + O(dtau^4): one tridiagonal solve a step, as for h, and second
+     * order. The equation is not linear, so noise at the far end of the grid,
+     * where the transform is far below its value at v_0, can grow until w
+     * overflows; h does not suffer from it. This happens at a large u and on
+     * fine grids first. The domain follows the law of v tilted by Heston's
+     * transform, which reverts at the speed Re D(u) >= kappa and not kappa,
+     * and ends where that law does.
      *
      * At v = 0 the equation itself, where only kappa theta h_v is left, is
      * the boundary condition, with the Feller condition or without it: it is
@@ -123,7 +158,8 @@ namespace quantModeling
      *   u^2 |phi(u)| peaks at |phi| = e^{-1} for a Gaussian decay, e^{-2}
      *   for an exponential one (Heston's at large u).
      * Beyond, phi is the linear stand-in's, as it is for every u when
-     * xi < kHhwExactMinVolOfVol.
+     * xi < kHhwExactMinVolOfVol. Where the two never meet, the series stops
+     * at the first block whose terms satisfy 4 |phi| / (pi u) <= cutoff_tolerance.
      *
      * The second condition is that of a distribution's transform, which the
      * stand-in's need not be (h1hw_cos_prices' comment): it can fall, turn
@@ -137,14 +173,17 @@ namespace quantModeling
      * the model's own, and decays. Below kHhwExactMinVolOfVol there is no PDE
      * to go on with: InvalidInput.
      *
-     * The PDE's own grid can be too coarse, mostly at a small xi with
-     * rho_{S,r} near -0.9 (issue 852). Its two solves say so: where the
-     * extrapolation alone moves a put by more than 1 bp of implied vol at the
-     * money (one_bp_at_the_money), the grid has not converged, and there is
-     * no price. A put outside its no-arbitrage bounds by more than that is no
-     * price either. InvalidInput in both cases. The test does not see
-     * everything: at xi 0.05 to 0.12, prices up to 2 bp off still pass, and so
-     * does a series stopped by the cap on its terms (issue 851).
+     * The PDE's two solves say how far its grid is from converged: the step
+     * is the most that the extrapolation moves a put, in bp of implied vol at
+     * the money (one_bp_at_the_money). Above 0.1 bp, unless `refine` is
+     * false, the series is solved again for ln h, on the same grid, twice and
+     * four times finer, then for h on the last one, until a step is under
+     * 0.1 bp; the smallest step is kept. The error left is a small part of
+     * the step, which is that of the finer solve alone (WP 34 "§ #852").
+     * Where every step is above 1 bp the grid has not converged and there is
+     * no price; a put outside its no-arbitrage bounds by more than that is no
+     * price either. InvalidInput in both cases. A series stopped by the cap
+     * on its terms (issue 851) is not seen.
      */
     std::vector<Real> hhw_exact_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
                                            Real discount_factor, const HestonParams &heston,
@@ -155,7 +194,7 @@ namespace quantModeling
     /// The puts of the same series before the floor at the intrinsic value,
     /// for a caller that takes a missing price for no value instead of an
     /// exception: NaN where the extrapolation moves one of them by more than
-    /// 1 bp, and possibly outside their no-arbitrage bounds. To test with
+    /// 1 bp on every grid tried, and possibly outside their no-arbitrage bounds. To test with
     /// first_put_outside_its_bounds, which sees both.
     std::vector<Real> hhw_exact_unfloored_puts(Real forward, const std::vector<Real> &strikes, Real ttm,
                                                Real discount_factor, const HestonParams &heston,

@@ -114,6 +114,82 @@ namespace quantModeling
         EXPECT_LT(error.back(), 1e-4);
     }
 
+    TEST(HestonHullWhiteExact, TheSolveForTheLogarithmConvergesAtSecondOrder)
+    {
+        // As above with ln h for unknown (issue 852): without the closed-form
+        // factor ln h carries the whole of ln phi, and its squared slope is as
+        // large as it gets. Heston's closed form is the reference. A small
+        // and a large vol of vol, Feller violated by the second.
+        for (const HestonParams &p : {HestonParams{0.09, 1.0, 0.02, 0.08, 0.6}, HestonParams{0.04, 0.5, 0.04, 1.0, -0.9}})
+        {
+            const HullWhiteRatesForEquity no_rates{0.08, 0.0, 0.0, 0.0};
+            const std::vector<double> u{1.0, 2.0, 4.0};
+            std::vector<double> error;
+            for (const std::size_t M : {50u, 100u, 200u, 400u})
+            {
+                const auto phi = hhw_exact_characteristic_function(u, p, no_rates, 5.0, {M, 2 * M / 5, false, false, 0.0, true});
+                double e = 0.0;
+                for (std::size_t i = 0; i < u.size(); ++i)
+                    e = std::max(e, std::abs(phi[i] - heston_log_return_characteristic_function(u[i], 5.0, p)));
+                error.push_back(e);
+            }
+            for (std::size_t i = 0; i + 1 < error.size(); ++i)
+            {
+                const double order = std::log2(error[i] / error[i + 1]);
+                std::cout << "[hhw-exact] ln h, xi " << p.xi << ": error " << error[i] << " -> " << error[i + 1] << ", order "
+                          << order << "\n";
+                EXPECT_GT(order, 1.9);
+                EXPECT_LT(order, 2.1);
+            }
+        }
+    }
+
+    TEST(HestonHullWhiteExact, TheLogarithmMeetsTheDeterministicVarianceLimit)
+    {
+        // At xi = 0 v follows its mean path and ln F_T is Gaussian:
+        //   ln phi = 1/2 iu (iu - 1) int_0^T (v + 2 rho_{S,r} s sqrt(v) + s^2) dt,
+        // here by Simpson's rule. Changing the signs of rho_{S,v} and
+        // rho_{v,r} together is changing that of xi (dW_v -> -dW_v), so the
+        // mean of the two ln phi is even in xi: its gap to the limit is
+        // O(xi^2), a factor 4 from one xi to the next (4.09 and 4.12 measured
+        // 2026-12-23). At a larger u the next power of xi u shows: 2.3 and
+        // 3.4 at u = 4.
+        const double T = 4.0, a = 0.03, sigma = 0.04, rho_sr = -0.9, v0 = 0.1, kappa = 0.6, theta = 0.01;
+        const auto integrand = [&](double t)
+        {
+            const double v = theta + (v0 - theta) * std::exp(-kappa * t), s = -sigma * std::expm1(-a * (T - t)) / a;
+            return v + 2.0 * rho_sr * s * std::sqrt(v) + s * s;
+        };
+        const int n = 2000;
+        double total = integrand(0.0) + integrand(T);
+        for (int i = 1; i < n; ++i)
+            total += (i % 2 ? 4.0 : 2.0) * integrand(T * i / n);
+        total *= T / n / 3.0;
+        const std::vector<double> u{0.5, 1.0};
+        double previous = 0.0;
+        for (const double xi : {0.2, 0.1, 0.05})
+        {
+            HestonHullWhitePdeSettings pde;
+            pde.cells = 100;
+            pde.steps = 20;
+            pde.logarithm = true;
+            const auto plus = hhw_exact_characteristic_function(u, {v0, kappa, theta, xi, 0.4}, {a, sigma, rho_sr, -0.1}, T, pde);
+            const auto minus = hhw_exact_characteristic_function(u, {v0, kappa, theta, xi, -0.4}, {a, sigma, rho_sr, 0.1}, T, pde);
+            double gap = 0.0;
+            for (std::size_t i = 0; i < u.size(); ++i)
+            {
+                const std::complex<double> iu(0.0, u[i]), limit = std::exp(0.5 * iu * (iu - 1.0) * total);
+                gap = std::max(gap, std::abs(0.5 * (std::log(plus[i] / limit) + std::log(minus[i] / limit))));
+            }
+            std::cout << "[hhw-exact] xi " << xi << ": " << gap << " from the limit, ratio " << previous / gap << "\n";
+            if (previous > 0.0)
+            {
+                EXPECT_NEAR(previous / gap, 4.0, 0.2);
+            }
+            previous = gap;
+        }
+    }
+
     TEST(HestonHullWhiteExact, ShippedGridIsConvergedAndTheCutoffCostsNothing)
     {
         // Two solves, 50 cells x 10 steps and 100 x 20, extrapolated, against
