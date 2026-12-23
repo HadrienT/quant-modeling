@@ -28,6 +28,9 @@ namespace quantModeling::calibration
         virtual std::size_t num_params() const = 0;
         virtual std::size_t num_residuals() const = 0;
 
+        /// Infinite where `params` have no value (an infeasible point):
+        /// Levenberg-Marquardt never steps there, takes the slope from the
+        /// other side, and returns such a start unconverged.
         virtual std::vector<Real> residuals(const std::vector<Real> &params) const = 0;
 
         /// Per-residual weight. Uniform by default.

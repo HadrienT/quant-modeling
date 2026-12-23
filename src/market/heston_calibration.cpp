@@ -122,7 +122,17 @@ namespace quantModeling
 
     std::vector<Real> HestonSurfaceObjective::residuals(const std::vector<Real> &params) const
     {
-        const std::vector<Real> model = model_prices(unpack(params), false);
+        std::vector<Real> model;
+        try
+        {
+            model = model_prices(unpack(params), false);
+        }
+        catch (const HestonHullWhiteApproximationRefused &)
+        {
+            // No price at this trial point (#829): an infinite cost, which
+            // Levenberg-Marquardt never steps to.
+            return std::vector<Real>(n_quotes_, std::numeric_limits<Real>::infinity());
+        }
         std::vector<Real> r(n_quotes_);
         for (std::size_t i = 0; i < n_quotes_; ++i)
             r[i] = (model[i] - market_price_[i]) / market_vega_[i];
@@ -392,6 +402,11 @@ namespace quantModeling
             std::vector<Real> residuals = exact.residuals(report.params);
             LinearGap gap{report.params, gap_between(residuals, stand_in.residuals(report.params)), {}};
             gap.slope = gap_slope(stand_in, exact_for_slope, report.params, settings.jacobian_threads);
+            // The stand-in may be refused at a bumped point (#829).
+            for (const std::vector<Real> &column : gap.slope)
+                for (const Real g : column)
+                    if (!std::isfinite(g))
+                        return false;
             std::size_t iterations = 0;
             for (std::size_t round = 0; round < kExactGapRounds; ++round)
             {

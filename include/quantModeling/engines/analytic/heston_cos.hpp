@@ -128,6 +128,15 @@ namespace quantModeling
     std::vector<Real> cos_prices(const COSGrid &grid, const std::vector<std::complex<Real>> &phi, Real forward,
                                  const std::vector<Real> &strikes, Real discount_factor, bool is_call);
 
+    /// The two halves of cos_prices(grid, phi, ...). The put prices the series
+    /// sums to, which leave the no-arbitrage bounds where phi is not a
+    /// characteristic function (issue 829):
+    std::vector<Real> cos_unfloored_puts(const COSGrid &grid, const std::vector<std::complex<Real>> &phi, Real forward,
+                                         const std::vector<Real> &strikes, Real discount_factor);
+    /// and the prices asked for, by put-call parity, floored at the intrinsic value.
+    std::vector<Real> cos_prices_from_puts(std::vector<Real> puts, Real forward, const std::vector<Real> &strikes,
+                                           Real discount_factor, bool is_call);
+
 } // namespace quantModeling
 
 #endif

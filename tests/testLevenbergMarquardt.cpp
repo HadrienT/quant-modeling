@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -63,6 +64,23 @@ namespace quantModeling::calibration
 
             std::vector<Real> lower_bounds() const override { return {1e-4}; }
             std::vector<Real> upper_bounds() const override { return {5.0}; }
+        };
+
+        // ── Toy problem 3: the linear fit with no value past a slope ───────
+        struct HalfPlaneFit final : public ObjectiveFunction
+        {
+            LinearFit fit;
+            Real largest_slope = 0.0;
+
+            std::size_t num_params() const override { return 2; }
+            std::size_t num_residuals() const override { return fit.num_residuals(); }
+
+            std::vector<Real> residuals(const std::vector<Real> &p) const override
+            {
+                if (p[0] > largest_slope)
+                    return std::vector<Real>(num_residuals(), std::numeric_limits<Real>::infinity());
+                return fit.residuals(p);
+            }
         };
 
     } // namespace
@@ -128,6 +146,40 @@ namespace quantModeling::calibration
         EXPECT_TRUE(report.converged);
         EXPECT_NEAR(report.params[0], true_sigma, 1e-6);
         EXPECT_LT(report.rmse, 1e-8);
+    }
+
+    // Issue 829: an objective says "no value here" with infinite residuals.
+    TEST(LevenbergMarquardt, PointsWithoutAValueNeitherStopNorAttractTheFit)
+    {
+        HalfPlaneFit half;
+        for (int i = 0; i < 20; ++i)
+        {
+            half.fit.x.push_back(0.1 * i);
+            half.fit.y.push_back(2.5 * half.fit.x.back() - 1.0);
+        }
+        for (const bool central : {true, false})
+        {
+            LevenbergMarquardtSettings s;
+            s.central_differences = central;
+            // On the edge, where the slope can only be read from inside: the
+            // fit leaves it for the optimum.
+            half.largest_slope = 3.0;
+            const auto away = levenberg_marquardt(half, {3.0, 0.0}, s);
+            EXPECT_TRUE(away.converged);
+            EXPECT_NEAR(away.params[0], 2.5, 1e-6);
+            EXPECT_NEAR(away.params[1], -1.0, 1e-6);
+            // The optimum past the edge: the fit improves and stays inside.
+            half.largest_slope = 2.0;
+            const auto inside = levenberg_marquardt(half, {0.0, 0.0}, s);
+            EXPECT_LE(inside.params[0], 2.0);
+            EXPECT_TRUE(std::isfinite(inside.rmse));
+            EXPECT_LT(inside.rmse, levenberg_marquardt(half, {0.0, 0.0}, {.max_iterations = 0}).rmse);
+            // A start without a value comes back as it is, not converged.
+            const auto lost = levenberg_marquardt(half, {4.0, 0.5}, s);
+            EXPECT_FALSE(lost.converged);
+            EXPECT_EQ(lost.params, (std::vector<Real>{4.0, 0.5}));
+            EXPECT_TRUE(std::isinf(lost.rmse));
+        }
     }
 
     TEST(LevenbergMarquardt, ClampsToBoundsWhenUnconstrainedOptimumIsOutside)

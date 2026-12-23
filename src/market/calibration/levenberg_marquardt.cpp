@@ -7,6 +7,7 @@
 #include <future>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace quantModeling::calibration
 {
@@ -44,6 +45,12 @@ namespace quantModeling::calibration
             return m;
         }
 
+        bool all_finite(const std::vector<Real> &v)
+        {
+            return std::all_of(v.begin(), v.end(), [](Real x)
+                               { return std::isfinite(x); });
+        }
+
         /// Finite-difference Jacobian (residuals x params), unweighted:
         /// central, or forward from the current residuals r0 (half the
         /// objective calls; backward at an upper bound).
@@ -63,17 +70,23 @@ namespace quantModeling::calibration
                 const auto jj = static_cast<std::size_t>(j);
                 const Real h = fd_step * std::max(Real(1.0), std::abs(params[jj]));
 
-                std::vector<Real> p_up = params;
-                std::vector<Real> p_dn = params;
-                p_up[jj] = clamp_to_bounds(params[jj] + h, lower[jj], upper[jj]);
-                if (central)
-                    p_dn[jj] = clamp_to_bounds(params[jj] - h, lower[jj], upper[jj]);
-                else if (p_up[jj] == params[jj]) // at the upper bound: backward
-                    p_dn[jj] = clamp_to_bounds(params[jj] - h, lower[jj], upper[jj]);
-                const Real denom = p_up[jj] - p_dn[jj];
-
-                const std::vector<Real> r_up = p_up[jj] == params[jj] ? r0 : objective.residuals(p_up);
-                const std::vector<Real> r_dn = p_dn[jj] == params[jj] ? r0 : objective.residuals(p_dn);
+                // The parameter moved by h inside the bounds and its residuals,
+                // or the current point where the objective has no value there.
+                const auto moved = [&](Real step) -> std::pair<Real, std::vector<Real>>
+                {
+                    std::vector<Real> p = params;
+                    p[jj] = clamp_to_bounds(params[jj] + step, lower[jj], upper[jj]);
+                    if (p[jj] == params[jj])
+                        return {params[jj], r0};
+                    std::vector<Real> r = objective.residuals(p);
+                    if (!all_finite(r))
+                        return {params[jj], r0};
+                    return {p[jj], std::move(r)};
+                };
+                const auto [up, r_up] = moved(h);
+                // Forward differences turn backward where nothing is above.
+                const auto [down, r_dn] = central || up == params[jj] ? moved(-h) : std::pair(params[jj], r0);
+                const Real denom = up - down;
 
                 for (Eigen::Index i = 0; i < m; ++i)
                 {
@@ -180,7 +193,9 @@ namespace quantModeling::calibration
         bool converged = false;
         std::size_t iterations_done = 0;
 
-        for (std::size_t iter = 0; iter < settings.max_iterations; ++iter)
+        // A start the objective cannot value has no slope to follow: it is
+        // returned as it is, not converged.
+        for (std::size_t iter = 0; std::isfinite(cost) && iter < settings.max_iterations; ++iter)
         {
             ++iterations_done;
 

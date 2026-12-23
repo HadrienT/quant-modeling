@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
+#include <sstream>
+#include <string>
 #include <tuple>
 
 namespace quantModeling
@@ -40,6 +43,98 @@ namespace quantModeling
                         w.push_back(h * kGlW[i]);
                     }
             }
+        }
+
+        /// What a transform that is no characteristic function may cost a
+        /// price: the price of this much implied vol at the money.
+        constexpr Real kGuardVol = 1e-4;
+
+        /**
+         * cos_prices for an affine approximation, or a refusal (issue 829).
+         * cos_grid's number of terms and the floor at the intrinsic value both
+         * assume a characteristic function; an approximation's transform need
+         * not be one (h1hw_cos_prices' comment). A put's cosine coefficients
+         * are at most 4 / ((b - a) u^2), so that terms of modulus m(u) move a
+         * price by at most (4 / pi) int m / u^2 du, in units of strike x
+         * discount factor. Of the terms cos_prices sums, with that bound:
+         * - while the ones that have grown back above the smallest modulus met
+         *   weigh less than tol, by their excess, the price is cos_prices' own;
+         * - past tol the series stops at that smallest modulus, the turn, if
+         *   what a decaying series would still have there is under tol. (It is
+         *   cos_grid that went too far: it doubles the number of terms, and
+         *   can step over the turn);
+         * - otherwise the approximation defines no price to tol: refused.
+         * A put outside [intrinsic value, strike x discount factor] by more
+         * than tol is refused too, where the floor would hide it.
+         */
+        std::vector<Real> affine_cos_prices(const char *name, const LogReturnCharacteristicFunction &phi_of,
+                                            Real forward, const std::vector<Real> &strikes, Real ttm,
+                                            Real discount_factor, const HestonParams &h,
+                                            const HullWhiteRatesForEquity &r, bool is_call,
+                                            const HestonCOSSettings &settings)
+        {
+            const auto refuse = [&](const std::string &what)
+            {
+                std::ostringstream m;
+                m << name << ": no price, " << what << ". The approximation is not a distribution here: its stand-in for"
+                  << " sqrt(v) does not vanish with v, so that (ln F, v) has no covariance matrix near v = 0 (T = " << ttm
+                  << ", xi = " << h.xi << ", 2 kappa theta / xi^2 = " << 2.0 * h.kappa * h.theta / (h.xi * h.xi)
+                  << ", rho_{S,r} - rho_{S,v} rho_{v,r} = " << r.rho_spot - h.rho * r.rho_variance
+                  << ", sigma_r = " << r.sigma << "). hhw_exact_cos_prices (hull_white_approximation = 'exact') prices the"
+                  << " model itself.";
+                throw HestonHullWhiteApproximationRefused(m.str());
+            };
+            // At the money vega is strike x discount factor x sqrt(T / (2 pi)).
+            const Real tol = kGuardVol * std::sqrt(ttm / (2.0 * std::numbers::pi_v<Real>));
+
+            COSGrid grid = cos_grid(phi_of, settings);
+            if (!std::isfinite(grid.half_width))
+                refuse("the characteristic function overflows next to u = 0");
+            std::vector<C> phi{phi_of(0.0)};
+            phi.reserve(grid.n_terms);
+            Real least = 1.0, growth = 0.0;
+            std::size_t turn = 0;
+            const Real scale = 4.0 / std::numbers::pi_v<Real> * grid.omega(1);
+            for (std::size_t k = 1; k < grid.n_terms; ++k)
+            {
+                const Real u = grid.omega(k);
+                phi.push_back(phi_of(u));
+                const Real modulus = std::abs(phi.back());
+                if (modulus < least)
+                {
+                    least = modulus;
+                    turn = k;
+                    continue;
+                }
+                growth += scale * (modulus - least) / (u * u);
+                if (growth <= tol) // false for a NaN too
+                    continue;
+                const Real u_turn = grid.omega(turn);
+                if (turn == 0 || !(4.0 / std::numbers::pi_v<Real> * least / u_turn <= tol))
+                {
+                    std::ostringstream what;
+                    what << "|phi(u)| stops decaying at u = " << u_turn << ", where it is " << least
+                         << ", and grows from there";
+                    refuse(what.str());
+                }
+                grid.n_terms = turn + 1;
+                phi.resize(grid.n_terms);
+            }
+
+            const std::vector<Real> puts = cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
+            for (std::size_t j = 0; j < strikes.size(); ++j)
+            {
+                const Real unit = discount_factor * strikes[j];
+                if (!(puts[j] >= discount_factor * std::max(strikes[j] - forward, Real(0.0)) - tol * unit &&
+                      puts[j] <= (1.0 + tol) * unit))
+                {
+                    std::ostringstream what;
+                    what << "the put of strike " << strikes[j] << " (forward " << forward << ") is worth " << puts[j]
+                         << ", outside its no-arbitrage bounds";
+                    refuse(what.str());
+                }
+            }
+            return cos_prices_from_puts(puts, forward, strikes, discount_factor, is_call);
         }
     } // namespace
 
@@ -101,9 +196,8 @@ namespace quantModeling
                                       const HestonCOSSettings &settings)
     {
         const H1HWCharacteristicFunction phi(heston, rates, ttm);
-        return cos_prices([&phi](Real u)
-                          { return phi(u); },
-                          forward, strikes, discount_factor, is_call, settings);
+        return affine_cos_prices("H1-HW", [&phi](Real u)
+                                 { return phi(u); }, forward, strikes, ttm, discount_factor, heston, rates, is_call, settings);
     }
 
     std::pair<Real, Real> H1LinearHWCharacteristicFunction::sqrt_variance_regression(const HestonParams &h, Real t)
@@ -273,9 +367,8 @@ namespace quantModeling
                                              const HestonCOSSettings &settings)
     {
         const H1LinearHWCharacteristicFunction phi(heston, rates, ttm);
-        return cos_prices([&phi](Real u)
-                          { return phi(u); },
-                          forward, strikes, discount_factor, is_call, settings);
+        return affine_cos_prices("H1-HW linear", [&phi](Real u)
+                                 { return phi(u); }, forward, strikes, ttm, discount_factor, heston, rates, is_call, settings);
     }
 
     Real H2HWCharacteristicFunction::sqrt_variance_variance_rate(const HestonParams &h, Real t)
@@ -399,9 +492,8 @@ namespace quantModeling
                                       const HestonCOSSettings &settings)
     {
         const H2HWCharacteristicFunction phi(heston, rates, ttm);
-        return cos_prices([&phi](Real u)
-                          { return phi(u); },
-                          forward, strikes, discount_factor, is_call, settings);
+        return affine_cos_prices("H2-HW", [&phi](Real u)
+                                 { return phi(u); }, forward, strikes, ttm, discount_factor, heston, rates, is_call, settings);
     }
 
     CorrelationInterval spot_variance_correlation_interval(Real rho_spot_rate, Real rho_variance_rate)

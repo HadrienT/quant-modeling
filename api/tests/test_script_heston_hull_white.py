@@ -349,6 +349,19 @@ def test_the_approximation_is_named():
         )
 
 
+def test_an_approximation_without_a_price_says_so():
+    """Issue 829's point: H1-HW used to price it at 1e149 or 0. The error names
+    the approximation and the regime; the default prices the same quotes."""
+    import quantmodeling as qm
+
+    heston = {"v0": 0.01, "kappa": 0.4, "theta": 0.15, "xi": 1.0, "rho": -0.8}
+    hw = dict(mean_reversion=1.0, sigma=0.025, rho=-0.4, rho_variance=0.0)
+    args = ([53.68, 119.72, 239.44], [10.0] * 3, [0.3] * 3, 100.0, 0.03, 0.012)
+    with pytest.raises(RuntimeError, match=r"H1-HW: no price.* xi = 1,.*'exact'"):
+        qm.heston_iv_errors(*args, heston, hw, hull_white_approximation="h1")
+    assert qm.heston_iv_errors(*args, heston, hw)["n_unpriced"] == 0
+
+
 def test_no_approximation_warning_in_the_regime_it_was_for(store):
     # rate vol 3 %, rho_{v,r} != 0: both former warnings' conditions on the rates
     r = pricing_service.price_script(
