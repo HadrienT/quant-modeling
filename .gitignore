@@ -101,3 +101,6 @@ web/public/code-stats.json
 /data/
 # Written by `uv run --with ...` (one-off reference computations)
 /uv.lock
+
+# Market data whose source forbids redistribution (WP 37)
+api/tests/data/local/

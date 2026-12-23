@@ -1,5 +1,6 @@
 #include "quantModeling/engines/analytic/cds.hpp"
 
+#include "linear_legs.hpp"
 #include "quantModeling/models/credit/intensity.hpp"
 
 #include <algorithm>
@@ -32,42 +33,6 @@ namespace quantModeling
                 previous_payment = cds.payment_times[i];
                 previous_end = cds.period_end(i);
             }
-        }
-
-        /// (1 - e^{-kΔ}) / k, stable as k → 0.
-        Real survival_integral(Real k, Time delta)
-        {
-            const Real x = k * delta;
-            if (std::fabs(x) < 1e-6)
-                return delta * (1.0 - 0.5 * x + x * x / 6.0);
-            return -std::expm1(-x) / k;
-        }
-
-        /// (1 - e^{-kΔ}(1 + kΔ)) / k² = ∫_0^Δ s e^{-ks} ds, stable as k → 0.
-        /// With x = kΔ it is Δ² g(x), g(x) = (1 - e^{-x}(1 + x)) / x², whose
-        /// numerator cancels as x → 0 (eps / x² relative, 8.7e-9 at x = 1e-4,
-        /// #529). For |x| <= 1, g by its series sum_n (n + 1) / (n + 2)! (-x)^n:
-        /// 22 terms leave 23 / 24! < 4e-23. Beyond, the numerator is at least
-        /// 1 - 2/e = 0.26 and the closed form loses less than a digit.
-        Real first_moment_integral(Real k, Time delta)
-        {
-            const Real x = k * delta;
-            if (std::fabs(x) <= 1.0)
-            {
-                constexpr int n_terms = 22;
-                Real c[n_terms];
-                Real factorial = 2.0; // (n + 2)! at n = 0
-                for (int n = 0; n < n_terms; ++n)
-                {
-                    c[n] = (n + 1) / factorial;
-                    factorial *= n + 3;
-                }
-                Real g = 0.0;
-                for (int n = n_terms - 1; n >= 0; --n)
-                    g = g * -x + c[n];
-                return delta * delta * g;
-            }
-            return (1.0 - std::exp(-x) * (1.0 + x)) / (k * k);
         }
     } // namespace
 
@@ -115,49 +80,18 @@ namespace quantModeling
         std::sort(knots.begin(), knots.end());
         knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
 
+        const auto l = linear_legs::credit_legs<Real>(
+            cds, knots, [&](Time t)
+            { return discount.discount(t); },
+            [&](Time t)
+            { return credit.survival(t); },
+            [&](Time t)
+            { return credit.hazard(t); });
         CdsLegs legs;
-        Real protection = 0.0;
-        Time period_start = cds.accrual_start;
-        for (std::size_t i = 0; i < cds.payment_times.size(); ++i)
-        {
-            const Time period_end = cds.period_end(i);
-            const Real accrual = cds.accruals[i];
-            legs.risky_annuity += accrual * discount.discount(cds.payment_times[i]) * credit.survival(period_end);
-
-            // Default in (a, b] costs the premium accrued since period_start,
-            // accrual · (τ - period_start) / (period_end - period_start), and
-            // is covered from protection_start on. In a seasoned first period
-            // (period_start < protection_start) that includes the premium
-            // already accrued, paid at default instead of with the coupon
-            // (O'Kane 2008, section 6.5.1).
-            const Real accrual_rate = accrual / (period_end - period_start);
-            Time a = std::max(period_start, cds.protection_start);
-            if (period_start < cds.protection_start)
-                legs.accrued = accrual_rate * (cds.protection_start - period_start);
-            auto next = std::upper_bound(knots.begin(), knots.end(), a);
-            while (a < period_end)
-            {
-                const Time b = (next != knots.end() && *next < period_end) ? *next++ : period_end;
-                const Time delta = b - a;
-                const Real survival_a = credit.survival(a);
-                // Right limit at a: DiscountCurve is flat before its first
-                // pillar (DF(0+) = DF(t_1), a deliberate convention), and the
-                // legs follow the curve's own rule rather than a second one.
-                const Real df_a = discount.discount(a > 0.0 ? a : std::nextafter(0.0, 1.0));
-                const Real lambda = credit.hazard(0.5 * (a + b));
-                const Real f = -std::log(discount.discount(b) / df_a) / delta;
-                const Real k = lambda + f;
-                const Real weight = survival_a * df_a * lambda;
-                const Real i0 = survival_integral(k, delta);
-                protection += weight * i0;
-                legs.accrued_on_default +=
-                    accrual_rate * weight * ((a - period_start) * i0 + first_moment_integral(k, delta));
-                a = b;
-            }
-            period_start = period_end;
-        }
-        legs.risky_annuity += legs.accrued_on_default;
-        legs.protection = (1.0 - recovery) * protection;
+        legs.accrued = l.accrued;
+        legs.accrued_on_default = l.accrued_on_default;
+        legs.risky_annuity = l.coupons + l.accrued_on_default;
+        legs.protection = (1.0 - recovery) * l.protection;
         return legs;
     }
 

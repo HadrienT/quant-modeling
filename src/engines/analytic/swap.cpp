@@ -1,5 +1,7 @@
 #include "quantModeling/engines/analytic/swap.hpp"
 
+#include "linear_legs.hpp"
+
 #include "quantModeling/utils/stats.hpp"
 
 #include <algorithm>
@@ -18,20 +20,16 @@ namespace quantModeling
 
     SwapValuation value_swap(const InterestRateSwap &swap, const MultiCurve &curves)
     {
-        if (swap.fixed_leg.empty() || swap.floating_leg.empty())
-            throw InvalidInput("value_swap: both legs need at least one coupon");
+        const auto legs = linear_legs::swap_legs<Real>(
+            swap, [&](Time t)
+            { return curves.discount.discount(t); },
+            [&](Time t)
+            { return curves.projection.discount(t); });
         SwapValuation v;
-        for (const CouponPeriod &c : swap.fixed_leg)
-            v.annuity += c.accrual * curves.discount.discount(c.payment);
-        Real floating = 0.0;
-        for (const CouponPeriod &c : swap.floating_leg)
-        {
-            const Real F = forward_rate(curves.projection, c.start, c.end, c.accrual);
-            floating += (F + swap.spread) * c.accrual * curves.discount.discount(c.payment);
-        }
-        v.par_rate = floating / v.annuity;
+        v.annuity = legs.annuity;
+        v.par_rate = legs.floating / v.annuity;
         v.fixed_leg = swap.fixed_rate * v.annuity * swap.notional;
-        v.floating_leg = floating * swap.notional;
+        v.floating_leg = legs.floating * swap.notional;
         const Real payer_value = v.floating_leg - v.fixed_leg;
         v.npv = swap.payer ? payer_value : -payer_value;
         return v;
@@ -58,12 +56,9 @@ namespace quantModeling
     Real bachelier_swaption(bool payer, Real forward, Real strike, Time expiry, Real normal_vol,
                             Real annuity)
     {
-        const Real w = payer ? 1.0 : -1.0;
         if (!(expiry > 0.0) || !(normal_vol > 0.0))
-            return annuity * std::max(w * (forward - strike), 0.0);
-        const Real sd = normal_vol * std::sqrt(expiry);
-        const Real d = (forward - strike) / sd;
-        return annuity * (w * (forward - strike) * norm_cdf(w * d) + sd * norm_pdf(d));
+            return annuity * std::max((payer ? 1.0 : -1.0) * (forward - strike), 0.0);
+        return linear_legs::bachelier<Real>(payer, forward, strike, expiry, normal_vol, annuity);
     }
 
     Real bachelier_vega(Real forward, Real strike, Time expiry, Real normal_vol, Real annuity)
