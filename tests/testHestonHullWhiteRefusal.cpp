@@ -115,7 +115,7 @@ namespace quantModeling
 
         /// The exact transform from the PDE alone, up to the first block whose
         /// last term, 4 |phi| / (pi u), is worth `tol` or less.
-        std::pair<COSGrid, std::vector<std::complex<double>>> solved_on_every_term(const Point &p, double tol)
+        std::pair<COSGrid, std::vector<std::complex<double>>> solved_on_every_term(const Point &p, double tol, const HestonHullWhitePdeSettings &pde = {})
         {
             COSGrid grid = cos_grid(kRoutes[1].phi(p));
             std::vector<std::complex<double>> phi{1.0};
@@ -124,7 +124,7 @@ namespace quantModeling
                 std::vector<double> u;
                 for (std::size_t l = 0; l < 8; ++l)
                     u.push_back(grid.omega(phi.size() + l));
-                for (const auto &z : hhw_exact_characteristic_function(u, p.h, p.r, p.T))
+                for (const auto &z : hhw_exact_characteristic_function(u, p.h, p.r, p.T, pde))
                     phi.push_back(z);
                 left = 4.0 / std::numbers::pi * std::abs(phi.back()) / u.back();
             }
@@ -259,9 +259,14 @@ namespace quantModeling
     TEST(HestonHullWhiteRefusal, TheExactPriceIsTheModelsWhereItsStandInGrows)
     {
         // Issue 840. The exact route's last terms were the linear stand-in's,
-        // unguarded: NaN and 1e133 at the first two points; inside the bounds
-        // at the last three, found by comparing 6,000 random sets with the
-        // PDE on every term, 0.7, 145 and 127 bp of vol from it.
+        // unguarded: NaN, 1e133 and more at the first three points; inside the
+        // bounds at the next three, found by comparing 6,000 random sets with
+        // the PDE on every term, 0.7, 145 and 127 bp of vol from it. The last
+        // two are from the calibration's box. At xi = 0.056 the PDE's default
+        // grid gives |phi| = 1.2 at u = 250, where 800 cells give 5e-10:
+        // going on with it after the turn left 4 bp, hence the reference's
+        // finer grid. At the last one the series has not converged at the
+        // turn, and does go on with the PDE.
         // Each step that leaves the PDE is held to cutoff_tolerance, 1e-7 per
         // unit of strike x discount factor: the gap at the hand-over, the
         // stand-in's growth and the last term. So 3e-7, plus the reference's
@@ -279,6 +284,8 @@ namespace quantModeling
             {{{0.020977793927637892, 2.221145216328746, 0.018017548600367878, 1.9431599867587426, -0.55368088493949019}, {0.15260825905424913, 0.0055820147249950611, -0.48698664085153898, -0.34192800798820355}, 0.38039073209154711, 100.0, 1.0}, 0.5},
             {{{0.013089935387116875, 0.27423349467926461, 0.12879668095477026, 0.69627228538222441, -0.70049276972019181}, {0.56423947931337104, 0.0023004750040899746, -0.8811283605709066, 0.42001454326632337}, 6.8470568332456931, 100.0, 1.0}, 100.0},
             {{{0.13539640892292901, 0.054175681968172067, 0.13845328054370581, 3.3606358796772509, 0.28859055115270438}, {0.65189273307571116, 0.024878272936036682, -0.58087143539589825, -0.66547312874917908}, 0.32623447880900652, 100.0, 1.0}, 100.0},
+            {{{0.012860165791951131, 0.76542647805910546, 0.0011307967475727382, 0.056263126925833733, -0.68397988927073261}, {0.16604829465959262, 0.064471469415090216, -0.63926482830886333, -0.083020292981816346}, 0.606358114030494, 100.0, 1.0}, inf},
+            {{{0.00021350506898929885, 0.41539190202085302, 0.015274884491250449, 0.16179779996489019, -0.64645688415337388}, {0.013890267284899883, 0.057910896366514919, -0.40068204739320112, -0.26164301702774739}, 0.040644415315422976, 100.0, 1.0}, inf},
         };
         for (const Case &c : cases)
         {
@@ -296,7 +303,10 @@ namespace quantModeling
                 }
                 return w;
             };
-            const auto [grid, phi] = solved_on_every_term(p, 1e-10);
+            HestonHullWhitePdeSettings fine;
+            fine.cells = 200;
+            fine.steps = 40;
+            const auto [grid, phi] = solved_on_every_term(p, 1e-10, p.h.xi < 0.1 ? fine : HestonHullWhitePdeSettings{});
             const auto reference = cos_unfloored_puts(grid, phi, p.F, K, p.P);
 
             // As before: the PDE's terms to the hand-over, then the stand-in's.

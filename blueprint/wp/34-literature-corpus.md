@@ -1314,9 +1314,13 @@ parameters but no longer says "converged"; they are absurd smiles, whose trial s
 one need not be a distribution's ("§ #829"): it can turn and grow, and the last terms had no guard.
 
 **Fix.** While what the stand-in regains above its smallest modulus is worth less than `cutoff_tolerance` (1e-7 of
-strike x discount factor, bounded as in "§ #829"), the price is the old one to the bit. Past it, the PDE goes on from
-the turn, and the series stops where its last term, 4 |phi| / (pi u), is worth less than that. Under xi = 0.05, where
-there is no PDE, the series stops at the turn if it has converged there, and is refused if not (derived here).
+strike x discount factor, bounded as in "§ #829"), the price is the old one to the bit. Past it, the series stops at the
+turn if 4 |phi| / (pi u) is worth less than that there (derived here). If not, the PDE goes on from the turn, until its
+last term is; under xi = 0.05, where there is no PDE, the price is refused.
+
+Going on with the PDE in every case was tried first. It is worse: at a small xi its default grid grows too at a large u,
+and one of 20,000 sets of the calibration's box was 4.3 bp off (xi 0.056, T 0.61; 0.0004 bp now). The PDE is still
+needed past the turn on 27 of 40,000 sets (20,000 over the box, 20,000 with xi under 0.15).
 
 **Prices.** The same 6,000 sets, seven strikes to four deviations, against the PDE on every term with a range that reads
 no approximation, in bp of vol at the money:
@@ -1331,7 +1335,7 @@ no approximation, in bp of vol at the money:
 - A Monte Carlo conditional on the variance's path, which uses no Heston-Hull-White transform, agrees on these: 0.05,
   0.11 and 0.04 bp from it on the first three, for standard errors of 0.09, 0.20 and 0.03. On the sets furthest from it
   its difference halves with four times the steps: its own bias.
-- Against 200 cells and 40 steps in place of 50 and 10, the 81 moved sets are within 0.021 bp.
+- Against 200 cells and 40 steps in place of 50 and 10, the 81 moved sets are within 0.022 bp.
 - The 33 bp, on a set that did not move, is the cap of 8192 terms (vol of vol 3.9 over 29 years, #851).
 - Under xi = 0.05, 16 of 16,000 wide sets were NaN: 8 have a price, 8 are refused.
 

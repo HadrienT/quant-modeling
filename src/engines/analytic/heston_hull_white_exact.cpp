@@ -376,15 +376,14 @@ namespace quantModeling
             return cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
 
         // Past the turn the stand-in's transform is no longer one of a
-        // distribution: the PDE's terms, until they are worth nothing. Below
-        // the PDE's smallest xi there is only the turn to stop at, if the
-        // series has converged there; if not, the PDE refuses.
+        // distribution. The series stops there if it has converged; if not,
+        // the PDE's terms, until they are worth nothing. Below its smallest
+        // xi the PDE refuses. Converged, its terms are not used: on a coarse
+        // grid they can grow in turn, at a small xi and a large u.
         const auto worth_nothing = [&](std::size_t last, Real modulus)
         { return 4.0 / std::numbers::pi_v<Real> * modulus / grid.omega(last) <= tol; };
-        k = turn;
-        bool finished = heston.xi < kHhwExactMinVolOfVol && worth_nothing(turn, least);
-        if (finished)
-            ++k;
+        bool finished = worth_nothing(turn, least);
+        k = finished ? turn + 1 : turn;
         while (k < grid.n_terms && !finished)
         {
             const std::size_t n = std::min(kLanes, grid.n_terms - k);

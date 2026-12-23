@@ -128,12 +128,12 @@ namespace quantModeling
      * and grow, up to NaN (issue 840). A put's cosine coefficients are at
      * most 4 / ((b - a) u^2), so the terms that have grown back above the
      * smallest modulus m weigh at most (4 / pi) int (|phi_linear| - m) / u^2
-     * du. Once that passes cutoff_tolerance, the PDE is solved on from the
-     * turn, where |phi_linear| = m, and the series stops at the first block
-     * whose last term satisfies 4 |phi| / (pi u) <= cutoff_tolerance: phi is
-     * then the model's own, and decays. Below kHhwExactMinVolOfVol, without a
-     * PDE, the series stops at the turn if that holds there; if not,
-     * InvalidInput.
+     * du. Once that passes cutoff_tolerance, the series stops at the turn,
+     * where |phi_linear| = m, if 4 m / (pi u) <= cutoff_tolerance there.
+     * If not, the PDE is solved on from the turn, up to the first block whose
+     * last term satisfies 4 |phi| / (pi u) <= cutoff_tolerance: phi is then
+     * the model's own, and decays. Below kHhwExactMinVolOfVol there is no PDE
+     * to go on with: InvalidInput.
      */
     std::vector<Real> hhw_exact_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
                                            Real discount_factor, const HestonParams &heston,
