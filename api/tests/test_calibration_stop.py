@@ -439,3 +439,4 @@ def test_the_cache_keeps_the_named_refusals_only():
             cache.get("b", fails(cancellation.Cancelled("stop")), refusals=(KeyError,))
     assert len(calls) == 3
     assert cache.get("b", lambda: 7) == 7
+    assert not cache._locks  # neither a refusal nor a value leaves its lock
