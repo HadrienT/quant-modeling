@@ -1402,4 +1402,37 @@ Both solves of the extrapolation carry it, so its step did not show it.
 - The series stops once its terms are worth less than `cutoff_tolerance` where the stand-in never meets the PDE. It ran
   to 8192 terms, 0.5 s a maturity.
 
-(figures to follow)
+**Refusals and accuracy.** The bar is now 0.3 bp (1 bp before): of 1,657 weak or drawn sets read closely, only one had no
+grid under it. Errors in bp of vol at the money, seven strikes to four deviations, against the PDE without the control on
+200 or 400 cells, or ln h on 200:
+
+| Family | Sets | Refused before | Refused now | Worst error now |
+|---|---|---|---|---|
+| market | 3,000 | 0 | 0 | 0.06 |
+| weak corner (xi 0.05 to 0.12, rho_{S,r} -0.95 to -0.1) | 3,000 | 83 over 1 bp | 0 | 0.16 |
+| the calibration's whole box (#840's 12,000 sets) | 12,000 | 161 | 5 | 0.18 (part of the sets) |
+
+- Of the 5, three are the cap on the terms (#851), the other two are in the weak corner: ln h overflows and h has not
+  converged, or leaves its bounds.
+- The 0.18 bp (xi 0.10, kappa 7, T 0.036) has a step of 0.007: the test does not see it. A Monte Carlo confirms it.
+- `PricesTheMonteCarloModelAtASmallVolOfVol` holds six sets against a Monte Carlo conditional on the variance's path
+  (1600 steps, 5.1 million paths), which uses no transform of the model: within 1 standard error at the hard ones, and
+  within 0.08 bp where the standard error is negligible.
+- One set (xi 0.166, rho_{S,r} -0.95, T 1.8) had a best step of 0.5 to 0.7 bp and was 1.3 bp from the Monte Carlo,
+  seven standard errors. It passed the bar of 1 bp; it is refused now, and is the reason for the lower bar.
+- On 1,500 market sets the median move is nil, 99 % move by less than 0.03 bp, the most by 0.11 bp, towards the converged
+  price.
+
+**Calibration.** On two cores, before and after (noisy machine; best of three runs for the first line):
+
+| Surfaces | Before | Now |
+|---|---|---|
+| 15 site-like ("§ #829"), in all, same RMSE | 119 s | 107 s |
+| 4 quiet (6 to 8 % of vol, "§ #840"), one run, same RMSE | 16 to 44 s | 5 to 6 s |
+| 48 random in the weak corner | up to 190 s, 11 refused, others up to 120 bp off | 0.5 to 9 s, none refused, 47 converged |
+
+Two of the 48 stay at 18 and 33 bp for a target noise of 3: a local minimum, or an answer outside the box, not studied.
+The surface that `AStartingGuessIsNotAFit` saw refused now fits.
+
+**Cost.** A price is solved again on 2 % of the market sets. Where the series runs to its cap of terms (#851) and the step
+is over 0.1 bp (large xi, 13 years and more) the finer grids cost 3 to 15 s a maturity, for 0.5 to 1 s before.
