@@ -9,6 +9,7 @@ since cannot pass for the one that was lost.
 
 This process speaks to no broker. It leaves the events in the spool, whole,
 and the running API sends them within about 30 seconds (or at its next start).
+With `QM_AUDIT_SINK=spool` they wait there, as every event does.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         Event.create("backtest.trial", payload(row, "resent")) for row in rows if row
     ]
     left = SpoolSink(spool_dir()).drop_off(events)
-    print(f"{len(events)} row(s) left in {left}; the API sends them")
+    print(f"{len(events)} row(s) left in {left}, sent once the API's sink is kafka")
     return 0
 
 

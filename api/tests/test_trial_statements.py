@@ -138,6 +138,18 @@ def test_each_row_is_stated_once_committed_in_order_and_names_nobody(empty, sink
             assert secret not in text
 
 
+def test_a_head_on_a_failed_row_does_not_state_its_family(empty, sink):
+    """The last row is stated twice a day: a failed one must not be tied to an
+    account by its head either (ADR-023 §3)."""
+    lg, f = empty
+    _add(lg, f, _run("a"), _trial(error="boom", tag="b"))
+    lg.statements.head()
+    head = sink.events[-1].payload
+    assert (head["reason"], head["trial_id"], head["status"]) == ("head", 2, "failed")
+    assert head["family_id"] is None and well_formed(head)
+    assert f.id not in json.dumps(head)
+
+
 def test_a_run_made_on_the_site_is_stated(store, client, sink):  # noqa: F811
     """Through the real route: a completed run, then a failed one."""
     alice = _bearer("alice")
@@ -358,7 +370,17 @@ def test_a_failing_callback_stops_neither_the_caller_nor_kafka_s_thread(
     assert len(producer.sent) == 1
 
 
-@pytest.mark.parametrize("cursor", [None, "", "{}", '{"trial_id": 1, "row_hash": "x"}'])
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        None,
+        "",
+        "{}",
+        '{"trial_id": 1, "row_hash": "x"}',
+        '{"trial_id": Infinity, "row_hash": "x"}',
+        '{"trial_id": 1000000000000000000000, "row_hash": "x"}',  # not an int64
+    ],
+)
 def test_without_a_usable_cursor_nothing_old_is_stated(empty, sink, cursor):
     """The first start of this code on production's ledger, or a cursor lost:
     the head commits to every row before it (contract §7, no backfill)."""
@@ -581,6 +603,25 @@ def test_resend_leaves_the_rows_to_the_api(command, capsys):
     producer.poll(0)
     assert [t for t, _k, _v in producer.sent] == ["qm.audit.trial.v1"] * 3
     assert _spooled(spool) == []
+
+
+def test_dropped_off_events_appear_only_once_whole(tmp_path, monkeypatch):
+    """The API claims every `*.jsonl*` it sees, and deletes it once sent: a
+    file still being written would lose its end."""
+    spool = SpoolSink(tmp_path)
+    write, during = Path.write_text, []
+
+    def watched(path, text, **kwargs):
+        half = len(text) // 2
+        write(path, text[:half], **kwargs)
+        during.extend(p.name for p in tmp_path.glob("*.jsonl*"))
+        return write(path, text, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", watched)
+    events = [_event(), _event()]
+    left = spool.drop_off(events)
+    assert during == [] and spool.claim()[0].name.startswith(left.name)
+    assert [e["event_id"] for e in _spooled(spool)] == [e.event_id for e in events]
 
 
 @pytest.mark.parametrize("argv, code", [(["9"], 1), (["1", "9"], 1), ([], 2)])

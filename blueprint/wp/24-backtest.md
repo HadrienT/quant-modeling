@@ -263,9 +263,12 @@ ADR-024. Its contract (§7 and §2) is canonical for both payloads.
   `refused`, or `not_judged` (`run_failed`, `not_promotable`). None before that
   point, so the trail never holds a family beside an account that does not own
   it. A grant states `report_sha256`, the field quant-trading copies.
-- **Neither can fail nor delay a request**: they are handed to the transport
-  after the work is done, outside the ledger's transaction, and a failure is
-  logged.
+- **Neither can fail a request**: they are handed to the transport after the
+  work is done, outside the ledger's transaction, and a failure is logged. They
+  take a little of its time: a run states its rows in its own thread, one run
+  after the other (1.3 ms for one row, 12 ms for a grid of 48). The first run
+  after a crash also states what the crash left, if the start has not yet:
+  1.3 s was measured for 5,000 rows going to the spool.
 - **Development never reaches the platform's Kafka**: `QM_AUDIT_SINK=kafka`
   needs `QM_AUDIT_KAFKA_ALLOWED=1`, which only `docker-compose.prod.yml` sets.
 

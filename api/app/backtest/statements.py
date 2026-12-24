@@ -206,12 +206,13 @@ class Statements:
         try:
             stored: Any = json.loads(self._path.read_text())
             key = (int(stored["trial_id"]), str(stored["row_hash"]))
+            holds = self._holds(key)
         except FileNotFoundError:
             return None
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
             get_logger().error("trial ledger: unreadable cursor: %s", exc)
             return None
-        if self._holds(key):
+        if holds:
             return key
         get_logger().error("trial ledger: the cursor's row %d is not in it", key[0])
         return None
