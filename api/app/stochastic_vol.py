@@ -51,7 +51,7 @@ from typing import Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import calibration_store
+from . import calibration_store, cancellation
 from .keyed_cache import KeyedCache
 from .logging_utils import LOGGER_NAME
 from .market_snapshot import LocalVolMarket, surface_slices
@@ -156,6 +156,11 @@ MAX_IV_RMSE = 0.04
 
 class CalibrationUnavailable(RuntimeError):
     """The surface does not support a stochastic-vol calibration."""
+
+
+class CalibrationRefused(CalibrationUnavailable):
+    """The same, and it will not for as long as the surface and the settings
+    are these: the only failure the process caches keep (issue #846)."""
 
 
 @dataclass(frozen=True)
@@ -328,7 +333,7 @@ def _refuse_poor_fit(
 ) -> None:
     if iv_rmse <= MAX_IV_RMSE:
         return
-    raise CalibrationUnavailable(
+    raise CalibrationRefused(
         f"the Heston fit to the {ticker} surface of {snapshot.isoformat()} does "
         f"not reprice it: implied-vol RMSE of {iv_rmse * 100:.1f} vol points "
         f"(worst point {iv_worst * 100:.1f}) over {n_quotes} points on "
@@ -358,8 +363,14 @@ def _calibrate(market: LocalVolMarket) -> StochasticVol:
     strikes, ttms, vols = heston_targets(market)
     if len({t for t in ttms}) < 2:
         raise CalibrationUnavailable(too_few_maturities(market))
-    fit = qm.calibrate_heston(
-        strikes, ttms, vols, market.spot, market.rate, market.dividend
+    fit = cancellation.stoppable(
+        qm.calibrate_heston,
+        strikes,
+        ttms,
+        vols,
+        market.spot,
+        market.rate,
+        market.dividend,
     )
     # Before the leverage: it is the expensive part, and it is not built on
     # a Heston that is refused.
@@ -527,16 +538,22 @@ def calibrate(market: LocalVolMarket) -> StochasticVol:
             except (RuntimeError, ValueError) as exc:
                 if isinstance(exc, CalibrationUnavailable):
                     raise
+                if isinstance(exc, qm.InvalidInput):
+                    raise CalibrationRefused(str(exc)) from exc
                 raise CalibrationUnavailable(str(exc)) from exc
         _save(key, result)
         return result
 
-    result = _cache.get(key, compute)
+    with cancellation.calibrating(
+        f"Heston and its local-vol leverage to the {market.ticker} surface"
+    ):
+        result = _cache.get(key, compute, refusals=(CalibrationRefused,))
     _remember_rate(market.ticker, round(market.rate, 10))
     return result
 
 
 __all__ = [
+    "CalibrationRefused",
     "CalibrationUnavailable",
     "HESTON_KEYS",
     "MAX_IV_RMSE",

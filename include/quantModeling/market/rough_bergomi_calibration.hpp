@@ -33,6 +33,9 @@ namespace quantModeling
         std::vector<Real> model_vol_errors;
     };
 
+    /// Where the fit starts.
+    inline constexpr RoughBergomiParams kRoughBergomiStart{0.1, 1.5, -0.7};
+
     /**
      * @brief Calibrate rough Bergomi (H, η, ρ) to a surface of implied vols
      *        (blueprint: etc/roadmap.md §1c).
@@ -50,12 +53,14 @@ namespace quantModeling
      * paths (common random numbers, rough_bergomi_surface): the fit is a
      * smooth deterministic function of the parameters, and its Monte-Carlo
      * error is reported per quote rather than hidden in the residuals.
+     * `stop`: LevenbergMarquardtSettings::stop.
      */
     RoughBergomiCalibration calibrate_rough_bergomi(const std::vector<RoughBergomiTarget> &targets,
                                                     const std::vector<Time> &ttm,
                                                     const std::vector<Real> &total_variance,
                                                     const RoughBergomiSurfaceSettings &mc = {},
-                                                    RoughBergomiParams initial = {0.1, 1.5, -0.7});
+                                                    RoughBergomiParams initial = kRoughBergomiStart,
+                                                    const calibration::StopTest &stop = {});
 
 } // namespace quantModeling
 

@@ -186,6 +186,7 @@ namespace quantModeling::calibration
     {
         const auto start = std::chrono::steady_clock::now();
 
+        check_stop(settings.stop);
         const std::size_t n = objective.num_params();
         const std::size_t m = objective.num_residuals();
         const std::vector<Real> lower = objective.lower_bounds();
@@ -205,6 +206,7 @@ namespace quantModeling::calibration
         // returned as it is, not converged.
         for (std::size_t iter = 0; std::isfinite(cost) && iter < settings.max_iterations; ++iter)
         {
+            check_stop(settings.stop);
             ++iterations_done;
             no_value = false;
 
@@ -259,6 +261,8 @@ namespace quantModeling::calibration
             bool step_accepted = false, settled = false;
             for (std::size_t retry = 0; retry < settings.max_lambda_retries && !step_accepted; ++retry)
             {
+                if (retry > 0)
+                    check_stop(settings.stop);
                 Eigen::MatrixXd augmented = JTJ;
                 for (Eigen::Index j = 0; j < augmented.rows(); ++j)
                     augmented(j, j) += lambda * diag(j);

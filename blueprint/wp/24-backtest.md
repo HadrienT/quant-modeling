@@ -127,7 +127,9 @@ page's family selector and default family in issue #736, below).
   trial row carries the SHA-256 of the row before it and of itself, so an
   edit made around the triggers (file rewritten, table rebuilt) is found by
   `TrialLedger.verify()`; series are content-addressed by the engine's
-  `fingerprint()` and checked too.
+  `fingerprint()` and checked too, a missing one included. An edit that
+  computes the chain again is found by the statements sent outside
+  (§ #856, below).
 - **Families.** `POST /api/backtest/families` (name, question), list, get,
   `GET …/{id}/trials`, `POST …/{id}/close`: closing is a row of
   `family_closures`, never a deletion, and a closed family keeps counting its
@@ -205,14 +207,12 @@ page's family selector and default family in issue #736, below).
 - **The strategy in a report (issue #768).** `identity.script` holds the
   configuration's script, its fingerprint and the engine's read-back
   (`identity.strategy_document`), so a frozen report and the package that
-  carries it name the strategy as quant-trading does. Still open in #768: an
-  audit event for a promotion, which needs its own type in quant-platform's
-  contract (`qm.audit.backtest.v1` holds `backtest.run` only, and
-  `trading.strategy` is quant-trading's, on registration).
+  carries it name the strategy as quant-trading does. The audit event of a
+  promotion is in § #856.
 - **Audit.** `backtest.run` carries `family_id` and `trial_ids`, the rows the
   run added (optional fields of the producer's payload, version 1). A failed run has a ledger row
-  and no event: the platform-side check that rows and events agree is
-  HadrienT/quant-platform#24.
+  and no `backtest.run`; every row has a `backtest.trial` (§ #856), which the
+  platform compares with these events (HadrienT/quant-platform#24).
 
 - **The page's family (issue #736).** A signed-in account always runs in a
   family: `POST /api/backtest/families/default` returns the account's
@@ -231,6 +231,46 @@ page's family selector and default family in issue #736, below).
   the family before they start, so that the page can say whether what it
   shows is a trial of it (§ above, issue #764). The Full report's validation section shows the `family`
   counts. A visitor's runs stay outside any family.
+
+## § #856 — The ledger's rows and the promotions, stated to the audit trail
+
+**Status:** Done (issue #856), on this side of quant-platform's ADR-023 and
+ADR-024. Its contract (§7 and §2) is canonical for both payloads.
+
+- **`backtest.trial`** (`backtest/statements.py`): the hash of each row, sent
+  after the ledger's commit from inside `TrialLedger.record()`, so that no
+  caller can forget it; and the last row again (`reason: head`) at each start of
+  the API and every 12 hours, with what `verify()` answers. The contract asks
+  for 24: one missed pass does not break it. A row's hash covers all the rows
+  before it, so a ledger rewritten with its chain contradicts what was stated.
+- **It names nobody.** `username`, `request_id` and `trace_id` are null
+  (`emit(anonymous=True)`), a failed row states no family, and the owner key,
+  the script, the request and the error stay in the ledger.
+- **`verify()`** names the first row that does not hold, a deleted series
+  included (deleting a damaged one used to make it pass). It reads rows and
+  series one at a time and runs in a thread.
+- **The ledger is its own outbox.** `trial_ledger.stated.json`, beside it,
+  holds the last row up to which every statement is acknowledged by Kafka or in
+  the spool. Each start states the rows after it (`reason: resent`), so a crash
+  delays a statement and does not lose it. Deleting that file is harmless: the
+  next start states the last row only, which commits to the others. The
+  ledger's schema did not change.
+- **What can still be lost**: a spool file written just before a power cut, or
+  damaged. `python -m api.app.backtest.resend` states given rows again
+  (`deploy/RUNBOOK.md` §9.3).
+- **`backtest.promotion`** (`backtest/promotion.py`): one event for each
+  request on a family of the account that holds the trial: `granted`,
+  `refused`, or `not_judged` (`run_failed`, `not_promotable`). None before that
+  point, so the trail never holds a family beside an account that does not own
+  it. A grant states `report_sha256`, the field quant-trading copies.
+- **Neither can fail a request**: they are handed to the transport after the
+  work is done, outside the ledger's transaction, and a failure is logged. They
+  take a little of its time: a run states its rows in its own thread, one run
+  after the other (1.3 ms for one row, 12 ms for a grid of 48). The first run
+  after a crash also states what the crash left, if the start has not yet:
+  1.3 s was measured for 5,000 rows going to the spool.
+- **Development never reaches the platform's Kafka**: `QM_AUDIT_SINK=kafka`
+  needs `QM_AUDIT_KAFKA_ALLOWED=1`, which only `docker-compose.prod.yml` sets.
 
 ## § #737 — The validation's deflated Sharpe ratio counts the family
 

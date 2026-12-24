@@ -32,7 +32,7 @@ from typing import Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import db, swaption_market
+from . import cancellation, db, swaption_market
 from .compute_timing import phase
 from .rates_derivatives_schemas import (
     CalibrationPoint,
@@ -257,7 +257,8 @@ def _calibrate(
 ) -> dict:
     """About a second of C++, and the same for every strike, side or notional
     priced on one set of quotes: kept by its inputs."""
-    return qm.calibrate_hull_white(
+    return cancellation.stoppable(
+        qm.calibrate_hull_white,
         list(ois_t),
         list(ois_d),
         list(proj_t),

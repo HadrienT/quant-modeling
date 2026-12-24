@@ -22,8 +22,14 @@ returns is one quant-trading can register with the same wheel.
 
 `report_sha256` is the SHA-256 of the canonical JSON (`canonical_json`) of
 the report carried in the package's `report` field, its timing left out
-(`compute_ms` measures this server, not the strategy): anyone holding the
-package recomputes it.
+(`compute_ms` measures this server, not the strategy).
+
+The file the page saves is `package_json`, the canonical JSON itself, sent as
+one string (issue #836). JavaScript has one number type: a page that parsed the
+package and wrote it again would write `0.0` as `0`, and neither digest would
+be that of its file. Saved as sent, the file's own SHA-256 is `package_sha256`
+(the digest quant-trading records on registration), and the bytes of its
+`report` field have the SHA-256 `report_sha256`.
 
 Nothing is computed here either (see `engine.py`): the figures are the
 engine's, this module compares them with thresholds and says which fail.
@@ -41,6 +47,9 @@ import numpy as np
 import quantbacktest as qb
 from pydantic import BaseModel
 
+from ..audit import emit
+from ..audit.payloads import BacktestPromotionPayload, PromotionCheckResult
+from ..logging_utils import get_logger
 from . import family as fm
 from . import ledger as lg
 from . import report as rp
@@ -183,9 +192,13 @@ class PromotionResponse(BaseModel):
     checks: list[PromotionCheck]
     #: Why not, naming every check that failed (None when promotable).
     refusal: Optional[str] = None
-    #: The package to download (None when refused).
+    #: The package, to read (None when refused). Not to be written to a file:
+    #: a JavaScript client would change its numbers' text (issue #836).
     package: Optional[PromotionPackage] = None
-    #: SHA-256 of `canonical_json(package)`.
+    #: The file to download: `canonical_json(package)`, to save byte for byte
+    #: in UTF-8.
+    package_json: Optional[str] = None
+    #: SHA-256 of `package_json`, so of the file.
     package_sha256: Optional[str] = None
     filename: Optional[str] = None
 
@@ -378,6 +391,18 @@ def _replay(trial: lg.Trial, up_to: int) -> _Replayed:
     return _Replayed(report, seen["digest"], seen["periods"])
 
 
+def _state(outcome: str, family_id: str, **fields: Any) -> None:
+    """The request's `backtest.promotion` event (quant-platform contract §2,
+    ADR-024 there). A failure here is logged: the answer stands without it."""
+    try:
+        emit(
+            "backtest.promotion",
+            BacktestPromotionPayload(outcome=outcome, family_id=family_id, **fields),
+        )
+    except Exception:  # noqa: BLE001
+        get_logger().exception("the promotion's audit event was not built")
+
+
 def promote(
     family_id: str,
     trial_id: int,
@@ -388,7 +413,10 @@ def promote(
     """The promotion package of a report of the family, or the checks that
     refuse it. `up_to`: the last ledger row that report counted, the trial's
     own by default. Raises `lg.UnknownFamily` for a family of another
-    account, `NotPromotable` for a row no report can be made of."""
+    account, `NotPromotable` for a row no report can be made of.
+
+    Once the family is known to be the account's and to hold the trial, the
+    request leaves one audit event, whatever its outcome; before that, none."""
     criteria = criteria or CRITERIA
     ledger = lg.get_ledger()
     found = ledger.owned_family(family_id, owner)
@@ -398,6 +426,45 @@ def promote(
         raise lg.UnknownFamily(
             f"No trial {trial_id} in the research family {found.name!r}."
         )
+    judged = dict(
+        trial_id=trial_id,
+        up_to=trial_id if up_to is None else up_to,
+        strategy_fingerprint=trial.strategy_fingerprint,
+    )
+    try:
+        response = _judge(ledger, found, rows, trial, up_to, criteria)
+    except NotPromotable:
+        _state("not_judged", family_id, reason="not_promotable")
+        raise
+    except Exception:
+        _state("not_judged", family_id, reason="run_failed", **judged)
+        raise
+    package = response.package
+    _state(
+        "granted" if package else "refused",
+        family_id,
+        **judged,
+        report_sha256=package.report_sha256 if package else None,
+        checks=[
+            PromotionCheckResult(**c.model_dump(include=_STATED_OF_A_CHECK))
+            for c in response.checks
+        ],
+    )
+    return response
+
+
+_STATED_OF_A_CHECK = set(PromotionCheckResult.model_fields)
+
+
+def _judge(
+    ledger: lg.TrialLedger,
+    found: lg.Family,
+    rows: dict[int, lg.Trial],
+    trial: lg.Trial,
+    up_to: Optional[int],
+    criteria: PromotionCriteria,
+) -> PromotionResponse:
+    family_id, trial_id = found.id, trial.id
     if trial.kind not in ("strategy", "report"):
         raise NotPromotable(
             f"Trial {trial_id} is a {trial.kind} run: a strategy is promoted from "
@@ -511,11 +578,12 @@ def promote(
         ),
         report=report_document(report),
     )
-    document = package.model_dump(mode="json")
+    document = canonical_json(package.model_dump(mode="json"))
     return PromotionResponse(
         promotable=True,
         checks=checks,
         package=package,
-        package_sha256=hashlib.sha256(canonical_json(document)).hexdigest(),
+        package_json=document.decode("utf-8"),
+        package_sha256=hashlib.sha256(document).hexdigest(),
         filename=f"promotion-{trial.strategy_fingerprint[:12]}.json",
     )

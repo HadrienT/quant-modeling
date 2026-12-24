@@ -26,7 +26,14 @@ from typing import Dict, List, Tuple
 import pandas as pd
 import quantmodeling as qm
 
-from . import db, fx, fx_option_market, rates_derivatives, swaption_market
+from . import (
+    cancellation,
+    db,
+    fx,
+    fx_option_market,
+    rates_derivatives,
+    swaption_market,
+)
 
 DOMESTIC = "USD"
 FOREIGN = "EUR"
@@ -154,7 +161,7 @@ def _foreign_rates(as_of: date) -> ForeignRates:
     curve = qm.bootstrap_ois_curve([], quotes)
     t, d = list(curve["times"]), list(curve["discount_factors"])
     vols = [(p.expiry, float(p.tenor), p.normal_vol) for p in grid.points]
-    hw = qm.calibrate_hull_white(t, d, t, d, vols, 1, 1, None)
+    hw = cancellation.stoppable(qm.calibrate_hull_white, t, d, t, d, vols, 1, 1, None)
     return ForeignRates(
         as_of,
         f"{CURVE_LABEL}, from the swaps and swaptions traded and published by DTCC: "

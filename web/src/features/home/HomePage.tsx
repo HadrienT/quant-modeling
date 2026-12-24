@@ -53,7 +53,8 @@ export default function HomePage() {
 						</div>
 					)}
 					<p className="text-xs text-ink-muted">
-						No account needed. Signing in only keeps portfolios on the server.
+						No account needed. Signing in keeps your portfolios and backtest
+						runs on the server.
 					</p>
 					<HeroPrice />
 				</div>

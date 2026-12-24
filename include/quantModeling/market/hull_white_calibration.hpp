@@ -49,11 +49,13 @@ namespace quantModeling
      * fitted: a constant-parameter Hull-White cannot match a whole cube, and
      * desks commonly fix a (from a historical or Bermudan-vs-European
      * argument) and fit σ to the co-terminal swaptions the trade depends on.
+     * `stop`: LevenbergMarquardtSettings::stop.
      */
     HullWhiteCalibration calibrate_hull_white(const DiscountCurve &discount, const DiscountCurve &projection,
                                               const std::vector<SwaptionVolQuote> &quotes,
                                               int fixed_frequency = 1, int float_frequency = 4,
-                                              std::optional<Real> fixed_mean_reversion = std::nullopt);
+                                              std::optional<Real> fixed_mean_reversion = std::nullopt,
+                                              const calibration::StopTest &stop = {});
 
     /**
      * @brief How a calibration of (a, σ) moves with what it was fitted to:

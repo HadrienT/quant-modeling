@@ -53,6 +53,15 @@ void register_core(py::module_ &m)
         "section 5.1) -- read by the API's audit trail so a valuation can be "
         "traced to the exact lib_build that produced it.");
 
+    // The library refuses the inputs themselves: the same call would be refused
+    // again. Any other RuntimeError may be a passing fault (a thread or memory
+    // the machine could not give), so only this one may be remembered (#846).
+    // Registered before the GPU's: the last translator registered runs first.
+    py::register_exception<quantModeling::InvalidInput>(m, "InvalidInput", PyExc_RuntimeError);
+    // Issue #846: a calibration stopped by its `cancel` argument. Not a
+    // RuntimeError: a stop is not a refusal of the surface.
+    py::register_exception<quantModeling::calibration::CalibrationStopped>(m, "CalibrationStopped", PyExc_Exception);
+
     // ── GPU backend (blueprint/wp/19-gpu.md §8) ──
     const auto gpu_unavailable =
         py::register_exception<quantModeling::gpu::GpuUnavailable>(m, "GpuUnavailable", PyExc_RuntimeError);

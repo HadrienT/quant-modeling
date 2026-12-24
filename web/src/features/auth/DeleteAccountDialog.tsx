@@ -17,8 +17,7 @@ const CONFIRM = "delete";
 
 /**
  * Account erasure. Typing a word guards against a stray click: there is no
- * undo, the server keeps no copy. Browser storage (local portfolios, presets,
- * theme) is the visitor's own, so clearing it is offered, on by default.
+ * undo. Browser storage (local portfolios, last underlying, theme) is the visitor's own, so clearing it is offered, on by default.
  */
 export function DeleteAccountDialog({
 	open,
@@ -67,7 +66,8 @@ export function DeleteAccountDialog({
 					<DialogDescription>
 						The account and every portfolio saved to it are erased from the
 						server now. This cannot be undone — download your data first if you
-						want to keep it.
+						want to keep it. Backtest runs and the audit trail cannot be edited:
+						the privacy policy says what remains in them, and for how long.
 					</DialogDescription>
 				</DialogHeader>
 				<label className="mt-4 flex flex-col gap-1 text-xs text-ink-secondary">
@@ -85,7 +85,7 @@ export function DeleteAccountDialog({
 						onChange={(e) => setClearBrowser(e.target.checked)}
 					/>
 					Also clear what this site stored in this browser (local portfolios,
-					presets, theme)
+					last underlying, theme)
 				</label>
 				<div className="mt-4 flex justify-end gap-2">
 					<Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from .. import credit, db, rates_derivatives
+from .. import cancellation, credit, db, rates_derivatives
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     pass
@@ -45,7 +45,7 @@ def _rates_market(today: Optional[date]) -> _Rates:
     vols = [(v["expiry"], v["tenor"], v["normal_vol"]) for v in m["swaption_vols"]]
     curve = qm.bootstrap_ois_curve([], quotes)
     t, d = curve["times"], curve["discount_factors"]
-    hw = qm.calibrate_hull_white(t, d, t, d, vols, 1, 1, None)
+    hw = cancellation.stoppable(qm.calibrate_hull_white, t, d, t, d, vols, 1, 1, None)
     return _Rates(
         m["as_of"],
         m["label"],

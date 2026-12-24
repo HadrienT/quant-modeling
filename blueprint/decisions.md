@@ -331,6 +331,13 @@ universe), the quantModeling sha of the wheel, and the report itself.
 no spaces, UTF-8, `compute_ms` left out as a timing of this server), so a
 reader recomputes it from the package. No timestamp: the same report
 promoted twice gives the same package, to the byte.
+The file the page saves is that canonical JSON itself, sent as a string
+(`package_json`, issue #836), never the parsed package written again:
+JavaScript writes `0.0` as `0`. So the SHA-256 of the file is
+`package_sha256`, which is also the one quant-trading records on
+registration, and the bytes of its `report` field have the SHA-256
+`report_sha256`. Files saved before #836 hold the same numbers under other
+digests.
 
 **Set aside.** *Requiring a closed family*: the report row fixes the count,
 and the "every trial counted" check already refuses a stale one.

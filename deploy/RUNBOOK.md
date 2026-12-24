@@ -506,6 +506,25 @@ puis `./scripts/deploy.sh`. Sans ces deux variables, l'endpoint répond 503
 `OTEL_EXPORTER_OTLP_ENDPOINT=` (vide) dans `.env`, puis `./scripts/deploy.sh`.
 L'API revient au comportement du lot 18a (spool local seul).
 
+### 9.3 — The trial ledger's statements
+
+(New content, in English.) The API states each row of the trial ledger to the
+audit trail, and its last row at each start and every 12 hours, with what
+`verify()` answers (`api/app/backtest/statements.py`). quant-platform compares
+them and alerts with `qp-trial-ledger`; its runbook (§8, "Trial ledger") says
+what each finding means.
+
+| Question | Command |
+|---|---|
+| Does the ledger verify, was a head stated? | `dc logs app \| grep "trial ledger:"` — nothing = all well; otherwise the first bad row, or why no head was sent |
+| How far are the statements safe? | `dc exec app cat /app/data/backtest/trial_ledger.stated.json` |
+| Send rows again (`missing_event`, `run_cites_unknown_row`, not in the spool) | `dc exec app python -m api.app.backtest.resend 41 43-45` |
+
+`resend` reads the hashes from the ledger, computes none, and leaves the events
+in the spool, which the running API sends within about 30 seconds. After a
+**restore of the data volume**, change nothing: the next start states the last
+row as it is, and a restore that lost rows is reported.
+
 ---
 
 ## Opérations courantes

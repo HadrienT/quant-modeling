@@ -32,6 +32,7 @@ def test_the_lifespan_runs_every_startup_then_every_shutdown_in_order(monkeypatc
     # what the on_event hooks registered, in their order
     assert starts == (
         "_start_audit_sink",
+        "_start_ledger_statements",
         "_warm_up_gpu",
         "_start_calibration_warmup",
         "_warm_chain_cache",
@@ -42,6 +43,7 @@ def test_the_lifespan_runs_every_startup_then_every_shutdown_in_order(monkeypatc
         "_stop_gpu_pool_trim",
         "_stop_kernel_warmup",
         "_stop_calibration_warmup",
+        "_stop_ledger_statements",
         "_flush_audit_and_telemetry",
         "_close_db_pool",
     )

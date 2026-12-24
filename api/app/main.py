@@ -157,6 +157,20 @@ def _start_audit_sink() -> None:
     get_sink()
 
 
+def _start_ledger_statements() -> None:
+    # The trial ledger checked, and its last row stated to the audit trail, at
+    # each start and twice a day, in a thread (issue #856).
+    from .backtest import statements
+
+    statements.start()
+
+
+def _stop_ledger_statements() -> None:
+    from .backtest import statements
+
+    statements.stop()
+
+
 def _warm_up_gpu() -> None:
     # The first CUDA call of a process creates the context and loads the
     # kernels (~0.3 s). Paid here, so that the compute time shown for the first
@@ -252,6 +266,7 @@ def _close_db_pool() -> None:
 
 _STARTUP = (
     _start_audit_sink,
+    _start_ledger_statements,
     _warm_up_gpu,
     _start_calibration_warmup,
     _warm_chain_cache,
@@ -262,6 +277,7 @@ _SHUTDOWN = (
     _stop_gpu_pool_trim,
     _stop_kernel_warmup,
     _stop_calibration_warmup,
+    _stop_ledger_statements,
     _flush_audit_and_telemetry,
     _close_db_pool,
 )

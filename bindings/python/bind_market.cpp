@@ -55,9 +55,10 @@ namespace py = pybind11;
 static py::dict calibrate_rough_bergomi_impl(const std::vector<std::tuple<double, double, double>> &targets,
                                              const std::vector<double> &ttm,
                                              const std::vector<double> &total_variance, int n_paths,
-                                             int steps_per_year, std::uint64_t seed)
+                                             int steps_per_year, std::uint64_t seed, const py::object &cancel)
 {
     using namespace quantModeling;
+    const calibration::StopTest stop = stop_test(cancel);
     std::vector<RoughBergomiTarget> t;
     for (const auto &[T, k, v] : targets)
         t.push_back({T, k, v});
@@ -68,7 +69,7 @@ static py::dict calibrate_rough_bergomi_impl(const std::vector<std::tuple<double
     RoughBergomiCalibration c;
     {
         py::gil_scoped_release release;
-        c = calibrate_rough_bergomi(t, ttm, total_variance, mc);
+        c = calibrate_rough_bergomi(t, ttm, total_variance, mc, kRoughBergomiStart, stop);
     }
     py::dict out;
     out["H"] = c.params.H;
@@ -231,9 +232,15 @@ static py::dict calibrate_vol_surface_impl(
 
 static py::dict calibrate_sabr_slice_impl(
     std::vector<quantModeling::SABRSliceQuote> quotes,
-    quantModeling::Real forward, quantModeling::Real ttm, quantModeling::Real beta)
+    quantModeling::Real forward, quantModeling::Real ttm, quantModeling::Real beta, const py::object &cancel)
 {
-    const auto result = quantModeling::calibrate_sabr_slice(std::move(quotes), forward, ttm, beta);
+    quantModeling::calibration::LevenbergMarquardtSettings settings;
+    settings.stop = stop_test(cancel);
+    quantModeling::SABRSliceCalibration result;
+    {
+        py::gil_scoped_release release;
+        result = quantModeling::calibrate_sabr_slice(std::move(quotes), forward, ttm, beta, settings);
+    }
 
     py::dict out;
     out["ttm"] = static_cast<double>(result.ttm);
@@ -286,7 +293,7 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
                                       const std::vector<double> &implied_vols,
                                       double spot, double rate, double dividend,
                                       const std::map<std::string, double> &hull_white,
-                                      const std::string &hull_white_approximation)
+                                      const std::string &hull_white_approximation, const py::object &cancel)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -297,12 +304,14 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
     for (std::size_t i = 0; i < strikes.size(); ++i)
         quotes.push_back({strikes[i], ttms[i], implied_vols[i], 1.0});
 
+    calibration::LevenbergMarquardtSettings settings = heston_lm_settings();
+    settings.stop = stop_test(cancel);
     HestonCalibration res;
     {
         py::gil_scoped_release release;
         const auto rates = hull_white_rates_from_py(hull_white, hull_white_approximation);
-        res = rates ? calibrate_heston_hull_white(std::move(quotes), spot, rate, dividend, *rates)
-                    : calibrate_heston(std::move(quotes), spot, rate, dividend);
+        res = rates ? calibrate_heston_hull_white(std::move(quotes), spot, rate, dividend, *rates, settings)
+                    : calibrate_heston(std::move(quotes), spot, rate, dividend, settings);
     }
 
     py::dict out;
@@ -781,7 +790,7 @@ void register_market(py::module_ &m)
     m.def("calibrate_heston", &calibrate_heston_impl, py::arg("strikes"),
           py::arg("ttms"), py::arg("implied_vols"), py::arg("spot"), py::arg("rate"),
           py::arg("dividend"), py::arg("hull_white") = std::map<std::string, double>{},
-          py::arg("hull_white_approximation") = "exact",
+          py::arg("hull_white_approximation") = "exact", py::arg("cancel") = py::none(),
           "Fit Heston (v0, kappa, theta, xi, rho) to an implied-vol surface by "
           "Levenberg-Marquardt on COS prices (market/heston_calibration.hpp). "
           "iv_rmse / iv_worst are the exact implied-vol errors, in vol points. "
@@ -792,7 +801,9 @@ void register_market(py::module_ &m)
           "own characteristic function, heston_hull_white_exact.hpp), or the affine "
           "approximations 'linear', 'h1' and 'h2' (heston_hull_white_h1.hpp). Those "
           "have no price where they are no distribution: the fit never steps there, "
-          "and a RuntimeError names the regime when it has nowhere else to end.");
+          "and an InvalidInput names the regime when it has nowhere else to end. "
+          "cancel: a callable without argument, read once per iteration; when it returns True the fit "
+          "stops with CalibrationStopped. It never changes the result of a fit that is not stopped.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
           py::arg("hull_white") = std::map<std::string, double>{}, py::arg("hull_white_approximation") = "exact",
@@ -873,10 +884,10 @@ void register_market(py::module_ &m)
           "it can, else the CPU); on_gpu in the result says which ran (#432).");
     m.def("calibrate_rough_bergomi", &calibrate_rough_bergomi_impl, py::arg("targets"), py::arg("ttm"),
           py::arg("total_variance"), py::arg("n_paths") = 20000, py::arg("steps_per_year") = 400,
-          py::arg("seed") = 1,
+          py::arg("seed") = 1, py::arg("cancel") = py::none(),
           "Calibrate rough Bergomi (H, eta, rho) to implied vols [(ttm, k = ln K/F, vol)] on the "
           "forward variance curve of the variance-swap total variances w_VS(T) at `ttm`; Monte-Carlo on "
-          "common random numbers.");
+          "common random numbers. cancel: as calibrate_heston's.");
     m.def("calibrate_vol_surface", &calibrate_vol_surface_impl,
           py::arg("quotes"), py::arg("spot"), py::arg("rate"), py::arg("dividend"),
           py::arg("k_min") = -0.6, py::arg("k_max") = 0.6,
@@ -895,8 +906,9 @@ void register_market(py::module_ &m)
     // ── LocalVolSurface sub-struct ─────────────────────────────────────────────────────────────
     m.def("calibrate_sabr_slice", &calibrate_sabr_slice_impl,
           py::arg("quotes"), py::arg("forward"), py::arg("ttm"), py::arg("beta") = 0.5,
+          py::arg("cancel") = py::none(),
           "Fit SABR (alpha, rho, nu; beta fixed) to one maturity slice's quotes via "
-          "Levenberg-Marquardt multi-start.");
+          "Levenberg-Marquardt multi-start. cancel: as calibrate_heston's.");
 
     // SABR's smile two ways (issue #632): Hagan 2002's expansion and the
     // model's own 2D PDE (models/equity/sabr_pde_2d.hpp), which converges

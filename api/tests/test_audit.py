@@ -23,9 +23,12 @@ from api.app.audit.fallback import record_fallback
 from api.app.audit.ip_hash import hash_ip
 from api.app.audit.payloads import (
     AuthEventPayload,
+    BacktestPromotionPayload,
     FallbackKind,
     FallbackPayload,
     HttpAccessPayload,
+    PromotionCheckResult,
+    TrialPayload,
 )
 from api.app.audit.sinks import (
     InMemorySink,
@@ -50,10 +53,18 @@ def inmemory_sink():
 
 
 @pytest.mark.parametrize(
-    "model", [FallbackPayload, AuthEventPayload, HttpAccessPayload]
+    "model",
+    [
+        FallbackPayload,
+        AuthEventPayload,
+        HttpAccessPayload,
+        TrialPayload,
+        BacktestPromotionPayload,
+        PromotionCheckResult,
+    ],
 )
 def test_payload_models_never_declare_a_secret_field(model):
-    forbidden = {"password", "token", "authorization"}
+    forbidden = {"password", "token", "authorization", "owner"}
     assert not (set(model.model_fields) & forbidden)
 
 
@@ -262,6 +273,7 @@ def test_every_event_type_the_api_emits_has_a_topic():
         types |= set(re.findall(r'^EVENT_TYPE\s*=\s*"([a-z_.]+)"', text, re.M))
     # the auth events build their type from a constant prefix
     assert {"pricing.valuation", "xva.valuation", "backtest.run"} <= types
+    assert {"backtest.trial", "backtest.promotion"} <= types
     unrouted = []
     for t in sorted(types):
         event = Event.create(t, Empty())

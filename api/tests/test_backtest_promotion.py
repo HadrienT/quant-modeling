@@ -12,8 +12,11 @@ reproduces; and the promotion records nothing in the ledger.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -72,6 +75,54 @@ def _checks(body) -> dict:
     return {c["key"]: c for c in body["checks"]}
 
 
+#: A promotion as this route answers it, on the synthetic market of these
+#: tests, without the report's charts: what the page's test saves
+#: (`promote.integration.test.tsx`).
+#: Rewritten by `UPDATE_PROMOTION_FIXTURE=1 pytest` on this file, then by
+#: `npx prettier --write` on the fixture, which the CI checks.
+FIXTURE = (
+    Path(__file__).resolve().parents[2]
+    / "web/src/shared/test/backtest-promotion.fixture.json"
+)
+
+
+def _digests(text: str) -> tuple[str, str]:
+    """The SHA-256 of a saved package and of the bytes of its `report`
+    field, with nothing parsed: keys are sorted, so `report` ends where
+    `report_sha256` begins."""
+    start = text.index(',"report":') + len(',"report":')
+    report = text[start : text.rindex(',"report_sha256":')]
+    return (
+        hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        hashlib.sha256(report.encode("utf-8")).hexdigest(),
+    )
+
+
+def _write_fixture(body: dict) -> None:
+    package = body["package"]
+    for section in package["report"]["sections"]:
+        section["charts"] = type(section["charts"])()
+    sha = hashlib.sha256(promotion.canonical_json(package["report"])).hexdigest()
+    package["report_sha256"] = sha
+    text = promotion.canonical_json(package)
+    small = {
+        **body,
+        "package_json": text.decode(),
+        "package_sha256": hashlib.sha256(text).hexdigest(),
+    }
+    FIXTURE.write_text(json.dumps(small, indent=1, ensure_ascii=False) + "\n")
+
+
+def test_the_page_s_fixture_is_what_the_route_sends():
+    """The page's test needs a package this server could have sent: the same
+    fields, and its file in canonical form with both digests."""
+    body = json.loads(FIXTURE.read_text())
+    assert body.keys() == promotion.PromotionResponse.model_fields.keys()
+    text = body["package_json"]
+    assert _digests(text) == (body["package_sha256"], body["package"]["report_sha256"])
+    assert promotion.canonical_json(json.loads(text)).decode() == text
+
+
 def test_a_criterion_missed_is_named_and_nothing_is_built(store, client, sink):
     alice = _bearer("alice")
     fid, trial_id = _searched(client, alice)
@@ -93,6 +144,7 @@ def test_a_criterion_missed_is_named_and_nothing_is_built(store, client, sink):
     for key in ("every_trial_counted", "reproduced", "engine_build", "script"):
         assert checks[key]["passed"], checks[key]
     assert body["promotable"] is False and body["package"] is None
+    assert body["package_json"] is None and body["package_sha256"] is None
     assert "probability of backtest overfitting" in body["refusal"]
     assert "deflated sharpe" not in body["refusal"]
     # The report ran again on the ledger as it was: nothing recorded.
@@ -144,6 +196,13 @@ def test_the_package_passes_quant_trading_s_registration_checks(
         body["package_sha256"]
         == hashlib.sha256(promotion.canonical_json(package)).hexdigest()
     )
+    # The file to save has both digests as it is, and holds the package.
+    text = body["package_json"]
+    assert _digests(text) == (body["package_sha256"], package["report_sha256"])
+    assert json.loads(text) == package
+    assert re.search(r"[:,\[]0\.0[,}\]]", text), "no number JavaScript would rewrite"
+    if os.getenv("UPDATE_PROMOTION_FIXTURE"):
+        _write_fixture(body)
     # The extra fields: the family, the window, the criteria met.
     family = package["trial_family"]
     assert family["id"] == fid and family["trial_id"] == trial_id

@@ -666,6 +666,7 @@ if(QM_BUILD_TESTS)
     tests/testNewProducts.cpp
     tests/testInverseNormal.cpp
     tests/testSobol.cpp
+    tests/testCalibrationStop.cpp
     tests/testLevenbergMarquardt.cpp
     tests/testPhilox.cpp
     tests/testLogicalBlocks.cpp

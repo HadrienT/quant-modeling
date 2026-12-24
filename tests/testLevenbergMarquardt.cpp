@@ -9,6 +9,8 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace quantModeling::calibration
@@ -605,6 +607,96 @@ namespace quantModeling::calibration
             }
         }
         EXPECT_TRUE(matched);
+    }
+
+    // ── The stop test (#846) ────────────────────────────────────────────────
+
+    TEST(LevenbergMarquardt, TheStopTestIsReadOncePerIteration)
+    {
+        // Asked to stop once k - 1 Jacobians are built, the fit builds no other.
+        for (const std::size_t k : {1u, 2u, 4u})
+        {
+            CountingExpFit fit;
+            LevenbergMarquardtSettings s = tight();
+            s.stop = [&fit, k]
+            { return fit.jacobians.load() == k - 1; };
+            EXPECT_THROW(levenberg_marquardt(fit, {20.0, 5.0}, s), CalibrationStopped);
+            EXPECT_EQ(fit.jacobians.load(), k - 1);
+        }
+    }
+
+    TEST(LevenbergMarquardt, AStopTestThatNeverStopsChangesNoBit)
+    {
+        CountingExpFit fit;
+        LevenbergMarquardtSettings watched = tight();
+        std::size_t readings = 0;
+        watched.stop = [&readings]
+        { ++readings; return false; };
+        const CalibrationReport a = levenberg_marquardt(fit, {20.0, 5.0}, tight());
+        const CalibrationReport b = levenberg_marquardt(fit, {20.0, 5.0}, watched);
+        EXPECT_GT(readings, a.iterations);
+        EXPECT_EQ(a.params, b.params); // to the bit: the iterates are the same
+        EXPECT_EQ(a.rmse, b.rmse);
+        EXPECT_EQ(a.worst_residual, b.worst_residual);
+        EXPECT_EQ(a.iterations, b.iterations);
+        EXPECT_EQ(a.converged, b.converged);
+    }
+
+    TEST(LevenbergMarquardt, TheStopTestIsReadBetweenTheStepsOfAnIteration)
+    {
+        // Every step is refused: one iteration would try all its lambdas, 30
+        // surfaces for a Heston fit.
+        struct NoStep final : public ObjectiveFunction
+        {
+            mutable std::size_t calls = 0;
+            std::size_t num_params() const override { return 1; }
+            std::size_t num_residuals() const override { return 1; }
+            std::vector<Real> residuals(const std::vector<Real> &p) const override
+            {
+                ++calls;
+                return {1.0 + std::abs(p[0])};
+            }
+            std::vector<Real> jacobian(const std::vector<Real> &) const override { return {1.0}; }
+        };
+        NoStep whole;
+        const CalibrationReport r = levenberg_marquardt(whole, {0.0});
+        EXPECT_EQ(r.iterations, 1u);
+        ASSERT_EQ(whole.calls, 31u); // the start and 30 refused steps
+
+        NoStep stopped;
+        LevenbergMarquardtSettings s;
+        s.stop = [&stopped]
+        { return stopped.calls >= 4; };
+        EXPECT_THROW(levenberg_marquardt(stopped, {0.0}, s), CalibrationStopped);
+        EXPECT_EQ(stopped.calls, 4u);
+
+        // Stopped beforehand, it does not even value its start.
+        NoStep never;
+        s.stop = []
+        { return true; };
+        EXPECT_THROW(levenberg_marquardt(never, {0.0}, s), CalibrationStopped);
+        EXPECT_EQ(never.calls, 0u);
+    }
+
+    TEST(LevenbergMarquardt, AMultiStartSearchStopsOnAllItsThreads)
+    {
+        CountingExpFit fit;
+        LevenbergMarquardtSettings s = tight();
+        s.stop = [&fit]
+        { return fit.jacobians.load() >= 3; };
+        MultiStartSettings multi;
+        multi.threads = 3;
+        const std::vector<std::vector<Real>> starts = {{20.0, 5.0}, {0.5, 0.1}, {8.0, 15.0}, {3.0, 0.7}};
+        EXPECT_THROW(multi_start_levenberg_marquardt(fit, starts, s, multi), CalibrationStopped);
+        // Each thread was at most one iteration past the reading that stops.
+        EXPECT_LE(fit.jacobians.load(), 5u);
+    }
+
+    TEST(LevenbergMarquardt, AStopIsNoRefusalOfTheInputs)
+    {
+        // A handler of the library's errors must not take a stop for one.
+        EXPECT_FALSE((std::is_base_of_v<std::runtime_error, CalibrationStopped>));
+        EXPECT_FALSE((std::is_base_of_v<std::logic_error, CalibrationStopped>));
     }
 
 } // namespace quantModeling::calibration

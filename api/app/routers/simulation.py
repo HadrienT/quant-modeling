@@ -256,8 +256,12 @@ def _calibrate_model(req: SimulationCalibrateRequest) -> SimulationCalibrateResp
             status_code=422,
             detail=f"Not enough usable points on the SVI slice for '{ticker}' to fit SABR.",
         )
-    cal = qm.calibrate_sabr_slice(
-        quotes=quotes, forward=forward, ttm=slc["ttm"], beta=req.beta
+    cal = cancellation.stoppable(
+        qm.calibrate_sabr_slice,
+        quotes=quotes,
+        forward=forward,
+        ttm=slc["ttm"],
+        beta=req.beta,
     )
 
     logger.info(
@@ -319,8 +323,12 @@ def _sabr_from_surface(m, rate: float, ttm: float, beta: float) -> dict:
             status_code=422,
             detail=f"Not enough usable points on the stored surface of '{m.ticker}' to fit SABR.",
         )
-    cal = qm.calibrate_sabr_slice(
-        quotes=quotes, forward=forward, ttm=slc["ttm"], beta=beta
+    cal = cancellation.stoppable(
+        qm.calibrate_sabr_slice,
+        quotes=quotes,
+        forward=forward,
+        ttm=slc["ttm"],
+        beta=beta,
     )
     return {k: cal[k] for k in ("alpha", "beta", "rho", "nu")}
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 
 
 class FallbackKind(str, Enum):
@@ -216,6 +216,66 @@ class BacktestRunPayload(BaseModel):
     #: row of the ledger it counted, which its replay reads again.
     chosen_trial_id: int | None = None
     ledger_up_to: int | None = None
+
+
+# ── backtest.trial (quant-platform contract §7, issue #856) ──────────────────
+
+
+class TrialPayload(BaseModel):
+    """One row of the trial ledger, stated so that a later change of the file
+    contradicts it. No owner key, script, request nor error text: the ledger
+    names nobody, and neither does this (emitted with `anonymous=True`).
+
+    The hashes and the status are the row's as they are, malformed or not: the
+    platform reports a malformed row, this side must not hide it."""
+
+    reason: Literal["recorded", "head", "resent"]
+    trial_id: int
+    #: None on a failed row: `backtest.run` has the family beside a username,
+    #: and a failed trial must not be tied to an account (ADR-023 §3 there).
+    family_id: str | None
+    kind: str
+    status: str
+    recorded_at: str
+    previous_hash: str
+    row_hash: str
+    #: On a `head` only: what `TrialLedger.verify()` answered just before.
+    first_broken_id: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _only_a_head_says_it_verified(self, handler: Any) -> dict[str, Any]:
+        out = handler(self)
+        if self.reason != "head":
+            del out["first_broken_id"]  # a null would claim a check nobody made
+        return out
+
+
+# ── backtest.promotion (quant-platform contract §2, issue #856) ──────────────
+
+
+class PromotionCheckResult(BaseModel):
+    """A check without its `detail`: the sentence is the page's."""
+
+    key: str
+    kind: str
+    passed: bool
+    value: float | None
+    threshold: float | None
+
+
+class BacktestPromotionPayload(BaseModel):
+    """One promotion request, granted or not. No script, no name or question
+    of the family, no ticker, no IP hash, no owner key."""
+
+    outcome: Literal["granted", "refused", "not_judged"]
+    reason: Literal["run_failed", "not_promotable"] | None = None
+    family_id: str
+    trial_id: int | None = None
+    up_to: int | None = None
+    strategy_fingerprint: str | None = None
+    #: The package's: what quant-trading copies on registration. Granted only.
+    report_sha256: str | None = None
+    checks: list[PromotionCheckResult] = []
 
 
 # ── assistant.chat ───────────────────────────────────────────────────────────
