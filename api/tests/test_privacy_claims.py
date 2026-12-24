@@ -37,6 +37,8 @@ NAMED = {
     "assistant.chat": "a line for each assistant conversation",
     "data.fallback": "missing market data",
     "admin.site_pages": "changes made by an administrator",
+    "backtest.trial": "each entry of the trial ledger: its fingerprint, its date, whether the run failed and, when it did not, its research family (without your username, but the record of that backtest holds both)",
+    "backtest.promotion": "each request to promote a strategy, with its research family and the verdict",
 }
 
 
