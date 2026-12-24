@@ -422,7 +422,8 @@ namespace quantModeling
                 k += n;
                 solved = 2.0 * gap / (std::numbers::pi_v<Real> * u.back()) <= pde.cutoff_tolerance && last <= std::exp(-2.0);
                 // The stand-in is no approximation here, and the transform has
-                // vanished: the series has converged.
+                // vanished: the series has converged. The PDE's next terms would
+                // not only cost time: some grow, and the price is then refused.
                 if (!solved && worth_nothing(k - 1, modulus))
                 {
                     cut(k);

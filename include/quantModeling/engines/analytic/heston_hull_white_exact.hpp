@@ -175,8 +175,10 @@ namespace quantModeling
      * the money (one_bp_at_the_money). Above 0.1 bp, unless `refine` is
      * false, the series is solved again for ln h, on the same grid, twice and
      * four times finer, then for h on the last one, until a step is under
-     * 0.1 bp; the smallest step is kept. The error left is a small part of
-     * the step, which is that of the finer solve alone (WP 34 "§ #852").
+     * 0.1 bp; the smallest step is kept. The error left is mostly a small part
+     * of the step, which is that of the finer solve alone, but not always: up to
+     * 0.23 bp for a step of 0.06, at a T under 0.3 with v_0 far under theta
+     * (WP 34 "§ #852").
      * Where every step is above 0.3 bp the grid has not converged and there is
      * no price; nor is there one where a put is outside its no-arbitrage
      * bounds by more than 1 bp. InvalidInput in both cases. A series stopped by the cap
