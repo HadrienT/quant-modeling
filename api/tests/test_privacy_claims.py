@@ -69,6 +69,24 @@ def test_the_audit_trail_is_said_to_last_up_to_60_months(text):
     assert "60 months" in said and "paper-trading" in said
 
 
+def test_a_month_with_a_trading_record_is_said_to_be_kept_whole():
+    kept = _rows()["Audit trail"]["kept"]
+    assert "a month that holds one is kept whole for 60 months" in kept
+
+
+def test_a_failed_sign_in_is_said_to_hold_the_username():
+    """`auth.login_failed` records the name typed, with nobody signed in."""
+    what = _rows()["Audit trail"]["what"]
+    assert "holds the username typed, even when it fails" in what
+    assert "Each entry holds your username" not in what
+
+
+def test_the_free_text_of_a_family_is_said_to_stay():
+    """`forget_owner` deletes the key, not the `families` rows."""
+    kept = _rows()["Research families you open for backtests"]["kept"]
+    assert "names and questions of your families" in kept
+
+
 def test_the_ledger_s_link_to_a_deleted_account_is_stated():
     """`backtest.run` holds the username, the family and the rows together."""
     kept = _rows()["Research families you open for backtests"]["kept"]

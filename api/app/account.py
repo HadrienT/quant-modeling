@@ -55,7 +55,7 @@ _NOT_INCLUDED = [
     "assistant conversations without their text) is not part of this export. "
     "It is deleted by whole months, normally 12 months after the month ends; "
     "a month that also holds records of the publisher's paper-trading service "
-    "is kept for 60 months. Its backtest entries hold your username with the "
+    "is kept for 60 months. Most backtest entries hold your username with the "
     "research family and the ledger entries of the run, also after the account "
     "is deleted.",
     "Web server logs (30 days) and request traces (3 days) are not part of "

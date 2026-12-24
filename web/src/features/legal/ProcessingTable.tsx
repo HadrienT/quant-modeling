@@ -1,12 +1,16 @@
 /**
  * What the site processes, why, on what legal basis (GDPR art. 6) and for how
- * long. Each duration is the one the deployment is set to, not a promise:
+ * long. Each duration is the one the deployment is set to, not a promise. The
+ * audit trail's is not enforced yet: only quant-platform's `migrate.sh maintain`
+ * drops partitions and its timer is not installed (quant-platform#33). The first
+ * month expires in autumn 2027: past that, without the timer, the page is false.
+ *
  *
  * - the user store and portfolios until deletion;
  * - the API log file 30 days (`logging_utils.py`), Loki 720 h, Tempo 72 h;
  *   nginx writes its access log inside the container, which a release replaces;
- * - the audit database drops whole months 12 months after their end
- *   (quant-platform `AUDIT_RETENTION_MONTHS`), and keeps for 60 months a month
+ * - the audit database is to drop whole months 12 months after their end
+ *   (quant-platform `AUDIT_RETENTION_MONTHS`), and to keep for 60 months a month
  *   that holds a `trading.*` event, with everything else in it (its migration
  *   `0007_retention_policy.sql`);
  * - the trial ledger is append-only and keyed by a per-account key that the
@@ -57,10 +61,10 @@ const ROWS: { what: string; why: string; basis: string; kept: string }[] = [
 		what: "Research families you open for backtests, with the name and question you give them, and the trial ledger: each backtest run made in a family, with its settings, its script, its strategy fingerprint and its daily returns, or its error",
 		why: "Count every trial of a research question, so that the corrections for data snooping in the strategy report are honest",
 		basis: "Contract",
-		kept: "This ledger cannot be edited, so its entries are never removed. They do not hold your username: deleting your account deletes the key that ties them to you. One link remains: the audit trail (below) records each run with your username, its family and its ledger entries, for as long as the audit trail is kept",
+		kept: "This ledger cannot be edited, so its entries are never removed, nor are the names and questions of your families, which are kept as you typed them. The ledger does not hold your username, unless you type it there: deleting your account deletes the key that ties them to you. One link remains: the audit trail (below) records most runs with your username, its family and its ledger entries, for as long as the audit trail is kept",
 	},
 	{
-		what: "Audit trail: sign-ins (successful or not), account creation and deletion; each request to the API (route, status, duration); the inputs and result of each pricing, each xVA run (with the trades of the portfolio it is run on) and each backtest (with its script); a line for each assistant conversation; missing market data; changes made by an administrator. Each entry holds your username when you are signed in, and most a keyed hash of your IP address, never the address itself",
+		what: "Audit trail: sign-ins (successful or not), account creation and deletion; each request to the API (route, status, duration); the inputs and result of each pricing, each xVA run (with the trades of the portfolio it is run on) and each backtest (with its script); a line for each assistant conversation; missing market data; changes made by an administrator. Most entries hold your username when you are signed in, and a keyed hash of your IP address, never the address itself. A sign-in attempt holds the username typed, even when it fails",
 		why: "Detect account attacks; reproduce a price or a backtest exactly as it was computed",
 		basis: "Legitimate interest",
 		kept: "12 to 60 months. Entries are deleted by whole calendar months, normally 12 months after the month ends. The publisher's paper-trading service writes to the same log, and its records are kept 60 months: a month that holds one is kept whole for 60 months after it ends, your entries included. This log cannot be edited, so deleting your account does not remove its earlier entries: they expire on this schedule",
