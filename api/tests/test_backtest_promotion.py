@@ -78,7 +78,8 @@ def _checks(body) -> dict:
 #: A promotion as this route answers it, on the synthetic market of these
 #: tests, without the report's charts: what the page's test saves
 #: (`promote.integration.test.tsx`).
-#: Rewritten by `UPDATE_PROMOTION_FIXTURE=1 pytest` on this file.
+#: Rewritten by `UPDATE_PROMOTION_FIXTURE=1 pytest` on this file, then by
+#: `npx prettier --write` on the fixture, which the CI checks.
 FIXTURE = (
     Path(__file__).resolve().parents[2]
     / "web/src/shared/test/backtest-promotion.fixture.json"
