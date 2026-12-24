@@ -47,6 +47,9 @@ import numpy as np
 import quantbacktest as qb
 from pydantic import BaseModel
 
+from ..audit import emit
+from ..audit.payloads import BacktestPromotionPayload, PromotionCheckResult
+from ..logging_utils import get_logger
 from . import family as fm
 from . import ledger as lg
 from . import report as rp
@@ -388,6 +391,18 @@ def _replay(trial: lg.Trial, up_to: int) -> _Replayed:
     return _Replayed(report, seen["digest"], seen["periods"])
 
 
+def _state(outcome: str, family_id: str, **fields: Any) -> None:
+    """The request's `backtest.promotion` event (quant-platform contract §2,
+    ADR-024 there). A failure here is logged: the answer stands without it."""
+    try:
+        emit(
+            "backtest.promotion",
+            BacktestPromotionPayload(outcome=outcome, family_id=family_id, **fields),
+        )
+    except Exception:  # noqa: BLE001
+        get_logger().exception("the promotion's audit event was not built")
+
+
 def promote(
     family_id: str,
     trial_id: int,
@@ -398,7 +413,10 @@ def promote(
     """The promotion package of a report of the family, or the checks that
     refuse it. `up_to`: the last ledger row that report counted, the trial's
     own by default. Raises `lg.UnknownFamily` for a family of another
-    account, `NotPromotable` for a row no report can be made of."""
+    account, `NotPromotable` for a row no report can be made of.
+
+    Once the family is known to be the account's and to hold the trial, the
+    request leaves one audit event, whatever its outcome; before that, none."""
     criteria = criteria or CRITERIA
     ledger = lg.get_ledger()
     found = ledger.owned_family(family_id, owner)
@@ -408,6 +426,45 @@ def promote(
         raise lg.UnknownFamily(
             f"No trial {trial_id} in the research family {found.name!r}."
         )
+    judged = dict(
+        trial_id=trial_id,
+        up_to=trial_id if up_to is None else up_to,
+        strategy_fingerprint=trial.strategy_fingerprint,
+    )
+    try:
+        response = _judge(ledger, found, rows, trial, up_to, criteria)
+    except NotPromotable:
+        _state("not_judged", family_id, reason="not_promotable")
+        raise
+    except Exception:
+        _state("not_judged", family_id, reason="run_failed", **judged)
+        raise
+    package = response.package
+    _state(
+        "granted" if package else "refused",
+        family_id,
+        **judged,
+        report_sha256=package.report_sha256 if package else None,
+        checks=[
+            PromotionCheckResult(**c.model_dump(include=_STATED_OF_A_CHECK))
+            for c in response.checks
+        ],
+    )
+    return response
+
+
+_STATED_OF_A_CHECK = set(PromotionCheckResult.model_fields)
+
+
+def _judge(
+    ledger: lg.TrialLedger,
+    found: lg.Family,
+    rows: dict[int, lg.Trial],
+    trial: lg.Trial,
+    up_to: Optional[int],
+    criteria: PromotionCriteria,
+) -> PromotionResponse:
+    family_id, trial_id = found.id, trial.id
     if trial.kind not in ("strategy", "report"):
         raise NotPromotable(
             f"Trial {trial_id} is a {trial.kind} run: a strategy is promoted from "
