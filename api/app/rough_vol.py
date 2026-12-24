@@ -216,8 +216,11 @@ def _calibrate(market: LocalVolMarket) -> RoughVol:
             f"fewer than two maturities between {MIN_TTM:g} and {MAX_TTM:g} years: not "
             "enough short-dated term structure to fit rough Bergomi"
         )
-    fit = cancellation.stoppable(
-        qm.calibrate_rough_bergomi,
+    # Not cancellation.stoppable(): this fit takes 17 to 24 s on two cores
+    # against the route's 20 s, and no warm-up runs it. Stopped, it would never
+    # end and the model could not be priced at all; it ends a few seconds after
+    # the 408 instead, and the next request finds it stored (issue #846).
+    fit = qm.calibrate_rough_bergomi(
         tgt,
         atm_t,
         atm_w,
@@ -300,7 +303,9 @@ def calibrate(market: LocalVolMarket) -> RoughVol:
         _save(key, result)
         return result
 
-    with cancellation.calibrating(f"rough Bergomi to the {market.ticker} surface"):
+    with cancellation.calibrating(
+        f"rough Bergomi to the {market.ticker} surface", stops=False
+    ):
         return _cache.get(key, compute, refusals=(RoughCalibrationRefused,))
 
 

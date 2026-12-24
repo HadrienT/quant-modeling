@@ -16,7 +16,8 @@ time_limit and stops there (engine_time_limit, issue #383).
 
 A calibration to the market does stop inside the C++ (issue #846): run through
 stoppable(), its optimiser reads the flag at every iteration. calibrating()
-names it, so that the 408 says what took the time.
+names it, so that the 408 says what took the time. Rough Bergomi's is named
+but not stopped (rough_vol.py says why).
 """
 
 from __future__ import annotations
@@ -25,15 +26,44 @@ import contextvars
 import threading
 import time
 from contextlib import contextmanager
-from typing import Callable, Iterator, Optional, TypeVar
+from dataclasses import dataclass
+from typing import Callable, Iterator, List, Optional, TypeVar
 
 _T = TypeVar("_T")
 
 
-class Flag(threading.Event):
-    """A pricing's cancellation flag, and what it is calibrating."""
+@dataclass(frozen=True, eq=False)  # compared by identity: two may be alike
+class Calibration:
+    """A calibration in progress: its name, and whether it stops when its
+    route gives up or runs to its end and is kept."""
 
-    calibrating: Optional[str] = None
+    what: str
+    stops: bool
+
+
+class Flag(threading.Event):
+    """A pricing's cancellation flag, and what it is calibrating. A portfolio
+    valuation shares one between its threads (bind), whose calibrations
+    overlap and end in any order: each adds and removes its own."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._running: List[Calibration] = []
+        self._guard = threading.Lock()
+
+    def begin(self, calibration: Calibration) -> None:
+        with self._guard:
+            self._running.append(calibration)
+
+    def end(self, calibration: Calibration) -> None:
+        with self._guard:
+            self._running.remove(calibration)
+
+    @property
+    def calibrating(self) -> Optional[Calibration]:
+        """The calibration in progress, the last begun of several."""
+        with self._guard:
+            return self._running[-1] if self._running else None
 
 
 #: The flag of the pricing running in this thread (None outside a route).
@@ -60,18 +90,20 @@ def check() -> None:
 
 
 @contextmanager
-def calibrating(what: str) -> Iterator[None]:
+def calibrating(what: str, stops: bool = True) -> Iterator[None]:
     """While the block runs, the pricing is calibrating `what` ("Heston to
-    the SPY surface"): the route names it if it gives up meanwhile."""
+    the SPY surface"): the route names it if it gives up meanwhile.
+    `stops=False`: the fit does not read the flag, it ends and is kept."""
     flag = _CURRENT.get()
     if not isinstance(flag, Flag):
         yield
         return
-    before, flag.calibrating = flag.calibrating, what
+    calibration = Calibration(what, stops)
+    flag.begin(calibration)
     try:
         yield
     finally:
-        flag.calibrating = before
+        flag.end(calibration)
 
 
 def stoppable(fit: Callable[..., _T], *args, **kwargs) -> _T:

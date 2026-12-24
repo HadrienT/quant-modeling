@@ -206,9 +206,11 @@ CALIBRATIONS = {
         lambda: rough_vol._cache,
     ),
 }
+#: Rough Bergomi's fit is not stopped: it would never end (rough_vol.py).
+STOPPED = ["heston", "heston_hull_white"]
 
 
-@pytest.mark.parametrize("name", CALIBRATIONS)
+@pytest.mark.parametrize("name", STOPPED)
 def test_a_timed_out_calibration_is_named_stopped_and_not_cached(name, monkeypatch):
     native, calibrate, label, cache = CALIBRATIONS[name]
     slots = threading.BoundedSemaphore(1)
@@ -230,11 +232,127 @@ def test_a_timed_out_calibration_is_named_stopped_and_not_cached(name, monkeypat
         f"Pricing timed out after 0.3 seconds, during the calibration of {label}."
         in (first.detail)
     )
+    assert first.detail.endswith("choose another model.")
     assert "Reduce paths" not in first.detail
     assert not cache()._values
     # Asked again, the fit runs again: a stop was not kept as a refusal.
     asyncio.run(ask())
     assert len(started) == 2
+
+
+def test_a_timed_out_rough_bergomi_fit_ends_and_answers_the_next_request(monkeypatch):
+    """Its fit is as long as the route's timeout: stopped, every request would
+    be answered 408 for ever."""
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(compute_slots, "slots", slots)
+    saved, fits = [], []
+    monkeypatch.setattr(rough_vol, "_load", lambda key: None)
+    monkeypatch.setattr(rough_vol, "_save", lambda key, rv: saved.append(rv))
+
+    def fit(*args, cancel=None, **kwargs):
+        fits.append(1)
+        for _ in range(12):  # 0.6 s, twice the timeout
+            if cancel is not None and cancel():
+                raise qm.CalibrationStopped("stopped")
+            time.sleep(0.05)
+        return {**_refused_fit("rough_bergomi"), "iv_rmse": 0.005, "iv_worst": 0.01}
+
+    monkeypatch.setattr(qm, "calibrate_rough_bergomi", fit)
+
+    async def ask():
+        return await compute_slots.run(
+            rough_vol.calibrate, rough_market(), timeout_s=0.3, what="pricing"
+        )
+
+    async def twice():
+        with pytest.raises(HTTPException) as timed_out:
+            await ask()
+        assert await asyncio.to_thread(slots.acquire, True, 5.0)
+        slots.release()
+        return timed_out.value, await ask()
+
+    first, second = asyncio.run(twice())
+    assert first.status_code == 408
+    assert first.detail == (
+        "Pricing timed out after 0.3 seconds, during the calibration of rough "
+        "Bergomi to the TEST surface. It goes on and its result is kept: retry "
+        "in a few seconds, or choose another model."
+    )
+    assert second.H == 0.1 and saved == [second]
+    assert len(fits) == 1
+
+
+def _timeout_detail(job, what):
+    """The 408 of `job`, which ends at the flag."""
+    with pytest.raises(HTTPException) as timed_out:
+        asyncio.run(compute_slots.run(job, timeout_s=0.3, what=what))
+    assert timed_out.value.status_code == 408
+    return timed_out.value.detail
+
+
+def _wait_for_the_flag():
+    for _ in range(500):  # 10 s, so that a flag never set fails, not hangs
+        cancellation.check()
+        time.sleep(0.02)
+    raise AssertionError("never told to stop")
+
+
+@pytest.mark.parametrize(
+    "what, says",
+    [
+        ("pricing", "choose another model"),
+        ("simulation", "choose another model"),
+        ("valuation", "retry to go on from there, or make the request smaller"),
+        ("stress test", "retry to go on from there, or make the request smaller"),
+    ],
+)
+def test_the_advice_is_one_the_route_can_follow(what, says, monkeypatch):
+    monkeypatch.setattr(compute_slots, "slots", threading.BoundedSemaphore(1))
+
+    def job():
+        with cancellation.calibrating("Heston to the TEST surface"):
+            _wait_for_the_flag()
+
+    detail = _timeout_detail(job, what)
+    assert "during the calibration of Heston to the TEST surface." in detail
+    assert detail.endswith(says + ".")
+    assert ("model" in detail) == (what in ("pricing", "simulation"))
+
+
+@pytest.mark.parametrize("first_ends_first", [True, False])
+def test_overlapping_calibrations_of_a_valuation_are_named_while_they_run(
+    first_ends_first,
+):
+    """The threads of a portfolio valuation share the flag, and their fits
+    overlap: an ended one must not be named, nor hide one still running."""
+    flag = cancellation.Flag()
+    entered = {what: threading.Event() for what in "AB"}
+    leave = {what: threading.Event() for what in "AB"}
+
+    def calibrate(what):
+        with cancellation.calibrating(what):
+            entered[what].set()
+            assert leave[what].wait(10.0)
+
+    def end(what):
+        leave[what].set()
+        threads[what].join(10.0)
+
+    threads = {
+        what: threading.Thread(
+            target=cancellation.run_with, args=(flag, calibrate, what), daemon=True
+        )
+        for what in "AB"
+    }
+    for what in "AB":
+        threads[what].start()
+        assert entered[what].wait(10.0)
+    assert flag.calibrating.what == "B"
+    ends, stays = "AB" if first_ends_first else "BA"
+    end(ends)
+    assert flag.calibrating.what == stays
+    end(stays)
+    assert flag.calibrating is None
 
 
 def test_a_timeout_after_the_calibration_keeps_its_advice(monkeypatch):
@@ -243,14 +361,10 @@ def test_a_timeout_after_the_calibration_keeps_its_advice(monkeypatch):
     def price():
         with cancellation.calibrating("Heston to the TEST surface"):
             pass
-        while True:
-            cancellation.check()
-            time.sleep(0.02)
+        _wait_for_the_flag()
 
-    with pytest.raises(HTTPException) as timed_out:
-        asyncio.run(compute_slots.run(price, timeout_s=0.2, what="pricing"))
-    assert timed_out.value.detail == (
-        "Pricing timed out after 0.2 seconds. Reduce paths or grid steps and retry."
+    assert _timeout_detail(price, "pricing") == (
+        "Pricing timed out after 0.3 seconds. Reduce paths or grid steps and retry."
     )
 
 
