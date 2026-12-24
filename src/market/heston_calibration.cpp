@@ -362,10 +362,12 @@ namespace quantModeling
         }
 
         /// d(exact - stand-in) / d(parameters) at `params`, by one-sided
-        /// differences inside the bounds, on at most `threads` threads.
+        /// differences inside the bounds, on at most `threads` threads; `stop`
+        /// is read before each batch of points.
         std::vector<std::vector<Real>> gap_slope(const HestonSurfaceObjective &stand_in,
                                                  const HestonSurfaceObjective &exact,
-                                                 const std::vector<Real> &params, std::size_t threads)
+                                                 const std::vector<Real> &params, std::size_t threads,
+                                                 const calibration::StopTest &stop)
         {
             const std::vector<Real> upper = stand_in.upper_bounds();
             const std::size_t n = params.size();
@@ -381,6 +383,7 @@ namespace quantModeling
             const std::size_t batch = std::max<std::size_t>(1, threads);
             for (std::size_t first = 0; first <= n; first += batch)
             {
+                calibration::check_stop(stop);
                 std::vector<std::future<void>> others;
                 for (std::size_t k = first + 1; k < std::min(n + 1, first + batch); ++k)
                     others.push_back(std::async(std::launch::async, point, k));
@@ -417,7 +420,7 @@ namespace quantModeling
             const auto start = std::chrono::steady_clock::now();
             std::vector<Real> residuals = exact.residuals(report.params);
             LinearGap gap{report.params, gap_between(residuals, stand_in.residuals(report.params)), {}};
-            gap.slope = gap_slope(stand_in, exact_for_slope, report.params, settings.jacobian_threads);
+            gap.slope = gap_slope(stand_in, exact_for_slope, report.params, settings.jacobian_threads, settings.stop);
             // Either route may have no price at a bumped point (#829).
             for (const std::vector<Real> &column : gap.slope)
                 for (const Real g : column)

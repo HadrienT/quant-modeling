@@ -17,6 +17,7 @@
 
 #include <optional>
 
+#include "quantModeling/market/calibration/levenberg_marquardt.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/market/discount_curve.hpp"
 #include "quantModeling/models/equity/heston.hpp"
@@ -87,6 +88,23 @@ inline py::dict pricing_result_to_dict(const quantModeling::PricingResult &res)
     }
 
     return out;
+}
+
+/// The stop test of a calibration from its `cancel` argument (issue #846): a
+/// Python callable without argument, true to stop, or None. It is read from
+/// the calibration's own threads, each time with the GIL, so the call must
+/// have released it. The test borrows `cancel` (copying a py::object needs
+/// the GIL, which those threads do not hold): `cancel` must outlive the call,
+/// as a binding's argument does.
+inline quantModeling::calibration::StopTest stop_test(const py::object &cancel)
+{
+    if (cancel.is_none())
+        return {};
+    return [callable = py::handle(cancel)]
+    {
+        py::gil_scoped_acquire acquire;
+        return callable().cast<bool>();
+    };
 }
 
 inline quantModeling::HestonParams heston_from_py(const std::map<std::string, double> &d)

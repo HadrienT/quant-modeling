@@ -104,7 +104,8 @@ namespace quantModeling
 
     HullWhiteCalibration calibrate_hull_white(const DiscountCurve &discount, const DiscountCurve &projection,
                                               const std::vector<SwaptionVolQuote> &quotes, int fixed_frequency,
-                                              int float_frequency, std::optional<Real> fixed_mean_reversion)
+                                              int float_frequency, std::optional<Real> fixed_mean_reversion,
+                                              const calibration::StopTest &stop)
     {
         if (quotes.empty())
             throw InvalidInput("calibrate_hull_white: need at least one swaption quote");
@@ -133,6 +134,7 @@ namespace quantModeling
         calibration::LevenbergMarquardtSettings settings;
         settings.cost_tol = 1e-10;
         settings.step_tol = 1e-10;
+        settings.stop = stop;
         out.report = calibration::levenberg_marquardt(objective, guess, settings);
         const std::vector<Real> &p = out.report.params;
         out.mean_reversion = fixed_mean_reversion ? *fixed_mean_reversion : p[0];

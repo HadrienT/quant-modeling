@@ -51,12 +51,31 @@ SLOT_WAIT_S = float(os.environ.get("QM_PRICING_SLOT_WAIT_S") or 10)
 #: an abandoned computation still counts until it has stopped.
 slots = threading.BoundedSemaphore(SLOTS)
 
+#: The computations (`what`) whose request names a model the user can change.
+#: A portfolio's valuation or stress test does not: its marks choose theirs.
+MODEL_CHOICE = ("pricing", "simulation")
+
 _T = TypeVar("_T")
 logger = get_logger()
 
 
 class Busy(Exception):
     """Every slot stayed taken for SLOT_WAIT_S."""
+
+
+def _calibration_advice(what: str, calibration: cancellation.Calibration) -> str:
+    """What a user can do about a timeout spent in a calibration."""
+    if what not in MODEL_CHOICE:
+        return (
+            "The calibrations that ended are kept: retry to go on from there, "
+            "or make the request smaller."
+        )
+    if not calibration.stops:
+        return (
+            "It goes on and its result is kept: retry in a few seconds, or "
+            "choose another model."
+        )
+    return "Fewer paths or grid steps would not make it faster: choose another model."
 
 
 async def run(
@@ -75,7 +94,7 @@ async def run(
     the error messages ("pricing", "xVA"...)."""
     if timeout_s is None:
         timeout_s = LONG_TIMEOUT_S
-    flag = threading.Event()
+    flag = cancellation.Flag()
     loop = asyncio.get_running_loop()
 
     def _start_the_clock() -> None:
@@ -118,8 +137,16 @@ async def run(
             "Retry in a few seconds.",
         ) from exc
     except TimeoutError as exc:
+        calibrating = flag.calibrating  # read first: the flag ends the block
         flag.set()
-        if what == "pricing":
+        if calibrating is not None:
+            subject = "Pricing" if what == "pricing" else f"The {what}"
+            detail = (
+                f"{subject} timed out after {timeout_s:g} seconds, during the "
+                f"calibration of {calibrating.what}. "
+                f"{_calibration_advice(what, calibrating)}"
+            )
+        elif what == "pricing":
             detail = (
                 f"Pricing timed out after {timeout_s:g} seconds. "
                 "Reduce paths or grid steps and retry."
