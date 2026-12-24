@@ -5712,6 +5712,8 @@ export interface components {
             /** Filename */
             filename?: string | null;
             package?: components["schemas"]["PromotionPackage"] | null;
+            /** Package Json */
+            package_json?: string | null;
             /** Package Sha256 */
             package_sha256?: string | null;
             /** Promotable */

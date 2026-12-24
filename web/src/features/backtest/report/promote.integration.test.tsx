@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,6 +10,7 @@ import {
 	makeQueryClient,
 } from "@/shared/api";
 import { __TOKEN_KEY, SessionProvider } from "@/shared/session";
+import promotionFixture from "@/shared/test/backtest-promotion.fixture.json";
 import fixture from "@/shared/test/backtest-report.fixture.json";
 import { server } from "@/shared/test/msw-server";
 import { PromotePanel } from "./PromotePanel";
@@ -20,7 +22,7 @@ import { PromotePanel } from "./PromotePanel";
  */
 
 // jsdom has no object URLs: the download is observed through these.
-const create = vi.fn(() => "blob:package");
+const create = vi.fn((_file: Blob) => "blob:package");
 beforeEach(() => {
 	create.mockClear();
 	URL.createObjectURL = create;
@@ -70,9 +72,23 @@ const refused: BacktestPromotion = {
 	],
 	refusal: "Not promoted: probability of backtest overfitting, 0.5808",
 	package: null,
+	package_json: null,
 	package_sha256: null,
 	filename: null,
 };
+
+const sha256 = (data: Buffer) =>
+	createHash("sha256").update(data).digest("hex");
+
+/** The bytes of a file the page saved (jsdom's Blob has no arrayBuffer). */
+function bytes(file: Blob): Promise<Buffer> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(Buffer.from(reader.result as ArrayBuffer));
+		reader.onerror = () => reject(reader.error);
+		reader.readAsArrayBuffer(file);
+	});
+}
 
 function wrap(report: BacktestStrategyReport) {
 	return render(
@@ -132,19 +148,11 @@ describe("promotion to quant-trading", () => {
 		expect(create).not.toHaveBeenCalled();
 	});
 
-	it("downloads the package when every check passes", async () => {
+	it("saves the package byte for byte, with both of its digests", async () => {
 		signIn();
-		const promoted: BacktestPromotion = {
-			...refused,
-			promotable: true,
-			refusal: null,
-			checks: refused.checks.map((c) => ({ ...c, passed: true })),
-			package: {
-				format: "quant-trading.promotion.v1",
-			} as BacktestPromotion["package"],
-			package_sha256: "ab".repeat(32),
-			filename: "promotion-0123456789ab.json",
-		};
+		// A promotion of the real route (issue 836), checked against the server's
+		// own code by api/tests/test_backtest_promotion.py.
+		const promoted = promotionFixture as unknown as BacktestPromotion;
 		server.use(
 			http.post("*/api/backtest/families/:f/trials/:t/promotion", () =>
 				HttpResponse.json(promoted),
@@ -162,6 +170,18 @@ describe("promotion to quant-trading", () => {
 		).toBeInTheDocument();
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(click).toHaveBeenCalledTimes(1);
-		expect(screen.getByText(/package sha256 abab/)).toBeInTheDocument();
+		expect(
+			screen.getByText(`package sha256 ${promoted.package_sha256}`),
+		).toBeInTheDocument();
+
+		const file = await bytes(create.mock.calls[0]?.[0] as Blob);
+		expect(sha256(file)).toBe(promoted.package_sha256);
+		// The report's digest, over the bytes of its field: nothing is parsed,
+		// so no number is rewritten. Keys are sorted: `report_sha256` follows.
+		const start = file.indexOf(',"report":') + ',"report":'.length;
+		const end = file.lastIndexOf(',"report_sha256":');
+		const report = file.subarray(start, end);
+		expect(sha256(report)).toBe(promoted.package?.report_sha256);
+		expect(report.includes(":0.0,")).toBe(true);
 	});
 });
