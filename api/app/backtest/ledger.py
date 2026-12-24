@@ -24,6 +24,10 @@ Append-only, twice:
   edit made around the triggers (the file rewritten, a table dropped and
   rebuilt) is found by `verify()`.
 
+Stated outside. A chain kept beside its data can be computed again by whoever
+edits the file, so each row's hash is also sent to the audit trail when it is
+recorded, and the last row again every day (`statements.py`, issue #856).
+
 Owners. A family's `owner` is not the username but a random key the
 account holds (`family.owner_key`, in the account's store): deleting the
 account deletes that key, and the rows it leaves can no longer be tied to
@@ -55,6 +59,8 @@ from typing import Any, Iterator, Optional
 
 import numpy as np
 import quantbacktest as qb
+
+from .statements import Statements
 
 GENESIS = "0" * 64
 
@@ -214,6 +220,31 @@ class Trial:
 
 
 @dataclass(frozen=True)
+class Link:
+    """What a row states of itself outside the ledger (`statements.py`): no
+    owner, script, request nor error."""
+
+    id: int
+    family_id: str
+    kind: str
+    status: str
+    created_at: str
+    previous_hash: str
+    row_hash: str
+
+
+_LINK = "id, family_id, kind, status, created_at, previous_hash, row_hash"
+
+
+@dataclass(frozen=True)
+class Checked:
+    """What `TrialLedger.check()` found, up to the row `last`."""
+
+    last: Optional[Link]
+    first_broken_id: Optional[int]
+
+
+@dataclass(frozen=True)
 class Series:
     digest: str
     dates: np.ndarray  # datetime64[D]
@@ -261,6 +292,28 @@ def _row_hash(fields: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _intact(row: sqlite3.Row, previous: str) -> bool:
+    try:
+        return row["previous_hash"] == previous and row["row_hash"] == _row_hash(
+            {k: row[k] for k in _HASHED}
+        )
+    except TypeError:  # a column rewritten as bytes
+        return False
+
+
+def _series_intact(row: Optional[sqlite3.Row]) -> bool:
+    """False for a series that is gone, too: deleting a damaged one must not
+    make the ledger look whole again."""
+    if row is None:
+        return False
+    try:
+        dates = np.frombuffer(row["dates"], dtype="<i8").astype("datetime64[D]")
+        returns = np.frombuffer(row["returns"], dtype="<f8")
+    except (TypeError, ValueError):  # truncated, or no longer bytes
+        return False
+    return series_digest(dates, returns) == row["digest"]
+
+
 def series_digest(dates: np.ndarray, returns: np.ndarray) -> str:
     """The engine's fingerprint (SHA-256 of type, shape and bytes) of the
     dates and the returns: equal digests, equal series to the bit."""
@@ -283,6 +336,7 @@ class TrialLedger:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._migrate()
+        self.statements = Statements(self)
 
     @property
     def path(self) -> Path:
@@ -395,7 +449,8 @@ class TrialLedger:
 
     def record(self, family_id: str, owner: str, runs: list[NewTrial]) -> list[int]:
         """Append one row per run, in one transaction: a validation grid is
-        recorded whole or not at all. Returns the new rows' ids."""
+        recorded whole or not at all. Returns the new rows' ids. Once they are
+        committed, each is stated to the audit trail; that never raises."""
         family = self.owned_family(family_id, owner)
         if family.closed:
             raise ClosedFamily(
@@ -450,6 +505,8 @@ class TrialLedger:
                         tuple(fields.values()),
                     )
                     ids.append(int(cursor.lastrowid))
+        if ids:
+            self.statements.recorded(ids[0])
         return ids
 
     def trials(self, family_id: str, up_to: Optional[int] = None) -> list[Trial]:
@@ -488,34 +545,75 @@ class TrialLedger:
             for r in rows
         }
 
-    def verify(self) -> Optional[int]:
-        """The id of the first trial whose chain is broken (its hash, or the
-        link to the row before), or None when the whole chain holds; also
-        checks every stored series against its digest."""
+    # ── What is stated outside (`statements.py`) ─────────────────────────────
+
+    def links(self, after: int) -> list[Link]:
+        """The rows recorded after row `after`, in order."""
+        return self._links("WHERE id > ? ORDER BY id", (after,))
+
+    def link(self, trial_id: int) -> Optional[Link]:
+        return next(iter(self._links("WHERE id = ?", (trial_id,))), None)
+
+    def last_link(self, up_to: Optional[int] = None) -> Optional[Link]:
+        """The last row, or the last one not after row `up_to`."""
+        where, args = ("", ()) if up_to is None else ("WHERE id <= ? ", (up_to,))
+        return next(iter(self._links(f"{where}ORDER BY id DESC LIMIT 1", args)), None)
+
+    def _links(self, where: str, args: tuple) -> list[Link]:
         conn = self._connect()
         try:
-            rows = conn.execute("SELECT * FROM trials ORDER BY id").fetchall()
-            stored = conn.execute(
-                "SELECT digest, dates, returns FROM series"
-            ).fetchall()
+            rows = conn.execute(f"SELECT {_LINK} FROM trials {where}", args).fetchall()
         finally:
             conn.close()
-        previous = GENESIS
-        for row in rows:
-            fields = {k: row[k] for k in row.keys()}
-            if (
-                fields["previous_hash"] != previous
-                or _row_hash(fields) != row["row_hash"]
+        return [Link(*r) for r in rows]
+
+    def verify(self) -> Optional[int]:
+        """The id of the first trial that does not hold: its hash, its link to
+        the row before, or its stored series, damaged or missing. 0 when the
+        only fault is a damaged series no trial uses; None when all holds."""
+        return self.check().first_broken_id
+
+    def check(self, after: Optional[Checked] = None) -> Checked:
+        """`verify()`, with the last row it covers. `after`: only the rows
+        recorded since that check. Rows and series are read one at a time, in
+        one read transaction, which in WAL mode holds up no writer."""
+        last = after.last if after else None
+        broken = after.first_broken_id if after else None
+        bad = [broken] if broken else []
+        conn = self._connect()
+        # A byte that is no longer text must be a broken row, not an error.
+        conn.text_factory = lambda raw: raw.decode("utf-8", "replace")
+        try:
+            conn.execute("BEGIN")
+            holder: dict[str, int] = {}  # series → the first trial that has it
+            chain_holds = True
+            for row in conn.execute(
+                "SELECT * FROM trials WHERE id > ? ORDER BY id",
+                (last.id if last else -(2**63),),
             ):
-                return int(row["id"])
-            previous = row["row_hash"]
-        for s in stored:
-            dates = np.frombuffer(s["dates"], dtype="<i8").astype("datetime64[D]")
-            returns = np.frombuffer(s["returns"], dtype="<f8")
-            if series_digest(dates, returns) != s["digest"]:
-                bad = [int(r["id"]) for r in rows if r["series_digest"] == s["digest"]]
-                return min(bad) if bad else 0
-        return None
+                if chain_holds and not _intact(row, last.row_hash if last else GENESIS):
+                    chain_holds = False
+                    bad.append(int(row["id"]))
+                if row["series_digest"] is not None:
+                    holder.setdefault(row["series_digest"], int(row["id"]))
+                last = Link(*(row[k] for k in _LINK.split(", ")))
+            unused: list[str] = []
+            if after is None:
+                stored = conn.execute("SELECT digest FROM series").fetchall()
+                unused = [r["digest"] for r in stored if r["digest"] not in holder]
+            for digest in [*holder, *unused]:
+                series = conn.execute(
+                    "SELECT digest, dates, returns FROM series WHERE digest = ?",
+                    (digest,),
+                ).fetchone()
+                if not _series_intact(series):
+                    if digest in holder:
+                        bad.append(holder[digest])
+                    else:
+                        broken = 0
+        finally:
+            conn.close()
+        return Checked(last, min(bad) if bad else broken)
 
 
 _FAMILY_SQL = """
