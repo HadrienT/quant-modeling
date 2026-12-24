@@ -36,6 +36,7 @@ from api.tests.test_backtest import (  # noqa: F401 -- fixtures
 from api.tests.test_backtest_ledger import _bearer, _days, _trial, book  # noqa: F401
 from api.tests.test_observability import (  # noqa: F401 -- fixtures
     ENVELOPE_SCHEMA,
+    _event,
     _spooled,
     kafka,
 )
@@ -326,6 +327,35 @@ def test_a_dropped_row_holds_the_cursor_and_is_stated_again_the_same_day(empty):
     assert json.loads(lg.statements._path.read_text())["trial_id"] == 3
     _add(lg, f, _run("d"))
     assert _stated(memory)[-1] == ("recorded", 4)
+
+
+def test_a_spool_that_cannot_be_written_does_not_count_as_safe(
+    empty, monkeypatch, tmp_path
+):
+    lg, f = empty
+    spool = SpoolSink(tmp_path / "spool")
+    sinks.set_sink_for_testing(spool)
+    monkeypatch.setattr(spool, "_path", lambda: tmp_path / "gone" / "x.jsonl")
+    _add(lg, f, _run("a"))
+    assert json.loads(lg.statements._path.read_text())["trial_id"] == 0
+
+
+def test_a_failing_callback_stops_neither_the_caller_nor_kafka_s_thread(
+    kafka,  # noqa: F811
+):
+    """`KafkaSink._run` polls without a guard: an exception out of a delivery
+    callback would end the thread that sends every event."""
+    transport, producer, _ = kafka
+    event = _event()
+
+    def broken(_kept):
+        raise RuntimeError("a bug in the callback")
+
+    transport.publish(event, broken)
+    producer.poll(0)
+    producer.queue_full = True
+    transport.publish(event, broken)
+    assert len(producer.sent) == 1
 
 
 @pytest.mark.parametrize("cursor", [None, "", "{}", '{"trial_id": 1, "row_hash": "x"}'])
