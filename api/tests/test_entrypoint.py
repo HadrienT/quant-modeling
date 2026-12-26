@@ -44,10 +44,22 @@ async def app(scope, receive, send):
     await send({"type": "http.response.body", "body": b"ok"})
 """
 
-NGINX = """#!/bin/bash
-trap 'touch nginx.stopped; exit 0' QUIT TERM
-echo $$ > nginx.pid
-while :; do sleep 0.05; done
+# Python, not bash: a script's background commands start with SIGQUIT ignored,
+# which bash cannot trap again; nginx, like Python, installs its own handler.
+NGINX = f"""#!{sys.executable}
+import os, pathlib, signal, sys
+
+def stop(signum, _frame):
+    pathlib.Path("nginx.stopped").write_text(signal.Signals(signum).name)
+    sys.exit(0)
+
+signal.signal(signal.SIGQUIT, stop)
+signal.signal(signal.SIGTERM, stop)
+pid = pathlib.Path("nginx.pid.tmp")
+pid.write_text(str(os.getpid()))
+pid.rename("nginx.pid")
+while True:
+    signal.pause()
 """
 
 
@@ -125,7 +137,8 @@ def test_sigterm_runs_the_shutdown_hooks_of_the_api(container):
     process.send_signal(signal.SIGTERM)
     assert process.wait(timeout=8) == 0
     assert (where / "api.stopped").exists(), (where / "log").read_text()
-    assert (where / "nginx.stopped").exists()
+    # the graceful signal: the requests in progress go on
+    assert (where / "nginx.stopped").read_text() == "SIGQUIT"
     assert "Application shutdown complete" in (where / "log").read_text()
 
 
