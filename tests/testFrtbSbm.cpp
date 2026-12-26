@@ -315,7 +315,7 @@ namespace quantModeling
         EXPECT_EQ(uk.commodity.buckets.size(), uk_goods.size());
         EXPECT_EQ(us.commodity.buckets.size(), us_goods.size());
         EXPECT_THROW(delta(uk, {good("3", "X")}, RiskClass::Commodity), InvalidInput);
-        // Two maturities, 99 %: UK Art. 325at(2), US § .209(b)(6)(iii)(A)(2).
+        // Two maturities, 99 %: UK Art. 325at(2) and (2A), US § .209(b)(6)(iii)(A)(2).
         for (const RuleSet *r : {&uk, &us})
             for (const CommodityBucket &b : r->commodity.buckets)
                 EXPECT_DOUBLE_EQ(delta_correlation(*r, commodity(b.id, "X", 1.0, "", 1.0), commodity(b.id, "X", 2.0, "", 1.0)), 0.99)

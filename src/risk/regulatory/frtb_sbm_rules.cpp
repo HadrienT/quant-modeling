@@ -352,8 +352,8 @@ namespace quantModeling::frtb
 
             // Commodity. Tenors, zero included: Art. 325p(2). Art. 325as,
             // Table 9, and 325at(3), Table 10, split Basel's bucket 3 in two:
-            // electricity and carbon trading. Art. 325at(2), 99 %; (2A),
-            // 99.90 %. Art. 325au: 20 %, 0 % with bucket 11.
+            // electricity and carbon trading. Art. 325at(2) for 3b and (2A)
+            // for the others: 99 % and 99.90 %. Art. 325au: 20 %, 0 % with bucket 11.
             const auto third = std::find_if(r.commodity.buckets.begin(), r.commodity.buckets.end(),
                                             [](const CommodityBucket &b)
                                             { return b.id == "3"; });

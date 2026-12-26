@@ -49,6 +49,8 @@ def random_portfolio(rng, rules):
                 "UNLINKED",
             )
         )
+        if us and bucket[name] == "PSE_GSE" and kind.startswith("EQUITY"):
+            kind = "BOND"  # a bucket for debt; a GSE's shares: tests/testFrtbDefaultRisk.cpp
         size = rng.choice((-1.0, 1.0)) * rng.lognormvariate(3.0, 1.0)
         p = {
             "obligor": name,
@@ -60,14 +62,18 @@ def random_portfolio(rng, rules):
             "seniority": (
                 "EQUITY"
                 if kind.startswith("EQUITY")
-                else rng.choice(DEBT + ("EQUITY",) * (kind == "UNLINKED"))
+                else rng.choice(
+                    DEBT
+                    + ("EQUITY",) * (kind == "UNLINKED" and bucket[name] != "PSE_GSE")
+                )
             ),
             "kind": kind,
         }
         p["zero_weight"] = rng.random() < 0.1 and p["quality"] != "DEFAULTED"
         if us:
             p["zero_weight"] = p["zero_weight"] and p["bucket"] == "SOVEREIGN"
-            if p["seniority"] == "SENIOR" and rng.random() < 0.5:
+            pse_gse = p["bucket"] in ("PSE_GSE", "DEFAULTED")
+            if pse_gse and p["seniority"] == "SENIOR" and rng.random() < 0.5:
                 p["issuer_class"] = rng.choice(("US_PSE", "GSE_GUARANTEED"))
             if kind == "BOND" and rng.random() < 0.4:
                 p["hedged_maturity"] = rng.choice((0.1, 0.4, 2.0))
@@ -241,6 +247,7 @@ def test_binding_refuses_what_it_does_not_read():
         ({**us, "quality": "DEFAULTED"}, "US", "DEFAULTED"),
         ({**us, "zero_weight": True}, "US", "sovereigns only"),
         ({**us, "issuer_class": "FHLB"}, "US", "FHLB"),
+        ({**us, "issuer_class": "US_PSE"}, "US", "goes with the bucket PSE_GSE"),
         ({**good, "issuer_class": "US_PSE"}, "EU", "issuer class"),
     ):
         with pytest.raises(RuntimeError, match=message):

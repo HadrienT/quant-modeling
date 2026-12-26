@@ -5,7 +5,7 @@ clarity first, no attention to speed. "MAR21.x" is the Basel text, "Art. 325x" t
 "RTS 2022/2058" the liquid currencies and pairs, "2026/1221" the temporary EU relief.
 "UK 325x" is PRA2026/1, Market Risk: Advanced Standardised Approach (CRR) Part, Article 325x
 ("UK 325bd(8)": Internal Model Approach (CRR) Part); "US .209(b)" is section __.209(b) of the
-US final rule of 10 December 2026. See NOTES.md for every parameter of these two.
+US final rule of 10 December 2026. Blueprint WP 37 §12 lists the differences.
 Scope: GIRR, CSR non-securitisation, equity, commodity, FX.
 """
 

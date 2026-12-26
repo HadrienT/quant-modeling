@@ -46,7 +46,9 @@
  *    its own: it neither offsets nor diversifies (MAR22.8);
  *  - under the US text, leave out the exposures to the United States, to the
  *    supranational entities and to the development banks it names
- *    (§ .210(a)(1)(i)).
+ *    (§ .210(a)(1)(i)), and put the shares and the subordinated debt of a
+ *    government-sponsored enterprise with the corporates: they are not "GSE
+ *    debt" (§ .202). They still offset its senior debt.
  */
 
 namespace quantModeling::frtb
@@ -92,7 +94,8 @@ namespace quantModeling::frtb
         /// The 0 % weight of the credit risk rules applies: MAR22.7, at
         /// national discretion; Art. 325y(2); US § .210(b)(3)(iv), sovereigns.
         bool zero_weight = false;
-        /// Senior debt only, where the text has the class.
+        /// Senior debt of the bucket PSE_GSE, or once defaulted, where the text
+        /// has the class.
         IssuerClass issuer = IssuerClass::Ordinary;
         Seniority seniority = Seniority::Senior;
         DefaultInstrument instrument = DefaultInstrument::Bond;

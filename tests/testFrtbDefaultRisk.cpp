@@ -136,7 +136,7 @@ namespace quantModeling
             {B::Sovereign, "INVESTMENT_GRADE", 0.6}, {B::Sovereign, "SPECULATIVE", 22}, {B::Sovereign, "SUB_SPECULATIVE", 50}, {B::PseGse, "INVESTMENT_GRADE", 2.1}, {B::PseGse, "SPECULATIVE", 22}, {B::PseGse, "SUB_SPECULATIVE", 50}, {B::Corporate, "INVESTMENT_GRADE", 4.1}, {B::Corporate, "SPECULATIVE", 22}, {B::Corporate, "SUB_SPECULATIVE", 50}, {B::Defaulted, "DEFAULTED", 100}};
         for (const auto &[bucket, quality, weight] : printed)
         {
-            DefaultExposure x = share("X", 100.0, quality);
+            DefaultExposure x = cds("X", 100.0, 0.0, 5.0, quality, Seniority::NonSenior);
             x.bucket = bucket;
             EXPECT_NEAR(charge(us, {x}), weight, 1e-12) << name(bucket) << quality;
             // (b)(3)(iv): 0 % for a sovereign only.
@@ -163,12 +163,34 @@ namespace quantModeling
         }
     }
 
+    // US § .202: a GSE's shares are not "GSE debt"; § .210(b)(2): they offset it.
+    TEST(FrtbDefaultRisk, SharesOfAGovernmentSponsoredEnterprise)
+    {
+        DefaultExposure debt = cds("G", 200.0, 0.0, 5.0, "INVESTMENT_GRADE"); // jumps by 150
+        debt.bucket = DefaultBucket::PseGse;
+        DefaultExposure stock = share("G", -100.0, "INVESTMENT_GRADE");
+        for (const auto &book : {std::vector{debt, stock}, std::vector{stock, debt}})
+        {
+            const DefaultCharge c = default_charge(us, book);
+            EXPECT_EQ(c.of(DefaultBucket::PseGse).net_long, 50.0);
+            EXPECT_EQ(c.of(DefaultBucket::Corporate).net_short, 0.0);
+            EXPECT_NEAR(c.requirement, 0.021 * 50.0, 1e-12);
+        }
+        stock.value = 100.0; // nothing offsets: each in its bucket
+        EXPECT_NEAR(charge(us, {debt, stock}), 0.021 * 150.0 + 0.041 * 100.0, 1e-12);
+        stock.bucket = DefaultBucket::PseGse;
+        EXPECT_THROW(charge(us, {stock}), InvalidInput);
+        stock.bucket = DefaultBucket::Sovereign;
+        EXPECT_THROW(charge(us, {debt, stock}), InvalidInput);
+    }
+
     // US § .210(b)(1)(iv)(A), (D) and (E).
     TEST(FrtbDefaultRisk, LossesOfTheUnitedStatesByIssuer)
     {
         const auto gross = [](Seniority rank, IssuerClass issuer, const std::string &quality)
         {
             DefaultExposure x = cds("X", 100.0, 0.0, 5.0, quality, rank);
+            x.bucket = quality == "DEFAULTED" ? DefaultBucket::Defaulted : DefaultBucket::PseGse;
             x.issuer = issuer;
             return gross_jump_to_default(us, x);
         };
@@ -178,6 +200,14 @@ namespace quantModeling
         EXPECT_THROW(gross(Seniority::NonSenior, IssuerClass::UsPse, "SPECULATIVE"), InvalidInput);
         for (Seniority rank : {Seniority::CoveredBond, Seniority::Senior, Seniority::NonSenior})
             EXPECT_EQ(gross(rank, IssuerClass::Ordinary, "DEFAULTED"), 100.0);
+        EXPECT_EQ(gross(Seniority::Senior, IssuerClass::UsPse, "DEFAULTED"), 100.0);
+        for (DefaultBucket b : {DefaultBucket::Corporate, DefaultBucket::Sovereign})
+        {
+            DefaultExposure elsewhere = cds("X", 100.0, 0.0, 5.0, "SPECULATIVE");
+            elsewhere.bucket = b;
+            elsewhere.issuer = IssuerClass::GseGuaranteed;
+            EXPECT_THROW(gross_jump_to_default(us, elsewhere), InvalidInput);
+        }
         DefaultExposure x = cds("X", 100.0, 0.0, 5.0, "DEFAULTED", Seniority::CoveredBond);
         for (const RuleSet *r : {&basel, &uk}) // they say nothing of a defaulted bond's loss
             EXPECT_EQ(gross_jump_to_default(*r, x), 25.0);

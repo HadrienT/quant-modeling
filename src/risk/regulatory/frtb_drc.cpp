@@ -71,6 +71,8 @@ namespace quantModeling::frtb
             if (it == bucket->second.end())
                 refuse(x, "no credit quality '" + x.quality + "' in the bucket " + name(x.bucket) +
                               " of the rule set " + rules.name);
+            if (x.bucket == DefaultBucket::PseGse && x.seniority == Seniority::Equity)
+                refuse(x, "the bucket PSE_GSE is for debt; an equity goes to CORPORATE");
             if (x.zero_weight && rules.default_risk.zero_weight_for_sovereigns_only &&
                 x.bucket != DefaultBucket::Sovereign)
                 refuse(x, "the 0 % weight is for sovereigns only in the rule set " + rules.name);
@@ -145,6 +147,8 @@ namespace quantModeling::frtb
                 refuse(x, "the rule set " + rules.name + " sets no issuer class apart");
             if (x.seniority != Seniority::Senior)
                 refuse(x, "an issuer class goes with senior debt");
+            if (x.bucket != DefaultBucket::PseGse && x.bucket != DefaultBucket::Defaulted)
+                refuse(x, "an issuer class goes with the bucket PSE_GSE, or DEFAULTED");
             loss = it->second;
         }
         return x.quality == "DEFAULTED" ? r.defaulted_loss_given_default.value_or(loss) : loss;
@@ -209,7 +213,13 @@ namespace quantModeling::frtb
         {
             std::vector<Jump> &same = obligors[x.obligor];
             same.push_back({&x, gross_jump_to_default(rules, x)});
-            if (same.front().exposure->bucket != x.bucket)
+            // The shares and the subordinated debt of a GSE are not "GSE debt"
+            // (US § .202): they go to the corporates and still net with it.
+            const auto gse_or_corporate = [](DefaultBucket b)
+            { return b == DefaultBucket::PseGse || b == DefaultBucket::Corporate; };
+            const DefaultBucket first = same.front().exposure->bucket;
+            if (first != x.bucket &&
+                !(gse_or_corporate(first) && gse_or_corporate(x.bucket)))
                 refuse(x, "one obligor belongs to one bucket");
         }
 

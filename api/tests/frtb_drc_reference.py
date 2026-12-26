@@ -10,7 +10,7 @@ Sources, cited in the comments:
   UK 325w, 325x...   PRA2026/1, Market Risk: Advanced Standardised Approach (CRR) Part
   US .210(b), .211   US final rule of 10 December 2026, sections __.210 and __.211
 
-Every parameter of the UK and the US is listed in NOTES.md.
+Blueprint WP 37 §12 lists the differences of the UK and the US.
 
 The comments marked READING show where the text is ambiguous or silent.
 """

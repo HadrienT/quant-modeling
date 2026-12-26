@@ -206,7 +206,7 @@ namespace quantModeling::frtb
         Corporate,
         Sovereign,       ///< US: non-US sovereigns; the US is out of the charge.
         LocalGovernment, ///< Local governments and municipalities.
-        PseGse,          ///< US: public sector entities and government-sponsored enterprises.
+        PseGse,          ///< US: public sector entities, and senior debt of government-sponsored enterprises.
         Defaulted,       ///< US: defaulted positions, whoever the obligor is.
     };
     inline constexpr std::array<DefaultBucket, 5> default_buckets{
