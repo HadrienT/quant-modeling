@@ -63,8 +63,8 @@ namespace quantModeling
         bool exact_route() const noexcept;
 
         /// Infinite where the route has no price: an affine approximation
-        /// refused, or an exact price outside its no-arbitrage bounds or not
-        /// finite.
+        /// refused, a series that has not converged, or an exact price outside
+        /// its no-arbitrage bounds or not finite.
         std::vector<Real> residuals(const std::vector<Real> &params) const override;
         std::vector<Real> weights() const override;
         std::vector<Real> lower_bounds() const override;
@@ -81,8 +81,9 @@ namespace quantModeling
 
         /// Model implied vol minus market implied vol, per quote, in input
         /// order (NaN where the model price has no Black-76 implied vol, and
-        /// for a whole maturity where one of its exact prices is outside its
-        /// no-arbitrage bounds: they come from one series).
+        /// for a whole maturity where its series has not converged or one of
+        /// its exact prices is outside its no-arbitrage bounds: they come from
+        /// one series).
         std::vector<Real> implied_vol_errors(const HestonParams &p) const;
 
       private:
@@ -95,7 +96,7 @@ namespace quantModeling
             std::vector<Real> strikes;
         };
 
-        /// NaN for the maturities the exact route has no price at.
+        /// NaN for the maturities Heston's or the exact route has no price at.
         std::vector<Real> model_prices(const HestonParams &p, bool calls_only) const;
 
         std::vector<HestonCalibrationQuote> quotes_;

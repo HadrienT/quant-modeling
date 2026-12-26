@@ -105,9 +105,8 @@ namespace quantModeling
     {
         std::vector<Real> out(n_quotes_);
         const bool exact = exact_route();
-        // hhw_exact_cos_prices, except where a put is outside its bounds: the
-        // PDE's grid or the cap on the terms can still leave one (WP 34
-        // "§ #840").
+        // The route's prices, or NaN where it has none: a series that has not
+        // converged (WP 34 "§ #852", "§ #851") or a put outside its bounds.
         const auto exact_calls = [&](const Slice &s)
         {
             std::vector<Real> puts = hhw_exact_unfloored_puts(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, cos_, pde_);
@@ -115,10 +114,21 @@ namespace quantModeling
                 return std::vector<Real>(puts.size(), std::numeric_limits<Real>::quiet_NaN());
             return cos_prices_from_puts(std::move(puts), s.forward, s.strikes, s.discount, true);
         };
+        const auto heston_calls = [&](const Slice &s)
+        {
+            try
+            {
+                return heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_);
+            }
+            catch (const COSSeriesNotConverged &)
+            {
+                return std::vector<Real>(s.strikes.size(), std::numeric_limits<Real>::quiet_NaN());
+            }
+        };
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
-                !rates_ ? heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_)
+                !rates_ ? heston_calls(s)
                 : exact ? exact_calls(s)
                 : rates_->approximation == HestonHullWhiteApproximation::H2
                     ? h2hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
+#include <sstream>
 #include <vector>
 
 namespace quantModeling
@@ -80,6 +82,14 @@ namespace quantModeling
             return {c1, c2, c4};
         }
 
+        std::vector<C> on_the_grid(const LogReturnCharacteristicFunction &phi_of, const COSGrid &grid)
+        {
+            std::vector<C> phi(grid.n_terms);
+            for (std::size_t k = 0; k < grid.n_terms; ++k)
+                phi[k] = phi_of(grid.omega(k));
+            return phi;
+        }
+
     } // namespace
 
     Real heston_cos_price(
@@ -97,9 +107,20 @@ namespace quantModeling
         Real discount_factor, const HestonParams &params, bool is_call,
         const HestonCOSSettings &settings)
     {
-        return cos_prices([&](Real u)
-                          { return heston_log_return_characteristic_function(u, ttm, params); },
-                          forward, strikes, discount_factor, is_call, settings);
+        const auto phi_of = [&](Real u)
+        { return heston_log_return_characteristic_function(u, ttm, params); };
+        const COSGrid grid = cos_grid(phi_of, settings);
+        const std::vector<C> phi = on_the_grid(phi_of, grid);
+        if (const Real left = cos_truncation_error(grid, phi); ttm > 0.0 && !(left <= one_bp_at_the_money(ttm)))
+        {
+            std::ostringstream m;
+            m << "Heston, COS: no price, the series has not converged after " << grid.n_terms << " terms: the rest is worth up to "
+              << left / one_bp_at_the_money(ttm) << " bp of implied vol at the money (T = " << ttm << ", v0 = " << params.v0
+              << ", kappa = " << params.kappa << ", theta = " << params.theta << ", xi = " << params.xi << ", rho = " << params.rho
+              << ")";
+            throw COSSeriesNotConverged(m.str());
+        }
+        return cos_prices(grid, phi, forward, strikes, discount_factor, is_call);
     }
 
     Real COSGrid::omega(std::size_t k) const
@@ -128,15 +149,27 @@ namespace quantModeling
         return grid;
     }
 
+    Real cos_truncation_error(const COSGrid &grid, const std::vector<C> &phi)
+    {
+        if (phi.size() < 2)
+            throw InvalidInput("cos_truncation_error: at least 2 terms");
+        const std::size_t last = phi.size() - 1;
+        const Real m = std::abs(phi[last]), half = std::abs(phi[last / 2]);
+        if (!std::isfinite(m) || !std::isfinite(half))
+            return std::numeric_limits<Real>::infinity();
+        if (m == 0.0)
+            return 0.0;
+        const Real u = grid.omega(last);
+        const Real decay = (u / (u - grid.omega(last / 2))) * std::log(half / m); // l U
+        return m / (std::numbers::pi_v<Real> * u) / std::max(decay, Real(1.0));
+    }
+
     std::vector<Real> cos_prices(const LogReturnCharacteristicFunction &phi_of, Real forward,
                                  const std::vector<Real> &strikes, Real discount_factor, bool is_call,
                                  const HestonCOSSettings &settings)
     {
         const COSGrid grid = cos_grid(phi_of, settings);
-        std::vector<C> phi(grid.n_terms);
-        for (std::size_t k = 0; k < grid.n_terms; ++k)
-            phi[k] = phi_of(grid.omega(k));
-        return cos_prices(grid, phi, forward, strikes, discount_factor, is_call);
+        return cos_prices(grid, on_the_grid(phi_of, grid), forward, strikes, discount_factor, is_call);
     }
 
     std::vector<Real> cos_unfloored_puts(const COSGrid &grid, const std::vector<C> &phi, Real forward,
