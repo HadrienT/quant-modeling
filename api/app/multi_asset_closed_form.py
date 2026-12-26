@@ -26,8 +26,8 @@ the Monte Carlo's (multi_asset_market.py). Typed, the typed flat vols.
 Greeks: the delta and the vega of each asset by central differences of
 the converged price (deterministic, no noise): the spot bumped by a
 relative 1e-4 with the performance's reference held (sticky strike: each
-vol held), the vol by 1e-4. Both shrink for an asset of very low vol
-(issue 844): see spot_bump and vol_bump.
+vol held), the vol by 1e-4. Both shrink for an asset that hardly
+moves by the expiry (issue 844): see spot_bump and vol_bump.
 """
 
 from __future__ import annotations
@@ -63,18 +63,19 @@ MIN_SPOT_BUMP = 1e-7
 MIN_VOL_BUMP = 1e-6
 
 
-def spot_bump(product: str, vol: float, T: float) -> float:
-    """The relative bump of an asset's spot. The price of a worst-of or a
-    best-of turns over a width of vol sqrt(T) around the strike: at most a
-    hundredth of it. The basket and the spread have no such edge per asset."""
-    if product not in ("worst-of-call", "best-of-call"):
-        return SPOT_BUMP
+def spot_bump(product: str, vols: List[float], i: int, T: float) -> float:
+    """The relative bump of asset i's spot: at most a hundredth of the width
+    over which the price turns. For a worst-of or a best-of that is the
+    asset's own vol sqrt(T), around the strike; for the basket and the spread
+    the sum's, whose scale is the largest vol."""
+    vol = vols[i] if product in ("worst-of-call", "best-of-call") else max(vols)
     return min(SPOT_BUMP, max(vol * math.sqrt(T) / 100, MIN_SPOT_BUMP))
 
 
 def vol_bump(vol: float) -> float:
-    """The bump of an asset's vol: at most half of it, down to the floor."""
-    return min(VOL_BUMP, max(vol / 2, MIN_VOL_BUMP))
+    """The bump of an asset's vol: at most a fiftieth of it, for the vega
+    curves on the scale of the vol itself, down to the floor."""
+    return min(VOL_BUMP, max(vol / 50, MIN_VOL_BUMP))
 
 
 def unit_price(
@@ -160,7 +161,7 @@ def greeks(product, terms, spots, forwards, vols, corr, T, df, notional):
         return notional * unit_price(product, terms, f, v, corr, T, df)
 
     for i in range(n):
-        h = spot_bump(product, vols[i], T)
+        h = spot_bump(product, vols, i, T)
         up = [x * (1 + h) if j == i else x for j, x in enumerate(forwards)]
         dn = [x * (1 - h) if j == i else x for j, x in enumerate(forwards)]
         delta = (at(up, vols) - at(dn, vols)) / (2 * h * spots[i])
@@ -294,10 +295,11 @@ def price(req, script: str, T: float, terms: Dict[str, float]) -> PricingRespons
         "spot and the expiry"
     )
     reduced = any(
-        spot_bump(req.product, v, T) < SPOT_BUMP or vol_bump(v) < VOL_BUMP for v in vols
+        spot_bump(req.product, vols, i, T) < SPOT_BUMP or vol_bump(v) < VOL_BUMP
+        for i, v in enumerate(vols)
     )
     bump_words = "spot 1e-4 relative, vol 1e-4" + (
-        ", less for an asset of very low vol" if reduced else ""
+        ", less for an asset that hardly moves by the expiry" if reduced else ""
     )
     diagnostics = (
         f"Analytic {what}, correlated Black-Scholes on performances started "

@@ -185,30 +185,34 @@ def _low_vol(product, vol, **kw):
     )
 
 
-@pytest.mark.parametrize("vol", [1e-3, 1e-4, 5e-5])
+# the strike at the forward, then one and two standard deviations around it,
+# where the vega turns with the vol
+@pytest.mark.parametrize("sds", [0.0, -1.0, 1.0, 2.0])
+@pytest.mark.parametrize("vol", [1e-3, 2e-4, 1e-4, 5e-5])
 @pytest.mark.parametrize("product", ["worst-of-call", "best-of-call"])
-def test_the_greeks_of_an_asset_of_very_low_vol(product, vol):
+def test_the_greeks_of_an_asset_of_very_low_vol(product, vol, sds):
     # issue 844: a fixed spot bump of 1e-4 covers the whole width over which
     # the price turns (2.6318 for 2.3972 on the best-of at 1e-4), and a fixed
     # vol bump of 1e-4 asks for a negative vol under 1e-4
-    exact = ps.price_scripted_product(_low_vol(product, vol, terms={"strike": 1.0}))
+    terms = {"strike": 1.0 + sds * vol}
+    exact = ps.price_scripted_product(_low_vol(product, vol, terms=terms))
     risks = {r.label: r.value for r in exact.risks}
-    notional = exact.npv / mcf.unit_price(
-        product, {"strike": 1.0}, [1.0] * 3, [vol, 0.35, 0.28], CORR3, 1.0, 1.0
-    )
+
+    T = 1.0
 
     def at(f, v):
-        return notional * mcf.unit_price(
-            product, {"strike": 1.0}, [f, 1.0, 1.0], [v, 0.35, 0.28], CORR3, 1.0, 1.0
+        return mcf.unit_price(
+            product, terms, [f, 1.0, 1.0], [v, 0.35, 0.28], CORR3, T, 1.0
         )
 
+    notional = exact.npv / at(1.0, vol)
     h = vol / 1000
-    delta = (at(1 + h, vol) - at(1 - h, vol)) / (2 * h * 50.0)
-    assert risks["spot[0]"] == pytest.approx(delta, rel=1e-3)
-    h = vol / 50
-    vega = (at(1.0, vol + h) - at(1.0, vol - h)) / (2 * h)
-    assert risks["vol[0]"] == pytest.approx(vega, rel=1e-3)
-    assert "less for an asset of very low vol" in exact.diagnostics
+    delta = notional * (at(1 + h, vol) - at(1 - h, vol)) / (2 * h * 50.0)
+    assert risks["spot[0]"] == pytest.approx(delta, rel=2e-3)
+    h = vol / 200
+    vega = notional * (at(1.0, vol + h) - at(1.0, vol - h)) / (2 * h)
+    assert risks["vol[0]"] == pytest.approx(vega, rel=1e-2, abs=0.05)
+    assert "less for an asset that hardly moves by the expiry" in exact.diagnostics
 
 
 @pytest.mark.parametrize("vol", [1e-5, 1e-6, 1e-7, 1e-9])
@@ -229,11 +233,38 @@ def test_any_positive_vol_has_a_price_and_greeks(product, terms, vol):
             assert abs(a.value) <= 1.001 * 1000.0 / spots[i], a.label
 
 
+@pytest.mark.parametrize("vol", [1e-4, 1e-5])
+def test_the_deltas_of_a_spread_whose_assets_both_hardly_move(vol):
+    # Margrabe: the delta of the first asset is N(d1)
+    corr = [[1.0, 0.55], [0.55, 1.0]]
+    f = 1.0 + 0.5 * vol
+    sd = vol * math.sqrt(2 * (1 - 0.55))
+    risks = mcf.greeks(
+        "outperformance-option",
+        {"spread": 0.0},
+        [1.0, 1.0],
+        [f, 1.0],
+        [vol, vol],
+        corr,
+        1.0,
+        1.0,
+        1.0,
+    )
+    d1 = math.log(f) / sd + 0.5 * sd
+    assert risks[0].value == pytest.approx(
+        f * 0.5 * math.erfc(-d1 / math.sqrt(2)), rel=1e-3
+    )
+
+
 @pytest.mark.parametrize("product", mcf.PRODUCTS)
 def test_an_ordinary_asset_keeps_its_bumps(product):
+    n = mcf.PRODUCTS[product][0]
     for vol, T in ((0.01, 1.0), (0.2, 1 / 252), (0.8, 5.0)):
-        assert mcf.spot_bump(product, vol, T) == 1e-4
+        assert mcf.spot_bump(product, [vol] * n, 0, T) == 1e-4
         assert mcf.vol_bump(vol) == 1e-4
+    # a still asset beside one that moves: the sum's width is the other's
+    if product in ("basket-call", "outperformance-option"):
+        assert mcf.spot_bump(product, [1e-5] + [0.2] * (n - 1), 0, 1.0) == 1e-4
 
 
 class _Smile:
