@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-23). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). All three lots were reviewed independently. Securitisations, look-through, the UK and US rule sets and any route or page remain (§8); the issue is #816. |
+| **Status** | *In progress* (2026-12-26). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12). Securitisations, look-through and any route or page remain (§8); the issue is #816. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -12,7 +12,7 @@ A trading desk is charged capital on its sensitivities. The rule is public, long
 
 ## 2. Scope of lot 1
 
-In: the sensitivities-based method (SBM) from **given** net sensitivities and curvature results; five risk classes; the three correlation scenarios; the rule sets `BASEL`, `EU` and `EU_RELIEF`.
+In: the sensitivities-based method (SBM) from **given** net sensitivities and curvature results; five risk classes; the three correlation scenarios; the rule sets `BASEL`, `EU` and `EU_RELIEF`, joined by `UK` and `US` (§12).
 
 Out, and refused by name (`risk_class_from_name`): credit spread risk of securitisations (`CSR_SEC_NON_CTP`, `CSR_SEC_CTP`), the default risk charge (`DRC`, MAR22) and the residual risk add-on (`RRAO`, MAR23), which are separate calculations (lot 3, §11). The result is therefore a part of the standardised approach, never the whole of it.
 
@@ -75,7 +75,7 @@ $K_b = \max(K_b^+, K_b^-)$, $S_b$ is the sum of the $CVR_k$ of the side chosen, 
 | Carbon | in bucket 3, 60 % | bucket 3a (EU ETS) 40 %, 3b 60 % |
 | Relief, 2027-01-01 to 2029-12-31 | none | requirement × 0.9; EU ETS tenors at 99 % / 99.1 %. The engine takes no date: `EU_RELIEF` returns the two bounds and the caller chooses |
 
-The UK and US texts are not implemented; each is a function returning a `RuleSet`.
+The UK and US texts are in §12.
 
 ## 5. Readings
 
@@ -165,7 +165,7 @@ What this does not show: the medium and low scenarios (not published), any sensi
 2. **Sensitivities from trades.** Delivered, §10.
 3. **Default risk charge of non-securitisations** (MAR22; Art. 325v to 325y) and **residual risk add-on** (MAR23; Art. 325u). Delivered, §11.
 4. **Securitisations**: the two sensitivity classes and their default risk, which need the banking book's securitisation framework first; look-through of indices and funds.
-5. **UK and US rule sets**, as data; then the route, the page and the audit event.
+5. **UK and US rule sets**, as data: delivered, §12. Then the route, the page and the audit event: to do.
 
 ## 9. Acceptance criteria
 
@@ -193,6 +193,13 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | Convention, inputs, our figures and the controls committed before the banks' charges are read | met: the commit "the protocol of the comparison" precedes the results |
 | Each charge in the banks' central half, 1 % beyond included, or with a cause | 23 of 34 as committed in advance, 24 of 35 after two corrections made on Q&As of the EBA once the charges were read; of the 11 others, 1015 has no verified cause |
 | What is not covered is refused by name | met: securitisations |
+
+| Lot 5, rule sets | |
+|---|---|
+| Every parameter has its paragraph, read in the official text | met (`frtb_sbm_rules.cpp`, §12) |
+| Independent second reading of the same texts, by an agent that saw neither the C++ nor the first reading | met: the two agree on every figure; the differences are of reading and are listed (§12) |
+| The figures of the other rule sets do not change | met: the tests of Basel and the CRR and the EBA's comparison pass unchanged |
+| A published figure to compare with | none exists for these two texts |
 
 ## 10. Lot 2: sensitivities from the trades
 
@@ -636,3 +643,61 @@ The portfolio more is 5510. The expected zeros are 56, of which ten have a figur
 ### Open
 
 - Securitisations, and the look-through of indices.
+
+## 12. Lot 5: the United Kingdom and the United States
+
+### Texts
+
+| | `UK` | `US` |
+|---|---|---|
+| Text | PRA Rulebook: CRR Firms: (CRR) Instrument 2026, PRA2026/1, [appendix 1 of PS1/26](https://www.bankofengland.co.uk/-/media/boe/files/prudential-regulation/policy-statement/2026/january/ps126app1.pdf), 14 January 2026: Market Risk: Advanced Standardised Approach (CRR) Part, Art. 325c to 325ay, and Internal Model Approach (CRR) Part, Art. 325bd(8) | [Final rule](https://www.occ.treas.gov/news-issuances/news-releases/2026/nr-ia-2026-112a.pdf) of the OCC, the Federal Reserve and the FDIC, 10 December 2026 (OCC Bulletin 2026-63): common rule, §§ .202 and .206 to .211, pages 1179 to 1246 |
+| In force | 1 January 2027 | 1 January 2028; a bank may delay the revised market risk requirements by six months |
+| Status of the text read | the instrument as made; its risk weights and correlations are those of the [consolidated Rulebook](https://www.prarulebook.co.uk/pra-rules/market-risk-advanced-standardised-approach-crr/01-01-2027) at 1 January 2027 | the agencies' release. **Not found in the Federal Register** up to its issue of 28 December 2026: to be compared with the published version when it appears |
+
+The scope is that of the other rule sets: the sensitivities-based method, the default risk of non-securitisations and the residual risk add-on. In the US the measure for market risk has other components, which are not here.
+
+### What differs from Basel
+
+Everything not in this table is the same figure, read in the text.
+
+| | `UK` | `US` |
+|---|---|---|
+| Tenor correlations of rates | the formula, not the rounded table (Art. 325af(2)) | the table (§ .209(b)(1)(v)(B)) |
+| Rates divided by √2 | mandatory; the seven currencies and the domestic one (Art. 325ae(3)) | at the bank's discretion, taken; the seven only: **the reporting currency is not one of them by itself** (§ .209(b)(1)(iv)) |
+| FX pairs divided by √2 | mandatory; the twenty (Art. 325av(4)) | at the bank's discretion, taken; the twenty **without the rouble** (§ .209(b)(7)(ii)) |
+| Curvature of rates | one factor per currency (Art. 325l(8), (9)) | **one per curve**, 99.8 % between two (§§ .208(b)(3), .209(d)(3)(i)), or one per currency by election (§ .209(d)(1)): `name` present or absent |
+| Credit buckets | Basel's 18; the UK government in bucket 1 whatever its rating (Art. 325ah(1)) | **20**: speculative grade sovereigns 3 % (9), sub-speculative 7 % (17); covered bonds 1.5 % (8), under investment grade 2.5 % (16); other 18, indices 19 and 20 (§ .209(b)(2)(ii)) |
+| Rating factor | not limited to buckets 1 to 15 (Art. 325aj), reading 1 | buckets 1 to 17; speculative and sub-speculative grade are one category (§ .209(b)(2)(iv)(A)) |
+| Commodities | bucket 3 split: 3a electricity, 3b carbon trading, 60 % and 40 % each, 20 % between them (Art. 325as, 325at(3)) | bucket 3 is carbon alone; **electricity in bucket 6 with gas**, 45 % and 65 %; bucket 12, indices, 30 % and 50 % (§ .209(b)(6)) |
+| Default risk weights | Basel's (Art. 325y(1)) | **by bucket and quality**: investment grade 0.6 % (non-US sovereigns), 2.1 % (public sector entities and government-sponsored enterprises), 4.1 % (corporates); speculative 22 %; sub-speculative 50 %; defaulted 100 %, a bucket of its own (§ .210(b)(3)) |
+| Loss given default | Basel's (Art. 325w(3), (4)) | also 50 % for senior debt of a US public sector entity, 25 % for debt of a GSE guaranteed by GSEs, 100 % once defaulted (§ .210(b)(1)(iv)) |
+| Weight of 0 % | as the standardised approach to credit risk (Art. 325y(2)) | sovereigns only (§ .210(b)(3)(iv)) |
+| Maturity choices | equity derivatives at three months (Art. 325x(4)) | a share, or a bond that can be delivered, at the maturity of the derivative it hedges (§ .210(a)(2)(iii)(A)) |
+| Residual risks, exempt | as Basel (Art. 325u(4), (4a)) | also options without path-dependent pay-off **or** with two underlyings or fewer (§ .211(b)(1)(iii); the "or" is confirmed on page 542): `simple_option` |
+
+Three things had to become data for this: whether the reporting currency is liquid, the correlation of two curves for curvature, and the default risk weights by bucket. The engine still branches on no jurisdiction.
+
+### Readings
+
+1. **The rating factor and the index buckets, UK.** Art. 325aj gives 50 % unless both buckets have "the same rating category (either investment grade, non-investment grade or unrated)", with no limit to buckets 1 to 15. Taken: bucket 17 is investment grade and 18 is not, as their definitions say, hence 37.5 % between them. As reading 4 of §5 for the CRR.
+2. **Vega of inflation and of the basis, UK.** Art. 325l(7) lists the volatilities of risk-free rates only, as the CRR. Taken: charged, as reading 2 of §5. The second reader's default was no charge.
+3. **Several inflation curves, US.** § .208(b)(1)(ii)(A) aggregates "all" of a currency by a sum; § .209(b)(1)(v)(D) gives 99.9 % between two curves. Taken: two factors, the second being void otherwise. As reading 11 of §5.
+4. **Vega and curvature of the index buckets, US.** §§ .209(c)(3)(ii)(B) and (d)(3)(ii) take the correlation of two names from the paragraph of buckets 1 to 17, 35 %, and not from that of buckets 19 and 20, 80 %. Taken: 80 %, the delta correlation of the bucket. It is higher for a directional book and lower for a hedged one.
+5. **Equity derivatives, US.** § .210(a)(2)(iii)(A)(2) lets a bank "consider any difference in maturity between long and short positions to be 3 months": a cap on the gap between two hedging derivatives (page 604), not a maturity of three months. It needs to know which hedges which. Not implemented; the option of the other texts is refused, which leaves the full gap.
+6. **Future realised volatility, US.** § .202 defines an exotic exposure as one in no risk class of the sensitivities-based method "or not captured" by default risk, and names longevity, weather and natural disasters. The preamble (page 546) says that products depending on *implied* volatility are not exotic and is silent on realised volatility. Taken: exotic, 1 %, the more prudent. The second reader took 0.1 %.
+7. **A bond's hedged maturity, US.** Accepted on the caller's word that the bond can be delivered into the derivative; the engine does not check it.
+8. **An issuer class goes with senior debt, US.** § .210(b)(1)(iv)(D) and (E) name the issuer and not the rank; non-senior debt stays at the 100 % of (A), the more prudent.
+
+### The caller's, US
+
+Leave out of the default risk charge the exposures to the United States, to the supranational entities and to the development banks named in § .210(a)(1)(i); give one name to the Uniform Mortgage-Backed Securities of two issuers, which the rule lets offset (§ .210(b)(2)); decide the exclusions of § .211(b)(2)(ii) to (vi); set `zero_weight` only when the conditions of § .210(b)(3)(iv) hold, a weight between zero and the table's being out of reach. `frtb_trade_sensitivities` moves every curve of a currency together, which is the election of § .209(d)(1).
+
+### Independent check
+
+The parameters were read a second time by a separate agent, given the two texts, the earlier reference files and a list of field names, without the C++ or the first reading. It extended `frtb_reference.py` and `frtb_drc_reference.py`. What this list told it: the bucket names, that a covered bond may have a better weight, that rate curves may be separate curvature factors, and that the US has two more loss classes and an exclusion of simple options; not the figures.
+
+The two implementations agreed at the first run. On 8,000 random portfolios (4,000 per text) and 226,272 class charges of the sensitivities-based method the worst difference is $1.4\cdot10^{-15}$ of the gross size; on 8,000 of default risk, $1.2\cdot10^{-15}$; on the residual risks, every pair of risks with every exemption. The comparison aligns the second reader on readings 2 and 6. Half of the portfolios report in Swiss francs, on neither list of liquid rates.
+
+This proves that the figures are those of the texts, not that the readings are the supervisors': no bank's charge under either text is published.
+
+**Planted faults.** 33 single faults in the parameters of the two rule sets, with the C++ tests alone: 30 were caught. The three others, a tenor correlation of the US commodity indices, the refusal of the vega option and a date, are covered by the Python tests, and the first by a C++ test since.

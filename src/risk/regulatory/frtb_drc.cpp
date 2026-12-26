@@ -42,7 +42,8 @@ namespace quantModeling::frtb
                   x.instrument == I::Equity ? "maturity of its own: DefaultOptions has the choice" : "maturity");
             if (x.maturity < 0.0 || x.hedged_maturity < 0.0)
                 refuse(x, "a maturity is negative");
-            check(x, x.instrument == I::Equity && !std::isnan(x.hedged_maturity), x.hedged_maturity,
+            check(x, (x.instrument == I::Equity || x.instrument == I::Bond) && !std::isnan(x.hedged_maturity),
+                  x.hedged_maturity,
                   "maturity of a hedged derivative");
             if (is_equity(x.instrument) != (x.seniority == Seniority::Equity) && x.instrument != I::Unlinked)
                 refuse(x, "the seniority EQUITY goes with a share or an equity derivative, and only with them");
@@ -59,30 +60,37 @@ namespace quantModeling::frtb
                 refuse(x, "a defaulted obligor has no weight of 0 %");
         }
 
-        /// The weight of a net jump-to-default (MAR22.24, MAR22.7; Art. 325y(1) and (2)).
+        /// The weight of a net jump-to-default (MAR22.24, MAR22.7; Art. 325y(1)
+        /// and (2); US § .210(b)(3)(ii) and (iv)).
         Real risk_weight(const RuleSet &rules, const DefaultExposure &x)
         {
-            const auto it = rules.default_risk.risk_weights.find(x.quality);
-            if (it == rules.default_risk.risk_weights.end())
-                refuse(x, "no credit quality '" + x.quality + "' in the rule set " + rules.name);
+            const auto bucket = rules.default_risk.risk_weights.find(x.bucket);
+            if (bucket == rules.default_risk.risk_weights.end())
+                refuse(x, std::string("no bucket ") + name(x.bucket) + " in the rule set " + rules.name);
+            const auto it = bucket->second.find(x.quality);
+            if (it == bucket->second.end())
+                refuse(x, "no credit quality '" + x.quality + "' in the bucket " + name(x.bucket) +
+                              " of the rule set " + rules.name);
+            if (x.zero_weight && rules.default_risk.zero_weight_for_sovereigns_only &&
+                x.bucket != DefaultBucket::Sovereign)
+                refuse(x, "the 0 % weight is for sovereigns only in the rule set " + rules.name);
             return x.zero_weight ? 0.0 : it->second;
         }
 
         /// The maturity that scales the exposure, before any floor.
         Time maturity(const DefaultExposure &x, const DefaultRules &rules, const DefaultOptions &options)
         {
-            if (x.instrument == DefaultInstrument::Equity)
+            if (!std::isnan(x.hedged_maturity)) // a share or a bond: validate()
             {
-                if (!std::isnan(x.hedged_maturity))
-                {
-                    if (!rules.equity_maturity_choices)
-                        refuse(x, "the maturity of the hedged derivative is a choice of Art. 495q");
-                    return x.hedged_maturity;
-                }
-                return options.shares_at_three_months ? rules.maturity_floor : 1.0;
+                if (!(x.instrument == DefaultInstrument::Equity ? rules.shares_may_follow_hedged
+                                                                : rules.bonds_may_follow_hedged))
+                    refuse(x, "the text does not offer the maturity of the hedged derivative");
+                return x.hedged_maturity;
             }
+            if (x.instrument == DefaultInstrument::Equity)
+                return options.shares_at_three_months ? rules.maturity_floor : 1.0;
             if (x.instrument == DefaultInstrument::EquityDerivative && options.equity_derivatives_at_three_months)
-                return rules.maturity_floor; // Art. 495q(b)
+                return rules.maturity_floor; // Art. 495q(b), UK Art. 325x(4)
             return x.maturity;
         }
 
@@ -100,6 +108,10 @@ namespace quantModeling::frtb
                 return "SOVEREIGN";
             case DefaultBucket::LocalGovernment:
                 return "LOCAL_GOVERNMENT";
+            case DefaultBucket::PseGse:
+                return "PSE_GSE";
+            case DefaultBucket::Defaulted:
+                return "DEFAULTED";
         }
         throw InvalidInput("FRTB: unknown default risk bucket");
     }
@@ -114,7 +126,7 @@ namespace quantModeling::frtb
                                "not implemented: its weights come from the banking book's securitisation framework; "
                                "leaving them out understates the requirement");
         throw InvalidInput("FRTB: unknown default risk bucket '" + wanted +
-                           "' (CORPORATE, SOVEREIGN or LOCAL_GOVERNMENT)");
+                           "' (CORPORATE, SOVEREIGN, LOCAL_GOVERNMENT; in the US PSE_GSE and DEFAULTED)");
     }
 
     Real loss_given_default(const RuleSet &rules, Seniority seniority)
@@ -122,10 +134,26 @@ namespace quantModeling::frtb
         return rules.default_risk.loss_given_default[static_cast<std::size_t>(seniority)];
     }
 
+    Real loss_given_default(const RuleSet &rules, const DefaultExposure &x)
+    {
+        const DefaultRules &r = rules.default_risk;
+        Real loss = loss_given_default(rules, x.seniority);
+        if (x.issuer != IssuerClass::Ordinary)
+        {
+            const auto it = r.issuer_loss_given_default.find(x.issuer);
+            if (it == r.issuer_loss_given_default.end())
+                refuse(x, "the rule set " + rules.name + " sets no issuer class apart");
+            if (x.seniority != Seniority::Senior)
+                refuse(x, "an issuer class goes with senior debt");
+            loss = it->second;
+        }
+        return x.quality == "DEFAULTED" ? r.defaulted_loss_given_default.value_or(loss) : loss;
+    }
+
     Real gross_jump_to_default(const RuleSet &rules, const DefaultExposure &x)
     {
         validate(x);
-        const Real lgd = loss_given_default(rules, x.seniority);
+        const Real lgd = loss_given_default(rules, x);
         Real direction = 0.0, jump = 0.0;
         switch (x.instrument)
         {
@@ -166,8 +194,9 @@ namespace quantModeling::frtb
                                  const DefaultOptions &options)
     {
         const DefaultRules &r = rules.default_risk;
-        if (options.equity_derivatives_at_three_months && !r.equity_maturity_choices)
-            throw InvalidInput("FRTB default risk: three months for equity derivatives is a choice of Art. 495q, not of " +
+        if (options.equity_derivatives_at_three_months && !r.equity_derivatives_may_be_at_floor)
+            throw InvalidInput("FRTB default risk: three months for equity derivatives is a choice of Art. 495q and of "
+                               "the UK's Art. 325x(4), not of " +
                                rules.name);
 
         struct Jump
@@ -188,7 +217,7 @@ namespace quantModeling::frtb
         {
             Real net = 0.0, weighted = 0.0;
         };
-        std::array<Sums, 3> longs, shorts;
+        std::array<Sums, default_buckets.size()> longs, shorts;
         for (auto &[obligor, jumps] : obligors)
         {
             // Offsetting: the short has the same or a lower seniority

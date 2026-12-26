@@ -11,7 +11,8 @@
 /**
  * @file frtb_drc.hpp
  * @brief The default risk charge of the FRTB standardised approach for
- *        non-securitisations (Basel MAR22.9 to 22.26; CRR Art. 325v to 325y),
+ *        non-securitisations (Basel MAR22.9 to 22.26; CRR and UK Art. 325v to
+ *        325y; US § .210(b)),
  *        from the values of the positions (blueprint/wp/37-frtb-sa.md, lot 3).
  *
  * Exposure by exposure, the gross jump-to-default is the loss (positive) or the
@@ -19,7 +20,7 @@
  * holds: LGD x notional + P&L (+ adjustment), floored at 0 for a long exposure
  * and capped at 0 for a short one. It is scaled by the maturity below a year.
  * Within an obligor a short offsets a long of the same or a higher seniority.
- * Then, in each of the three buckets,
+ * Then, in each bucket of the text,
  *
  *   HBR   = Σ long / (Σ long + Σ |short|),            not risk-weighted,
  *   DRC_b = max(Σ RW long - HBR Σ RW |short|, 0),
@@ -42,21 +43,16 @@
  *    when they can be closed out together at the first expiry with no exposure
  *    left: their net jump is zero (Art. 325x(5), MAR22.18 FAQ);
  *  - charge a fund that is not looked through as an unrated share in a call of
- *    its own: it neither offsets nor diversifies (MAR22.8).
+ *    its own: it neither offsets nor diversifies (MAR22.8);
+ *  - under the US text, leave out the exposures to the United States, to the
+ *    supranational entities and to the development banks it names
+ *    (§ .210(a)(1)(i)).
  */
 
 namespace quantModeling::frtb
 {
 
-    enum class DefaultBucket
-    {
-        Corporate,
-        Sovereign,
-        LocalGovernment,
-    };
-    inline constexpr std::array<DefaultBucket, 3> default_buckets{DefaultBucket::Corporate, DefaultBucket::Sovereign,
-                                                                  DefaultBucket::LocalGovernment};
-    /// "CORPORATE", "SOVEREIGN", "LOCAL_GOVERNMENT".
+    /// "CORPORATE", "SOVEREIGN", "LOCAL_GOVERNMENT", "PSE_GSE", "DEFAULTED".
     const char *name(DefaultBucket bucket);
     /// @throws InvalidInput on an unknown name; for a securitisation, the
     ///         message says why it is not covered.
@@ -89,11 +85,15 @@ namespace quantModeling::frtb
         std::string obligor;
         DefaultBucket bucket = DefaultBucket::Corporate;
         /// A category of DefaultRules::risk_weights: "AAA" to "CCC" under
-        /// Basel, "CQS1" to "CQS6" under the CRR, "UNRATED", "DEFAULTED".
+        /// Basel and in the UK, "CQS1" to "CQS6" under the CRR, "UNRATED",
+        /// "DEFAULTED"; in the US "INVESTMENT_GRADE", "SPECULATIVE",
+        /// "SUB_SPECULATIVE", and "DEFAULTED" in the bucket of that name.
         std::string quality;
         /// The 0 % weight of the credit risk rules applies: MAR22.7, at
-        /// national discretion; Art. 325y(2).
+        /// national discretion; Art. 325y(2); US § .210(b)(3)(iv), sovereigns.
         bool zero_weight = false;
+        /// Senior debt only, where the text has the class.
+        IssuerClass issuer = IssuerClass::Ordinary;
         Seniority seniority = Seniority::Senior;
         DefaultInstrument instrument = DefaultInstrument::Bond;
         /// Market value of the position for the bank, signed.
@@ -106,8 +106,10 @@ namespace quantModeling::frtb
         /// Years; of the derivative, not of its underlying (MAR22.17,
         /// Art. 325x(4)). None for a share.
         Time maturity = absent;
-        /// Share only, with DefaultOptions::shares_follow_hedged: the maturity
-        /// of the derivative it hedges (Art. 495q(a)).
+        /// Of a share, the maturity of the derivative it hedges (Art. 495q(a),
+        /// US § .210(a)(2)(iii)(A)(1)); of a bond, that of the derivative it
+        /// hedges and can be delivered into (US, (A)(2)). Refused where the text
+        /// does not offer it.
         Time hedged_maturity = absent;
     };
 
@@ -116,7 +118,9 @@ namespace quantModeling::frtb
     {
         /// Maturity of a share: a year or more, or three months (MAR22.16, Art. 325x(4)).
         bool shares_at_three_months = false;
-        /// Art. 495q(b), refused under the other texts.
+        /// Art. 495q(b), UK Art. 325x(4); refused under the other texts. The US
+        /// text caps the gap between two maturities instead, which this charge
+        /// does not implement (WP 37 §12).
         bool equity_derivatives_at_three_months = false;
     };
 
@@ -130,13 +134,16 @@ namespace quantModeling::frtb
 
     struct DefaultCharge
     {
-        std::array<DefaultBucketCharge, 3> buckets; ///< In the order of default_buckets.
+        /// In the order of default_buckets; empty where the text has no such bucket.
+        std::array<DefaultBucketCharge, default_buckets.size()> buckets;
         Real requirement = 0.0;
         const DefaultBucketCharge &of(DefaultBucket b) const { return buckets[static_cast<std::size_t>(b)]; }
     };
 
-    /// Loss given default (MAR22.12, Art. 325w(3) and (6)).
+    /// Loss given default (MAR22.12, Art. 325w(3) and (6), US § .210(b)(1)(iv)).
     Real loss_given_default(const RuleSet &rules, Seniority seniority);
+    /// The same with what the US text says of an issuer and of a default.
+    Real loss_given_default(const RuleSet &rules, const DefaultExposure &exposure);
     /// Gross jump-to-default before the scaling by the maturity: positive when
     /// the default costs, negative when it gains.
     Real gross_jump_to_default(const RuleSet &rules, const DefaultExposure &exposure);
@@ -145,7 +152,7 @@ namespace quantModeling::frtb
      * @brief Default risk charge of the non-securitisations of a portfolio.
      * @throws InvalidInput on an unknown quality, a seniority the instrument
      *         cannot have, a field missing or without a meaning, an obligor in
-     *         two buckets, a choice the text does not offer, or an amount that
+     *         two buckets, a bucket, an issuer class or a choice the text does not offer, or an amount that
      *         is not finite.
      */
     DefaultCharge default_charge(const RuleSet &rules, const std::vector<DefaultExposure> &exposures,
