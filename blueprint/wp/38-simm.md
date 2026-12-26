@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-22): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site still shows version 2.8+2512: changing the default is the maintainer's decision, section 7 says what it moves. Lot 2 (the back-test per netting set) is specified in section 6 and not started. What remains: issue #817 |
+| **Status** | *In progress* (2026-12-22): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site still shows version 2.8+2512: changing the default is the maintainer's decision, section 7 says what it moves. Lot 2 (the back-test per netting set): protocol written, waiting for the maintainer's approval; nothing counted on market data. What remains: issue #817 |
 | **Depends on** | WP 23 (§5.3, §14.10: SIMM of the rates of one currency, on every path; §14.11: the same on the card) |
 | **Unlocks** | an initial margin for netting sets with equity options, FX or two currencies, which the xVA page projects by regression today; the SIMM of a book against its own P&L (lot 2) |
 | **Reference** | ISDA SIMM Methodology, version 2.9+2606 (based on v2.9+2606.4, 07 October 2026), in force since 5 December 2026: <https://www.isda.org/a/ZYxiE/ISDA-SIMM_v2.92606_PUBLIC.pdf>. "§n" in this file is a paragraph of that document, except §1 to §8 of this file, written "section n" |
@@ -28,7 +28,7 @@ whole calculation first.
 | Delta, vega, curvature, concentration, the four product classes, section L of the methodology (add-ons and multipliers) | the same |
 | Parameters per version | `src/risk/simm_parameters/isda-simm-<version>.json`, `scripts/gen_simm_parameters.py`, `risk/simm_parameters.hpp` |
 | SIMM on every path, CPU and card, under the version named | `risk/simm_math.hpp`, `ExposureSimulationSettings::simm_version` |
-| Python | `qm.simm_margin(records, calculation_currency, version, side)`, `qm.simm_versions()` |
+| Python | `qm.simm_margin(records, calculation_currency, version, side)`, `qm.simm_versions()`; a fifth argument, `parameters`, takes the figures of a version the library does not hold (lot 2) |
 
 Out of lot 1: producing the sensitivities of equity, FX and credit trades (the
 input is a list of sensitivities); SIMM of these classes on every path; a page.
@@ -252,62 +252,66 @@ Acceptance:
    of the former engine and 80,000 random ones are the same bits on the CPU; the
    17 `GpuExposureTest` pass on the V100s, 2.9+2606 included.*
 
-**Lot 2: the back-test per netting set** (to do). What Article 14(3) of
-Delegated Regulation (EU) 2016/2251 requires and Article 24 of the EBA's final
-draft RTS on the authorisation of initial margin models (EBA/RTS/2026/09,
-14 December 2026) describes. The zones are in that RTS, not in the guidelines
-published the same day (EBA/GL/2026/11), which cover the application file. It
-is a final draft: not yet adopted, planned to apply from 1 January 2028 to the
-largest counterparties.
+**Lot 2: the back-test per netting set** (second version of the protocol written
+2026-12-22 after a referee's report, waiting for the maintainer; no overshooting
+counted on market data). What Article 14(3)
+of Delegated Regulation (EU) 2016/2251 requires and Article 24 of the EBA's final
+draft RTS on the authorisation of initial margin models (EBA/RTS/2026/09, 14
+December 2026) describes. It is a final draft: not yet adopted, planned to apply
+from 1 January 2028 to the largest counterparties.
 
-- **An overshooting** is a date where the loss of the netting set over the
-  margin period of risk exceeds the margin (Article 24(1)(f)(i)).
-- **Zones** (Article 24(1)(f)(ii)), by the probability $p$ that the observed
-  deviations are compatible with a model that meets the 99 % standard:
+The study is in the repository quant-research, `studies/simm-backtest`: the
+protocol (`protocol/protocol.md`, the one that binds), the books, the counting,
+their tests. The margin stays here. What the protocol fixes, in short:
 
-  | Zone | Probability |
-  |---|---|
-  | Green | $p \ge 5\,\%$ |
-  | Yellow | $0.01\,\% \le p < 5\,\%$ |
-  | Red | $p < 0.01\,\%$ |
-
-  The text does not say which probability. With $X \sim B(T, 1\,\%)$, taking
-  $p = P(X \ge n)$ puts 5 overshootings out of 250 in green and red at 11;
-  Basel's traffic light, $P(X > n)$, starts yellow at 5 and red at 10. The lot
-  computes both, shows the first, and says when they disagree.
-- **The dates overlap.** Ten-day moves taken daily are not 250 independent
-  draws, and the binomial then rejects a right model too often. The lot
-  measures the size of the test by simulation (the exposure engine draws
-  paths under a known law, whose true 99 % margin is known) and gives, beside
-  the daily count, the count on disjoint windows.
-- **Static and dynamic** (Article 24(2)): the margin of the end of the period
-  against every past move, or the margin of each date against its own. With
-  more than one test, a netting set takes the most severe zone (Article
-  24(1)(h)).
-- **Margin average shortfall** (Article 24(2)):
-  $MAS = \frac{100}{T} \sum_t \max(0, PL_t - IM)$, used to choose the netting
-  sets to look at (5 red, 3 yellow, 2 green), not to classify them.
-- **Counts expected and observed** per zone over the netting sets (Article
-  24(1)(f)(iii)).
-- **P&L**: full revaluation, by the methods of the end-of-day valuation
-  (Article 24(1)(d)); a Taylor approximation needs its second-order terms, and
-  is computed to say what it hides on short options.
-- Sensitivities: rates from the closed forms of WP 23, equity and FX options
-  from the pricers' greeks, as rows for `portfolio_margin`.
-- History: only the closes and curves already in the database; no new
-  collection before the lot has shown what it lacks.
+- **Netting sets.** Eleven, rebuilt every day: 2y and 10y swaps, a seasoned swap
+  book, a 2s10s steepener, a 2s5s10s butterfly, a dollar and euro book, a EUR/USD
+  forward, and on the S&P 500 a hedged straddle, a skew position, a calendar
+  spread and a book of twenty-five options. The hedged ones are where SIMM should do
+  badly: it nets equity vega across strikes and expiries (§10c), and the
+  butterfly rests on three correlations.
+- **Both sides of each.** The margin collected covers a rise in value to us, the
+  margin posted a fall. For the option books the two margins differ by the
+  curvature, so one side says nothing of the other: 22 back-tests.
+- **Change in value.** The same trades priced again ten business days
+  later, with the passage of time, no cash flow in the window.
+  The reading at a constant clock is given beside it.
+- **Zones** (Article 24(1)(f)(ii)), by the "probability that the observed
+  deviations are compatible with a model that fulfils regulatory requirements":
+  green from 5 %, red "lower than 0.01%". The text does not say which
+  probability, nor what to do with overlapping windows.
+- **The count is not binomial**: ten-day windows taken daily share nine days. The
+  main reading takes the law of the count from simulation, overlap included. The
+  binomial, which a supervisor may compute, and ten series of disjoint windows are
+  given beside it. Size and power of the three: section 8 of the protocol.
+- **The hypotheses have their own test**, on the means of blocks of 60 dates: the
+  count assumes a law for the days, and calls a right margin wrong too often when
+  volatility comes in clusters. The zones stay descriptive.
+- **The skew and the calendar are demonstrations**: SIMM gives them nearly no margin by
+  its formulas, so passing it proves nothing on the data.
+- **Version.** Eleven versions of SIMM were in force from December 2019 to
+  December 2026. The main reading takes the one of each date, whose calibration
+  ended before it; today's version on every date is in sample, and second.
+- **The older versions are not in this repository** (the maintainer's decision,
+  2026-12-22): their figures are transcribed in the private quant-research. The
+  calculation stays here: `simm_margin(..., parameters)` takes a version's figures
+  from the caller, in the layout of `src/risk/simm_parameters/`, with the checks of
+  `gen_simm_parameters.py`. A risk class left out of the file is refused if a row
+  asks for it. Given 2.9+2606 this way, the margins are the library's to the bit on
+  both sides (`api/tests/test_simm_margin.py`).
+- **Data**: what the database holds, 1,668 to 1,752 dates per book. Dollar swaps are
+  there since 2024-09-30 only: Treasury yields stand in for them, at the cost of
+  4 to 5 bp of standard deviation over ten days against moves of 11 to 15.
 
 Acceptance of lot 2:
 
-1. On paths drawn under a known law with the true 99 % margin, the share of
-   netting sets in each zone is that of the zones' probabilities on disjoint
-   windows, within the Monte Carlo error; the excess on overlapping windows is
-   given.
-2. A margin set at the 97 % quantile is found out, with the power of the test
-   given against $T$.
-3. MAS of a hand-made series equal to its definition.
-4. At least one real netting set per product class that has data, with its zone
-   under each reading and the dates of its overshootings.
+1. The study's tests on series whose true margin is known, and on a market
+   where SIMM is exactly right, from quotes to count. *Done (its `tests/`).*
+2. The protocol approved by the maintainer and frozen by a tag.
+3. The rates, equity and FX parts of the eleven versions transcribed in the study, each
+   read twice from the PDF and compared cell by cell.
+4. The eleven books, both sides, every reading, with the dates of the
+   overshootings, and every specification tried in the study's list.
 
 ## 7. What moving the default to 2.9+2606 changes on the site
 
