@@ -170,7 +170,10 @@ def label(spec: ScriptSpec) -> str:
     who = spec.underlying or (
         "USD SOFR" if spec.curve == "sofr" else f"{spec.currency} curve"
     )
-    return f"{who} {spec.title or spec.product} {spec.expiry.isoformat()}"
+    until = spec.expiry
+    if spec.product in product_templates.SWAPTIONS:
+        until = last_exercise_date(spec)
+    return f"{who} {spec.title or spec.product} {until.isoformat()}"
 
 
 # ── Seasoning (rates scripts) ────────────────────────────────────────────────
@@ -609,6 +612,19 @@ def exercise_date(spec: ScriptSpec) -> date:
     return max(d for d in event_dates(spec.script, spec.start) if d < first_paid)
 
 
+def last_exercise_date(spec: ScriptSpec) -> date:
+    """The last date a library swaption can be exercised, which names it.
+    `expiry` is that date only for one booked in cash before #809: since, it
+    is the last payment of the swap."""
+    if spec.product == "bermudan-swaption":
+        # exercisable on every reset, the last one being the payment before
+        # the swap's end
+        paid = _curve_dates(spec.script)
+        if len(paid) > 1:
+            return paid[-2]
+    return exercise_date(spec)
+
+
 def cash_settled(spec: ScriptSpec) -> bool:
     """A library swaption booked before #809: its script pays the swap's
     value at the exercise and has no event on the swap's last payment."""
@@ -773,6 +789,7 @@ __all__ = [
     "struck_option",
     "to_term_sheet",
     "label",
+    "last_exercise_date",
     "mark",
     "season",
 ]

@@ -234,6 +234,19 @@ def test_a_european_past_its_exercise_is_the_swap_it_entered_or_nothing(sofr, si
     assert kept == pytest.approx(coupon, rel=1e-6)
 
 
+@pytest.mark.parametrize("product", ["european-swaption", "bermudan-swaption"])
+def test_a_swaption_is_named_by_its_last_exercise(product):
+    # not by the last payment of its swap (#809), and as when booked in cash
+    start = date(2026, 3, 2)
+    spec = ps.book(product, {"strike": 0.04}, start)
+    cash = product_templates.render(product, {"strike": 0.04}, start, 0)
+    last = ps.event_dates(cash, start)[-1]
+    assert last < spec.expiry
+    assert ps.label(spec).endswith(last.isoformat())
+    old = spec.model_copy(update={"script": cash, "expiry": last})
+    assert ps.cash_settled(old) and ps.label(old).endswith(last.isoformat())
+
+
 def test_a_bermudan_is_not_exercised_by_its_past_dates(sofr):
     # in the money on its first dates, unused: no coupon, only the dates left
     spec = ps.book("bermudan-swaption", {"strike": 0.03}, date(2024, 1, 8))
