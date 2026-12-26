@@ -24,6 +24,10 @@ namespace quantModeling
         /// Scouting iterations per start, and starts kept to convergence.
         constexpr std::size_t kScoutIterations = 10;
         constexpr std::size_t kFinalists = 2;
+        /// Iterations each polish may use, however many the search took (#862):
+        /// from a search stopped at its cap, 5 to 10 reach the exact route's
+        /// optimum, by its tolerance (WP 34 "§ #862").
+        constexpr std::size_t kPolishIterations = 20;
         /// The exact route's polish ends when every quote's gap between the
         /// exact route and the stand-in is the one predicted to within this,
         /// in vol: 0.001 bp.
@@ -504,9 +508,10 @@ namespace quantModeling
                 // time those of every stage.
                 const calibration::CalibrationReport searched = result.report;
                 calibration::LevenbergMarquardtSettings rest = settings;
-                rest.max_iterations = std::max<std::size_t>(
-                    1, settings.max_iterations > searched.iterations ? settings.max_iterations - searched.iterations
-                                                                     : 1);
+                // What the search left of the budget, and enough to finish
+                // when it left less (#862).
+                const std::size_t left = settings.max_iterations - std::min(settings.max_iterations, searched.iterations);
+                rest.max_iterations = std::max(left, std::min(settings.max_iterations, kPolishIterations));
                 // One start: the CPUs go to the Jacobian's five columns.
                 rest.jacobian_threads = std::min<std::size_t>(objective.num_params(), multi.threads);
                 const bool on_the_gap = polish->exact_route() && previous != nullptr &&

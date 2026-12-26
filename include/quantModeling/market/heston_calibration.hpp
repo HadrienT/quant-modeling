@@ -168,6 +168,9 @@ namespace quantModeling
      * until the gap is the one predicted: the
      * exact route prices every quote of the result. With H1Linear it stops at the
      * stand-in. The report's iterations and wall time cover every stage.
+     * settings.max_iterations bounds the search; each polish gets what is left
+     * of it, and never under 20 iterations (or max_iterations if smaller), so
+     * the total can pass max_iterations (#862).
      *
      * Throws InvalidInput where no start could be left, for want of a price
      * next to it: the parameters would be a guess, not a fit (#829).
