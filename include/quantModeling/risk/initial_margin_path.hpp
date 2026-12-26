@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/platform.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/utils/bucketed_table.hpp"
 
 #include <cmath>
 #include <vector>
@@ -28,7 +29,8 @@ namespace quantModeling
      */
 
     /// The fitted model, flattened. DynamicInitialMargin::table() fills it.
-    struct InitialMarginTable
+    /// Its regressions are BucketTable's arrays.
+    struct InitialMarginTable : BucketTable
     {
         /// Per reporting date: its index on the grid, that of its lagged
         /// date (-1: today), the first bucket and the bucket count of the
@@ -37,13 +39,6 @@ namespace quantModeling
         std::vector<int> date, lagged;
         std::vector<int> mean_first, mean_buckets, variance_first, variance_buckets;
         std::vector<Real> average_variance;
-        /// Per bucket: its upper edge (the last one's is never read), the
-        /// standardisation of the value, its degree and its terms.
-        std::vector<Real> edge, center, scale;
-        std::vector<int> degree, term_first, terms;
-        /// Per term: the power of z and its coefficient.
-        std::vector<int> power;
-        std::vector<Real> beta;
         /// The scaled margin in place today, the scaling and the quantile q.
         Real today = 0.0;
         Real scaling = 1.0;
@@ -87,34 +82,6 @@ namespace quantModeling
                 t.today,
                 t.scaling,
                 t.quantile};
-    }
-
-    /// Regression by buckets at `v`: the first bucket whose edge is above
-    /// v (std::upper_bound's), then its polynomial; no bucket predicts 0.
-    QM_HOST_DEVICE inline Real bucketed_value(const InitialMarginView &m, int first, int buckets, Real v)
-    {
-        if (buckets == 0)
-            return 0.0;
-        int b = first;
-        while (b < first + buckets - 1 && !(v < m.edge[b]))
-            ++b;
-        const int count = m.terms[b];
-        if (count == 0)
-            return 0.0;
-        // The powers of z, then one product per term, as
-        // PolynomialRegression does (its products by 1.0 are exact).
-        Real power[8];
-        const Real z = (v - m.center[b]) / m.scale[b];
-        power[0] = 1.0;
-        for (int d = 1; d <= m.degree[b]; ++d)
-            power[d] = power[d - 1] * z;
-        Real value = 0.0;
-        for (int t = 0; t < count; ++t)
-        {
-            const int at = m.term_first[b] + t;
-            value = value + m.beta[at] * power[m.power[at]];
-        }
-        return value;
     }
 
     /// The margin in place at reporting date r of a path whose netting set

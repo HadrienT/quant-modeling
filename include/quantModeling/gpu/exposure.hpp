@@ -7,7 +7,9 @@
 #include "quantModeling/core/platform.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
+#include "quantModeling/engines/xva/simm_program.hpp"
 #include "quantModeling/gpu/device.hpp"
+#include "quantModeling/risk/capital_path.hpp"
 #include "quantModeling/risk/collateral_path.hpp"
 #include "quantModeling/risk/initial_margin_path.hpp"
 #include "quantModeling/utils/accumulators.hpp"
@@ -63,6 +65,12 @@ namespace quantModeling::gpu
         std::vector<Real *> values;
         /// One per trade, or empty when the cash flows are not wanted.
         std::vector<Real *> cashflows;
+        /// Lot G5: the SIMM of the trades taken together, per path and date,
+        /// or null; it needs the bonds' maturities and the parameters. A
+        /// sensitivity that is not finite gives a margin that is not.
+        Real *simm = nullptr;
+        const xva::SimmMaturities *simm_maturities = nullptr;
+        simm::MarginTable simm_table = {};
     };
 
     /// Fills the cube. @return how many devices ran.
@@ -120,6 +128,9 @@ namespace quantModeling::gpu
          * and DVA). Empty for zeros.
          */
         std::vector<Real> positive_weights, negative_weights;
+        /// Weights u_r of a second sum over the positive parts, Σ_r u_r D
+        /// max(V, 0) (the unilateral CVA). Empty for zeros.
+        std::vector<Real> unilateral_weights;
         /**
          * @brief Keep the distribution (lot G3, blueprint/wp/23-xva.md §20):
          *        every path's value V and discount weight at every reporting
@@ -215,6 +226,30 @@ namespace quantModeling::gpu
         /// Per date of the grid: its time and the market survival S_C(t_i).
         std::vector<Real> times, survival_target;
         std::vector<Real> wrong_way_positive_weights, wrong_way_negative_weights;
+        /**
+         * @brief How many batches of consecutive paths to sum the positive
+         *        parts over, date by date (error_batches(); 0 for none): what
+         *        the errors of the figures that are not averages over paths
+         *        are read from -- EPE, Effective EPE, and the capital of the
+         *        internal models method. Batch b is [b s, (b + 1) s), s =
+         *        paths / batches, the last one up to the end.
+         */
+        std::size_t batches = 0;
+        /**
+         * @brief SA-CCR capital (#281 step 6, blueprint/wp/23-xva.md §20): on
+         *        each path the EAD of V - C, the initial margin of the path
+         *        (`dynamic_margin`) lowering it and counting as NICA, one
+         *        date of the table per reporting date. `capital_weights` k_r
+         *        are those of the per-path sum Σ_r k_r D EAD -- with the
+         *        capital per unit of EAD times running_cost_weights() at the
+         *        cost of capital, the path's KVA.
+         */
+        bool capital = false;
+        CapitalPathTable capital_table;
+        std::vector<Real> capital_weights;
+        /// Per option read on the path: its trade in the program, and the
+        /// grid date P decides the exercise at (-1 when none is needed).
+        std::vector<int> capital_option_trade, capital_exercise_date;
     };
 
     /// One device's paths at one date, sorted by value.
@@ -230,7 +265,8 @@ namespace quantModeling::gpu
         std::vector<std::vector<SortedExposures>> sorted;
         /// Per reporting date: statistics of D max(V, 0), D min(V, 0), D V.
         std::vector<ExposureDateStats> dates;
-        /// `positive` and `negative`: the two weighted sums; `value` unused.
+        /// `positive` and `negative`: the two weighted sums; `value`: the
+        /// sum of `unilateral_weights`.
         ExposureDateStats weighted;
         /// With NettingSetGpuRequest::contributions, 2K: at 2j the weighted
         /// sums of trade j alone; at 2j + 1 the netting set's minus those of
@@ -267,6 +303,12 @@ namespace quantModeling::gpu
         std::vector<ExposureDateStats> wrong_way_euler;
         /// a_i of the netting set on the grid; empty when b = 0.
         std::vector<Real> wrong_way_a;
+        /// With `batches`: [batch][reporting date], the sums of D max(V, 0).
+        std::vector<std::vector<Real>> batch_positive;
+        /// With `capital`, per reporting date: `positive` holds D EAD; and
+        /// per batch the sum of the paths' capital sums.
+        std::vector<ExposureDateStats> capital_dates;
+        std::vector<Real> batch_capital;
         int gpus = 0;
     };
 

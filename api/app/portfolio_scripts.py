@@ -17,6 +17,11 @@ them.
   booked as a closing trade). A rates script reads no stock: its past events
   that read the curve (df(), fwdRate()) or decide an exercise are taken out
   of the script, their term assignments kept (`season`).
+- *A library swaption is physically settled* (issue #809): booked, it is
+  the script that enters the swap at the exercise
+  (product_templates.physically_settled). Past its exercise date a European
+  is the swap entered where it was worth more than nothing on that date's
+  curve, and nothing otherwise.
 - *Flows already paid stay in the mark.* The ledger has no cash account: a
   product that has paid a coupon would otherwise show the coupon as a loss.
   The mark is the value of what is left **plus what was paid since the
@@ -121,6 +126,8 @@ def book(
         )
     if end is None and observation_frequency is None:
         script = product_templates.render(product, terms, trade_date, lead_days=0)
+        if product in product_templates.SWAPTIONS:
+            script = product_templates.physically_settled(product, script)
     else:
         if t.market == "rates":
             raise BookingError(f"'{t.title}' is a rates product: it takes no end date")
@@ -182,34 +189,69 @@ def _blocks(script: str) -> List[Tuple[str, List[str]]]:
     return out
 
 
-#: A top-level assignment of an event: `name = expression`.
-_ASSIGN = re.compile(r"^    (\w+) = (.+?)\s*$")
+#: An assignment, top-level or in an `if`: `name = expression`.
+_ASSIGN = re.compile(r"^\s+(\w+) = (.+?)\s*$")
 
 #: fix(when, script): the value a one-event script dated `when` pays, read
 #: on the curve of `when` (curve_fixer).
 Fixer = Callable[[date, str], float]
 
 
+def _constants(body: List[str]) -> List[str]:
+    """The term assignments of an event: `name = number` outside any `if`,
+    of a name the event does not assign again."""
+    names = [m[1] for m in map(_ASSIGN.match, body) if m]
+    out: List[str] = []
+    depth = 0
+    for b in body:
+        word = b.split()[0].lower()
+        if word == "endif":
+            depth -= 1
+        m = _CONSTANT.match(b)
+        if m and depth == 0 and names.count(b.split()[0]) == 1:
+            out.append(b)
+        if word == "if":
+            depth += 1
+    return out
+
+
+def _not_exercised(body: List[str]) -> List[str]:
+    """A past event with its right not used: every exercise() / call()
+    condition false (an exercise is booked as a closing trade)."""
+    out = []
+    for b in body:
+        while m := re.search(r"\b(?:exercise|call)\(", b):
+            depth, end = 1, m.end()
+            while depth:
+                depth += {"(": 1, ")": -1}.get(b[end], 0)
+                end += 1
+            b = b[: m.start()] + "1 < 0" + b[end:]
+        out.append(b)
+    return out
+
+
 def _fixed_state(
     header: str, body: List[str], constants: List[str], fix: Optional[Fixer]
 ) -> List[str]:
-    """The assignments of a past event that read the curve -- a floating
-    rate fixed at its reset -- as literals, each read on the curve of the
-    event's own date: the state the events after it read."""
+    """What a past event that reads the curve assigned -- a floating rate
+    fixed at its reset, the swap a European swaption entered -- as literals,
+    each read on the curve of the event's own date: the state the events
+    after it read."""
+    terms = _constants(body)
+    known = {b.split()[0] for b in terms}
+    names = dict.fromkeys(m[1] for m in map(_ASSIGN.match, body) if m)
+    run = [b for b in body if not b.lstrip().startswith("pays ")]
     out: List[str] = []
-    for b in body:
-        m = _ASSIGN.match(b)
-        if m is None or _CONSTANT.match(b) or not _READS_CURVE.search(b):
-            continue
-        if "exercise(" in b or "call(" in b:
+    for name in names:
+        if name in known:
             continue
         if fix is None:
             raise ValueError(
-                f"the past event of {header} fixes '{m[1]}' on the curve: seasoning "
+                f"the past event of {header} fixes '{name}' on the curve: seasoning "
                 "it needs the curve of that date"
             )
-        probe = "\n".join([header] + constants + out + [f"    pays {m[2]}"]) + "\n"
-        out.append(f"    {m[1]} = {fix(date.fromisoformat(header), probe)!r}")
+        probe = "\n".join([header] + constants + run + [f"    pays {name}"]) + "\n"
+        out.append(f"    {name} = {fix(date.fromisoformat(header), probe)!r}")
     return out
 
 
@@ -231,7 +273,8 @@ def season(
         dated = _ISO.match(header) is not None
         past = dated and date.fromisoformat(header) <= d
         if past and any(_READS_CURVE.search(b) for b in body):
-            consts = [b for b in body if _CONSTANT.match(b)]
+            body = _not_exercised(body)
+            consts = _constants(body)
             if any("pays" in b for b in body):
                 paid.append(
                     (
@@ -239,7 +282,7 @@ def season(
                         "\n".join([header] + constants + body) + "\n",
                     )
                 )
-            consts += _fixed_state(header, body, constants + consts, fix)
+            consts += _fixed_state(header, body, constants, fix)
             if consts:
                 kept.append("\n".join([header] + consts))
             constants += consts
@@ -252,7 +295,7 @@ def season(
                     "a past schedule() that reads the curve cannot be seasoned"
                 )
         kept.append("\n".join([header] + body))
-        constants += [b for b in body if _CONSTANT.match(b)]
+        constants += _constants(body)
     return "\n\n".join(kept) + "\n", paid
 
 
@@ -267,7 +310,7 @@ def for_exposure(script: str, d: date, fix: Optional[Fixer] = None) -> Optional[
     for header, body in _blocks(script):
         dated = _ISO.match(header) is not None
         if dated and date.fromisoformat(header) <= d:
-            head += [b for b in body if _CONSTANT.match(b)]
+            head += _constants(body)
             continue
         if not dated:
             raise ValueError(
@@ -470,14 +513,16 @@ def _mark_rates(spec: ScriptSpec, d: date, md: Any) -> Mark:
     }
     paid = sum(_paid_amount(spec, when, ev, md) for when, ev in taken_out)
     std_error: Optional[float] = None
-    if spec.product == "european-swaption":
+    european = spec.product == "european-swaption"
+    if european and d < exercise_date(spec):
         value, engine = (
             _swaption_closed_form(spec, d, times, dfs, a, sigma),
             "closed form",
         )
         paid_replay = 0.0
     else:
-        linear = spec.product in LINEAR_RATES
+        # a European past its exercise is the swap it entered, or nothing
+        linear = european or spec.product in LINEAR_RATES
         res = _hw_price(
             script,
             d,
@@ -547,19 +592,39 @@ def _mark_rates(spec: ScriptSpec, d: date, md: Any) -> Mark:
     )
 
 
+def _curve_dates(script: str) -> List[date]:
+    """The payment dates of a library swap or swaption: those its df() read."""
+    return sorted(
+        {
+            date.fromisoformat(x)
+            for x in re.findall(r"df\((\d{4}-\d{2}-\d{2})\)", script)
+        }
+    )
+
+
+def exercise_date(spec: ScriptSpec) -> date:
+    """The (first) exercise date of a library swaption: the last event
+    before the first payment of its swap."""
+    first_paid = _curve_dates(spec.script)[0]
+    return max(d for d in event_dates(spec.script, spec.start) if d < first_paid)
+
+
+def cash_settled(spec: ScriptSpec) -> bool:
+    """A library swaption booked before #809: its script pays the swap's
+    value at the exercise and has no event on the swap's last payment."""
+    return (
+        spec.product in product_templates.SWAPTIONS
+        and _curve_dates(spec.script)[-1] > spec.expiry
+    )
+
+
 def _swaption_closed_form(
     spec: ScriptSpec, d: date, times, dfs, a: float, sigma: float
 ) -> float:
     """Hull-White's closed form on the script's own dates (the oracle of its
     Monte-Carlo, pricing_service._price_sofr_closed_form)."""
-    dates = event_dates(spec.script, spec.start)
-    expiry = dates[-1]
-    paid = sorted(
-        {
-            date.fromisoformat(x)
-            for x in re.findall(r"df\((\d{4}-\d{2}-\d{2})\)", spec.script)
-        }
-    )
+    expiry = exercise_date(spec)
+    paid = _curve_dates(spec.script)
     probe = "".join(f"{x.isoformat()}\n    x = 0\n" for x in [expiry] + paid)
     t = [e["t"] for e in qm.validate_script(probe, d.isoformat())["events"]]
     periods = [(s, e, e - s) for s, e in zip(t[:-1], t[1:])]
@@ -699,7 +764,9 @@ def to_term_sheet(
 __all__ = [
     "BookingError",
     "book",
+    "cash_settled",
     "event_dates",
+    "exercise_date",
     "curve_fixer",
     "for_exposure",
     "not_converted",

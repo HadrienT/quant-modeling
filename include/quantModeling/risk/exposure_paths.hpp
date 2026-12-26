@@ -105,6 +105,9 @@ namespace quantModeling
         std::vector<Real> simm;
         /// The same today, with its three parts.
         simm::Margin simm_today;
+        /// The version of the methodology both were computed under; empty
+        /// when no SIMM was asked for.
+        std::string simm_version;
 
         /// Where the paths were valued: "cpu" or "gpu" (lot X7).
         std::string device = "cpu";

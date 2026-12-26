@@ -158,6 +158,54 @@ namespace quantModeling
             }
         }
 
+        /// ln S(t) = ln S0 + drift(t) + sigma W(t), W(t) = y t / sqrt(T) +
+        /// its bridge: affine in y, with a slope no path changes.
+        bool prepare_affine_log_spot() override
+        {
+            using std::log;
+            affine_ = {};
+            Time last = 0.0;
+            for (const Step &st : steps_)
+                if (st.draws)
+                    last = st.t;
+            if (!(last > 0.0))
+                return false;
+            T sum = log(s0_);
+            Time t_prev = 0.0;
+            for (const Step &st : steps_)
+            {
+                const Time t = st.draws ? st.t : 0.0;
+                if (st.draws)
+                    sum = sum + st.drift;
+                affine_.log_mean.push_back(sum);
+                affine_.share.push_back(t / std::sqrt(last));
+                affine_.slope.push_back(T(sigma_ * affine_.share.back()));
+                affine_.sqrt_dt.push_back(st.draws ? std::sqrt(st.t - t_prev) : 0.0);
+                t_prev = st.t;
+            }
+            affine_.sqrt_horizon = std::sqrt(last);
+            return true;
+        }
+        void affine_log_spot(std::span<const double> gaussians, std::span<T> log_spot, std::span<T> slope,
+                             double &y) const override
+        {
+            const std::size_t n = steps_.size();
+            double w = 0.0;
+            std::size_t g = 0;
+            for (std::size_t i = 0; i < n; ++i)
+                if (steps_[i].draws)
+                    w += affine_.sqrt_dt[i] * gaussians[g++];
+            y = w / affine_.sqrt_horizon;
+            w = 0.0, g = 0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                if (steps_[i].draws)
+                    w += affine_.sqrt_dt[i] * gaussians[g++];
+                log_spot[i] = affine_.log_mean[i] + sigma_ * (w - y * affine_.share[i]);
+                slope[i] = affine_.slope[i];
+            }
+        }
+
         const TimeLine &sim_timeline() const override { return timeline_; }
         std::size_t sim_dim() const override { return sim_dim_; }
 
@@ -326,6 +374,16 @@ namespace quantModeling
             T vol_sqrt_dt{};
         };
 
+        /// prepare_affine_log_spot()'s, for the init() before it (#747), per
+        /// step. Not copied: a clone prepares its own.
+        struct AffineLogSpot
+        {
+            std::vector<T> log_mean; ///< ln S0 + the drifts so far
+            std::vector<T> slope;    ///< sigma t / sqrt(T)
+            std::vector<double> share, sqrt_dt;
+            double sqrt_horizon = 0.0;
+        };
+
         void set_param_pointers()
         {
             params_ = {&s0_, &r_, &q_, &sigma_};
@@ -351,6 +409,7 @@ namespace quantModeling
         std::vector<SampleDef> defline_;
         std::vector<Step> steps_;
         std::size_t sim_dim_ = 0;
+        AffineLogSpot affine_;
         std::vector<T *> params_; // set_param_pointers() keeps this current
     };
 

@@ -10,8 +10,10 @@
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
+#include <functional>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -256,6 +258,27 @@ namespace quantModeling
      */
     std::vector<Real> running_cost_weights(const std::vector<Time> &times, const CreditCurve &counterparty,
                                            const CreditCurve &own, Real rate);
+
+    /// XvaReport::cva_rule_of_thumb of an exposure profile: -spread × EPE × T.
+    Real cva_rule_of_thumb(const ExposureStatistics &exposure, const XvaInputs &in);
+
+    /**
+     * @brief The capital projection of a netting set and its cost, as
+     *        xva_report() computes them (§11.7): projected_capital() on all
+     *        the paths, `cost` of it, and the error of that cost by batch
+     *        means over error_batches() batches, on the pool.
+     *
+     * @param netting_set  V - C without initial margin, on the reporting dates.
+     * @param grid         the simulation grid the paths of
+     *                     CapitalInputs::option_underlying are on.
+     * @param margin       the initial margin held on each path, or nullptr.
+     * @param cost         the KVA of a profile.
+     */
+    std::pair<CapitalProfile, Estimate> capital_and_cost(const ExposurePaths &netting_set,
+                                                         const std::vector<Time> &grid,
+                                                         const CapitalInputs &inputs, const InitialMargin *margin,
+                                                         const std::function<Real(const CapitalProfile &)> &cost,
+                                                         ThreadPool *pool = nullptr);
 
     /**
      * @brief The report of a netting set.

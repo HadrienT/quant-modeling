@@ -6,8 +6,9 @@
 #include <limits>
 
 // Lot X5b of blueprint/wp/23-xva.md: ISDA SIMM for the interest rate risk
-// class of one currency. Parameters of version 2.8+2512, checked here against
-// the values printed in the public document.
+// class of one currency. Parameters of the default version, 2.8+2512, checked
+// here against the values printed in the public document. The other version
+// and the other risk classes: testSimmPortfolio.cpp.
 
 namespace quantModeling
 {
@@ -17,24 +18,38 @@ namespace quantModeling
     {
         // The tables come from the data file of this version
         // (src/risk/simm_parameters/, item S6 of blueprint/wp/23-xva.md §20).
-        EXPECT_STREQ(version, "2.8+2512");
-        EXPECT_STREQ(effective_date, "2026-07-11");
+        // The default is what the site shows and what an xVA recorded before
+        // versions were named was computed under: changing it moves both
+        // (blueprint/wp/38-simm.md §7).
+        EXPECT_STREQ(default_version, "2.8+2512");
+        const ParameterSet &set = parameter_set();
+        EXPECT_EQ(set.version, "2.8+2512");
+        EXPECT_EQ(set.effective_date, "2026-07-11");
+        EXPECT_FALSE(set.portfolio.has_value());
 
         // Table 1 (§33) and the thresholds of §74 and §81.
-        const CurrencyParameters usd = regular_well_traded();
+        const RatesParameters &p = set.rates;
+        const auto group = [&p](CurrencyGroup g)
+        { return p.groups[static_cast<std::size_t>(g)]; };
+        const CurrencyParameters usd = group(CurrencyGroup::RegularWellTraded);
         const std::array<Real, vertices> table1 = {107, 101, 90, 69, 68, 69, 66, 61, 60, 58, 58, 66};
         EXPECT_EQ(usd.risk_weight, table1);
         EXPECT_EQ(usd.delta_concentration_threshold, 220e6);
         EXPECT_EQ(usd.vega_concentration_threshold, 3800e6);
-        EXPECT_EQ(regular_less_traded().risk_weight, table1);
-        EXPECT_EQ(regular_less_traded().delta_concentration_threshold, 110e6);
-        EXPECT_EQ(low_volatility().risk_weight[8], 29.0);   // JPY, 10y (Table 2)
-        EXPECT_EQ(high_volatility().risk_weight[0], 167.0); // 2w (Table 3)
-        EXPECT_EQ(vega_risk_weight, 0.20);                  // §35
-        EXPECT_EQ(historical_volatility_ratio, 0.74);       // §34
+        EXPECT_EQ(group(CurrencyGroup::RegularLessTraded).risk_weight, table1);
+        EXPECT_EQ(group(CurrencyGroup::RegularLessTraded).delta_concentration_threshold, 110e6);
+        EXPECT_EQ(group(CurrencyGroup::LowVolatility).risk_weight[8], 29.0);   // JPY, 10y (Table 2)
+        EXPECT_EQ(group(CurrencyGroup::HighVolatility).risk_weight[0], 167.0); // 2w (Table 3)
+        EXPECT_EQ(p.vega_risk_weight, 0.20);                                   // §35
+        EXPECT_EQ(p.historical_volatility_ratio, 0.74);                        // §34
+        EXPECT_EQ(p.group_of("EUR"), CurrencyGroup::RegularWellTraded);
+        EXPECT_EQ(p.group_of("SEK"), CurrencyGroup::RegularLessTraded);
+        EXPECT_EQ(p.group_of("JPY"), CurrencyGroup::LowVolatility);
+        EXPECT_EQ(p.group_of("BRL"), CurrencyGroup::HighVolatility);
 
         // The correlation matrix of §36: symmetric, ones on the diagonal,
         // falling with the distance between vertices from 2y on.
+        const auto &correlation = p.correlation;
         for (std::size_t k = 0; k < vertices; ++k)
         {
             EXPECT_EQ(correlation[k][k], 1.0);
@@ -45,6 +60,8 @@ namespace quantModeling
         EXPECT_EQ(correlation[4][8], 0.73);  // 1y, 10y
         EXPECT_EQ(correlation[8][11], 0.95); // 10y, 30y
         EXPECT_EQ(correlation[9][11], 0.97); // 15y, 30y
+
+        EXPECT_THROW(parameter_set("2.7"), InvalidInput);
 
         // The scaling function, against the example table of §11a.
         EXPECT_NEAR(scaling_function(14.0 / 365.0), 0.500, 1e-12);
@@ -97,7 +114,7 @@ namespace quantModeling
         s.delta[8] = 4.0 * 220e6;
         EXPECT_NEAR(interest_rate_margin(s).delta, 2.0 * 60.0 * 4.0 * 220e6, 1.0);
         // The same PV01 in a less traded currency: a lower threshold.
-        EXPECT_GT(interest_rate_margin(s, regular_less_traded()).delta,
+        EXPECT_GT(interest_rate_margin(s, CurrencyGroup::RegularLessTraded).delta,
                   interest_rate_margin(s).delta);
         // Offsetting vertices net out of the concentration measure.
         s.delta[7] = -4.0 * 220e6;
@@ -159,6 +176,21 @@ namespace quantModeling
         Sensitivities near;
         near.add_vega(1.0 / 12.0, 50000.0);
         EXPECT_GT(interest_rate_margin(near).curvature, 5.0 * m.curvature);
+    }
+
+    TEST(Simm, AMarginComputedBeforeVersionsWereNamedIsStillComputed)
+    {
+        // Printed by the engine as it was before WP 38, version 2.8+2512:
+        // the replay of the xVAs recorded then rests on it.
+        Sensitivities s;
+        s.add_delta(7.3, 7800.0);
+        s.add_delta(1.2, -900.0);
+        s.add_vega(1.7, 50000.0);
+        s.add_vega(0.4, -8000.0);
+        const Margin m = interest_rate_margin(s, margin_table(CurrencyGroup::RegularWellTraded, "2.8+2512"));
+        EXPECT_DOUBLE_EQ(m.delta, 419542.65192850173);
+        EXPECT_DOUBLE_EQ(m.vega, 8817.8183242795385);
+        EXPECT_DOUBLE_EQ(m.curvature, 5190.0919661584749);
     }
 
     TEST(Simm, RejectsASensitivityThatIsNotANumber)

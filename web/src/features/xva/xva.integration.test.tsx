@@ -336,6 +336,45 @@ describe("sensitivities", () => {
 		).toBeInTheDocument();
 	});
 
+	it("are to the quotes of both currencies, each volatility with its trades", async () => {
+		const { swap_rates, swaption_vols, model_risks } = fixtures.sensitivities;
+		server.use(
+			http.post("*/api/xva/sensitivities", () =>
+				HttpResponse.json({
+					...fixtures.sensitivities,
+					// The dollar side's labels beside a second factor.
+					model_risks: model_risks.map((r) => ({
+						...r,
+						label: r.label.replace("Hull-White", "domestic Hull-White"),
+					})),
+					foreign_swap_rates: swap_rates.slice(0, 3),
+					foreign_swaption_vols: swaption_vols
+						.slice(0, 2)
+						.map((r, k) => ({ ...r, trades: 7 + k })),
+				}),
+			),
+		);
+		wrap(<XvaSensitivities request={request} />);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Compute the sensitivities" }),
+		);
+		const rates = await screen.findByRole("table", {
+			name: /Par swap rates, EUR/,
+		});
+		expect(within(rates).getAllByRole("row")).toHaveLength(3);
+		const vols = screen.getByRole("table", {
+			name: /Swaption volatilities, EUR/,
+		});
+		expect(
+			within(vols).getByRole("row", { name: /3M into 5Y\s*7 trades/ }),
+		).toHaveTextContent("±");
+		expect(
+			screen.getByRole("table", { name: /Par swap rates, USD/ }),
+		).toBeInTheDocument();
+		const model = screen.getByRole("table", { name: /Model inputs, USD/ });
+		expect(within(model).getAllByRole("row")).toHaveLength(2);
+	});
+
 	it("say why when the portfolio is not covered", async () => {
 		server.use(
 			http.post("*/api/xva/sensitivities", () =>

@@ -159,7 +159,7 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "SIMM works from sensitivities): if you give today's actual margin, the "
             "whole profile is scaled to start from it.",
             "When every trade is a swap or a European swaption, the margin is "
-            "instead ISDA SIMM itself (methodology version 2.8+2512, interest rate "
+            "instead ISDA SIMM itself (methodology version {simm_version}, interest rate "
             "risk class), computed in every scenario at every date from the "
             "sensitivities of that scenario: the PV01 at each of the twelve "
             "vertices of the curve, weighted by ISDA's risk weights and aggregated "
@@ -312,9 +312,17 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "values agree to about fourteen digits; the last ones differ because a "
             "graphics card does not compute an exponential exactly as a processor "
             "does. The result is the same, bit for bit, on one card or on two.",
-            "A Bermudan or a scripted trade is valued by regression, and SIMM on "
-            "every path needs the sensitivities of each scenario: both stay on the "
-            "CPU. The response says where the paths ran and why.",
+            "When every trade is valued there and no initial margin is asked for, "
+            "the figures themselves — exposure, adjustments, each trade's share, "
+            "capital — are reduced on the card, and the paths never come back. "
+            "Otherwise the value of every trade on every path is read on the CPU. "
+            "Both routes give the same figures on the same paths, to a billionth of "
+            "their value; the response says which one was taken.",
+            "A Bermudan is valued there too: the regressions of its value and its "
+            "exercise rule are fitted on the CPU, on paths of their own, and the card "
+            "evaluates them. So does SIMM on every path, from the sensitivities of "
+            "each scenario. A scripted trade, whose cash flows the script replays, "
+            "stays on the CPU. The response says where the paths ran and why.",
         ],
     ),
     (
@@ -466,11 +474,13 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "Beside the swap rates, swaption volatilities and credit spreads, the "
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
-            "dividend yield or the euro zero rates, and the correlations. The "
-            "correlations are historical estimates: their sensitivities measure "
-            "what an estimation error costs. The euro curve is reported by zero rate "
-            "at each of its pillars and the euro rate model by its two parameters, "
-            "not yet mapped to euro swap rates and swaption volatilities.",
+            "dividend yield, and the correlations. The correlations are historical "
+            "estimates: their sensitivities measure what an estimation error costs.",
+            "The euro side is reported to its own quotes, like the dollar side: the "
+            "Euribor swap rates its curve is bootstrapped from and the euro swaption "
+            "volatilities its rate model is calibrated on. A quote moves alone, and "
+            "the euro curve, the euro rate model and the exchange rate's volatility "
+            "in the model follow it.",
             "SA-CVA is not reported for such a netting set: the capital would have "
             "to add the foreign-exchange or equity risk class to the interest rate "
             "and credit spread ones, and a figure without it would understate it.",
@@ -585,14 +595,21 @@ _EQUITY_SECTIONS = [
 
 
 def methodology(
-    two_currencies: bool = False, equity: bool = False
+    simm_version: str, two_currencies: bool = False, equity: bool = False
 ) -> List[MethodologySection]:
+    """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
     )
-    return [MethodologySection(title=t, paragraphs=p) for t, p in sections]
+    return [
+        MethodologySection(
+            title=t,
+            paragraphs=[x.replace("{simm_version}", simm_version) for x in p],
+        )
+        for t, p in sections
+    ]
 
 
 #: The move of the netting set's value the explanations are written for, as a

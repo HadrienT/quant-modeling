@@ -410,7 +410,8 @@ namespace quantModeling
             /// bound to the grid.
             bool describe(xva::TwoFactorTerms &terms) const override
             {
-                return trade_->compile(foreign_ ? terms.foreign_program : terms.domestic_program);
+                // The two-factor adjoint reads closed forms alone.
+                return !trade_->needs_pilot() && trade_->compile(foreign_ ? terms.foreign_program : terms.domestic_program);
             }
 
           private:
