@@ -26,7 +26,8 @@ the Monte Carlo's (multi_asset_market.py). Typed, the typed flat vols.
 Greeks: the delta and the vega of each asset by central differences of
 the converged price (deterministic, no noise): the spot bumped by a
 relative 1e-4 with the performance's reference held (sticky strike: each
-vol held), the vol by 1e-4.
+vol held), the vol by 1e-4. Both shrink for an asset of very low vol
+(issue 844): see spot_bump and vol_bump.
 """
 
 from __future__ import annotations
@@ -56,6 +57,24 @@ PRODUCTS = {
 CHOI_TOLERANCE = 1e-11
 SPOT_BUMP = 1e-4
 VOL_BUMP = 1e-4
+#: Their floors for an asset that hardly moves: the price's rounding, about
+#: 1e-16 / (vol sqrt(T)), over a smaller bump would show in the difference.
+MIN_SPOT_BUMP = 1e-7
+MIN_VOL_BUMP = 1e-6
+
+
+def spot_bump(product: str, vol: float, T: float) -> float:
+    """The relative bump of an asset's spot. The price of a worst-of or a
+    best-of turns over a width of vol sqrt(T) around the strike: at most a
+    hundredth of it. The basket and the spread have no such edge per asset."""
+    if product not in ("worst-of-call", "best-of-call"):
+        return SPOT_BUMP
+    return min(SPOT_BUMP, max(vol * math.sqrt(T) / 100, MIN_SPOT_BUMP))
+
+
+def vol_bump(vol: float) -> float:
+    """The bump of an asset's vol: at most half of it, down to the floor."""
+    return min(VOL_BUMP, max(vol / 2, MIN_VOL_BUMP))
 
 
 def unit_price(
@@ -141,14 +160,17 @@ def greeks(product, terms, spots, forwards, vols, corr, T, df, notional):
         return notional * unit_price(product, terms, f, v, corr, T, df)
 
     for i in range(n):
-        up = [x * (1 + SPOT_BUMP) if j == i else x for j, x in enumerate(forwards)]
-        dn = [x * (1 - SPOT_BUMP) if j == i else x for j, x in enumerate(forwards)]
-        delta = (at(up, vols) - at(dn, vols)) / (2 * SPOT_BUMP * spots[i])
+        h = spot_bump(product, vols[i], T)
+        up = [x * (1 + h) if j == i else x for j, x in enumerate(forwards)]
+        dn = [x * (1 - h) if j == i else x for j, x in enumerate(forwards)]
+        delta = (at(up, vols) - at(dn, vols)) / (2 * h * spots[i])
         risks.append(RiskEntry(label=f"spot[{i}]", value=delta, std_error=0.0))
     for i in range(n):
-        up = [x + VOL_BUMP if j == i else x for j, x in enumerate(vols)]
-        dn = [x - VOL_BUMP if j == i else x for j, x in enumerate(vols)]
-        vega = (at(forwards, up) - at(forwards, dn)) / (2 * VOL_BUMP)
+        h = vol_bump(vols[i])
+        h_dn = min(h, vols[i])  # a vol below the floor goes down to 0, no further
+        up = [x + h if j == i else x for j, x in enumerate(vols)]
+        dn = [x - h_dn if j == i else x for j, x in enumerate(vols)]
+        vega = (at(forwards, up) - at(forwards, dn)) / (h + h_dn)
         risks.append(RiskEntry(label=f"vol[{i}]", value=vega, std_error=0.0))
     return risks
 
@@ -271,6 +293,12 @@ def price(req, script: str, T: float, terms: Dict[str, float]) -> PricingRespons
         else f"each asset at its smile's implied vol at the strike {k:.4g} x its "
         "spot and the expiry"
     )
+    reduced = any(
+        spot_bump(req.product, v, T) < SPOT_BUMP or vol_bump(v) < VOL_BUMP for v in vols
+    )
+    bump_words = "spot 1e-4 relative, vol 1e-4" + (
+        ", less for an asset of very low vol" if reduced else ""
+    )
     diagnostics = (
         f"Analytic {what}, correlated Black-Scholes on performances started "
         f"today ({vol_words}: "
@@ -278,7 +306,7 @@ def price(req, script: str, T: float, terms: Dict[str, float]) -> PricingRespons
             f"{u.ticker or f'spot({i})'} {u.vol:.4f}" for i, u in enumerate(used)
         )
         + f"; expiry T = {T:.4f} y). Deltas and vegas by central bumps of the "
-        "closed form (spot 1e-4 relative, vol 1e-4), each vol held at its strike"
+        f"closed form ({bump_words}), each vol held at its strike"
     )
     requested = req.model if req.model in _REQUESTED else "auto"
     choice = ModelChoice(

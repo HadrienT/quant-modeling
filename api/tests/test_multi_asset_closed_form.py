@@ -169,6 +169,73 @@ def test_a_slow_asset_with_the_strike_at_its_forward_prices(product):
     assert slow > 0.0
 
 
+def _low_vol(product, vol, **kw):
+    """The issue's request: the first asset of very low vol, no rate, the
+    strike at its forward."""
+    return _typed(
+        product,
+        engine="analytic",
+        rate=0.0,
+        underlyings=[
+            {"spot": 50.0, "vol": vol},
+            {"spot": 120.0, "vol": 0.35},
+            {"spot": 10.0, "vol": 0.28},
+        ][: mcf.PRODUCTS[product][0]],
+        **kw,
+    )
+
+
+@pytest.mark.parametrize("vol", [1e-3, 1e-4, 5e-5])
+@pytest.mark.parametrize("product", ["worst-of-call", "best-of-call"])
+def test_the_greeks_of_an_asset_of_very_low_vol(product, vol):
+    # issue 844: a fixed spot bump of 1e-4 covers the whole width over which
+    # the price turns (2.6318 for 2.3972 on the best-of at 1e-4), and a fixed
+    # vol bump of 1e-4 asks for a negative vol under 1e-4
+    exact = ps.price_scripted_product(_low_vol(product, vol, terms={"strike": 1.0}))
+    risks = {r.label: r.value for r in exact.risks}
+    notional = exact.npv / mcf.unit_price(
+        product, {"strike": 1.0}, [1.0] * 3, [vol, 0.35, 0.28], CORR3, 1.0, 1.0
+    )
+
+    def at(f, v):
+        return notional * mcf.unit_price(
+            product, {"strike": 1.0}, [f, 1.0, 1.0], [v, 0.35, 0.28], CORR3, 1.0, 1.0
+        )
+
+    h = vol / 1000
+    delta = (at(1 + h, vol) - at(1 - h, vol)) / (2 * h * 50.0)
+    assert risks["spot[0]"] == pytest.approx(delta, rel=1e-3)
+    h = vol / 50
+    vega = (at(1.0, vol + h) - at(1.0, vol - h)) / (2 * h)
+    assert risks["vol[0]"] == pytest.approx(vega, rel=1e-3)
+    assert "less for an asset of very low vol" in exact.diagnostics
+
+
+@pytest.mark.parametrize("vol", [1e-5, 1e-6, 1e-7, 1e-9])
+@pytest.mark.parametrize("product,terms", CASES)
+def test_any_positive_vol_has_a_price_and_greeks(product, terms, vol):
+    # under a vol of about 1e-6 the price's own rounding keeps the bump from
+    # shrinking with it, and at the strike the delta is only within its bounds
+    low = ps.price_scripted_product(_low_vol(product, vol, terms=terms))
+    ref = ps.price_scripted_product(_low_vol(product, 1e-4, terms=terms))
+    spots = [50.0, 120.0, 10.0]
+    for i, (a, b) in enumerate(zip(low.risks, ref.risks)):
+        assert math.isfinite(a.value)
+        if not a.label.startswith("spot"):
+            continue
+        if vol >= 1e-6:
+            assert a.value == pytest.approx(b.value, abs=0.03), a.label
+        else:
+            assert abs(a.value) <= 1.001 * 1000.0 / spots[i], a.label
+
+
+@pytest.mark.parametrize("product", mcf.PRODUCTS)
+def test_an_ordinary_asset_keeps_its_bumps(product):
+    for vol, T in ((0.01, 1.0), (0.2, 1 / 252), (0.8, 5.0)):
+        assert mcf.spot_bump(product, vol, T) == 1e-4
+        assert mcf.vol_bump(vol) == 1e-4
+
+
 class _Smile:
     """A smile whose vol depends on the strike: 0.3 - 0.1 ln(K / S)."""
 
