@@ -186,7 +186,7 @@ namespace quantModeling
             return aged_trade(trade, t);
         if (!(t >= 0.0))
             throw InvalidInput("capital projection: the date must be >= 0");
-        if (trade.maturity - t <= kTimeEps)
+        if (state.settled || trade.maturity - t <= kTimeEps)
             return std::nullopt;
         const sa_ccr::OptionTerms &o = *trade.option;
         const bool call = o.type == sa_ccr::OptionType::Call;
@@ -321,6 +321,9 @@ namespace quantModeling
                 if (u->values.size() != N * n)
                     throw InvalidInput("capital projection: the underlying path of an option "
                                        "must have one value per path and date of the cube");
+                if (!u->exercised_at.empty() && u->exercised_at.size() != N)
+                    throw InvalidInput("capital projection: the exercise dates of an option must "
+                                       "have one value per path of the cube");
                 for (std::size_t i = 0; i < n; ++i)
                     if (cube.times[i] <= in.trades[k].option->exercise + kTimeEps)
                         exercise_index[k] = i;
@@ -353,6 +356,7 @@ namespace quantModeling
                                                                ? u->values[p * n + exercise_index[k]]
                                                                : trade.option->underlying_price;
                             state.exercise_by_moneyness = u->exercise_by_moneyness;
+                            state.settled = !u->exercised_at.empty() && u->exercised_at[p] <= t + kTimeEps;
                             aged = aged_trade(trade, t, state);
                         }
                         if (aged)

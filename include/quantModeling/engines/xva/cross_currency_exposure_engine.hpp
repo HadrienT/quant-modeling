@@ -4,6 +4,7 @@
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/future_value.hpp"
+#include "quantModeling/engines/xva/regression_future_value.hpp"
 #include "quantModeling/engines/xva/xva_risks.hpp"
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/models/rates/cross_currency_hull_white.hpp"
@@ -12,6 +13,7 @@
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace quantModeling
@@ -60,6 +62,32 @@ namespace quantModeling
     };
 
     /**
+     * @brief Independent paths of the rates and of one asset (or of the
+     *        exchange rate), on which the trades valued by regression are
+     *        fitted before the main simulation: PilotPaths
+     *        (engines/xva/future_value.hpp) with three factors. Drawn under
+     *        the pricing measure on streams the run never draws. An asset's
+     *        pilot does not know the other assets of the netting set.
+     */
+    struct CrossCurrencyPilot
+    {
+        std::size_t paths = 0;
+        /// The first dates of the exposure grid.
+        std::vector<Time> times;
+        /// Element (path p, date i) is at `p * dates() + i`.
+        std::vector<Real> domestic, foreign, spot;
+        /// 1 / numeraire: P_d(0, T*) / P_d(t_i, T*).
+        std::vector<Real> deflator;
+
+        std::size_t dates() const { return times.size(); }
+        CrossCurrencyPath path(std::size_t p) const
+        {
+            const std::size_t row = p * dates();
+            return {domestic.data() + row, foreign.data() + row, spot.data() + row};
+        }
+    };
+
+    /**
      * @brief What a trade is worth, in **domestic currency**, at each date
      *        of one path of the two-currency model: the seam of
      *        engines/xva/future_value.hpp with three factors instead of one
@@ -104,6 +132,27 @@ namespace quantModeling
             return 0.0;
         }
         virtual Real underlying_price_today() const { return 0.0; }
+
+        // ── Valuation by regression (lot X4, §14 "American options") ────
+
+        /// True when the values are a regression that fit() must estimate
+        /// first, after bind() and before value_today() and any path.
+        virtual bool needs_pilot() const { return false; }
+        /// Fits the trade on independent paths of its own asset. The pilot
+        /// may stop before the end of the grid, not before maturity().
+        virtual void fit(const CrossCurrencyPilot & /*pilot*/) {}
+        /// The most memory, in bytes, fit() works in, the pilot apart.
+        virtual std::size_t fit_memory(std::size_t /*paths*/) const { return 0; }
+        /// Monte-Carlo standard error of value_today(); 0 for a closed form.
+        virtual Real value_today_error() const { return 0.0; }
+
+        /// True for an option whose **only** payment is the one of its
+        /// exercise, which can come before maturity(): once it has paid,
+        /// nothing is left of the trade.
+        virtual bool early_exercise() const { return false; }
+
+        /// What the trade is called in a message.
+        virtual std::string name() const { return "a trade"; }
     };
 
     /**
@@ -120,11 +169,59 @@ namespace quantModeling
      * still has to accumulate. With make_asset_model it is an option on an
      * asset under a stochastic rate (lot X14).
      *
+     * An American or Bermudan `VanillaOption` is the same with an early
+     * exercise, valued by regression (make_early_exercise_option).
+     *
      * @throws UnsupportedInstrument for anything else.
      */
     std::unique_ptr<CrossCurrencyFutureValue>
     make_cross_currency_future_value(const Instrument &instrument,
                                      const CrossCurrencyHullWhiteModel &model);
+
+    /**
+     * @brief An option on the spot (an asset's price, or the exchange rate)
+     *        that can be exercised early, settled in cash, **bought**: the
+     *        regression of lot X4 on the state of this engine.
+     *
+     * Each path carries its exercise state. At an exercise date t the holder
+     * compares the payoff with the value of waiting and exercises when the
+     * payoff is worth more (Longstaff & Schwartz 2001): it is paid at once
+     * and the trade is worth nothing from then on.
+     *
+     * **What is regressed is the early-exercise premium alone**, the option
+     * less the European on the same expiry, which has a closed form E(t) on
+     * every path. With τ the date the rule exercises,
+     *
+     *   V(t) = E(t) + E[(X_τ − E(τ)) D(τ) / D(t) | F_t]:
+     *
+     * the discounted European is a martingale, so replacing its simulated
+     * payoff by E(t) changes no expectation and takes its noise out. Where
+     * early exercise is never worth it the premium is 0 on every pilot path
+     * and the value is the European's, exactly.
+     *
+     * Regressors: ln(S(t) / K), in equal buckets because the premium decays
+     * from the exercise boundary, and the domestic rate's state x_d(t), which
+     * sets what waiting costs — the forward of the European is a function
+     * of both. The foreign rate's state joins them when that rate moves (a
+     * real currency, not an asset's known yield). The three make the state
+     * of the model, which is Markov: the value is a function of nothing else.
+     *
+     * An **American** is exercised on the dates of the exposure grid up to
+     * its expiry: weekly for a month, monthly to two years, quarterly
+     * beyond, plus the events of the other trades. It is worth less than
+     * the option of continuous exercise, by what those dates miss. A
+     * **Bermudan** has its own dates, which are put on the grid; the last one
+     * is its expiry.
+     *
+     * value_today() is the mean over the pilot, with the error it has
+     * (value_today_error()); an American worth more exercised at once is
+     * worth its payoff.
+     *
+     * @throws InvalidInput on terms that are not an option.
+     */
+    std::unique_ptr<CrossCurrencyFutureValue>
+    make_early_exercise_option(const VanillaOption &option, const CrossCurrencyHullWhiteModel &model,
+                               const AmcSettings &settings = {});
 
     /// A trade of one currency, valued on that currency's rate by the
     /// one-currency engine's own future value. A foreign one is converted at
@@ -166,8 +263,10 @@ namespace quantModeling
      * depend on the ones added after it: with a single asset the cube is
      * that of make_asset_model, bit for bit.
      *
-     * Closed forms only, on the CPU, under the pricing measure: no trade
-     * valued by regression, no historical scenarios, no SIMM, no device.
+     * On the CPU, under the pricing measure: no historical scenarios, no
+     * SIMM, no device. Closed forms, and options with an early exercise,
+     * fitted on a pilot drawn before the run (ExposureSimulationSettings::
+     * pilot_paths); no other trade valued by regression.
      * The model must outlive the engine.
      */
     class CrossCurrencyExposureEngine
@@ -186,7 +285,7 @@ namespace quantModeling
         std::size_t add_domestic(const Instrument &instrument, Real quantity = 1.0);
         std::size_t add_foreign(const Instrument &instrument, Real quantity = 1.0);
         std::size_t add(std::unique_ptr<CrossCurrencyFutureValue> trade, Real quantity = 1.0);
-        /// Adds a European option on asset k (0 without several of them).
+        /// Adds an option on asset k (0 without several of them).
         /// @throws InvalidInput when there is no such asset.
         std::size_t add_on_asset(std::size_t asset, const Instrument &instrument, Real quantity = 1.0);
 
@@ -235,7 +334,8 @@ namespace quantModeling
          * (XvaRiskInputs::exercise_smoothing; one width per rate trade,
          * domestic ones first).
          *
-         * @throws InvalidInput when simulate() would throw.
+         * @throws InvalidInput when simulate() would throw, or for a trade
+         *         valued by regression, which has no formula to differentiate.
          */
         XvaRisks xva_risks(ExposureSimulationSettings settings, const XvaRiskInputs &inputs,
                            ThreadPool *pool = nullptr);
@@ -258,6 +358,11 @@ namespace quantModeling
         {
             return assets_ != nullptr ? assets_->asset(k) : model_;
         }
+
+        /// Fits the trades valued by regression, each on a pilot of its
+        /// asset. Returns the paths of a pilot, 0 without such a trade.
+        std::size_t fit_regressions(const ExposureSimulationSettings &settings,
+                                    const std::vector<Time> &times, ThreadPool *pool);
 
         /// What a run of xva_risks() or xva_values() is set up with
         /// (src/engines/xva/cross_currency_xva_risks.cpp).

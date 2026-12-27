@@ -422,15 +422,36 @@ namespace
         return qm_::MultiAssetHullWhiteModel(domestic, assets, std::move(correlations));
     }
 
+    /// How an 'asset_option' can be exercised: 'european' (the default) at
+    /// `expiry`, 'american' on every date of the exposure grid up to it,
+    /// 'bermudan' on `exercise_times`, the last of which is `expiry`.
+    std::shared_ptr<const qm_::IExercise> option_exercise(const py::dict &t, qm_::Time expiry)
+    {
+        const auto style = item_or<std::string>(t, "exercise", "european");
+        const bool has_dates = t.contains("exercise_times") && !t["exercise_times"].is_none();
+        if (has_dates != (style == "bermudan"))
+            throw qm_::InvalidInput("xva: exercise_times go with the exercise 'bermudan', and only with it");
+        if (style == "european")
+            return std::make_shared<qm_::EuropeanExercise>(expiry);
+        if (style == "american")
+            return std::make_shared<qm_::AmericanExercise>(expiry);
+        if (style != "bermudan")
+            throw qm_::InvalidInput("xva: unknown exercise '" + style + "' (european, american, bermudan)");
+        auto dates = t["exercise_times"].cast<std::vector<qm_::Time>>();
+        if (dates.empty() || *std::max_element(dates.begin(), dates.end()) != expiry)
+            throw qm_::InvalidInput("xva: the last of exercise_times must be the option's expiry");
+        return std::make_shared<qm_::BermudanExercise>(std::move(dates));
+    }
+
     /// The trades of a two-currency netting set (lot X10): rate trades of
     /// either currency, FX forwards and cross-currency swaps, each with its
     /// SA-CCR description. An FX trade's adjusted notional is that of its
     /// foreign leg in domestic currency (CRE52.34), its hedging set the pair.
     ///
     /// With `assets` in place of the second currency (lot X14, §14.19), the
-    /// only trade on them is a European option, kind 'asset_option', on the
-    /// one it names: an equity trade for SA-CCR, by the price of the units it
-    /// is on (CRE52.36). Two assets are two entities of the same hedging set
+    /// only trade on them is an option, kind 'asset_option', on the one it
+    /// names: an equity trade for SA-CCR, by the price of the units it is on
+    /// (CRE52.36), with its latest exercise date for T (CRE52.42). Two assets are two entities of the same hedging set
     /// (CRE52.66).
     void add_two_currency_trades(qm_::CrossCurrencyExposureEngine &engine, const py::list &trades,
                                  const qm_::CrossCurrencyHullWhiteModel &model, const std::string &pair,
@@ -479,7 +500,7 @@ namespace
                     static_cast<std::size_t>(on - assets.begin()),
                     qm_::VanillaOption(std::make_shared<qm_::PlainVanillaPayoff>(
                                            call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
-                                       std::make_shared<qm_::EuropeanExercise>(expiry), units),
+                                       option_exercise(t, expiry), units),
                     quantity));
                 qm_::sa_ccr::Trade r;
                 r.subclass = on->index ? qm_::sa_ccr::SubClass::EquityIndex
@@ -599,6 +620,8 @@ namespace
             qm_::OptionUnderlyingPaths u;
             u.values = cube.option_underlying[k];
             u.exercise_by_moneyness = true;
+            if (k < cube.option_exercised_at.size())
+                u.exercised_at = cube.option_exercised_at[k];
             out[j] = std::move(u);
         }
         return out;
@@ -1315,8 +1338,10 @@ void register_xva(py::module_ &m)
           "foreign with assets (a list of dicts: name, spot, dividend_yield, volatility, rate_correlation, "
           "index) holds shares instead, each with a known yield and lognormal under the Hull-White rate; "
           "correlations is then the matrix between them (left out with one share). The trades on them are "
-          "kind 'asset_option' (asset = the name, strike, expiry, is_call, notional in units), European "
-          "and cash-settled, next to domestic rate trades. "
+          "kind 'asset_option' (asset = the name, strike, expiry, is_call, notional in units, exercise "
+          "'european' | 'american' (on the dates of the exposure grid) | 'bermudan' (on exercise_times, "
+          "the last one the expiry); the last two valued by regression), cash-settled, next to domestic "
+          "rate trades. "
           "A cost is negative.");
     m.def("xva_sensitivities", &xva_sensitivities_impl, py::arg("swap_rates"), py::arg("swaption_vols"),
           py::arg("trades"), py::arg("counterparty_spreads"), py::arg("own_hazard"), py::arg("recovery") = 0.4,

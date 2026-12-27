@@ -498,6 +498,10 @@ namespace quantModeling
          */
         PilotPaths simulate_pilot(const ExposureSimulationSettings &settings = {});
 
+        /// Paths of the pilot: settings.pilot_paths, or four times the main
+        /// simulation's, between 20 000 and 200 000.
+        static std::size_t pilot_paths(const ExposureSimulationSettings &settings);
+
         /// Standard deviation of the pilot's starting state in the last
         /// simulate(): 0 unless the main simulation ran under the historical
         /// measure with a trade valued by regression.
@@ -521,10 +525,6 @@ namespace quantModeling
         /// The grid, the trades bound to it, and the dynamics: fills the
         /// dates, the measure and the discount factors of `out`.
         Dynamics prepare(const ExposureSimulationSettings &settings, ExposurePaths &out);
-
-        /// Paths of the pilot: settings.pilot_paths, or four times the main
-        /// simulation's, between 20 000 and 200 000.
-        static std::size_t pilot_paths(const ExposureSimulationSettings &settings);
 
         /// Draws the pilot under the pricing measure and sets
         /// pilot_dispersion_.

@@ -11,7 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <exception>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -301,15 +301,20 @@ namespace quantModeling
             std::vector<Flow> domestic, foreign;
             std::unique_ptr<CrossCurrencyFutureValue> option;
 
-            /// A European option on the exchange rate (or on the asset the
-            /// foreign currency stands for), cash-settled, on `notional`
-            /// units.
+            /// An option on the exchange rate (or on the asset the foreign
+            /// currency stands for), cash-settled, on `notional` units: a
+            /// closed form for a European, a regression with early exercise.
             void visit(const VanillaOption &o) override
             {
-                if (!o.payoff || !o.exercise || o.exercise->type() != ExerciseType::European ||
-                    o.exercise->dates().size() != 1)
-                    throw UnsupportedInstrument("The two-currency exposure engine values European "
-                                                "options only.");
+                if (!o.payoff || !o.exercise || o.exercise->dates().empty())
+                    throw InvalidInput("two-currency engine: an option needs a payoff and an exercise");
+                if (o.exercise->type() != ExerciseType::European)
+                {
+                    option = make_early_exercise_option(o, model_);
+                    return;
+                }
+                if (o.exercise->dates().size() != 1)
+                    throw InvalidInput("two-currency engine: a European option has one exercise date");
                 option = std::make_unique<SpotOption>(o.payoff->strike(), o.exercise->dates().front(),
                                                       o.payoff->type() == OptionType::Call, o.notional,
                                                       model_);
@@ -506,6 +511,93 @@ namespace quantModeling
         return exposure_grid(horizon, events, settings);
     }
 
+    std::size_t CrossCurrencyExposureEngine::fit_regressions(const ExposureSimulationSettings &settings,
+                                                             const std::vector<Time> &times, ThreadPool *pool)
+    {
+        std::size_t used = 0;
+        for (std::size_t k = 0; k < assets(); ++k)
+        {
+            std::vector<CrossCurrencyFutureValue *> fitted;
+            Time last = 0.0;
+            for (const Trade &trade : trades_)
+                if (trade.asset == k && trade.value->needs_pilot())
+                {
+                    fitted.push_back(trade.value.get());
+                    last = std::max(last, trade.value->maturity());
+                }
+            if (fitted.empty())
+                continue;
+
+            CrossCurrencyPilot pilot;
+            pilot.paths = used = HullWhiteExposureEngine::pilot_paths(settings);
+            const std::size_t N = pilot.paths;
+            pilot.times.assign(times.begin(), std::upper_bound(times.begin(), times.end(), last + kTimeEps));
+            const std::size_t n = pilot.dates();
+            std::size_t working = 0;
+            for (const CrossCurrencyFutureValue *trade : fitted)
+                working = std::max(working, trade->fit_memory(N));
+            const std::size_t needed = 4 * N * n * sizeof(Real) + working;
+            if (needed > settings.memory_limit_bytes)
+                throw InvalidInput("two-currency engine: the pilot of " + std::to_string(N) + " paths x " +
+                                   std::to_string(n) + " dates and the regressions fitted on it need " +
+                                   std::to_string((needed >> 20) + 1) + " MiB, over the memory limit of " +
+                                   std::to_string(settings.memory_limit_bytes >> 20) +
+                                   " MiB; reduce the paths or raise memory_limit_bytes");
+
+            // The transitions of this asset alone, to the horizon of the
+            // whole netting set: the numeraire of the run.
+            const CrossCurrencyHullWhiteModel &model = asset(k);
+            const HullWhiteCurveModel &domestic = model.domestic();
+            const Time horizon = times.back();
+            std::vector<CrossCurrencyHullWhiteModel::Transition> steps;
+            std::vector<Real> weight(n), G(n);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const Time t = pilot.times[i];
+                steps.push_back(model.transition(i == 0 ? 0.0 : pilot.times[i - 1], t, horizon));
+                G[i] = domestic.G(t, horizon);
+                weight[i] = domestic.discount().discount(t) * std::exp(0.5 * G[i] * G[i] * domestic.y(t));
+            }
+            for (std::vector<Real> *matrix : {&pilot.domestic, &pilot.foreign, &pilot.spot, &pilot.deflator})
+                matrix->resize(N * n);
+            // Streams the run never draws: those of the seed's complement.
+            const std::uint64_t seed = ~settings.seed;
+            const auto draw = [&](std::size_t first, std::size_t end)
+            {
+                PhiloxGaussianSource draw_d(seed);
+                PhiloxGaussianSource draw_f(seed ^ xva_streams::of_asset(xva_streams::kForeignStream, k));
+                PhiloxGaussianSource draw_s(seed ^ xva_streams::of_asset(xva_streams::kFxStream, k));
+                for (std::size_t p = first; p < end; ++p)
+                {
+                    draw_d.set_path(p);
+                    draw_f.set_path(p);
+                    draw_s.set_path(p);
+                    Real d = 0.0, f = 0.0, z = 0.0;
+                    for (std::size_t i = 0; i < n; ++i)
+                    {
+                        const CrossCurrencyHullWhiteModel::Transition &step = steps[i];
+                        const Real z0 = draw_d.next(), z1 = draw_f.next(), z2 = draw_s.next();
+                        d = step.decay[0] * d + step.drift[0] + step.cholesky[0][0] * z0;
+                        f = step.decay[1] * f + step.drift[1] + step.cholesky[1][0] * z0 +
+                            step.cholesky[1][1] * z1;
+                        z += step.drift[2] + step.cholesky[2][0] * z0 + step.cholesky[2][1] * z1 +
+                             step.cholesky[2][2] * z2;
+                        const std::size_t at = p * n + i;
+                        pilot.domestic[at] = d;
+                        pilot.foreign[at] = f;
+                        pilot.spot[at] = model.spot_at(pilot.times[i], horizon, d, f, z);
+                        pilot.deflator[at] = weight[i] * std::exp(G[i] * d);
+                    }
+                }
+                return true;
+            };
+            run_in_chunks(pool, N, kChunk, draw);
+            for (CrossCurrencyFutureValue *trade : fitted)
+                trade->fit(pilot);
+        }
+        return used;
+    }
+
     ExposurePaths CrossCurrencyExposureEngine::simulate(const ExposureSimulationSettings &settings,
                                                         ThreadPool *pool,
                                                         CrossCurrencyScenarios *scenarios)
@@ -543,11 +635,13 @@ namespace quantModeling
                                " MiB; reduce the paths or raise memory_limit_bytes");
 
         for (Trade &trade : trades_)
-        {
             trade.value->bind(out.times);
+        out.pilot_paths = fit_regressions(settings, out.times, pool);
+        for (const Trade &trade : trades_)
+        {
             out.trade_values_today.push_back(trade.quantity * trade.value->value_today());
-            // Closed forms only: a trade valued by regression is refused.
-            out.trade_values_today_error.push_back(0.0);
+            // 0 for a closed form.
+            out.trade_values_today_error.push_back(std::abs(trade.quantity) * trade.value->value_today_error());
         }
 
         // The transitions, the discount weight P_d(0, T*) / P_d(t, T*) and
@@ -606,8 +700,13 @@ namespace quantModeling
         if (settings.option_underlying)
         {
             out.option_underlying.assign(K, {});
+            out.option_exercised_at.assign(K, {});
             for (const std::size_t k : options)
+            {
                 out.option_underlying[k].resize(N * n);
+                if (trades_[k].value->early_exercise())
+                    out.option_exercised_at[k].resize(N);
+            }
         }
 
         const auto run_chunk = [&](std::size_t first, std::size_t last)
@@ -678,8 +777,18 @@ namespace quantModeling
                 for (std::size_t k = 0; k < K; ++k)
                 {
                     const Real quantity = trades_[k].quantity;
+                    const bool exercise = settings.option_underlying && !out.option_exercised_at[k].empty();
                     trades_[k].value->evaluate_path(views[trades_[k].asset], n, values.data(),
-                                                    settings.keep_cashflows ? flows.data() : nullptr);
+                                                    settings.keep_cashflows || exercise ? flows.data() : nullptr);
+                    if (exercise)
+                    {
+                        // Its one payment is that of its exercise.
+                        const auto paid = std::find_if(flows.begin(), flows.end(), [](Real flow)
+                                                       { return flow != 0.0; });
+                        out.option_exercised_at[k][p] =
+                            paid == flows.end() ? std::numeric_limits<Time>::infinity()
+                                                : out.times[static_cast<std::size_t>(paid - flows.begin())];
+                    }
                     std::vector<Real> &stored = out.trade_values[k];
                     for (std::size_t i = 0; i < n; ++i)
                         stored[row + i] = quantity * values[i];

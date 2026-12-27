@@ -9249,7 +9249,7 @@ export interface components {
             paths: number;
             /**
              * Pilot Paths
-             * @description Independent paths the regression of a Bermudan was fitted on; 0 when every trade has a closed form
+             * @description Independent paths the regressions (of a Bermudan, a script, an American option) were fitted on; 0 when every trade has a closed form
              */
             pilot_paths: number;
             /**
@@ -9449,6 +9449,11 @@ export interface components {
             /** Description */
             description: string;
             /**
+             * Exercise Times
+             * @description Years to each exercise date of an American option that has its own dates; none when it is exercisable on any day, taken on the dates of the simulation
+             */
+            exercise_times?: number[] | null;
+            /**
              * Fixed Rate
              * @description The fixed rate of a swap; the delivery rate of an FX forward, in domestic units per foreign unit; the domestic coupon of a cross-currency swap
              */
@@ -9469,7 +9474,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "cashflow";
+            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "american_option" | "cashflow";
             /**
              * Marginal Cva
              * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
@@ -9522,7 +9527,7 @@ export interface components {
             value_today: number;
             /**
              * Value Today Error
-             * @description Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice
+             * @description Monte-Carlo standard error of the value today of a scripted trade or of an American option, which are simulated; none for a value in closed form or on a lattice
              */
             value_today_error: number | null;
         };

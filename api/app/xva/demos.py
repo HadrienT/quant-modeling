@@ -17,8 +17,9 @@ from .base import FOREIGN_NOTIONAL, NOTIONAL
 class _Spec:
     description: str
     #: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" |
-    #: "cross_currency_swap" | "equity_option" | "cashflow" (an amount
-    #: already fixed: `notional` paid at `tenor`)
+    #: "cross_currency_swap" | "equity_option" (European) |
+    #: "american_option" | "cashflow" (an amount already fixed: `notional`
+    #: paid at `tenor`)
     kind: str
     #: A payer swap; for an FX trade, the side that receives the euros; a
     #: call, for an equity option.
@@ -53,6 +54,10 @@ class _Spec:
     swap: Optional[Tuple[float, float]] = None
     #: The share an equity option is on.
     underlying: Optional[str] = None
+    #: The exercise dates of an "american_option" that has its own, the last
+    #: one at `tenor`; None when it is exercised on any day, which the engine
+    #: takes on the dates it simulates.
+    exercise_times: Optional[Tuple[float, ...]] = None
 
 
 def _swap(tenor: float, payer: bool, notional: float = NOTIONAL) -> _Spec:

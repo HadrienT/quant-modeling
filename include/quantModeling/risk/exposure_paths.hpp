@@ -92,6 +92,11 @@ namespace quantModeling
         /// was asked for them (ExposureSimulationSettings::option_underlying,
         /// #154 B5).
         std::vector<std::vector<Real>> option_underlying;
+        /// With them, per trade: the date at which each path exercised an
+        /// option that can be exercised early and is settled in cash
+        /// (infinity: never), after which nothing is left of it. Empty for
+        /// any other trade.
+        std::vector<std::vector<Time>> option_exercised_at;
 
         /**
          * @brief ISDA SIMM of **all the trades together**, on each path at

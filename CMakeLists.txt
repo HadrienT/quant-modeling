@@ -135,6 +135,7 @@ target_sources(quantModeling
         src/engines/xva/netting_set_report.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
         src/engines/xva/cross_currency_xva_risks.cpp
+        src/engines/xva/early_exercise_option.cpp
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_drc.cpp
@@ -617,6 +618,7 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
+    tests/testEarlyExerciseExposure.cpp
     tests/testExposureRegression.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp

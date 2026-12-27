@@ -206,6 +206,7 @@ class XvaTrade(BaseModel):
         "fx_forward",
         "cross_currency_swap",
         "equity_option",
+        "american_option",
         "cashflow",
     ]
     currency: str = Field(
@@ -215,6 +216,12 @@ class XvaTrade(BaseModel):
     quantity: float = Field(description="-1 for a sold option")
     underlying: Optional[str] = Field(
         default=None, description="The share an equity option is on"
+    )
+    exercise_times: Optional[List[float]] = Field(
+        default=None,
+        description="Years to each exercise date of an American option that has "
+        "its own dates; none when it is exercisable on any day, taken on the "
+        "dates of the simulation",
     )
     #: The terms of a swap or a swaption; a script has only its text.
     payer: Optional[bool]
@@ -237,8 +244,8 @@ class XvaTrade(BaseModel):
     value_today: float
     value_today_error: Optional[float] = Field(
         description="Monte-Carlo standard error of the value today of a scripted "
-        "trade, which is simulated; none for a value in closed form or on a "
-        "lattice"
+        "trade or of an American option, which are simulated; none for a value in "
+        "closed form or on a lattice"
     )
     standalone_cva: float
     incremental_cva: float
@@ -588,8 +595,8 @@ class XvaResponse(BaseModel):
     market: XvaMarket
     paths: int
     pilot_paths: int = Field(
-        description="Independent paths the regression of a Bermudan was fitted "
-        "on; 0 when every trade has a closed form"
+        description="Independent paths the regressions (of a Bermudan, a script, "
+        "an American option) were fitted on; 0 when every trade has a closed form"
     )
     seed: int
     device: Literal["cpu", "gpu"] = Field(
