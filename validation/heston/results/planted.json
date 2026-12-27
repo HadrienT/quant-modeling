@@ -998,7 +998,7 @@
   },
   {
    "mistake": 6,
-   "label": "calibration: search stopped after two iterations per start",
+   "label": "calibration: first screening of the starting points cut to two iterations",
    "seen_by": [],
    "rows": [
     {

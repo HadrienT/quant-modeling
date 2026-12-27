@@ -17,13 +17,13 @@
 | Value of the **three exotics**, one year | **accept under conditions** | the simulation agrees with exact prices to 0.11 at worst; what is left is model risk, held in reserve |
 | Value of a **European option** | **refuse: read the implied vol surface** | the formula is right, the fit is not perfect: up to 5.3 away from the surface at two years |
 | **Hedging the cliquet** | **refuse** | the site's delta is 5.7 % off and one of its risks has the wrong sign |
-| **Hedging** the other two | **refuse** | the figures are right, but the delta depends on an assumption the site does not state, and no hedge was tested |
+| **Hedging** the other two | **refuse** | the figures are right for a delta whose variance stays put; with the variance following the spot the put's delta is 2.3 times as large, and no hedge was tested to choose |
 
 | Per 1,000 | Down-and-in put | Forward-start call | Capped cliquet |
 |---|---:|---:|---:|
 | Value on the test market | 42.6 | 77.5 | 69.0 |
 | Reserve for the holder (§11) | 2.8 | 1.7 | 8.1 |
-| Reserve for the seller (§11) | 1.3 | 1.7 | 0.3 |
+| Reserve for the seller (§11) | 1.4 | 1.7 | 0.3 |
 | Move for one vol point more (§8) | 5.0 | 3.0 | 0.8 |
 
 **Conditions of use**
@@ -31,7 +31,7 @@
 1. Hold the reserve of §11.
 2. Read the fit before the price. Refuse the price when the vols are missed by more than 0.5 point (root mean square) or when the
    expiries the product depends on are missed by more than 1 point.
-3. Refuse the price when the Feller ratio $2\kappa\theta/\xi^2$ is under 0.05, or the vol of vol over 3 (§6.2, §9).
+3. Refuse a cliquet when the vol of vol $\xi$ is over 2 (§9), and any price when the Feller ratio $2\kappa\theta/\xi^2$ is under 0.01 (§6.2).
 4. Do not use the site's sensitivities of a cliquet until issue #888 is closed.
 5. Run this file again on another underlying or another day. One market and three products on their first day were tested.
 
@@ -71,7 +71,7 @@ market, made by the site's own code:
 
 A Feller ratio below 1 means that the variance reaches zero. Here it is far below, and it spends much of its time there.
 
-**Pricing.** A European is a sum of cosines of the characteristic function (Fang and Oosterlee), the number of terms doubled from 128
+**Pricing.** A European is a sum of cosines of the characteristic function (Fang and Oosterlee), the number of terms doubled from 160
 until the last one is negligible, up to 8,192. The exotics are simulated: 64 steps a year, Andersen's
 quadratic-exponential scheme for the variance, Sobol numbers, 50,000 paths asked. The put is the European's formula less a simulated put
 that dies at the barrier. The sensitivities come from a second run whose variance is stepped by Euler's scheme.
@@ -83,7 +83,7 @@ that dies at the barrier. The sensitivities come from a second run whose varianc
 | Implied vols | SPY's listed options, smoothed by an arbitrage-free formula (eSSVI) | yes |
 | Forward and discount | S&P 500 index options, SPY's projected dividends | yes, the dividends are a projection |
 | $v_0$, $\theta$ | the level of the vols at short and long expiries | yes, nearly |
-| $\kappa$, $\xi$, $\rho$ | the shape of the smile and how it flattens with the expiry | **together only**: a faster reversion and a higher vol of vol nearly cancel (§7) |
+| $\kappa$, $\xi$, $\rho$ | the shape of the smile and how it flattens with the expiry | **together only**: a faster reversion and a higher vol of vol partly cancel (§7) |
 | The smile three months from now | none | **no**: the forward-start call and the cliquet depend on it |
 
 The market file was frozen for the first validation file, with a fit on longer expiries ($\kappa$ = 4.03,
@@ -229,12 +229,12 @@ Moves from the model, with each rival's error on the same vols:
 | Heston, fitted to expiries up to one year | 0.41 | +0.6 | +1.2 | −0.1 |
 | Heston, fitted to expiries from three months | 0.68 | −0.1 | −0.9 | −0.7 |
 | Local vol | given back | −1.1 | +1.7 | −8.1 |
-| Stochastic local vol | given back | +1.3 | −0.3 | −0.2 |
+| Stochastic local vol | given back | +1.4 | −0.2 | −0.1 |
 | Rough Bergomi | 0.51 | −3.6 | −4.9 | −2.4 |
 | Black-Scholes at the money, dismissed | no smile | −28.5 | +2.8 | −16.6 |
 
-- **Heston with one parameter held elsewhere.** The first four lines miss the vols by 0.5 to 0.7 point in place of 0.37: the
-  market barely prefers one to the other. This is what "$\kappa$ and $\xi$ are observed together only" costs.
+- **Heston with one parameter held elsewhere.** Halving or doubling $\kappa$ misses the vols by 0.57 point, against 0.37 at best:
+  the quotes prefer the fit, but not by much, because $\xi$ makes up for part of it. The three exotics then move by 1.7 at most.
 - **Local vol** gives every vanilla back and puts the cliquet 8.1 lower. In local vol the smile fades with time, and a
   capped quarterly return lives on the future smile. Smiles have not been seen to fade because a year went by: this is an argument for Heston, not
   a measurement.
@@ -258,7 +258,8 @@ prices. A level already struck, the first quarter's or the barrier, stays where 
 
 **The put and the forward start are right within their noise. The cliquet is not.** Its delta is 5.7 % too low, its long-run
 variance has the wrong sign, and no noise explains it. The cause is the second run: Euler's scheme, at the 64 steps a year chosen for the
-other scheme, is biased when the variance often touches zero. With 504 steps the error goes:
+other scheme, is biased when the variance often touches zero. With 504 steps most of the error goes
+(the mean of two runs):
 
 | Capped cliquet | Exact | Site, 64 steps a year | Site, 504 steps |
 |---|---:|---:|---:|
@@ -269,8 +270,8 @@ other scheme, is biased when the variance often touches zero. With 504 steps the
 | Vol of vol + 0.1 | +0.41 | +0.12 | +0.40 |
 | Correlation + 0.1 | −3.14 | −2.96 | −3.16 |
 
-**The delta has two answers.** With $\rho$ = −0.75, a fall in the spot comes with a rise of the variance. A trader who hedges
-with the spot alone needs the second line, not the site's:
+**The delta has two answers.** With $\rho$ = −0.75, a fall in the spot comes with a rise of the variance. The site gives the first line and says that the smile
+moves with the spot. A trader who hedges with the spot alone needs the second:
 
 | Exact prices | Down-and-in put | Forward-start call | Capped cliquet |
 |---|---:|---:|---:|
@@ -296,8 +297,20 @@ The library at the site's step against the exact prices, one change at a time fr
 | Mean reversion divided by 8 | 0.02 | 25.2 | −0.03 ± 0.04 | 48.2 | +0.03 ± 0.07 | 56.5 | −0.11 ± 0.02 |
 | Vol of vol doubled, mean reversion divided by 4 | 0.01 | 19.3 | +0.04 ± 0.04 | 43.5 | +0.09 ± 0.08 | 54.9 | −0.17 ± 0.02 |
 
-The scheme holds, except for the cliquet when the vol of vol doubles: 1.0 too high, at a Feller ratio under 0.05. The other low
-ratio of the table comes from a slower reversion and does no such harm, so the threshold of §1 is prudent rather than exact.
+The scheme holds, except for the cliquet when the vol of vol doubles: 1.0 too high. Between the fit and that point, at the mean
+reversion of the fit:
+
+| Vol of vol | Feller ratio | Capped cliquet | Gap |
+|---|---:|---:|---:|
+| 1.8 | 0.15 | 69.6 | +0.22 ± 0.03 |
+| 2 | 0.12 | 70.1 | +0.36 ± 0.03 |
+| 2.25 | 0.10 | 70.4 | +0.69 ± 0.03 |
+| 2.5 | 0.08 | 70.4 | +0.90 ± 0.03 |
+| 3 | 0.05 | 70.0 | +0.98 ± 0.03 |
+| 4 | 0.03 | 67.8 | +0.87 ± 0.03 |
+
+The gap passes 0.5 a little above a vol of vol of 2, hence the condition of §1. The last line of the table before shows that a slow reversion removes
+the error: the condition is then stricter than needed.
 
 ## 10. Mistakes planted on purpose
 
@@ -311,14 +324,14 @@ were fixed before. On the library as it is, 0 of 22 comparisons give an alarm.
 | Formula: series cut too close to the centre | formula on SPY, random parameters, known parameters found again |
 | Formula: number of terms never increased | formula on SPY, random parameters |
 | Calibration: every error divided by the first quote's vega | fit error |
-| Calibration: search stopped after two iterations per start | **nobody** |
+| Calibration: first screening of the starting points cut to two iterations | **nobody** |
 | Simulation: variance's atom at zero forgotten in the martingale correction | forward, 12 steps a year, the three exotics |
 | Simulation: factor 2 lost in the variance of the variance | 12 steps a year, the three exotics |
 | Simulation: first step's carry used at every step | forward, 12 steps a year, the three exotics |
 | Simulation: spot's own noise not reduced by the correlation | 12 steps a year, the three exotics |
 
-9 of 10 are seen. The one that is not changes nothing on this market: the search starts from enough points to find
-the same fit after two iterations. A harder surface could tell it apart, and none was tried. Mistake 8 is seen on the products, and still better by the check
+9 of 10 are seen. The one that is not proves little: only the screening of the starting points is cut, and the two best
+then go on to the end, to the same fit. It was meant to be a worse mistake than it is. Mistake 8 is seen on the products, and still better by the check
 at 12 steps a year, borrowed from the first file. The mistakes and the checks have the same author.
 
 ## 11. Reserve
@@ -332,7 +345,7 @@ with equal weights; the 90 % point is the second worst.
 | Lowest alternative | −3.6 | −4.9 | −8.1 |
 | Highest alternative | +2.0 | +2.7 | +0.8 |
 | Reserve for the holder, 90 % point | 2.8 | 1.7 | 2.4 |
-| Reserve for the seller, 90 % point | 1.3 | 1.7 | 0.3 |
+| Reserve for the seller, 90 % point | 1.4 | 1.7 | 0.3 |
 
 **For the holder of a cliquet this file recommends more**: the whole distance to local vol, 8.1, in place of the 90 % point. No quote settles
 the future smile, and local vol is a price some desks would trade at. The table of §1 carries that figure.
@@ -348,7 +361,7 @@ Per 1,000, largest first.
 |---|---:|---|
 | Plain options at two years priced off the surface | 5.3 | use the surface; the site prints the fit error |
 | Cliquet's sensitivities from an Euler run with too long a step | 5.7 % of the delta, wrong sign on the long-run variance | issue #888 |
-| Cliquet's price when the vol of vol doubles | 1.0 | refuse under a Feller ratio of 0.05 |
+| Cliquet's price when the vol of vol doubles | 1.0 | refuse over a vol of vol of 2 |
 | Formula cut at 8,192 terms without a word | 272 bp of vol, far from any market | issue #851, pull request #877 |
 
 Pull request #877 also changes the calibration. These measures were made without it. Once it is merged, run the file again.
@@ -366,7 +379,8 @@ python -m validation.render                         # writes the numbers into th
 ```
 
 The market is `benchmarks/data/slv_spy_2026-12-04.txt`: smoothed vols and forwards, no quote. `api/tests/test_validation_heston_bermudan.py` runs in the continuous
-integration: it fails if this document no longer matches its results, or if the library no longer gives the prices recorded with them.
+integration: it fails if this document no longer matches its results, or if the library no longer gives the fit and the prices recorded with them. It does not
+cover the sensitivities.
 
 ## Sources
 

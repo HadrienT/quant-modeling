@@ -13,10 +13,10 @@
 | Use | Proposed | Why |
 |---|---|---|
 | Value **at the money**, swaps up to 10 years, on a day when every quoted vol is fitted within 10 bp | **accept under conditions** | two independent methods agree to {{ lattice.max_gap | .2f }}; what is left is model risk, held in reserve |
-| The same on **another day** | **refuse** | one wrong quote has moved the price by up to {{ history.payer.effect_of_worst.max | .0f }}; {{ table good_share }} past days meet the condition |
+| The same on **another day** | **refuse** | one wrong quote has moved the two prices by up to {{ history.payer.effect_of_worst.max | .0f }} and {{ history.receiver.effect_of_worst.max | .0f }}; {{ table good_share }} past days meet the condition |
 | Strikes **away from the money** | **refuse** | the quotes hold no smile: at 100 bp from the forward, an equally valid model is {{ table smile_at_100 }} away |
 | Swaps **over 10 years** | **indicative only** | the lattice is too coarse: up to {{ long.max_gap | .1f }} too high at 30 years |
-| **Hedging** | **refuse** | the rate sensitivity depends by {{ table dv01_spread }} on an assumption the site does not state, and the site gives no vega by quote |
+| **Hedging** | **refuse** | the rate sensitivity depends by {{ table dv01_spread }} on whether vols follow the rates, which no hedge was tested to settle, and the site gives no vega by quote |
 
 | bp of notional | 6-year payer | 10-year receiver |
 |---|---:|---:|
@@ -88,7 +88,7 @@ $a$ can give the same Europeans, with a $\sigma$ that changes in time, and disag
 
 The test market was built by the site on 2026-09-30, with the rules of that time. It holds {{ inputs.vol_quotes }} vols, none for an expiry
 over {{ inputs.vol_expiry_max | .0f }} years, so the Bermudans' later dates rest on the model alone. The past days of §6.5 use today's
-rules, which find 17 to 26 vols a day; the vols of single days are not shown, because they are derived from DTCC's data.
+rules, which find {{ table vols_a_day }} vols a day; the vols of single days are not shown, because they are derived from DTCC's data.
 
 ## 5. What the model leaves out
 
@@ -136,8 +136,8 @@ The two discount curves agree to the last digits of the machine. So do the close
 
 {{ table lattice }}
 
-The challenger's own grid is not the limit: a grid twice as fine moves it by {{ lattice.pde_grid_move | .4f }}. **The library is always
-too high**, by a little at these maturities.
+The challenger's own grid is not the limit: a grid twice as fine moves it by {{ lattice.pde_grid_move | .4f }}. **The library is
+too high on every line**, by a little at these maturities.
 
 ### 6.3 Longer swaps
 
@@ -179,7 +179,7 @@ gives exactly twice the vol; the site's rules catch the cases they can recognise
 fitting again: on those days it moves the 6-year payer by {{ history.payer.effect_of_worst.min | +.0f }} to
 {{ history.payer.effect_of_worst.max | +.0f }} ({{ history.payer.effect_of_worst.median | +.0f }} in the middle), and the 10-year receiver by
 {{ history.receiver.effect_of_worst.min | +.0f }} to {{ history.receiver.effect_of_worst.max | +.0f }}. The price has changed by
-{{ history.payer.day_move.max | .0f }} from one day to the next, against {{ history.payer.day_move.median | .1f }} on an ordinary day.
+{{ history.payer.day_move.max | .0f }} and {{ history.receiver.day_move.max | .0f }} from one day to the next, against {{ history.payer.day_move.median | .1f }} and {{ history.receiver.day_move.median | .1f }} on an ordinary day.
 
 Removing one quote is not enough of a repair: {{ table good_share_without }} days then pass the limit of 10 bp, against {{ table good_share }} with every
 quote.
@@ -217,7 +217,8 @@ model:
 {{ greeks.payer.own.gamma | .3f }} on a price of {{ greeks.payer.npv | .0f }}.
 
 **The question has another answer.** When rates rise, do normal vols stay or rise with them? If they follow the rates, the
-sensitivity differs by {{ table dv01_spread }}. A hedge needs that choice stated, and tested on past days; neither is done.
+sensitivity differs by {{ table dv01_spread }}. The site holds the vols, and says so. Which choice hedges
+better has to be tested on past days, and was not.
 
 **The site's vega moves $\sigma$, which nobody trades.** The hedge is made of European swaptions. The price's sensitivity to each
 quote, the model fitted again, is not on the site:

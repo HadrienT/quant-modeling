@@ -15,10 +15,10 @@
 | Use | Proposed | Why |
 |---|---|---|
 | Value **at the money**, swaps up to 10 years, on a day when every quoted vol is fitted within 10 bp | **accept under conditions** | two independent methods agree to 0.23; what is left is model risk, held in reserve |
-| The same on **another day** | **refuse** | one wrong quote has moved the price by up to 26; 11 of 61 past days meet the condition |
+| The same on **another day** | **refuse** | one wrong quote has moved the two prices by up to 26 and 32; 11 of 61 past days meet the condition |
 | Strikes **away from the money** | **refuse** | the quotes hold no smile: at 100 bp from the forward, an equally valid model is 44 away |
 | Swaps **over 10 years** | **indicative only** | the lattice is too coarse: up to 2.3 too high at 30 years |
-| **Hedging** | **refuse** | the rate sensitivity depends by 14 to 15 % on an assumption the site does not state, and the site gives no vega by quote |
+| **Hedging** | **refuse** | the rate sensitivity depends by 14 to 15 % on whether vols follow the rates, which no hedge was tested to settle, and the site gives no vega by quote |
 
 | bp of notional | 6-year payer | 10-year receiver |
 |---|---:|---:|
@@ -90,7 +90,7 @@ $a$ can give the same Europeans, with a $\sigma$ that changes in time, and disag
 
 The test market was built by the site on 2026-09-30, with the rules of that time. It holds 11 vols, none for an expiry
 over 2 years, so the Bermudans' later dates rest on the model alone. The past days of §6.5 use today's
-rules, which find 17 to 26 vols a day; the vols of single days are not shown, because they are derived from DTCC's data.
+rules, which find 16 to 27 vols a day; the vols of single days are not shown, because they are derived from DTCC's data.
 
 ## 5. What the model leaves out
 
@@ -149,7 +149,7 @@ calibration by another optimiser, and the rivals of §7. 11 of 18 criteria pass.
 | Calibration: known parameters found again | 0.1 bp | 0.000 bp | pass |
 | Fit to the 11 vols of the test market, worst error | 10 bp of vol | 9.4 bp of vol | pass |
 | **Fit on past days**: share of days with a worst error above 10 bp of vol | 10 % | 82 % | **fail** |
-| **One bad quote**: move of the 6-year payer on past days | 2 | 26 | **fail** |
+| **One bad quote**: move of either trade on past days | 2 | 32 | **fail** |
 | **Strikes 100 bp away**: other models with the same at-the-money vols | 5 | 44 | **fail** |
 | **Conventions left out**: notice period, day count | 1 | 1.9 | **fail** |
 | The site's other route (simulated script): bias | 1 | 0.05 | pass |
@@ -182,8 +182,8 @@ The two discount curves agree to the last digits of the machine. So do the close
 | 10-year receiver | +100 | 877.71 | 877.59 | +0.12 |
 | 10-year receiver | +200 | 1418.51 | 1418.50 | +0.02 |
 
-The challenger's own grid is not the limit: a grid twice as fine moves it by 0.0007. **The library is always
-too high**, by a little at these maturities.
+The challenger's own grid is not the limit: a grid twice as fine moves it by 0.0007. **The library is
+too high on every line**, by a little at these maturities.
 
 ### 6.3 Longer swaps
 
@@ -267,7 +267,7 @@ gives exactly twice the vol; the site's rules catch the cases they can recognise
 fitting again: on those days it moves the 6-year payer by −7 to
 +26 (+8 in the middle), and the 10-year receiver by
 −9 to +32. The price has changed by
-32 from one day to the next, against 2.7 on an ordinary day.
+32 and 51 from one day to the next, against 2.7 and 5.7 on an ordinary day.
 
 Removing one quote is not enough of a repair: 34 of 61 days then pass the limit of 10 bp, against 11 of 61 with every
 quote.
@@ -331,7 +331,8 @@ model:
 0.009 on a price of 271.
 
 **The question has another answer.** When rates rise, do normal vols stay or rise with them? If they follow the rates, the
-sensitivity differs by 14 to 15 %. A hedge needs that choice stated, and tested on past days; neither is done.
+sensitivity differs by 14 to 15 %. The site holds the vols, and says so. Which choice hedges
+better has to be tested on past days, and was not.
 
 **The site's vega moves $\sigma$, which nobody trades.** The hedge is made of European swaptions. The price's sensitivity to each
 quote, the model fitted again, is not on the site:

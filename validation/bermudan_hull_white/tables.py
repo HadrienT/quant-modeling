@@ -41,7 +41,9 @@ def _smile(d: Data) -> float:
 def criteria(d: Data) -> List[Dict[str, Any]]:
     h, cal, sc = d["history"], d["calibration"], d["script"]
     recovered = max(cal["max_recovered_sigma_bp"], 1e4 * cal["max_recovered_a"])
-    effect = max(abs(h["payer"]["effect_of_worst"][k]) for k in ("min", "max"))
+    effect = max(
+        abs(h[t]["effect_of_worst"][k]) for t in TRADES for k in ("min", "max")
+    )
     rows = [
         ("Discount curve gives the swap quotes back", 0.001, d["curve"]["max_par_gap_bp"], " bp of rate", 3),
         ("Europeans: library against the formula rewritten", 0.01, d["european"]["max_gap"], "", 3),
@@ -53,7 +55,7 @@ def criteria(d: Data) -> List[Dict[str, Any]]:
         ("Calibration: known parameters found again", 0.1, recovered, " bp", 3),
         ("Fit to the 11 vols of the test market, worst error", 10.0, cal["worst"], " bp of vol", 1),
         ("**Fit on past days**: share of days with a worst error above 10 bp of vol", 10.0, 100 * (1 - h["days_within_10"] / h["days"]), " %", 0),
-        ("**One bad quote**: move of the 6-year payer on past days", 2.0, effect, "", 0),
+        ("**One bad quote**: move of either trade on past days", 2.0, effect, "", 0),
         ("**Strikes 100 bp away**: other models with the same at-the-money vols", 5.0, _smile(d), "", 0),
         ("**Conventions left out**: notice period, day count", 1.0, _conventions(d), "", 1),
         ("The site's other route (simulated script): bias", 1.0, max(abs(sc[t]["bias"]) for t in TRADES), "", 2),
@@ -339,3 +341,8 @@ def gamma_gap(d: Data) -> str:
 def rivals_low(d: Data) -> str:
     r = d["reserve"]["receiver"]
     return num(max(r["fair"] - r["low"], r["high"] - r["fair"]), 0)
+
+
+def vols_a_day(d: Data) -> str:
+    n = [r["vols"] for r in d["history"]["rows"]]
+    return f"{min(n)} to {max(n)}"

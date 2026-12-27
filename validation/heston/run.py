@@ -503,7 +503,7 @@ def section_rivals() -> Dict:
     rows = run_all(_refit_job, refits)
     out: Dict = {"refits": rows, "base": {n: own(n, m) for n in PRODUCTS}}
     # models that give the vanillas back, or nearly
-    leverage = slv.production_leverage()
+    leverage = co.calibrate_leverage(m)
     fit = _rough_fit(m)
     rough = dict(
         rough_bergomi={p: float(fit[p]) for p in ("H", "eta", "rho")},
@@ -520,8 +520,7 @@ def section_rivals() -> Dict:
     }
     for name in PRODUCTS:
         for label, kw in models.items():
-            base = co.read_market() if label == "slv" else m
-            jobs = [((name, base, 2**16, s), kw) for s in range(1, 9)]
+            jobs = [((name, m, 2**16, s), kw) for s in range(1, 9)]
             out.setdefault(label, {})[name] = pooled(jobs)
     out["rough_fit_error"] = 100 * float(fit["iv_rmse"])
     return out
@@ -563,6 +562,32 @@ STRESSES = (
     ("mean reversion divided by 8", dict(kappa=0.125), 1),
     ("vol of vol doubled, mean reversion divided by 4", dict(xi=2.0, kappa=0.25), 1),
 )
+
+
+#: Between the site's fit and the vol of vol doubled.
+VOLS_OF_VOL = (1.8, 2.0, 2.25, 2.5, 3.0, 4.0)
+
+
+def section_cliquet_limit() -> Dict:
+    """From which vol of vol the cliquet's simulation leaves its limit."""
+    m = market()
+    cases = [m.with_heston(xi=x) for x in VOLS_OF_VOL]
+    exact = run_all(_own_job, [("cliquet", x) for x in cases])
+    jobs = [(("cliquet", x, 2**16, s), {}) for x in cases for s in range(1, 5)]
+    found = np.array(run_all(_mc_job, jobs)).reshape(len(cases), 4, 2)
+    rows = []
+    for x, e, four in zip(cases, exact, found):
+        f = x.heston
+        rows.append(
+            {
+                "xi": f["xi"],
+                "feller": 2 * f["kappa"] * f["theta"] / f["xi"] ** 2,
+                "exact": e,
+                "gap": float(four[:, 0].mean()) - e,
+                "se": float(np.sqrt((four[:, 1] ** 2).sum()) / 4),
+            }
+        )
+    return {"rows": rows}
 
 
 def section_stress() -> Dict:
@@ -622,8 +647,14 @@ def pinned_price(name: str) -> float:
     return mc(name, m, 2**14, 1)[0]
 
 
+def pinned_fit() -> Dict:
+    """The parameters the site fits to the frozen market."""
+    return {k: float(v) for k, v in site.heston(co.read_market()).items()}
+
+
 def section_pinned() -> Dict:
-    return {name: pinned_price(name) for name in ("call", *PRODUCTS)}
+    prices = {name: pinned_price(name) for name in ("call", *PRODUCTS)}
+    return {**prices, "fit": pinned_fit()}
 
 
 SECTIONS = {

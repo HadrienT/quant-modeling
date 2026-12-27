@@ -276,3 +276,30 @@ def recovered(d: Data) -> str:
 def one_year_vanilla(d: Data) -> str:
     rows = [r for r in d["vanillas"]["rows"] if r["t"] == 1.0]
     return num(max(abs(r["price_error"]) for r in rows), 1)
+
+
+def cliquet_limit(d: Data) -> str:
+    rows = [
+        (f"{r['xi']:g}", num(r["feller"]), num(r["exact"], 1), f"{num(r['gap'], 2, True)} ± {num(r['se'])}")
+        for r in d["cliquet_limit"]["rows"]
+    ]  # fmt: skip
+    return table(("Vol of vol", "Feller ratio", "Capped cliquet", "Gap"), rows)
+
+
+def put_delta_ratio(d: Data) -> str:
+    g = d["greeks"]["put"]
+    return num(g["delta_with_variance"] / g["exact"]["delta"], 1)
+
+
+def _kappa_refits(d: Data) -> List[Dict]:
+    return [r for r in d["rivals"]["refits"] if "reversion" in r["label"]]
+
+
+def kappa_misfit(d: Data) -> str:
+    return num(max(r["rmse_all"] for r in _kappa_refits(d)))
+
+
+def kappa_move(d: Data) -> str:
+    base = d["rivals"]["base"]
+    moves = [abs(r[n] - base[n]) for r in _kappa_refits(d) for n in PRODUCTS]
+    return num(max(moves), 1)

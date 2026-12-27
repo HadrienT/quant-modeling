@@ -450,8 +450,7 @@ def section_script() -> Dict:
 
 
 def section_conventions() -> Dict:
-    """Three simplifications, each measured with the challenger, the fit
-    (a, sigma) made again when the curve or the annuity changes."""
+    """Three simplifications, each measured with the challenger at the same (a, sigma)."""
     (a, s), c, m = params(), curve(), market()
     out: Dict = {}
     for name, t in TRADES.items():

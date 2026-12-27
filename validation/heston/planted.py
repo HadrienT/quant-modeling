@@ -29,7 +29,7 @@ MISTAKES = {
     3: "formula: series cut too close to the centre",
     4: "formula: number of terms never increased",
     5: "calibration: every error divided by the first quote's vega",
-    6: "calibration: search stopped after two iterations per start",
+    6: "calibration: first screening of the starting points cut to two iterations",
     7: "simulation: variance's atom at zero forgotten in the martingale correction",
     8: "simulation: factor 2 lost in the variance of the variance",
     9: "simulation: first step's carry used at every step",

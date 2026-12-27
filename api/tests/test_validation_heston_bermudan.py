@@ -24,14 +24,24 @@ def test_the_document_is_what_its_results_give(name):
     assert written == render.render(name), "run python -m validation.render"
 
 
-@pytest.mark.parametrize("name", FILES)
-def test_a_missed_limit_is_written_as_a_failure(name):
+@pytest.mark.parametrize(
+    "name, section, key, line",
+    [
+        ("heston", "formula", "spy_gap", "Formula: library against"),
+        ("bermudan_hull_white", "calibration", "worst", "Fit to the 11 vols"),
+    ],
+)
+def test_a_missed_limit_is_written_as_a_failure(name, section, key, line):
     tables = importlib.import_module(f"validation.{name}.tables")
     data = render.results(name)
-    for row in tables.criteria(data):
-        assert row["ok"] == (row["value"] <= row["limit"])
-    failed = sum(not row["ok"] for row in tables.criteria(data))
-    assert tables.criteria_table(data).count("**fail**") == failed > 0
+
+    def result():
+        rows = tables.criteria_table(data).splitlines()
+        return next(x for x in rows if line in x)
+
+    assert result().endswith("| pass |")
+    data[section][key] = 1000.0
+    assert result().endswith("| **fail** |")
 
 
 @pytest.mark.parametrize("module", [he, hw])
@@ -92,3 +102,9 @@ def test_the_library_still_gives_the_recorded_heston_price(name, tolerance):
     barrier."""
     recorded = he_run.saved("pinned")[name]
     assert he_run.pinned_price(name) == pytest.approx(recorded, abs=tolerance)
+
+
+def test_the_site_still_fits_the_recorded_heston_parameters():
+    """The fit behind every number of the Heston file."""
+    recorded = he_run.saved("pinned")["fit"]
+    assert he_run.pinned_fit() == pytest.approx(recorded, rel=1e-3)
