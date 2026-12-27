@@ -220,8 +220,10 @@ namespace quantModeling
                 // (a flat curve's rate is read back from its discount factor)
                 EXPECT_NEAR(level, adjoint.levels[j], 1e-15) << adjoint.labels[j];
                 // A small bump: the estimator has a kink wherever a path's
-                // exposure changes sign.
-                const Real h = 2e-7 * std::max(std::abs(level), 0.01);
+                // exposure changes sign. (Under the CSA one path of the mixed
+                // book comes that close: the gap shrinks with h from 4e-7
+                // to 5e-8, and is gone at 2e-8.)
+                const Real h = 2e-8 * std::max(std::abs(level), 0.01);
                 *factors(up)[j] += h;
                 *factors(down)[j] -= h;
                 const XvaValues high = values(up, book, paths, csa, adjoint.smoothing_widths);
