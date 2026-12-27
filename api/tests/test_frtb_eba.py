@@ -148,28 +148,30 @@ def test_how_many_rows_match():
 # The CRR as Regulation (EU) 2019/876 left it, before Regulation (EU) 2024/1623.
 
 
-def _one_name_correlation(cls, bucket, same_name, eu, now=reference.name_rho):
+def _one_name_correlation(cls, bucket, same_name, rules, now=reference.name_rho):
     """Old Art. 325ai(1): 35 % between two names, in every bucket."""
     if cls == "CSR_NON_SEC":
         return 1.0 if same_name else 0.35
-    return now(cls, bucket, same_name, eu)
+    return now(cls, bucket, same_name, rules)
 
 
-def _half_with_an_index(cls, b, c, eu, now=reference.gamma):
+def _half_with_an_index(cls, b, c, rules, now=reference.gamma):
     """Old Art. 325aj: 50 % unless the two buckets are both of steps 1 to 3 or
     both of steps 4 to 6, and the index buckets have neither."""
     if cls != "CSR_NON_SEC" or b == c or not {b, c} & {"19", "20"} or "18" in (b, c):
-        return now(cls, b, c, eu)
+        return now(cls, b, c, rules)
     (_, i, _), (_, j, _) = (reference.CSR_BUCKETS["EU"][x] for x in sorted((b, c)))
     i, j = sorted((i, j))
     sector = 1.0 if i == j else reference.CSR_SECTOR_GAMMA[i][j - i - 1] / 100
     return 0.5 * sector
 
 
-def _full_flat_weights(cls, measure, bucket, key, eu, rep, now=reference.risk_weight):
+def _full_flat_weights(
+    cls, measure, bucket, key, rules, rep, best, now=reference.risk_weight
+):
     """Old Art. 325ae(3): divided by sqrt(2), "the risk weights of the risk-free
     rate risk factors", hence not those of inflation and of the basis."""
-    weight = now(cls, measure, bucket, key, eu, rep)
+    weight = now(cls, measure, bucket, key, rules, rep, best)
     if cls == "GIRR" and measure == "DELTA" and key[0] != "YIELD":
         return reference.GIRR_RW_FLAT
     return weight

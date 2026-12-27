@@ -1,7 +1,8 @@
 """The C++ sensitivities-based method against a second implementation.
 
 `frtb_reference.py` was written from the regulation alone, by a separate agent
-that had not seen the C++ (blueprint/wp/37-frtb-sa.md, "Independent check").
+that had not seen the C++ (blueprint/wp/37-frtb-sa.md, "Independent check"; for
+the UK and the US, another agent and §12).
 Both compute the same random portfolios here, compared charge by charge, so
 that an error of either shows up unless both misread the text in the same way.
 
@@ -28,26 +29,30 @@ GIRR_FACTORS = ("YIELD", "YIELD", "YIELD", "INFLATION", "XCCY")
 
 @pytest.fixture(autouse=True)
 def readings(monkeypatch):
-    """The readings of the EU text taken in the C++ (WP 37, "Readings")."""
+    """The readings of the EU and UK texts taken in the C++ (WP 37, "Readings")."""
     monkeypatch.setattr(reference, "EU_INFLATION_AND_BASIS_VEGA", True)
+    monkeypatch.setattr(reference, "UK_INFLATION_AND_BASIS_VEGA", True)
     monkeypatch.setattr(reference, "ERM_II_BANDS", {"DKK": 0.0225})
 
 
-def random_portfolio(rng: random.Random, rules: str) -> list:
+def random_portfolio(rng: random.Random, rules: str, reporting: str = "EUR") -> list:
     """Positions in the reference's format.
 
     Few buckets and names, so that positions net, hedge and meet in one bucket;
     signs that lean one way per bucket, so that the alternative S_b occurs.
     """
-    eu = rules != "BASEL"
-    basel_or_eu = "EU" if eu else "BASEL"
-    credit = rng.sample(sorted(reference.CSR_BUCKETS[basel_or_eu]), 5)
+    text = "EU" if rules == "EU_RELIEF" else rules
+    # The rouble: liquid for foreign exchange in the UK, not in the US.
+    currencies = CURRENCIES + (("RUB",) if rules in ("UK", "US") else ())
+    foreign = [c for c in currencies if c != reporting]
+    # One curvature factor per curve in the US, or per currency by election.
+    curves = rules == "US" and rng.random() < 0.7
+    credit = rng.sample(sorted(reference.CSR_BUCKETS[text]), 5)
     equity = rng.sample(sorted(reference.EQUITY_BUCKETS), 4)
-    goods = sorted(reference.COMMODITY_BUCKETS)
-    goods = rng.sample(goods + (["3a", "3b"] if eu else []), 4)
+    goods = rng.sample(list(reference.COMMODITY_TABLES[text]), 4)
     # The reference has no zero maturity in the EU (Art. 325p(2)); the C++
     # accepts it, for the EBA's portfolios.
-    goods_tenors = reference.COMMODITY_TENORS[basel_or_eu]
+    goods_tenors = reference.COMMODITY_TENORS[text]
     lean = collections.defaultdict(lambda: rng.choice((-0.9, 0.0, 0.9)))
     names = [f"N{i}" for i in range(rng.choice((2, 5, 20)))]
 
@@ -61,7 +66,7 @@ def random_portfolio(rng: random.Random, rules: str) -> list:
         measure = rng.choice(reference.MEASURES)
         p = {"risk_class": cls, "measure": measure, "factor": ""}
         if cls in ("GIRR", "FX"):
-            p["bucket"] = rng.choice(CURRENCIES if cls == "GIRR" else CURRENCIES[1:])
+            p["bucket"] = rng.choice(currencies if cls == "GIRR" else foreign)
         else:
             buckets = {"CSR_NON_SEC": credit, "EQUITY": equity, "COMMODITY": goods}
             p["bucket"] = rng.choice(buckets[cls])
@@ -70,6 +75,8 @@ def random_portfolio(rng: random.Random, rules: str) -> list:
             p["cvr_up"], p["cvr_down"] = amount(p["bucket"]), amount(p["bucket"])
             if cls == "FX":
                 p["fx_no_reporting_currency"] = rng.random() < 0.3
+            if cls == "GIRR" and curves:
+                p["name"] = rng.choice(("OIS", "3M", "6M"))
             out.append(p)
             continue
         p["amount"] = amount(p["bucket"])
@@ -83,12 +90,14 @@ def random_portfolio(rng: random.Random, rules: str) -> list:
             if cls == "GIRR" and p["factor"] == "YIELD":
                 p["underlying_tenor"] = rng.choice(reference.VEGA_TENORS)
             if cls == "FX":
-                p["bucket"] = "_".join(rng.sample(CURRENCIES, 2))
+                p["bucket"] = "_".join(rng.sample(currencies, 2))
         elif cls == "GIRR" and p["factor"] == "YIELD":
             p["tenor"] = rng.choice(reference.GIRR_TENORS)
         elif cls == "CSR_NON_SEC":
             p["factor"] = rng.choice(("BOND", "CDS"))
             p["tenor"] = rng.choice(reference.CSR_TENORS)
+            if rules == "UK" and p["bucket"] == "8":
+                p["best_quality"] = p["name"] in ("N0", "N1")
         elif cls == "EQUITY":
             p["factor"] = rng.choice(("SPOT", "REPO"))
             if p["factor"] == "REPO":
@@ -127,11 +136,12 @@ def spread_portfolio(rng: random.Random) -> list:
     ]
 
 
-def library(positions: list, rules: str, **readings) -> dict:
+def library(positions: list, rules: str, reporting="EUR", **readings) -> dict:
     linear, bent = [], []
     for p in positions:
         if p["measure"] != "CURVATURE":
-            linear.append(p)
+            keys = {"best_quality": "best_quality_covered_bond"}
+            linear.append({keys.get(k, k): v for k, v in p.items()})
             continue
         bent.append(
             {
@@ -146,7 +156,7 @@ def library(positions: list, rules: str, **readings) -> dict:
             }
         )
     return qm.frtb_sbm_capital(
-        linear, bent, rules=rules, reporting_currency="EUR", **readings
+        linear, bent, rules=rules, reporting_currency=reporting, **readings
     )
 
 
@@ -159,7 +169,7 @@ def gross(positions: list) -> dict:
     return size
 
 
-@pytest.mark.parametrize("rules", ["BASEL", "EU", "EU_RELIEF"])
+@pytest.mark.parametrize("rules", ["BASEL", "EU", "EU_RELIEF", "UK", "US"])
 @pytest.mark.parametrize("part", range(4))
 def test_random_portfolios_agree(rules, part):
     rng = random.Random(f"{rules}-{part}")
@@ -167,9 +177,14 @@ def test_random_portfolios_agree(rules, part):
     worst = 0.0
     for i in range(-(-PORTFOLIOS // 4)):
         spread = i % 5 == 4
-        positions = spread_portfolio(rng) if spread else random_portfolio(rng, rules)
-        theirs = reference.sbm(positions, rules, "EUR")
-        ours = library(positions, rules)
+        # A reporting currency on neither list of liquid interest rates.
+        reporting = "CHF" if rules in ("UK", "US") and i % 2 else "EUR"
+        if spread:
+            positions = spread_portfolio(rng)
+        else:
+            positions = random_portfolio(rng, rules, reporting)
+        theirs = reference.sbm(positions, rules, reporting)
+        ours = library(positions, rules, reporting)
         size = gross(positions)
         for scenario, classes in theirs["scenarios"].items():
             for cls, measures in classes.items():
@@ -268,13 +283,26 @@ def test_binding_refuses_what_it_does_not_read():
         with pytest.raises(RuntimeError):
             qm.frtb_sbm_capital([bad], **book)
     with pytest.raises(RuntimeError):
-        qm.frtb_sbm_capital([fx], rules="UK", reporting_currency="EUR")
+        qm.frtb_sbm_capital([fx], rules="CH", reporting_currency="EUR")
     with pytest.raises(RuntimeError):
         qm.frtb_sbm_capital([fx], **book, erm2_bands={"DKK": 0.0225})
     with pytest.raises(RuntimeError):
         qm.frtb_sbm_capital(
             [fx], rules="EU", reporting_currency="EUR", erm2_bands={"DKR": 0.0225}
         )
+
+
+def test_the_us_text_leaves_no_choice_on_the_vega_of_inflation():
+    """Section .209(c)(3)(ii)(A): the option of the other rule sets is refused."""
+    rate = dict(risk_class="GIRR", measure="VEGA", bucket="USD", tenor=1.0, amount=1e2)
+    book = [
+        {**rate, "factor": "YIELD", "underlying_tenor": 5.0},
+        {**rate, "factor": "INFLATION"},
+    ]
+    vega = library(book, "US")["scenarios"]["MEDIUM"]["classes"]["GIRR"]["VEGA"]
+    assert vega["value"] == pytest.approx(1e2 * 2.8**0.5)
+    with pytest.raises(RuntimeError, match="applies the delta correlation"):
+        library(book, "US", girr_vega_delta_correlation=False)
 
 
 def test_no_default_rule_set_nor_currency():
@@ -289,5 +317,8 @@ def test_no_default_rule_set_nor_currency():
         "2027-01-01",
         "2029-12-31",
     )
+    for rules, day in (("UK", "2027-01-01"), ("US", "2028-01-01")):
+        later = qm.frtb_sbm_capital([fx], rules=rules, reporting_currency="EUR")
+        assert (later["applies_from"], later["applies_to"]) == (day, None)
     eu = qm.frtb_sbm_capital([fx], rules="EU", reporting_currency="EUR")
     assert eu["applies_from"] is None and eu["applies_to"] is None
