@@ -401,4 +401,26 @@ namespace quantModeling
         EXPECT_EQ(s.discounted_ee.back(), 0.0); // paid: nothing left
     }
 
+    TEST(ExposureScript, TheHistoricalRunAfterThePricingOneIsThatOfAFreshEngine)
+    {
+        // The API's order: the pricing scenarios, then the historical ones on
+        // the same engine and grid. Each run has a pilot of its own, and its
+        // values must be read off the regressions fitted on that pilot.
+        const HullWhiteCurveModel m = model();
+        const std::string script = swap_script(m, 0, 6, 0.04);
+        const ExposureSimulationSettings pricing = settings(4000);
+        ExposureSimulationSettings historical = pricing;
+        historical.historical = HistoricalRateDynamics{1.0, 0.0, 0.006};
+        HullWhiteExposureEngine fresh(m), reused(m);
+        fresh.add(make_script_future_value(script, ctx(), m));
+        reused.add(make_script_future_value(script, ctx(), m));
+
+        const ExposurePaths first = reused.simulate(pricing);
+        const ExposurePaths expected = fresh.simulate(historical), again = reused.simulate(historical);
+        ASSERT_EQ(expected.times, again.times);
+        EXPECT_EQ(fresh.pilot_dispersion(), reused.pilot_dispersion());
+        EXPECT_EQ(expected.trade_values[0], again.trade_values[0]);
+        // And back.
+        EXPECT_EQ(first.trade_values[0], reused.simulate(pricing).trade_values[0]);
+    }
 } // namespace quantModeling

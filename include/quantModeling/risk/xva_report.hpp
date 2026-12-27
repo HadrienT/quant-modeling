@@ -84,7 +84,8 @@ namespace quantModeling
         // ── Margin and capital (lot X5) ─────────────────────────────────
 
         /// Initial margin exchanged both ways, as the margin rules for
-        /// non-cleared derivatives require, projected by regression
+        /// non-cleared derivatives require -- each party's amount its own
+        /// (risk/initial_margin.hpp says who reads which) --, by regression
         /// (risk/initial_margin.hpp). Needs a CSA. The cube should carry
         /// the cash flows (ExposureSimulationSettings::keep_cashflows).
         std::optional<DimSettings> initial_margin;
@@ -219,12 +220,19 @@ namespace quantModeling
         Real mva_error = 0.0;
         Real kva_error = 0.0;
 
-        /// The initial margin, when there is one: in place today, and its
-        /// expected profile on the dates of `exposure`.
+        /// The initial margin **received**, when there is one: in place
+        /// today, and its expected profile on the dates of `exposure`. The
+        /// CVA, the trades' shares of it and the KVA are under it.
         Real initial_margin_today = 0.0;
         std::vector<Real> expected_initial_margin;
         /// Its Monte-Carlo error, date by date (InitialMargin::expected_error).
         std::vector<Real> expected_initial_margin_error;
+        /// The same for the margin **posted**: the DVA is under it, the MVA
+        /// is its cost. Equal to the above but for a SIMM margin on options,
+        /// whose curvature depends on the side (simm::TwoSidedMargin, #824).
+        Real initial_margin_posted_today = 0.0;
+        std::vector<Real> expected_initial_margin_posted;
+        std::vector<Real> expected_initial_margin_posted_error;
         /// The capital projection behind the KVA, on the dates of `exposure`.
         std::optional<CapitalProfile> capital;
         /// Gregory's rule of thumb, -spread × EPE × T with the spread
@@ -237,8 +245,10 @@ namespace quantModeling
 
     /**
      * @brief Probability that `defaulter` defaults in (t_{i-1}, t_i] with
-     *        `other` still alive at t_{i-1}, per date:
-     *        S_other(t_{i-1}) (S_defaulter(t_{i-1}) - S_defaulter(t_i)).
+     *        `other` still alive at t_{i-1},
+     *        S_other(t_{i-1}) (S_defaulter(t_{i-1}) - S_defaulter(t_i)),
+     *        given per date: weights_of_dates() (risk/xva.hpp) shares each
+     *        period between its two ends.
      *
      * The weights of the first-to-default sums: -LGD times them, applied to
      * the discounted positive exposure of a path, is the CVA of that path.
@@ -248,7 +258,8 @@ namespace quantModeling
 
     /**
      * @brief The weights of a running cost's per-path sum, per date:
-     *        -rate S_C(t_i) S_I(t_i) (t_i - t_{i-1}).
+     *        -rate S_C(t_i) S_I(t_i) times the length the date stands for,
+     *        weights_of_dates() of the steps (risk/xva.hpp).
      *
      * Applied to a path's discounted funding need (or collateral held, or
      * margin posted) and summed over the dates, they give that path's

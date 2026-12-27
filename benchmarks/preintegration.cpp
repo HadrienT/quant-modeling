@@ -11,6 +11,14 @@
 //   time  <paths> <repeats> microseconds a path, price and adjoint, one thread
 //   crn   <paths>           the variance parameters' risks by common random
 //                           numbers (#311) on each writing's price
+//   site  <dir> <paths> <seeds> <threads>   the library's own scripts (<dir>:
+//                           api/app/product_library) as the Pricing page runs
+//                           their Heston greeks -- started today, 64 steps a
+//                           year, Sobol, smoothed at their `# eps:` -- against
+//                           the preintegration on the same seeds 1..<seeds>
+//   site-time <dir> <paths> <repeats>       the same runs' times, one thread
+//   tangent <paths>         gamma by adjoint over tangent against the bump of
+//                           the adjoint, on scripts with one level date
 //
 // Writings: `hard`, thresholds only; `today`, knockOutAbove / Below and
 // lastStepDigital (conditioned over the last step); `fuzzy`, the hard script
@@ -20,18 +28,25 @@
 #include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
+#include "quantModeling/engines/mc/simulation_engine_aad2.hpp"
 #include "quantModeling/engines/mc/variance_risks_crn.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/models/equity/bates_sim_model.hpp"
 #include "quantModeling/models/equity/bs_sim_model.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -328,6 +343,324 @@ namespace
                 }
         }
     }
+
+    // ── the site's own scripts ──────────────────────────────────────────────
+
+    /// Every library script starts on this date: with it as the valuation
+    /// date, their first fixing is today's spot, as on the Pricing page.
+    const char *const kLibraryStart = "2027-01-04";
+    constexpr double kSiteSpot = 100.0, kSiteMaxDt = 1.0 / 64.0; // HESTON_STEPS_PER_YEAR
+
+    struct SiteScript
+    {
+        std::string name, script;
+        double eps = 0.0; ///< its `# eps:`, a fraction of the initial level
+    };
+    std::string replaced(std::string text, const std::string &from, const std::string &to)
+    {
+        for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
+            text.replace(at, from.size(), to);
+        return text;
+    }
+    /// The products on one underlying with a measured width, the signed
+    /// knock-out part of those the page prices as parts under Heston.
+    std::vector<SiteScript> site_scripts(const std::string &dir)
+    {
+        std::vector<SiteScript> out;
+        for (const auto &file : std::filesystem::directory_iterator(dir))
+        {
+            if (file.path().extension() != ".qms")
+                continue;
+            std::ifstream in(file.path());
+            std::stringstream text;
+            text << in.rdbuf();
+            const std::string all = text.str();
+            const std::size_t eps = all.find("# eps: ");
+            if (eps == std::string::npos || all.find("# underlyings: 1\n") == std::string::npos)
+                continue;
+            SiteScript s{file.path().stem().string(), all, std::stod(all.substr(eps + 7))};
+            if (const std::size_t part = all.find("# part: "); part != std::string::npos)
+                for (std::size_t at = part; at != std::string::npos;)
+                {
+                    const std::size_t next = all.find("# part: ", at + 1);
+                    const std::string one = all.substr(at, next == std::string::npos ? next : next - at);
+                    if (one.find("    knockOut") != std::string::npos)
+                        s.name += " (part)", s.script = one;
+                    at = next;
+                }
+            out.push_back(std::move(s));
+        }
+        std::sort(out.begin(), out.end(), [](const SiteScript &a, const SiteScript &b)
+                  { return a.name < b.name; });
+        return out;
+    }
+    /// The page's greeks run under Heston (pricing_service._knock_out_library,
+    /// _last_step_fallback), or the preintegration.
+    template <class T>
+    qm::ScriptedProduct<T> site_product(const SiteScript &s, bool pre)
+    {
+        const qm::ValuationContext ctx{qm::Date::from_iso(kLibraryStart)};
+        const std::map<qm::Date, std::vector<double>> today{{qm::Date::from_iso(kLibraryStart), {kSiteSpot}}};
+        qm::ScriptSettings set;
+        set.terms_as_parameters = true;
+        set.preintegration = pre;
+        if (pre)
+            return qm::ScriptedProduct<T>(s.script, ctx, set, today);
+        set.fuzzy = true;
+        set.knock_outs_as_thresholds = true;
+        set.default_eps = s.eps * kSiteSpot;
+        // product_templates.smoothed_last_step, on the digitals' one form
+        const std::string k = "strike * s0";
+        return qm::ScriptedProduct<T>(replaced(s.script, "lastStepDigital(" + k + ")",
+                                               "smooth(spot() - (" + k + "), " + std::to_string(set.default_eps) + ")"),
+                                      ctx, set, today);
+    }
+    template <class T>
+    qm::BatesSimModel<T> site_model(const Law &l, double spot = kSiteSpot)
+    {
+        return qm::BatesSimModel<T>(T(spot), T(0.05), T(0.02), T(l.v0), T(l.kappa), T(l.theta), T(l.xi), T(l.rho),
+                                    T(0.0), T(0.0), T(0.0), kSiteMaxDt);
+    }
+    qm::AADSimulResults site_adjoint(const qm::ScriptedProduct<Number> &p, const Law &l, double spot, int paths,
+                                     std::uint64_t seed, std::vector<std::vector<Real>> *batches, qm::ThreadPool *pool)
+    {
+        auto m = site_model<Number>(l, spot);
+        return qm::simulate_aad(p, m, static_cast<std::size_t>(paths), seed, qm::first_aad_payoff,
+                                qm::RngKind::Philox, qm::SamplerKind::Sobol, batches, pool);
+    }
+    /// The page's second order: the spot bumped by +-rel on the adjoint, the
+    /// error the replicates'. Gamma, d delta / d rate.
+    void site_gamma(const qm::ScriptedProduct<Number> &p, const Law &l, int paths, std::uint64_t seed, double rel,
+                    qm::ThreadPool *pool, double (&value)[2], double (&error)[2])
+    {
+        std::vector<std::vector<Real>> up, down;
+        const double h = rel * kSiteSpot;
+        (void)site_adjoint(p, l, kSiteSpot + h, paths, seed, &up, pool);
+        (void)site_adjoint(p, l, kSiteSpot - h, paths, seed, &down, pool);
+        for (const int j : {0, 1})
+        {
+            Moments d;
+            for (std::size_t b = 0; b < up.size(); ++b)
+                d.add((up[b][static_cast<std::size_t>(j)] - down[b][static_cast<std::size_t>(j)]) / (2.0 * h));
+            value[j] = d.mean(), error[j] = d.error();
+        }
+    }
+    qm::scripting::ScriptModelSpec site_spec(const Law &l)
+    {
+        qm::scripting::ScriptModelSpec spec;
+        spec.model = "heston";
+        spec.spot = kSiteSpot, spec.rate = 0.05, spec.dividend = 0.02;
+        spec.heston = {l.v0, l.kappa, l.theta, l.xi, l.rho};
+        spec.max_dt = kSiteMaxDt;
+        return spec;
+    }
+    qm::PricingSettings site_settings(int paths, int seed)
+    {
+        qm::PricingSettings s;
+        s.mc_paths = paths;
+        s.mc_seed = seed;
+        s.mc_sampler = qm::SamplerKind::Sobol;
+        s.mc_device = qm::ComputeDevice::Cpu;
+        return s;
+    }
+    /// The page's price run: the script as written (conditioned knock-outs and
+    /// last steps, no width), the variance by QE.
+    qm::ScriptedProduct<Real> site_priced(const SiteScript &s, bool pre)
+    {
+        const qm::Date start = qm::Date::from_iso(kLibraryStart);
+        qm::ScriptSettings set;
+        set.terms_as_parameters = true;
+        set.preintegration = pre;
+        return qm::ScriptedProduct<Real>(s.script, qm::ValuationContext{start}, set, {{start, {kSiteSpot}}});
+    }
+    qm::SimulationMCResult site_price(const qm::ScriptedProduct<Real> &p, const Law &l, int paths, int seed,
+                                      qm::ThreadPool *pool)
+    {
+        auto m = site_model<Real>(l);
+        m.set_variance_scheme(qm::mc::VarianceScheme::QE);
+        return qm::simulate<Real>(p, m, site_settings(paths, seed), pool);
+    }
+    std::vector<SiteScript> accepted_site_scripts(const std::string &dir, bool print)
+    {
+        std::vector<SiteScript> out;
+        for (SiteScript &s : site_scripts(dir))
+        {
+            const std::string why = site_product<Real>(s, true).preintegration_refusal();
+            if (print && !why.empty())
+                std::printf("refused: %-32s %s\n", s.name.c_str(), why.c_str());
+            if (why.empty())
+                out.push_back(std::move(s));
+        }
+        return out;
+    }
+    const Law &kSiteLaw = kLaws[2]; // SPY's fit
+
+    /// One greek over the paired seeds: each route's mean and variance, and
+    /// the mean of the differences.
+    struct Paired
+    {
+        Moments site, pre, gap;
+        double site_var = 0.0, pre_var = 0.0; ///< sums of the reported errors squared
+        void add(double s, double s_err, double p, double p_err)
+        {
+            site.add(s), pre.add(p), gap.add(s - p);
+            site_var += s_err * s_err, pre_var += p_err * p_err;
+        }
+        void print(const std::string &product, const char *greek) const
+        {
+            const double n = site.n;
+            std::printf("%-24s %-8s %11.5g %9.2g | %11.5g %9.2g | %10.2g %9.2g %6.1f | %8.1f %8.1f\n", product.c_str(),
+                        greek, site.mean(), std::sqrt(site_var / n), pre.mean(), std::sqrt(pre_var / n), gap.mean(),
+                        gap.error(), gap.mean() / gap.error(), site_var / pre_var, site.variance() / pre.variance());
+        }
+    };
+
+    void site(const std::string &dir, int paths, int seeds, int threads)
+    {
+        qm::ThreadPool pool;
+        if (threads > 1)
+            pool.start(static_cast<std::size_t>(threads - 1));
+        const std::vector<SiteScript> scripts = accepted_site_scripts(dir, true);
+        for (const Law *l : {&kSiteLaw})
+        {
+            std::printf("\n%s, %d paths, seeds 1 to %d. error: one run's, root mean square; gap: site - pre, paired\n"
+                        "%-24s %-8s %11s %9s | %11s %9s | %10s %9s %6s | %8s %8s\n",
+                        l->name, paths, seeds, "product", "greek", "site", "error", "pre", "error", "gap", "error", "z",
+                        "variance", "(spread)");
+            for (const SiteScript &s : scripts)
+            {
+                const auto smoothed = site_product<Number>(s, false), pre = site_product<Number>(s, true);
+                const auto smoothed_real = site_product<Real>(s, false), pre_real = site_product<Real>(s, true);
+                const auto priced = site_priced(s, false), priced_pre = site_priced(s, true);
+                Paired qe, price, delta, rate, gamma, cross, gamma_h;
+                std::vector<Paired> variance(5);
+                std::vector<std::string> labels;
+                for (int k = 1; k <= seeds; ++k)
+                {
+                    const auto seed = static_cast<std::uint64_t>(k);
+                    const auto a = site_adjoint(smoothed, *l, kSiteSpot, paths, seed, nullptr, &pool);
+                    const auto b = site_adjoint(pre, *l, kSiteSpot, paths, seed, nullptr, &pool);
+                    const auto qa = site_price(priced, *l, paths, k, &pool);
+                    const auto qb = site_price(priced_pre, *l, paths, k, &pool);
+                    qe.add(qa.npv(), qa.std_error(), qb.npv(), qb.std_error());
+                    price.add(a.price, a.price_std_error, b.price, b.price_std_error);
+                    delta.add(a.risks[0], a.risk_std_errors[0], b.risks[0], b.risk_std_errors[0]);
+                    rate.add(a.risks[1], a.risk_std_errors[1], b.risks[1], b.risk_std_errors[1]);
+                    double ga[2], gae[2], gb[2], gbe[2], gc[2], gce[2];
+                    site_gamma(smoothed, *l, paths, seed, 1e-2, &pool, ga, gae);
+                    site_gamma(pre, *l, paths, seed, 1e-2, &pool, gb, gbe);
+                    site_gamma(pre, *l, paths, seed, 2.5e-3, &pool, gc, gce);
+                    gamma.add(ga[0], gae[0], gb[0], gbe[0]);
+                    cross.add(ga[1], gae[1], gb[1], gbe[1]);
+                    gamma_h.add(gb[0], gbe[0], gc[0], gce[0]);
+                    std::string why;
+                    const auto va = qm::variance_parameter_risks_crn(smoothed_real, site_spec(*l),
+                                                                     site_settings(paths, k), &pool, why);
+                    const auto vb = qm::variance_parameter_risks_crn(pre_real, site_spec(*l), site_settings(paths, k),
+                                                                     &pool, why);
+                    if (!va || !vb)
+                        throw qm::InvalidInput(why);
+                    labels = va->labels;
+                    for (std::size_t j = 0; j < variance.size(); ++j)
+                        variance[j].add(va->values[j], va->std_errors[j], vb->values[j], vb->std_errors[j]);
+                }
+                qe.print(s.name, "price");
+                price.print(s.name, "(Euler)"); // the greeks run's own price
+                delta.print(s.name, "delta");
+                rate.print(s.name, "rate");
+                gamma.print(s.name, "gamma");
+                cross.print(s.name, "d2/dSdr");
+                for (std::size_t j = 0; j < variance.size(); ++j)
+                    variance[j].print(s.name, labels[j].c_str());
+                gamma_h.print(s.name, "h1%/h.25%"); // both preintegrated: the bump's own bias
+            }
+        }
+    }
+
+    /// The fastest of the calls to each run, interleaved.
+    std::vector<double> fastest(int repeats, const std::vector<std::function<void()>> &runs)
+    {
+        std::vector<double> best(runs.size(), 1e300);
+        for (int k = 0; k < repeats; ++k)
+            for (std::size_t i = 0; i < runs.size(); ++i)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                runs[i]();
+                best[i] = std::min(best[i], seconds(t0));
+            }
+        return best;
+    }
+
+    void site_time(const std::string &dir, int paths, int repeats)
+    {
+        std::printf("us a path, one thread, the fastest of %d interleaved runs of %d paths\n"
+                    "%-20s %-24s %9s %9s %6s | %9s %9s %6s | %9s %9s %6s\n",
+                    repeats, paths, "model", "product", "adjoint", "pre", "ratio", "gamma", "pre", "ratio", "price",
+                    "pre", "ratio");
+        for (const Law *l : {&kSiteLaw})
+            for (const SiteScript &s : accepted_site_scripts(dir, false))
+            {
+                const auto smoothed = site_product<Number>(s, false), pre = site_product<Number>(s, true);
+                const auto priced = site_priced(s, false), priced_pre = site_priced(s, true);
+                double v[2], e[2];
+                const std::vector<double> t = fastest(
+                    repeats, {[&]
+                              { (void)site_adjoint(smoothed, *l, kSiteSpot, paths, 1, nullptr, nullptr); },
+                              [&]
+                              { (void)site_adjoint(pre, *l, kSiteSpot, paths, 1, nullptr, nullptr); },
+                              [&]
+                              { site_gamma(smoothed, *l, paths, 1, 1e-2, nullptr, v, e); },
+                              [&]
+                              { site_gamma(pre, *l, paths, 1, 1e-2, nullptr, v, e); },
+                              [&]
+                              { (void)site_price(priced, *l, paths, 1, nullptr); },
+                              [&]
+                              { (void)site_price(priced_pre, *l, paths, 1, nullptr); }});
+                std::printf("%-20s %-24s", l->name, s.name.c_str());
+                for (std::size_t i = 0; i < t.size(); i += 2)
+                    std::printf(" %9.2f %9.2f %6.2f %s", t[i] / paths * 1e6, t[i + 1] / paths * 1e6, t[i + 1] / t[i],
+                                i + 2 < t.size() ? "|" : "\n");
+            }
+    }
+
+    void tangent(int paths)
+    {
+        const std::vector<Product> products = {
+            {"digital", kHardDigital},
+            {"call", "2027-01-01\n    pays max(spot() - 100, 0)\n"},
+            {"corridor", "2027-01-01\n    if spot() > 90 then if spot() < 110 then pays 100 endIf endIf\n"}};
+        std::printf("%-20s %-9s | %-31s | %-31s\n%-30s | %10s %10s %9s | %10s %10s %9s\n", "model", "product",
+                    "adjoint over tangent", "bump of the adjoint, +-1 %", "", "gamma", "error", "us/path", "gamma",
+                    "error", "us/path");
+        for (const Law &l : kLaws)
+        {
+            if (l.qe)
+                continue;
+            for (const Product &pr : products)
+            {
+                const qm::ValuationContext ctx{qm::Date::from_iso("2026-01-01")};
+                qm::ScriptSettings s;
+                s.preintegration = true;
+                const qm::ScriptedProduct<qm::SecondOrderNumber> p2(pr.script, ctx, s);
+                const qm::ScriptedProduct<Number> p1(pr.script, ctx, s);
+                qm::AADSecondOrderResults a, b;
+                const auto n = static_cast<std::size_t>(paths);
+                const std::vector<double> t = fastest(3, {[&]
+                                                          {
+                                                              auto m = model<qm::SecondOrderNumber>(l);
+                                                              a = qm::simulate_aad_second_order(p2, *m, 0, n, 747);
+                                                          },
+                                                          [&]
+                                                          {
+                                                              auto m = model<Number>(l);
+                                                              b = qm::simulate_aad_bumped_second_order(p1, *m, 0, n, 747);
+                                                          }});
+                std::printf("%-20s %-9s | %10.6f %10.2e %9.2f | %10.6f %10.2e %9.2f\n", l.name, pr.name, a.second[0],
+                            a.second_std_errors[0], t[0] / paths * 1e6, b.second[0], b.second_std_errors[0],
+                            t[1] / paths * 1e6);
+            }
+        }
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -345,9 +678,20 @@ int main(int argc, char **argv)
         timing(n > 0 ? n : 1 << 13, k > 0 ? k : 5);
     else if (mode == "crn")
         crn(n > 0 ? n : 1 << 13);
+    else if (mode == "tangent")
+        tangent(n > 0 ? n : 1 << 14);
+    else if ((mode == "site" || mode == "site-time") && argc > 2)
+    {
+        const auto number = [&](int i, int otherwise)
+        { return argc > i ? std::atoi(argv[i]) : otherwise; };
+        if (mode == "site")
+            site(argv[2], number(3, 50000), number(4, 16), number(5, 1));
+        else
+            site_time(argv[2], number(3, 1 << 12), number(4, 5));
+    }
     else
     {
-        std::fprintf(stderr, "mode: check, delta, price, time or crn\n");
+        std::fprintf(stderr, "mode: check, delta, price, time, crn, site, site-time or tangent\n");
         return 2;
     }
     return 0;

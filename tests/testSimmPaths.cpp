@@ -329,6 +329,74 @@ namespace quantModeling
         EXPECT_GT(expired, 100u);
     }
 
+    // #824: the margin posted on every path, by the engine.
+    TEST(SimmPaths, TheMarginPostedOnABookIsTheMarginReceivedOnTheOppositeBook)
+    {
+        const HullWhiteCurveModel m = model();
+        const auto simulate = [&m](Real side, Real swaps, Real early, Real late)
+        {
+            HullWhiteExposureEngine engine(m);
+            engine.add(payer(m, 0.0, 10.0), side * swaps);
+            engine.add(payer(m, 1.0, 6.0), -0.5 * side * swaps);
+            if (early != 0.0)
+                engine.add(Swaption{payer(m, 1.0, 5.0), 1.0}, side * early);
+            if (late != 0.0)
+                engine.add(Swaption{payer(m, 3.0, 7.0), 3.0}, side * late);
+            ExposureSimulationSettings settings;
+            settings.paths = 400;
+            settings.simm = true;
+            return engine.simulate(settings);
+        };
+        struct Book
+        {
+            const char *name;
+            Real swaps, early, late;
+        };
+        for (const Book b : {Book{"swaps", 1.0, 0.0, 0.0}, Book{"bought options", 0.0, 1.0, 2.0},
+                             Book{"sold options", 0.3, -1.0, -2.0}, Book{"mixed", 1.0, 2.0, -1.5}})
+        {
+            SCOPED_TRACE(b.name);
+            const ExposurePaths ours = simulate(1.0, b.swaps, b.early, b.late),
+                                theirs = simulate(-1.0, b.swaps, b.early, b.late);
+            ASSERT_EQ(ours.simm_posted.size(), ours.simm.size());
+            const Real scale = ours.simm_today.total();
+            EXPECT_NEAR(ours.simm_today_posted.total(), theirs.simm_today.total(), 1e-12 * scale);
+            EXPECT_NEAR(ours.simm_today.total(), theirs.simm_today_posted.total(), 1e-12 * scale);
+            std::size_t above = 0, below = 0;
+            for (std::size_t c = 0; c < ours.simm.size(); ++c)
+            {
+                ASSERT_NEAR(ours.simm_posted[c], theirs.simm[c], 1e-12 * scale) << c;
+                ASSERT_NEAR(ours.simm[c], theirs.simm_posted[c], 1e-12 * scale) << c;
+                above += ours.simm[c] > ours.simm_posted[c];
+                below += ours.simm[c] < ours.simm_posted[c];
+            }
+            if (b.early == 0.0)
+            {
+                // Swaps alone: one amount, the same bits.
+                EXPECT_EQ(ours.simm_posted, ours.simm);
+                EXPECT_EQ(ours.simm_today_posted.total(), ours.simm_today.total());
+            }
+            else if (b.late > 0.0)
+            {
+                // Long options: more is received than posted, never less.
+                EXPECT_EQ(below, 0u);
+                EXPECT_GT(above, ours.simm.size() / 10);
+                EXPECT_GT(ours.simm_today.total(), 1.1 * ours.simm_today_posted.total());
+            }
+            else if (b.early < 0.0)
+            {
+                EXPECT_EQ(above, 0u);
+                EXPECT_GT(below, ours.simm.size() / 10);
+                EXPECT_GT(ours.simm_today_posted.total(), ours.simm_today.total());
+            }
+            else
+            {
+                EXPECT_GT(above, 0u);
+                EXPECT_GT(below, 0u);
+            }
+        }
+    }
+
     TEST(SimmPaths, ATradeValuedByRegressionIsRefusedAndTheMarginIsOptional)
     {
         const HullWhiteCurveModel m = model();
@@ -337,6 +405,7 @@ namespace quantModeling
         ExposureSimulationSettings settings;
         settings.paths = 300;
         EXPECT_TRUE(engine.simulate(settings).simm.empty());
+        EXPECT_TRUE(engine.simulate(settings).simm_posted.empty());
         EXPECT_EQ(engine.simulate(settings).simm_today.total(), 0.0);
 
         std::vector<Time> exercise = {1.0, 2.0, 3.0};
@@ -381,6 +450,12 @@ namespace quantModeling
         for (std::size_t r = 0; r < periods.size(); ++r)
         {
             if (periods[r].lagged == MarginPeriod::kToday || dim.times[r] > 8.5)
+                continue;
+            // Just after a yearly payment the margin was set before the
+            // floating rate of the year was fixed, on a sensitivity the
+            // regression, which sees the moves after it, no longer has.
+            if (dim.times[r] > 7.5 && dim.times[r] - std::floor(dim.times[r]) > 1e-9 &&
+                dim.times[r] - std::floor(dim.times[r]) < mpor + 1e-9)
                 continue;
             // The margin in place at the reporting date was set at the
             // lagged one.

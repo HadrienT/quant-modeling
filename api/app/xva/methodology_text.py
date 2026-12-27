@@ -39,6 +39,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "on a grid of dates that includes every payment date, and each trade "
             "repriced on each path at each date. Close-out netting is applied path by "
             "path: values add up before the positive part is taken.",
+            "The adjustments are integrals over time. The value jumps at each "
+            "payment, so the grid also has the day before it and, with collateral, "
+            "the last day and the end of the margin period that follows it. Between "
+            "two dates the exposure counts for the mean of its two values.",
         ],
     ),
     (
@@ -127,9 +131,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "defaults more often precisely when it owes more. It is modelled as "
             "Hull & White (2012) do: the hazard rate depends on the value of the "
             "netting set, λ(t) = exp(a(t) + b × V(t)), with a(t) solved at each "
-            "date so that the survival probability averaged over the scenarios is "
-            "still the market's. The parameter moves default probability between "
-            "scenarios; it does not create any.",
+            "date so that the counterparty's CDS keeps its market spread, each "
+            "scenario counting with its discount factor. The parameter moves "
+            "default probability between scenarios; it does not change what the "
+            "market pays for it.",
             "The parameter is entered per reference notional of 10 M: a value of "
             "10 multiplies the hazard by e^0.5 ≈ 1.65 in a scenario where the "
             "netting set is worth 5 % of the notional more. It has no market "
@@ -170,6 +175,16 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "its price implies. (SIMM asks for sensitivities to market rates; zero "
             "rates are used here.) SIMM is calibrated on a period of stress and "
             "comes out about one and a half times the regression model's margin.",
+            "The margin received and the margin posted are two amounts. Each party "
+            "computes what it collects from its own sensitivities, so the margin "
+            "the bank posts is the SIMM of the opposite sensitivities. Delta and "
+            "vega come out the same; the curvature, which charges the side that "
+            "faces an option holder's gains, does not: on a bought swaption the "
+            "bank receives more than it posts, on a sold one it posts more. Swaps "
+            "alone have no curvature, and one amount both ways. The regression, "
+            "which bounds the move of the value on either side, also gives one "
+            "amount. CVA, PFE and KVA are computed under the margin received; DVA "
+            "is computed under the margin posted, and the MVA is its cost.",
             "With that margin the exposure is what is left beyond it, on about one "
             "path in a hundred: the CVA almost disappears. What replaces it is the "
             "cost of funding the margin posted, MVA = −Σ E[D × IM](t) × survival of "

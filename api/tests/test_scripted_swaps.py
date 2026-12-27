@@ -425,3 +425,52 @@ def test_a_swap_has_no_vega_and_its_dv01_ignores_the_calibration(calibrated):
         assert abs(r.value) < 4 * r.std_error + 1e-9, (x, t)
     held, recal = by["curve_parallel"], by["curve_parallel_recal"]
     assert abs(recal.value - held.value) < 4 * max(recal.std_error, held.std_error)
+
+
+# ── What a swaption's price leaves out (#889, #890) ──────────────────────────
+
+
+def _said(product, strike, **kw):
+    kw = {"n_paths": 2_000, "seed": 1, **kw}
+    r = ps.price_scripted_product(_req(product, terms={"strike": strike}, **kw))
+    return {w.code: w.message for w in r.warnings}
+
+
+@pytest.mark.parametrize(
+    "product, engine",
+    [
+        ("bermudan-swaption", "mc"),
+        ("european-swaption", "mc"),
+        ("european-swaption", "analytic"),
+    ],
+)
+def test_a_swaption_away_from_the_money_says_it_has_no_smile(market, product, engine):
+    periods = _periods(product)
+    forward = qm.hull_white_swap_on_dates(
+        list(market.times), list(market.dfs), A, SIGMA, periods, 0.0, True, 1.0, []
+    )["forward"]
+    assert "atm_vol_off_the_money" not in _said(product, forward, engine=engine)
+    far = _said(product, forward - 0.02, engine=engine)
+    assert "200 bp" in far["atm_vol_off_the_money"]
+    # A sigma given by hand is the user's: nothing to flag.
+    if engine == "mc":
+        typed = _said(
+            product, forward - 0.02, hull_white={"curve": "sofr", "sigma": 0.01}
+        )
+        assert "atm_vol_off_the_money" not in typed
+
+
+def test_only_the_bermudan_script_says_the_conventions_it_leaves_out(market):
+    assert "notice" in _said("bermudan-swaption", 0.046)["bermudan_conventions"]
+    assert "bermudan_conventions" not in _said("european-swaption", 0.046)
+    # Under ACT/360 the script's coupons do count that way.
+    for day_count, left_out in (("ACT/365F", True), ("ACT/360", False)):
+        said = _said("bermudan-swaption", 0.046, day_count=day_count)
+        assert ("over 360" in said["bermudan_conventions"]) == left_out
+
+
+def test_the_swap_has_no_vol_to_warn_about(market):
+    r = ps.price_scripted_product(_req("interest-rate-swap", n_paths=2_000))
+    assert not {"atm_vol_off_the_money", "bermudan_conventions"} & {
+        w.code for w in r.warnings
+    }

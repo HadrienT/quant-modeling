@@ -5,6 +5,7 @@
 #include "quantModeling/risk/exposure_metrics.hpp"
 #include "quantModeling/risk/simm_math.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
+#include "quantModeling/risk/xva.hpp"
 #include "quantModeling/utils/accumulators.hpp"
 #include "quantModeling/utils/philox.hpp"
 
@@ -77,7 +78,9 @@ namespace quantModeling
          * reporting dates of `netted`, the survival `q` on the grid of the
          * cube (the reporting dates are some of its dates):
          *
-         *   Σ_r α_r D max(V, 0) (q_{r-1} - q_r)   and   Σ_r β_r D min(V, 0) q_{r-1}.
+         *   Σ_r α_r <D max(V, 0)>_r (q_{r-1} - q_r)   and   Σ_r β_r <D min(V, 0)>_r q_{r-1},
+         *
+         * <.>_r the mean over period r (period_mean(), risk/xva.hpp).
          */
         std::pair<std::vector<Real>, std::vector<Real>> wrong_way_sums(const ExposurePaths &netted,
                                                                        const PathwiseSurvival &q,
@@ -99,14 +102,17 @@ namespace quantModeling
             for (std::size_t p = 0; p < netted.paths; ++p)
             {
                 Real before = 1.0;
+                const auto exposure = [&netted, p, m](std::size_t k)
+                { return netted.discount_weight[p * m + k] * netted.trade_values[0][p * m + k]; };
                 for (std::size_t r = 0; r < m; ++r)
                 {
-                    const Real v = netted.discount_weight[p * m + r] * netted.trade_values[0][p * m + r];
                     const Real now = q.survival[p * n + at[r]];
-                    if (v > 0.0)
-                        positive[p] += alpha[r] * v * (before - now);
-                    if (v < 0.0)
-                        negative[p] += beta[r] * v * before;
+                    positive[p] += alpha[r] * period_mean(r, [&](std::size_t k)
+                                                          { return std::max(exposure(k), 0.0); }) *
+                                   (before - now);
+                    negative[p] += beta[r] * period_mean(r, [&](std::size_t k)
+                                                         { return std::min(exposure(k), 0.0); }) *
+                                   before;
                     before = now;
                 }
             }
@@ -137,18 +143,20 @@ namespace quantModeling
         /// The calibration's noise in the two wrong-way sums of `netted`:
         /// what wrong_way_calibration_noise() gives the α sum (`positive`)
         /// or the β sum.
-        std::vector<Real> wrong_way_noise(const ExposurePaths &netted, const PathwiseSurvival &full,
-                                          const CreditCurve &counterparty, const std::vector<Real> &weights,
+        std::vector<Real> wrong_way_noise(const ExposurePaths &netted, const HazardCalibration &full,
+                                          const std::vector<Real> &weights,
                                           bool positive)
         {
             const std::size_t m = netted.dates();
             return wrong_way_calibration_noise(
-                full, netted.times, counterparty,
+                full, netted.times,
                 [&](std::size_t p, std::size_t r)
                 {
-                    const Real v = netted.discount_weight[p * m + r] * netted.trade_values[0][p * m + r];
-                    return positive ? std::pair{weights[r] * std::max(v, 0.0), 0.0}
-                                    : std::pair{0.0, weights[r] * std::min(v, 0.0)};
+                    const Real v = period_mean(r, [&](std::size_t k)
+                                               {
+                                                   const Real e = netted.discount_weight[p * m + k] * netted.trade_values[0][p * m + k];
+                                                   return positive ? std::max(e, 0.0) : std::min(e, 0.0); });
+                    return positive ? std::pair{weights[r] * v, 0.0} : std::pair{0.0, weights[r] * v};
                 });
         }
 
@@ -218,7 +226,7 @@ namespace quantModeling
          * The Euler share of each trade under wrong-way risk, without a CSA
          * (#781), as xva_report() computes it: per path
          *
-         *   Σ_r α_r D v_j 1{V > 0} (q_{r-1} - q_r),
+         *   Σ_r α_r <D v_j 1{V > 0}>_r (q_{r-1} - q_r),
          *
          * q the netting set's own survival held, so that the shares add up to
          * the α sum path by path; its error holds the noise of that survival's
@@ -243,13 +251,15 @@ namespace quantModeling
             for (std::size_t j = 0; j < set.size(); ++j)
             {
                 const std::vector<Real> &values = cube.trade_values[set[j]];
-                // α_r D v_j 1{V > 0} at reporting date r of path p.
+                // α_r <D v_j 1{V > 0}>_r of path p.
                 const auto on_default = [&](std::size_t p, std::size_t r)
                 {
-                    const std::size_t c = p * m + r;
-                    return netted.trade_values[0][c] > 0.0
-                               ? alpha[r] * (netted.discount_weight[c] * values[p * n + at[r]])
-                               : 0.0;
+                    return alpha[r] * period_mean(r, [&](std::size_t k)
+                                                  {
+                                                      const std::size_t c = p * m + k;
+                                                      return netted.trade_values[0][c] > 0.0
+                                                                 ? netted.discount_weight[c] * values[p * n + at[k]]
+                                                                 : 0.0; });
                 };
                 PathSums share;
                 share.x.assign(N, 0.0);
@@ -264,7 +274,7 @@ namespace quantModeling
                     }
                 }
                 if (noisy)
-                    share.noise = wrong_way_calibration_noise(q, netted.times, ww.counterparty,
+                    share.noise = wrong_way_calibration_noise({q, cube.discount_weight, ww.counterparty}, netted.times,
                                                               [&](std::size_t p, std::size_t r)
                                                               { return std::pair{on_default(p, r), 0.0}; });
                 const Estimate e = mean_of(share);
@@ -288,7 +298,73 @@ namespace quantModeling
                 error[r] = std::sqrt(error[r] * error[r] + noise[r]);
             if (!on_margin.empty())
                 result.weighted_margin.error = std::sqrt(result.weighted_margin.error * result.weighted_margin.error +
-                                                         model.fit_variance(on_margin));
+                                                         model.posted().fit_variance(on_margin));
+        }
+
+        std::vector<Time> sorted_unique(std::vector<Time> dates)
+        {
+            std::sort(dates.begin(), dates.end());
+            std::vector<Time> unique;
+            for (const Time t : dates)
+                if (unique.empty() || t - unique.back() > kTimeEps)
+                    unique.push_back(t);
+            return unique;
+        }
+
+        /// Adds to `grid` the dates it does not hold yet. Its own stay to the
+        /// bit: e + MPoR - MPoR must not replace the payment date e.
+        void merge_dates(std::vector<Time> &grid, std::vector<Time> added)
+        {
+            added.erase(std::remove_if(added.begin(), added.end(),
+                                       [&grid](Time t)
+                                       {
+                                           const auto it = std::lower_bound(grid.begin(), grid.end(), t - kTimeEps);
+                                           return it != grid.end() && *it <= t + kTimeEps;
+                                       }),
+                        added.end());
+            grid.insert(grid.end(), added.begin(), added.end());
+            grid = sorted_unique(std::move(grid));
+        }
+
+        /**
+         * The dates that bound the jumps of the exposure (#886). At an event
+         * e the value drops by what is paid, so the grid needs a date just
+         * before e. Under a CSA the collateral still reflects the value
+         * before the payment until e + MPoR (Andersen, Pykhtin & Sokol
+         * 2017): the exposure is another one on [e, e + MPoR), and the
+         * initial margin set before the payment stands until e + MPoR
+         * included. The grid needs a date on either side of that end too.
+         *
+         * A date of the grid closer than a day to the one wanted, on the same
+         * side of the jump, does its work: trades with daily events do not
+         * have their grid multiplied.
+         */
+        void add_jump_dates(std::vector<Time> &grid, const std::vector<Time> &events, Time mpor)
+        {
+            const Time day = mpor > kTimeEps ? std::min(1.0 / 365.0, 0.5 * mpor) : 1.0 / 365.0;
+            const Time horizon = grid.back();
+            std::vector<Time> added;
+            // Any date of the grid strictly inside (from, until).
+            const auto covered = [&grid](Time from, Time until)
+            {
+                const auto it = std::upper_bound(grid.begin(), grid.end(), from + kTimeEps);
+                return it != grid.end() && *it < until - kTimeEps;
+            };
+            const auto before = [&](Time jump)
+            {
+                if (jump - day > kTimeEps && jump - day < horizon && !covered(jump - 2.0 * day, jump))
+                    added.push_back(jump - day);
+            };
+            for (const Time e : events)
+            {
+                before(e);
+                if (mpor <= kTimeEps)
+                    continue;
+                before(e + mpor);
+                if (e + mpor + 0.5 * day < horizon && !covered(e + mpor, e + mpor + day))
+                    added.push_back(e + mpor + 0.5 * day);
+            }
+            merge_dates(grid, std::move(added));
         }
     } // namespace
 
@@ -320,28 +396,22 @@ namespace quantModeling
         add_regular(52.0, 0.0, settings.weekly_until);
         add_regular(12.0, settings.weekly_until, settings.monthly_until);
         add_regular(4.0, settings.monthly_until, horizon);
+        std::vector<Time> events;
         for (const Time t : event_times)
             if (t > kTimeEps && t <= horizon + kTimeEps)
-                times.push_back(std::min(t, horizon));
+                events.push_back(std::min(t, horizon));
+        times.insert(times.end(), events.begin(), events.end());
         times.push_back(horizon);
 
-        const auto sorted_unique = [](std::vector<Time> dates)
-        {
-            std::sort(dates.begin(), dates.end());
-            std::vector<Time> unique;
-            for (const Time t : dates)
-                if (unique.empty() || t - unique.back() > kTimeEps)
-                    unique.push_back(t);
-            return unique;
-        };
         std::vector<Time> grid = sorted_unique(std::move(times));
+        add_jump_dates(grid, sorted_unique(std::move(events)), settings.margin_period_of_risk);
         if (settings.margin_period_of_risk > kTimeEps)
         {
-            std::vector<Time> with_lags = grid;
+            std::vector<Time> lagged;
             for (const Time t : grid)
                 if (t - settings.margin_period_of_risk > kTimeEps)
-                    with_lags.push_back(t - settings.margin_period_of_risk);
-            grid = sorted_unique(std::move(with_lags));
+                    lagged.push_back(t - settings.margin_period_of_risk);
+            merge_dates(grid, std::move(lagged));
         }
         return grid;
     }
@@ -675,10 +745,11 @@ namespace quantModeling
                 if (trades_[k].value->has_underlying_price())
                     options.push_back(k);
 
-        // (trades [× 2 with cash flows] + the discount weights [+ SIMM]
+        // (trades [× 2 with cash flows] + the discount weights [+ SIMM
+        // received and posted]
         // [+ the options' underlying]) matrices of doubles.
         const std::size_t matrices =
-            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 1 : 0) + options.size();
+            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 2 : 0) + options.size();
         const std::size_t limit_cells = settings.memory_limit_bytes / sizeof(Real);
         if (N > limit_cells / n / matrices)
             throw InvalidInput(
@@ -707,7 +778,7 @@ namespace quantModeling
             for (const VolExposure &v : vols)
                 if (v.expiry > t)
                     simm::add_vega(simm_table, s, v.expiry - t, v.vega_times_vol);
-            return simm::interest_rate_margin(s, simm_table);
+            return simm::two_sided_interest_rate_margin(s, simm_table);
         };
         // What each trade reports is for one unit of it.
         const auto scale = [](std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols,
@@ -732,9 +803,12 @@ namespace quantModeling
                         "SIMM per path covers swaps and European swaptions");
                 scale(bonds, vols, nb, nv, trades_[k].quantity);
             }
-            out.simm_today = margin_of(bonds, vols, 0.0);
+            const simm::TwoSidedMargin today = margin_of(bonds, vols, 0.0);
+            out.simm_today = today.received;
+            out.simm_today_posted = today.posted;
             out.simm_version = settings.simm_version;
             out.simm.resize(N * n);
+            out.simm_posted.resize(N * n);
         }
 
         out.discount_weight.resize(N * n);
@@ -795,6 +869,7 @@ namespace quantModeling
             {
                 maturities.emplace(program, out.times);
                 target.simm = out.simm.data();
+                target.simm_posted = out.simm_posted.data();
                 target.simm_maturities = &*maturities;
                 target.simm_table = simm_table;
             }
@@ -803,6 +878,7 @@ namespace quantModeling
                 out.gpus = gpu::simulate_exposure_cube(request, target);
                 out.device = "gpu";
                 // The kernel cannot throw what the CPU's paths would.
+                // One side is finite where the other is.
                 if (!std::all_of(out.simm.begin(), out.simm.end(), [](Real v)
                                  { return std::isfinite(v); }))
                     throw InvalidInput("SIMM: a sensitivity is not finite");
@@ -877,7 +953,9 @@ namespace quantModeling
                             trades_[k].value->sensitivities(i, state.data(), bonds, vols);
                             scale(bonds, vols, nb, nv, trades_[k].quantity);
                         }
-                        out.simm[row + i] = margin_of(bonds, vols, out.times[i]).total();
+                        const simm::TwoSidedMargin margin = margin_of(bonds, vols, out.times[i]);
+                        out.simm[row + i] = margin.received.total();
+                        out.simm_posted[row + i] = margin.posted.total();
                     }
             }
             return true;
@@ -1201,15 +1279,16 @@ namespace quantModeling
                 if (ran)
                 {
                     const gpu::NettingSetGpuProfile &profile = *ran;
-                    const Real dynamic_today = request.margin_model ? request.margin_model->today() : 0.0;
-                    const auto margin = [&](const std::vector<Real> &im)
-                    { return request.margin_model ? dynamic_today : im.empty() ? 0.0
-                                                                               : im.front(); };
+                    const Real dynamic_today = request.margin_model ? netting.margin_model.today : 0.0;
+                    const Real dynamic_posted_today = request.margin_model ? netting.margin_model.today_posted : 0.0;
+                    const auto margin = [&](const std::vector<Real> &im, Real dynamic)
+                    { return request.margin_model ? dynamic : im.empty() ? 0.0
+                                                                         : im.front(); };
                     s.value_today =
                         request.csa ? net_of_initial_margin(value_today - netting.plan.held_today -
                                                                 request.csa->independent_amount,
-                                                            margin(collateral.initial_margin_received),
-                                                            margin(collateral.initial_margin_posted))
+                                                            margin(collateral.initial_margin_received, dynamic_today),
+                                                            margin(collateral.initial_margin_posted, dynamic_posted_today))
                                     : value_today;
                     for (std::size_t r = 0; r < m; ++r)
                     {
@@ -1388,12 +1467,18 @@ namespace quantModeling
                     if (request.margin_model)
                     {
                         result.initial_margin_today = dynamic_today;
+                        result.initial_margin_posted_today = dynamic_posted_today;
+                        // The two sides are one regression on two anchors.
+                        const InitialMarginTable &sides = netting.margin_model;
+                        const Real posted_ratio =
+                            request.margin_model->two_sided() ? sides.scaling_posted / sides.scaling : 1.0;
                         for (std::size_t r = 0; r < m; ++r)
                         {
                             const WelfordAccumulator &d = profile.margin_dates[r].positive;
                             result.discounted_expected_initial_margin.push_back(d.mean);
                             result.discounted_expected_initial_margin_error.push_back(d.std_error());
                             result.expected_initial_margin.push_back(d.mean / discount[r]);
+                            result.expected_initial_margin_posted.push_back(posted_ratio * d.mean / discount[r]);
                         }
                         result.weighted_margin = to_estimate(profile.margin.positive);
                         add_fit_noise(*request.margin_model, on_margin, result);
@@ -1425,15 +1510,17 @@ namespace quantModeling
         result.trade_values_today = cube.trade_values_today;
         result.trade_values_today_error = cube.trade_values_today_error;
         ExposurePaths netted;
-        std::optional<InitialMargin> dynamic;
+        std::optional<InitialMargin> dynamic, dynamic_posted;
         if (request.margin_model)
         {
-            // The margin of every path, received and posted alike.
+            // The margins of every path, on each side's anchor.
             dynamic = request.margin_model->margin(cube);
+            if (request.margin_model->two_sided())
+                dynamic_posted = request.margin_model->posted().margin(cube);
             CollateralSettings with_margin;
             with_margin.cashflows = collateral.cashflows;
             with_margin.initial_margin_received_paths = dynamic->margin;
-            with_margin.initial_margin_posted_paths = dynamic->margin;
+            with_margin.initial_margin_posted_paths = (dynamic_posted ? *dynamic_posted : *dynamic).margin;
             netted = collateralise(cube, *request.csa, set, with_margin);
         }
         else if (request.csa)
@@ -1556,8 +1643,11 @@ namespace quantModeling
         }
         if (dynamic)
         {
+            const InitialMargin &posted = dynamic_posted ? *dynamic_posted : *dynamic;
             result.initial_margin_today = dynamic->today;
             result.expected_initial_margin = dynamic->expected;
+            result.initial_margin_posted_today = posted.today;
+            result.expected_initial_margin_posted = posted.expected;
             const std::size_t m = netted.dates();
             std::vector<WelfordAccumulator> by_date(m);
             WelfordAccumulator cost;
@@ -1566,10 +1656,11 @@ namespace quantModeling
                 Real sum = 0.0;
                 for (std::size_t r = 0; r < m; ++r)
                 {
-                    const Real v = netted.discount_weight[p * m + r] * dynamic->margin[p * m + r];
-                    by_date[r].add(v);
+                    const Real w = netted.discount_weight[p * m + r];
+                    by_date[r].add(w * dynamic->margin[p * m + r]);
+                    // The MVA is the cost of what is posted.
                     if (!on_margin.empty())
-                        sum += on_margin[r] * v;
+                        sum += on_margin[r] * (w * posted.margin[p * m + r]);
                 }
                 cost.add(sum);
             }
@@ -1589,12 +1680,13 @@ namespace quantModeling
             const PathwiseSurvival q = wrong_way_survival(cube, set, ww.counterparty, ww.b);
             result.wrong_way_a = q.a;
             const bool noisy = ww.hazard_noise_in_errors && !q.a.empty();
+            const HazardCalibration solved{q, cube.discount_weight, ww.counterparty};
             auto [positive, negative] = wrong_way_sums(netted, q, on_wrong_way_positive, on_wrong_way_negative);
             result.wrong_way_positive = mean_of(
-                PathSums{positive, noisy ? wrong_way_noise(netted, q, ww.counterparty, on_wrong_way_positive, true)
+                PathSums{positive, noisy ? wrong_way_noise(netted, solved, on_wrong_way_positive, true)
                                          : std::vector<Real>{}});
             result.wrong_way_negative = mean_of(
-                PathSums{negative, noisy ? wrong_way_noise(netted, q, ww.counterparty, on_wrong_way_negative, false)
+                PathSums{negative, noisy ? wrong_way_noise(netted, solved, on_wrong_way_negative, false)
                                          : std::vector<Real>{}});
             if (request.contributions)
             {
@@ -1606,7 +1698,7 @@ namespace quantModeling
                         PathSums s;
                         s.x = wrong_way_sums(subset, own, on_wrong_way_positive, on_wrong_way_negative).first;
                         if (noisy)
-                            s.noise = wrong_way_noise(subset, own, ww.counterparty, on_wrong_way_positive, true);
+                            s.noise = wrong_way_noise(subset, {own, cube.discount_weight, ww.counterparty}, on_wrong_way_positive, true);
                         return s;
                     });
                 if (!request.csa)

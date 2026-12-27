@@ -174,6 +174,7 @@ namespace quantModeling
                 for (std::size_t i = n; i-- > 0;)
                 {
                     Fit &f = fits_[i];
+                    f = Fit{}; // an earlier pilot's, on the same grid
                     const std::size_t e = last_event_[i];
                     if (e != kNone)
                     {

@@ -205,6 +205,54 @@ namespace quantModeling
         EXPECT_DOUBLE_EQ(plain.scaled(2.0).today(), 2.0 * plain.today());
     }
 
+    TEST(InitialMargin, EachSideStartsFromItsOwnAmountToday)
+    {
+        // #824: SIMM asks two amounts of an option book.
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths paths = simulate(m, 1, 3000);
+        DimSettings settings;
+        settings.im_today = 3.0;
+        const DynamicInitialMargin one = DynamicInitialMargin::fit(paths, kMpor, {}, settings);
+        EXPECT_FALSE(one.two_sided());
+        settings.im_today_posted = 2.4;
+        const DynamicInitialMargin two = DynamicInitialMargin::fit(paths, kMpor, {}, settings);
+        ASSERT_TRUE(two.two_sided());
+        EXPECT_DOUBLE_EQ(two.posted().today(), 2.4);
+        EXPECT_FALSE(two.scaled(2.0).two_sided());
+        // The margin received does not see the other anchor.
+        const InitialMargin received = two.margin(paths, MarginPaths::Fitted);
+        const InitialMargin posted = two.posted().margin(paths, MarginPaths::Fitted);
+        EXPECT_EQ(received.margin, one.margin(paths, MarginPaths::Fitted).margin);
+        // The margin posted is the profile anchored on its own amount, its
+        // errors included.
+        DimSettings alone;
+        alone.im_today = 2.4;
+        const InitialMargin want = DynamicInitialMargin::fit(paths, kMpor, {}, alone).margin(paths, MarginPaths::Fitted);
+        EXPECT_EQ(posted.margin, want.margin);
+        EXPECT_EQ(posted.expected_error, want.expected_error);
+        // What a kernel evaluates.
+        const InitialMarginTable table = two.table();
+        const InitialMarginView v = view(table);
+        const std::size_t dates = received.times.size(), n = paths.dates();
+        for (std::size_t p = 0; p < paths.paths; p += 97)
+            for (std::size_t r = 0; r < dates; ++r)
+            {
+                Real value = 0.0;
+                if (table.lagged[r] >= 0)
+                    for (const std::vector<Real> &trade : paths.trade_values)
+                        value += trade[p * n + static_cast<std::size_t>(table.lagged[r])];
+                const InitialMarginAmounts at = initial_margins_at(v, static_cast<int>(r), value);
+                ASSERT_NEAR(at.received, received.margin[p * dates + r], 1e-12 * 3.0);
+                ASSERT_NEAR(at.posted, posted.margin[p * dates + r], 1e-12 * 3.0);
+            }
+        // A posted amount alone, or of the wrong sign.
+        settings.im_today_posted = -1.0;
+        EXPECT_THROW(DynamicInitialMargin::fit(paths, kMpor, {}, settings), InvalidInput);
+        settings.im_today_posted = 1.0;
+        settings.im_today.reset();
+        EXPECT_THROW(DynamicInitialMargin::fit(paths, kMpor, {}, settings), InvalidInput);
+    }
+
     // ── The regression's own noise in the error (#154 P1) ───────────────────
 
     namespace
@@ -444,7 +492,9 @@ namespace quantModeling
         Time previous = 0.0;
         for (std::size_t r = 0; r < im.times.size(); ++r)
         {
-            integral += im.discounted_expected[r] * (im.times[r] - previous);
+            integral += (r == 0 ? im.discounted_expected[0]
+                                : 0.5 * (im.discounted_expected[r - 1] + im.discounted_expected[r])) *
+                        (im.times[r] - previous);
             previous = im.times[r];
         }
         const Real cost = mva(im.times, im.discounted_expected, safe, safe, spread);

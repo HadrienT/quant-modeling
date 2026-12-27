@@ -438,6 +438,10 @@ if(QM_BUILD_CLI)
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
   target_link_libraries(qm_boundary_correction_bench PRIVATE quantModeling)
+  # Issue #892: what the smoothing widths cost the page's delta and gamma under
+  # Heston and SLV on a frozen market, CPU.
+  add_executable(qm_smoothing_width_sv_bench benchmarks/smoothing_width_sv.cpp)
+  target_link_libraries(qm_smoothing_width_sv_bench PRIVATE quantModeling)
   # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
   # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
@@ -515,6 +519,7 @@ if(QM_BUILD_TESTS)
     tests/testLocalVolSimModel.cpp
     tests/testMlmc.cpp
     tests/testNumericalSmoothing.cpp
+    tests/testLibrarySmoothingWidth.cpp
     tests/testPreintegration.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
@@ -613,6 +618,7 @@ if(QM_BUILD_TESTS)
     tests/testBlackCoxStructural.cpp
     tests/testExposureMetrics.cpp
     tests/testXvaIntegrals.cpp
+    tests/testExposureDates.cpp
     tests/testExposureEngine.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
@@ -721,6 +727,8 @@ if(QM_BUILD_TESTS)
   target_compile_definitions(quantModeling_tests PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
     QM_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data"
+    # SPY's frozen market (benchmarks/slv_freeze_market.py).
+    QM_SLV_MARKET="${PROJECT_SOURCE_DIR}/benchmarks/data/slv_spy_2026-12-04.txt"
     # The literature reference corpus (blueprint WP 34).
     QM_LITERATURE_DIR="${PROJECT_SOURCE_DIR}/tests/literature"
     # The library's templates rendered on the tests' term sheets (WP 36 lot 6).

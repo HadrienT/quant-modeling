@@ -81,8 +81,8 @@ namespace quantModeling
     /// Settings of the Bermudan lattice.
     struct HullWhiteLatticeSettings
     {
-        int grid_points = 401;    ///< odd: the grid includes x = 0
-        Real grid_std_devs = 8.0; ///< half-width, in sd of x at the last exercise
+        int grid_points = 401;    ///< at least; odd
+        Real grid_std_devs = 8.0; ///< half-width, in sd of x at the last exercise (wider at high vol)
     };
 
     /**
@@ -92,11 +92,20 @@ namespace quantModeling
      * Works under the terminal measure (numeraire P(·, T_N), T_N the swap's
      * maturity), where x has exact Gaussian transitions between exercise
      * dates (HullWhiteCurveModel::transition). The deflated value is held
-     * on the grid, interpolated linearly between nodes, and each
-     * conditional expectation of that piecewise-linear function against the
-     * Gaussian transition is computed in closed form — no quadrature error,
-     * only the O(h²) of the interpolation. With one exercise date it
-     * reproduces hull_white_european_swaption (the test).
+     * on the grid, interpolated by cubics between nodes that never reach
+     * across a kink of the exercise decision, and each conditional
+     * expectation of that piecewise cubic against the Gaussian transition is
+     * computed in closed form — no quadrature error, only the O(h⁴) of the
+     * interpolation. With straight lines a payer on 30 years was 0.2 % too high
+     * at a = 3 %, sigma = 1 %, and 2.7 % at a = -2 %, sigma = 2 % (#883). With one exercise date
+     * it reproduces hull_white_european_swaption (the test).
+     *
+     * One grid serves every date. It gets more points than asked where the
+     * deflated bonds would change by more than a quarter over a cell (long
+     * maturities at a very high vol or a negative mean reversion).
+     * Known limit: quarterly exercise on 30 years at a <= -3 % is still 0.1 % to
+     * 0.2 % too low, the first dates' law being narrow for that grid.
+     * @throws InvalidInput when that takes more than 4001 points.
      */
     Real hull_white_bermudan_swaption(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
                                       const HullWhiteLatticeSettings &settings = {});

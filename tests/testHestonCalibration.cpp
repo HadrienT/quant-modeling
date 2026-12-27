@@ -9,6 +9,8 @@
 #include "quantModeling/models/equity/sabr.hpp"
 
 #include <cmath>
+#include <iostream>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -119,4 +121,62 @@ namespace quantModeling
         EXPECT_THROW(calibrate_heston({{100.0, 0.5, 0.2, 1.0}}, 0.0, kRate, kDiv), InvalidInput);
     }
 
+    TEST(HestonCalibration, AnExhaustedSearchLeavesThePolishItsIterations)
+    {
+        // Issue 862: exact Heston-Hull-White prices of v0 0.0510, kappa 0.633,
+        // theta 0.0177, xi 0.153, rho -0.144, with about 3 bp of noise. A
+        // search that spends the whole budget left one iteration to the exact
+        // route: 18.1 bp from the surface with 50 iterations here (38 with
+        // 20), 18.0 with the default 100 on the issue's build.
+        const std::vector<std::pair<double, std::vector<std::pair<double, double>>>> surface = {
+            {0.1, {{86.94643268, 0.2261551294}, {93.38504357, 0.2230104645}, {96.78099987, 0.2222060509}, {100.3004505, 0.2213674955}, {103.9478862, 0.220457358}, {107.7279613, 0.2202472826}}},
+            {0.25, {{80.3795889, 0.2239942515}, {89.9915008, 0.2186828957}, {95.22025751, 0.2156739271}, {100.7528195, 0.2143730749}, {106.6068388, 0.212819284}, {112.8009929, 0.2129110444}}},
+            {0.5, {{73.75031935, 0.2192286492}, {86.52451253, 0.210224823}, {93.71881512, 0.2064383715}, {101.5113065, 0.2037338065}, {109.9517245, 0.2016787866}, {119.0939427, 0.2018389134}}},
+            {1, {{65.58521983, 0.2094879859}, {82.20862919, 0.195045452}, {92.03926047, 0.1885727633}, {103.0454534, 0.1840358725}, {115.3677834, 0.181875945}, {129.1636361, 0.1836968376}}},
+            {2, {{56.04755152, 0.1936313445}, {77.14488872, 0.1719692192}, {90.50705067, 0.1609745177}, {106.1836547, 0.1527443105}, {124.575582, 0.1511829781}, {146.1531503, 0.1557855893}}},
+            {4, {{45.67406084, 0.1700854821}, {71.76166093, 0.1422822668}, {89.95056796, 0.1268314175}, {112.7496852, 0.1152635575}, {141.327529, 0.1140302463}, {177.1487914, 0.1222174689}}}};
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const auto &[T, slice] : surface)
+            for (const auto &[K, iv] : slice)
+                quotes.push_back({K, T, iv, 1.0});
+        const HullWhiteRatesForEquity rates{0.24654826491201182, 0.042562459637996465, -0.91772019018771678, 0.0};
+        for (const std::size_t budget : {std::size_t{20}, std::size_t{50}, std::size_t{100}})
+        {
+            auto settings = heston_lm_settings();
+            settings.max_iterations = budget;
+            const HestonCalibration fit = calibrate_heston_hull_white(quotes, 100.0, 0.03, 0.0, rates, settings);
+            std::cout << "[hhw] budget " << budget << ": iv_rmse " << 1e4 * fit.iv_rmse << " bp, " << fit.report.iterations
+                      << " iterations, " << fit.report.wall_time_seconds << " s\n";
+            EXPECT_TRUE(fit.report.converged);
+            EXPECT_NEAR(1e4 * fit.iv_rmse, 2.374, 0.01);
+        }
+    }
+
+    TEST(HestonCalibration, AFitWhoseSeriesNeedMoreTermsIsNotHeldAtTheEdge)
+    {
+        // Issue 851: at these parameters the 5-year series needs more than the
+        // 8192 terms a price may take. Taken for a point without a value, it
+        // held the fit at the edge of that region, 11 bp away with kappa three
+        // times too large. The calibration sums more terms instead.
+        const HestonParams truth{0.0435, 0.068, 0.0258, 2.83, -0.09};
+        EXPECT_THROW(heston_cos_prices(1.0, {1.0}, 5.0, 1.0, truth, true), COSSeriesNotConverged);
+        HestonCOSSettings more;
+        more.max_terms = 65536;
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const Real T : {0.1, 0.5, 1.0, 2.0, 5.0})
+        {
+            std::vector<Real> K;
+            for (const Real z : {-1.5, -0.5, 0.0, 0.5, 1.5})
+                K.push_back(std::exp(z * 0.2 * std::sqrt(T)));
+            const auto calls = heston_cos_prices(1.0, K, T, 1.0, truth, true, more);
+            for (std::size_t j = 0; j < K.size(); ++j)
+                quotes.push_back({K[j], T, black76_implied_vol(calls[j], 1.0, K[j], T, 1.0), 1.0});
+        }
+        const HestonCalibration fit = calibrate_heston(quotes, 1.0, 0.0, 0.0);
+        std::cout << "[cos] iv_rmse " << 1e4 * fit.iv_rmse << " bp, kappa " << fit.params.kappa << ", " << fit.report.wall_time_seconds << " s\n";
+        EXPECT_TRUE(fit.report.converged);
+        EXPECT_EQ(fit.n_unpriced, 0u);
+        EXPECT_LT(1e4 * fit.iv_rmse, 1.0);
+        EXPECT_NEAR(fit.params.kappa, truth.kappa, 0.02);
+    }
 } // namespace quantModeling

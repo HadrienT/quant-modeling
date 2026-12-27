@@ -630,7 +630,7 @@
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the survival probability averaged over the scenarios is still the market's. The parameter moves default probability between scenarios; it does not create any.",
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
 					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
@@ -1618,6 +1618,7 @@
 		},
 		"initial_margin": {
 			"today": 145780.0,
+			"posted_today": 122361.4,
 			"times": [
 				0.0176923, 0.0192308, 0.0369231, 0.0384615, 0.0576923, 0.0769231,
 				0.0833333, 0.166667, 0.25, 0.333333, 0.416667, 0.5, 0.583333, 0.666667,
@@ -1639,6 +1640,18 @@
 				56426.7, 31024.8, 31657.5, 31466.5, 30973.4, 16879.7, 16952.4, 16283.9,
 				15770.9, 308.026, 220.25, 150.44, 25.9618
 			],
+			"expected_posted": [
+				122115.0, 122115.0, 122097.0, 122128.0, 121788.0, 121385.0, 121404.0,
+				120279.0, 120060.0, 120217.0, 120500.0, 120665.0, 120843.0, 121423.0,
+				122564.0, 123503.0, 124968.0, 126674.0, 154121.0, 153376.0, 152941.0,
+				152174.0, 150564.0, 149901.0, 148652.0, 147033.0, 145407.0, 144330.0,
+				143045.0, 141692.0, 119758.0, 119787.0, 119449.0, 118753.0, 98634.2,
+				100017.0, 101013.0, 101442.0, 88435.0, 90426.4, 92087.7, 93807.9,
+				85203.7, 87558.8, 90040.2, 92835.0, 99827.1, 101828.0, 101955.0,
+				101273.0, 79456.2, 81148.4, 81141.4, 80456.4, 56888.6, 57993.3, 57407.5,
+				56426.7, 31024.8, 31657.5, 31466.5, 30973.4, 16879.7, 16952.4, 16283.9,
+				15770.9, 308.026, 220.25, 150.44, 25.9618
+			],
 			"requested": "auto",
 			"model": "simm",
 			"reason": "Every trade is a swap or a European swaption, whose sensitivities are known in closed form in each scenario: the margin is ISDA SIMM itself, the rule the industry uses, rather than a model of it.",
@@ -1647,6 +1660,8 @@
 				"vega": 40312.7,
 				"curvature": 23418.4,
 				"total": 145780.0,
+				"curvature_posted": 0,
+				"total_posted": 122361.4,
 				"version": "2.8+2512"
 			}
 		},
@@ -1876,7 +1891,7 @@
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the survival probability averaged over the scenarios is still the market's. The parameter moves default probability between scenarios; it does not create any.",
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
 					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
@@ -2512,7 +2527,7 @@
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the survival probability averaged over the scenarios is still the market's. The parameter moves default probability between scenarios; it does not create any.",
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
 					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},

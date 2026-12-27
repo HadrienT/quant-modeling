@@ -374,6 +374,60 @@ namespace quantModeling
         EXPECT_TRUE(one.greeks.vega);
     }
 
+    // Issue #837: a bumped tree without probabilities no longer refuses the
+    // price, whose own tree has some. The greek it was for is unset, every
+    // other one is given; no one-sided difference is taken.
+    TEST(TreeGreeks, BinomialPriceWhenABumpedTreeHasNoProbabilities)
+    {
+        const Case low{100, 100, 1.0, 0.02, 0.02, 1e-4, true};
+        for (const TreeMethod method : {TreeMethod::CRR, TreeMethod::LeisenReimer, TreeMethod::BBSR})
+            for (const bool american : {false, true})
+            {
+                const auto where = "method " + std::to_string(static_cast<int>(method)) + (american ? " American" : "");
+                const auto tree = [&](Case c)
+                { return run(EngineKind::BinomialTree, c, american, 100, method); };
+                const PricingResult at = tree(low);
+                // 0.4 % of the price: CRR's own error at 100 steps, at the money.
+                const Real exact = run(EngineKind::Analytic, low, false).npv;
+                EXPECT_NEAR(at.npv, exact, 4e-3 * exact) << where;
+                // CRR's and BBSR's probabilities depend on the rate against the
+                // vol, Leisen-Reimer's on the moneyness: 1 % of spot is 100
+                // times the vol, and its delta and gamma are bumped.
+                const bool lr = method == TreeMethod::LeisenReimer;
+                Case out = low;
+                (lr ? out.S : out.r) += lr ? 1.0 : 1e-3;
+                EXPECT_THROW(tree(out), InvalidInput) << where;
+                EXPECT_EQ(at.greeks.rho.has_value(), lr) << where;
+                EXPECT_EQ(at.greeks.delta.has_value(), !lr) << where;
+                EXPECT_EQ(at.greeks.gamma.has_value(), !lr) << where;
+                ASSERT_TRUE(at.greeks.vega) << where;
+                EXPECT_NEAR(*at.greeks.vega, central(low, false, &Case::vol, 0.5e-4), 0.004 * *at.greeks.vega) << where;
+                EXPECT_TRUE(at.greeks.theta) << where;
+            }
+        // Only the higher rate is out here. The difference with the side that
+        // is left would give less than 4 for a rho of 49: unset too.
+        Case one_side = low;
+        one_side.r = 0.0205;
+        one_side.K = 100.0 * std::exp(0.0005);
+        for (const TreeMethod method : {TreeMethod::CRR, TreeMethod::BBSR})
+        {
+            Case down = one_side, up = one_side;
+            down.r -= 1e-3;
+            up.r += 1e-3;
+            const PricingResult at = run(EngineKind::BinomialTree, one_side, false, 100, method);
+            const Real left = run(EngineKind::BinomialTree, down, false, 100, method).npv;
+            EXPECT_THROW(run(EngineKind::BinomialTree, up, false, 100, method), InvalidInput);
+            EXPECT_LT((at.npv - left) / 1e-3, 4.0);
+            EXPECT_NEAR(*run(EngineKind::Analytic, one_side, false).greeks.rho, 49.0, 0.1);
+            EXPECT_FALSE(at.greeks.rho);
+        }
+        // The pricing tree itself has none: still refused.
+        Case none = low;
+        none.r = 0.03;
+        for (const TreeMethod method : {TreeMethod::CRR, TreeMethod::LeisenReimer, TreeMethod::BBSR})
+            EXPECT_THROW(run(EngineKind::BinomialTree, none, false, 100, method), InvalidInput);
+    }
+
     TEST(TreeGreeks, ScaleWithTheNotional)
     {
         const auto greeks = [](bool crr, Real notional)

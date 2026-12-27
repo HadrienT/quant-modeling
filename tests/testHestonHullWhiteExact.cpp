@@ -6,10 +6,14 @@
 #include "quantModeling/models/equity/sabr.hpp"
 #include "support/short_rate_oracle.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <iostream>
 #include <numbers>
+#include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 // Heston-Hull-White's exact characteristic function under the T-forward
@@ -415,4 +419,163 @@ namespace quantModeling
         }
     }
 
+    namespace
+    {
+        struct Estimate
+        {
+            double value, se;
+        };
+
+        /// Puts on F = 1 by a Monte Carlo that knows no transform. Given the
+        /// path of v under the T-forward measure (drift kappa (theta - v) -
+        /// rho_{v,r} xi s sqrt(v)), ln F_T is Gaussian and the put is Black's;
+        /// the same put on v's mean path at xi = 0, whose price is closed, is
+        /// the control. Antithetic, exact mean reversion over a step.
+        std::vector<Estimate> conditional_monte_carlo(const HestonParams &h, const HullWhiteRatesForEquity &r, double T,
+                                                      const std::vector<double> &K, std::size_t pairs, std::size_t steps)
+        {
+            const auto put = [](double F, double strike, double V)
+            {
+                const double sd = std::sqrt(std::max(V, 1e-14)), d = std::log(F / strike) / sd + 0.5 * sd;
+                return strike * 0.5 * std::erfc((d - sd) / std::numbers::sqrt2) - F * 0.5 * std::erfc(d / std::numbers::sqrt2);
+            };
+            const auto mean_path = [&](double t)
+            { return h.theta + (h.v0 - h.theta) * std::exp(-h.kappa * t); };
+            const auto vol_of_bond = [&](double t)
+            { return -r.sigma * std::expm1(-r.mean_reversion * (T - t)) / r.mean_reversion; };
+            const auto n = static_cast<double>(steps);
+            const double dt = T / n, decay = std::exp(-h.kappa * dt);
+            const double spread = h.xi * std::sqrt(-std::expm1(-2.0 * h.kappa * dt) / (2.0 * h.kappa * dt));
+            // ln F's variance given the path: A v + B s sqrt(v) + D s^2.
+            const double A = 1.0 - h.rho * h.rho, B = 2.0 * (r.rho_spot - h.rho * r.rho_variance), D = 1.0 - r.rho_variance * r.rho_variance;
+            std::vector<double> mean(steps), s(steps);
+            for (std::size_t i = 0; i < steps; ++i)
+            {
+                mean[i] = mean_path(T * static_cast<double>(i) / n);
+                s[i] = vol_of_bond(T * static_cast<double>(i) / n);
+            }
+            double closed = 0.0; // the control's variance, by the midpoint rule
+            for (std::size_t i = 0; i < 20 * steps; ++i)
+            {
+                const double t = T * (static_cast<double>(i) + 0.5) / (20.0 * n), v = mean_path(t), b = vol_of_bond(t);
+                closed += (v + 2.0 * r.rho_spot * b * std::sqrt(v) + b * b) * dt / 20.0;
+            }
+            std::mt19937_64 gen(854);
+            std::normal_distribution<double> normal;
+            std::vector<double> z(steps), sum(K.size()), squares(K.size());
+            for (std::size_t p = 0; p < pairs; ++p)
+            {
+                for (double &x : z)
+                    x = normal(gen) * std::sqrt(dt);
+                std::vector<double> gap(K.size());
+                for (const double sign : {1.0, -1.0})
+                {
+                    double v = h.v0, ito = 0.0, ito_c = 0.0, given = 0.0, given_c = 0.0, total = 0.0, total_c = 0.0;
+                    for (std::size_t i = 0; i < steps; ++i)
+                    {
+                        const double dw = sign * z[i], vp = std::max(v, 0.0), root = std::sqrt(vp), root_c = std::sqrt(mean[i]), b = s[i];
+                        ito += (h.rho * root + r.rho_variance * b) * dw;
+                        ito_c += (h.rho * root_c + r.rho_variance * b) * dw;
+                        given += (A * vp + B * b * root + D * b * b) * dt;
+                        given_c += (A * mean[i] + B * b * root_c + D * b * b) * dt;
+                        total += (vp + 2.0 * r.rho_spot * b * root + b * b) * dt;
+                        total_c += (mean[i] + 2.0 * r.rho_spot * b * root_c + b * b) * dt;
+                        v = v * decay + h.theta * (1.0 - decay) + spread * root * dw - r.rho_variance * h.xi * b * root * dt;
+                    }
+                    for (std::size_t j = 0; j < K.size(); ++j)
+                        gap[j] += 0.5 * (put(std::exp(ito + 0.5 * (given - total)), K[j], given) -
+                                         put(std::exp(ito_c + 0.5 * (given_c - total_c)), K[j], given_c));
+                }
+                for (std::size_t j = 0; j < K.size(); ++j)
+                {
+                    sum[j] += gap[j];
+                    squares[j] += gap[j] * gap[j];
+                }
+            }
+            std::vector<Estimate> out;
+            const auto N = static_cast<double>(pairs);
+            for (std::size_t j = 0; j < K.size(); ++j)
+            {
+                const double m = sum[j] / N;
+                out.push_back({m + put(1.0, K[j], closed), std::sqrt(std::max(squares[j] / N - m * m, 0.0) / N)});
+            }
+            return out;
+        }
+
+        /// The stand-in's puts against the Monte Carlo's: the worst distance
+        /// beyond three standard errors, bp of vol at the money.
+        double stand_in_off_bp(const HestonParams &h, const HullWhiteRatesForEquity &r, double T, std::size_t pairs)
+        {
+            const double kT = h.kappa * T;
+            const double sd = std::min(1.0, std::sqrt((h.theta + (h.v0 - h.theta) * -std::expm1(-kT) / kT) * T));
+            const std::vector<double> K{std::exp(-2.0 * sd), std::exp(-sd), 1.0, std::exp(sd), std::exp(2.0 * sd)};
+            const auto linear = h1linear_hw_cos_prices(1.0, K, T, 1.0, h, r, false);
+            const auto mc = conditional_monte_carlo(h, r, T, K, pairs, 1000);
+            double off = 0.0;
+            for (std::size_t j = 0; j < K.size(); ++j)
+                off = std::max(off, (std::abs(linear[j] - mc[j].value) - 3.0 * mc[j].se) / (K[j] * one_bp_at_the_money(T)));
+            return off;
+        }
+    } // namespace
+
+    TEST(HestonHullWhiteExact, BelowThePdesSmallestVolOfVolAnInaccurateStandInIsRefused)
+    {
+        // Issue 854: there the exact route is the linear stand-in alone. Two
+        // of the issue's sets came back 12 bp of vol off without a word.
+        const std::pair<HestonParams, std::pair<HullWhiteRatesForEquity, double>> wrong[] = {
+            {{0.0202, 0.0699, 0.00203, 0.0386, -0.661}, {{0.0629, 0.0105, -0.64, -0.0545}, 14.5}},
+            {{0.127, 0.336, 0.00149, 0.0439, 0.439}, {{0.0313, 0.0412, -0.915, -0.0748}, 8.13}}};
+        for (const auto &[h, rest] : wrong)
+        {
+            const auto &[r, T] = rest;
+            const double off = stand_in_off_bp(h, r, T, 20000);
+            const double estimate = 1e4 * H1LinearHWCharacteristicFunction(h, r, T).vol_error_estimate();
+            std::cout << "[hhw-exact] xi " << h.xi << ": the stand-in is " << off << " bp off beyond 3 se, estimate " << estimate << "\n";
+            EXPECT_GT(off, 1.0);
+            EXPECT_GT(estimate, off);
+            try
+            {
+                hhw_exact_cos_prices(1.0, {1.0}, T, 1.0, h, r, false);
+                FAIL() << "priced";
+            }
+            catch (const InvalidInput &e)
+            {
+                EXPECT_NE(std::string(e.what()).find("vol of vol is below 0.05"), std::string::npos) << e.what();
+            }
+        }
+    }
+
+    TEST(HestonHullWhiteExact, TheStandInsErrorIsNeverUnderestimatedAtASmallVolOfVol)
+    {
+        // Issue 854, on random sets with xi in [1e-4, 0.05]: the estimate is
+        // above the distance to a Monte Carlo, and what the exact route gives
+        // is within its 0.3 bp. At a large kappa T the error
+        // is that of the stand-in's time mesh.
+        std::mt19937_64 gen(8540);
+        const auto uniform = [&gen](double a, double b)
+        { return a + (b - a) * static_cast<double>(gen() >> 11) * 0x1p-53; };
+        const auto log_uniform = [&uniform](double a, double b)
+        { return std::exp(uniform(std::log(a), std::log(b))); };
+        std::size_t given = 0, refused = 0;
+        double closest = 0.0;
+        while (given + refused < 60)
+        {
+            const HestonParams h{log_uniform(1e-3, 0.5), log_uniform(0.05, 10.0), log_uniform(1e-4, 0.5), log_uniform(1e-4, 0.05), uniform(-0.95, 0.95)};
+            const HullWhiteRatesForEquity r{log_uniform(0.005, 1.0), log_uniform(0.002, 0.08), uniform(-0.95, 0.95), uniform(-0.9, 0.9)};
+            const double T = log_uniform(0.5, 20.0);
+            const CorrelationInterval band = spot_variance_correlation_interval(r.rho_spot, r.rho_variance);
+            const double estimate = 1e4 * H1LinearHWCharacteristicFunction(h, r, T).vol_error_estimate();
+            if (!(h.rho > band.lo + 0.01 && h.rho < band.hi - 0.01) || estimate < 0.02) // nothing to measure
+                continue;
+            const double off = stand_in_off_bp(h, r, T, 1000);
+            EXPECT_LT(off, estimate) << "xi " << h.xi << " T " << T << " kappa " << h.kappa;
+            closest = std::max(closest, off / estimate);
+            const bool priced = std::isfinite(hhw_exact_unfloored_puts(1.0, {1.0}, T, 1.0, h, r)[0]);
+            EXPECT_EQ(priced, estimate <= 0.3);
+            (priced ? given : refused) += 1;
+        }
+        std::cout << "[hhw-exact] small xi: " << given << " given, " << refused << " refused, error up to " << closest << " of its estimate\n";
+        EXPECT_GT(given, 10u);
+        EXPECT_GT(refused, 10u);
+    }
 } // namespace quantModeling

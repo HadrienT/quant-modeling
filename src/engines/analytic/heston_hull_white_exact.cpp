@@ -363,11 +363,12 @@ namespace quantModeling
 
         /// The puts of one series, and the most that the extrapolation moves
         /// one of them, in bp of implied vol at the money: infinite where one
-        /// is not finite.
+        /// is not finite. Then what the terms left out may be worth.
         struct Series
         {
             std::vector<Real> puts;
             Real moved_bp;
+            Real left_bp;
         };
 
         Series series(COSGrid grid, const H1LinearHWCharacteristicFunction &linear, Real forward,
@@ -376,9 +377,12 @@ namespace quantModeling
         {
             std::vector<C> phi(grid.n_terms, C(1.0));
             std::vector<C> step(grid.n_terms, C(0.0)); // the extrapolation's part of phi
-            const auto puts = [&]
+            // `decaying`: the first terms, up to where |phi| stops falling.
+            const auto puts = [&](std::size_t decaying)
             {
-                Series out{cos_unfloored_puts(grid, phi, forward, strikes, discount_factor), 0.0};
+                const std::vector<C> read(phi.begin(), phi.begin() + static_cast<std::ptrdiff_t>(decaying));
+                Series out{cos_unfloored_puts(grid, phi, forward, strikes, discount_factor), 0.0,
+                           cos_truncation_error(grid, read) / one_bp_at_the_money(ttm)};
                 // The series is linear in phi: this is the extrapolation's part
                 // of the price.
                 const std::vector<Real> moved = cos_unfloored_puts(grid, step, forward, strikes, discount_factor);
@@ -427,7 +431,7 @@ namespace quantModeling
                 if (!solved && worth_nothing(k - 1, modulus))
                 {
                     cut(k);
-                    return puts();
+                    return puts(k);
                 }
             }
             // The stand-in's tail, while what it regains above its smallest
@@ -453,8 +457,8 @@ namespace quantModeling
                     grows = !(growth <= tol);
                 }
             }
-            if (!grows)
-                return puts();
+            if (!grows) // the terms past the turn are worth less than tol
+                return puts(std::min(turn + 1, grid.n_terms));
 
             // Past the turn the stand-in's transform is no longer one of a
             // distribution. The series stops there if it has converged; if not,
@@ -476,12 +480,13 @@ namespace quantModeling
                 finished = worth_nothing(k - 1, std::abs(exact.back()));
             }
             cut(k);
-            return puts();
+            return puts(k);
         }
 
         /// What a series may move by in the extrapolation, bp of vol at the
         /// money: above the first it is solved again, above the second it is
-        /// no price.
+        /// no price. Nor is it one where the cap on the terms leaves out more
+        /// than the second (issue 851): no finer grid helps there.
         constexpr Real kRefineAboveBp = 0.1, kRefuseAboveBp = 0.3;
     } // namespace
 
@@ -509,7 +514,12 @@ namespace quantModeling
         if (first_put_outside_its_bounds(puts, forward, strikes, ttm, discount_factor) < puts.size())
         {
             std::ostringstream m;
-            m << "Heston-Hull-White, exact route: no price, the PDE in v or the series has not converged (T = " << ttm
+            m << "Heston-Hull-White, exact route: no price, "
+              << (heston.xi < kHhwExactMinVolOfVol
+                      ? "the vol of vol is below 0.05, where the PDE in v is not solved, and the linear approximation used "
+                        "instead is not accurate enough or its series has not converged"
+                      : "the PDE in v or the series has not converged")
+              << " (T = " << ttm
               << ", v0 = " << heston.v0 << ", kappa = " << heston.kappa << ", theta = " << heston.theta
               << ", xi = " << heston.xi << ", sigma_r = " << rates.sigma << ", rho_{S,r} = " << rates.rho_spot << ")";
             throw InvalidInput(m.str());
@@ -523,6 +533,9 @@ namespace quantModeling
                                                const HestonHullWhitePdeSettings &pde)
     {
         const H1LinearHWCharacteristicFunction linear(heston, rates, ttm);
+        // Below the PDE's smallest xi the stand-in is all there is (issue 854).
+        if (heston.xi < kHhwExactMinVolOfVol && !(1e4 * linear.vol_error_estimate() <= kRefuseAboveBp))
+            return std::vector<Real>(strikes.size(), std::numeric_limits<Real>::quiet_NaN());
         const COSGrid grid = cos_grid([&linear](Real u)
                                       { return linear(u); }, settings);
         const auto one_series = [&](const HestonHullWhitePdeSettings &q)
@@ -543,7 +556,7 @@ namespace quantModeling
                     best = std::move(other);
             }
         }
-        if (!(best.moved_bp <= kRefuseAboveBp))
+        if (!(best.moved_bp <= kRefuseAboveBp && best.left_bp <= kRefuseAboveBp))
             best.puts.assign(strikes.size(), std::numeric_limits<Real>::quiet_NaN());
         return best.puts;
     }
