@@ -71,6 +71,8 @@ def _market(
         rate=RATE,
         k_min=r["k_min"],
         k_max=r["k_max"],
+        quoted_k_min=r["quoted_k_min"],
+        n_strikes=len(r["K_grid"]),
         surface_model=r["surface_model"],
     )
 
