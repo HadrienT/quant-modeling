@@ -27,21 +27,32 @@ namespace quantModeling
      * b = 0 is the independence every other figure of the library assumes.
      *
      * a(t) is not a free parameter: as in the paper, at each date it is the
-     * one value for which the survival probability averaged over the
-     * simulated scenarios is the market's,
+     * one value for which the market's credit quote is repriced. On the grid,
+     * λ is constant over (t_{i-1}, t_i] at exp(a_i + b V(t_i)), the survival
+     * of path p is q_i(p) = q_{i-1}(p) exp(-λ_i(p) Δt_i), and a_i solves,
+     * date after date, with D_i(p) the path's discount weight,
      *
-     *   mean over paths of exp(-∫_0^t λ) = S(t).
+     *   mean_p D_i q_i / mean_p D_i q_{i-1} = S(t_i) / S(t_{i-1}).
      *
-     * So b moves default probability between scenarios without changing how
-     * much of it there is, and b = 0 gives every path the market curve.
-     * (The average is over the scenarios as they are simulated; the risky
-     * discount factor E[D(t) exp(-∫λ)] then differs from P(0, t) S(t) by the
-     * covariance of the survival with the discounting, a second-order term.)
+     * Each side is the CDS of the period (t_{i-1}, t_i] settled at t_i: its
+     * protection is worth E[D_i (q_{i-1} - q_i)] and its premium E[D_i q_i],
+     * so the ratio fixes its spread, whatever b. A CDS over several periods is
+     * a mean of these spreads weighted by the risky annuity: with the flat
+     * hazard the site reads from a rating's spread it is repriced exactly.
+     * So b moves default probability between scenarios without changing what
+     * the market pays for it, and b = 0 gives every path the market curve.
      *
-     * On the grid, λ is constant over (t_{i-1}, t_i] at exp(a_i + b V(t_i)),
-     * and the survival of path p is q_i(p) = q_{i-1}(p) exp(-λ_i(p) Δt_i);
-     * a_i is solved date after date. Like collateral, a post-processing of
-     * the cube (ADR-X2).
+     * Two other conditions, and why not them (#896). The plain mean of q_i at
+     * S(t_i), used until then, averages under the measure of the simulation
+     * and misprices the CDS: with b > 0 on a payer swap the paths that default
+     * are those of high rates, whose discount weights are not the average
+     * ones. The risky bond, E[D_i q_i] = P(0, t_i) S(t_i), has no solution on
+     * some dates: from one date to the next the covariance of the survival
+     * with the rate moves its left side by itself, by more than the default
+     * probability of a short period; and where it has one, the CDS is off, the
+     * hazard making up for the rate the survivors earn.
+     *
+     * Like collateral, a post-processing of the cube (ADR-X2).
      */
 
     /// The counterparty's survival on each path, under λ = exp(a + b V).
@@ -76,7 +87,7 @@ namespace quantModeling
      * @param b      per unit of currency: λ is multiplied by exp(b ΔV) when
      *               the value rises by ΔV.
      * @throws InvalidInput on a historical or empty cube, a non-finite b, or
-     *         a date at which no a(t) gives the market survival: a survival
+     *         a date at which no a(t) gives the market's default probability: a survival
      *         curve that rises, or a b so large that all the default
      *         probability of the period would have to sit on a handful of
      *         paths.
@@ -85,13 +96,31 @@ namespace quantModeling
                                         const std::vector<std::size_t> &trades,
                                         const CreditCurve &counterparty, Real b);
 
+    /// S(t_i) / S(t_{i-1}), t_{-1} = 0: what the discounted survival of the
+    /// period is solved for. 1 once the market survival has underflowed.
+    inline Real period_survival(const CreditCurve &curve, const std::vector<Time> &times, std::size_t i)
+    {
+        const Real before = i == 0 ? 1.0 : curve.survival(times[i - 1]);
+        return before > 0.0 ? curve.survival(times[i]) / before : 1.0;
+    }
+
+    /// A solved a(t) with what it was solved on: the survival of every path
+    /// on the simulation grid, the discount weights of the same cube
+    /// (ExposurePaths::discount_weight), and the market curve.
+    struct HazardCalibration
+    {
+        const PathwiseSurvival &survival;
+        const std::vector<Real> &discount;
+        const CreditCurve &counterparty;
+    };
+
     /// What the calibration of a(t) adds to a mean over the paths read
     /// through their survival (hazard_calibration_influence()).
     struct HazardCalibrationInfluence
     {
-        /// Per grid date, the derivative of the mean with respect to the
-        /// market survival S(t_i) that a(t) is solved against.
-        std::vector<Real> to_survival;
+        /// Per grid date, the derivative of the mean with respect to
+        /// S(t_i) / S(t_{i-1}), which a_i is solved against.
+        std::vector<Real> to_period_survival;
         /// Per path, what it adds to the mean through the fitted a(t); its
         /// mean over the paths is zero, the calibration's residual.
         std::vector<Real> path;
@@ -101,35 +130,35 @@ namespace quantModeling
      * @brief The noise of the calibration of a(t), path by path (#154 C4).
      *
      * a(t) is solved on the same paths the CVA is averaged on:
-     * mean_p q_i(p) = S(t_i), date after date. So a mean (1/N) Σ_p L_p(q(p))
+     * mean_p g_i(p) = 0, g_i = D_i (q_i - ρ_i q_{i-1}) with ρ_i = S(t_i) /
+     * S(t_{i-1}), date after date. So a mean (1/N) Σ_p L_p(q(p))
      * is a function of sample means, not a sample mean, and the dispersion
      * of L_p alone, with a(t) taken as known, is not its error. Linearised
      * (the delta method, Glasserman 2003 §4.1.4, eq. 4.26), with y_i the
-     * multipliers that make the Lagrangian mean_p L_p - Σ_i y_i (mean_p
-     * q_i(p) - S(t_i)) stationary in every a_i, path p's share is
+     * multipliers that make the Lagrangian mean_p L_p - Σ_i y_i mean_p g_i(p)
+     * stationary in every a_i, path p's share is
      *
-     *   L_p - Σ_i y_i (q_i(p) - S(t_i)),
+     *   L_p - Σ_i y_i g_i(p),
      *
      * of the same mean and with the estimator's dispersion: the form of a
-     * control variate whose expectation S(t_i) is known (eq. 4.1), here
+     * control variate whose expectation, zero, is known (eq. 4.1), here
      * imposed on the sample by the calibration instead of subtracted.
      * With h_i = λ_i Δt_i and d_i = ∂L/∂q_i, backward over the dates,
-     * w_{n+1} = 0 and
+     * w_{n+1} = 0 and (a_i scales every survival from t_i on by -h_i)
      *
-     *   y_i = Σ_p (d_i q_i + w_{i+1}) h_i / Σ_p q_i h_i,
-     *   w_i = (d_i - y_i) q_i + w_{i+1},
+     *   y_i = Σ_p (d_i q_i + w_{i+1}) h_i / Σ_p D_i q_i h_i,
+     *   w_i = d_i q_i + w_{i+1} - y_i g_i,
      *
      * one pass over the matrix, whatever the number of dates.
      *
-     * @param survival     the calibrated survival, on the simulation grid
-     *                     (wrong_way_survival()).
-     * @param counterparty the curve it was calibrated to.
+     * @param calibration  the calibrated survival, on the simulation grid
+     *                     (wrong_way_survival()), and what it was solved on.
      * @param slope        slope(i, d) writes ∂L_p / ∂q_i(p) to d[p], for
      *                     every path, at grid date i.
      * @return zeros when b = 0: nothing was calibrated.
      */
     HazardCalibrationInfluence
-    hazard_calibration_influence(const PathwiseSurvival &survival, const CreditCurve &counterparty,
+    hazard_calibration_influence(const HazardCalibration &calibration,
                                  const std::function<void(std::size_t i, std::vector<Real> &d)> &slope);
 
     /**
@@ -137,16 +166,17 @@ namespace quantModeling
      *
      *   Σ_r A_r(p) (q_{r-1} - q_r) + B_r(p) q_{r-1}
      *
-     * over reporting dates `times`, which are dates of the grid `full` was
+     * over reporting dates `times`, which are dates of the grid a(t) was
      *        solved on (hazard_calibration_influence(); #154 C4, #781).
      *
      * @param terms terms(p, r) gives {A_r(p), B_r(p)}.
      * @throws InvalidInput when a reporting date is not on the grid.
      */
     template <class Terms>
-    std::vector<Real> wrong_way_calibration_noise(const PathwiseSurvival &full, const std::vector<Time> &times,
-                                                  const CreditCurve &counterparty, const Terms &terms)
+    std::vector<Real> wrong_way_calibration_noise(const HazardCalibration &calibration,
+                                                  const std::vector<Time> &times, const Terms &terms)
     {
+        const PathwiseSurvival &full = calibration.survival;
         const std::size_t m = times.size();
         // The reporting date each grid date is, m for those that are not.
         std::vector<std::size_t> at(full.dates(), m);
@@ -160,7 +190,7 @@ namespace quantModeling
             at[i] = r;
         }
         return hazard_calibration_influence(
-                   full, counterparty,
+                   calibration,
                    [&](std::size_t date, std::vector<Real> &d)
                    {
                        const std::size_t r = at[date];

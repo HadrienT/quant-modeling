@@ -310,10 +310,9 @@ namespace quantModeling
         }
 
         template <class Terms>
-        std::vector<Real> hazard_noise(const PathwiseSurvival &full, const ExposurePaths &cube,
-                                       const CreditCurve &counterparty, const Terms &terms)
+        std::vector<Real> hazard_noise(const HazardCalibration &full, const ExposurePaths &cube, const Terms &terms)
         {
-            return wrong_way_calibration_noise(full, cube.times, counterparty, terms);
+            return wrong_way_calibration_noise(full, cube.times, terms);
         }
 
         /// The error of the mean of per-path terms that holds the noise of a
@@ -359,7 +358,7 @@ namespace quantModeling
          * it.
          */
         void wrong_way_adjustments(const ExposurePaths &cube, const XvaInputs &in, const PathwiseSurvival &q,
-                                   const PathwiseSurvival *full, Estimate &cva, Estimate &dva)
+                                   const HazardCalibration *full, Estimate &cva, Estimate &dva)
         {
             const std::size_t n = cube.dates(), N = cube.paths;
             const OwnSurvival own(cube.times, in.own);
@@ -399,11 +398,11 @@ namespace quantModeling
             if (full == nullptr)
                 return;
             cva.error = error_with_noise(
-                losses, hazard_noise(*full, cube, in.counterparty,
+                losses, hazard_noise(*full, cube,
                                      [&](std::size_t p, std::size_t r)
                                      { return std::pair{-in.lgd_counterparty * own_before[r] * positive(p, r), 0.0}; }));
             dva.error = error_with_noise(
-                gains, hazard_noise(*full, cube, in.counterparty,
+                gains, hazard_noise(*full, cube,
                                     [&](std::size_t p, std::size_t r)
                                     { return std::pair{0.0, -in.lgd_own * own_default[r] * negative(p, r)}; }));
         }
@@ -420,7 +419,7 @@ namespace quantModeling
          * it is (#154 C4).
          */
         std::vector<Real> cva_of_each_path(const ExposurePaths &cube, const XvaInputs &in,
-                                           const PathwiseSurvival *q, const PathwiseSurvival *full)
+                                           const PathwiseSurvival *q, const HazardCalibration *full)
         {
             const std::size_t n = cube.dates(), N = cube.paths;
             std::vector<Real> weight(n), own_before(n);
@@ -453,7 +452,7 @@ namespace quantModeling
             if (full != nullptr)
             {
                 const std::vector<Real> noise =
-                    hazard_noise(*full, cube, in.counterparty,
+                    hazard_noise(*full, cube,
                                  [&](std::size_t p, std::size_t r)
                                  { return std::pair{-in.lgd_counterparty * own_before[r] * over_period(p, r), 0.0}; });
                 for (std::size_t p = 0; p < N; ++p)
@@ -507,7 +506,8 @@ namespace quantModeling
                 Estimate cva, dva;
                 wrong_way_adjustments(cube, in, q, nullptr, cva, dva);
                 out.value = cva.value;
-                out.paths = cva_of_each_path(cube, in, &q, in.hazard_noise_in_errors ? &full : nullptr);
+                const HazardCalibration calibration{full, paths.discount_weight, in.counterparty};
+                out.paths = cva_of_each_path(cube, in, &q, in.hazard_noise_in_errors ? &calibration : nullptr);
                 return out;
             }
             out.value = cva_bilateral(exposure_profile(cube), in.counterparty, in.own, in.lgd_counterparty);
@@ -656,13 +656,14 @@ namespace quantModeling
         std::optional<PathwiseSurvival> wrong_way, wrong_way_grid;
         // The survival on the simulation grid, when the errors hold the
         // calibration's noise.
-        const PathwiseSurvival *calibration = nullptr;
+        std::optional<HazardCalibration> solved;
+        const HazardCalibration *calibration = nullptr;
         if (in.wrong_way_b != 0.0)
         {
             wrong_way_grid = wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b);
             wrong_way = on_dates_of(*wrong_way_grid, cube);
             if (in.hazard_noise_in_errors)
-                calibration = &*wrong_way_grid;
+                calibration = &solved.emplace(HazardCalibration{*wrong_way_grid, paths.discount_weight, in.counterparty});
             wrong_way_adjustments(cube, in, *wrong_way, calibration, report.cva, report.dva);
         }
         else
@@ -831,7 +832,7 @@ namespace quantModeling
                 marginal_error[j] =
                     calibration == nullptr
                         ? conditional.error
-                        : error_with_noise(share, hazard_noise(*calibration, cube, in.counterparty,
+                        : error_with_noise(share, hazard_noise(*calibration, cube,
                                                                [&](std::size_t p, std::size_t r)
                                                                { return std::pair{on_default(p, r), 0.0}; }));
             }

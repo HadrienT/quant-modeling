@@ -669,6 +669,22 @@ def test_a_record_from_before_the_jump_dates_says_what_it_cannot_give(store):
     assert "last date" in limit and "cannot give it back" in limit
 
 
+def test_a_record_from_before_the_hazard_repriced_the_cds_says_so(store):
+    # #896: the hazard was solved on the plain mean of the survivals.
+    event = _recorded(store, wrong_way_risk=10.0)
+    scheme = event["payload"]["engine"]["scheme"]
+    assert scheme == (
+        "exact, mean exposure of each period, hazard solved on the CDS of each period"
+    )
+    assert xva_record.replay(event).limits == []
+    event["payload"]["engine"]["scheme"] = "exact, mean exposure of each period"
+    (limit,) = xva_record.replay(event).limits
+    assert "wrong-way" in limit and "cannot give it back" in limit
+
+    # Without the scenario nothing changed, and nothing is said of it.
+    assert "hazard" not in _recorded(store)["payload"]["engine"]["scheme"]
+
+
 def test_an_xva_of_a_portfolios_netting_set_is_not_replayable(store):
     event = _recorded(store)
     event["payload"]["request"]["portfolio"] = "ledger"

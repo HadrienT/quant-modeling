@@ -56,10 +56,13 @@ FIRST_RECORDED_SIMM_VERSION = "2.8+2512"
 #: date) and, under initial margin, that each side has its own amount (#824)
 #: and that an option's curvature is scaled at the standard expiries (#825). A
 #: record under initial margin without the suffix comes from an engine that did
-#: neither.
+#: neither. Under wrong-way risk it also names what the hazard is solved for
+#: (#896: the market's CDS, period by period; a record without it averaged the
+#: survival under the measure of the simulation).
 SCHEME = "exact"
 INTEGRAL_SCHEME = "mean exposure of each period"
 MARGIN_SCHEME = "two-sided margin at standard expiries"
+HAZARD_SCHEME = "hazard solved on the CDS of each period"
 
 
 def _market_inputs(response: XvaResponse) -> list[MarketInput]:
@@ -86,10 +89,12 @@ def _result(response: XvaResponse) -> XvaResult:
     )
 
 
-def _scheme(response: XvaResponse) -> str:
+def _scheme(req: XvaRequest, response: XvaResponse) -> str:
     parts = [SCHEME, INTEGRAL_SCHEME]
     if response.initial_margin is not None:
         parts.append(MARGIN_SCHEME)
+    if req.wrong_way_risk != 0.0:
+        parts.append(HAZARD_SCHEME)
     return ", ".join(parts)
 
 
@@ -122,7 +127,7 @@ def payload(
             name="hull_white_exposure",
             n_paths=response.paths,
             seed=response.seed,
-            scheme=_scheme(response),
+            scheme=_scheme(req, response),
             device=response.device,
         ),
         market_inputs=_market_inputs(response),
@@ -172,6 +177,17 @@ def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
             "collateral agreement its CVA was too large (by a quarter on a ten-year "
             "swap without threshold); without an agreement, about 3 % too small. "
             "This engine cannot give it back."
+        )
+    if (
+        body.get("request", {}).get("wrong_way_risk")
+        and HAZARD_SCHEME not in recorded_scheme
+    ):
+        limits.append(
+            "This run was recorded by an engine that solved the hazard of the "
+            "wrong-way risk scenario on the plain average of the scenarios, which "
+            "did not reprice the counterparty's CDS: its CVA was too large for a "
+            "positive parameter (by about 8 % on a ten-year swap at 10) and too "
+            "small for a negative one. This engine cannot give it back."
         )
     if (
         margin is None

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -1694,7 +1694,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   set **avant collatéral**. Sur la grille, $\lambda$ est constant sur
   $(t_{i-1}, t_i]$ à $\exp(a_i + b\,V(t_i))$ et la survie du chemin est
   $q_i = q_{i-1}\,e^{-\lambda_i \Delta t_i}$. Post-traitement du cube (ADR-X2).
-- **$a(t)$ comme dans l'article** : à chaque date, la valeur pour laquelle la
+- **$a(t)$ comme dans l'article** (superseded by § « #896 » at the end: a(t) is
+  now solved on the CDS of each period) : à chaque date, la valeur pour laquelle la
   survie **moyenne sur les chemins** est celle du marché (bissection, date
   après date ; l'exposant est décalé de son maximum pour ne jamais déborder).
   $b$ déplace la probabilité de défaut entre scénarios sans en créer. *Écart
@@ -3273,3 +3274,55 @@ The margin of today is the one of § #824's table: the option expires in one yea
 **Memory.** The second margin (#824) is one more matrix under the engine's limit of 4 GiB. By calculation, not measured: at 50,000 paths and 400 dates, a netting set under SIMM may hold 11 trades instead of 12 when their cash flows are kept (23 instead of 24 otherwise).
 
 **Tests.** `SimmPortfolio.AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows`: random books of options at any expiry, given to the engine and as CRIF rows to `simm_portfolio`, agree on both sides and under both versions; at 45 days the curvature is the one worked out by hand. `Simm.TheFiguresOfABookUnderTheFirstVersion` holds the figure of a separate Python calculation. Both were seen to fail with the former order.
+
+### § #896 — The hazard of wrong-way risk reprices the CDS (2026-12-27)
+
+**The defect.** a(t) was solved so that the plain mean of the paths' survival was S(t). The paths are drawn under the measure of the last date, where the mean of a survival prices nothing: with b > 0 on a payer swap the paths that default are those of high rates, whose discount weights are not the average ones. §14.9 recorded the gap as second order. It is not: the CDS the site reads the counterparty's hazard from came back off its quote (first table).
+
+**The condition now.** With D_i the path's discount weight at t_i, a_i solves
+
+  mean_p D_i q_i / mean_p D_i q_{i−1} = S(t_i) / S(t_{i−1}).
+
+The protection of the period (t_{i−1}, t_i] settled at t_i is worth E[D_i (q_{i−1} − q_i)] and its premium E[D_i q_i]: the ratio fixes the spread of the period's CDS. A CDS over several periods has the mean of these spreads weighted by the risky annuity, so with the flat hazard the site reads from a rating's spread it is repriced exactly; with a term structure of hazards, to within the weights. The condition holds only ratios of discounted means, so it does not depend on the measure of the simulation. No request measured lost its solution: AAA and BBB counterparties, b = ±10 and ±30, with and without a CSA, 1,000 and 20,000 paths.
+
+**The alternative, not taken.** The ticket proposed the risky bond, E[D_i q_i] = P(0, t_i) S(t_i), which §14.9 had set aside. Measured on this engine:
+
+- it still misses the CDS: the survivors of b > 0 are the paths of low rates, their bond decays more slowly than P S, and the hazard is raised to make up for it;
+- it has no solution on some requests of the page, whose grid has dates a day apart: 1,000 paths, balanced book, ten-day CSA, AAA counterparty, at b = ±10, the page's own scenario; at b = ±30, also for BBB. The covariance of the survival with the discounting moves over a day by more than the default probability of the day.
+
+A bond with recovery holds both legs, so no single rule reprices every credit instrument once default and rates depend on each other. The CDS is the one the site's hazard is read from.
+
+Spread of a CDS on the scenarios, quote at b = 0 of 120.2 bp, lgd 60 %, flat hazard of 2 %, book of `testWrongWayRisk.cpp` (10,000 paths), five and ten years:
+
+| b | Plain mean, before | Risky bond | CDS of each period, now |
+|---|---|---|---|
+| −0.2 | 105.1 / 108.3 | 115.8 / 109.4 | 120.2 / 120.2 |
+| +0.1 | 128.4 / 127.0 | 122.2 / 126.0 | 120.2 / 120.2 |
+| +0.2 | 135.0 / 132.3 | 123.9 / 130.2 | 120.2 / 120.2 |
+
+**What moves** (market of 24 December 2026, 50,000 paths, BBB counterparty, b quoted for 10 million; b = 0 does not move):
+
+| Book | b | CVA before | Risky bond | CVA now | Change |
+|---|---|---|---|---|---|
+| 10-year payer swap | −10 | −7,736 | −7,762 | −8,431 | +9.0 % |
+| 10-year payer swap | 10 | −73,362 | −71,237 | −67,719 | −7.7 % |
+| 10-year payer swap | 20 | −109,931 | −105,277 | −97,807 | −11.0 % |
+| 10-year payer swap, ten-day CSA | −10 | −3,261 | −3,397 | −3,567 | +9.4 % |
+| 10-year payer swap, ten-day CSA | 10 | −3,689 | −3,535 | −3,405 | −7.7 % |
+| 10-year payer swap, ten-day CSA | 20 | −3,981 | −3,700 | −3,485 | −12.5 % |
+| balanced book | −10 | −12,680 | −12,807 | −13,015 | +2.6 % |
+| balanced book | 10 | −33,374 | −32,871 | −32,084 | −3.9 % |
+| balanced book | 20 | −50,776 | −49,164 | −46,795 | −7.8 % |
+| balanced book, ten-day CSA | −10 | −1,005 | −1,017 | −1,034 | +2.9 % |
+| balanced book, ten-day CSA | 10 | −1,338 | −1,311 | −1,285 | −4.0 % |
+| balanced book, ten-day CSA | 20 | −1,634 | −1,559 | −1,494 | −8.6 % |
+
+One standard error is 0.1 to 0.7 % of the CVA. The DVA moves by less than 2.5 %. The table of ratios in §14.9 was measured under the old condition.
+
+**The errors.** The constraint's share on path p is y_i D_i (q_i − ρ_i q_{i−1}), ρ_i = S(t_i) / S(t_{i−1}), in place of y_i (q_i − S(t_i)) (§ « #154 C4 »); the rest of the backward pass is unchanged. Held to the dispersion between seeds by the same test.
+
+**Card.** The calibration keeps each path's discount weight at every date (one more matrix of n × paths doubles, counted in the memory check), its passes sum D_i q in place of q, and the backward pass takes the new share. Same search, same bracket.
+
+**Tests.** `WrongWayRisk.TheCdsOfEveryPeriodIsRepricedWhateverB`, `TheQuotedCdsIsRepricedUnderWrongWayRisk` (both fail with the old rule and with the risky bond), `AHazardIsFoundOnShortPeriodsForAGoodName` (fails with the risky bond).
+
+**Records already in the audit trail.** An `xva.valuation` recorded under a wrong-way scenario holds the old CVA; its replay says so. A record without one is not concerned.

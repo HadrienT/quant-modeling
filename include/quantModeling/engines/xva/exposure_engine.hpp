@@ -158,8 +158,8 @@ namespace quantModeling
      * @brief Wrong-way risk in the netting set's reduction (#281, end of lot
      *        G8; blueprint/wp/23-xva.md §20): the counterparty's hazard is
      *        exp(a(t) + b V(t)) on each path, V the netted trades' value
-     *        before collateral, a(t) solved date by date so that the
-     *        survival averaged over the paths is the market's
+     *        before collateral, a(t) solved date by date so that the CDS
+     *        of each period of the grid is repriced on the paths
      *        (risk/wrong_way_risk.hpp, Hull & White 2012; Gregory, The xVA
      *        Challenge, §17.6.3, gregory-2020-xva-challenge).
      *
