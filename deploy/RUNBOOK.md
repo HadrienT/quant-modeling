@@ -104,6 +104,12 @@ travail C++ séparé qui devra être rebasé sur `main`.)
   faire une fois installé.
 - **Auto-guérison** : `restart: unless-stopped` sur les conteneurs — si l'app
   ou le tunnel plante, Docker les relance.
+- **Stopping the app** (issue #865): `docker stop`, or the swap of a deployment,
+  gives the requests in progress 8 s, then runs the API's shutdown hooks (audit
+  events flushed to Kafka, or written to the spool). An idle container stops in
+  under a second; about 10 s when Kafka does not answer. Docker kills it after
+  `stop_grace_period` (60 s). `docker logs` must end with `Application shutdown
+  complete` and `entrypoint: stopped`.
 - **Calibrations Heston/SLV** : un fil de l'API calibre chaque nouveau
   snapshot de chaîne d'options avant la première requête
   (`QM_CALIBRATION_WARMUP=1`, `api/app/calibration_warmup.py`) et les range

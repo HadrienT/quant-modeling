@@ -19,6 +19,11 @@ services:
     image: ghcr.io/hadrient/quant-modeling:${COMMIT_SHA:-latest}
     container_name: quant-modeling
     restart: unless-stopped
+    # How long `docker stop` waits before it kills (default 10 s). An idle API
+    # stops in about a second. The worst case is longer: 8 s for the requests in
+    # progress (web/entrypoint.sh), then up to 20 s for the threads and the
+    # audit flush when Kafka does not answer, then the telemetry (issue #865).
+    stop_grace_period: 60s
     labels:
       # Same name as OTEL_SERVICE_NAME below: the compose service is `app`.
       service.name: quant-modeling-api

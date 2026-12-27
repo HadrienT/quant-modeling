@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CTEST = re.compile(r"^\s*(\d+)/(\d+) Test\s+#\d+: (\S+) \.+\s*(\*\*\*)?(\w+)")
+CTEST = re.compile(r"^\s*(\d+)/(\d+) Test\s+#\d+: (.+) \.{3,}\s*(\*\*\*)?(\w+)")
 PYTEST_PCT = re.compile(r"\[\s*(\d+)%\]\s*$")
 PHASE = re.compile(r"^== ([^:]+)$")
 PLANNED = re.compile(r"^== ([^:]+): ")

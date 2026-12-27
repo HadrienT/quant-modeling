@@ -56,8 +56,12 @@ fi
 # (apt ninja-build, as in CI and the Docker images). The pip one was a newer
 # version whose build log the system ninja deletes on sight, and the reverse,
 # so every build after a switch rebuilt the whole library.
+#
+# scikit-build-core below 1.1.2 (#842): since that version, a build directory
+# listed in SKBUILD_EDITABLE_SKIP makes the import fail instead of skipping the
+# rebuild (the check at the end of this script).
 "${PIP[@]}" install \
-  "scikit-build-core>=0.10.2" \
+  "scikit-build-core>=0.10.2,<1.1.2" \
   "pybind11>=3.0.1" \
   "cmake>=3.20"
 if "${PIP[@]}" show ninja >/dev/null 2>&1; then
@@ -87,6 +91,12 @@ fi
 # Editable install. editable.rebuild (pyproject.toml) makes `import quantmodeling`
 # re-run `cmake --build build/pypkg` when sources change.
 "${PIP[@]}" install --no-build-isolation -ve . "${CONFIG_ARGS[@]}"
+
+# The import without a rebuild, which CLAUDE.md documents (#842).
+if ! SKBUILD_EDITABLE_SKIP="$ROOT_DIR/build/pypkg" python -c 'import quantmodeling'; then
+  echo "✗ quantmodeling is installed, but does not import with SKBUILD_EDITABLE_SKIP." >&2
+  exit 1
+fi
 
 echo
 echo "quantmodeling installed editable."
