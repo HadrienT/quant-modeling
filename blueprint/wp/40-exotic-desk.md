@@ -1,0 +1,159 @@
+# WP 40: an exotic desk, replayed day by day
+
+| | |
+|---|---|
+| **Status** | *In progress* (2026-12-27): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market only. The same test on real closes remains to be done, and the later lots wait for it |
+| **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
+| **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
+| **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
+
+## 1. Why
+
+A desk is judged each morning on its P&L by cause: so much from the spot, so
+much from the vol, so much from time, and what nobody can explain. The last
+number is the one to watch. Exotic products have no market price, so if the
+explain does not hold on vanillas, whose marks can be observed, nothing it says
+about an autocallable can be trusted. Hence the order: vanillas first, and go on
+only if they pass.
+
+## 2. What is computed
+
+`explain_pnl` (`include/quantModeling/pricers/pnl_explain.hpp`), in Python
+`qm.explain_book`. The book is held still from one close, "the open", to the
+next, "the close".
+
+| Quantity | Definition |
+|---|---|
+| Actual | the value at the close less the value at the open, each position revalued in full at **its own mark** on both dates |
+| Explained | the greeks of the open times the moves of the **risk factors** |
+| Unexplained | actual less explained; shown, never spread over the other lines |
+
+The actual P&L is the hypothetical one of MAR32: no trade of the day, no fee, no
+funding of the premiums.
+
+**Risk factors** of an underlying: its spot, the zero rate to each expiry, the
+dividend yield, and its vol surface reduced to three numbers per pillar maturity
+(`market/smile_factors.hpp`): $\sigma(K) = \text{level} + \text{skew}\,x +
+\text{curvature}\,x^2$, with $x = \ln(K/F)/\sqrt{T}$, fitted by least squares on
+the quotes of each expiry and read at constant maturities (1, 3, 6, 12 and
+24 months in the study).
+
+**Terms**, with $dS$ the move of the spot plus the cash dividends that went ex,
+and $d\sigma$ the move of the vol at the position's strike as the factors see it:
+
+| Term | Formula |
+|---|---|
+| theta | $\Theta\,dt$, at fixed spot, vol and rates |
+| delta, gamma | $\Delta\,dS$, $\tfrac12\Gamma\,dS^2$ |
+| vega: roll, level, skew, curvature | $\mathcal V\,d\sigma$, cut in four: the strike sliding along the open's smile as spot and time move, then the move of each factor |
+| vanna, volga | $V_{S\sigma}\,dS\,d\sigma$, $\tfrac12 V_{\sigma\sigma}\,d\sigma^2$ |
+| rate, dividend | $\rho\,dr$, $\partial_q V\,dq$ |
+
+**Two sources of unexplained** are told apart. `unexplained_marks` is what the
+factors do not see of the position's own mark: the vega, vanna and volga terms at
+the move of its own implied vol, less the same at the move of the factors. The
+rest is what a second-order expansion leaves out.
+
+**Refused**: two books that differ in anything but time, a position that expires
+by the close (its settlement is not a mark: to be added with lot 2), an
+underlying with options and no factors. Cash dividends and American options go
+through, by `value_book`'s own methods.
+
+## 3. The test
+
+Two metrics over 250 days, between the actual and the explained P&L of the book:
+Spearman's rank correlation, and the Kolmogorov-Smirnov distance between the two
+distributions. Green zone: correlation above 0.80 **and** distance below 0.09. Both
+come from `quantbacktest.pla_test`.
+
+`scripts/pnl_explain_study.py` simulates the market, holds the book and prints
+every table of section 4.
+
+- **The market is not the explain's model**, otherwise the test would prove
+  nothing. Marks are Heston prices whose five parameters all move every day, with
+  four jumps a year in the spot and the variance. The explain sees only quoted
+  vols. The parameters are orders of magnitude of an equity index, **not a
+  calibration**.
+- **Every quote is wrong by an independent draw every day**, 10 bp of vol in
+  standard deviation at the baseline. This is an assumption, not a measurement, and
+  section 4 shows how much rests on it.
+- **The book**: 30 lines of 5 to 50 contracts of 100, 70 % of them sold, strikes from
+  80 % to 115 % of the spot, one month to two years, replaced ten days before
+  expiry. Three versions: unhedged; hedged in delta each evening with a future;
+  hedged in delta and vega with a three-month option as well.
+- **The criterion is read on the delta-hedged book.** An unhedged one passes on its
+  delta alone.
+- The market, the books, the baseline and the criterion were committed before the
+  first run (`6623737`). Two changes followed, because the run stopped on contracts
+  so far from the money that they have no implied vol: such a strike is not
+  quoted, and a position there is marked at the nearest vol quoted.
+
+## 4. Results
+
+100 simulated years, `python scripts/pnl_explain_study.py` (six minutes on four
+cores).
+
+| Book | Rank correlation, median | lowest | Distance, median | highest | Unexplained / actual (sd) | Green years (95 % interval) |
+|---|---|---|---|---|---|---|
+| unhedged | 0.995 | 0.920 | 0.030 | 0.072 | 7 % | 100 of 100 (96 to 100 %) |
+| **delta-hedged** | **0.983** | 0.719 | **0.040** | 0.120 | 15 % | **96 of 100 (90 to 98 %)** |
+| delta- and vega-hedged | 0.899 | 0.668 | 0.064 | 0.132 | 35 % | 80 of 100 (71 to 87 %) |
+
+**The criterion is met in the median year and in 96 years of 100, not in all.** The
+four others are amber. They are years where the hedged book earned or lost
+little: a daily sd of $126,000 to $246,000, against $312,000 for the median year,
+with an unexplained of the usual size ($36,000 to $56,000, median $44,000). Over
+the 100 years the correlation of the test follows the size of the actual P&L (rank
+correlation 0.81) more than that of the unexplained (0.30). The better the hedge,
+the harder the test: this is why the vega-hedged book passes only 80 times.
+
+**What the test catches**, on the delta-hedged book:
+
+| Explain | Rank correlation, median | Distance, median | Unexplained / actual (sd) | Green years |
+|---|---|---|---|---|
+| full | 0.983 | 0.040 | 15 % | 96 of 100 |
+| without the vol terms | 0.157 | 0.348 | 98 % | 0 of 100 |
+| with vols a day late | -0.086 | 0.072 | 172 % | 0 of 100 |
+| without gamma | 0.959 | 0.070 | 27 % | 84 of 100 |
+| without theta | 0.978 | 0.066 | 16 % | 87 of 100 |
+| level of vol only | 0.982 | 0.040 | 15 % | 98 of 100 |
+
+- A green zone is not a proof: an explain without gamma stays green in 84 years
+  of 100. The unexplained has to be read beside the zone.
+- Vols a day late leave the distance green in the median year: two series with the
+  same distribution on different days. Only the correlation sees it.
+- The skew and curvature factors bring nothing here: this market moves its smile
+  mostly through its level and the spot. Real surfaces may differ.
+
+**The error of the marks decides** (20 years each):
+
+| Error of each quote | Delta-hedged: correlation, distance, green years | Delta- and vega-hedged |
+|---|---|---|
+| 0 bp of vol | 0.989, 0.032, 20 of 20 | 0.941, 0.058, 17 of 20 |
+| 10 bp | 0.975, 0.040, 19 of 20 | 0.892, 0.068, 13 of 20 |
+| 20 bp | 0.948, 0.056, 16 of 20 | 0.789, 0.084, 9 of 20 |
+| 40 bp | 0.844, 0.072, 11 of 20 | 0.604, 0.122, 0 of 20 |
+| 80 bp | 0.675, 0.114, 3 of 20 | 0.393, 0.184, 0 of 20 |
+
+Nearly all the unexplained comes from the marks the factors do not see, not from
+the expansion: 0.153 of the actual P&L's sd for `unexplained_marks`, 0.148 for the
+whole. With no error at all, 12 % is left, which is the price of reducing a surface
+to three numbers per pillar. More greeks would not help; better marks would.
+
+## 5. What this does not show
+
+- **Nothing on real data.** The real test needs the closes of `data-ingest`, which
+  this lot did not read. Its marks carry errors that last several days, bid-ask
+  spreads that widen in a crisis and missing strikes, none of which is simulated.
+- The market has one flat rate and one dividend yield, the marks move only at the
+  close, and no position is traded during the day.
+- The explain is not on the site and records no audit event.
+
+## 6. Next
+
+1. The same test on real closes of S&P 500 options, year by year, 2018, 2020 and 2022
+   included. **If it fails, repair the marks before anything exotic.**
+2. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
+   of the explain, the same marking model for every hedge, and each hedge
+   judged on the cash paid by the end.
+3. The report on the site every evening, with the unexplained in full view.
