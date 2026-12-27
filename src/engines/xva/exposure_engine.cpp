@@ -942,13 +942,14 @@ namespace quantModeling
         if (margined && !request.csa)
             throw InvalidInput("exposure engine: initial margin needs a CSA");
         if (settings.simm)
-            throw InvalidInput("exposure engine: SIMM on every path needs the cube; use simulate()");
+            throw InvalidInput("exposure engine: SIMM on every path is asked for with margin_fit here; "
+                               "ExposureSimulationSettings::simm is simulate()'s");
         if (request.contributions && !request.weights)
             throw InvalidInput("exposure engine: the trades' contributions are read off the weighted sums; "
                                "give the weights");
         if (request.contributions && margined)
             throw InvalidInput("exposure engine: the trades' contributions under initial margin need each "
-                               "subset's own margin model; use xva_report() on the cube");
+                               "subset's own margin model: ask for its fit (margin_fit)");
         if (static_cast<int>(request.margin_model.has_value()) + static_cast<int>(request.margin_fit.has_value()) +
                 static_cast<int>(request.margin_table.has_value()) >
             1)
@@ -993,7 +994,7 @@ namespace quantModeling
                 throw InvalidInput("exposure engine: give the initial margin as a model or as profiles, not both");
             if (request.contributions)
                 throw InvalidInput("exposure engine: the trades' contributions under initial margin need each "
-                                   "subset's own margin model; use xva_report() on the cube");
+                                   "subset's own margin model: ask for its fit (margin_fit)");
             if (request.margin_model->trades() != set)
                 throw InvalidInput("exposure engine: the margin model was fitted on other trades");
         }

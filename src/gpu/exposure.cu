@@ -16,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <vector>
@@ -483,7 +484,9 @@ namespace quantModeling::gpu
             // The running costs: funding on U (after variation margin,
             // before initial margin), collateral on C.
             Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0, linear_cost = 0.0;
-            const bool influenced = ns.linear_margin != nullptr && ns.noise_mean != nullptr;
+            // Not noise_mean: a horizon within the margin period has no bucket,
+            // but its margin today is estimated all the same.
+            const bool influenced = ns.linear_margin != nullptr && ns.noise_on_today != nullptr;
             const Strided<Real> linear_out{ns.linear_margin + local, rows};
             Real influence_today = 0.0;
             if (influenced && ns.noise_today_date >= 0 && ns.noise_today_average > 0.0)
@@ -949,8 +952,21 @@ namespace quantModeling::gpu
         /// detail::run_on_devices a card joins from its first block on -- a
         /// path here is thousands of exponentials, not one.
         template <class Job>
-        int share_blocks(const std::vector<int> &devices, uint64_t n_blocks, const Job &job)
+        int share_blocks(const std::vector<int> &devices, uint64_t n_blocks, const Job &share)
         {
+            // Thrust allocates its own scratch and reports a full card its own
+            // way: the caller answers off the cube, as for our allocations.
+            const auto job = [&share](int device, uint64_t first, uint64_t last)
+            {
+                try
+                {
+                    share(device, first, last);
+                }
+                catch (const std::bad_alloc &e)
+                {
+                    throw GpuUnavailable(std::string("exposure on GPU: out of memory: ") + e.what());
+                }
+            };
             const std::vector<int> devs = devices.empty() ? std::vector<int>{0} : devices;
             const std::size_t used = static_cast<std::size_t>(std::min<uint64_t>(devs.size(), n_blocks));
             if (used <= 1)
@@ -2767,7 +2783,7 @@ namespace quantModeling::gpu
         }
         if ((netting.contributions || netting.euler) && (margined || netting.dynamic_margin))
             throw InvalidInput("exposure on GPU: the trades' contributions under initial margin need each "
-                               "subset's own margin model; use the cube");
+                               "subset's own margin model: ask for its fit");
         if (netting.euler && netting.collateralised)
             throw InvalidInput("exposure on GPU: no Euler allocation under a CSA (the exposure is not "
                                "homogeneous in the trades)");

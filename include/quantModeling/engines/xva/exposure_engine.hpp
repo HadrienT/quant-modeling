@@ -244,7 +244,8 @@ namespace quantModeling
         std::optional<Csa> csa;
         /// The treatment of the flows of the margin period, and initial
         /// margin as profiles over the reporting dates. A margin that depends
-        /// on the path needs the cube: simulate(), then collateralise().
+        /// on the path is margin_fit or margin_model below, never the path
+        /// amounts of these settings, which are laid out on a cube.
         CollateralSettings collateral;
         /**
          * @brief Optional weights a_r and b_r of the per-path sums

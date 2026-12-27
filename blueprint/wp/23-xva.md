@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; the margin fit's buckets on an option worth almost nothing in #899; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -3044,7 +3044,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | T2 | ~~Convention de prime des swaptions au-delà de deux ans (issue #142)~~ **fait** : la prime est lue comme payée à l'échéance, la grille va jusqu'à 10 ans | sur les transactions USD d'août à octobre 2026 d'échéance ≥ 5 ans, 72 % sont au niveau que donne la prime actualisée, 6 % au niveau d'une prime payée comptant, 18 % au double (straddles non reconnus, surtout bilatéraux : à traiter) |
 | T3 | Calage Heston / rough Bergomi dégénéré sur SPY (issue #146) | la page Scripting valorise sous un modèle qui ne redonne pas un forward |
 | T4 | Grecques de la swaption dans le workbench de pricing | **Done (2026-11-17)**: DV01, its gamma and the vega of the model priced (normal vol, lognormal vol, SABR α or Hull-White σ), by central differences on the whole chain, strike held, Bermudan included (`SwaptionResult.risk`, and `greeks` per unit). Checked against the ATM Bachelier closed form and payer − receiver = the forward swap. Cost: +7 ms European, +145 ms Bermudan |
-| T5 | Temps de réponse de l'API xVA avec régression et marge initiale (5 à 15 s) ; sans régression, 7,6 s à 50 000 chemins après le lot X7 | à surveiller avant la page `/xva` ; voir G1 et G2. **Without initial margin, done (2026-12-21, #281 step 7)**: 0.1 to 1.1 s at 10 000 to 50 000 paths |
+| T5 | Temps de réponse de l'API xVA avec régression et marge initiale (5 à 15 s) ; sans régression, 7,6 s à 50 000 chemins après le lot X7 | à surveiller avant la page `/xva` ; voir G1 et G2. **Without initial margin, done (2026-12-21, #281 step 7)**: 0.1 to 1.1 s at 10 000 to 50 000 paths. **With it, done (2026-12-27, #281 step 8)**: 0.3 to 1.1 s at the same paths, from 7.7 to 102 s |
 
 ### § #154 P1 — the regression margin's noise in its error (2026-12-17)
 
@@ -3129,9 +3129,9 @@ The KVA differs from the report's by 1.6e-15 relative, its error by 1.3e-11 (a d
 
 | goes through the reduction | stays on the cube, and what the reason says |
 |---|---|
-| swaps, European and (since step 5) Bermudan swaptions and fixed cash flows in one currency; with or without a CSA, either treatment of the margin period's flows; wrong-way risk; SA-CCR or the internal models method; the historical profiles | initial margin (by regression or SIMM); a scripted trade; a second currency or a share; the CPU requested; no card, or not enough of its memory |
+| swaps, European and (since step 5) Bermudan swaptions and fixed cash flows in one currency; with or without a CSA, either treatment of the margin period's flows; (since step 8) initial margin by regression or SIMM; wrong-way risk; SA-CCR or the internal models method; the historical profiles | a scripted trade; a second currency or a share; the CPU requested; no card, or not enough of its memory |
 
-*Initial margin* is not a matter of memory: the report fits the margin on its own paths, and once more for each of the 2K subsets of the trades' shares. The reduction takes a model fitted on a pilot, another estimate of the same margin: the bench's CVA moves from -10 133.54 to -10 151.60, less than one standard error (25.5) but far beyond the tolerance of this step.
+*Initial margin* (on the card since step 8) was not a matter of memory: the report fits the margin on its own paths, and once more for each of the 2K subsets of the trades' shares. The reduction takes a model fitted on a pilot, another estimate of the same margin: the bench's CVA moves from -10 133.54 to -10 151.60, less than one standard error (25.5) but far beyond the tolerance of this step.
 
 **What the reduction was missing.** The unilateral CVA with its error (`unilateral_weights`: one more sum over the positive parts), the trades' values today, the rule of thumb (`cva_rule_of_thumb()`, shared with the report), and a way to ask for the card or nothing (`device_only`): the CPU's own reduction would draw a cube per report where the old route draws one.
 
@@ -3175,7 +3175,33 @@ What is left is the pilot, four paths for each path of the run (200 000 at 50 00
 
 **Measured** (`qm_gpu_exposure_bench`, 10 trades, 198 dates, 50 000 paths, a load of about 30 on the server): the simulation with SIMM 2.87 s on 16 threads, 0.51 s on one V100, 0.41 s on two, of which SIMM itself 1.69, 0.07 and 0.05 s.
 
-**What it does not change.** The API's response time under SIMM. Ten trades under a CSA at 10 000 paths, three pairs of runs under the same load: 8.5 to 11.3 s with the CPU's cube, 8.2 to 10.8 s with the card's, which is the noise. Almost all of it is `xva_report()` on the host, which fits a regression margin for each of the 2K subsets of the trades' shares (B4). Reading that report off the card needs each subset's margin there: what is left of the initial margin in the API's route.
+**What it does not change.** The API's response time under SIMM. Ten trades under a CSA at 10 000 paths, three pairs of runs under the same load: 8.5 to 11.3 s with the CPU's cube, 8.2 to 10.8 s with the card's, which is the noise. Almost all of it is `xva_report()` on the host, which fits a regression margin for each of the 2K subsets of the trades' shares (B4). Reading that report off the card needs each subset's margin there: done in step 8.
+
+### § #281 step 8 — the initial margin's report on the card (2026-12-27)
+
+**Problem.** A request with initial margin was the last one in a single currency still read off the cube. The report fits a regression margin on its own paths, once for the netting set and once for each of the 2K subsets of the trades' shares, then takes the noise of each fit into the errors. Step 7 left it there because a margin fitted on a pilot is another estimate, away from the report's by more than its tolerance.
+
+**What the card computes.** The same fit, on the same paths.
+
+- *Fit.* For each subset and date: the value at the start of the margin period and the move over the period, sorted by value, cut into the CPU's buckets (`bucket_plan()`, written once), then the sums of powers a polynomial needs. The host solves the small systems (`risk/initial_margin_fit.hpp`), and the card evaluates the fit where the report asks for it.
+- *Rank rule.* Normal equations square the condition of the basis. When a pivot falls under 1e-3 of the first, the bucket's rows go to the host and the CPU's own pivoted QR fits them, with its rank rule. Everything else stays on the card.
+- *Noise.* The influence of each path on the fitted margin (#154 P1) is written with the CPU's formula (`margin_noise_coefficients()`, shared), so the errors of the CVA, the MVA and the margin's profiles are the report's.
+- *Two cards.* They share the dates, not the paths: each draws every path and fits its own dates. The buckets are then the same whatever the number of cards.
+- *SIMM.* By regression anchored on today's SIMM, or on every path, for the netting set and each subset, both sides of the margin (§ #824).
+
+**What stays on the cube.** A scripted trade, a second currency or a share, the CPU requested, no card or not enough of its memory. `reduction_obstacle()` is gone with the case it named.
+
+**Oracle.** `margin_report_cases()`: nine cases (regression alone, with today's amounts given, with six cubics, the flows of the margin period paid, wrong-way risk, two trades, anchored on SIMM, SIMM on every path with and without wrong-way risk), every field of the report against the CPU's cube at 1e-9, then two cards against one with a tolerance of zero. `AMarginPeriodPastTheHorizonIsReducedAsTheCube`: a book that ends within the margin period, where nothing is regressed. `test_the_initial_margin_reduced_on_the_card_is_the_cubes` compares every number of the JSON response on eight requests.
+
+**A limit of the fit itself, not of the card** (#899). An option alone, a day before its expiry, is worth less than 1e-6 on a thousand paths out of 4,873, and the buckets rank those paths on rounding digits. With six cubics, the *CPU's* fit then moves that trade's stand-alone CVA by up to 1 % between two cubes that agree to 1.5e-8. With the default (four quadratics) the two devices agree within 1e-11 on four seeds. The test's six cubics leave that swaption out.
+
+**Measured** (the library call of the API, ten trades of which two swaptions, SA-CCR, historical scenarios, CSA; best of three warm runs on two cards, a load of about 8 on the server. Before: the module of 987b164a, the card's cube then the report on 16 threads, one or two runs. Under the regression margin the CVA, MVA and KVA are the same to the eight decimals printed; under SIMM the two versions differ by § #824's two-sided margin, so the figures were compared with this version's own CPU route, same eight decimals)
+
+| | 10 000 paths | 50 000 paths |
+|---|---|---|
+| regression margin | 7.83 → 0.30 s | 51.2 → 0.73 s |
+| SIMM on every path | 7.68 → 0.32 s | 50.9 → 0.84 s |
+| SIMM and wrong-way risk | 16.0 → 0.49 s | 101.7 → 1.08 s |
 
 ### § #824 — The margin posted is not the margin received (2026-12-22)
 
