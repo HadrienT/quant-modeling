@@ -491,6 +491,7 @@ class CdsMessage:
     upfront: Optional[float]
     upfront_currency: Optional[str]
     platform: Optional[str]
+    package: Optional[bool]
     non_standard: Optional[bool]
 
 
@@ -515,6 +516,7 @@ CDS_MESSAGE_COLUMNS = (
     "upfront",
     "upfront_currency",
     "platform",
+    "package",
     "non_standard",
 )
 

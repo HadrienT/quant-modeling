@@ -78,7 +78,8 @@ def message(**fields) -> CdsMessage:
         red_entity=BANK,
         effective_date=DAY + timedelta(days=1),
         maturity=M5,
-        notional=5_000_000.0,
+        # Of its own size: the same amount twice in a day is one trade.
+        notional=5_000_000.0 + 10.0 * n,
         currency="USD",
         coupon=0.01,
         spread=None,
@@ -86,6 +87,7 @@ def message(**fields) -> CdsMessage:
         upfront=None,
         upfront_currency="USD",
         platform="BILT",
+        package=False,
         non_standard=False,
     )
     return replace(base, **fields)
@@ -94,9 +96,8 @@ def message(**fields) -> CdsMessage:
 def traded(maturity, coupon=0.01, curve=BANK_CURVE, **fields) -> CdsMessage:
     """A trade that publishes its coupon and its amount, without the sign."""
     cash = contract(maturity, coupon, curve)["cash"]
-    return message(
-        maturity=maturity, coupon=coupon, upfront=abs(cash) * 5_000_000.0, **fields
-    )
+    row = message(maturity=maturity, coupon=coupon, **fields)
+    return replace(row, upfront=abs(cash) * row.notional)
 
 
 def published(maturity, curve=BANK_CURVE, **fields) -> CdsMessage:
@@ -214,7 +215,115 @@ def test_a_single_reading_far_from_the_published_spreads_is_a_wrong_amount():
     wrong = replace(traded(M5), upfront=600_000.0)
     curve = curve_of([published(M5), published(M5), wrong])
     assert curve.quotes[0].trades == 2
-    assert curve.rejected == {"far from the spreads published around it": 1}
+    assert curve.rejected == {"far from the published or reference spread": 1}
+
+
+def test_a_reference_also_refuses_a_single_reading_far_from_it():
+    wrong = [replace(traded(M5), upfront=750_000.0 + n) for n in range(2)]
+    assert curve_of(wrong).quotes[0].quoted_spread > 0.04
+    with pytest.raises(ic.IssuerCurveUnavailable, match="2 far from the published"):
+        curve_of(wrong, reference=0.006)
+
+
+def spread_rows(*spreads, maturity=M5):
+    return [
+        replace(published(maturity), spread=s, coupon=0.01, upfront=None)
+        for s in spreads
+    ]
+
+
+def test_trades_that_contradict_each_other_are_not_a_quote():
+    with pytest.raises(ic.IssuerCurveUnavailable, match="that agree"):
+        curve_of(spread_rows(0.0045, 0.0493))
+    # A third one says which is wrong.
+    assert curve_of(spread_rows(0.0045, 0.0493, 0.0047)).quotes[0].quoted_spread == (
+        0.0047
+    )
+
+
+def test_a_spread_beyond_any_market_is_not_read_off_an_amount():
+    _, rejected = ic.quote_trades([replace(traded(M3), upfront=2.9e6)], CURVES)
+    assert rejected == {"implausible upfront": 1}
+
+
+def test_a_currency_without_conventions_is_refused():
+    with pytest.raises(ValueError, match="GBP"):
+        curve_of(bank_trades(), currency="GBP")
+
+
+def test_the_same_maturity_speaks_before_the_near_ones():
+    # The readings of `mine` are its true spread and one above the coupon. The
+    # trades at four years are nearer to the wrong one, and more numerous.
+    mine = traded(M5)
+    r = ic._readings(mine, DAY, 0.01, DISCOUNT)
+    rows = [mine, *spread_rows(r.below), *spread_rows(*[r.above] * 3, maturity=M4)]
+    quotes, _ = ic.quote_trades(rows, CURVES)
+    assert quotes[-1].settled_by == "near trades"
+    assert quotes[-1].spread == pytest.approx(r.below, abs=1e-12)
+
+
+def test_a_settling_spread_must_be_near_the_reading():
+    r = ic._readings(traded(M5), DAY, 0.01, DISCOUNT)
+    assert ic._pick(r, r.below / 1.3, ic.SIDE_RATIO, 1.05) == r.below
+    assert ic._pick(r, r.below / 1.4, ic.SIDE_RATIO, 1.05) is None
+    assert ic._pick(r, r.below / 2.1, ic.REFERENCE_RATIO, 1.25) is None
+    middle = (r.above * r.below) ** 0.5
+    assert ic._pick(r, 1.04 * middle, 10.0, ic.SAME_MATURITY_MARGIN) is None
+
+
+def test_an_old_trade_settles_nothing():
+    old = DAY - timedelta(days=11)
+    rows = [
+        replace(
+            t,
+            executed_at=datetime(old.year, old.month, old.day, 15, tzinfo=timezone.utc),
+            effective_date=old + timedelta(days=1),
+        )
+        for t in spread_rows(quoted(M5))
+    ]
+    quotes, rejected = ic.quote_trades([*rows, traded(M5)], CURVES)
+    assert [q.settled_by for q in quotes] == ["published"]
+    assert rejected == {"above or below the coupon: nothing says which": 1}
+
+
+def test_a_500_bp_coupon_is_found_from_the_amount():
+    row = replace(traded(M5, coupon=0.05), coupon=None, platform="GSBS")
+    row = replace(row, spread=quoted(M5, 0.05), spread_notation="3")
+    quotes, _ = ic.quote_trades([row], CURVES)
+    assert quotes[0].coupon == 0.05
+
+
+def test_the_contract_has_the_coupon_most_trades_have():
+    rows = spread_rows(0.030, 0.031, 0.032)
+    rows = [replace(rows[0], coupon=0.01), *(replace(t, coupon=0.05) for t in rows[1:])]
+    assert curve_of(rows).quotes[0].coupon == 0.05
+
+
+def test_a_trade_is_read_on_the_swap_curve_of_its_own_day():
+    later = DAY + timedelta(days=1)
+    high = [SwapRate(r.tenor_years, r.rate + 0.03, 50) for r in SWAPS[DAY]]
+    risky = traded(M5, curve=true_curve((0.08,) * 4))
+    alone, _ = ic.quote_trades([risky], CURVES)
+    both, _ = ic.quote_trades([risky], ic.SwapCurves({**SWAPS, later: high}))
+    assert both == alone
+    wrong, _ = ic.quote_trades([risky], ic.SwapCurves({DAY: high}))
+    assert abs(wrong[0].spread - alone[0].spread) > 1e-5
+
+
+def test_a_curve_that_misses_its_inputs_is_refused(monkeypatch):
+    class Shifted:
+        """The library, whose bootstrap comes back 1 % off."""
+
+        def __getattr__(self, name):
+            return getattr(qm, name)
+
+        def bootstrap_standard_cds_curve(self, *args):
+            out = qm.bootstrap_standard_cds_curve(*args)
+            return {**out, "hazards": [1.01 * h for h in out["hazards"]]}
+
+    monkeypatch.setattr(ic, "qm", Shifted())
+    with pytest.raises(ic.IssuerCurveUnavailable, match="misses one of its own CDS"):
+        curve_of(bank_trades())
 
 
 def test_a_published_spread_its_amount_contradicts_is_left_out():
@@ -269,7 +378,7 @@ def test_the_median_is_carried_from_the_days_of_the_trades():
         abs=1e-14,
     )
     # Out of the window, it is not used.
-    with pytest.raises(ic.IssuerCurveUnavailable, match="No senior USD CDS"):
+    with pytest.raises(ic.IssuerCurveUnavailable, match="No senior corporate USD CDS"):
         ic.issuer_curve(ic.TradeBook(rows, DAY), curves, BANK, window_days=7)
 
 
@@ -359,9 +468,81 @@ def test_corrections_apply_and_cancelled_trades_go():
     assert [(t.maturity, t.upfront) for t in left] == [(M3, first.upfront), (M5, 2.0)]
 
 
-def test_a_trade_reported_by_both_parties_counts_once():
+def test_a_cancelled_trade_that_is_revived_stands():
+    t = traded(M5)
+    about = dict(original_dissemination_id=t.dissemination_id, event_type=None)
+    cancel = replace(t, dissemination_id="900020", action_type="EROR", **about)
+    revive = replace(
+        t,
+        dissemination_id="900021",
+        action_type="REVI",
+        report_date=DAY + timedelta(days=1),
+        **about,
+    )
+    assert ic.standing_trades([t, cancel]) == []
+    assert ic.standing_trades([t, cancel, revive]) == [t]
+
+
+def test_a_cancellation_may_name_the_correction():
+    t = traded(M5)
+    fix = replace(
+        t,
+        dissemination_id="900030",
+        original_dissemination_id=t.dissemination_id,
+        action_type="CORR",
+    )
+    cancel = replace(
+        t,
+        dissemination_id="900031",
+        original_dissemination_id="900030",
+        action_type="EROR",
+    )
+    assert ic.standing_trades([t, fix, cancel]) == []
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        {},  # both parties
+        {"red_entity": None},  # one of them without the RED code
+        {"notional": 2_000_000.0, "upfront": 40_000.0},  # split between funds
+        {"executed_at": datetime(2026, 11, 18, 20, 0, tzinfo=timezone.utc)},
+    ],
+)
+def test_one_trade_reported_twice_is_not_two(again):
     one = traded(M5)
-    assert len(ic.standing_trades([one, replace(one, dissemination_id="900010")])) == 1
+    rows = [one, replace(one, dissemination_id="900010", **again)]
+    assert ic.TradeBook(rows, DAY).senior(BANK, "USD", DAY) == [one]
+    with_spread = replace(one, dissemination_id="900011", spread=0.01)
+    assert ic.distinct_prices([one, with_spread]) == [with_spread]
+
+
+def test_a_basket_reported_name_by_name_is_nobody_s_price():
+    leg = replace(traded(M5), upfront=115_000.0)
+    basket = [
+        replace(
+            leg,
+            dissemination_id=f"91{n:04d}",
+            red_entity=f"8Z000{n}" if n else BANK,
+            upi=f"QZ{n}",
+            notional=1_000_000.0 * (n + 1),
+            upfront=23_000.0 * (n + 1),
+        )
+        for n in range(5)
+    ]
+    alone = [published(M5), published(M5)]
+    curve = curve_of(alone + basket)
+    assert curve.quotes[0].trades == 2
+    assert curve.rejected == {"leg of a basket or a package": 1}
+    # One issuer fewer, and it is a coincidence.
+    assert curve_of(alone + basket[:-1]).quotes[0].trades == 3
+
+
+def test_a_package_leg_counts_only_with_its_own_spread():
+    legs = [replace(t, package=True) for t in (published(M5), published(M5))]
+    curve = curve_of([*legs, replace(traded(M5), package=True)])
+    assert curve.quotes[0].trades == 2
+    assert curve.rejected == {"leg of a basket or a package": 1}
 
 
 def test_a_upi_names_an_issuer_only_when_its_rows_agree():
@@ -384,14 +565,22 @@ def test_a_curve_only_knows_what_was_published_by_its_date():
         curve_of([published(M5), late])
 
 
+def test_a_trade_dated_after_the_curve_is_not_in_it():
+    after = replace(
+        published(M5), executed_at=datetime(2026, 11, 19, 1, tzinfo=timezone.utc)
+    )
+    assert ic.TradeBook([after], DAY).senior(BANK, "USD", DAY) == []
+
+
 def test_other_seniorities_currencies_and_issuers_stay_out():
     rows = [
         replace(published(M5), product="NA/CDS Corp SN Sub"),
         replace(published(M5), product="NA/CDS Corp SN"),
+        replace(published(M5), product="NA/CDS Sov SN Sr"),
         replace(published(M5), currency="EUR"),
         replace(published(M5), red_entity=OTHER),
     ]
-    with pytest.raises(ic.IssuerCurveUnavailable, match="No senior USD CDS"):
+    with pytest.raises(ic.IssuerCurveUnavailable, match="No senior corporate USD CDS"):
         curve_of(rows)
 
 

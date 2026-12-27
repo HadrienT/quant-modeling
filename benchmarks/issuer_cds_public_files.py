@@ -10,7 +10,8 @@ DTCC's terms do not clearly allow publishing its prices.
    read off the upfront against the published one.
 2. `side`: the same trades with their spread hidden, one issuer at a time: how
    often the neighbours settle on which side of the coupon a trade lies, and
-   how often they are right.
+   how often they are right. Then the trades that publish no spread, against
+   those that do.
 3. `curves`: for every issuer, on every weekday of the last weeks, whether a
    curve exists and how well it gives its inputs back.
 
@@ -98,19 +99,18 @@ def converter(trades, curves) -> None:
         gaps.append(
             min(abs(s - t.spread) * 1e4 for s in (r.above, r.below) if s is not None)
         )
-    print("\n1. published spread against the one its upfront gives, senior USD")
+    print(
+        "\n1. published spread against the one its upfront gives, senior corporate USD"
+    )
     print(f"   {len(gaps)} trades agree, |difference| in bp: {percentiles(gaps)}")
     print(f"   {disagree} trades do not agree, and are left out")
 
 
-def side(trades, names, curves) -> None:
+def side(book, curves) -> None:
     """Hides the published spread of each trade in turn."""
-    by_issuer = defaultdict(list)
-    for t in trades:
-        by_issuer[t.red_entity or names.get(t.upi)].append(t)
-    by_issuer.pop(None, None)
     outcome = Counter()
-    for own in by_issuer.values():
+    for issuer in book.issuers("USD"):
+        own = book.senior(issuer, "USD", date.min)
         for i, t in enumerate(own):
             if t.platform != "GSBS" or t.spread is None or not t.upfront:
                 continue
@@ -123,18 +123,13 @@ def side(trades, names, curves) -> None:
                 o
                 for j, o in enumerate(own)
                 if j != i
-                and o.executed_at
                 and abs((o.executed_at.date() - day).days) <= ic.NEAR_TRADE_DAYS
                 and not (o.executed_at.date() == day and o.maturity == t.maturity)
             ]
-            hidden = replace(t, spread=None, coupon=truth[0].coupon)
-            quotes, _ = ic.quote_trades([*others, hidden], curves)
+            hidden = replace(t, spread=None, coupon=truth[0].coupon, package=False)
+            quotes, _ = ic.quote_trades([*others, hidden], curves, baskets=book.baskets)
             found = [
-                q
-                for q in quotes
-                if q.trade_date == day
-                and q.maturity == t.maturity
-                and q.settled_by != "published"
+                q for q in quotes if q.trade_date == day and q.maturity == t.maturity
             ]
             if not found:
                 outcome["left out"] += 1
@@ -147,18 +142,43 @@ def side(trades, names, curves) -> None:
         print(f"   {what:<24}{n:>6}")
 
 
-def banks_by_reference(trades, names, curves) -> None:
+def against_published(book, curves) -> None:
+    """Every trade read off its amount alone, against the median spread published
+    for the same issuer and maturity within five days: what an error of the
+    rules, whatever its cause, does to a quote."""
+    gaps = []
+    for issuer in book.issuers("USD"):
+        own = book.senior(issuer, "USD", date.min)
+        quotes, _ = ic.quote_trades(own, curves, baskets=book.baskets)
+        published = [q for q in quotes if q.settled_by == "published"]
+        for q in quotes:
+            near = [
+                p.spread
+                for p in published
+                if p.maturity == q.maturity
+                and abs((p.trade_date - q.trade_date).days) <= 5
+            ]
+            if q.settled_by != "published" and near:
+                gaps.append(abs(q.spread / statistics.median(near) - 1.0))
+    print("   amounts without a spread, against those published within five days:")
+    print(
+        f"      {len(gaps)} trades, {sum(g > 0.1 for g in gaps)} off by more than "
+        f"10 %, {sum(g > 0.25 for g in gaps)} by more than 25 %"
+    )
+
+
+def banks_by_reference(trades, curves) -> None:
     """The banks' trades, each alone with a reference: what the caller's spread
     says of the side, against the published one."""
     outcome = Counter()
     for t in trades:
-        if (t.red_entity or names.get(t.upi)) not in BANKS:
+        if t.red_entity not in BANKS:
             continue
         if t.platform != "GSBS" or t.spread is None or not t.upfront:
             continue
         truth, _ = ic.quote_trades([t], curves)
         if truth:
-            hidden = replace(t, spread=None, coupon=truth[0].coupon)
+            hidden = replace(t, spread=None, coupon=truth[0].coupon, package=False)
             found, _ = ic.quote_trades([hidden], curves, reference=BANK_REFERENCE)
             if not found:
                 outcome["left out"] += 1
@@ -236,14 +256,17 @@ def main() -> None:
     messages, rates = read_public_files(
         args.data_ingest.expanduser(), args.since, args.until
     )
-    standing = ic.standing_trades(messages)
-    print(f"{len(messages)} messages, {len(standing)} trades still standing")
-    names = ic.entity_by_upi(messages)
+    book = ic.TradeBook(messages, args.until)
     curves = ic.SwapCurves(rates["USD"])
-    senior = [t for t in standing if t.product.endswith(" Sr") and t.currency == "USD"]
+    senior = [t for e in book.issuers("USD") for t in book.senior(e, "USD", date.min)]
+    print(
+        f"{len(messages)} messages, {len(ic.standing_trades(messages))} trades still "
+        f"standing, {len(book.baskets)} senior ones in a basket"
+    )
     converter(senior, curves)
-    side(senior, names, curves)
-    banks_by_reference(senior, names, curves)
+    side(book, curves)
+    against_published(book, curves)
+    banks_by_reference(senior, curves)
     days = [args.until - timedelta(days=n) for n in range(3 * args.days)]
     weekdays = sorted([d for d in days if d.weekday() < 5][: args.days])
     curve_table([ic.TradeBook(messages, day) for day in weekdays], rates)

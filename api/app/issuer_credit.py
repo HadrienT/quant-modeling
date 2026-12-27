@@ -10,7 +10,9 @@ the shape `qm.xva_netting_set` takes for a counterparty.
 From messages to a curve:
 
 1. **The trades still standing** (`standing_trades`): new trades, with their
-   corrections applied, without the cancelled ones, each counted once.
+   corrections applied, without the cancelled ones and the repeats. A leg of a
+   basket carries the basket's price, not its issuer's, and is left out
+   (`basket_trades`).
 2. **The issuer**: its RED entity code (six characters), or a UPI that only
    ever carries that code.
 3. **One quoted spread per trade** (`quote_trades`), by the ISDA converter of
@@ -27,13 +29,14 @@ From messages to a curve:
 5. **The curve**: `qm.bootstrap_standard_cds_curve` on the points upfront of
    these contracts. Each contract is then valued again on the curve
    (`max_repricing_error_bp`); a curve that does not give its inputs back is an
-   error.
+   error. This checks the bootstrap, not that the inputs are right.
 
 **The side of the coupon.** 69 bp and 131 bp around a 100 bp coupon can cost the
 same upfront, and no field says which. A trade is read only when something
 settles it:
 
-- its spread is published too (platforms `SPREAD_PLATFORMS`), and agrees;
+- its spread is published (platforms `SPREAD_PLATFORMS`), and agrees with the
+  amount when there is one;
 - the lower reading does not exist: the amount is more than a riskless issuer's
   contract could cost;
 - one reading, and clearly not the other, is close to the spread of other trades
@@ -43,6 +46,10 @@ settles it:
 
 Otherwise the trade is left out and counted. Nothing is assumed: an issuer
 whose trades all stay unsettled has no curve, and that is an error.
+
+**Corporate issuers only.** Upfronts are converted at the 40 % recovery of senior
+corporate debt; sovereigns trade on other conventions (25 % for emerging markets),
+and nothing in the files says which.
 
 What this is not: a dealer's curve. It is a few trades per maturity, over two
 weeks. "Senior" is DTCC's word, and for a European bank it covers preferred and
@@ -58,7 +65,17 @@ import statistics
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Collection,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 import quantmodeling as qm
 
@@ -68,7 +85,11 @@ from .db import CdsMessage, SwapRate
 WINDOW_DAYS = 14
 #: Fewer trades than this at a maturity is not a quote.
 MIN_TRADES = 2
-#: The recovery of the ISDA converter for senior debt ("Standard CDS
+#: As many issuers at one price, maturity and coupon in a day are a basket.
+BASKET_ISSUERS = 5
+#: The currencies whose standard contract the library knows.
+CURRENCIES = ("USD", "EUR")
+#: The recovery of the ISDA converter for senior corporate debt ("Standard CDS
 #: Examples", ISDA / Markit 2009): the one upfronts and quoted spreads are
 #: exchanged with, whatever recovery the curve is then built on.
 CONVERTER_RECOVERY = 0.40
@@ -79,7 +100,8 @@ COUPONS: Tuple[float, ...] = (0.0025, 0.01, 0.05, 0.10)
 USUAL_COUPONS: Tuple[float, ...] = (0.01, 0.05)
 #: The platforms whose published spread is a decimal, and a market level.
 SPREAD_PLATFORMS = frozenset({"GSBS", "TPSB"})
-#: Outside this range a published spread is a reporting error.
+#: Outside this range a published spread is a reporting error. Above it, one read
+#: off an upfront is refused too: 50 % a year is a default being settled.
 SPREAD_BOUNDS = (0.0001, 0.50)
 #: A published spread and the one its upfront implies must agree this closely
 #: (relative, or half a basis point).
@@ -108,7 +130,9 @@ REFERENCE_RATIO = 2.0
 SAME_MATURITY_MARGIN = 1.05
 NEAR_MATURITY_MARGIN = 1.25
 #: A spread that is its trade's only reading is dropped when it is this many
-#: times above or below those published around it: the amount is wrong.
+#: times above or below those published around it, or the reference: the amount
+#: is wrong. A maturity is a quote when most of its trades, and MIN_TRADES of
+#: them, are within this ratio of their median.
 OUTLIER_RATIO = 2.0
 #: A curve that misses one of its own inputs by more than this is refused.
 REPRICING_TOLERANCE_BP = 1e-4
@@ -205,9 +229,9 @@ class SwapCurves:
 
 def standing_trades(messages: Iterable[CdsMessage]) -> List[CdsMessage]:
     """The new trades of `messages` as they stand after them: a correction
-    (CORR) replaces the message it names, a cancelled trade (EROR) is out, and a
-    trade reported by both of its parties counts once. Amendments and
-    terminations are about an older trade: they leave its price as it was."""
+    (CORR) replaces the message it names, a cancelled trade (EROR) is out unless
+    it is revived later (REVI). Amendments and terminations are about an older
+    trade: they leave its price as it was."""
     trades: Dict[str, CdsMessage] = {}
     root: Dict[str, str] = {}
     listed = sorted(messages, key=lambda m: (m.report_date, m.dissemination_id))
@@ -229,15 +253,14 @@ def standing_trades(messages: Iterable[CdsMessage]) -> List[CdsMessage]:
         if len(left) == len(waiting):
             break  # corrections of messages that are not among these
         waiting = left
+    cancelled = set()
     for m in listed:
+        first = root.get(m.original_dissemination_id or "")
         if m.action_type == "EROR":
-            trades.pop(root.get(m.original_dissemination_id or "", ""), None)
-
-    once: Dict[tuple, CdsMessage] = {}
-    for m in trades.values():
-        key = (m.executed_at, m.maturity, m.currency, m.notional, m.upfront, m.spread)
-        once.setdefault(key + (m.red_entity or m.upi,), m)
-    return list(once.values())
+            cancelled.add(first)
+        elif m.action_type == "REVI":
+            cancelled.discard(first)
+    return [t for first, t in trades.items() if first not in cancelled]
 
 
 def entity_by_upi(messages: Iterable[CdsMessage]) -> Dict[str, str]:
@@ -248,6 +271,44 @@ def entity_by_upi(messages: Iterable[CdsMessage]) -> Dict[str, str]:
         if m.upi and m.red_entity:
             seen[m.upi].add(m.red_entity)
     return {upi: next(iter(names)) for upi, names in seen.items() if len(names) == 1}
+
+
+def basket_trades(trades: Iterable[Tuple[str, CdsMessage]]) -> Set[str]:
+    """The identifiers of the trades that are one leg of a basket, among
+    (issuer, trade) pairs. A basket is reported name by name, each at the
+    basket's own price: the same amount per unit of notional, the same day, at
+    the same maturity and coupon, for `BASKET_ISSUERS` issuers or more. That
+    price says nothing of one of them, and no field gives it away: `package` is
+    false on most."""
+    groups: Dict[tuple, List[Tuple[str, str]]] = defaultdict(list)
+    for issuer, t in trades:
+        if t.executed_at and t.upfront and t.notional:
+            price = round(t.upfront / t.notional, 7)
+            key = (t.executed_at.date(), t.currency, t.maturity, t.coupon, price)
+            groups[key].append((issuer, t.dissemination_id))
+    return {
+        trade_id
+        for legs in groups.values()
+        if len({issuer for issuer, _ in legs}) >= BASKET_ISSUERS
+        for _, trade_id in legs
+    }
+
+
+def distinct_prices(trades: Iterable[CdsMessage]) -> List[CdsMessage]:
+    """One issuer's trades without the repeats: one row per maturity and second
+    (two parties' reports, or a trade split between funds), and one per
+    maturity, day and amount. The row kept is one with a published spread when
+    there is one."""
+    seen: Set[tuple] = set()
+    kept = []
+    for t in sorted(trades, key=lambda t: t.spread is None):
+        same_time = (t.maturity, t.executed_at)
+        same_amount = (t.maturity, t.executed_at.date(), t.notional, t.upfront)
+        if same_time in seen or (t.upfront and same_amount in seen):
+            continue
+        seen.update((same_time, same_amount))
+        kept.append(t)
+    return kept
 
 
 # ── Trades to quoted spreads ─────────────────────────────────────────────────
@@ -347,9 +408,11 @@ def quote_trades(
     trades: Iterable[CdsMessage],
     curves: SwapCurves,
     reference: Optional[float] = None,
+    baskets: Collection[str] = (),
 ) -> Tuple[List[TradeQuote], Dict[str, int]]:
     """The quoted spreads of one issuer's trades, all in one currency, and the
-    count of those left out by reason."""
+    count of those left out by reason. `baskets` are the identifiers of those
+    that carry a basket's price."""
     rejected: Counter = Counter()
     quotes: List[TradeQuote] = []
     single: List[_Reading] = []
@@ -418,11 +481,15 @@ def quote_trades(
             else:
                 rejected["published spread and upfront disagree"] += 1
             continue
+        # A leg that publishes its own spread, above, has its own price.
+        if t.dissemination_id in baskets or t.package:
+            rejected["leg of a basket or a package"] += 1
+            continue
         if coupon is None:
             rejected["no coupon"] += 1
             continue
         r = _readings(t, day, coupon, discount)
-        if r.above is None:
+        if r.above is None or r.above > SPREAD_BOUNDS[1]:
             rejected["implausible upfront"] += 1
         elif r.below is None:
             single.append(r)
@@ -431,9 +498,9 @@ def quote_trades(
 
     published_quotes = list(quotes)
     for r in single:
-        level, _ = _around(r, published_quotes)
+        level = _around(r, published_quotes)[0] or reference
         if level and abs(math.log(r.above / level)) > math.log(OUTLIER_RATIO):
-            rejected["far from the spreads published around it"] += 1
+            rejected["far from the published or reference spread"] += 1
         else:
             quotes.append(
                 TradeQuote(r.trade_date, r.maturity, r.coupon, r.above, "only reading")
@@ -476,6 +543,30 @@ def quote_trades(
 # ── Quoted spreads to a curve ────────────────────────────────────────────────
 
 
+def _points(
+    day: str,
+    maturity: date,
+    coupon: float,
+    spread: float,
+    discount: Tuple[List[float], List[float]],
+    currency: str,
+) -> float:
+    try:
+        return qm.standard_cds_points_upfront(
+            day,
+            maturity.isoformat(),
+            coupon,
+            spread,
+            *discount,
+            CONVERTER_RECOVERY,
+            currency,
+        )
+    except RuntimeError as exc:
+        raise IssuerCurveUnavailable(
+            f"The {maturity.isoformat()} CDS has no price on {day}: {exc}"
+        ) from exc
+
+
 def build_curve(
     red_entity: str,
     currency: str,
@@ -506,21 +597,17 @@ def build_curve(
         spreads = [q.spread for q in group]
         coupon = Counter(q.coupon for q in group).most_common(1)[0][0]
         spread = statistics.median(spreads)
+        close = sum(
+            abs(math.log(s / spread)) <= math.log(OUTLIER_RATIO) for s in spreads
+        )
+        if close < min_trades or 2 * close <= len(spreads):
+            continue
         quotes.append(
             CurveQuote(
                 maturity,
                 coupon,
                 spread,
-                qm.standard_cds_points_upfront(
-                    day,
-                    maturity.isoformat(),
-                    coupon,
-                    spread,
-                    times,
-                    dfs,
-                    CONVERTER_RECOVERY,
-                    currency,
-                ),
+                _points(day, maturity, coupon, spread, (times, dfs), currency),
                 min(spreads),
                 max(spreads),
                 len(group),
@@ -531,7 +618,7 @@ def build_curve(
     if not quotes:
         raise IssuerCurveUnavailable(
             f"No maturity of {red_entity} has {min_trades} usable {currency} CDS "
-            f"trades up to {as_of.isoformat()} ({len(trades)} usable in all)"
+            f"trades that agree up to {as_of.isoformat()} ({len(trades)} usable in all)"
         )
 
     try:
@@ -582,8 +669,8 @@ def build_curve(
 
 
 class TradeBook:
-    """What had been published by a date: the senior trades still standing, by
-    issuer and currency. One book serves every issuer of that date.
+    """What had been published by a date: the senior corporate trades still
+    standing, by issuer and currency, and which are legs of a basket. One book serves every issuer of that date.
 
     `messages` are those of every issuer (`db.dtcc_cds_messages`), because the
     link from a UPI to its issuer rests on all of them. They must start before
@@ -594,23 +681,28 @@ class TradeBook:
         known = [m for m in messages if m.report_date <= as_of]
         names = entity_by_upi(known)
         self._senior: Dict[Tuple[str, str], List[CdsMessage]] = defaultdict(list)
+        named = []
         for t in standing_trades(known):
+            if not t.product.endswith("CDS Corp SN Sr"):
+                continue
             entity = t.red_entity or names.get(t.upi or "")
-            if entity and t.currency and t.product.endswith(" Sr"):
+            named.append((entity or t.upi or t.dissemination_id, t))
+            if entity and t.currency:
                 self._senior[(entity, t.currency)].append(t)
+        self.baskets = basket_trades(named)
 
     def issuers(self, currency: str) -> List[str]:
         """The RED entities with a senior trade in `currency`."""
         return sorted(entity for entity, c in self._senior if c == currency)
 
     def senior(self, red_entity: str, currency: str, since: date) -> List[CdsMessage]:
-        """The trades executed from `since` to the book's date. One without an
-        execution time cannot be dated, and is left out."""
-        return [
+        """The trades executed from `since` to the book's date, without repeats.
+        One without an execution time cannot be dated, and is left out."""
+        return distinct_prices(
             t
             for t in self._senior.get((red_entity, currency), [])
             if t.executed_at and since <= t.executed_at.date() <= self.as_of
-        ]
+        )
 
 
 def issuer_curve(
@@ -628,21 +720,23 @@ def issuer_curve(
     `curves` are the OIS curves of `currency` (`db.dtcc_swap_curves`).
     `reference` is a spread the caller vouches for (a decimal, of any maturity),
     used only to say on which side of the coupon a trade lies when no other
-    trade does.
+    trade does, and to refuse an amount far from it.
 
     Raises IssuerCurveUnavailable when there is no curve to build."""
     if not 0.0 <= recovery < 1.0:
         raise ValueError("the recovery must be in [0, 1)")
     if reference is not None and not reference > 0.0:
         raise ValueError("the reference spread must be positive")
+    if currency not in CURRENCIES:
+        raise ValueError(f"no standard CDS conventions for {currency}")
     since = book.as_of - timedelta(days=window_days - 1)
     own = book.senior(red_entity, currency, since)
     if not own:
         raise IssuerCurveUnavailable(
-            f"No senior {currency} CDS of {red_entity} traded from {since.isoformat()} "
+            f"No senior corporate {currency} CDS of {red_entity} traded from {since.isoformat()} "
             f"to {book.as_of.isoformat()}"
         )
-    quotes, rejected = quote_trades(own, curves, reference)
+    quotes, rejected = quote_trades(own, curves, reference, book.baskets)
     try:
         curve = build_curve(
             red_entity, currency, book.as_of, quotes, curves, recovery, min_trades
