@@ -784,8 +784,11 @@ def test_initial_margin_turns_the_cva_into_an_mva():
     )
     # Its Monte-Carlo error, date by date (#154 P1; given the margin model).
     assert len(margin["expected_error"]) == len(margin["expected"])
+    # The floor is for the last year, where next to no margin is left: a
+    # hundredth of its peak, known to 5 %.
+    peak = max(margin["expected"])
     assert all(
-        0 <= e < 0.05 * v
+        0 <= e < 0.05 * v + 0.0005 * peak
         for e, v in zip(margin["expected_error"], margin["expected"])
         if v > 0
     )
