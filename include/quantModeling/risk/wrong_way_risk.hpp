@@ -38,7 +38,8 @@ namespace quantModeling
      * protection is worth E[D_i (q_{i-1} - q_i)] and its premium E[D_i q_i],
      * so the ratio fixes its spread, whatever b. A CDS over several periods is
      * a mean of these spreads weighted by the risky annuity: with the flat
-     * hazard the site reads from a rating's spread it is repriced exactly.
+     * hazard the site reads from a rating's spread it is repriced (to the
+     * inequality of the grid's steps, 1e-6 of it).
      * So b moves default probability between scenarios without changing what
      * the market pays for it, and b = 0 gives every path the market curve.
      *
@@ -46,11 +47,11 @@ namespace quantModeling
      * S(t_i), used until then, averages under the measure of the simulation
      * and misprices the CDS: with b > 0 on a payer swap the paths that default
      * are those of high rates, whose discount weights are not the average
-     * ones. The risky bond, E[D_i q_i] = P(0, t_i) S(t_i), has no solution on
-     * some dates: from one date to the next the covariance of the survival
-     * with the rate moves its left side by itself, by more than the default
-     * probability of a short period; and where it has one, the CDS is off, the
-     * hazard making up for the rate the survivors earn.
+     * ones. The risky bond, mean_p D_i q_i = S(t_i) mean_p D_i, leaves the
+     * CDS off its quote too, the hazard making up for the rate the survivors
+     * earn; and on few paths it has no solution on some dates a day apart,
+     * where the noise of the covariance between survival and discounting
+     * exceeds the default probability of the day.
      *
      * Like collateral, a post-processing of the cube (ADR-X2).
      */

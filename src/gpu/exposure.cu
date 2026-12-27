@@ -1212,6 +1212,19 @@ namespace quantModeling::gpu
             cudaEvent_t done = nullptr; ///< recorded after this card's last queued step
         };
 
+        /// S(t_i) / S(t_{i-1}) of every grid date, as period_survival().
+        std::vector<Real> period_survivals(const std::vector<Real> &survival)
+        {
+            std::vector<Real> out;
+            Real before = 1.0;
+            for (const Real s : survival)
+            {
+                out.push_back(before > 0.0 ? s / before : 1.0);
+                before = s;
+            }
+            return out;
+        }
+
         /**
          * a(t) of wrong_way_survival() for the netting set and each subset,
          * solved on the devices on all the paths (#281, end of lot G8).
@@ -1237,19 +1250,6 @@ namespace quantModeling::gpu
          * processes made each tiny pass wait for a time slice: 0.23 s quiet,
          * 2.4-3.2 s shared.
          */
-        /// S(t_i) / S(t_{i-1}) of every grid date, as period_survival().
-        std::vector<Real> period_survivals(const std::vector<Real> &survival)
-        {
-            std::vector<Real> out;
-            Real before = 1.0;
-            for (const Real s : survival)
-            {
-                out.push_back(before > 0.0 ? s / before : 1.0);
-                before = s;
-            }
-            return out;
-        }
-
         WrongWayTables solve_wrong_way(const ExposureGpuRequest &req, const NettingSetGpuRequest &netting,
                                        std::size_t S, std::vector<std::unique_ptr<WrongWayShare>> *keep = nullptr)
         {

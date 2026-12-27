@@ -146,10 +146,11 @@ namespace quantModeling
         }
     }
 
-    // Under a CSA the grid has dates a day apart. From one to the next the
-    // covariance of the survival with the discounting moves by more than the
-    // default probability of a well-rated name: the discounted survival
-    // cannot be held to P S there, the CDS of the period can (#896).
+    // Under a CSA the grid has dates a day apart. On 1,000 paths the noise of
+    // the covariance between survival and discounting moves from one to the
+    // next by more than the default probability of a well-rated name: the
+    // mean of D q cannot always be held to S times that of D there, the CDS
+    // of the period can (#896).
     TEST(WrongWayRisk, AHazardIsFoundOnShortPeriodsForAGoodName)
     {
         const HullWhiteCurveModel m = model();

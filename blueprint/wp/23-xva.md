@@ -1708,7 +1708,7 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   $-LGD_I \sum D\,V^- q_{i-1}\,(S_I(t_{i-1}) - S_I(t_i))$. Avec $b = 0$ le
   rapport prend le chemin du lot X3 : **mêmes bits** (testé), et le CVA
   indépendant est toujours rendu à côté (`cva_independent`).
-- **Constats** (tests) : la survie moyenne est celle du marché pour tout $b$ ;
+- **Constats** (tests ; mean survival at the market's until #896, the CDS of each period since) : la survie moyenne est celle du marché pour tout $b$ ;
   le défaut est plus fréquent là où la contrepartie doit ; le CVA croît avec
   $b$, **le DVA aussi** (là où la banque doit, la contrepartie survit plus
   longtemps, donc la banque fait plus souvent défaut la première) ; vu de
@@ -3046,7 +3046,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 |---|---|---|
 | C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau |
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
-| C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre |
+| C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre. **Done otherwise (2026-12-27, #896)**: solved on the CDS of each period; the gap was up to 12 % of the CVA, § « #896 » below |
 | C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done (2026-12-19 for `xva_report`, 2026-12-20 for `simulate_netting_set` on CPU and card, #781)**, § « #154 C4 » below |
 | C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$ |
 | C6 | Estimer $b$ sur l'historique | voir D3 |
@@ -3116,6 +3116,8 @@ g_β = Σ D sign(μ̂) φ, g_γ = Σ_{σ̂² > 0} D z φ / (2σ̂), g_a = (1/N) 
 **Since done.** The API's route goes through it (step 7, below).
 
 ### § #154 C4 — the calibration's noise and the Euler allocation under wrong-way risk (2026-12-19)
+
+*Since #896 the constraint is mean_p D_i (q_i − ρ_i q_{i−1}) = 0, ρ_i = S(t_i) / S(t_{i−1}), and the multipliers follow (last section); the formulas below are those of the plain mean.*
 
 **Problem.** a(t) is solved on the paths the CVA is averaged on (mean_p q_i(p) = S(t_i), date after date), but the error was the dispersion of the path losses with a(t) taken as known. Measured over 24 seeds at 2 000 paths on a payer and a receiver swap, b = ±0.1, with and without a CSA, 28 figures (CVA, DVA, each trade's stand-alone, incremental and marginal CVA): dispersion over reported error from 0.35 to 1.97, 10 figures outside the band [0.56, 1.44] (three sampling standard deviations of a dispersion over 24 seeds). For b < 0 without a CSA the displayed error was half the real one; under a CSA nearly three times too large, the calibration cancelling noise that moves with the level of the survival.
 
@@ -3283,12 +3285,12 @@ The margin of today is the one of § #824's table: the option expires in one yea
 
   mean_p D_i q_i / mean_p D_i q_{i−1} = S(t_i) / S(t_{i−1}).
 
-The protection of the period (t_{i−1}, t_i] settled at t_i is worth E[D_i (q_{i−1} − q_i)] and its premium E[D_i q_i]: the ratio fixes the spread of the period's CDS. A CDS over several periods has the mean of these spreads weighted by the risky annuity, so with the flat hazard the site reads from a rating's spread it is repriced exactly; with a term structure of hazards, to within the weights. The condition holds only ratios of discounted means, so it does not depend on the measure of the simulation. No request measured lost its solution: AAA and BBB counterparties, b = ±10 and ±30, with and without a CSA, 1,000 and 20,000 paths.
+The protection of the period (t_{i−1}, t_i] settled at t_i is worth E[D_i (q_{i−1} − q_i)] and its premium E[D_i q_i]: the ratio fixes the spread of the period's CDS. A CDS over several periods has the mean of these spreads weighted by the risky annuity, so with the flat hazard the site reads from a rating's spread it is repriced (to 1e-6, the steps of the grid being unequal); with a term structure of hazards, to within the weights. The condition holds only ratios of discounted means, so it does not depend on the measure of the simulation. No request measured lost its solution: AAA and BBB counterparties, b = ±10 and ±30, with and without a CSA, 1,000 and 20,000 paths.
 
-**The alternative, not taken.** The ticket proposed the risky bond, E[D_i q_i] = P(0, t_i) S(t_i), which §14.9 had set aside. Measured on this engine:
+**The alternative, not taken.** The ticket proposed the risky bond, mean_p D_i q_i = S(t_i) mean_p D_i, which §14.9 had set aside. Measured on this engine:
 
 - it still misses the CDS: the survivors of b > 0 are the paths of low rates, their bond decays more slowly than P S, and the hazard is raised to make up for it;
-- it has no solution on some requests of the page, whose grid has dates a day apart: 1,000 paths, balanced book, ten-day CSA, AAA counterparty, at b = ±10, the page's own scenario; at b = ±30, also for BBB. The covariance of the survival with the discounting moves over a day by more than the default probability of the day.
+- it has no solution on some requests of the page, whose grid has dates a day apart: 1,000 paths, balanced book, ten-day CSA, AAA counterparty, at b = ±10, the page's own scenario; at b = ±30, also for BBB. It is noise: on so few paths the covariance of the survival with the discounting moves from one day to the next by more than the default probability of the day. At 20,000 paths every request measured has a solution.
 
 A bond with recovery holds both legs, so no single rule reprices every credit instrument once default and rates depend on each other. The CDS is the one the site's hazard is read from.
 

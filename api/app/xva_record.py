@@ -185,9 +185,11 @@ def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
         limits.append(
             "This run was recorded by an engine that solved the hazard of the "
             "wrong-way risk scenario on the plain average of the scenarios, which "
-            "did not reprice the counterparty's CDS: its CVA was too large for a "
-            "positive parameter (by about 8 % on a ten-year swap at 10) and too "
-            "small for a negative one. This engine cannot give it back."
+            "did not reprice the counterparty's CDS. Its CVA was off by about 8 % "
+            "on a ten-year swap at a parameter of 10: too large where the netting "
+            "set gains when rates rise, too small where it gains when they fall, "
+            "and the other way round for a negative parameter. This engine cannot "
+            "give it back."
         )
     if (
         margin is None
