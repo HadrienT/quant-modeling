@@ -161,7 +161,7 @@ namespace quantModeling
      * draws the one-currency engine takes, so a netting set of domestic
      * trades has the same cube here, bit for bit.
      *
-     * With a MultiAssetHullWhiteModel (§14.18) the netting set holds options
+     * With a MultiAssetHullWhiteModel (§14.19) the netting set holds options
      * on several assets, which move together. An asset's path does not
      * depend on the ones added after it: with a single asset the cube is
      * that of make_asset_model, bit for bit.

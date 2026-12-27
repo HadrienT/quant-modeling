@@ -94,7 +94,7 @@ namespace quantModeling
         CorrelationDomesticForeign,
         CorrelationDomesticSpot,
         CorrelationForeignSpot,
-        CorrelationOfAssets ///< of two assets of the netting set (§14.18)
+        CorrelationOfAssets ///< of two assets of the netting set (§14.19)
     };
 
     struct XvaRiskInputs

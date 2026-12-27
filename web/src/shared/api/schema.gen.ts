@@ -7079,7 +7079,7 @@ export interface components {
             spot?: number | null;
             /**
              * Steps Per Year
-             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
+             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
              */
             steps_per_year?: number | null;
             /**
@@ -7453,7 +7453,7 @@ export interface components {
             start?: string | null;
             /**
              * Steps Per Year
-             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
+             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
              */
             steps_per_year?: number | null;
             /**

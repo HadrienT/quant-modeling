@@ -546,7 +546,7 @@ _SPREAD_TENORS = (0.5, 1.0, 3.0, 5.0, 10.0)
 #: The most shares whose sensitivities are computed. The adjoint pass records
 #: the model of every share at every date, in each thread: with options of ten
 #: years and a CSA, 20 shares take about 0.4 GB a thread, and the production
-#: container has 2 GB (measured on 2026-12-27, WP 23 §14.18).
+#: container has 2 GB (measured on 2026-12-27, WP 23 §14.19).
 _MAX_SHARES_DIFFERENTIATED = 20
 
 

@@ -612,6 +612,7 @@ if(QM_BUILD_TESTS)
     tests/testBlackCoxStructural.cpp
     tests/testExposureMetrics.cpp
     tests/testXvaIntegrals.cpp
+    tests/testExposureDates.cpp
     tests/testExposureEngine.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
@@ -719,6 +720,8 @@ if(QM_BUILD_TESTS)
   target_compile_definitions(quantModeling_tests PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
     QM_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data"
+    # SPY's frozen market (benchmarks/slv_freeze_market.py).
+    QM_SLV_MARKET="${PROJECT_SOURCE_DIR}/benchmarks/data/slv_spy_2026-12-04.txt"
     # The literature reference corpus (blueprint WP 34).
     QM_LITERATURE_DIR="${PROJECT_SOURCE_DIR}/tests/literature"
     # The library's templates rendered on the tests' term sheets (WP 36 lot 6).

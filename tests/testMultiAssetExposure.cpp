@@ -17,7 +17,7 @@
 #include <memory>
 #include <vector>
 
-// blueprint/wp/23-xva.md §14.18 (issue #173): options on several assets in
+// blueprint/wp/23-xva.md §14.19 (issue #173): options on several assets in
 // one netting set. With one asset, everything is that of the engine of lot
 // X14, to the bit; with several, each keeps its own law and they move
 // together as their correlations say.

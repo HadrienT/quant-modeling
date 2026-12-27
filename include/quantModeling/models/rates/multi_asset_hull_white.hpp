@@ -13,7 +13,7 @@ namespace quantModeling
 
     /**
      * @brief Several assets under one Hull-White rate, every pair of them
-     *        correlated (blueprint/wp/23-xva.md §14.18, issue #173).
+     *        correlated (blueprint/wp/23-xva.md §14.19, issue #173).
      *
      * Each asset is the asset of make_asset_model: lognormal, a known
      * dividend yield, correlated with the rate. Its own law, and that of an

@@ -39,6 +39,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "on a grid of dates that includes every payment date, and each trade "
             "repriced on each path at each date. Close-out netting is applied path by "
             "path: values add up before the positive part is taken.",
+            "The adjustments are integrals over time. The value jumps at each "
+            "payment, so the grid also has the day before it and, with collateral, "
+            "the last day and the end of the margin period that follows it. Between "
+            "two dates the exposure counts for the mean of its two values.",
         ],
     ),
     (
@@ -127,9 +131,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "defaults more often precisely when it owes more. It is modelled as "
             "Hull & White (2012) do: the hazard rate depends on the value of the "
             "netting set, λ(t) = exp(a(t) + b × V(t)), with a(t) solved at each "
-            "date so that the survival probability averaged over the scenarios is "
-            "still the market's. The parameter moves default probability between "
-            "scenarios; it does not create any.",
+            "date so that the counterparty's CDS keeps its market spread, each "
+            "scenario counting with its discount factor. The parameter moves "
+            "default probability between scenarios; it does not change what the "
+            "market pays for it.",
             "The parameter is entered per reference notional of 10 M: a value of "
             "10 multiplies the hazard by e^0.5 ≈ 1.65 in a scenario where the "
             "netting set is worth 5 % of the notional more. It has no market "

@@ -158,7 +158,7 @@ static py::dict calibrate_vol_surface_impl(
     std::size_t n_strikes, std::size_t n_maturities, std::size_t min_quotes_per_slice,
     const quantModeling::CleaningParams &cleaning_params, const std::string &surface_model,
     double essvi_forward_smoothing, double essvi_min_forward_vol, const std::vector<double> &forward_times,
-    const std::vector<double> &forwards, const std::vector<double> &forward_dfs)
+    const std::vector<double> &forwards, const std::vector<double> &forward_dfs, double essvi_grid_k_min)
 {
     const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
     quantModeling::ESSVICalibrationSettings essvi;
@@ -170,7 +170,7 @@ static py::dict calibrate_vol_surface_impl(
         std::move(quotes), spot, rate, dividend, k_min, k_max, n_strikes, n_maturities,
         min_quotes_per_slice, cleaning_params, {}, {}, {},
         surface_model == "essvi" ? quantModeling::SurfaceModel::ESSVI : quantModeling::SurfaceModel::SVI, essvi,
-        curve ? &*curve : nullptr);
+        curve ? &*curve : nullptr, essvi_grid_k_min);
 
     py::list slices;
     for (const auto &s : result.slices)
@@ -215,10 +215,11 @@ static py::dict calibrate_vol_surface_impl(
     out["K_grid"] = result.K_grid;
     out["T_grid"] = result.T_grid;
     out["sigma_loc_flat"] = result.sigma_loc;
-    // The log-moneyness range actually used for the grid above, after
-    // clamping to what every slice observed (see VolSurfacePipelineResult::
-    // k_min in vol_surface_pipeline.hpp) -- any other display grid built
-    // from `slices` should reuse this rather than guessing its own range.
+    // The log-moneyness range of the grid above (VolSurfacePipelineResult::
+    // k_min in vol_surface_pipeline.hpp), and where the quoted strikes start:
+    // a display grid built from `slices` should span [quoted_k_min, k_max]
+    // rather than guess its own range.
+    out["quoted_k_min"] = static_cast<double>(result.quoted_k_min);
     out["k_min"] = static_cast<double>(result.k_min);
     out["k_max"] = static_cast<double>(result.k_max);
     // What the superbucket needs to rerun the calibration it differentiates.
@@ -897,11 +898,14 @@ void register_market(py::module_ &m)
           py::arg("essvi_forward_smoothing") = 0.1, py::arg("essvi_min_forward_vol") = 0.05,
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
           py::arg("forward_dfs") = std::vector<double>{},
+          py::arg("essvi_grid_k_min") = quantModeling::kESSVIGridKMin,
           "Clean raw option quotes, calibrate one SVI slice per maturity, and build the "
           "Dupire local-vol grid (K_grid/T_grid/sigma_loc_flat) that the local_vol script model consumes. "
           "Raises RuntimeError (InvalidInput) if fewer than 2 maturities have enough clean quotes. "
           "forward_times / forwards / forward_dfs: the market's forward curve (WP 32), at whose "
-          "forwards the grid's strikes are placed, K = F(T) e^k; empty: the flat spot e^{(rate - dividend) T}.");
+          "forwards the grid's strikes are placed, K = F(T) e^k; empty: the flat spot e^{(rate - dividend) T}. "
+          "essvi_grid_k_min: under 'essvi', how far down in log-moneyness the grid is carried below the lowest "
+          "quoted strike, at the same spacing (K_grid then has more than n_strikes nodes).");
 
     // ── LocalVolSurface sub-struct ─────────────────────────────────────────────────────────────
     m.def("calibrate_sabr_slice", &calibrate_sabr_slice_impl,

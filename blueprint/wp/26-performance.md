@@ -2985,6 +2985,45 @@ leverage over a step. So:
   single-asset product, the page's step count does not move; stepping SLV on
   its leverage's own time nodes would be the way to lower it.
 
+**The greeks' own steps under Heston (issue #888, 2026-12-27).** The 64 steps a
+year above were chosen for QE, and the Euler run behind the greeks took them
+too. On SPY's fit of 2026-12-04 (2κθ/ξ² = 0.18) the library's capped cliquet
+then had a delta 5.7 % low and a risk to θ of the wrong sign. Now, when the
+request sets no step:
+- the adjoint run takes 504 steps a year (`HESTON_ADJOINT_STEPS_PER_YEAR`);
+- below Feller, the bumped prices behind the risks to v0, κ, θ, ξ, ρ step by QE
+  at twice the price's steps (`HESTON_BUMP_REFINEMENT`);
+- an early exercise keeps the rule of the price run, fitted at the price's steps.
+
+A response warns (`heston_greeks_time_step`) when the Euler run's price is away
+from the price shown by more than 3 standard errors and 1 %.
+
+Capped cliquet, per 1,000 of notional, 65,536 paths; exact values from the
+Heston validation file, deviation between seeds in brackets (4 seeds):
+
+| Risk | Exact | Before | Now |
+|---|---:|---:|---:|
+| spot + 100 % | 161.3 | 152.1 (0.7) | 161.1 (1.2) |
+| v0 | −3.3 | −4.6 (4.1) | −3.2 (1.8) |
+| κ | −0.547 | +0.025 (0.065) | −0.577 (0.037) |
+| θ | −25.9 | +19.8 (4.7) | −28.2 (2.4) |
+| ξ | 4.08 | 1.24 (0.11) | 4.23 (0.06) |
+| ρ | −31.4 | −29.6 (0.3) | −31.7 (0.1) |
+
+What the steps change, same cliquet (2 or 3 seeds):
+
+| Adjoint steps a year | delta | | QE bump steps a year | ξ | θ |
+|---:|---:|---|---:|---:|---:|
+| 64 | 152.3 | | 32 | 5.94 | −51.5 |
+| 128 | 158.1 | | 64 | 4.44 | −30.4 |
+| 252 | 159.9 | | 128 | 4.26 | −29.0 |
+| 504 | 161.6 | | 252 | 4.15 | −25.5 |
+
+SLV is unchanged: its Euler runs already take 504 steps a year. At 504 the same
+Euler bumps under Heston gave θ = −18.4 for −25.9 exact, so SLV's variance
+risks probably carry a bias of that kind; no exact value was available to
+measure it.
+
 **The bias shown, with its error.** The `discretisation_bias` from halving
 the steps is |fine − coarse| from one seed: across 8 seeds its standard
 deviation is 0.1–0.3 % of the price, under Euler as under QE, about as large

@@ -74,8 +74,14 @@ def _calibrate(
         "K_grid": m.K_grid,
         "T_grid": m.T_grid,
         "sigma_loc_flat": m.sigma_loc_flat,
-        "k_min": m.k_min,
+        "k_min": m.quoted_k_min,
         "k_max": m.k_max,
+        # The grid's strikes below the lowest quoted one (#880): prices read
+        # them, the displayed surface leaves them out.
+        "n_below_quotes": max(
+            round((m.quoted_k_min - m.k_min) / (m.k_max - m.k_min) * (m.n_strikes - 1)),
+            0,
+        ),
         "cleaning_stats": m.cleaning_stats,
         "rate": m.rate,  # the rate given, or the market's (chain_iv)
     }
@@ -205,10 +211,9 @@ def _cleaned_iv_surface(ticker: str, rate: Optional[float]) -> CleanedIVSurfaceR
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
-    # Reuse the exact log-moneyness range calibrate_vol_surface actually used
-    # for the Dupire grid (already clamped to what every surface slice
-    # observed -- see VolSurfacePipelineResult::k_min), so this surface and /surface
-    # never disagree about how far to extrapolate.
+    # The log-moneyness range the surface's slices are quoted on (see
+    # VolSurfacePipelineResult::quoted_k_min), which /surface shows too, so
+    # that the two never disagree about how far to extrapolate.
     strikes, maturities, values = vol_surface.svi_implied_vol_grid(
         result["slices"],
         spot,
@@ -253,10 +258,14 @@ def _local_vol_surface(ticker: str, rate: Optional[float]) -> LocalVolSurfaceRes
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
-    K_grid = result["K_grid"]
     T_grid = result["T_grid"]
-    n_strikes, n_maturities = len(K_grid), len(T_grid)
-    sigma_flat = result["sigma_loc_flat"]  # K-major: sigma_flat[i*n_maturities+j]
+    n_maturities = len(T_grid)
+    # Only the quoted strikes are shown (n_below_quotes).
+    skip = result["n_below_quotes"]
+    K_grid = result["K_grid"][skip:]
+    n_strikes = len(K_grid)
+    # K-major: sigma_flat[i*n_maturities+j]
+    sigma_flat = result["sigma_loc_flat"][skip * n_maturities :]
 
     values = [
         [round(sigma_flat[i * n_maturities + j], 6) for i in range(n_strikes)]

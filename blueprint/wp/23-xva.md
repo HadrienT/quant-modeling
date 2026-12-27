@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, and several shares in one netting set (§14.16–§14.18). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, and several shares in one netting set (§14.16–§14.17, §14.19). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -1280,7 +1280,7 @@ suit les dépendances ; X0 ne demande aucune simulation.
 | **X11 — Contreparties et netting sets du portefeuille** (fait : §14.16) | un portefeuille porte ses contreparties (notation, secteur, recouvrement) et leurs netting sets (CSA ou non) ; un dérivé se traite sous un netting set ; sous-onglet *Counterparties* de la page Portfolio ; contreparties d'exemple | un instrument coté n'a pas de netting set ; un netting set utilisé ne se supprime pas ; le mark d'un dérivé ne dépend pas de qui il fait face |
 | **X12 — Transactions de taux et de change dans le registre** (fait : §14.16 ; sans script) | swap, swaption, bermudan, forward de change, swap de devises et script de taux comme instruments du portefeuille, à termes libres, marqués chaque jour sur la courbe du jour | P&L cumulé = valeur − flux ; un swap traité au pair vaut 0 le jour du trade ; une date sans courbe est une erreur dite, pas un mark ancien |
 | **X13 — xVA d'un netting set du portefeuille** (fait : §14.16 ; sans sensibilités, swap entamé simulé depuis son prochain coupon) | `POST` qui prend le registre et un netting set, en tire les transactions (vie résiduelle, taux fixe du contrat) et appelle le moteur existant ; mêmes panneaux que `/xva`, déplacés dans `shared/` | le portefeuille d'exemple `single_swap` recomposé dans un portefeuille donne les chiffres de `/xva` au bit près |
-| **X14 — Dérivés actions dans le moteur d'exposition** (fait : §14.16 ; options européennes, CPU ; plusieurs actions depuis #173, §14.18) | modèle joint taux + action (Hull-White et action lognormale corrélés), options actions du portefeuille dans le netting set ; amélioration A6 du §20 | option achetée : $EE^* = V_0$ ; corrélation nulle et taux déterministe redonnent le profil Black-Scholes fermé |
+| **X14 — Dérivés actions dans le moteur d'exposition** (fait : §14.16 ; options européennes, CPU ; plusieurs actions depuis #173, §14.19) | modèle joint taux + action (Hull-White et action lognormale corrélés), options actions du portefeuille dans le netting set ; amélioration A6 du §20 | option achetée : $EE^* = V_0$ ; corrélation nulle et taux déterministe redonnent le profil Black-Scholes fermé |
 
 ### 14.1 Lot X0 : ce qui est fait, et les choix d'implémentation
 
@@ -1296,7 +1296,8 @@ code. Choix à connaître pour les lots suivants :
   $\sum_i f(t_i)\,(t_i - t_{i-1})$ : c'est la formule discrète de Gregory et la
   définition bâloise de l'EEPE (CRE53.13). Erreur d'ordre 1 en pas de temps
   (mesurée dans les tests) ; la variante au point milieu du §7.1 n'est pas
-  codée.
+  codée. **No longer so since #886 (§14.18)**: every integral but the EEPE takes
+  the mean of the two ends of a period.
 - **Profils actualisés** : `risk/xva.hpp` reçoit $EE^*$, $ENE^*$,
   $\mathbb{E}[D\,IM]$, $\mathbb{E}[D\,K]$ déjà actualisés (c'est le moteur qui
   prend l'espérance de la quantité actualisée) ; aucune courbe de taux n'y
@@ -1352,7 +1353,8 @@ dans `tests/testExposureEngine.cpp`.
   écrit sa ligne ; les réductions se font en ordre de chemin sur un thread.
   Mêmes bits sur 1 ou 8 threads (testé).
 - **Grille** : hebdomadaire le premier mois, mensuelle jusqu'à 2 ans,
-  trimestrielle ensuite, plus toutes les dates d'événement.
+  trimestrielle ensuite, plus toutes les dates d'événement. Since #886, also the
+  dates that bound the jumps at the events (§14.18).
 - **Swaption** : à règlement physique ; après l'expiry c'est le swap sur les
   chemins exercés (donc une exposition négative possible). Le prix fermé a
   été généralisé à toute date future (`HullWhiteExerciseRegion` : la région
@@ -1692,7 +1694,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   set **avant collatéral**. Sur la grille, $\lambda$ est constant sur
   $(t_{i-1}, t_i]$ à $\exp(a_i + b\,V(t_i))$ et la survie du chemin est
   $q_i = q_{i-1}\,e^{-\lambda_i \Delta t_i}$. Post-traitement du cube (ADR-X2).
-- **$a(t)$ comme dans l'article** : à chaque date, la valeur pour laquelle la
+- **$a(t)$ comme dans l'article** (superseded by § « #896 » at the end: a(t) is
+  now solved on the CDS of each period) : à chaque date, la valeur pour laquelle la
   survie **moyenne sur les chemins** est celle du marché (bissection, date
   après date ; l'exposant est décalé de son maximum pour ne jamais déborder).
   $b$ déplace la probabilité de défaut entre scénarios sans en créer. *Écart
@@ -1705,7 +1708,7 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   $-LGD_I \sum D\,V^- q_{i-1}\,(S_I(t_{i-1}) - S_I(t_i))$. Avec $b = 0$ le
   rapport prend le chemin du lot X3 : **mêmes bits** (testé), et le CVA
   indépendant est toujours rendu à côté (`cva_independent`).
-- **Constats** (tests) : la survie moyenne est celle du marché pour tout $b$ ;
+- **Constats** (tests ; mean survival at the market's until #896, the CDS of each period since) : la survie moyenne est celle du marché pour tout $b$ ;
   le défaut est plus fréquent là où la contrepartie doit ; le CVA croît avec
   $b$, **le DVA aussi** (là où la banque doit, la contrepartie survit plus
   longtemps, donc la banque fait plus souvent défaut la première) ; vu de
@@ -2575,7 +2578,7 @@ Limites, dites dans les avertissements de la réponse :
 
 - **pas d'action avec une seconde devise** : une action et l'euro demandent un
   moteur qui porte les deux. (Une seule action par netting set jusqu'au
-  2026-12-27 ; several shares since then: §14.18) ;
+  2026-12-27 ; several shares since then: §14.19) ;
 - **options européennes seulement** : américaines, asiatiques, barrières,
   digitales et lookbacks sont écartées (pas de forme fermée par chemin ; il
   faudrait la régression du lot X4 dans ce moteur) ;
@@ -2619,7 +2622,7 @@ Limites, dites dans les avertissements de la réponse :
 
 Restent ouverts (the rates scripts are in the ledger, see the update above) : pour les actions,
 une action à côté d'une seconde devise, les options non européennes et le
-smile entre options (several shares per netting set are done: §14.18) ; les sensibilités du CVA au change et aux actions qui
+smile entre options (several shares per netting set are done: §14.19) ; les sensibilités du CVA au change et aux actions qui
 alimenteraient les classes change et action du SA-CVA (le calcul du capital
 est fait, #173) ; la marge
 initiale dans les sensibilités. (The euro side in euro quotes is done:
@@ -2745,7 +2748,34 @@ their fit, is refused.
   en X8 ; le coût adjoint / valorisation est renvoyé par l'API mais pas encore
   mesuré dans `qm_xva_aad_bench`.
 
-### 14.18 Several shares in one netting set (#173, 2026-12-27)
+### 14.18 The dates of the exposure and its integrals (#886, 2026-12-27)
+
+Each period of the grid, a quarter past two years, stood for the exposure at its
+last date, which is a payment date. Under a CSA (`Paid`) that date carries the
+spike of the margin period: ten days counted as a quarter, a CVA 23 to 29 % too
+large. Without one it is the value after the payment, not the one held over the
+quarter: about 3 % too small.
+
+- **Dates.** For each event $e$ the grid has $e - 1$ day; with a margin period of
+  risk, also $e + MPoR - 1$ day and $e + MPoR + \frac12$ day: the exposure falls
+  back at $e + MPoR$, the initial margin just after it. A date already there
+  within the day, on the same side of the jump, does: a trade with daily events
+  keeps its grid. The lagged dates $t - MPoR$ are added after. For the ten-year
+  swap, 70 dates in place of 60 without a CSA, 90 in place of 62 with one.
+- **Integrals.** A period counts for the mean of its two ends (§7.1's second
+  variant); the first one, whose start is today and not in a profile, for its
+  end. This holds for CVA, DVA, FCA, FBA, ColVA, MVA, KVA, the EPE and the
+  wrong-way sums, on the CPU, on the card and in the adjoint. A spike between
+  $e$ and $e + MPoR$ then weighs $MPoR$ to within half a day.
+- **Not changed.** The Effective EPE and the capital read off it keep the
+  regulatory sum (CRE53.13), and the first-to-default factor stays at the start
+  of a period: the bilateral CVA and the DVA keep a first-order error, +0.14 %
+  for the CVA of the ten-year swap.
+- **Measured** by `testExposureDates.cpp`: CVA, DVA, FCA, FBA and EPE within
+  0.5 % of the same paths read on 50 dates a year or more, for the ten-year swap
+  and the balanced book, with and without a ten-day CSA.
+
+### 14.19 Several shares in one netting set (#173, 2026-12-27)
 
 A netting set nets all its trades, so an option on a second share cannot be
 valued apart: until this lot the page simulated the options on the first share
@@ -3092,7 +3122,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 |---|---|---|
 | C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau |
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
-| C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre |
+| C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre. **Done otherwise (2026-12-27, #896)**: solved on the CDS of each period; the gap was up to 12 % of the CVA, § « #896 » below |
 | C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done (2026-12-19 for `xva_report`, 2026-12-20 for `simulate_netting_set` on CPU and card, #781)**, § « #154 C4 » below |
 | C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$ |
 | C6 | Estimer $b$ sur l'historique | voir D3 |
@@ -3162,6 +3192,8 @@ g_β = Σ D sign(μ̂) φ, g_γ = Σ_{σ̂² > 0} D z φ / (2σ̂), g_a = (1/N) 
 **Since done.** The API's route goes through it (step 7, below).
 
 ### § #154 C4 — the calibration's noise and the Euler allocation under wrong-way risk (2026-12-19)
+
+*Since #896 the constraint is mean_p D_i (q_i − ρ_i q_{i−1}) = 0, ρ_i = S(t_i) / S(t_{i−1}), and the multipliers follow (last section); the formulas below are those of the plain mean.*
 
 **Problem.** a(t) is solved on the paths the CVA is averaged on (mean_p q_i(p) = S(t_i), date after date), but the error was the dispersion of the path losses with a(t) taken as known. Measured over 24 seeds at 2 000 paths on a payer and a receiver swap, b = ±0.1, with and without a CSA, 28 figures (CVA, DVA, each trade's stand-alone, incremental and marginal CVA): dispersion over reported error from 0.35 to 1.97, 10 figures outside the band [0.56, 1.44] (three sampling standard deviations of a dispersion over 24 seeds). For b < 0 without a CSA the displayed error was half the real one; under a CSA nearly three times too large, the calibration cancelling noise that moves with the level of the survival.
 
@@ -3320,3 +3352,55 @@ The margin of today is the one of § #824's table: the option expires in one yea
 **Memory.** The second margin (#824) is one more matrix under the engine's limit of 4 GiB. By calculation, not measured: at 50,000 paths and 400 dates, a netting set under SIMM may hold 11 trades instead of 12 when their cash flows are kept (23 instead of 24 otherwise).
 
 **Tests.** `SimmPortfolio.AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows`: random books of options at any expiry, given to the engine and as CRIF rows to `simm_portfolio`, agree on both sides and under both versions; at 45 days the curvature is the one worked out by hand. `Simm.TheFiguresOfABookUnderTheFirstVersion` holds the figure of a separate Python calculation. Both were seen to fail with the former order.
+
+### § #896 — The hazard of wrong-way risk reprices the CDS (2026-12-27)
+
+**The defect.** a(t) was solved so that the plain mean of the paths' survival was S(t). The paths are drawn under the measure of the last date, where the mean of a survival prices nothing: with b > 0 on a payer swap the paths that default are those of high rates, whose discount weights are not the average ones. §14.9 recorded the gap as second order. It is not: the CDS the site reads the counterparty's hazard from came back off its quote (first table).
+
+**The condition now.** With D_i the path's discount weight at t_i, a_i solves
+
+  mean_p D_i q_i / mean_p D_i q_{i−1} = S(t_i) / S(t_{i−1}).
+
+The protection of the period (t_{i−1}, t_i] settled at t_i is worth E[D_i (q_{i−1} − q_i)] and its premium E[D_i q_i]: the ratio fixes the spread of the period's CDS. A CDS over several periods has the mean of these spreads weighted by the risky annuity, so with the flat hazard the site reads from a rating's spread it is repriced (to 1e-6, the steps of the grid being unequal); with a term structure of hazards, to within the weights. The condition holds only ratios of discounted means, so it does not depend on the measure of the simulation. No request measured lost its solution: AAA and BBB counterparties, b = ±10 and ±30, with and without a CSA, 1,000 and 20,000 paths.
+
+**The alternative, not taken.** The ticket proposed the risky bond, mean_p D_i q_i = S(t_i) mean_p D_i, which §14.9 had set aside. Measured on this engine:
+
+- it still misses the CDS: the survivors of b > 0 are the paths of low rates, their bond decays more slowly than P S, and the hazard is raised to make up for it;
+- it has no solution on some requests of the page, whose grid has dates a day apart: 1,000 paths, balanced book, ten-day CSA, AAA counterparty, at b = ±10, the page's own scenario; at b = ±30, also for BBB. It is noise: on so few paths the covariance of the survival with the discounting moves from one day to the next by more than the default probability of the day. At 20,000 paths every request measured has a solution.
+
+A bond with recovery holds both legs, so no single rule reprices every credit instrument once default and rates depend on each other. The CDS is the one the site's hazard is read from.
+
+Spread of a CDS on the scenarios, quote at b = 0 of 120.2 bp, lgd 60 %, flat hazard of 2 %, book of `testWrongWayRisk.cpp` (10,000 paths), five and ten years:
+
+| b | Plain mean, before | Risky bond | CDS of each period, now |
+|---|---|---|---|
+| −0.2 | 105.1 / 108.3 | 115.8 / 109.4 | 120.2 / 120.2 |
+| +0.1 | 128.4 / 127.0 | 122.2 / 126.0 | 120.2 / 120.2 |
+| +0.2 | 135.0 / 132.3 | 123.9 / 130.2 | 120.2 / 120.2 |
+
+**What moves** (market of 24 December 2026, 50,000 paths, BBB counterparty, b quoted for 10 million; b = 0 does not move):
+
+| Book | b | CVA before | Risky bond | CVA now | Change |
+|---|---|---|---|---|---|
+| 10-year payer swap | −10 | −7,736 | −7,762 | −8,431 | +9.0 % |
+| 10-year payer swap | 10 | −73,362 | −71,237 | −67,719 | −7.7 % |
+| 10-year payer swap | 20 | −109,931 | −105,277 | −97,807 | −11.0 % |
+| 10-year payer swap, ten-day CSA | −10 | −3,261 | −3,397 | −3,567 | +9.4 % |
+| 10-year payer swap, ten-day CSA | 10 | −3,689 | −3,535 | −3,405 | −7.7 % |
+| 10-year payer swap, ten-day CSA | 20 | −3,981 | −3,700 | −3,485 | −12.5 % |
+| balanced book | −10 | −12,680 | −12,807 | −13,015 | +2.6 % |
+| balanced book | 10 | −33,374 | −32,871 | −32,084 | −3.9 % |
+| balanced book | 20 | −50,776 | −49,164 | −46,795 | −7.8 % |
+| balanced book, ten-day CSA | −10 | −1,005 | −1,017 | −1,034 | +2.9 % |
+| balanced book, ten-day CSA | 10 | −1,338 | −1,311 | −1,285 | −4.0 % |
+| balanced book, ten-day CSA | 20 | −1,634 | −1,559 | −1,494 | −8.6 % |
+
+One standard error is 0.1 to 0.7 % of the CVA. The DVA moves by less than 2.5 %. The table of ratios in §14.9 was measured under the old condition.
+
+**The errors.** The constraint's share on path p is y_i D_i (q_i − ρ_i q_{i−1}), ρ_i = S(t_i) / S(t_{i−1}), in place of y_i (q_i − S(t_i)) (§ « #154 C4 »); the rest of the backward pass is unchanged. Held to the dispersion between seeds by the same test.
+
+**Card.** The calibration keeps each path's discount weight at every date (one more matrix of n × paths doubles, counted in the memory check), its passes sum D_i q in place of q, and the backward pass takes the new share. Same search, same bracket.
+
+**Tests.** `WrongWayRisk.TheCdsOfEveryPeriodIsRepricedWhateverB`, `TheQuotedCdsIsRepricedUnderWrongWayRisk` (both fail with the old rule and with the risky bond), `AHazardIsFoundOnShortPeriodsForAGoodName` (fails with the risky bond).
+
+**Records already in the audit trail.** An `xva.valuation` recorded under a wrong-way scenario holds the old CVA; its replay says so. A record without one is not concerned.

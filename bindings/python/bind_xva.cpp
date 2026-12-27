@@ -427,7 +427,7 @@ namespace
     /// SA-CCR description. An FX trade's adjusted notional is that of its
     /// foreign leg in domestic currency (CRE52.34), its hedging set the pair.
     ///
-    /// With `assets` in place of the second currency (lot X14, §14.18), the
+    /// With `assets` in place of the second currency (lot X14, §14.19), the
     /// only trade on them is a European option, kind 'asset_option', on the
     /// one it names: an equity trade for SA-CCR, by the price of the units it
     /// is on (CRE52.36). Two assets are two entities of the same hedging set

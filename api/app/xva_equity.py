@@ -16,7 +16,7 @@ it. Everything is read from the store, with no fallback:
 - its correlation with the interest rate: a historical estimate on weekly
   changes of the five-year Treasury yield and weekly log returns of the
   share, with its confidence interval. No traded price implies it;
-- with several shares (§14.18), the correlation of each pair, estimated in the
+- with several shares (§14.19), the correlation of each pair, estimated in the
   same way. All the correlations then come from the same weeks, those every
   series has: estimated on different ones, they could contradict each other
   (the matrix would not be positive).
