@@ -383,8 +383,9 @@ namespace quantModeling
     }
 
     // Issue #874: at the forward, with the higher rate out, the lower side
-    // alone gave a rho of 3.9 for 49. The last drift is 0.7 % from the edge
-    // of the pricing tree itself, which is coarse there (51.1); one step and no drift has both sides out.
+    // alone gave a rho of 3.9 for 49. The 0.14 % drift
+    // is 1 % from the edge of the pricing tree itself, which is coarse there
+    // (51.1); one step and no drift has both sides out.
     TEST(TreeGreeks, TrinomialRhoWhenABumpedTreeHasNoProbabilities)
     {
         for (const auto &[drift, steps] : {std::pair<Real, int>{2e-4, 100}, {6e-4, 100}, {8e-4, 100}, {1e-3, 100}, {1.4e-3, 100}, {0.0, 1}})
