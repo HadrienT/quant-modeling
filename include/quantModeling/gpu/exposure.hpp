@@ -198,8 +198,10 @@ namespace quantModeling::gpu
          * @brief Wrong-way risk (#281, end of lot G8; risk/wrong_way_risk.hpp):
          *        the counterparty's hazard on each path is exp(a_i + b V_i),
          *        V the netted value before collateral, a_i solved on the
-         *        device date by date so that the survival averaged over all
-         *        the paths is `survival_target[i]`. Then two more sums per
+         *        device date by date so that, over all the paths, the
+         *        discounted survival of each period, Σ D_i q_i / Σ D_i q_{i-1},
+         *        is the market's, `survival_target[i]` over that of the date
+         *        before. Then two more sums per
          *        path, q_r the path's survival at reporting date r:
          *
          *   Σ_r α_r <D max(V, 0)>_r (q_{r-1} - q_r)   and   Σ_r β_r <D min(V, 0)>_r q_{r-1}

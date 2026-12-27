@@ -59,22 +59,48 @@ namespace quantModeling
             return in;
         }
 
-        /// The survival averaged over the paths, date by date.
-        std::vector<Real> model_survival(const ExposurePaths &paths, const PathwiseSurvival &q)
+        /// What the period ending at each date is worth on the paths: 1 paid
+        /// at its end on survival, mean_p D_i q_i, and on a default in it,
+        /// mean_p D_i (q_{i-1} - q_i).
+        struct PeriodLegs
+        {
+            std::vector<Real> survival, protection;
+        };
+
+        PeriodLegs period_legs(const ExposurePaths &paths, const PathwiseSurvival &q)
         {
             const std::size_t n = paths.dates(), N = paths.paths;
-            std::vector<Real> out(n, 0.0);
+            PeriodLegs out{std::vector<Real>(n, 0.0), std::vector<Real>(n, 0.0)};
             for (std::size_t i = 0; i < n; ++i)
             {
                 for (std::size_t p = 0; p < N; ++p)
-                    out[i] += q.survival[p * n + i];
-                out[i] /= static_cast<Real>(N);
+                {
+                    const Real w = paths.discount_weight[p * n + i], now = q.survival[p * n + i];
+                    out.survival[i] += w * now;
+                    out.protection[i] += w * (q.before(p, i) - now);
+                }
+                out.survival[i] /= static_cast<Real>(N);
+                out.protection[i] /= static_cast<Real>(N);
             }
             return out;
         }
+
+        /// The par spread of a CDS of maturity T on the simulated scenarios,
+        /// settled at the end of each period of the grid.
+        Real cds_spread(const ExposurePaths &paths, const PathwiseSurvival &q, Time maturity, Real lgd)
+        {
+            const PeriodLegs legs = period_legs(paths, q);
+            Real protection = 0.0, annuity = 0.0;
+            for (std::size_t i = 0; i < paths.dates() && paths.times[i] < maturity + 1e-9; ++i)
+            {
+                protection += lgd * legs.protection[i];
+                annuity += legs.survival[i] * (paths.times[i] - (i == 0 ? 0.0 : paths.times[i - 1]));
+            }
+            return protection / annuity;
+        }
     } // namespace
 
-    TEST(WrongWayRisk, TheAverageSurvivalIsTheMarketsWhateverB)
+    TEST(WrongWayRisk, TheCdsOfEveryPeriodIsRepricedWhateverB)
     {
         const HullWhiteCurveModel m = model();
         const ExposurePaths paths = book(m);
@@ -83,9 +109,14 @@ namespace quantModeling
         {
             const PathwiseSurvival q = wrong_way_survival(paths, {}, curve, b);
             ASSERT_EQ(q.a.size(), paths.dates());
-            const std::vector<Real> s = model_survival(paths, q);
-            for (std::size_t i = 0; i < s.size(); ++i)
-                ASSERT_NEAR(s[i], curve.survival(paths.times[i]), 1e-10) << "b=" << b;
+            const PeriodLegs legs = period_legs(paths, q);
+            for (std::size_t i = 0; i < paths.dates(); ++i)
+            {
+                const Real before = i == 0 ? 1.0 : curve.survival(paths.times[i - 1]);
+                ASSERT_NEAR(legs.protection[i] / legs.survival[i], before / curve.survival(paths.times[i]) - 1.0,
+                            1e-10)
+                    << "b=" << b << " t=" << paths.times[i];
+            }
             // A survival probability: in (0, 1], falling along each path.
             const std::size_t n = paths.dates();
             for (std::size_t p = 0; p < paths.paths; p += 97)
@@ -94,6 +125,41 @@ namespace quantModeling
                     ASSERT_GE(q.survival[p * n + i], 0.0);
                     ASSERT_LE(q.survival[p * n + i], q.before(p, i));
                 }
+        }
+    }
+
+    // #896: a(t) was solved on the plain mean of the survivals, under the
+    // measure of the simulation, and the five-year CDS the counterparty's
+    // hazard is read from came back off its quote.
+    TEST(WrongWayRisk, TheQuotedCdsIsRepricedUnderWrongWayRisk)
+    {
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths paths = book(m);
+        const CreditCurve curve(0.02);
+        for (const Time maturity : {5.0, 10.0})
+        {
+            const Real quote = cds_spread(paths, wrong_way_survival(paths, {}, curve, 0.0), maturity, 0.6);
+            for (const Real b : {-0.2, 0.1, 0.2})
+                EXPECT_NEAR(cds_spread(paths, wrong_way_survival(paths, {}, curve, b), maturity, 0.6), quote,
+                            1e-3 * quote)
+                    << "b=" << b << " maturity " << maturity;
+        }
+    }
+
+    // Under a CSA the grid has dates a day apart. On 1,000 paths the noise of
+    // the covariance between survival and discounting moves from one to the
+    // next by more than the default probability of a well-rated name: the
+    // mean of D q cannot always be held to S times that of D there, the CDS
+    // of the period can (#896).
+    TEST(WrongWayRisk, AHazardIsFoundOnShortPeriodsForAGoodName)
+    {
+        const HullWhiteCurveModel m = model();
+        const CreditCurve curve(0.0038 / 0.6);
+        for (const std::uint64_t seed : {1, 2, 3, 4})
+        {
+            const ExposurePaths paths = book(m, 1000, 1.0, kTenDays, seed);
+            for (const Real b : {-0.3, -0.1, 0.1, 0.3})
+                EXPECT_NO_THROW(wrong_way_survival(paths, {}, curve, b)) << "b=" << b << " seed " << seed;
         }
     }
 
@@ -243,9 +309,10 @@ namespace quantModeling
 
     TEST(WrongWayRisk, TheCalibrationsMultipliersAreTheDerivativesToTheMarketSurvival)
     {
-        // y_i = ∂(mean of L)/∂S(t_i), through a(t): bump the survival curve
-        // the hazard is solved against and the CVA moves by Σ y_i ΔS(t_i).
-        // The path influences are -Σ y_i (q_i - S_i): the same multipliers.
+        // The derivative of the mean of L in ρ_i = S(t_i) / S(t_{i-1}),
+        // through a(t): bump the survival curve the hazard is solved against
+        // and the CVA moves by the sum of these times Δρ_i. The path
+        // influences are -Σ y_i g_i: the same multipliers.
         const HullWhiteCurveModel m = model();
         const ExposurePaths paths = book(m, 2000);
         const std::size_t n = paths.dates(), N = paths.paths;
@@ -267,9 +334,10 @@ namespace quantModeling
                     sum += weight(p, i) * (q.before(p, i) - q.survival[p * n + i]);
             return sum / static_cast<Real>(N);
         };
-        const PathwiseSurvival q = wrong_way_survival(paths, {}, curve(0.0), b);
+        const CreditCurve market = curve(0.0);
+        const PathwiseSurvival q = wrong_way_survival(paths, {}, market, b);
         const HazardCalibrationInfluence influence = hazard_calibration_influence(
-            q, curve(0.0),
+            {q, paths.discount_weight, market},
             [&](std::size_t i, std::vector<Real> &d)
             {
                 for (std::size_t p = 0; p < N; ++p)
@@ -279,8 +347,8 @@ namespace quantModeling
         const CreditCurve up = curve(h), down = curve(-h);
         Real predicted = 0.0, total = 0.0;
         for (std::size_t i = 0; i < n; ++i)
-            predicted += influence.to_survival[i] *
-                         (up.survival(paths.times[i]) - down.survival(paths.times[i]));
+            predicted += influence.to_period_survival[i] *
+                         (period_survival(up, paths.times, i) - period_survival(down, paths.times, i));
         const Real moved = mean(wrong_way_survival(paths, {}, up, b)) -
                            mean(wrong_way_survival(paths, {}, down, b));
         // A central difference: its error is of order h², 1e-10 of the hazard
@@ -298,7 +366,7 @@ namespace quantModeling
         EXPECT_LT(std::abs(total), 1e-8 * scale);
         // Nothing calibrated, nothing to add.
         const HazardCalibrationInfluence none = hazard_calibration_influence(
-            wrong_way_survival(paths, {}, curve(0.0), 0.0), curve(0.0),
+            {wrong_way_survival(paths, {}, market, 0.0), paths.discount_weight, market},
             [](std::size_t, std::vector<Real> &d)
             { std::fill(d.begin(), d.end(), 1.0); });
         EXPECT_EQ(none.path, std::vector<Real>(N, 0.0));
@@ -413,7 +481,9 @@ namespace quantModeling
             q.b = 1.0;
             q.a = {0.0, 0.0};
             q.survival = {0.95, 0.9, 0.97, nearly_dead, 0.9, 0.85};
-            return hazard_calibration_influence(q, inputs().counterparty,
+            const std::vector<Real> discount = {0.98, 0.95, 0.97, 0.96, 0.99, 0.94};
+            const CreditCurve curve = inputs().counterparty;
+            return hazard_calibration_influence({q, discount, curve},
                                                 [](std::size_t i, std::vector<Real> &d)
                                                 { const Real t = static_cast<Real>(i);
                                                   d = {1.0 + t, 2.0, -0.5 * t}; });
@@ -421,8 +491,8 @@ namespace quantModeling
         const HazardCalibrationInfluence tiny = influence(1e-310), small = influence(1e-290);
         for (std::size_t i = 0; i < 2; ++i)
         {
-            ASSERT_TRUE(std::isfinite(tiny.to_survival[i])) << "date " << i;
-            EXPECT_NEAR(tiny.to_survival[i], small.to_survival[i], 1e-12) << "date " << i;
+            ASSERT_TRUE(std::isfinite(tiny.to_period_survival[i])) << "date " << i;
+            EXPECT_NEAR(tiny.to_period_survival[i], small.to_period_survival[i], 1e-12) << "date " << i;
         }
         for (std::size_t p = 0; p < 3; ++p)
         {

@@ -143,13 +143,13 @@ namespace quantModeling
         /// The calibration's noise in the two wrong-way sums of `netted`:
         /// what wrong_way_calibration_noise() gives the α sum (`positive`)
         /// or the β sum.
-        std::vector<Real> wrong_way_noise(const ExposurePaths &netted, const PathwiseSurvival &full,
-                                          const CreditCurve &counterparty, const std::vector<Real> &weights,
+        std::vector<Real> wrong_way_noise(const ExposurePaths &netted, const HazardCalibration &full,
+                                          const std::vector<Real> &weights,
                                           bool positive)
         {
             const std::size_t m = netted.dates();
             return wrong_way_calibration_noise(
-                full, netted.times, counterparty,
+                full, netted.times,
                 [&](std::size_t p, std::size_t r)
                 {
                     const Real v = period_mean(r, [&](std::size_t k)
@@ -274,7 +274,7 @@ namespace quantModeling
                     }
                 }
                 if (noisy)
-                    share.noise = wrong_way_calibration_noise(q, netted.times, ww.counterparty,
+                    share.noise = wrong_way_calibration_noise({q, cube.discount_weight, ww.counterparty}, netted.times,
                                                               [&](std::size_t p, std::size_t r)
                                                               { return std::pair{on_default(p, r), 0.0}; });
                 const Estimate e = mean_of(share);
@@ -1680,12 +1680,13 @@ namespace quantModeling
             const PathwiseSurvival q = wrong_way_survival(cube, set, ww.counterparty, ww.b);
             result.wrong_way_a = q.a;
             const bool noisy = ww.hazard_noise_in_errors && !q.a.empty();
+            const HazardCalibration solved{q, cube.discount_weight, ww.counterparty};
             auto [positive, negative] = wrong_way_sums(netted, q, on_wrong_way_positive, on_wrong_way_negative);
             result.wrong_way_positive = mean_of(
-                PathSums{positive, noisy ? wrong_way_noise(netted, q, ww.counterparty, on_wrong_way_positive, true)
+                PathSums{positive, noisy ? wrong_way_noise(netted, solved, on_wrong_way_positive, true)
                                          : std::vector<Real>{}});
             result.wrong_way_negative = mean_of(
-                PathSums{negative, noisy ? wrong_way_noise(netted, q, ww.counterparty, on_wrong_way_negative, false)
+                PathSums{negative, noisy ? wrong_way_noise(netted, solved, on_wrong_way_negative, false)
                                          : std::vector<Real>{}});
             if (request.contributions)
             {
@@ -1697,7 +1698,7 @@ namespace quantModeling
                         PathSums s;
                         s.x = wrong_way_sums(subset, own, on_wrong_way_positive, on_wrong_way_negative).first;
                         if (noisy)
-                            s.noise = wrong_way_noise(subset, own, ww.counterparty, on_wrong_way_positive, true);
+                            s.noise = wrong_way_noise(subset, {own, cube.discount_weight, ww.counterparty}, on_wrong_way_positive, true);
                         return s;
                     });
                 if (!request.csa)
