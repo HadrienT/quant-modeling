@@ -1324,6 +1324,25 @@ risk, far less of the largest); the flat-rate bench cases unchanged.
   Feller (2kθ < ξ²) the variance parameters' risks differ from the tape by
   up to 1.3e-8 of the largest risk; one ulp on θ moves the GPU's own risks
   by 2.1e-8, and with Feller held the gap is 3.9e-15 (issue #311).
+  **On SPY's market the delta moves too (issue #894, 2026-12-27).** At
+  2κθ/ξ² = 0.18 and 504 steps a year the CPU and the GPU gave deltas 3e-4
+  (Athena, 3 y) and 1e-3 (phoenix, 2 y) apart, relative. The adjoint is not
+  at fault: run on one machine, the generated adjoint and the tape give the
+  same delta to 1e-10. The paths part. The full-truncation Euler step takes
+  √max(v, 1e-10), whose slope there is 5e4, and a quarter of SPY's steps
+  start on that floor: each return near 0 can multiply a rounding error
+  again. Moving θ by one ulp, on the variance alone (4,000 paths, 3 years),
+  the median gap stays at 7e-17 but the largest reaches 3e-2; with 2κθ/ξ²
+  at 0.42 or above it stays under 1e-14. A few paths then end apart, by up to 4
+  on a value near 1,000, and carry the whole gap of the mean. One ulp on θ
+  moves the Athena's delta by 8e-5 to 2e-4 relative on one CPU (4,096 and
+  2,048 paths), where its standard error is 7 to 13 %. So below Feller the
+  CPU and the GPU are compared to a tenth of the risk's error, and to 1e-8
+  on the same leverage at Feller's limit
+  (`OneUlpMovesSlvsDeltaBelowFellerOnly`, `SlvRisksOnSpysMarketMatchTheTape`).
+  On the card (8,192 paths) the Athena's delta is 0.33185 for the CPU's
+  0.33151, with an error of 0.017; one ulp on θ moves the card's own by 4e-5
+  relative. Prices do not show it: the price shown is another run, by QE.
 
 ### 14.20 Second order on several underlyings (issue #696, 2026-12-17)
 

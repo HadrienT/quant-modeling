@@ -244,7 +244,8 @@ namespace quantModeling
                     // swap's last coupon is fixed the move is all drift, and a
                     // variance of the raw move would size the margin on it.
                     // Both are on the same values: one factorisation (#154 B4).
-                    const BucketedRegressionDesign design(rows, 1, N, settings.regression);
+                    // Values worth nothing are not ranked (#899).
+                    const BucketedRegressionDesign design(rows, 1, N, settings.regression, true);
                     date.mean = design.fit(moves);
                     for (std::size_t p = 0; p < N; ++p)
                     {
@@ -252,7 +253,6 @@ namespace quantModeling
                         const Real r = moves[p] - drift[p];
                         targets[p] = r * r;
                     }
-                    date.variance = design.fit(targets);
                     // Where the quadratic dips to zero or below (it does at the
                     // edges, and on 13 % of the paths at a swap's last quarter),
                     // the date's average residual variance stands in for it.
@@ -260,6 +260,11 @@ namespace quantModeling
                     for (std::size_t p = 0; p < N; ++p)
                         mean_square += targets[p] / static_cast<Real>(N);
                     date.average_variance = mean_square;
+                    // A bucket whose moves are all drift (an option about to
+                    // expire worthless) has no variance: neither the average
+                    // nor the sign its rounding digits give it (#899).
+                    const Real nothing = design.floor() * design.floor();
+                    date.variance = design.fit(targets, nothing < mean_square ? nothing : 0.0);
                     if (raw != nullptr)
                     {
                         // margin()'s amount, from the drift already evaluated.

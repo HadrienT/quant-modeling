@@ -73,7 +73,9 @@ namespace quantModeling::frtb
      *
      * One factor per currency of rates (every curve of it moved in parallel),
      * per issuer (every tenor), per equity spot and per foreign currency; none
-     * for repo rates (Art. 325l(8), 325m(3), 325o(4), 325q(3)). A currency that
+     * for repo rates (Art. 325l(8), 325m(3), 325o(4), 325q(3)). In the US that is
+     * the election of § .209(d)(1), one curve per currency, and not the default
+     * of one factor per curve (§ .208(b)(3)). A currency that
      * the trade reads through two foreign ones is divided by 1.5: it does not
      * reference the reporting currency (Art. 325q(5)). With one foreign
      * currency there is nothing to divide: the pair of an FX option contains the

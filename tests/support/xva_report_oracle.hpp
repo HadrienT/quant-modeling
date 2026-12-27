@@ -216,12 +216,8 @@ namespace quantModeling::test_support::xva_book
         given.initial_margin->im_today_posted = 3e5;
         XvaInputs finer = margined(base[1].inputs, Model::Regression);
         finer.initial_margin->regression = {3, 6};
-        // Without the last swaption: a day before its expiry more than a
-        // thousand paths value it under 1e-6, and the sixth bucket ranks them
-        // on rounding digits. The CPU's own fit then moves its stand-alone CVA
-        // by 1 % between two cubes equal to 1e-8 (#899).
-        finer.trades = {0, 1, 2};
-        finer.capital->trades = {trades[0], trades[1], trades[2]};
+        // The last swaption is worth less than 1e-6 on a thousand paths, days
+        // before its expiry: not ranked against each other (#899).
         return {{"regression", margined(base[1].inputs, Model::Regression)},
                 {"regression, amounts given", given},
                 {"regression, six cubics", finer},

@@ -941,8 +941,9 @@ replicates are paired the same way (its validation on the GPU: issue #640).
 
 **Amended for Heston (issue #888, 2026-12-27).** The bumped runs are prices, so
 nothing forces Euler on them. Under Heston the API now asks for QE at twice the
-price's steps (`variance_bump_scheme`, `variance_bump_steps_per_year`); SLV
-keeps Euler at 504 steps a year. The measurements are in WP 26 §20.
+price's steps (`variance_bump_scheme`, `variance_bump_steps_per_year`). SLV
+takes QE too since issue #908, at the 504 steps a year its leverage was
+calibrated on. The measurements are in WP 26 §20.
 
 **Tests:** `testVarianceRisksCrn.cpp` (brackets Lewis's derivative within four
 reported errors at 10 %, 1 % and 0.1 %, the error growing as the bump shrinks;

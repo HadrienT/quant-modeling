@@ -16,6 +16,7 @@
 #include "quantModeling/utils/dual.hpp"
 
 #include "ir_fixtures.hpp"
+#include "support/spy_slv.hpp"
 
 // Lots L3 and L4 of blueprint/wp/27-ir-ad.md: the derivatives built from the
 // IR by transformation, on the host (the CI has no GPU), path by path:
@@ -200,6 +201,49 @@ namespace quantModeling
     TEST(ScriptIrAdjoint, SlvIsTheTapesGradient)
     {
         adjoint_against_tape(Dyn::SLV);
+    }
+
+    // Issue #894: on SPY's market the GPU's delta was 3e-4 to 1e-3 away from
+    // the tape's. The generated adjoint is not at fault: on one machine, so on
+    // the same paths to the bit, it is the tape's gradient there too.
+    TEST(ScriptIrAdjoint, SlvOnSpysMarketIsTheTapesGradient)
+    {
+        const spy_test::SpySlv spy(QM_SLV_MARKET);
+        auto model = spy.model<Real>(spy.market.heston);
+        std::string why;
+        const auto got = simulate_script_aad_ir(spy.autocall<Real>(), *model, 256, kSeed, why);
+        ASSERT_TRUE(got.has_value()) << why;
+        auto tape_model = spy.model<aad::Number>(spy.market.heston);
+        const AADSimulResults tape = simulate_aad(spy.autocall<aad::Number>(), *tape_model, 256, kSeed,
+                                                  first_aad_payoff, RngKind::Philox);
+        EXPECT_NEAR(got->price, tape.price, 1e-12 * tape.price);
+        EXPECT_NEAR(got->risks[0], tape.risks[0], 1e-10 * std::abs(tape.risks[0]));
+        expect_rows_near(got->risks, tape.risks, 1e-9, "SPY's SLV");
+    }
+
+    // What is: the full-truncation Euler step takes sqrt(max(v, 1e-10)), so a
+    // rounding error on v is multiplied by up to xi sqrt(dt) / 2e-5 each time a
+    // path comes back near 0. Below Feller that happens again and again, and
+    // two machines whose exp or sqrt differ by an ulp simulate a few paths that
+    // end apart. One ulp on theta shows it on one machine: it moves the delta,
+    // by far less than its error; at Feller's limit it does not.
+    TEST(ScriptIrAdjoint, OneUlpMovesSlvsDeltaBelowFellerOnly)
+    {
+        const spy_test::SpySlv spy(QM_SLV_MARKET);
+        const ScriptedProduct<Real> product = spy.autocall<Real>();
+        const auto moved = [&](const HestonParams &h)
+        {
+            std::string why;
+            auto m = spy.model<Real>(h), up = spy.model<Real>(spy_test::SpySlv::one_ulp_up(h));
+            const auto a = simulate_script_aad_ir(product, *m, 512, kSeed, why);
+            const auto b = simulate_script_aad_ir(product, *up, 512, kSeed, why);
+            const double gap = std::abs(a->risks[0] - b->risks[0]);
+            std::printf("delta %.6g, moved by %.2g for an error of %.2g\n", a->risks[0], gap, a->risk_std_errors[0]);
+            EXPECT_LT(gap, 0.1 * a->risk_std_errors[0]);
+            return gap / std::abs(a->risks[0]);
+        };
+        EXPECT_GT(moved(spy.market.heston), 1e-9);
+        EXPECT_LT(moved(spy.at_feller()), 1e-10);
     }
 
     // Lot L7: the engine's entry point for the CPU -- the tape's labels,

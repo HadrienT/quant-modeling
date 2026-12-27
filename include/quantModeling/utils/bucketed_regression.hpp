@@ -125,18 +125,31 @@ namespace quantModeling
      *        fit() solves for one target, with the coefficients
      *        BucketedRegression::fit() gives, to the bit. The plain
      *        regression: RegressionSettings::differential is ignored.
+     *
+     * With `worthless_apart` (one regressor), the values worth nothing are
+     * never ranked against each other: bucket_plan() on worthless_rows().
      */
     class BucketedRegressionDesign
     {
       public:
         /// `rows` holds `count` rows of `n` regressors each.
         BucketedRegressionDesign(const std::vector<Real> &rows, std::size_t n, std::size_t count,
-                                 const RegressionSettings &settings);
-        /// @param targets one per row.
-        BucketedRegression fit(const std::vector<Real> &targets) const;
+                                 const RegressionSettings &settings, bool worthless_apart = false);
+        /**
+         * @param targets one per row.
+         * @param nothing a mean below which a bucket's targets, all >= 0,
+         *        are rounding: that bucket predicts `nothing` itself, where a
+         *        polynomial through them would take either sign. 0: no such
+         *        bucket.
+         */
+        BucketedRegression fit(const std::vector<Real> &targets, Real nothing = 0.0) const;
+        /// kWorthless times the root mean square of the values; 0 unless they
+        /// are `worthless_apart`.
+        Real floor() const { return floor_; }
 
       private:
-        std::vector<std::size_t> order_;
+        std::vector<std::size_t> order_, cut_;
+        Real floor_ = 0.0;
         std::vector<Real> edges_;
         std::vector<scripting::ExerciseRegressionDesign> buckets_;
     };
@@ -146,17 +159,47 @@ namespace quantModeling
     /// a degree of at most 6.
     void append_buckets(BucketTable &table, const BucketedRegression &regression);
 
-    /// How a fit cuts its rows: the bucket b holds the rows [b count /
-    /// buckets, (b + 1) count / buckets) by increasing first regressor, and
-    /// carries a polynomial of degree `degree[b]`.
+    /// How a fit cuts its rows: the bucket b holds the rows [cut[b],
+    /// cut[b + 1]) by increasing first regressor, and carries a polynomial of
+    /// degree `degree[b]`.
     struct BucketPlan
     {
-        std::size_t buckets = 0;
+        std::vector<std::size_t> cut;
         std::vector<int> degree;
+        std::size_t buckets() const { return degree.size(); }
     };
-    /// The plan of BucketedRegression::fit() on `count` rows of `n`
-    /// regressors.
-    BucketPlan bucket_plan(std::size_t count, std::size_t n, const RegressionSettings &settings);
+
+    /// Rows [first, last) of the sorted ones.
+    struct RowRange
+    {
+        std::size_t first = 0, last = 0;
+    };
+
+    /**
+     * @brief Below this fraction of the root mean square of a date's values,
+     *        a value is worth nothing (#899): an option a day before its
+     *        expiry is worth 1e-7 to 1e-182 on a large part of the paths, and
+     *        the order of those is that of the rounding digits of what it
+     *        was computed from (1e-13 of the largest values, between the CPU
+     *        and the card). Three digits above that noise, and far below any
+     *        amount a margin could be read from.
+     */
+    inline constexpr Real kWorthless = 1e-10;
+
+    /**
+     * @brief The plan of a fit on `count` rows of `n` regressors: buckets of
+     *        equal size, unless one would be cut among the `worthless` rows.
+     *
+     * Those then make a bucket of their own, fitted by its mean, and the
+     * others keep their cuts; one that would leave a neighbour too thin for
+     * the polynomial asked for is dropped. However few the rows on a side,
+     * they stay out of that bucket: with a mean of their own rather than
+     * their moves spread over every row worth nothing. At most one bucket
+     * more than without them. An empty range gives the plan of
+     * BucketedRegression::fit().
+     */
+    BucketPlan bucket_plan(std::size_t count, std::size_t n, const RegressionSettings &settings,
+                           RowRange worthless = {});
 
     /// What RegressionSettings' zeros stand for.
     /// @throws InvalidInput on a negative or oversized setting.

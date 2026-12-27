@@ -1161,15 +1161,48 @@ namespace quantModeling::gpu
             Real g_average, expected;
         };
 
-        /// CUDA block r * buckets + b: bucket b of date r, whose rows are
-        /// sorted by value.
+        /// The first of the N sorted values that is not below `edge`.
+        __device__ inline size_t first_not_below(const Real *v, size_t N, Real edge)
+        {
+            size_t lo = 0, hi = N;
+            while (lo < hi)
+            {
+                const size_t mid = (lo + hi) / 2;
+                if (v[mid] < edge)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        }
+
+        /// One bucket of one date of the chunk, a CUDA block each: the rows
+        /// [first, last) of the date, sorted by value (BucketPlan).
+        struct MarginBucket
+        {
+            int date, degree;
+            int date_first, buckets; ///< the date's buckets: the first one, and how many
+            size_t first, last;
+        };
+
+        /// Per date, how many of its N sorted values are worth nothing or less
+        /// (kWorthless): below `lowest`, then below `above`.
+        __global__ void margin_worthless_kernel(const Real *v, size_t N, int dates, const Real *lowest,
+                                                const Real *above, size_t *first, size_t *last)
+        {
+            const int r = blockIdx.x * blockDim.x + threadIdx.x;
+            if (r >= dates)
+                return;
+            first[r] = first_not_below(v + r * N, N, lowest[r]);
+            last[r] = first_not_below(v + r * N, N, above[r]);
+        }
+
         __global__ void __launch_bounds__(kFitThreads)
-            margin_move_kernel(const Real *v, const Real *m, size_t N, int buckets, const int *degree, MoveSums *out)
+            margin_move_kernel(const Real *v, const Real *m, size_t N, const MarginBucket *cells, MoveSums *out)
         {
             __shared__ Real tree[kFitThreads];
-            const int b = blockIdx.x % buckets;
-            const size_t row = (blockIdx.x / buckets) * N;
-            const size_t first = b * N / buckets, last = (b + 1) * N / buckets;
+            const MarginBucket cell = cells[blockIdx.x];
+            const size_t row = cell.date * N, first = cell.first, last = cell.last;
             const Real count = static_cast<Real>(last - first);
             Real sum = 0.0;
             for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
@@ -1180,7 +1213,7 @@ namespace quantModeling::gpu
                 sum += (v[row + p] - center) * (v[row + p] - center);
             const Real sd = sqrt(tree_sum(tree, sum) / count);
             const Real scale = sd > 1e-12 * (1.0 + fabs(center)) ? sd : 1.0;
-            const int D = degree[b];
+            const int D = cell.degree;
             Real power[kMarginFitPowers] = {}, move[kMarginFitTerms] = {};
             for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
             {
@@ -1213,20 +1246,21 @@ namespace quantModeling::gpu
         }
 
         /// The same buckets: the squares of the residuals of `mean`, whose
-        /// regressions are one after the other, `buckets` a date.
+        /// regressions are one after the other.
         __global__ void __launch_bounds__(kFitThreads)
-            margin_square_kernel(const Real *v, const Real *m, size_t N, int buckets, BucketView mean, SquareSums *out)
+            margin_square_kernel(const Real *v, const Real *m, size_t N, const MarginBucket *cells, BucketView mean,
+                                 SquareSums *out)
         {
             __shared__ Real tree[kFitThreads];
-            const int b = blockIdx.x % buckets, date = blockIdx.x / buckets, at = blockIdx.x;
-            const size_t row = date * N;
-            const size_t first = b * N / buckets, last = (b + 1) * N / buckets;
+            const int at = blockIdx.x;
+            const MarginBucket cell = cells[at];
+            const size_t row = cell.date * N, first = cell.first, last = cell.last;
             const int D = mean.degree[at];
             Real square[kMarginFitTerms] = {}, total = 0.0;
             for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
             {
                 const Real value = v[row + p];
-                const Real e = m[row + p] - bucketed_value(mean, date * buckets, buckets, value);
+                const Real e = m[row + p] - bucketed_value(mean, cell.date_first, cell.buckets, value);
                 const Real z = (value - mean.center[at]) / mean.scale[at];
                 Real x = 1.0;
                 for (int k = 0; k <= D; ++k)
@@ -1247,38 +1281,26 @@ namespace quantModeling::gpu
             }
         }
 
-        /// The first of the N sorted values that is not below `edge`.
-        __device__ inline size_t first_not_below(const Real *v, size_t N, Real edge)
-        {
-            size_t lo = 0, hi = N;
-            while (lo < hi)
-            {
-                const size_t mid = (lo + hi) / 2;
-                if (v[mid] < edge)
-                    lo = mid + 1;
-                else
-                    hi = mid;
-            }
-            return lo;
-        }
-
         __global__ void __launch_bounds__(kFitThreads)
             margin_noise_kernel(const Real *v, const Real *m, const uint32_t *index, const Real *weight, size_t N,
-                                int buckets, BucketView mean, BucketView variance, const Real *average, Real quantile,
-                                NoiseSums *out)
+                                const MarginBucket *cells, BucketView mean, BucketView variance, const Real *average,
+                                Real quantile, NoiseSums *out)
         {
             __shared__ Real tree[kFitThreads];
-            const int b = blockIdx.x % buckets, date = blockIdx.x / buckets, at = blockIdx.x;
+            const int at = blockIdx.x;
+            const MarginBucket cell = cells[at];
+            const int date = cell.date;
             const size_t row = date * N;
-            const size_t first = b == 0 ? 0 : first_not_below(v + row, N, mean.edge[at - 1]);
-            const size_t last = b + 1 == buckets ? N : first_not_below(v + row, N, mean.edge[at]);
+            const size_t first = at == cell.date_first ? 0 : first_not_below(v + row, N, mean.edge[at - 1]);
+            const size_t last =
+                at + 1 == cell.date_first + cell.buckets ? N : first_not_below(v + row, N, mean.edge[at]);
             const int D = mean.degree[at];
             NoiseSums s = {};
             for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
             {
                 const Real value = v[row + p], w = weight[index[row + p]];
-                const Real drift = bucketed_value(mean, date * buckets, buckets, value);
-                const Real var = bucketed_value(variance, date * buckets, buckets, value);
+                const Real drift = bucketed_value(mean, cell.date_first, cell.buckets, value);
+                const Real var = bucketed_value(variance, cell.date_first, cell.buckets, value);
                 const bool fitted = var > 0.0;
                 const Real sd = sqrt(fitted ? var : average[date]);
                 s.expected += w * (fabs(drift) + quantile * sd);
@@ -1397,17 +1419,19 @@ namespace quantModeling::gpu
         /// Dates [first, last) of the plan, for every subset.
         void fit_margin_dates(int device, const ExposureGpuRequest &req, const NettingSetGpuRequest &netting,
                               const std::vector<int> &date, const std::vector<int> &lagged, int longest_from_today,
-                              const BucketPlan &plan, std::size_t first, std::size_t last, FittedMargins &out)
+                              std::size_t first, std::size_t last, FittedMargins &out)
         {
             detail::require_device(device);
             detail::check(cudaSetDevice(device), "cudaSetDevice");
             const MarginFitRequest &fit = *netting.margin_fit;
             const std::size_t N = static_cast<std::size_t>(req.paths), n = req.program->dates, m = date.size(),
-                              K = netting.trades.size(), B = plan.buckets,
+                              K = netting.trades.size(),
+                              // One more where the worthless values are apart.
+                              B = bucket_plan(N, 1, fit.regression).buckets() + 1,
                               subsets = 1 + (netting.contributions ? 2 * K : 0);
             const DeviceProgram program(*req.program);
             const DeviceDynamics dynamics(*req.dynamics);
-            const DeviceArray<int> trades(netting.trades), degree(plan.degree);
+            const DeviceArray<int> trades(netting.trades);
             const DeviceArray<Real> today(fit.trade_values_today);
 
             // Launches of the simulation: scratch for the state alone.
@@ -1435,6 +1459,7 @@ namespace quantModeling::gpu
             const DeviceArray<SquareSums> square_sums(chunk * B);
             const DeviceArray<NoiseSums> noise_sums(chunk * B);
             const DeviceArray<Real> row_sums(chunk);
+            const DeviceArray<std::size_t> worthless_first(chunk), worthless_last(chunk);
 
             for (std::size_t r0 = first; r0 < last; r0 += chunk)
             {
@@ -1489,10 +1514,44 @@ namespace quantModeling::gpu
                                                                      sorted_v.get(), sorted_mv.get());
                     detail::check(cudaGetLastError(), "kernel launch");
 
+                    // Each date's buckets, as BucketedRegressionDesign cuts
+                    // them: values worth nothing are not ranked (#899).
+                    margin_row_sum_kernel<<<static_cast<unsigned>(q), kFitThreads>>>(sorted_v.get(), N, true,
+                                                                                     row_sums.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    std::vector<Real> lowest, above, nothing; ///< the last: DynamicInitialMargin::fit()'s
+                    for (const Real sum : to_host(row_sums.get(), q))
+                    {
+                        const Real floor = kWorthless * std::sqrt(sum / static_cast<Real>(N));
+                        lowest.push_back(-floor);
+                        nothing.push_back(floor * floor);
+                        above.push_back(std::nextafter(floor, std::numeric_limits<Real>::infinity()));
+                    }
+                    const DeviceArray<Real> from(lowest), to(above);
+                    margin_worthless_kernel<<<fit_blocks(q), 256>>>(sorted_v.get(), N, static_cast<int>(q), from.get(),
+                                                                    to.get(), worthless_first.get(),
+                                                                    worthless_last.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    const std::vector<std::size_t> nothing_first = to_host(worthless_first.get(), q),
+                                                   nothing_last = to_host(worthless_last.get(), q);
+                    std::vector<MarginBucket> cells_of;
+                    std::vector<std::size_t> date_first; ///< [r], its first bucket; q + 1 of them
+                    for (std::size_t r = 0; r < q; ++r)
+                    {
+                        const BucketPlan plan = bucket_plan(N, 1, fit.regression, {nothing_first[r], nothing_last[r]});
+                        date_first.push_back(cells_of.size());
+                        for (std::size_t b = 0; b < plan.buckets(); ++b)
+                            cells_of.push_back({static_cast<int>(r), plan.degree[b],
+                                                static_cast<int>(date_first[r]), static_cast<int>(plan.buckets()),
+                                                plan.cut[b], plan.cut[b + 1]});
+                    }
+                    date_first.push_back(cells_of.size());
+                    const DeviceArray<MarginBucket> buckets_of(cells_of);
+
                     // The drift.
-                    const unsigned blocks = static_cast<unsigned>(q * B);
-                    margin_move_kernel<<<blocks, kFitThreads>>>(sorted_v.get(), sorted_mv.get(), N,
-                                                                static_cast<int>(B), degree.get(), move_sums.get());
+                    const unsigned blocks = static_cast<unsigned>(cells_of.size());
+                    margin_move_kernel<<<blocks, kFitThreads>>>(sorted_v.get(), sorted_mv.get(), N, buckets_of.get(),
+                                                                move_sums.get());
                     detail::check(cudaGetLastError(), "kernel launch");
                     const std::vector<MoveSums> moves = to_host(move_sums.get(), blocks);
                     std::vector<BucketOnHost> on_host;
@@ -1501,22 +1560,22 @@ namespace quantModeling::gpu
                     for (std::size_t r = 0; r < q; ++r)
                     {
                         DateFit &f = fits_of[r];
-                        for (std::size_t b = 0; b < B; ++b)
+                        for (std::size_t cell = date_first[r]; cell < date_first[r + 1]; ++cell)
                         {
-                            const std::size_t cell = r * B + b;
                             const MoveSums &x = moves[cell];
                             f.center.push_back(x.center);
                             f.scale.push_back(x.scale);
-                            if (b + 1 < B)
+                            if (cell + 1 < date_first[r + 1])
                                 f.edge.push_back(0.5 * (x.highest + moves[cell + 1].lowest));
-                            const int D = plan.degree[b];
+                            const int D = cells_of[cell].degree;
                             f.mean.emplace_back(static_cast<std::size_t>(D) + 1);
                             f.variance.emplace_back(static_cast<std::size_t>(D) + 1);
                             if (lagged[r0 + r] < 0 || solve_polynomial(x.power, x.move, D, f.mean.back().data()))
                                 continue;
-                            const std::size_t from = b * N / B, count = (b + 1) * N / B - from;
-                            BucketOnHost h{cell, to_host(sorted_v.get() + r * N + from, count),
-                                           to_host(sorted_mv.get() + r * N + from, count), std::nullopt};
+                            const std::size_t row = r * N + cells_of[cell].first,
+                                              count = cells_of[cell].last - cells_of[cell].first;
+                            BucketOnHost h{cell, to_host(sorted_v.get() + row, count),
+                                           to_host(sorted_mv.get() + row, count), std::nullopt};
                             h.design.emplace(h.value.data(), count, std::size_t{1}, D);
                             const scripting::ExerciseRegression solved = h.design->solve(h.move.data());
                             f.center.back() = solved.mean[0];
@@ -1530,7 +1589,7 @@ namespace quantModeling::gpu
 
                     // The variance around it.
                     margin_square_kernel<<<blocks, kFitThreads>>>(sorted_v.get(), sorted_mv.get(), N,
-                                                                  static_cast<int>(B), mean.view(), square_sums.get());
+                                                                  buckets_of.get(), mean.view(), square_sums.get());
                     detail::check(cudaGetLastError(), "kernel launch");
                     const std::vector<SquareSums> squares = to_host(square_sums.get(), blocks);
                     BucketTable variance_table;
@@ -1540,9 +1599,10 @@ namespace quantModeling::gpu
                     {
                         DateFit &f = fits_of[r];
                         Real total = 0.0;
-                        for (std::size_t b = 0; b < B; ++b)
+                        const int date_buckets = static_cast<int>(date_first[r + 1] - date_first[r]);
+                        for (std::size_t cell = date_first[r]; cell < date_first[r + 1]; ++cell)
                         {
-                            const std::size_t cell = r * B + b;
+                            const std::size_t b = cell - date_first[r];
                             total += squares[cell].total;
                             if (next < on_host.size() && on_host[next].cell == cell)
                             {
@@ -1550,17 +1610,27 @@ namespace quantModeling::gpu
                                 for (std::size_t p = 0; p < h.move.size(); ++p)
                                 {
                                     const Real e = h.move[p] - bucketed_value(bucket_view(mean_table),
-                                                                              static_cast<int>(r * B),
-                                                                              static_cast<int>(B), h.value[p]);
+                                                                              static_cast<int>(date_first[r]),
+                                                                              date_buckets, h.value[p]);
                                     h.move[p] = e * e;
                                 }
                                 f.variance[b] = h.design->solve(h.move.data()).beta;
                             }
                             else if (lagged[r0 + r] >= 0)
-                                solve_polynomial(moves[cell].power, squares[cell].square, plan.degree[b],
+                                solve_polynomial(moves[cell].power, squares[cell].square, cells_of[cell].degree,
                                                  f.variance[b].data());
                         }
                         f.average = total / static_cast<Real>(N);
+                        // No variance where the moves are all drift (#899).
+                        for (std::size_t cell = date_first[r]; cell < date_first[r + 1]; ++cell)
+                            if (nothing[r] < f.average &&
+                                squares[cell].total <
+                                    nothing[r] * static_cast<Real>(cells_of[cell].last - cells_of[cell].first))
+                            {
+                                std::vector<Real> &beta = f.variance[cell - date_first[r]];
+                                std::fill(beta.begin(), beta.end(), 0.0);
+                                beta[0] = nothing[r];
+                            }
                         averages.push_back(f.average);
                         append_polynomials(variance_table, f, f.variance);
                     }
@@ -1571,17 +1641,17 @@ namespace quantModeling::gpu
                         const DeviceBuckets variance(variance_table);
                         const DeviceArray<Real> average(averages);
                         margin_noise_kernel<<<blocks, kFitThreads>>>(
-                            sorted_v.get(), sorted_mv.get(), index.get(), weight.get(), N, static_cast<int>(B),
+                            sorted_v.get(), sorted_mv.get(), index.get(), weight.get(), N, buckets_of.get(),
                             mean.view(), variance.view(), average.get(), fit.quantile, noise_sums.get());
                         detail::check(cudaGetLastError(), "kernel launch");
                         const std::vector<NoiseSums> noise = to_host(noise_sums.get(), blocks);
                         for (std::size_t r = 0; r < q; ++r)
                         {
                             DateFit &f = fits_of[r];
-                            for (std::size_t b = 0; b < B; ++b)
+                            for (std::size_t cell = date_first[r]; cell < date_first[r + 1]; ++cell)
                             {
-                                const NoiseSums &x = noise[r * B + b];
-                                const int terms = plan.degree[b] + 1;
+                                const NoiseSums &x = noise[cell];
+                                const int terms = cells_of[cell].degree + 1;
                                 Real S[kMarginFitTerms * kMarginFitTerms], E[kMarginFitTerms * kMarginFitTerms];
                                 for (int i = 0; i < terms; ++i)
                                     for (int j = 0; j < terms; ++j)
@@ -1654,14 +1724,13 @@ namespace quantModeling::gpu
             }
             const std::size_t m = date.size(), K = netting.trades.size(),
                               subsets = 1 + (netting.contributions ? 2 * K : 0);
-            const BucketPlan plan = bucket_plan(static_cast<std::size_t>(req.paths), 1, fit.regression);
             FittedMargins fits;
             fits.dates.resize(subsets * m);
             fits.today_squares.assign(subsets, 0.0);
             fits.discount.assign(m, 0.0);
             share_blocks(req.devices, m,
                          [&](int device, uint64_t first, uint64_t last)
-                         { fit_margin_dates(device, req, netting, date, lagged, longest_from_today, plan,
+                         { fit_margin_dates(device, req, netting, date, lagged, longest_from_today,
                                             static_cast<std::size_t>(first), static_cast<std::size_t>(last), fits); });
 
             MarginTables out;

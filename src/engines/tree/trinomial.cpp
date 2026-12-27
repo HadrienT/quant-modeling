@@ -141,21 +141,34 @@ namespace quantModeling
 
         // Vega and rho: central differences, each bump on its own tree, as on
         // the binomial tree (vol 1 point, rate 10 bp). The drift per step can
-        // leave a bumped lattice without probabilities: the difference is
-        // one-sided when that happens to one of the two, the greek unset when
-        // it happens to both. The price is not refused for a greek's sake.
-        const auto slope = [&](Real d_rate, Real d_vol) -> std::optional<Real>
+        // leave a bumped lattice without probabilities; the price is not
+        // refused for a greek's sake.
+        const auto exists = [&](Real d_rate, Real d_vol)
+        { return Branches(r + d_rate, q, sigma + d_vol, dt).valid(); };
+
+        // The vega is then one-sided, and unset when both lattices are
+        // missing. Its bump is on the vol's own scale, and a smaller one would
+        // show the nodes moving against the strike.
+        const Real hv = std::min(0.01, 0.5 * sigma);
+        const bool up = exists(0.0, hv), down = exists(0.0, -hv);
+        if (up || down)
         {
-            const bool up = Branches(r + d_rate, q, sigma + d_vol, dt).valid();
-            const bool down = Branches(r - d_rate, q, sigma - d_vol, dt).valid();
-            if (!up && !down)
-                return std::nullopt;
-            const Real v_up = up ? price(r + d_rate, sigma + d_vol, T, steps_).price : v0;
-            const Real v_down = down ? price(r - d_rate, sigma - d_vol, T, steps_).price : v0;
-            return opt.notional * (v_up - v_down) / ((up && down ? 2.0 : 1.0) * (d_rate + d_vol));
-        };
-        out.greeks.vega = slope(0.0, std::min(0.01, 0.5 * sigma));
-        out.greeks.rho = slope(1e-3, 0.0);
+            const Real v_up = up ? price(r, sigma + hv, T, steps_).price : v0;
+            const Real v_down = down ? price(r, sigma - hv, T, steps_).price : v0;
+            out.greeks.vega = opt.notional * (v_up - v_down) / ((up && down ? 2.0 : 1.0) * hv);
+        }
+
+        // The rate's bump can be far wider than the price's own scale there,
+        // and one side far off (rho 3.9 for 49, #874). The rate does not move
+        // the nodes, so the bump is halved until both lattices exist; it is
+        // unset for a lattice on the very edge.
+        Real hr = 1e-3;
+        while (hr > 1e-9 && !(exists(hr, 0.0) && exists(-hr, 0.0)))
+            hr *= 0.5;
+        if (hr > 1e-9)
+            out.greeks.rho = opt.notional *
+                             (price(r + hr, sigma, T, steps_).price - price(r - hr, sigma, T, steps_).price) /
+                             (2.0 * hr);
 
         // Theta: the same tree one step shorter (same dt).
         if (steps_ > 1)

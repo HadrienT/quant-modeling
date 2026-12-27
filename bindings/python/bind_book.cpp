@@ -5,7 +5,9 @@
 
 #include "common.hpp"
 
+#include "quantModeling/market/smile_factors.hpp"
 #include "quantModeling/pricers/book_valuation.hpp"
+#include "quantModeling/pricers/pnl_explain.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -140,7 +142,8 @@ namespace
         return !get(m, "rate").is_none() || !get(m, "rate_curve").is_none();
     }
 
-    bk::Request parse(const py::dict &req, double &t0)
+    /// `shocks`: the caller uses the grid, so strict mode requires it.
+    bk::Request parse(const py::dict &req, double &t0, bool shocks = true)
     {
         bk::Request r;
         const py::object strict_flag = get(req, "strict");
@@ -245,9 +248,9 @@ namespace
             r.positions.push_back(std::move(pos));
         }
 
-        require(strict, get(req, "grid"), "grid");
+        require(strict && shocks, get(req, "grid"), "grid");
         const py::dict grid = as_dict(get(req, "grid"), "grid");
-        if (strict)
+        if (strict && shocks)
         {
             require(strict, get(grid, "spot_shocks"), "grid spot_shocks");
             require(strict, get(grid, "vol_shocks"), "grid vol_shocks");
@@ -431,6 +434,130 @@ namespace
         out["replay_check"] = check;
         return out;
     }
+
+    // ── P&L explain (blueprint/wp/40-exotic-desk.md) ─────────────────────
+
+    quantModeling::SmileFactorCurve read_factors(const py::handle &h, double t0, const std::string &who)
+    {
+        const py::dict d = as_dict(h, who);
+        quantModeling::SmileFactorCurve c;
+        const py::object expiries = get(d, "expiries");
+        if (expiries.is_none())
+            bad(who + " expiries is missing");
+        for (const auto &t : expiries)
+            c.expiries.push_back(time_of(t, t0, who + " expiry"));
+        const std::vector<Real> level = nums(get(d, "level"), who + " level"), skew = nums(get(d, "skew"), who + " skew"),
+                                curvature = nums(get(d, "curvature"), who + " curvature");
+        if (level.size() != c.expiries.size() || skew.size() != level.size() || curvature.size() != level.size())
+            bad(who + " needs one level, skew and curvature per expiry");
+        for (std::size_t i = 0; i < level.size(); ++i)
+            c.factors.push_back({level[i], skew[i], curvature[i]});
+        return c;
+    }
+
+    py::dict smile_factor_curve_py(const py::iterable &slices, const std::vector<double> &pillars)
+    {
+        quantModeling::SmileFactorCurve c;
+        for (const auto &h : slices)
+        {
+            const py::dict s = as_dict(h, "slice");
+            const Real t = num(get(s, "expiry"), "slice expiry");
+            c.expiries.push_back(t);
+            c.factors.push_back(quantModeling::fit_smile_factors(nums(get(s, "strikes"), "slice strike"),
+                                                                 nums(get(s, "vols"), "slice vol"),
+                                                                 num(get(s, "forward"), "slice forward"), t));
+        }
+        c.check();
+        if (!pillars.empty())
+            c = c.on(pillars);
+        std::vector<Real> level, skew, curvature;
+        for (const quantModeling::SmileFactors &f : c.factors)
+        {
+            level.push_back(f.level);
+            skew.push_back(f.skew);
+            curvature.push_back(f.curvature);
+        }
+        py::dict out;
+        out["expiries"] = c.expiries;
+        out["level"] = level;
+        out["skew"] = skew;
+        out["curvature"] = curvature;
+        return out;
+    }
+
+    py::dict explain_dict(const bk::PnlExplain &p)
+    {
+        py::dict terms;
+        terms["theta"] = p.terms.theta;
+        terms["delta"] = p.terms.delta;
+        terms["gamma"] = p.terms.gamma;
+        terms["vega_roll"] = p.terms.vega_roll;
+        terms["vega_level"] = p.terms.vega_level;
+        terms["vega_skew"] = p.terms.vega_skew;
+        terms["vega_curvature"] = p.terms.vega_curvature;
+        terms["vanna"] = p.terms.vanna;
+        terms["volga"] = p.terms.volga;
+        terms["rate"] = p.terms.rate;
+        terms["dividend"] = p.terms.dividend;
+        py::dict o;
+        o["value_open"] = p.value_open;
+        o["value_close"] = p.value_close;
+        o["actual"] = p.actual;
+        o["terms"] = terms;
+        o["explained"] = p.explained;
+        o["unexplained"] = p.unexplained;
+        o["unexplained_marks"] = p.unexplained_marks;
+        return o;
+    }
+
+    py::dict explain_book_py(const py::dict &request)
+    {
+        bk::ExplainRequest r;
+        double t0 = 0.0, t1 = 0.0;
+        r.open = parse(as_dict(get(request, "open"), "open"), t0, false);
+        r.close = parse(as_dict(get(request, "close"), "close"), t1, false);
+        r.elapsed = bk::year_fraction(t0, t1);
+        for (const auto &[k, v] : as_dict(get(request, "vol_factors"), "vol_factors"))
+        {
+            const std::string key = py::str(k).cast<std::string>();
+            const py::dict d = as_dict(v, "vol_factors " + key);
+            r.open_factors[key] = read_factors(get(d, "open"), t0, "vol_factors " + key + " open");
+            r.close_factors[key] = read_factors(get(d, "close"), t1, "vol_factors " + key + " close");
+        }
+        bk::ExplainResult res;
+        {
+            py::gil_scoped_release release;
+            res = bk::explain_pnl(r);
+        }
+        py::dict positions;
+        for (const bk::PositionExplain &p : res.positions)
+        {
+            py::dict o = explain_dict(p.pnl);
+            o["underlying"] = p.underlying;
+            o["vol_open"] = p.vol_open;
+            o["vol_close"] = p.vol_close;
+            o["factor_vol_move"] = p.factor_vol_move;
+            positions[py::str(p.key)] = o;
+        }
+        py::dict underlyings;
+        for (const bk::UnderlyingExplain &u : res.underlyings)
+        {
+            py::dict o = explain_dict(u.pnl);
+            o["spot_move"] = u.spot_move;
+            o["dividends_paid"] = u.dividends_paid;
+            underlyings[py::str(u.key)] = o;
+        }
+        py::dict build;
+        build["build_sha"] = std::string(QM_BUILD_SHA);
+        build["library"] = "quantmodeling";
+        py::dict out;
+        out["elapsed"] = r.elapsed;
+        out["positions"] = positions;
+        out["underlyings"] = underlyings;
+        out["total"] = explain_dict(res.total);
+        out["build_info"] = build;
+        return out;
+    }
 } // namespace
 
 void register_book(py::module_ &m)
@@ -442,4 +569,16 @@ void register_book(py::module_ &m)
     m.def("replay_book", &replay_book_py, py::arg("record"),
           "Re-run the 'replay' record of a value_book answer: the same numbers bit for bit on the same build; "
           "'replay_check' says whether the build and the request's digest match.");
+    m.def("smile_factor_curve", &smile_factor_curve_py, py::arg("slices"),
+          py::arg("pillars") = std::vector<double>{},
+          "A vol surface reduced to a level, a skew and a curvature per maturity (blueprint/wp/40-exotic-desk.md): "
+          "slices [{expiry (years), forward, strikes, vols}], each fitted by least squares with "
+          "vol = level + skew x + curvature x^2, x = ln(K / F) / sqrt(T), then read at the `pillars` (years; none: "
+          "the slices' own expiries). Returns {expiries, level, skew, curvature}, as explain_book takes them.");
+    m.def("explain_book", &explain_book_py, py::arg("request"),
+          "The P&L of a book held still from one close to the next, explained by the sensitivities of the first and "
+          "the moves of the risk factors (blueprint/wp/40-exotic-desk.md). request: 'open' and 'close', two value_book "
+          "requests on the same positions, and 'vol_factors' {underlying: {open, close}}, each as smile_factor_curve "
+          "returns it, on the same pillars. Returns, per position, per underlying and in total, the actual P&L, its "
+          "terms, their sum and what is left unexplained.");
 }

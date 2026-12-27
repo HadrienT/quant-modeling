@@ -1,6 +1,7 @@
 #ifndef ENGINE_ANALYTIC_HULL_WHITE_SWAPTION_HPP
 #define ENGINE_ANALYTIC_HULL_WHITE_SWAPTION_HPP
 
+#include "quantModeling/engines/analytic/swap.hpp"
 #include "quantModeling/engines/base.hpp"
 #include "quantModeling/instruments/rates/swap.hpp"
 #include "quantModeling/models/rates/hull_white_curve.hpp"
@@ -11,25 +12,7 @@
 namespace quantModeling
 {
 
-    /// A cash amount at `time`, valued at an earlier date t as
-    /// amount · P(t, time).
-    struct BondCashflow
-    {
-        Time time;
-        Real amount;
-    };
-
-    /**
-     * @brief The coupons of `swap` starting on or after `exercise`, as a
-     *        linear combination of zero-coupon bonds seen from `exercise`:
-     *        value at `exercise` = Σ amount_k P(exercise, time_k | x).
-     *
-     * Fixed coupon: ∓ K δ N at its payment. Floating coupon on [s, e]:
-     * ± N (β P(·, s) − P(·, e)) plus the spread ± N m τ P(·, e), with the
-     * model's deterministic basis β (HullWhiteCurveModel). Signs are the
-     * swap's side (+ floating for a payer). Floating coupons must pay on
-     * their period end (no payment-delay convexity in this model).
-     */
+    /// swap_as_bonds (engines/analytic/swap.hpp) on the model's curves.
     std::vector<BondCashflow> swap_as_bonds(const InterestRateSwap &swap, Time exercise,
                                             const HullWhiteCurveModel &model);
 

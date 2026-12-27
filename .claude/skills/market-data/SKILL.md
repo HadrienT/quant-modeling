@@ -10,7 +10,8 @@ description: Use when a quant-modeling change reads market data (prices, option 
 Everything is read from **the Postgres database fed by `~/data-ingest`**:
 prices, option chains, dividend yields, FRED curves, ICE BofA credit spreads,
 XBRL facts from S&P 500 10-Ks / 10-Qs, traded swaps and swaptions published by
-DTCC (SOFR, €STR, Euribor), traded FX options published by DTCC, historical
+DTCC (SOFR, €STR, Euribor), traded FX options and single-name CDS published by
+DTCC (CDS: read by `api/app/issuer_credit.py` only, no page uses it), historical
 default rates by rating published by ESMA; for the backtest page, Kenneth
 French's daily factors (`factors.french_daily`, every vintage kept: read the
 first one) and the per-filing items of the 10-Ks / 10-Qs (`fundamentals.items`,

@@ -80,6 +80,9 @@ namespace
                              bool girr_vega_delta_correlation)
     {
         frtb::RuleSet r = frtb::rule_set(name);
+        if (!girr_vega_delta_correlation && r.vega.girr_delta_correlation_prescribed)
+            throw qm_::InvalidInput("FRTB: the text of the rule set " + name +
+                                    " applies the delta correlation to the vegas of inflation and of the basis");
         r.vega.girr_delta_correlation = girr_vega_delta_correlation;
         if (bands)
         {
@@ -186,7 +189,12 @@ namespace
             {"NON_SENIOR", frtb::Seniority::NonSenior},
             {"EQUITY", frtb::Seniority::Equity},
         };
-        check_keys(d, {"obligor", "bucket", "quality", "zero_weight", "seniority", "instrument", "value", "notional",
+        static const std::map<std::string, frtb::IssuerClass> issuers{
+            {"", frtb::IssuerClass::Ordinary},
+            {"US_PSE", frtb::IssuerClass::UsPse},
+            {"GSE_GUARANTEED", frtb::IssuerClass::GseGuaranteed},
+        };
+        check_keys(d, {"obligor", "bucket", "quality", "zero_weight", "seniority", "issuer_class", "instrument", "value", "notional",
                        "value_at_zero", "value_at_recovery", "maturity", "hedged_maturity"});
         constexpr qm_::Real absent = frtb::DefaultExposure::absent;
         frtb::DefaultExposure x;
@@ -195,6 +203,7 @@ namespace
         x.quality = text(need(d, "quality"));
         x.zero_weight = optional<bool>(d, "zero_weight", false);
         x.seniority = from_name(ranks, text(need(d, "seniority")), "seniority");
+        x.issuer = from_name(issuers, optional<std::string>(d, "issuer_class", ""), "issuer class");
         x.instrument = from_name(kinds, text(need(d, "instrument")), "instrument");
         x.value = py::cast<qm_::Real>(need(d, "value"));
         x.notional = optional<qm_::Real>(d, "notional", absent);
@@ -217,6 +226,8 @@ namespace
         py::dict out, buckets;
         for (frtb::DefaultBucket b : frtb::default_buckets)
         {
+            if (!r.default_risk.risk_weights.contains(b))
+                continue;
             const frtb::DefaultBucketCharge &c = charge.of(b);
             py::dict one;
             one["net_long"] = c.net_long;
@@ -240,10 +251,10 @@ namespace
         std::vector<frtb::ResidualInstrument> x;
         for (const py::dict &d : instruments)
         {
-            check_keys(d, {"notional", "risks", "listed", "clearable", "back_to_back"});
+            check_keys(d, {"notional", "risks", "listed", "clearable", "back_to_back", "simple_option"});
             x.push_back({py::cast<qm_::Real>(need(d, "notional")), py::cast<std::vector<std::string>>(need(d, "risks")),
                          optional<bool>(d, "listed", false), optional<bool>(d, "clearable", false),
-                         optional<bool>(d, "back_to_back", false)});
+                         optional<bool>(d, "back_to_back", false), optional<bool>(d, "simple_option", false)});
         }
         return frtb::residual_risk_add_on(frtb::rule_set(rules), x);
     }
@@ -253,28 +264,36 @@ void register_frtb(py::module_ &m)
 {
     m.def("frtb_default_risk_charge", &frtb_default_risk_charge, py::arg("exposures"), py::kw_only(), py::arg("rules"),
           py::arg("shares_at_three_months") = false, py::arg("equity_derivatives_at_three_months") = false,
-          "Default risk charge of non-securitisations (MAR22.9 to 22.26; CRR Art. 325v to 325y).\n\n"
+          "Default risk charge of non-securitisations (MAR22.9 to 22.26; CRR and UK Art. 325v to 325y; US section "
+          ".210(b)).\n\n"
           "exposures: dicts with obligor, bucket (CORPORATE, SOVEREIGN, LOCAL_GOVERNMENT), quality (AAA to CCC under "
-          "BASEL, CQS1 to CQS6 under EU and EU_RELIEF, UNRATED, DEFAULTED), zero_weight, seniority (COVERED, SENIOR, "
-          "NON_SENIOR, EQUITY), instrument, value (market value, signed), maturity (years, none for a share), and:\n"
+          "BASEL and UK, CQS1 to CQS6 under EU and EU_RELIEF, UNRATED, DEFAULTED), zero_weight, seniority (COVERED, "
+          "SENIOR, NON_SENIOR, EQUITY), instrument, value (market value, signed), maturity (years, none for a share), and:\n"
           "- BOND: notional, the face value; CDS: notional, positive when protection is sold;\n"
-          "- EQUITY: nothing else; hedged_maturity under EU_RELIEF (Art. 495q(a));\n"
+          "- EQUITY: nothing else; hedged_maturity under EU_RELIEF (Art. 495q(a)) and US;\n"
           "- EQUITY_DERIVATIVE, UNLINKED: value_at_zero, the value after the default;\n"
           "- DEBT_DERIVATIVE: value_at_zero and value_at_recovery, the values if the debt recovers 0 and 1 - LGD.\n"
+          "Under US, the buckets are CORPORATE, SOVEREIGN (not the United States, which is out of the charge), PSE_GSE "
+          "and DEFAULTED, the qualities INVESTMENT_GRADE, SPECULATIVE, SUB_SPECULATIVE, and DEFAULTED in the bucket of "
+          "that name only; issuer_class (US_PSE, GSE_GUARANTEED) sets the loss of senior debt of PSE_GSE; the shares and subordinated debt "
+          "of a GSE are CORPORATE; a BOND may have the "
+          "hedged_maturity of a derivative it can be delivered into; zero_weight is for sovereigns.\n"
+          "equity_derivatives_at_three_months: EU_RELIEF and UK.\n"
           "gross in the result: jump-to-default of each exposure before the maturity scaling, a loss positive.\n"
           "Securitisations are refused; an index or a fund enters by its constituents.");
     m.def("frtb_residual_risk_add_on", &frtb_residual_risk_add_on, py::arg("instruments"), py::kw_only(),
           py::arg("rules"),
-          "Residual risk add-on (MAR23; CRR Art. 325u, Delegated Regulation (EU) 2022/2328).\n\n"
+          "Residual risk add-on (MAR23; CRR Art. 325u, Delegated Regulation (EU) 2022/2328; UK Art. 325u; US section "
+          ".211).\n\n"
           "instruments: dicts with notional (gross, positive), risks (LONGEVITY, WEATHER, NATURAL_DISASTER, "
           "FUTURE_REALISED_VOLATILITY, OTHER_EXOTIC; PATH_DEPENDENT, DISCONTINUOUS, FORWARD_START, COMPOUND, "
           "HOLDER_MODIFIES_TERMS, BERMUDAN, QUANTO, MULTI_UNDERLYING, SAME_CURRENCY_CMS_SPREAD, BEHAVIOURAL, "
-          "CORRELATION_TRADING), listed, clearable, back_to_back.");
+          "CORRELATION_TRADING), listed, clearable, back_to_back, and under US simple_option (section .211(b)(1)(iii)).");
     m.def("frtb_sbm_capital", &frtb_sbm_capital, py::arg("sensitivities"), py::arg("curvature") = py::list(),
           py::kw_only(), py::arg("rules"), py::arg("reporting_currency"), py::arg("erm2_bands") = py::none(),
           py::arg("girr_vega_delta_correlation") = true,
-          "Sensitivities-based requirement of the FRTB standardised approach (MAR21; CRR Art. 325d to 325ay) from "
-          "given sensitivities.\n\n"
+          "Sensitivities-based requirement of the FRTB standardised approach (MAR21; CRR and UK Art. 325d to 325ay; US "
+          "sections .206 to .209) from given sensitivities.\n\n"
           "sensitivities: dicts with risk_class (GIRR, CSR_NON_SEC, EQUITY, COMMODITY, FX), measure (DELTA, VEGA), "
           "bucket, factor (YIELD, INFLATION, XCCY, BOND, CDS, SPOT, REPO), name, tenor, underlying_tenor, location, "
           "best_quality_covered_bond, amount. A field without a meaning for the class is refused.\n"
@@ -283,14 +302,16 @@ void register_frtb(py::module_ &m)
           "- DELTA of equity SPOT, COMMODITY and FX: change of value for 1 % divided by 0.01;\n"
           "- VEGA: vega times the implied volatility.\n"
           "curvature: dicts with risk_class, bucket, name, up, down (CVR+ and CVR-, a loss positive), "
-          "fx_without_reporting_currency.\n"
-          "rules: BASEL, EU, or EU_RELIEF (Delegated Regulation (EU) 2026/1221, from 2027-01-01 to 2029-12-31; the "
+          "fx_without_reporting_currency. Under US, the name of a GIRR exposure is its curve, or absent for every "
+          "exposure of the currency when the bank elected one curve per currency.\n"
+          "rules: BASEL, EU, UK (PRA2026/1, from 2027-01-01), US (final rule of 10 December 2026, from 2028-01-01) or "
+          "EU_RELIEF (Delegated Regulation (EU) 2026/1221, from 2027-01-01 to 2029-12-31; the "
           "function takes no date and returns applies_from and applies_to). Neither the rules nor the reporting "
-          "currency has a default: the CRR numbers the credit buckets otherwise than Basel. erm2_bands replaces the "
+          "currency has a default: the CRR and the US number the credit buckets otherwise than Basel. erm2_bands replaces the "
           "EU's ERM II currencies and fluctuation bands.\n"
           "girr_vega_delta_correlation: multiplies the correlation of an inflation or basis vega with another GIRR "
           "vega by their delta correlation (40 %, 0 %), as most banks do; False is the letter of MAR21.93, the option "
-          "maturities alone (WP 37, reading 3).\n\n"
+          "maturities alone (WP 37, reading 3), refused under US, whose text applies the correlation.\n\n"
           "In each charge, floored says that the sum over the buckets was negative and taken as 0.\n"
           "Securitisations are not covered; the default risk charge and the residual risk add-on are "
           "frtb_default_risk_charge and frtb_residual_risk_add_on.");

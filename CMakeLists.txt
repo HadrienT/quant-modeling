@@ -106,6 +106,13 @@ target_sources(quantModeling
         src/market/multi_curve_bootstrap.cpp
         src/engines/analytic/swap.cpp
         src/models/rates/hull_white_curve.cpp
+        src/models/rates/cheyette.cpp
+        src/models/rates/cheyette_sim_model.cpp
+        src/models/rates/cheyette_sv.cpp
+        src/models/rates/cheyette_sv_sim_model.cpp
+        src/engines/analytic/cheyette_sv_swaption.cpp
+        src/market/cheyette_sv_calibration.cpp
+        src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
         src/models/rates/multi_asset_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
@@ -160,6 +167,7 @@ target_sources(quantModeling
         src/market/sabr_calibration.cpp
         src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
+        src/market/smile_factors.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
@@ -207,6 +215,7 @@ target_sources(quantModeling
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
         src/pricers/book_valuation.cpp
+        src/pricers/pnl_explain.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_vanilla.cpp
@@ -437,6 +446,10 @@ if(QM_BUILD_CLI)
   # Heston and SLV on a frozen market, CPU.
   add_executable(qm_smoothing_width_sv_bench benchmarks/smoothing_width_sv.cpp)
   target_link_libraries(qm_smoothing_width_sv_bench PRIVATE quantModeling)
+  # Issue #908: SLV's risks to the variance parameters, bumped by Euler and by
+  # QE, against a finite-difference reference, CPU.
+  add_executable(qm_slv_variance_risks_bench benchmarks/slv_variance_risks.cpp)
+  target_link_libraries(qm_slv_variance_risks_bench PRIVATE quantModeling)
   # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
   # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
@@ -527,6 +540,7 @@ if(QM_BUILD_TESTS)
     tests/testRoughBergomiSimModel.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
+    tests/testThreadLocale.cpp
     tests/testRNGSkipTo.cpp
     tests/testParallelAAD.cpp
     tests/testScriptAnalysis.cpp
@@ -598,6 +612,7 @@ if(QM_BUILD_TESTS)
     tests/testPDEBarrier.cpp
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
+    tests/testPnlExplain.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
@@ -647,6 +662,8 @@ if(QM_BUILD_TESTS)
     tests/testLsm.cpp
     tests/testBlockedRegression.cpp
     tests/testHybrid.cpp
+    tests/testCheyette.cpp
+    tests/testCheyetteSv.cpp
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp
@@ -768,6 +785,7 @@ if(QM_BUILD_TESTS)
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
       QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
+      QM_SLV_MARKET="${PROJECT_SOURCE_DIR}/benchmarks/data/slv_spy_2026-12-04.txt"
     )
     target_compile_options(quantModeling_gpu_tests PRIVATE
       $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>

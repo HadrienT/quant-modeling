@@ -38,6 +38,7 @@
 
 #include "../ir_fixtures.hpp"
 #include "../support/cpu_gpu_tolerance.hpp"
+#include "../support/spy_slv.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -826,6 +827,47 @@ namespace quantModeling
         std::printf("SLV adjoints capped at 128 registers (no knock-out): %d:%s\n", capped, capped_names.c_str());
         EXPECT_GT(compared, 40);
         EXPECT_LE(capped, 21) << "a library script without a knock-out passes 128 registers:" << capped_names;
+    }
+
+    // Issue #894: SPY's market, far below Feller. The two machines' paths part
+    // there (testScriptIrAd.cpp, OneUlpMovesSlvsDeltaBelowFellerOnly), so the
+    // risks agree to a share of their error; at Feller's limit, on the same
+    // leverage, to 1e-8 of the largest as in SlvRisksMatchTheTape.
+    TEST_F(GpuRisksTest, SlvRisksOnSpysMarketMatchTheTape)
+    {
+        const spy_test::SpySlv spy(QM_SLV_MARKET);
+        const ScriptedProduct<Real> product = spy.autocall<Real>();
+        const ScriptedProduct<aad::Number> tape_product = spy.autocall<aad::Number>();
+        constexpr std::size_t paths = 8192;
+        const auto on_gpu = [&](const HestonParams &h)
+        {
+            std::string why;
+            auto m = spy.model<Real>(h);
+            const auto r = simulate_script_aad_gpu(product, *m, paths, kSeed, why);
+            EXPECT_TRUE(r.has_value()) << why;
+            return r.value_or(AADSimulResults{});
+        };
+        const auto on_tape = [&](const HestonParams &h)
+        {
+            auto m = spy.model<aad::Number>(h);
+            return simulate_aad(tape_product, *m, paths, kSeed, first_aad_payoff, RngKind::Philox);
+        };
+
+        const HestonParams fit = spy.market.heston, feller = spy.at_feller();
+        const AADSimulResults gpu = on_gpu(fit), ulp = on_gpu(spy_test::SpySlv::one_ulp_up(fit)), cpu = on_tape(fit);
+        ASSERT_FALSE(gpu.risks.empty());
+        ASSERT_FALSE(ulp.risks.empty());
+        std::printf("SPY, Philox, %zu paths: price %.17g (CPU %.17g); delta %.10g, CPU %.10g, GPU one ulp up on theta "
+                    "%.10g, error %.2g\n",
+                    paths, gpu.price, cpu.price, gpu.risks[0], cpu.risks[0], ulp.risks[0], cpu.risk_std_errors[0]);
+        EXPECT_NEAR(gpu.price, cpu.price, 0.1 * cpu.price_std_error);
+        EXPECT_NEAR(gpu.risks[0], cpu.risks[0], 0.1 * cpu.risk_std_errors[0]);
+        EXPECT_NEAR(ulp.risks[0], gpu.risks[0], 0.1 * cpu.risk_std_errors[0]);
+
+        const AADSimulResults a = on_gpu(feller), b = on_tape(feller);
+        ASSERT_FALSE(a.risks.empty());
+        EXPECT_NEAR(a.price, b.price, 1e-9 * b.price);
+        expect_same_risks(a, b, 1e-8, "SPY's leverage at Feller's limit");
     }
 
     // The entry capped at 128 registers (issue #361), taken on purpose: the
