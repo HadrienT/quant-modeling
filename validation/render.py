@@ -22,7 +22,11 @@ from typing import Any, Dict
 
 HERE = Path(__file__).resolve().parent
 DOCS = HERE.parent / "docs/validation"
-FILES = {"autocall_slv": "autocall-slv.md"}
+#: Every folder that holds a document.md: folder name -> document name.
+FILES = {
+    p.parent.name: p.parent.name.replace("_", "-") + ".md"
+    for p in sorted(HERE.glob("*/document.md"))
+}
 FIELD = re.compile(r"\{\{\s*(.+?)\s*\}\}")
 
 

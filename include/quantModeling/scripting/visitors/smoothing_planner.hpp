@@ -6,9 +6,11 @@
 #include "quantModeling/scripting/event.hpp"
 #include "quantModeling/scripting/node.hpp"
 #include "quantModeling/scripting/visitor.hpp"
+#include "quantModeling/scripting/visitors/knock_outs.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -22,7 +24,8 @@
  * The events to simulate are read once in order, each variable holding what
  * is known of it: a number known today, an affine function of one event's
  * spot, a step function (it only changes where a level already recorded is
- * crossed), or any other smooth function of the path. A comparison, min, max
+ * crossed), an affine function of one event's spot whose coefficients are step
+ * functions, or any other smooth function of the path. A comparison, min, max
  * or abs of an affine function of a spot records that function's root as a
  * level; on a number or a step function it records nothing; on anything else
  * -- a running maximum, an average, a level on a fixing still to come -- its
@@ -45,15 +48,29 @@ namespace quantModeling::scripting
 
         /// `baseline`: the variables after the historical fixings (empty
         /// without any). The knock-outs' levels are resolved already.
+        /// `max_roots`: beyond, the script is refused.
         static SmoothingPlan plan(const std::vector<Event> &future, const std::vector<double> &baseline,
-                                  std::size_t n_vars)
+                                  std::size_t n_vars, std::size_t max_roots = kMaxRoots)
         {
             SmoothingPlanner p(baseline, n_vars);
+            p.max_roots_ = max_roots;
+            std::vector<std::size_t> active;
             for (p.event_ = 0; p.event_ < future.size(); ++p.event_)
+            {
+                bool more_than_knock_outs = false;
                 for (const ExprTree &statement : future[p.event_].statements)
                     if (statement)
+                    {
                         statement->accept(p);
-            return p.finish();
+                        more_than_knock_outs =
+                            more_than_knock_outs || knock_out_detail::statement_weight(statement) == nullptr;
+                    }
+                if (more_than_knock_outs)
+                    active.push_back(p.event_);
+            }
+            SmoothingPlan out = p.finish();
+            out.active_events = std::move(active);
+            return out;
         }
 
         void visit(const NodeConst &n) override { value_ = number(n.value); }
@@ -70,8 +87,12 @@ namespace quantModeling::scripting
             one_asset(n.index);
             value_ = {Kind::Affine, 0.0, 1.0, event_};
         }
-        void visit(const NodeDf &) override { value_ = smooth(); }
-        void visit(const NodeFwd &) override { value_ = smooth(); }
+        // The models that smooth have deterministic rates and carry: a
+        // discount factor does not move with the path, a forward is its
+        // date's spot times a number.
+        void visit(const NodeDf &) override { value_ = step(); }
+        void visit(const NodeFwd &) override { value_ = linear(event_); }
+        void visit(const NodeVol &) override { refuse("vol() is a state of the path, with no level known today"); }
         void visit(const NodeStepQuantity &n) override
         {
             one_asset(n.asset);
@@ -94,7 +115,7 @@ namespace quantModeling::scripting
                 strike = k.c0;
             }
             add_threshold(event_, strike);
-            value_ = n.kind == StepQuantity::LastStepDigital ? step() : smooth();
+            value_ = n.kind == StepQuantity::LastStepDigital ? step() : linear(event_);
         }
 
         void visit(const NodeAdd &n) override { value_ = add(eval(*n.arguments[0]), eval(*n.arguments[1]), 1.0); }
@@ -106,14 +127,20 @@ namespace quantModeling::scripting
                 value_ = scaled(b, a.c0);
             else if (b.kind == Kind::Number && a.kind == Kind::Affine)
                 value_ = scaled(a, b.c0);
+            else if (a.is_linear() && b.is_step())
+                value_ = linear(a.event);
+            else if (b.is_linear() && a.is_step())
+                value_ = linear(b.event);
             else
                 value_ = combine(a, b, a.c0 * b.c0);
         }
         void visit(const NodeDiv &n) override
         {
             const Value a = eval(*n.arguments[0]), b = eval(*n.arguments[1]);
-            value_ = b.kind == Kind::Number && a.kind == Kind::Affine ? scaled(a, 1.0 / b.c0)
-                                                                      : combine(a, b, a.c0 / b.c0);
+            if (b.kind == Kind::Number && a.kind == Kind::Affine)
+                value_ = scaled(a, 1.0 / b.c0);
+            else
+                value_ = a.is_linear() && b.is_step() ? linear(a.event) : combine(a, b, a.c0 / b.c0);
         }
         void visit(const NodePow &n) override
         {
@@ -126,19 +153,19 @@ namespace quantModeling::scripting
         {
             const Value a = eval(*n.arguments[0]), b = eval(*n.arguments[1]);
             corner(a, b, "min()");
-            value_ = combine(a, b, std::min(a.c0, b.c0));
+            value_ = either(a, b, std::min(a.c0, b.c0));
         }
         void visit(const NodeMax &n) override
         {
             const Value a = eval(*n.arguments[0]), b = eval(*n.arguments[1]);
             corner(a, b, "max()");
-            value_ = combine(a, b, std::max(a.c0, b.c0));
+            value_ = either(a, b, std::max(a.c0, b.c0));
         }
         void visit(const NodeAbs &n) override
         {
             const Value a = eval(*n.arguments[0]);
             corner(a, number(0.0), "abs()");
-            value_ = combine(a, number(0.0), std::fabs(a.c0));
+            value_ = either(a, number(0.0), std::fabs(a.c0));
         }
         void visit(const NodeLog &n) override
         {
@@ -175,7 +202,14 @@ namespace quantModeling::scripting
         void visit(const NodePays &n) override
         {
             const Value v = eval(*n.arguments[0]);
-            constant_payments_ = constant_payments_ && (v.kind == Kind::Number || v.kind == Kind::Step);
+            constant_payments_ = constant_payments_ && v.is_step();
+            if (v.is_linear())
+            {
+                affine_payments_ = affine_payments_ && (!linear_event_ || *linear_event_ == v.event);
+                linear_event_ = v.event;
+            }
+            else
+                affine_payments_ = affine_payments_ && v.is_step();
             payment_events_.insert(event_);
         }
         void visit(const NodeControlPays &) override { refuse("controlPays is a control of the unsmoothed paths"); }
@@ -192,7 +226,7 @@ namespace quantModeling::scripting
             // recorded levels.
             for (std::size_t v = 0; v < vars_.size(); ++v)
                 if (!(vars_[v] == then[v]))
-                    vars_[v] = vars_[v].is_step() && then[v].is_step() ? step() : smooth();
+                    vars_[v] = either(vars_[v], then[v], 0.0, false);
         }
 
       private:
@@ -201,6 +235,7 @@ namespace quantModeling::scripting
             Number, ///< c0, known today
             Affine, ///< c0 + c1 S(event)
             Step,   ///< constant between the recorded levels
+            Linear, ///< a + b S(event), a and b of kind Step
             Smooth, ///< smooth between the recorded levels
         };
         struct Value
@@ -210,6 +245,7 @@ namespace quantModeling::scripting
             std::size_t event = 0;
 
             bool is_step() const { return kind == Kind::Number || kind == Kind::Step; }
+            bool is_linear() const { return kind == Kind::Affine || kind == Kind::Linear; }
             bool operator==(const Value &) const = default;
         };
 
@@ -222,6 +258,7 @@ namespace quantModeling::scripting
 
         static Value number(double x) { return {Kind::Number, x, 0.0, 0}; }
         static Value step() { return {Kind::Step, 0.0, 0.0, 0}; }
+        static Value linear(std::size_t event) { return {Kind::Linear, 0.0, 0.0, event}; }
         static Value smooth() { return {Kind::Smooth, 0.0, 0.0, 0}; }
 
         Value eval(const Node &n)
@@ -244,7 +281,20 @@ namespace quantModeling::scripting
                 return {Kind::Affine, a.c0 + sign * b.c0, sign * b.c1, b.event};
             if (a.kind == Kind::Affine && b.kind == Kind::Affine && a.event == b.event)
                 return {Kind::Affine, a.c0 + sign * b.c0, a.c1 + sign * b.c1, a.event};
-            return combine(a, b, a.c0 + sign * b.c0);
+            if (a.kind == Kind::Number && b.kind == Kind::Number)
+                return number(a.c0 + sign * b.c0);
+            return either(a, b, 0.0, false);
+        }
+        /// What a sum of the two, or one of them chosen at a recorded level,
+        /// is; `if_numbers` when both are known and so is the choice.
+        static Value either(const Value &a, const Value &b, double if_numbers, bool known = true)
+        {
+            if (a.is_step() && b.is_step())
+                return known && a.kind == Kind::Number && b.kind == Kind::Number ? number(if_numbers) : step();
+            const bool linears = (a.is_linear() || a.is_step()) && (b.is_linear() || b.is_step());
+            if (linears && (a.is_step() || b.is_step() || a.event == b.event))
+                return linear(a.is_linear() ? a.event : b.event);
+            return smooth();
         }
         /// Two values no rule keeps affine: `if_numbers` when both are known.
         static Value combine(const Value &a, const Value &b, double if_numbers)
@@ -295,6 +345,8 @@ namespace quantModeling::scripting
         {
             SmoothingPlan out;
             out.constant_between_roots = constant_payments_;
+            out.affine_payments = affine_payments_;
+            out.linear_event = linear_event_.value_or(0);
             std::size_t roots = thresholds_.size(), in_previous = 0;
             if (!knock_outs_.empty())
             {
@@ -319,8 +371,8 @@ namespace quantModeling::scripting
                 }
             }
             out.thresholds = std::move(thresholds_);
-            if (roots > kMaxRoots)
-                refuse(std::to_string(roots) + " roots a path, over the " + std::to_string(kMaxRoots) +
+            if (roots > max_roots_)
+                refuse(std::to_string(roots) + " roots a path, over the " + std::to_string(max_roots_) +
                        " it pays for (a barrier on many dates is one root written knockOutAbove() / "
                        "knockOutBelow())");
             return out;
@@ -338,6 +390,9 @@ namespace quantModeling::scripting
         std::vector<std::pair<SpotThreshold, bool>> knock_outs_; ///< the barrier, whether it knocks out above
         std::set<std::size_t> payment_events_;
         bool constant_payments_ = true;
+        bool affine_payments_ = true;
+        std::optional<std::size_t> linear_event_; ///< the event the affine payments read
+        std::size_t max_roots_ = kMaxRoots;
     };
 
 } // namespace quantModeling::scripting

@@ -263,6 +263,8 @@ namespace quantModeling
         /// empty if it can.
         std::string mlmc_unsuitable(const ScriptedProduct<Real> &product, const ISimulationModel<Real> &model)
         {
+            if (product.preintegration_plan() != nullptr && preintegrates(product, *model.clone()))
+                return "the payoff is preintegrated (#747), on one level";
             if (product.has_exercise())
                 return "early exercise";
             if (product.payoff_labels().size() != 1)
@@ -595,6 +597,8 @@ namespace quantModeling
         std::string gpu_refusal(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model, DeviceModel &dm,
                                 std::vector<std::vector<Time>> &mats)
         {
+            if (preintegrates(product, model))
+                return "the analytic preintegration runs on the CPU only (#747)";
             model.init(product.timeline(), product.defline());
             if (product.has_exercise() && product.ir().empty())
                 return product.ir_refusal().empty() ? "early exercise without a fitted rule" : product.ir_refusal();
@@ -841,6 +845,11 @@ namespace quantModeling
         if (gpu::device_count() == 0)
         {
             why = "this server has no usable CUDA device";
+            return std::nullopt;
+        }
+        if (preintegrates(product, model))
+        {
+            why = "the analytic preintegration runs on the CPU only (#747)";
             return std::nullopt;
         }
         model.init(product.timeline(), product.defline());
