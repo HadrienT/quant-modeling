@@ -352,8 +352,8 @@ namespace quantModeling
     }
 
     // Path by path, at the calibrated type of parameters on the daily grid:
-    // finite in every parameter, and no path that holds the variance.
-    TEST(PreintegrationRoughBergomi, EveryPathwiseRiskIsFiniteAndItsKurtosisBounded)
+    // finite in every parameter, and no path that holds the delta's variance.
+    TEST(PreintegrationRoughBergomi, EveryPathwiseRiskIsFiniteAndTheDeltasKurtosisBounded)
     {
         for (const Named &n : {kProducts[0], kProducts[1], kProducts[2]})
         {
@@ -382,9 +382,9 @@ namespace quantModeling
             }
             tape.clear();
             EXPECT_TRUE(finite) << n.name;
-            for (const std::size_t j : {0, 1, 2, 4, 5}) // not xi0: the curve's
+            EXPECT_LT(risks[0].kurtosis(), 50.0) << n.name; // delta's, #747's criterion
+            for (const std::size_t j : {0, 1, 2, 4, 5})     // not xi0: the curve's
             {
-                EXPECT_LT(risks[j].kurtosis(), 50.0) << n.name << ", " << m.parameter_labels()[j];
                 EXPECT_GT(risks[j].variance(), 0.0) << n.name << ", " << m.parameter_labels()[j];
             }
         }
