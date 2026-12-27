@@ -196,6 +196,52 @@ describe("margin and capital", () => {
 		expect(screen.getByText("Expected initial margin")).toBeInTheDocument();
 		expect(screen.getByText(/without collateral/)).toBeInTheDocument();
 	});
+
+	it("shows the margin received and the margin posted apart when they differ", () => {
+		const im = book.initial_margin!;
+		// The book is long an option: the bank receives more than it posts.
+		expect(im.posted_today).toBeLessThan(im.today);
+		const { container, unmount } = wrap(<MarginCapitalPanel data={book} />);
+		for (const [label, value] of [
+			["Margin received today", im.today],
+			["Margin posted today", im.posted_today],
+		] as const) {
+			expect(container).toHaveTextContent(`${label}${amount(value)}`);
+		}
+		expect(screen.queryByText("Margin today")).not.toBeInTheDocument();
+		// Each curve carries its own amounts: read in the table of the
+		// first chart, the initial margin's.
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Toggle data table" })[0]!,
+		);
+		const [head, ...rows] = screen.getAllByRole("row");
+		const cells = (row: HTMLElement) =>
+			within(row)
+				.getAllByRole(row === head ? "columnheader" : "cell")
+				.map((c) => c.textContent?.replace(/[^\w]/g, ""));
+		expect(cells(head!)).toEqual(["Date", "Received", "Posted"]);
+		expect(rows.map((row) => cells(row).slice(1))).toEqual(
+			im.expected.map((received, i) => [
+				String(Math.round(received)),
+				String(Math.round(im.expected_posted[i]!)),
+			]),
+		);
+		unmount();
+
+		// Swaps alone: one amount both ways, and one figure.
+		const one = {
+			...book,
+			initial_margin: {
+				...im,
+				posted_today: im.today,
+				expected_posted: im.expected,
+			},
+		};
+		wrap(<MarginCapitalPanel data={one} />);
+		expect(screen.getByText("Margin today")).toBeInTheDocument();
+		expect(screen.getByText("received and posted")).toBeInTheDocument();
+		expect(screen.queryByText("Margin posted today")).not.toBeInTheDocument();
+	});
 });
 
 describe("exposure", () => {

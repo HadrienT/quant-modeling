@@ -157,6 +157,10 @@ namespace
             margin["today"] = r.initial_margin_today;
             margin["expected"] = r.expected_initial_margin;
             margin["expected_error"] = r.expected_initial_margin_error;
+            // The margin received above, the margin posted here (#824).
+            margin["posted_today"] = r.initial_margin_posted_today;
+            margin["expected_posted"] = r.expected_initial_margin_posted;
+            margin["expected_posted_error"] = r.expected_initial_margin_posted_error;
             out["initial_margin"] = margin;
         }
         if (!r.capital)
@@ -729,7 +733,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     std::optional<qm_::ExposureStatistics> risk;
     std::vector<qm_::Real> values_today, values_today_error;
     std::size_t pilot_paths = 0;
-    std::optional<qm_::simm::Margin> simm_today;
+    std::optional<qm_::simm::TwoSidedMargin> simm_today;
     std::string simm_version;
     std::string ran_on, device_note;
     // How the figures were read off the paths, and why not on the card.
@@ -831,7 +835,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             device_note = cube.device_note;
             if (settings.simm)
             {
-                simm_today = cube.simm_today;
+                simm_today = qm_::simm::TwoSidedMargin{cube.simm_today, cube.simm_today_posted};
                 simm_version = cube.simm_version;
             }
             if (inputs.capital && !cube.option_underlying.empty())
@@ -871,14 +875,17 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     // "cube": read off the matrix of the trades' values on the host, and why.
     out["evaluation"] = evaluation;
     out["evaluation_note"] = evaluation_note;
-    // Today's SIMM and its three parts, when the margin comes from it.
+    // Today's SIMM and its three parts, when the margin comes from it: that
+    // received, and what changes in the one posted.
     if (simm_today)
     {
         py::dict margin;
-        margin["delta"] = simm_today->delta;
-        margin["vega"] = simm_today->vega;
-        margin["curvature"] = simm_today->curvature;
-        margin["total"] = simm_today->total();
+        margin["delta"] = simm_today->received.delta;
+        margin["vega"] = simm_today->received.vega;
+        margin["curvature"] = simm_today->received.curvature;
+        margin["total"] = simm_today->received.total();
+        margin["curvature_posted"] = simm_today->posted.curvature;
+        margin["total_posted"] = simm_today->posted.total();
         margin["version"] = simm_version;
         out["simm_today"] = margin;
     }

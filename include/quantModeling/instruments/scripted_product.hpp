@@ -1193,7 +1193,7 @@ namespace quantModeling
                 w.tail_ok.assign(n_events, 0);
             }
             const auto same = [n_vars](const T *x, const T *y)
-            { return std::memcmp(x, y, n_vars * sizeof(T)) == 0; };
+            { return n_vars == 0 || std::memcmp(x, y, n_vars * sizeof(T)) == 0; };
             for (std::int32_t k = 0; k < log.count; ++k)
             {
                 const auto event = static_cast<std::size_t>(log.events[k]);
