@@ -280,7 +280,7 @@ namespace quantModeling
         const InterestRateSwap swap = make_swap(2.0, 8.0, 0.042, 1, 4);
         const Real european = hull_white_european_swaption({swap, 2.0}, m);
         const Real bermudan = hull_white_bermudan_swaption({swap, {2.0}}, m);
-        EXPECT_NEAR(bermudan / european, 1.0, 1.5e-4); // O(h²) of the grid, see the next test
+        EXPECT_NEAR(bermudan / european, 1.0, 1e-7);
     }
 
     TEST(HullWhiteCurve, BermudanIsWorthAtLeastEveryCoTerminalEuropeanAndMoreWithMoreDates)
@@ -299,21 +299,61 @@ namespace quantModeling
         EXPECT_GT(berm, best_european);
         const Real fewer = hull_white_bermudan_swaption({swap, {1.0, 3.0, 5.0, 7.0}}, m);
         EXPECT_GT(berm, fewer);
-        EXPECT_GT(fewer, best_european * (1.0 - 1.5e-4));
+        EXPECT_GT(fewer, best_european);
     }
 
-    TEST(HullWhiteCurve, BermudanLatticeConvergesAtSecondOrderInTheGridStep)
+    TEST(HullWhiteCurve, BermudanLatticeConvergesAtFourthOrderInTheGridStep)
     {
         const DiscountCurve ois = ois_curve();
-        const HullWhiteCurveModel m(0.05, 0.012, ois);
-        const BermudanSwaption b{make_swap(1.0, 10.0, 0.04, 1, 4), {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0}};
+        const HullWhiteCurveModel m(0.02, 0.012, ois);
+        std::vector<Time> dates;
+        for (int i = 1; i <= 20; ++i)
+            dates.push_back(i);
+        const BermudanSwaption b{make_swap(1.0, 20.0, 0.04, 1, 4), dates};
         const auto at = [&](int n)
         { return hull_white_bermudan_swaption(b, m, {n, 8.0}); };
         const Real v1 = at(101), v2 = at(201), v3 = at(401);
-        const Real ratio = (v1 - v2) / (v2 - v3);
-        // 3.93 with a breakpoint on each date's kink (#518), 3.52 without.
-        EXPECT_GT(ratio, 3.7);
-        EXPECT_LT(ratio, 4.3);
+        const Real order = std::log2(std::abs((v1 - v2) / (v2 - v3)));
+        EXPECT_GT(order, 3.5);
+        EXPECT_LT(order, 4.5);
+    }
+
+    TEST(HullWhiteCurve, TheDefaultBermudanGridIsConvergedOnLongMaturities)
+    {
+        // #883: with linear interpolation the default grid was 0.07 % (9
+        // years), 0.2 % (29 years) and 2.7 % (sigma = 2 %) too high.
+        const DiscountCurve ois = ois_curve();
+        struct Case
+        {
+            Time tenor;
+            Real a, sigma, tolerance;
+        };
+        for (const Case &c : {Case{9.0, 0.03, 0.01, 2e-6}, Case{29.0, 0.03, 0.01, 1e-5}, Case{29.0, 0.001, 0.01, 2e-5},
+                              Case{29.0, -0.02, 0.02, 5e-4}})
+            for (const bool payer : {true, false})
+            {
+                std::vector<Time> dates;
+                for (Time t = 1.0; t < 1.0 + c.tenor; t += 1.0)
+                    dates.push_back(t);
+                const BermudanSwaption b{make_swap(1.0, c.tenor, 0.045, 1, 4, 1.0, payer), dates};
+                const HullWhiteCurveModel m(c.a, c.sigma, ois);
+                const Real fine = hull_white_bermudan_swaption(b, m, {1201, 8.0});
+                EXPECT_NEAR(hull_white_bermudan_swaption(b, m) / fine, 1.0, c.tolerance)
+                    << "tenor=" << c.tenor << " a=" << c.a << " payer=" << payer;
+            }
+    }
+
+    TEST(HullWhiteCurve, OneExerciseBermudanIsTheEuropeanWhereverTheKinkFalls)
+    {
+        // The exercise boundary moves with the strike, over nodes, next to
+        // them and between them.
+        const HullWhiteCurveModel m(0.03, 0.01, ois_curve());
+        for (int i = 0; i <= 400; ++i)
+        {
+            const InterestRateSwap swap = make_swap(5.0, 10.0, 0.035 + 1e-5 * i, 1, 4);
+            const Real european = hull_white_european_swaption({swap, 5.0}, m);
+            ASSERT_NEAR(hull_white_bermudan_swaption({swap, {5.0}}, m), european, 1e-9) << "i=" << i;
+        }
     }
 
     // ── Calibration ─────────────────────────────────────────────────────────

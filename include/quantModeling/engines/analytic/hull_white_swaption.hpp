@@ -109,11 +109,13 @@ namespace quantModeling
      * Works under the terminal measure (numeraire P(·, T_N), T_N the swap's
      * maturity), where x has exact Gaussian transitions between exercise
      * dates (HullWhiteCurveModel::transition). The deflated value is held
-     * on the grid, interpolated linearly between nodes, and each
-     * conditional expectation of that piecewise-linear function against the
-     * Gaussian transition is computed in closed form — no quadrature error,
-     * only the O(h²) of the interpolation. With one exercise date it
-     * reproduces hull_white_european_swaption (the test).
+     * on the grid, interpolated by cubics between nodes that never reach
+     * across a kink of the exercise decision, and each conditional
+     * expectation of that piecewise cubic against the Gaussian transition is
+     * computed in closed form — no quadrature error, only the O(h⁴) of the
+     * interpolation. Straight lines, an upper bound of a convex value, were
+     * up to 7 % too high on the default grid (#883). With one exercise date
+     * it reproduces hull_white_european_swaption (the test).
      */
     Real hull_white_bermudan_swaption(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
                                       const HullWhiteLatticeSettings &settings = {});
