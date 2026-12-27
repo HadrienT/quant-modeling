@@ -5207,6 +5207,13 @@ export interface components {
              */
             borrowing_spread: number;
             /**
+             * Equity Buckets
+             * @description The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12
+             */
+            equity_buckets?: {
+                [key: string]: number;
+            };
+            /**
              * Lending Spread
              * @default 0
              */
@@ -6710,15 +6717,83 @@ export interface components {
             ttm: number;
         };
         /**
+         * SaCvaCurrency
+         * @description A currency other than the dollar: its bucket of the interest-rate class
+         *     and that of the FX class (MAR50.54, 50.59).
+         */
+        SaCvaCurrency: {
+            /** Currency */
+            currency: string;
+            /**
+             * Fx Delta
+             * @description Sensitivity to a relative shift of the exchange rate, per unit
+             */
+            fx_delta: number;
+            /** Fx Delta Risk Weight */
+            fx_delta_risk_weight: number;
+            /**
+             * Fx Vega
+             * @description Sensitivity to a relative shift of its volatility, per unit
+             */
+            fx_vega: number;
+            /** Fx Vega Risk Weight */
+            fx_vega_risk_weight: number;
+            /**
+             * Interest Rate Delta
+             * @description Sensitivity to the risk-free yield of each tenor, per unit
+             */
+            interest_rate_delta: number[];
+            /** Interest Rate Vega */
+            interest_rate_vega: number;
+        };
+        /**
+         * SaCvaEquity
+         * @description A share and its bucket of the equity class (MAR50.70).
+         */
+        SaCvaEquity: {
+            /** Bucket */
+            bucket: number;
+            /**
+             * Bucket Source
+             * @description `given` by the request, `index` for a qualified index, `unassigned` for a share whose sector is not known: bucket 11
+             * @enum {string}
+             */
+            bucket_source: "given" | "index" | "unassigned";
+            /**
+             * Delta
+             * @description Sensitivity to a relative shift of the price, per unit
+             */
+            delta: number;
+            /** Delta Risk Weight */
+            delta_risk_weight: number;
+            /** Name */
+            name: string;
+            /**
+             * Vega
+             * @description Sensitivity to a relative shift of the volatility, per unit
+             */
+            vega: number;
+            /** Vega Risk Weight */
+            vega_risk_weight: number;
+        };
+        /**
          * SaCvaOut
          * @description The standardised approach for CVA risk (MAR50), from the sensitivities
-         *     of the unilateral CVA.
+         *     of the unilateral CVA. The reporting currency is the dollar.
          */
         SaCvaOut: {
             /** Capital */
             capital: number;
             /** Capital Credit Spread Delta */
             capital_credit_spread_delta: number;
+            /** Capital Equity Delta */
+            capital_equity_delta: number;
+            /** Capital Equity Vega */
+            capital_equity_vega: number;
+            /** Capital Fx Delta */
+            capital_fx_delta: number;
+            /** Capital Fx Vega */
+            capital_fx_vega: number;
             /** Capital Interest Rate Delta */
             capital_interest_rate_delta: number;
             /** Capital Interest Rate Vega */
@@ -6729,6 +6804,16 @@ export interface components {
             credit_spread_risk_weight: number;
             /** Credit Spread Tenors */
             credit_spread_tenors: number[];
+            /**
+             * Currencies
+             * @description The second currency of the netting set, if any
+             */
+            currencies: components["schemas"]["SaCvaCurrency"][];
+            /**
+             * Equities
+             * @description The shares of the netting set, if any
+             */
+            equities: components["schemas"]["SaCvaEquity"][];
             /**
              * Interest Rate Delta
              * @description Sensitivity to the risk-free yield of each tenor, per unit
@@ -9312,6 +9397,13 @@ export interface components {
             /** @description None for an uncollateralised netting set */
             csa?: components["schemas"]["CsaInput"] | null;
             /**
+             * Equity Buckets
+             * @description The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12
+             */
+            equity_buckets?: {
+                [key: string]: number;
+            };
+            /**
              * Lending Spread
              * @default 0
              */
@@ -9409,10 +9501,7 @@ export interface components {
             portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
             /** Portfolio Label */
             portfolio_label: string;
-            /** @description None with a second currency or a share: see `sa_cva_unavailable` */
-            sa_cva: components["schemas"]["SaCvaOut"] | null;
-            /** Sa Cva Unavailable */
-            sa_cva_unavailable?: string | null;
+            sa_cva: components["schemas"]["SaCvaOut"];
             /**
              * Second Factor
              * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations

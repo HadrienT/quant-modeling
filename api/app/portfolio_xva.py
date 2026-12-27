@@ -44,6 +44,8 @@ from .xva_schemas import (
     Rating,
     XvaRequest,
     XvaResponse,
+    EQUITY_BUCKETS_DESCRIPTION,
+    EquityBuckets,
     XvaSensitivitiesRequest,
     XvaSensitivitiesResponse,
 )
@@ -495,6 +497,9 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
     own_rating: Rating = "A"
     borrowing_spread: float = Field(default=0.0, ge=0, le=0.1)
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
+    equity_buckets: EquityBuckets = Field(
+        default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -521,6 +526,7 @@ def compute_sensitivities(
         borrowing_spread=req.borrowing_spread,
         lending_spread=req.lending_spread,
         sector=party.sector,
+        equity_buckets=req.equity_buckets,
         paths=req.paths,
         seed=req.seed,
     )

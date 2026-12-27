@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, and several shares in one netting set (§14.16–§14.17, §14.19). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, and several shares in one netting set (§14.16–§14.17, §14.19), the SA-CVA with its FX and equity classes (end of §14). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -1035,7 +1035,7 @@ FRTB appliqué au **CVA comptable** : sensibilités delta (et vega) du CVA aux
 taux, au change, aux spreads de contrepartie, aux spreads de référence, aux
 actions et aux matières premières ; $WS_k = RW_k\,s_k$ ; agrégation par
 bucket avec un terme de non-reconnaissance des couvertures ($R = 0{,}01$),
-puis entre buckets ; multiplicateur $m_{CVA} = 1{,}25$. Exige un modèle de CVA
+puis entre buckets ; multiplicateur $m_{CVA} = 1$ (MAR50.41, 1,25 avant la révision de 2020), relevable par le superviseur. Exige un modèle de CVA
 approuvé **et ses sensibilités** : c'est l'usage réglementaire de l'AAD du
 lot X8. Paramètres complets dans MAR50 (à lire, pas à recopier ici).
 
@@ -2133,9 +2133,8 @@ clamped to $[-K_b, K_b]$. The aggregation formulas are images in the corpus copy
 of MAR50 (only their prose is transcribed); the published formulas are used.
 Tests: `tests/testSaCvaFxEquity.cpp` (hand-worked cases, a perfect hedge leaves
 $\sqrt{R}$ of it, sign symmetry, homogeneity, order invariance, monotonicity).
-Not yet wired: the exposure engine does not produce the CVA's sensitivities to
-the FX spot and vol or to the equity spot and vol, so the API still reports
-`sa_cva_unavailable` for a two-currency or rate-plus-equity netting set.
+Fed by the two-factor adjoint since 2026-12-27: see "SA-CVA with the FX and
+equity risk classes" at the end of §14.
 
 **Ce que la mesure a appris sur la tape.**
 
@@ -2622,9 +2621,8 @@ Limites, dites dans les avertissements de la réponse :
 
 Restent ouverts (the rates scripts are in the ledger, see the update above) : pour les actions,
 une action à côté d'une seconde devise, les options non européennes et le
-smile entre options (several shares per netting set are done: §14.19) ; les sensibilités du CVA au change et aux actions qui
-alimenteraient les classes change et action du SA-CVA (le calcul du capital
-est fait, #173) ; la marge
+smile entre options (several shares per netting set are done: §14.19, and the
+FX and equity classes of the SA-CVA: end of §14) ; la marge
 initiale dans les sensibilités. (The euro side in euro quotes is done:
 §14.17. A day without a mark no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
 
@@ -2739,9 +2737,8 @@ their fit, is refused.
 
 **Limites, dites dans la réponse :**
 
-- **SA-CVA n'est pas rapporté** pour un netting set à deux facteurs : il
-  faudrait ajouter au capital la classe de risque change ou action de MAR50 ;
-  un chiffre sans elle le sous-estimerait ;
+- (the SA-CVA of a two-factor netting set is reported since 2026-12-27, last
+  subsection of §14) ;
 - les **corrélations** sont des estimations : leurs sensibilités disent ce que
   coûte une erreur d'estimation, pas ce qui se couvre ;
 - pas de marge initiale, pas de transaction valorisée par régression, comme
@@ -2848,8 +2845,73 @@ valuation for any number.
 **Limits, stated in the response:** European options in dollars, on the CPU, under
 the pricing measure; no second currency next to a share; one volatility per share,
 no smile between its options; constant correlations, historical, with their
-intervals; the SA-CVA is still not reported (its equity class is computed by
-`sa_cva::capital`, not yet fed); no initial margin in the sensitivities.
+intervals; no initial margin in the sensitivities. (The SA-CVA has its equity
+class since 2026-12-27, next subsection.)
+
+### 14.x SA-CVA with the FX and equity risk classes (#173, 2026-12-27)
+
+`sa_cva::capital` had the FX and equity classes, and the two-factor adjoint
+(§14.17, §14.19) had the CVA's risks to the spots and their market volatilities;
+nothing joined them, and the API refused the capital of any netting set with a
+second currency or a share. It now returns it. **A dollar-only netting set keeps
+its figures to the last bit**; the others had none.
+
+**The sensitivities** are those of the unilateral CVA, in the units of the text:
+
+| Class | Sensitivity | From |
+|---|---|---|
+| Interest-rate delta, each currency | yield at 1, 2, 5, 10, 30 years, per unit (MAR50.56) | risks to the par swap rates of that currency, spread linearly over the five tenors |
+| Interest-rate vega, each currency | $\sum_j v_j\,\partial CVA/\partial v_j$: every vol by one relative amount (MAR50.58) | risks to that currency's swaption vols |
+| FX delta, vega | $S\,\partial CVA/\partial S$, $v\,\partial CVA/\partial v$ (MAR50.61, 50.62) | the factors `Spot` and, once folded, `SpotVolatility` |
+| Equity delta, vega | the same per share, added within a bucket (MAR50.72, 50.73) | the same, asset by asset |
+| Counterparty spread | unchanged (MAR50.65) | |
+
+The volatility is the **market's**, not $\sigma_S$ of the model: the helpers refuse
+risks that did not go through `fold_spot_volatility_calibration`. The model reads
+one volatility per spot, so its relative shift is that of all of them.
+
+**A second currency is a second interest-rate bucket** (MAR50.54): each has its
+$K_b$ and $S_b$, and $\gamma = 50\,\%$ between them (MAR50.55), for the delta and for
+the vega. `Sensitivities::foreign_interest_rate` holds them. The euro has the five
+tenors and weights of the dollar, being one of the currencies MAR50.56 names; a
+currency it does not name has one factor, the parallel shift, at 1.58 %
+(MAR50.57), which the library does and the API has no use for yet. The reporting
+currency is the dollar.
+
+**The bucket of a share** (MAR50.70, Table 11) depends on the issuer's size, region
+and sector. The store has none of the three for any share it may be asked for.
+MAR50.70(4) sends an issuer that cannot be assigned to a sector to bucket 11, "other
+sector": delta weight 70 %, which no bucket exceeds, vega weight 100 %, correlation 0
+with every other bucket. That is the default; `equity_buckets` in the two
+sensitivities requests gives another one, by ticker, and the response says for each
+share the bucket and where it comes from (`given`, `index`, `unassigned`).
+Bucket 11 has the highest weight but is **not an upper bound of the capital**: the
+names of a bucket are one factor, so a bought and a sold option on two unknown
+shares offset in full, where two buckets would offset at 15 %. The response says it.
+
+**Indices.** The text lets a qualified index be one name in bucket 12 or 13 (MAR50.50)
+when it meets MAR21.31: known constituents, 20 or more, none above 25 %, the largest
+tenth below 60 %, USD 40 billion in total. Only the S&P 500 (`^SPX`, `^GSPC`, `^XSP`)
+is put in bucket 12 without being asked. Its concentration was **not checked**: the
+store has no weights, and the response says so. Any other index, and a fund on one
+(MAR21.35 asks for its tracking difference), is in bucket 11 until the caller says.
+
+**What has no risk factor.** MAR50 names none for a dividend yield or a correlation:
+their sensitivities are shown and are not in the capital. The response says it.
+
+**Checked.** `testSaCvaFxEquity.cpp`: the second bucket worked by hand, a steepener
+whose $S_b$ is zero, $S_b$ capped by $K_b$, the parallel shift, one currency to the bit.
+`testCrossCurrencyXvaRisks.cpp`, `testMultiAssetExposure.cpp`: every shift of the text
+applied to the market and revalued on the same scenarios, then the capital by hand;
+three shares in one, two and three buckets. `test_sa_cva.py`: the same through the
+binding, every class at once, the tables written out from the text rather than read
+from the library.
+@@FIG
+**Left out.** Eligible hedges (the library takes them for the FX and equity classes),
+several counterparties, inflation, the reference-spread and commodity classes (no
+such trade); the bucket of a share from data. For a member of the S&P 500 the store
+has the GICS sector (`prices.sp500_sectors`), but the map from GICS to Table 11 is a
+choice to make: transportation is in GICS Industrials and in bucket 5, not 6.
 
 ---
 
@@ -2933,7 +2995,7 @@ erreur explicite.
 | SA-CCR corrélations des buckets de taux | 1,4 (adjacents), 0,6 (1 et 3) |
 | SA-CCR taux d'actualisation de la durée | 5 % |
 | BA-CVA | $\rho = 50\%$, $DS = 0{,}65$, $\beta = 0{,}25$ |
-| SA-CVA | $m_{CVA} = 1{,}25$, $R = 0{,}01$ |
+| SA-CVA | $m_{CVA} = 1$, $R = 0{,}01$ |
 | Raccourci capital CVA | notionnel non compensé ≤ 100 Md€ |
 | CCP qualifiée | poids de risque 2 % sur les expositions de transaction |
 | IM des dérivés non compensés | 99 %, 10 jours, période de stress incluse |
@@ -3080,7 +3142,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A5 | Jacobiennes de calibration par AAD (formule de swaption et inversion de Bachelier génériques) | elles sont prises par différences centrées de fonctions déterministes |
 | A6 | Sensibilités du KVA, de la marge initiale, sous wrong-way risk ; deux courbes | hors périmètre de la passe adjointe |
 | A7 | Événement d'audit des sensibilités (type ou champs à ajouter au contrat de `quant-platform`) | une requête de sensibilités n'est pas tracée comme une valorisation |
-| A8 | SA-CVA : couvertures éligibles, plusieurs contreparties et devises, spreads cotés par échéance | une contrepartie, une devise, un spread par notation à toutes les échéances |
+| A8 | SA-CVA : couvertures éligibles, plusieurs contreparties et devises, spreads cotés par échéance | une contrepartie, un spread par notation à toutes les échéances. **Second currency and shares done (2026-12-27, end of §14)**: the interest-rate class has one bucket per currency, the FX and equity classes are fed by the two-factor adjoint. Open: eligible hedges, several counterparties, quoted spreads by tenor, the bucket of a share from its issuer's size, region and sector |
 
 ### Page `/xva` (X9)
 

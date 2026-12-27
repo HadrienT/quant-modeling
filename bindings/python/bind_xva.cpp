@@ -369,6 +369,9 @@ namespace
         std::string name;
         bool index;
         qm_::Real spot;
+        /// Its bucket of Table 11 (MAR50.70), for SA-CVA. Left out, the other
+        /// sector: that of an issuer the bank cannot assign (MAR50.70(4)).
+        int sa_cva_bucket = 11;
     };
 
     /// `foreign["assets"]` and `foreign["correlations"]` as the model of the
@@ -403,7 +406,10 @@ namespace
             for (const NettingSetAsset &other : names)
                 if (other.name == name)
                     throw qm_::InvalidInput("xva: the asset '" + name + "' is given twice");
-            names.push_back({name, item_or<bool>(a, "index", false), asset.spot});
+            const int bucket = item_or<int>(a, "sa_cva_bucket", 11);
+            if (bucket < 1 || bucket > qm_::sa_cva::equity_bucket_count)
+                throw qm_::InvalidInput("xva: sa_cva_bucket is between 1 and 13");
+            names.push_back({name, item_or<bool>(a, "index", false), asset.spot, bucket});
             assets.push_back(asset);
         }
         // One row per asset; may be left out with a single one.
@@ -986,6 +992,85 @@ namespace
         }
         return out;
     }
+
+    /// The SA-CVA capital of a run and what it was computed from. A second
+    /// currency gives `foreign_market`, shares give `assets`.
+    py::dict sa_cva_dict(const qm_::XvaRisks &risks, const qm_::XvaMarketRisks &market, qm_::ba_cva::Sector sector,
+                         qm_::ba_cva::CreditQuality quality, const qm_::XvaMarketRisks *foreign_market,
+                         const std::string &foreign_currency, const std::vector<NettingSetAsset> &assets)
+    {
+        qm_::sa_cva::Sensitivities sensitivities = qm_::sa_cva_sensitivities(market, sector, quality);
+        if (foreign_market)
+        {
+            sensitivities.foreign_interest_rate.push_back(
+                qm_::sa_cva_foreign_rate_sensitivity(*foreign_market, foreign_currency));
+            sensitivities.fx.push_back(qm_::sa_cva_fx_sensitivity(risks, foreign_currency));
+        }
+        if (!assets.empty())
+        {
+            std::vector<int> buckets;
+            for (const NettingSetAsset &a : assets)
+                buckets.push_back(a.sa_cva_bucket);
+            sensitivities.equity = qm_::sa_cva_equity_sensitivities(risks, buckets);
+        }
+        const qm_::sa_cva::Capital k = qm_::sa_cva::capital(sensitivities);
+        py::dict sa;
+        sa["interest_rate_tenors"] =
+            std::vector<qm_::Time>(qm_::sa_cva::interest_rate_tenors.begin(), qm_::sa_cva::interest_rate_tenors.end());
+        sa["interest_rate_delta"] =
+            std::vector<qm_::Real>(sensitivities.interest_rate_delta.begin(), sensitivities.interest_rate_delta.end());
+        sa["interest_rate_risk_weights"] = std::vector<qm_::Real>(qm_::sa_cva::interest_rate_risk_weights.begin(),
+                                                                  qm_::sa_cva::interest_rate_risk_weights.end());
+        sa["interest_rate_vega"] = sensitivities.interest_rate_vega;
+        sa["credit_spread_tenors"] =
+            std::vector<qm_::Time>(qm_::sa_cva::credit_spread_tenors.begin(), qm_::sa_cva::credit_spread_tenors.end());
+        sa["credit_spread_delta"] =
+            std::vector<qm_::Real>(sensitivities.credit_spread_delta.begin(), sensitivities.credit_spread_delta.end());
+        sa["credit_spread_risk_weight"] = qm_::sa_cva::credit_spread_risk_weight(sector, quality);
+        sa["capital_interest_rate_delta"] = k.interest_rate_delta;
+        sa["capital_interest_rate_vega"] = k.interest_rate_vega;
+        sa["capital_credit_spread_delta"] = k.credit_spread_delta;
+
+        // A second currency: its bucket of the interest-rate class and that of the
+        // FX class.
+        py::list currencies;
+        if (foreign_market)
+        {
+            const qm_::sa_cva::InterestRateSensitivity &rates = sensitivities.foreign_interest_rate.front();
+            const qm_::sa_cva::FxSensitivity &fx = sensitivities.fx.front();
+            py::dict d;
+            d["currency"] = foreign_currency;
+            d["interest_rate_delta"] = std::vector<qm_::Real>(rates.delta.begin(), rates.delta.end());
+            d["interest_rate_vega"] = rates.vega;
+            d["fx_delta"] = fx.delta;
+            d["fx_vega"] = fx.vega;
+            d["fx_delta_risk_weight"] = qm_::sa_cva::fx_delta_risk_weight;
+            d["fx_vega_risk_weight"] = qm_::sa_cva::fx_vega_risk_weight;
+            currencies.append(d);
+        }
+        sa["currencies"] = currencies;
+        // Each share and its bucket; the capital moves a bucket's names together.
+        py::list equities;
+        for (std::size_t j = 0; j < assets.size(); ++j)
+        {
+            const qm_::sa_cva::EquitySensitivity &e = sensitivities.equity[j];
+            py::dict d;
+            d["name"] = assets[j].name;
+            d["bucket"] = e.bucket;
+            d["delta"] = e.delta;
+            d["vega"] = e.vega;
+            d["delta_risk_weight"] = qm_::sa_cva::equity_delta_risk_weights[static_cast<std::size_t>(e.bucket - 1)];
+            d["vega_risk_weight"] = qm_::sa_cva::equity_vega_risk_weight(e.bucket);
+            equities.append(d);
+        }
+        sa["equities"] = equities;
+        sa["capital_fx_delta"] = k.fx_delta;
+        sa["capital_fx_vega"] = k.fx_vega;
+        sa["capital_equity_delta"] = k.equity_delta;
+        sa["capital_equity_vega"] = k.equity_vega;
+        sa["capital"] = k.total();
+        return sa;
+    }
 } // namespace
 
 static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm_::Real>> &swap_rates,
@@ -1036,6 +1121,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     // What the foreign curve and rate model were built from, when given: the
     // foreign side's risks are then to these quotes (issue #173).
     std::optional<qm_::XvaMarketQuotes> foreign_quotes;
+    std::string foreign_currency;
     if (foreign.is_none())
         add_xva_trades(engine, trades, model, curve, true, regulatory_trades);
     else
@@ -1083,10 +1169,10 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
             }
             two_factor_engine.emplace(*two_factors);
         }
-        const auto currency = item_or<std::string>(f, "currency", "EUR");
+        foreign_currency = item_or<std::string>(f, "currency", "EUR");
         add_two_currency_trades(*two_factor_engine, trades, asset_model ? asset_model->asset(0) : *two_factors,
-                                currency + "/" + item_or<std::string>(f, "domestic_currency", "USD"),
-                                currency, regulatory_trades, assets);
+                                foreign_currency + "/" + item_or<std::string>(f, "domestic_currency", "USD"),
+                                foreign_currency, regulatory_trades, assets);
     }
 
     qm_::XvaRiskInputs inputs;
@@ -1179,6 +1265,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     // the foreign rate model and the correlations. Reported as they are,
     // except a foreign curve and rate model whose quotes were given: their
     // risks are to those quotes, above.
+    py::list second_factor;
     if (two_factor_engine)
     {
         std::vector<qm_::XvaQuoteRisk> second;
@@ -1213,38 +1300,14 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         py::list rows = quote_risks(second);
         for (std::size_t j = 0; j < about.size(); ++j)
             rows[j]["assets"] = about[j];
-        out["second_factor"] = rows;
-        out["sa_cva"] = py::none();
-        out["paths"] = risks->paths;
-        out["threads"] = workers + 1;
-        out["factors"] = risks->factors.size();
-        out["seconds_adjoint"] = risks->seconds;
-        out["seconds_valuation"] = values->seconds;
-        out["smoothing_widths"] = risks->smoothing_widths;
-        return out;
+        second_factor = rows;
     }
-    out["second_factor"] = py::list();
+    out["second_factor"] = second_factor;
 
-    const qm_::sa_cva::Sensitivities sensitivities = qm_::sa_cva_sensitivities(*market, bucket, quality);
-    const qm_::sa_cva::Capital k = qm_::sa_cva::capital(sensitivities);
-    py::dict sa;
-    sa["interest_rate_tenors"] =
-        std::vector<qm_::Time>(qm_::sa_cva::interest_rate_tenors.begin(), qm_::sa_cva::interest_rate_tenors.end());
-    sa["interest_rate_delta"] =
-        std::vector<qm_::Real>(sensitivities.interest_rate_delta.begin(), sensitivities.interest_rate_delta.end());
-    sa["interest_rate_risk_weights"] = std::vector<qm_::Real>(qm_::sa_cva::interest_rate_risk_weights.begin(),
-                                                              qm_::sa_cva::interest_rate_risk_weights.end());
-    sa["interest_rate_vega"] = sensitivities.interest_rate_vega;
-    sa["credit_spread_tenors"] =
-        std::vector<qm_::Time>(qm_::sa_cva::credit_spread_tenors.begin(), qm_::sa_cva::credit_spread_tenors.end());
-    sa["credit_spread_delta"] =
-        std::vector<qm_::Real>(sensitivities.credit_spread_delta.begin(), sensitivities.credit_spread_delta.end());
-    sa["credit_spread_risk_weight"] = qm_::sa_cva::credit_spread_risk_weight(bucket, quality);
-    sa["capital_interest_rate_delta"] = k.interest_rate_delta;
-    sa["capital_interest_rate_vega"] = k.interest_rate_vega;
-    sa["capital_credit_spread_delta"] = k.credit_spread_delta;
-    sa["capital"] = k.total();
-    out["sa_cva"] = sa;
+    out["sa_cva"] = two_factors && !foreign_market
+                        ? py::object(py::none())
+                        : py::object(sa_cva_dict(*risks, *market, bucket, quality,
+                                                 foreign_market ? &*foreign_market : nullptr, foreign_currency, assets));
 
     out["paths"] = risks->paths;
     out["threads"] = workers + 1;
@@ -1336,8 +1399,11 @@ void register_xva(py::module_ &m)
           "spot's own volatility, which is calibrated to them) adds a second currency or shares: the "
           "risks of the rate model's inputs are then at a fixed market volatility, second_factor holds "
           "those of the spot, its market volatility, its curve, the foreign rate model and the "
-          "correlations (each row names in assets the share or the two shares it is about), and sa_cva is "
-          "None (it would need the FX or equity risk classes). With "
+          "correlations (each row names in assets the share or the two shares it is about). sa_cva then "
+          "counts the FX class and the second currency's rates (its currencies), or the equity class (its "
+          "equities), each asset in the bucket of MAR50.70 it gives as sa_cva_bucket, 1 to 13, 11 (other "
+          "sector) by default; dividend yields and correlations have no risk factor in the text. It is "
+          "None for a second currency whose quotes are not given. With "
           "swap_rates [(tenor, rate)] and swaption_vols [(expiry, tenor, normal vol)] in foreign, the "
           "quotes its curve and its Hull-White model were built from, foreign_swap_rates and "
           "foreign_swaption_vols replace the foreign zero rates and the foreign rate model's "

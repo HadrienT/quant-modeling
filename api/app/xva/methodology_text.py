@@ -430,8 +430,8 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
         [
             "The standardised approach for CVA risk (Basel framework, MAR50.42 to "
             "50.77) computes capital from sensitivities of the regulatory CVA — "
-            "the unilateral one, without the bank's own default. Three risk "
-            "classes matter for interest-rate trades in one currency: the delta "
+            "the unilateral one, without the bank's own default. Three sets of "
+            "factors matter for interest-rate trades in one currency: the delta "
             "to the risk-free yield at 1, 2, 5, 10 and 30 years; the vega, to a "
             "relative shift of every volatility; the delta to the counterparty's "
             "credit spread at 6 months, 1, 3, 5 and 10 years. Each sensitivity is "
@@ -497,9 +497,32 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "volatilities its rate model is calibrated on. A quote moves alone, and "
             "the euro curve, the euro rate model and the exchange rate's volatility "
             "in the model follow it.",
-            "SA-CVA is not reported for such a netting set: the capital would have "
-            "to add the foreign-exchange or equity risk class to the interest rate "
-            "and credit spread ones, and a figure without it would understate it.",
+        ],
+    ),
+    (
+        "SA-CVA with a second currency or a share",
+        [
+            "The dollar is the reporting currency. The euro has its own bucket of "
+            "the interest-rate class: the same five tenors and risk weights, a "
+            "correlation of 50 % with the dollar's (MAR50.54 to 50.58). The exchange "
+            "rate adds the foreign-exchange class: a relative shift of the spot at a "
+            "risk weight of 11 %, one of its volatility at 100 % (MAR50.59 to 50.62).",
+            "A share adds the equity class (MAR50.70 to 50.73): a relative shift of "
+            "the price of every name of its bucket, and one of their volatilities. The "
+            "bucket depends on the size, region and sector of the issuer, which the "
+            "store does not hold: without one in the request a share goes to the "
+            "other-sector bucket, as the text asks for an issuer that cannot be "
+            "assigned, at the highest delta risk weight, 70 %. Only the S&P 500 is "
+            "taken as a qualified index (bucket 12) without being told. A fund on an "
+            "index is a share until the request says otherwise. The names of a bucket "
+            "move together, so a gain on one offsets a loss on another in full; the "
+            "correlation of two buckets is 15 % among 1 to 10, 45 % between them and an "
+            "index, and nil with the other sector (MAR50.71).",
+            "Each shift is relative and of a market quantity: the volatility moved is "
+            "the market's, and the model has one per share and one for the exchange "
+            "rate, so that moving it is moving all of them. The text has no risk factor "
+            "for a dividend yield or a correlation: their sensitivities are shown but "
+            "are not in the capital.",
         ],
     ),
 ]

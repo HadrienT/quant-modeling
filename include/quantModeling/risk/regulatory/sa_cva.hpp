@@ -12,9 +12,9 @@
 /**
  * @file sa_cva.hpp
  * @brief The standardised approach for CVA risk (Basel framework, MAR50.42 to
- *        MAR50.77), for what a netting set of interest-rate trades in one of
- *        the specified currencies needs: the interest-rate delta and vega and
- *        the counterparty credit spread delta
+ *        MAR50.77), for what a netting set of interest-rate, FX and equity
+ *        trades needs: the interest-rate delta and vega of every currency
+ *        (MAR50.54 to 50.58) and the counterparty credit spread delta
  *        (blueprint/wp/23-xva.md §14.13, lot X8), and the foreign-exchange
  *        and equity delta and vega (MAR50.59 to 50.62, 50.70 to 50.73;
  *        issue #173).
@@ -29,9 +29,14 @@
  *   K    = m_CVA sqrt(Σ_b K_b² + Σ_b Σ_{c≠b} γ_bc S_b S_c),
  *
  * with S_b = max(-K_b, min(K_b, Σ_k WS_k)) (MAR50.53(3)), and the classes
- * add up (MAR50.43, 50.45). One currency and one counterparty give one
- * bucket for the interest-rate and credit-spread classes: K = m_CVA K_b, with
- * no hedge recognised, so the hedging-disallowance term is zero there.
+ * add up (MAR50.43, 50.45). One counterparty gives one bucket for the credit
+ * spreads, and one currency one bucket for the interest rates: K = m_CVA K_b.
+ * A second currency is a second interest-rate bucket, γ = 50 % with the first
+ * (MAR50.54, 50.55). No hedge is recognised in these two classes, so the
+ * hedging-disallowance term is zero there.
+ *
+ * What the text has no factor for has no sensitivity here: a dividend yield, a
+ * correlation (MAR50.54 to 50.77 name neither).
  *
  * The FX and equity classes have one risk factor per bucket (MAR50.61(1),
  * 50.62(1), 50.72(1), 50.73(1)): a bucket is a currency other than the
@@ -66,6 +71,14 @@ namespace quantModeling::sa_cva
     }};
     /// The risk weight of the interest-rate volatilities (MAR50.58).
     inline constexpr Real interest_rate_vega_risk_weight = 1.0;
+    /// Whether the five tenors apply to a currency that is not the reporting
+    /// one: USD, EUR, GBP, AUD, CAD, SEK or JPY (MAR50.56).
+    bool is_specified_currency(const std::string &currency);
+    /// The risk weight of the parallel shift of the yield curve, the single
+    /// delta factor of any other currency (MAR50.57(3)).
+    inline constexpr Real parallel_shift_risk_weight = 0.0158;
+    /// Cross-bucket correlation between two currencies (MAR50.55).
+    inline constexpr Real interest_rate_cross_bucket_correlation = 0.5;
 
     /// The tenors of the counterparty's credit spread (MAR50.65).
     inline constexpr std::array<Time, 5> credit_spread_tenors{0.5, 1.0, 3.0, 5.0, 10.0};
@@ -107,6 +120,21 @@ namespace quantModeling::sa_cva
     Real credit_spread_risk_weight(ba_cva::Sector sector, ba_cva::CreditQuality quality);
 
     /**
+     * @brief The sensitivities to the interest rates of one currency other
+     *        than the reporting one (MAR50.54): same units as those of the
+     *        reporting currency. For a currency that is not specified
+     *        (is_specified_currency()) the capital takes the sum of `delta`,
+     *        the sensitivity to a parallel shift (MAR50.57). Entries with the
+     *        same currency are added.
+     */
+    struct InterestRateSensitivity
+    {
+        std::string currency;
+        std::array<Real, 5> delta{};
+        Real vega = 0.0;
+    };
+
+    /**
      * @brief The sensitivities to the FX risk factors of one currency other
      *        than the reporting one (MAR50.59): the change of the aggregate CVA
      *        (or of the eligible hedges' value) for a 1 % relative shift of the
@@ -144,8 +172,8 @@ namespace quantModeling::sa_cva
      */
     struct Sensitivities
     {
-        /// To the risk-free yield of each tenor (per unit of rate: the change
-        /// for 1 bp divided by 0.0001, MAR50.56).
+        /// To the risk-free yield of each tenor in the reporting currency (per
+        /// unit of rate: the change for 1 bp divided by 0.0001, MAR50.56).
         std::array<Real, 5> interest_rate_delta{};
         /// To a simultaneous relative shift of all interest-rate volatilities
         /// (the change for 1 % divided by 0.01, MAR50.58).
@@ -159,6 +187,9 @@ namespace quantModeling::sa_cva
         std::vector<FxSensitivity> fx;
         /// One entry per equity bucket the CVA depends on (MAR50.70).
         std::vector<EquitySensitivity> equity;
+        /// One entry per foreign currency whose rates the CVA depends on
+        /// (MAR50.54): its own bucket of the interest-rate class.
+        std::vector<InterestRateSensitivity> foreign_interest_rate;
     };
 
     struct Capital
@@ -180,7 +211,7 @@ namespace quantModeling::sa_cva
 
     /// @throws InvalidInput on a sensitivity that is not finite, a
     ///         multiplier below one, an equity bucket outside 1 to 13 or an
-    ///         FX entry without a currency.
+    ///         FX or foreign interest-rate entry without a currency.
     Capital capital(const Sensitivities &s, Real multiplier = default_multiplier);
 
     /**

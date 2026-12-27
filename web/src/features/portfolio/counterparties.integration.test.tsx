@@ -183,7 +183,11 @@ describe("counterparties of a portfolio", () => {
 			screen.getByRole("rowheader", { name: "price of ^FCHI" }),
 		).toBeVisible();
 		expect(screen.getByText("+1 %")).toBeVisible();
-		expect(screen.getByText(/SA-CVA is not reported/)).toBeVisible();
+		// SA-CVA counts the share, whose sector is not known.
+		expect(screen.getByRole("cell", { name: "Equity delta" })).toBeVisible();
+		expect(
+			screen.getByText("^FCHI bucket 11 (sector not known) 70 %"),
+		).toBeVisible();
 	});
 
 	it("says what to do when no trade is under a netting set", async () => {

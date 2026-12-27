@@ -8330,6 +8330,16 @@
             "title": "Borrowing Spread",
             "type": "number"
           },
+          "equity_buckets": {
+            "additionalProperties": {
+              "maximum": 13.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "description": "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12",
+            "title": "Equity Buckets",
+            "type": "object"
+          },
           "lending_spread": {
             "default": 0.0,
             "maximum": 0.1,
@@ -11861,8 +11871,110 @@
         "title": "SABRPathRequest",
         "type": "object"
       },
+      "SaCvaCurrency": {
+        "description": "A currency other than the dollar: its bucket of the interest-rate class\nand that of the FX class (MAR50.54, 50.59).",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "fx_delta": {
+            "description": "Sensitivity to a relative shift of the exchange rate, per unit",
+            "title": "Fx Delta",
+            "type": "number"
+          },
+          "fx_delta_risk_weight": {
+            "title": "Fx Delta Risk Weight",
+            "type": "number"
+          },
+          "fx_vega": {
+            "description": "Sensitivity to a relative shift of its volatility, per unit",
+            "title": "Fx Vega",
+            "type": "number"
+          },
+          "fx_vega_risk_weight": {
+            "title": "Fx Vega Risk Weight",
+            "type": "number"
+          },
+          "interest_rate_delta": {
+            "description": "Sensitivity to the risk-free yield of each tenor, per unit",
+            "items": {
+              "type": "number"
+            },
+            "title": "Interest Rate Delta",
+            "type": "array"
+          },
+          "interest_rate_vega": {
+            "title": "Interest Rate Vega",
+            "type": "number"
+          }
+        },
+        "required": [
+          "currency",
+          "interest_rate_delta",
+          "interest_rate_vega",
+          "fx_delta",
+          "fx_vega",
+          "fx_delta_risk_weight",
+          "fx_vega_risk_weight"
+        ],
+        "title": "SaCvaCurrency",
+        "type": "object"
+      },
+      "SaCvaEquity": {
+        "description": "A share and its bucket of the equity class (MAR50.70).",
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "integer"
+          },
+          "bucket_source": {
+            "description": "`given` by the request, `index` for a qualified index, `unassigned` for a share whose sector is not known: bucket 11",
+            "enum": [
+              "given",
+              "index",
+              "unassigned"
+            ],
+            "title": "Bucket Source",
+            "type": "string"
+          },
+          "delta": {
+            "description": "Sensitivity to a relative shift of the price, per unit",
+            "title": "Delta",
+            "type": "number"
+          },
+          "delta_risk_weight": {
+            "title": "Delta Risk Weight",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "vega": {
+            "description": "Sensitivity to a relative shift of the volatility, per unit",
+            "title": "Vega",
+            "type": "number"
+          },
+          "vega_risk_weight": {
+            "title": "Vega Risk Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "bucket",
+          "bucket_source",
+          "delta",
+          "vega",
+          "delta_risk_weight",
+          "vega_risk_weight"
+        ],
+        "title": "SaCvaEquity",
+        "type": "object"
+      },
       "SaCvaOut": {
-        "description": "The standardised approach for CVA risk (MAR50), from the sensitivities\nof the unilateral CVA.",
+        "description": "The standardised approach for CVA risk (MAR50), from the sensitivities\nof the unilateral CVA. The reporting currency is the dollar.",
         "properties": {
           "capital": {
             "title": "Capital",
@@ -11870,6 +11982,22 @@
           },
           "capital_credit_spread_delta": {
             "title": "Capital Credit Spread Delta",
+            "type": "number"
+          },
+          "capital_equity_delta": {
+            "title": "Capital Equity Delta",
+            "type": "number"
+          },
+          "capital_equity_vega": {
+            "title": "Capital Equity Vega",
+            "type": "number"
+          },
+          "capital_fx_delta": {
+            "title": "Capital Fx Delta",
+            "type": "number"
+          },
+          "capital_fx_vega": {
+            "title": "Capital Fx Vega",
             "type": "number"
           },
           "capital_interest_rate_delta": {
@@ -11896,6 +12024,22 @@
               "type": "number"
             },
             "title": "Credit Spread Tenors",
+            "type": "array"
+          },
+          "currencies": {
+            "description": "The second currency of the netting set, if any",
+            "items": {
+              "$ref": "#/components/schemas/SaCvaCurrency"
+            },
+            "title": "Currencies",
+            "type": "array"
+          },
+          "equities": {
+            "description": "The shares of the netting set, if any",
+            "items": {
+              "$ref": "#/components/schemas/SaCvaEquity"
+            },
+            "title": "Equities",
             "type": "array"
           },
           "interest_rate_delta": {
@@ -11945,6 +12089,12 @@
           "capital_interest_rate_delta",
           "capital_interest_rate_vega",
           "capital_credit_spread_delta",
+          "currencies",
+          "equities",
+          "capital_fx_delta",
+          "capital_fx_vega",
+          "capital_equity_delta",
+          "capital_equity_vega",
           "capital",
           "sector",
           "investment_grade"
@@ -18209,6 +18359,16 @@
             ],
             "description": "None for an uncollateralised netting set"
           },
+          "equity_buckets": {
+            "additionalProperties": {
+              "maximum": 13.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "description": "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12",
+            "title": "Equity Buckets",
+            "type": "object"
+          },
           "lending_spread": {
             "default": 0.0,
             "maximum": 0.1,
@@ -18403,26 +18563,7 @@
             "type": "string"
           },
           "sa_cva": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SaCvaOut"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "None with a second currency or a share: see `sa_cva_unavailable`"
-          },
-          "sa_cva_unavailable": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sa Cva Unavailable"
+            "$ref": "#/components/schemas/SaCvaOut"
           },
           "second_factor": {
             "description": "With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations",

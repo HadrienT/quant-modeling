@@ -5,7 +5,7 @@ the cash-flow sign convention: a cost to the bank is negative."""
 from __future__ import annotations
 
 from datetime import date
-from typing import List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -637,6 +637,19 @@ class XvaPortfoliosResponse(BaseModel):
 # ── Sensitivities (lot X8) ───────────────────────────────────────────────────
 
 
+#: By ticker, the bucket of Table 11 of MAR50.70.
+EquityBuckets = Dict[str, Annotated[int, Field(ge=1, le=13)]]
+
+EQUITY_BUCKETS_DESCRIPTION = (
+    "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large "
+    "caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 "
+    "small caps; 11 other sector; 12 and 13 qualified indices. A share left out is "
+    "in bucket 11, the S&P 500 in bucket 12"
+)
+
+EquityBucketSource = Literal["given", "index", "unassigned"]
+
+
 class XvaSensitivitiesRequest(BaseModel):
     """The netting set whose CVA, DVA and FVA are differentiated to every
     market quote. Swaps and European swaptions, with or without variation
@@ -653,6 +666,9 @@ class XvaSensitivitiesRequest(BaseModel):
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
     sector: Sector = Field(
         default="other", description="The counterparty's sector, for SA-CVA"
+    )
+    equity_buckets: EquityBuckets = Field(
+        default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
     )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -694,9 +710,47 @@ class SensitivityAdjustments(BaseModel):
     cva_unilateral: Estimate
 
 
+class SaCvaCurrency(BaseModel):
+    """A currency other than the dollar: its bucket of the interest-rate class
+    and that of the FX class (MAR50.54, 50.59)."""
+
+    currency: str
+    interest_rate_delta: List[float] = Field(
+        description="Sensitivity to the risk-free yield of each tenor, per unit"
+    )
+    interest_rate_vega: float
+    fx_delta: float = Field(
+        description="Sensitivity to a relative shift of the exchange rate, per unit"
+    )
+    fx_vega: float = Field(
+        description="Sensitivity to a relative shift of its volatility, per unit"
+    )
+    fx_delta_risk_weight: float
+    fx_vega_risk_weight: float
+
+
+class SaCvaEquity(BaseModel):
+    """A share and its bucket of the equity class (MAR50.70)."""
+
+    name: str
+    bucket: int
+    bucket_source: EquityBucketSource = Field(
+        description="`given` by the request, `index` for a qualified index, "
+        "`unassigned` for a share whose sector is not known: bucket 11"
+    )
+    delta: float = Field(
+        description="Sensitivity to a relative shift of the price, per unit"
+    )
+    vega: float = Field(
+        description="Sensitivity to a relative shift of the volatility, per unit"
+    )
+    delta_risk_weight: float
+    vega_risk_weight: float
+
+
 class SaCvaOut(BaseModel):
     """The standardised approach for CVA risk (MAR50), from the sensitivities
-    of the unilateral CVA."""
+    of the unilateral CVA. The reporting currency is the dollar."""
 
     interest_rate_tenors: List[float]
     interest_rate_delta: List[float] = Field(
@@ -712,6 +766,16 @@ class SaCvaOut(BaseModel):
     capital_interest_rate_delta: float
     capital_interest_rate_vega: float
     capital_credit_spread_delta: float
+    currencies: List[SaCvaCurrency] = Field(
+        description="The second currency of the netting set, if any"
+    )
+    equities: List[SaCvaEquity] = Field(
+        description="The shares of the netting set, if any"
+    )
+    capital_fx_delta: float
+    capital_fx_vega: float
+    capital_equity_delta: float
+    capital_equity_vega: float
     capital: float
     sector: str
     investment_grade: bool
@@ -746,10 +810,7 @@ class XvaSensitivitiesResponse(BaseModel):
     )
     #: To what the model is written in.
     model_risks: List[AdjustmentRisks]
-    sa_cva: Optional[SaCvaOut] = Field(
-        description="None with a second currency or a share: see `sa_cva_unavailable`"
-    )
-    sa_cva_unavailable: Optional[str] = None
+    sa_cva: SaCvaOut
     hull_white: HullWhiteInput
     market_as_of: date
     paths: int

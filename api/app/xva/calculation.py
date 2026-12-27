@@ -17,6 +17,7 @@ from ..xva_schemas import (
     CorrelationEstimate,
     EquityCorrelation,
     EquityMarket,
+    EquityBucketSource,
     ExposureProfileOut,
     ForeignMarket,
     FxVolatilityPoint,
@@ -32,6 +33,7 @@ from ..xva_schemas import (
     XvaSensitivitiesResponse,
     XvaTrade,
 )
+from . import sa_cva
 from .base import NOTIONAL, XvaInputError, XvaUnavailable, _BUSINESS_DAYS, _FX_KINDS
 from .demos import PORTFOLIOS, _Spec
 from .market import _Rates, _credit, _historical, _rates_market
@@ -599,6 +601,7 @@ def compute_sensitivities(
     # of each share or of the exchange rate.
     second: Optional[dict] = None
     second_name = ""
+    buckets: List[Tuple[int, EquityBucketSource]] = []
     foreign: Optional[xva_fx.TwoCurrencyMarket] = None
     if _has_asset(specs):
         if equity is None:
@@ -617,6 +620,10 @@ def compute_sensitivities(
             del given["volatility"]
             given["market_volatility"] = share.market_volatility
             given["volatility_expiry"] = share.calibration_expiry
+        # The equity class of SA-CVA needs a bucket for each share.
+        buckets = sa_cva.equity_buckets(equity.tickers, req.equity_buckets)
+        for given, (bucket, _) in zip(argument["assets"], buckets, strict=True):
+            given["sa_cva_bucket"] = bucket
         second = argument
     elif _two_currencies(specs):
         foreign = _two_currency_market(rates)
@@ -658,8 +665,12 @@ def compute_sensitivities(
         )
         warnings.append(
             "The correlations are historical estimates: their sensitivities say "
-            "what an error on them costs, not what can be hedged."
+            "what an error on them costs, not what can be hedged. SA-CVA has no "
+            "risk factor for them" + (", nor for a dividend yield." if buckets else ".")
         )
+    if buckets or req.equity_buckets:
+        tickers = equity.tickers if equity is not None and buckets else []
+        warnings.extend(sa_cva.bucket_warnings(tickers, buckets, req.equity_buckets))
 
     warnings.append(
         "Counterparty and own credit curves are rating proxies built from bond "
@@ -686,6 +697,8 @@ def compute_sensitivities(
         return label.replace("foreign", "euro", 1)
 
     sa = result["sa_cva"]
+    for share, (_, source) in zip(sa["equities"], buckets, strict=True):
+        share["bucket_source"] = source
 
     def said(row: dict) -> str:
         """The label of a row of the second factor for a reader: the model
@@ -748,20 +761,7 @@ def compute_sensitivities(
         ),
         second_factor=risks(second_factor),
         model_risks=risks([{"expiry": 0.0, **row} for row in result["model_risks"]]),
-        sa_cva=(
-            SaCvaOut(**sa, sector=req.sector, investment_grade=investment_grade)
-            if sa is not None
-            else None
-        ),
-        sa_cva_unavailable=(
-            None
-            if sa is not None
-            else "SA-CVA is computed here from the interest rate and counterparty "
-            "credit spread sensitivities. This netting set also moves with "
-            + ("a share" if _has_asset(specs) else "an exchange rate")
-            + ", whose risk class the capital would have to count as well: it is "
-            "not reported rather than understated."
-        ),
+        sa_cva=SaCvaOut(**sa, sector=req.sector, investment_grade=investment_grade),
         hull_white=HullWhiteInput(
             mean_reversion=result["hull_white"]["mean_reversion"],
             sigma=result["hull_white"]["sigma"],
