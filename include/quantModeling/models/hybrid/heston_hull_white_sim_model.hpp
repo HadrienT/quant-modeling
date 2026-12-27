@@ -812,10 +812,13 @@ namespace quantModeling
             const double m1 = trapezoid * 0.5 * (std::sqrt(v_start) + std::sqrt(v));
             const double total = (1.0 - heston_.rho * heston_.rho) * m2;
             double load = out.s_r > 0.0 ? beta_ * s_vr_ * m1 / out.s_r : 0.0; // on z_r⊥
-            if (load * load > total)
+            const bool capped = load * load > total;
+            if (capped)
                 load = std::copysign(std::sqrt(total), load);
             out.load = load;
-            out.own = std::sqrt(std::max(0.0, total - load * load));
+            // At the cap nothing is left for z_⊥: exactly 0, where the root of
+            // total - load^2's rounding would be 1e-8 of the loading.
+            out.own = capped ? 0.0 : std::sqrt(std::max(0.0, total - load * load));
             return out;
         }
 

@@ -91,6 +91,32 @@ namespace quantModeling
             }
     }
 
+    // Where the spot's loading on the rate's noise is at its cap, its own
+    // noise has no variance left. The root of what rounding leaves there was
+    // 1e-8 of the loading, which put 1e-10 between the CPU's price and the
+    // card's (issue #751).
+    TEST(HestonHullWhiteIr, AtTheLoadingsCapTheSpotsOwnNoiseIsOut)
+    {
+        const auto all = markets();
+        const auto market = std::find_if(all.begin(), all.end(), [](const Market &m)
+                                         { return m.name == "variance started at zero"; });
+        ASSERT_NE(market, all.end());
+        const ScriptedProduct<Real> product((kToday + 90).to_iso() + "\n    pays spot()\n", ValuationContext{kToday});
+        auto model = scripting::make_script_model<Real>(market->spec);
+        model->init(product.timeline(), product.defline());
+        ASSERT_EQ(model->sim_dim(), 5u); // one step, from V = 0: past the cap whatever V' > 0
+        Scenario<Real> path(1);
+        for (int i = 1; i < 200; ++i)
+        {
+            std::vector<double> z{0.02 * i, 0.3, -2.0, 0.1, 0.2};
+            model->generate_path(z, path);
+            const double spot = path[0].spots[0];
+            z[2] = 2.0;
+            model->generate_path(z, path);
+            EXPECT_EQ(path[0].spots[0], spot) << i;
+        }
+    }
+
     // The markets reach what they are there for: both sides of the coupling
     // table's jump, its closed form past the last node. (The loading's cap
     // binds under "variance started at zero" only: without it that market

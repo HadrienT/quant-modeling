@@ -999,11 +999,11 @@ namespace quantModeling::scripting::ir
                     const std::int32_t raw_load =
                         b.select(b.value(Op::Gt, s_r, zero), b.div(b.mul(theta(l.th_rates + 1), m1), s_r), zero);
                     const std::int32_t cap = b.value(Op::Sqrt, total);
+                    const std::int32_t capped = b.value(Op::Gt, b.mul(raw_load, raw_load), total);
                     const std::int32_t load =
-                        b.select(b.value(Op::Gt, b.mul(raw_load, raw_load), total),
-                                 b.select(b.value(Op::Lt, raw_load, zero), b.neg(cap), cap), raw_load);
-                    const std::int32_t own =
-                        b.value(Op::Sqrt, b.value(Op::Max, zero, b.sub(total, b.mul(load, load))));
+                        b.select(capped, b.select(b.value(Op::Lt, raw_load, zero), b.neg(cap), cap), raw_load);
+                    const std::int32_t own = // 0 at the cap, not its rounding's root
+                        b.select(capped, zero, b.value(Op::Sqrt, b.value(Op::Max, zero, b.sub(total, b.mul(load, load)))));
 
                     // the draws: z_v, the rate's own, the spot's own, x's and I's
                     const std::int32_t z_rp = draw(1);
