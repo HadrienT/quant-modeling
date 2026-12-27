@@ -1414,6 +1414,140 @@ def test_the_capital_method_is_chosen_announced_and_can_be_set():
     assert r.status_code == 422 and "supervisory description" in r.text
 
 
+# ── #154 K1 and K2: stressed calibration, exposure at default path by path ───
+
+
+def _stress_history(stressed_spreads: bool = True, years: int = 13) -> dict:
+    """Daily rates and yields in percent: the rate moves by 4 bp a day, 12 bp
+    in years 3 to 5 and 20 bp in years 9 to 11; the Baa spread is 2 % but for
+    4 % in years 3 to 5. The widest moves are not a period of credit stress."""
+    index = pd.bdate_range(date(2010, 1, 4), periods=260 * years)
+    rate, rates, spreads = 5.0, [], []
+    for k in range(len(index)):
+        year = k / 260
+        step = 0.12 if 3 <= year < 6 else 0.20 if 9 <= year < 12 else 0.04
+        rate += step if k % 2 else -step
+        rates.append(rate)
+        spreads.append(4.0 if stressed_spreads and 3 <= year < 6 else 2.0)
+    treasury = pd.Series(3.0, index=index)
+    return {
+        "DGS3MO": pd.Series(rates, index=index),
+        "DGS10": treasury,
+        "DBAA": treasury + pd.Series(spreads, index=index),
+    }
+
+
+def test_the_stressed_calibration_is_the_most_volatile_period_of_credit_stress(
+    monkeypatch,
+):
+    history = _stress_history()
+    monkeypatch.setattr(db, "fred_series", lambda s, since=None: history[s])
+    asked = {"method": "internal_model", "stressed": {}}
+    historical = {"mean_reversion": 0.1, "long_run_rate": 0.03}
+    body = run(capital=asked, historical=historical)
+    k = body["capital"]
+    window = k["stressed"]["window"]
+    # Years 3 to 5, not the wider moves of years 9 to 11, when spreads were low.
+    assert "2012-12" <= window["start"][:7] <= "2013-02"
+    assert "2015-12" <= window["end"][:7] <= "2016-01"
+    assert window["average_spread"] > 0.038 and window["long_run_spread"] < 0.027
+    # Alternating moves of 12 bp: 12 bp × √250.
+    assert k["stressed"]["sigma"] == pytest.approx(0.0012 * math.sqrt(250), rel=0.03)
+    assert k["stressed"]["sigma_source"] == "historical"
+    assert window["start"] in k["stressed"]["sigma_reason"]
+    assert any("CRE53.51" in w for w in body["warnings"])
+
+    # Both figures are there, and the larger is held.
+    s = k["stressed"]
+    assert s["sigma"] > s["current_sigma"] and s["retained_today"] == "stressed"
+    assert s["ead_today_stressed"] == k["ead_today"] > s["ead_today_current"]
+    alone = run(capital={"method": "internal_model"}, historical=historical)
+    assert s["ead_today_current"] == alone["capital"]["ead_today"]
+    assert s["kva_current"]["value"] == alone["adjustments"]["kva"]
+    assert body["adjustments"]["kva"] <= s["kva_stressed"]["value"] + 1e-9
+    assert body["adjustments"]["kva"] < s["kva_current"]["value"]
+    # Off by default, and nothing but the capital moves.
+    assert alone["capital"]["stressed"] is None
+    assert body["adjustments"]["cva"] == alone["adjustments"]["cva"]
+    assert body["exposure"] == alone["exposure"]
+    # The window is a market input of the audit record.
+    names = [n for n, *_ in xva.market_inputs(xva_schemas.XvaResponse(**body))]
+    assert "stressed_volatility:DGS3MO" in names
+
+
+def test_a_history_without_a_stress_period_is_said_not_assumed(monkeypatch):
+    def asked(history):
+        monkeypatch.setattr(db, "fred_series", lambda s, since=None: history[s])
+        return client.post(
+            "/api/xva/netting-set",
+            json={
+                "paths": PATHS,
+                "historical": {"mean_reversion": 0.1, "long_run_rate": 0.03},
+                "capital": {"method": "internal_model", "stressed": {}},
+            },
+        )
+
+    # Spreads that never moved: no window is a period of stress.
+    calm = asked(_stress_history(stressed_spreads=False))
+    assert calm.status_code == 503 and "does not cover a stress period" in calm.text
+    short = asked(_stress_history(years=2))
+    assert short.status_code == 503 and "does not cover 3 years" in short.text
+    unspread = _stress_history()
+    unspread["DBAA"] = unspread["DBAA"].iloc[:100]
+    r = asked(unspread)
+    assert r.status_code == 503 and "credit spread DBAA" in r.text
+
+
+def test_a_stressed_volatility_can_be_entered_and_may_not_bite():
+    low = run(capital={"method": "internal_model", "stressed": {"sigma": 0.004}})
+    s = low["capital"]["stressed"]
+    assert s["retained_today"] == "current" and s["window"] is None
+    assert s["sigma_source"] == "entered" and not any(s["stressed_dates"])
+    assert low["capital"]["ead_today"] == s["ead_today_current"]
+    assert any("does not raise the capital" in w for w in low["warnings"])
+    # Under a CSA both netting sets carry the comparison.
+    margined = run(
+        capital={"method": "internal_model", "stressed": {"sigma": 0.02}}, csa={}
+    )
+    for name in ("capital", "capital_uncollateralised"):
+        assert margined[name]["stressed"]["retained_today"] == "stressed"
+    assert margined["evaluation"] == "cube"
+
+
+def test_the_ead_path_by_path_keeps_today_and_says_what_it_adds_to_the_kva():
+    profile = run(capital={"method": "internal_model"})
+    by_path = run(capital={"method": "internal_model", "future_ead": "path_by_path"})
+    a, b = profile["capital"], by_path["capital"]
+    assert (a["future_ead"], b["future_ead"]) == ("expected_profile", "path_by_path")
+    assert a["kva_dispersion"] is None and b["stressed"] is None
+    assert b["ead_today"] == a["ead_today"]
+    kva = by_path["adjustments"]["kva"]
+    assert b["kva_expected_profile"]["value"] == profile["adjustments"]["kva"]
+    assert b["kva_dispersion"]["value"] == pytest.approx(
+        kva - profile["adjustments"]["kva"]
+    )
+    assert kva < profile["adjustments"]["kva"] < 0
+    assert b["kva_dispersion"]["error"] > 0
+
+
+def test_the_options_of_the_internal_model_are_refused_elsewhere():
+    for options in ({"stressed": {}}, {"future_ead": "path_by_path"}):
+        r = client.post(
+            "/api/xva/netting-set", json={"paths": PATHS, "capital": options}
+        )
+        assert r.status_code == 422 and "internal_model" in r.text
+    assert run()["capital"]["future_ead"] is None
+    r = client.post(
+        "/api/xva/netting-set",
+        json={
+            "paths": PATHS,
+            "portfolio": "fx_forward",
+            "capital": {"method": "internal_model", "stressed": {"sigma": 0.02}},
+        },
+    )
+    assert r.status_code == 422 and "one currency" in r.text
+
+
 def test_the_scripts_of_the_request_are_trades_of_the_netting_set():
     end = (AS_OF.replace(year=AS_OF.year + 3)).isoformat()
     bond = {"script": f"{end}\n    pays 1000000\n", "label": "Zero-coupon bond 3Y"}

@@ -833,6 +833,15 @@
             "title": "Cost Of Capital",
             "type": "number"
           },
+          "future_ead": {
+            "description": "Internal models method only: the exposure at default of a future date. expected_profile, the default: the Effective EPE of the profile expected today, the same in every scenario. path_by_path: the one the bank would compute then, from where each scenario is, by regression",
+            "enum": [
+              "expected_profile",
+              "path_by_path"
+            ],
+            "title": "Future Ead",
+            "type": "string"
+          },
           "lgd": {
             "anyOf": [
               {
@@ -887,6 +896,17 @@
             ],
             "title": "Sector",
             "type": "string"
+          },
+          "stressed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StressedCalibrationInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Internal models method only: also compute the capital under a stressed calibration and hold the larger (CRE53.7). None, the default, does not"
           }
         },
         "title": "CapitalInput",
@@ -937,9 +957,47 @@
             "title": "Expected Ead Error",
             "type": "array"
           },
+          "future_ead": {
+            "anyOf": [
+              {
+                "enum": [
+                  "expected_profile",
+                  "path_by_path"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the EAD of a future date was taken; None under SA-CCR, whose EAD is path by path",
+            "title": "Future Ead"
+          },
           "investment_grade": {
             "title": "Investment Grade",
             "type": "boolean"
+          },
+          "kva_dispersion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With future_ead path_by_path: what the dispersion of the future capital adds to the KVA, with the error of the paired difference"
+          },
+          "kva_expected_profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With future_ead path_by_path: the KVA the expected profile gives"
           },
           "lgd": {
             "title": "Lgd",
@@ -986,6 +1044,17 @@
           "sector": {
             "title": "Sector",
             "type": "string"
+          },
+          "stressed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StressedCapitalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Both calibrations, when a stressed one was asked for"
           },
           "times": {
             "items": {
@@ -15379,6 +15448,189 @@
           "not_revalued"
         ],
         "title": "StressScenarioView",
+        "type": "object"
+      },
+      "StressWindow": {
+        "description": "The three years the stressed volatility was estimated on.",
+        "properties": {
+          "average_spread": {
+            "description": "Over the window, a decimal",
+            "title": "Average Spread",
+            "type": "number"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "history_start": {
+            "format": "date",
+            "title": "History Start",
+            "type": "string"
+          },
+          "long_run_spread": {
+            "description": "Over the whole history, a decimal",
+            "title": "Long Run Spread",
+            "type": "number"
+          },
+          "observations": {
+            "title": "Observations",
+            "type": "integer"
+          },
+          "recent_sigma": {
+            "description": "Volatility of the same series over the latest three years: what the stressed one compares with, both being realised",
+            "title": "Recent Sigma",
+            "type": "number"
+          },
+          "series": {
+            "title": "Series",
+            "type": "string"
+          },
+          "spread_series": {
+            "description": "What says that credit was stressed",
+            "title": "Spread Series",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "start",
+          "end",
+          "observations",
+          "spread_series",
+          "average_spread",
+          "long_run_spread",
+          "history_start",
+          "recent_sigma"
+        ],
+        "title": "StressWindow",
+        "type": "object"
+      },
+      "StressedCalibrationInput": {
+        "description": "The stressed calibration of the internal models method (CRE53.7): the\ncapital is then the larger of the one under the current volatility of the\ninterest rate and the one under this one.",
+        "properties": {
+          "sigma": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 0.05,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hull-White volatility of the stress period, absolute and per square root of a year; unset takes the realised volatility of the most volatile three years on record during which credit spreads were above their average",
+            "title": "Sigma"
+          }
+        },
+        "title": "StressedCalibrationInput",
+        "type": "object"
+      },
+      "StressedCapitalOut": {
+        "description": "Capital under the current and the stressed calibration, side by side.",
+        "properties": {
+          "current_sigma": {
+            "title": "Current Sigma",
+            "type": "number"
+          },
+          "default_capital_today_current": {
+            "title": "Default Capital Today Current",
+            "type": "number"
+          },
+          "default_capital_today_stressed": {
+            "title": "Default Capital Today Stressed",
+            "type": "number"
+          },
+          "ead_today_current": {
+            "title": "Ead Today Current",
+            "type": "number"
+          },
+          "ead_today_stressed": {
+            "title": "Ead Today Stressed",
+            "type": "number"
+          },
+          "kva_current": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "KVA under the current calibration alone"
+          },
+          "kva_stressed": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "KVA under the stressed calibration alone"
+          },
+          "mean_reversion": {
+            "description": "The same under both calibrations",
+            "title": "Mean Reversion",
+            "type": "number"
+          },
+          "retained_today": {
+            "enum": [
+              "current",
+              "stressed"
+            ],
+            "title": "Retained Today",
+            "type": "string"
+          },
+          "sigma": {
+            "description": "Stressed Hull-White volatility",
+            "title": "Sigma",
+            "type": "number"
+          },
+          "sigma_reason": {
+            "description": "Where it comes from, in plain terms",
+            "title": "Sigma Reason",
+            "type": "string"
+          },
+          "sigma_source": {
+            "enum": [
+              "historical",
+              "entered"
+            ],
+            "title": "Sigma Source",
+            "type": "string"
+          },
+          "stressed_dates": {
+            "description": "Whether each date's capital is the stressed calibration's",
+            "items": {
+              "type": "boolean"
+            },
+            "title": "Stressed Dates",
+            "type": "array"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StressWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when the request gave the volatility"
+          }
+        },
+        "required": [
+          "sigma",
+          "sigma_source",
+          "sigma_reason",
+          "current_sigma",
+          "mean_reversion",
+          "window",
+          "retained_today",
+          "stressed_dates",
+          "ead_today_current",
+          "ead_today_stressed",
+          "default_capital_today_current",
+          "default_capital_today_stressed",
+          "kva_current",
+          "kva_stressed"
+        ],
+        "title": "StressedCapitalOut",
         "type": "object"
       },
       "StructuralInputsResponse": {

@@ -13,6 +13,7 @@
 
 namespace quantModeling
 {
+    class ThreadPool;
 
     /**
      * @file capital.hpp
@@ -60,6 +61,18 @@ namespace quantModeling
         /// The internal models method (CRE53): alpha × Effective EPE of the
         /// simulated exposure. CapitalInputs::trades is not read.
         InternalModel
+    };
+
+    /// What the internal models method takes for the exposure at default of a
+    /// future date t (#154 K2). Today's is the same either way.
+    enum class FutureExposure
+    {
+        /// The Effective EPE of the profile expected today, read from t on:
+        /// one number for every scenario.
+        ExpectedProfile,
+        /// The Effective EPE of the year after t as seen from where each path
+        /// is at t, by regression (path_by_path_capital in capital.cpp).
+        PathByPath
     };
 
     /// Alpha of the internal models method (CRE53.14).
@@ -160,6 +173,19 @@ namespace quantModeling
          */
         std::vector<std::optional<OptionUnderlyingPaths>> option_underlying;
 
+        /// Internal models method only: how the EAD of a future date is
+        /// taken (#154 K2).
+        FutureExposure future_exposure = FutureExposure::ExpectedProfile;
+        /**
+         * @brief Under FutureExposure::PathByPath with collateral: the value
+         *        of the netted trades **before** collateral, at `p * dates +
+         *        i` like the cube, one more regressor. The cube holds V - C,
+         *        the move of the margin period, which does not say whether an
+         *        option was exercised or where a second factor stands. Empty:
+         *        the cube's own value alone (no CSA).
+         */
+        std::vector<Real> value_before_collateral;
+
         /// One-year probability of default of the counterparty, before the
         /// floor of 0.05 % (CRE32.4).
         Real pd = 0.0;
@@ -200,6 +226,11 @@ namespace quantModeling
         std::vector<Real> discounted_default_capital;
         std::vector<Real> discounted_cva_capital;
         std::vector<Real> discounted_capital;
+        /// Whether the figures of today, and of each date, are those of the
+        /// stressed calibration (greater_of_calibrations()); empty when there
+        /// is none.
+        bool stressed_today = false;
+        std::vector<bool> stressed;
     };
 
     /// The PD floor of CRE32.4.
@@ -249,19 +280,68 @@ namespace quantModeling
      *        there is one: it counts as collateral (it lowers V - C) and as
      *        NICA.
      *
-     * Under the internal models method the exposure of a future date t is
-     * alpha × the Effective EPE of the profile **from t on**, starting from
-     * the expected exposure at t: the same number in every scenario. The
-     * exposure a bank would compute at t depends on where the market is by
-     * then, which only a simulation inside each scenario would give; the
-     * expected profile is the usual stand-in. The stressed calibration the
-     * rule also asks for (CRE53.7) is not run.
+     * Under the internal models method the exposure of a future date t is, by
+     * default, alpha × the Effective EPE of the profile **from t on**,
+     * starting from the expected exposure at t: the same number in every
+     * scenario. The exposure a bank would compute at t depends on where the
+     * market is by then. FutureExposure::PathByPath estimates that one, by
+     * regression on the paths themselves instead of a simulation inside each
+     * scenario. With E the exposure of a path and X the path's state at t,
+     *
+     *   EE(t_k | X) = E[D(t, t_k) E(t_k) | X] / P(t, t_k | X)   for t_k <= t + 1y,
+     *
+     * numerator and denominator each fitted on X, date by date; the Effective
+     * EE of the path is the running maximum over k of these **conditional
+     * expectations**, from the path's own exposure at t. The maximum is taken
+     * after the expectation, as in CRE53.12: regressing the largest exposure
+     * of the year on X instead would give E[max], which is larger. The
+     * numerator of the effective maturity beyond the year is linear in the
+     * exposures and takes one regression.
+     *
+     * X is the logarithm of the discount weight, which is the rate state of
+     * the Hull-White engines up to an affine map, with V - C and, when given,
+     * CapitalInputs::value_before_collateral. What is approximated: a
+     * quadratic in each of four buckets of the rate state; a state that says
+     * nothing of the coupons already fixed nor, with a second factor, of
+     * more than its effect on V; and the running maximum of fitted values,
+     * whose noise can only raise it (a bias in the number of paths). A
+     * maximum of conditional expectations is on average at least the maximum
+     * of their expectations: the expected EAD is above the default's. The
+     * default risk charge need not be: its five-year cap on the maturity then
+     * binds path by path.
+     *
+     * One calibration only: the stressed one of CRE53.7 is another cube, and
+     * greater_of_calibrations() takes the larger.
+     *
+     * @param errors false leaves `expected_ead_error` at zero, for a caller
+     *        that batches the paths itself.
+     * @param pool worker threads for the dates of PathByPath; the numbers do
+     *        not depend on it.
      * @throws InvalidInput on a cube with several trades or under the
      *         historical measure, a PD outside [0, 1), an LGD outside [0, 1],
-     *         or whatever SA-CCR rejects in the trades.
+     *         PathByPath under SA-CCR (whose EAD is path by path already), or
+     *         whatever SA-CCR rejects in the trades.
      */
     CapitalProfile projected_capital(const ExposurePaths &netting_set, const CapitalInputs &inputs,
-                                     const InitialMargin *margin_received = nullptr);
+                                     const InitialMargin *margin_received = nullptr, bool errors = true,
+                                     ThreadPool *pool = nullptr);
+
+    /**
+     * @brief The larger of the capital under the current and under the
+     *        stressed calibration of the exposure model (CRE53.7, #154 K1),
+     *        today and at each date.
+     *
+     * What the rule compares is the **default risk** capital requirement of
+     * the whole portfolio, the CVA charge left out, and not counterparty by
+     * counterparty. The calibration that wins gives all the figures of the
+     * date, the CVA charge included: BA-CVA takes the EAD "calculated in the
+     * same way as the bank calculates it for minimum capital requirements for
+     * CCR" (MAR50.15). Equal: the current one. Here the portfolio is the one
+     * netting set; a bank would decide once for all its counterparties.
+     *
+     * @throws InvalidInput on two profiles that are not on the same dates.
+     */
+    CapitalProfile greater_of_calibrations(const CapitalProfile &current, const CapitalProfile &stressed);
 
     // ── From a reduction, without the cube (#281 step 6) ─────────────────
 

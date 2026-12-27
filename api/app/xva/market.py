@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
+import pandas as pd
 import quantmodeling as qm
 
 from .. import cancellation, credit, db, rates_derivatives
@@ -15,9 +16,16 @@ if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modul
 from ..xva_schemas import (
     CreditInput,
     HistoricalDynamics,
+    StressWindow,
     XvaRequest,
 )
-from .base import HISTORY_SERIES, HISTORY_SINCE, XvaUnavailable, _BUSINESS_DAYS
+from .base import (
+    CREDIT_HISTORY_SERIES,
+    HISTORY_SERIES,
+    HISTORY_SINCE,
+    XvaUnavailable,
+    _BUSINESS_DAYS,
+)
 from .demos import _RATING_SERIES
 
 
@@ -139,4 +147,82 @@ def _historical(req: XvaRequest) -> HistoricalDynamics:
         since=series.index[0].date(),
         observations=len(values),
         overridden=overridden,
+    )
+
+
+#: "Three years of data that include a period of stress" (CRE53.51).
+_STRESS_YEARS = 3
+#: Fewer daily observations than this is not three years of data.
+_STRESS_OBSERVATIONS = 700
+
+
+def _stress_window() -> Tuple[float, StressWindow]:
+    """The realised volatility of the most volatile three years of the stored
+    rate history during which credit spreads were increased, and the window.
+
+    CRE53.51 asks for three years of data that include a period of stress to
+    the credit spreads of the bank's counterparties, and lets corporate bond
+    spreads stand for them. The spread is that of Moody's Baa yield over the
+    ten-year Treasury, whose history is long; "increased" is read here as: on
+    average over the window above its average since the history starts. Nothing
+    is assumed when the store does not cover such a window: it is an error."""
+    rates = db.fred_series(HISTORY_SERIES, HISTORY_SINCE)
+    if len(rates) < _STRESS_OBSERVATIONS:
+        raise XvaUnavailable(
+            f"The history of {HISTORY_SERIES} in the store ({len(rates)} daily values) "
+            f"does not cover {_STRESS_YEARS} years: no stress period can be estimated. "
+            "Set the stressed volatility, or run data-ingest's fred-macro source "
+            "with --full"
+        )
+    corporate, treasury = CREDIT_HISTORY_SERIES
+    yields = db.fred_series(corporate, HISTORY_SINCE)
+    spreads = (yields - db.fred_series(treasury, HISTORY_SINCE)).dropna()
+    if len(spreads) < _STRESS_OBSERVATIONS:
+        raise XvaUnavailable(
+            f"The history of the credit spread {corporate} − {treasury} in the store "
+            f"({len(spreads)} daily values) does not cover {_STRESS_YEARS} years: "
+            "nothing says which period was one of credit stress. Set the stressed "
+            "volatility, or run data-ingest's fred-macro source with --full"
+        )
+    long_run = float(spreads.mean())
+    width = pd.DateOffset(years=_STRESS_YEARS)
+
+    def volatility(window: pd.Series) -> float:
+        values = [float(v) / 100.0 for v in window.to_list()]
+        return qm.estimate_historical_volatility(values, 1.0 / _BUSINESS_DAYS)
+
+    def ending(series: pd.Series, end: pd.Timestamp) -> pd.Series:
+        return series[(series.index > end - width) & (series.index <= end)]
+
+    best: Optional[Tuple[float, pd.Series, float]] = None
+    # The windows that end with each month of the history, and the latest one.
+    ends = rates.index.to_series().groupby(rates.index.to_period("M")).max()
+    for end in ends:
+        window, credit_window = ending(rates, end), ending(spreads, end)
+        if min(len(window), len(credit_window)) < _STRESS_OBSERVATIONS:
+            continue
+        average = float(credit_window.mean())
+        if not average > long_run:
+            continue
+        sigma = volatility(window)
+        if best is None or sigma > best[0]:
+            best = (sigma, window, average)
+    if best is None:
+        raise XvaUnavailable(
+            f"The stored history, {rates.index[0].date()} to {rates.index[-1].date()}, "
+            f"holds no {_STRESS_YEARS} years of {HISTORY_SERIES} during which the credit "
+            f"spread {corporate} − {treasury} was above its average: it does not cover "
+            "a stress period. Set the stressed volatility"
+        )
+    sigma, window, average = best
+    return sigma, StressWindow(
+        series=HISTORY_SERIES,
+        start=window.index[0].date(),
+        end=window.index[-1].date(),
+        observations=len(window),
+        spread_series=f"{corporate} − {treasury}",
+        average_spread=average / 100.0,
+        long_run_spread=long_run / 100.0,
+        history_start=max(rates.index[0], spreads.index[0]).date(),
+        recent_sigma=volatility(ending(rates, rates.index[-1])),
     )

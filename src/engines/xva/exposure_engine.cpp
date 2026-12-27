@@ -1082,6 +1082,9 @@ namespace quantModeling
         if (request.capital)
         {
             const CapitalInputs &c = request.capital->inputs;
+            if (c.future_exposure != FutureExposure::ExpectedProfile)
+                throw InvalidInput("exposure engine: the exposure at default path by path is fitted on the cube "
+                                   "of the paths; use simulate() and xva_report()");
             if (settings.historical)
                 throw InvalidInput("capital projection: KVA is a price and needs a risk-neutral simulation");
             if (margined)

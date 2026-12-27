@@ -21,6 +21,10 @@ _EQUITY_KINDS = ("equity_option", "american_option")
 #: The series the historical dynamics are estimated on, and from when.
 HISTORY_SERIES = "DGS3MO"
 HISTORY_SINCE = date(1990, 1, 1)
+#: Moody's Baa corporate yield and the ten-year Treasury: their difference is
+#: the credit spread with the longest history in the store, which says when
+#: credit was stressed (CRE53.51). The ICE BofA spreads start later.
+CREDIT_HISTORY_SERIES = ("DBAA", "DGS10")
 _BUSINESS_DAYS = 250.0
 
 

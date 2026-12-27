@@ -21,6 +21,9 @@ namespace quantModeling
      * figure of the report agrees with it to 1e-9 relative.
      */
 
+    /// Why a reduction cannot give the report asked for; empty when it can.
+    std::string reduction_obstacle(const XvaInputs &in);
+
     /**
      * @brief The request whose reduction holds every figure of
      *        xva_report(cube, in).
@@ -32,8 +35,9 @@ namespace quantModeling
      * netting set and for each trade's share, as the report fits it on the
      * cube's. It counts the trades' flows in the clean move whatever the CSA
      * makes of them, as on a cube that keeps them.
-     * @throws InvalidInput on an initial margin without a CSA, a loss given
-     *         default or a spread xva_report() refuses.
+     * @throws InvalidInput when reduction_obstacle(in) is not empty, on an
+     *         initial margin without a CSA, a loss given default or a spread
+     *         xva_report() refuses.
      */
     NettingSetRequest netting_set_request(const XvaInputs &in, bool option_underlying = true);
 

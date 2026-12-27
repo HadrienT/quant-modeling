@@ -1,6 +1,8 @@
 #include "quantModeling/risk/capital.hpp"
 
 #include "quantModeling/risk/regulatory/irb.hpp"
+#include "quantModeling/utils/bucketed_regression.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -93,6 +95,154 @@ namespace quantModeling
             out.discounted_cva_capital.assign(n, 0.0);
             out.discounted_capital.assign(n, 0.0);
             return out;
+        }
+
+        /// Capital per unit of EAD, default risk and CVA, for an effective
+        /// maturity: the default charge caps it at five years, BA-CVA does
+        /// not, and an internal model's EAD is not discounted again
+        /// (MAR50.15).
+        std::pair<Real, Real> internal_model_rates(const CapitalInputs &in, Time m)
+        {
+            ba_cva::Counterparty counterparty;
+            counterparty.sector = in.sector;
+            counterparty.quality = in.quality;
+            counterparty.netting_sets.push_back({1.0, m, true});
+            return {irb::capital_requirement(std::max(in.pd, irb_pd_floor), in.lgd, std::min(m, 5.0),
+                                             in.large_financial),
+                    ba_cva::capital_reduced({counterparty})};
+        }
+
+        /// The paths [first, first + count) of a one-trade cube, of the
+        /// margin held and of the inputs that are on the paths.
+        struct Slice
+        {
+            const ExposurePaths &cube;
+            const CapitalInputs &in;
+            const InitialMargin *margin;
+            std::size_t first, count;
+
+            /// V - C - IM of the slice's path p at date i.
+            Real value(std::size_t p, std::size_t i) const
+            {
+                const std::size_t c = (first + p) * cube.dates() + i;
+                return cube.trade_values[0][c] - (margin != nullptr ? margin->margin[c] : 0.0);
+            }
+            Real weight(std::size_t p, std::size_t i) const
+            {
+                return cube.discount_weight[(first + p) * cube.dates() + i];
+            }
+        };
+
+        /**
+         * FutureExposure::PathByPath at the date i of the slice: fills the
+         * profile's E[EAD] and E[D K] there (see projected_capital()).
+         */
+        void path_by_path_date(const Slice &s, std::size_t i, CapitalProfile &out)
+        {
+            const std::vector<Time> &times = s.cube.times;
+            const std::size_t n = times.size(), N = s.count;
+            if (i + 1 == n)
+                return; // nothing after the last date, as internal_model_exposure()
+            const Time from = times[i], horizon = std::min(1.0, times[n - 1] - from);
+
+            // The state: the rate's, then V - C - IM, then V.
+            const bool before_collateral = !s.in.value_before_collateral.empty();
+            const std::size_t R = before_collateral ? 3 : 2;
+            std::vector<Real> rows(N * R);
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                rows[p * R] = std::log(s.weight(p, i));
+                rows[p * R + 1] = s.value(p, i);
+                if (before_collateral)
+                    rows[p * R + 2] = s.in.value_before_collateral[(s.first + p) * n + i];
+            }
+            const BucketedRegressionDesign design(rows, R, N, {});
+
+            // The fit of `target`, on every path, kept within the range of
+            // what it is fitted on: a conditional expectation is.
+            std::vector<Real> target(N);
+            const auto fitted = [&](std::vector<Real> &values)
+            {
+                const auto [low, high] = std::minmax_element(target.begin(), target.end());
+                const Real lowest = *low, highest = *high;
+                const BucketedRegression fit = design.fit(target);
+                for (std::size_t p = 0; p < N; ++p)
+                    values[p] = std::clamp(fit(rows.data() + p * R), lowest, highest);
+            };
+
+            std::vector<Real> effective(N), area(N, 0.0), first_year(N, 0.0), beyond(N, 0.0);
+            for (std::size_t p = 0; p < N; ++p)
+                effective[p] = std::max(s.value(p, i), 0.0);
+            std::vector<Real> discounted(N), bond(N), tail(N, 0.0);
+            bool any_beyond = false;
+            Time previous = from;
+            for (std::size_t k = i + 1; k < n; ++k)
+            {
+                const Time upper = std::min(times[k], from + horizon);
+                const Time after = times[k] > from + horizon + kTimeEps
+                                       ? times[k] - std::max(previous, from + horizon)
+                                       : 0.0;
+                const bool within = upper > previous;
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    target[p] = s.weight(p, k) / s.weight(p, i) * std::max(s.value(p, k), 0.0);
+                    if (after > 0.0)
+                        tail[p] += target[p] * after;
+                }
+                any_beyond = any_beyond || after > 0.0;
+                if (within)
+                {
+                    fitted(discounted);
+                    for (std::size_t p = 0; p < N; ++p)
+                        target[p] = s.weight(p, k) / s.weight(p, i);
+                    fitted(bond);
+                    const Time step = upper - previous;
+                    for (std::size_t p = 0; p < N; ++p)
+                    {
+                        effective[p] = std::max(effective[p], discounted[p] / bond[p]);
+                        area[p] += effective[p] * step;
+                        first_year[p] += effective[p] * step * bond[p];
+                    }
+                }
+                previous = times[k];
+            }
+            if (any_beyond)
+            {
+                target = tail;
+                fitted(beyond);
+            }
+
+            // Both charges are affine in the maturity: the default one up to
+            // its cap of five years, BA-CVA proportional.
+            const auto [default_one, cva_one] = internal_model_rates(s.in, 1.0);
+            const Real default_slope = (internal_model_rates(s.in, 5.0).first - default_one) / 4.0;
+            Real ead_sum = 0.0, default_sum = 0.0, cva_sum = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                const Real m = first_year[p] > 0.0
+                                   ? std::max((first_year[p] + beyond[p]) / first_year[p], 1.0)
+                                   : 1.0;
+                const Real ead = s.weight(p, i) * internal_model_alpha * area[p] / horizon;
+                ead_sum += ead;
+                default_sum += ead * (default_one + default_slope * (std::min(m, 5.0) - 1.0));
+                cva_sum += ead * cva_one * m;
+            }
+            const Real count = static_cast<Real>(N);
+            out.expected_ead[i] = ead_sum / count / s.cube.discount[i];
+            out.discounted_default_capital[i] = default_sum / count;
+            out.discounted_cva_capital[i] = cva_sum / count;
+            out.discounted_capital[i] = out.discounted_default_capital[i] + out.discounted_cva_capital[i];
+        }
+
+        /// The future dates of `out` under FutureExposure::PathByPath.
+        void path_by_path_capital(const Slice &s, CapitalProfile &out, ThreadPool *pool)
+        {
+            run_in_chunks(pool, s.cube.dates(), 1,
+                          [&](std::size_t begin, std::size_t end)
+                          {
+                              for (std::size_t i = begin; i < end; ++i)
+                                  path_by_path_date(s, i, out);
+                          });
         }
     } // namespace
 
@@ -233,7 +383,7 @@ namespace quantModeling
     }
 
     CapitalProfile projected_capital(const ExposurePaths &cube, const CapitalInputs &in,
-                                     const InitialMargin *margin_received)
+                                     const InitialMargin *margin_received, bool errors, ThreadPool *pool)
     {
         if (cube.trades() != 1 || cube.paths == 0 || cube.dates() == 0)
             throw InvalidInput("capital projection: needs the cube of one netting set (one trade)");
@@ -245,6 +395,13 @@ namespace quantModeling
         if (margin_received != nullptr &&
             (margin_received->paths != N || margin_received->times != cube.times))
             throw InvalidInput("capital projection: the initial margin is not that of this cube");
+        const bool path_by_path = in.future_exposure == FutureExposure::PathByPath;
+        if (path_by_path && in.method != ExposureMethod::InternalModel)
+            throw InvalidInput("capital projection: the exposure at default of SA-CCR is computed path by "
+                               "path already; FutureExposure is a choice of the internal models method");
+        if (path_by_path && !in.value_before_collateral.empty() && in.value_before_collateral.size() != N * n)
+            throw InvalidInput("capital projection: the value before collateral must have one value per "
+                               "path and date of the cube");
 
         if (in.method == ExposureMethod::InternalModel)
         {
@@ -264,7 +421,7 @@ namespace quantModeling
 
             // The same expected exposure on each batch of paths, for the
             // error of the EAD profile (a function of the whole profile).
-            const std::size_t B = error_batches(N);
+            const std::size_t B = errors ? error_batches(N) : 0;
             std::vector<std::vector<Real>> batch_ee(B, std::vector<Real>(n, 0.0));
             if (B > 0)
             {
@@ -288,11 +445,40 @@ namespace quantModeling
                 }
             }
 
-            return internal_model_capital(cube.times, cube.discount, ee, batch_ee,
-                                          std::max(cube.trade_values_today[0] -
-                                                       (margin_received != nullptr ? margin_received->today : 0.0),
-                                                   0.0),
-                                          in);
+            const Real exposure_today =
+                std::max(cube.trade_values_today[0] - (margin_received != nullptr ? margin_received->today : 0.0),
+                         0.0);
+            if (!path_by_path)
+                return internal_model_capital(cube.times, cube.discount, ee, batch_ee, exposure_today, in);
+
+            // Today every path is in the same state: the conditional
+            // expectations are the profile, and today's figures the same.
+            CapitalInputs expected_profile = in;
+            expected_profile.future_exposure = FutureExposure::ExpectedProfile;
+            CapitalProfile out =
+                internal_model_capital(cube.times, cube.discount, ee, {}, exposure_today, expected_profile);
+            path_by_path_capital({cube, in, margin_received, 0, N}, out, pool);
+            // The errors with a regression of its own on each batch: they hold
+            // the noise of the fits.
+            std::vector<CapitalProfile> batches(B, empty_profile(cube.times));
+            run_in_chunks(pool, B, 1,
+                          [&](std::size_t begin, std::size_t end)
+                          {
+                              for (std::size_t b = begin; b < end; ++b)
+                              {
+                                  const std::size_t size = N / B, first = b * size;
+                                  path_by_path_capital({cube, in, margin_received, first, b + 1 < B ? size : N - first},
+                                                       batches[b], nullptr);
+                              }
+                          });
+            for (std::size_t i = 0; i < n && B > 0; ++i)
+            {
+                std::vector<Real> values;
+                for (const CapitalProfile &batch : batches)
+                    values.push_back(batch.expected_ead[i]);
+                out.expected_ead_error[i] = batch_error(values);
+            }
+            return out;
         }
 
         CapitalProfile out = empty_profile(cube.times);
@@ -391,19 +577,11 @@ namespace quantModeling
                                           const CapitalInputs &in)
     {
         validate(in);
-        // Capital per unit of EAD for an effective maturity: the default
-        // charge caps it at five years, BA-CVA does not, and an internal
-        // model's EAD is not discounted again (MAR50.15).
+        if (in.future_exposure != FutureExposure::ExpectedProfile)
+            throw InvalidInput("capital projection: the exposure at default path by path needs the paths, not "
+                               "their expected exposures");
         const auto rates = [&in](Time m)
-        {
-            ba_cva::Counterparty counterparty;
-            counterparty.sector = in.sector;
-            counterparty.quality = in.quality;
-            counterparty.netting_sets.push_back({1.0, m, true});
-            return std::pair<Real, Real>{irb::capital_requirement(std::max(in.pd, irb_pd_floor), in.lgd,
-                                                                  std::min(m, 5.0), in.large_financial),
-                                         ba_cva::capital_reduced({counterparty})};
-        };
+        { return internal_model_rates(in, m); };
         CapitalProfile out = empty_profile(times);
         const InternalModelExposure today = internal_model_exposure(times, ee, discount, 0.0, exposure_today);
         const auto [default_today, cva_today] = rates(today.effective_maturity);
@@ -427,6 +605,35 @@ namespace quantModeling
                         internal_model_exposure(times, batch_ee[b], discount, times[i], batch_ee[b][i]).ead();
                 out.expected_ead_error[i] = batch_error(batches);
             }
+        }
+        return out;
+    }
+
+    CapitalProfile greater_of_calibrations(const CapitalProfile &current, const CapitalProfile &stressed)
+    {
+        if (current.times != stressed.times)
+            throw InvalidInput("capital projection: the two calibrations must be on the same dates");
+        CapitalProfile out = current;
+        // The default risk requirement decides (CRE53.7); BA-CVA follows with
+        // the EAD that was retained.
+        out.stressed_today = stressed.default_capital_today > current.default_capital_today;
+        if (out.stressed_today)
+        {
+            out.ead_today = stressed.ead_today;
+            out.default_capital_today = stressed.default_capital_today;
+            out.cva_capital_today = stressed.cva_capital_today;
+        }
+        out.stressed.assign(out.times.size(), false);
+        for (std::size_t i = 0; i < out.times.size(); ++i)
+        {
+            if (!(stressed.discounted_default_capital[i] > current.discounted_default_capital[i]))
+                continue;
+            out.stressed[i] = true;
+            out.expected_ead[i] = stressed.expected_ead[i];
+            out.expected_ead_error[i] = stressed.expected_ead_error[i];
+            out.discounted_default_capital[i] = stressed.discounted_default_capital[i];
+            out.discounted_cva_capital[i] = stressed.discounted_cva_capital[i];
+            out.discounted_capital[i] = stressed.discounted_capital[i];
         }
         return out;
     }
