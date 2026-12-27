@@ -114,6 +114,7 @@ target_sources(quantModeling
         src/market/cheyette_sv_calibration.cpp
         src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
+        src/models/rates/multi_asset_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
         src/models/credit/merton_structural.cpp
@@ -631,6 +632,7 @@ if(QM_BUILD_TESTS)
     tests/testExposureEngine.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
+    tests/testMultiAssetExposure.cpp
     tests/testExposureRegression.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp

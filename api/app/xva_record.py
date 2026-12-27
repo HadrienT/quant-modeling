@@ -113,6 +113,7 @@ def payload(
                     "fixed_rate", "foreign_rate", "start", "tenor", "maturity",
                 },
             )
+            | ({"underlying": t.underlying} if t.underlying else {})
             for t in response.trades
         ]  # fmt: skip
     hw = response.market.hull_white

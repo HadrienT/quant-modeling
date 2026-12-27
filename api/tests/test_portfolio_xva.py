@@ -20,6 +20,7 @@ from api.app import db
 
 from api.app import portfolio_counterparties as cp
 from api.app import portfolio_xva
+from api.app.xva import calculation
 from api.app.portfolio_schemas import (
     DerivativeSpec,
     Instrument,
@@ -380,7 +381,8 @@ def test_a_sold_equity_option_has_no_exposure():
 
 def test_the_share_says_what_it_rests_on():
     body = ledger(_pf(_option(100.0), quantity=100.0))
-    e = body["market"]["equity"]
+    (e,) = body["market"]["equities"]
+    assert body["market"]["equity_correlations"] == []
     assert e["ticker"] == "AAA" and e["spot"] == pytest.approx(100.0)
     assert e["dividend_yield"] == 0.015
     # No option chain: the realised volatility, a proxy, and it says so.
@@ -412,11 +414,123 @@ def test_equity_options_net_with_dollar_swaps():
     assert both["value_today"] > alone["value_today"]
 
 
-def test_one_share_per_netting_set_and_no_second_currency_with_it():
+def test_options_on_several_shares_are_simulated_together():
+    """#173: before, only the options on the first share were kept."""
     two = ledger(_pf(_option(100.0), _option(100.0, underlying="BBB"), _option(110.0)))
-    assert [t["fixed_rate"] for t in two["trades"]] == pytest.approx([100.0, 110.0])
+    assert [t["fixed_rate"] for t in two["trades"]] == pytest.approx(
+        [100.0, 100.0, 110.0]
+    )
+    assert [t["underlying"] for t in two["trades"]] == ["AAA", "BBB", "AAA"]
     warned = " ".join(two["warnings"])
-    assert "those on BBB are left out" in warned and "without the smile" in warned
+    assert "left out" not in warned
+    assert "AAA has one volatility" in warned and "BBB has one" not in warned
+    assert "with each other are historical estimates" in warned
+
+    first, second = two["market"]["equities"]
+    assert (first["ticker"], second["ticker"]) == ("AAA", "BBB")
+    (pair,) = two["market"]["equity_correlations"]
+    assert (pair["first"], pair["second"]) == ("AAA", "BBB")
+    rho = pair["estimate"]
+    assert -1.0 < rho["low"] < rho["value"] < rho["high"] < 1.0
+    # Every correlation rests on the same weeks.
+    weeks = {
+        rho["weeks"],
+        first["correlation"]["weeks"],
+        second["correlation"]["weeks"],
+    }
+    assert len(weeks) == 1
+    assert first["correlation_start"] == second["correlation_start"]
+
+    # Only the longest expiry of a share sets its volatility: a share next to
+    # another one keeps its own trades' values, and adds its own.
+    alone = {
+        t: ledger(_pf(*(_option(k, underlying=t) for k in strikes)))
+        for t, strikes in {"AAA": (100.0, 110.0), "BBB": (100.0,)}.items()
+    }
+    values = [t["value_today"] for t in two["trades"]]
+    apart = [t["value_today"] for t in alone["AAA"]["trades"]]
+    apart.insert(1, alone["BBB"]["trades"][0]["value_today"])
+    assert values == pytest.approx(apart, rel=1e-3)
+    # Bought options are never owed by the bank: their CVAs add up whatever
+    # the correlation, the quantile of their sum does not.
+    cva = [b["adjustments"]["cva"] for b in (two, alone["AAA"], alone["BBB"])]
+    assert cva[0]["value"] == pytest.approx(
+        cva[1]["value"] + cva[2]["value"], abs=4 * sum(c["error"] for c in cva)
+    )
+    peak = [max(b["exposure"]["pfe"]) for b in (two, alone["AAA"], alone["BBB"])]
+    assert max(peak[1:]) < peak[0] < peak[1] + peak[2]
+
+
+def test_the_first_share_does_not_see_the_others():
+    """The paths of a share do not depend on the shares added after it: its
+    trades keep their value and stand-alone CVA to the last bit, when its
+    correlation with the rate rests on the same weeks."""
+    one = ledger(_pf(_option(100.0)))
+    two = ledger(_pf(_option(100.0), _option(100.0, underlying="BBB")))
+    for key in ("value_today", "standalone_cva"):
+        assert two["trades"][0][key] == one["trades"][0][key]
+
+
+def test_a_share_without_a_market_is_left_out_when_another_remains(monkeypatch):
+    def stopped(ticker, since):
+        """BBB has not been stored for a month."""
+        last = AS_OF - timedelta(days=30 if ticker == "BBB" else 0)
+        return [c for c in SHARE(ticker, since) if c[0] <= last]
+
+    monkeypatch.setattr(db, "price_history", stopped)
+    body = ledger(_pf(_option(100.0, underlying="BBB"), _option(100.0)))
+    assert [t["underlying"] for t in body["trades"]] == ["AAA"]
+    assert [e["ticker"] for e in body["market"]["equities"]] == ["AAA"]
+    assert any(
+        "options on BBB are left out" in w and "No close of BBB" in w
+        for w in body["warnings"]
+    )
+
+
+def test_a_share_that_cannot_be_calibrated_leaves_the_others(monkeypatch):
+    """A share that moves less than the interest rate alone moves its
+    forward: the model has no volatility for it."""
+
+    def still(ticker, since):
+        closes = SHARE(ticker, since)
+        if ticker == "BBB":
+            return [(d, 100.0 + 0.01 * (v - 100.0)) for d, v in closes]
+        return closes
+
+    monkeypatch.setattr(db, "price_history", still)
+    pf = _pf(_option(100.0, underlying="BBB"), _option(100.0), _swap(0.047))
+    for body in (ledger(pf), risks(pf).json()):
+        assert any(
+            "options on BBB are left out" in w and "cannot be set" in w
+            for w in body["warnings"]
+        )
+    assert [t["underlying"] for t in ledger(pf)["trades"]] == [None, "AAA"]
+    # Alone, there is nothing left to simulate: the reason is the answer.
+    r = post(_pf(_option(100.0, underlying="BBB")))
+    assert r.status_code == 503 and "rates" in r.text, r.text
+
+
+def test_a_share_on_too_few_common_weeks_is_an_explicit_error(monkeypatch):
+    """Each share has a year of weeks with the rate, not with the other share:
+    no correlation between them is made up."""
+    half = date(2024, 12, 20)  # both have a close on the day of the trades
+
+    def apart(ticker, since):
+        closes = SHARE(ticker, since)
+        if ticker == "AAA":
+            return [c for c in closes if c[0] >= half]
+        # The last closes are kept for its price of the day.
+        return [
+            c for c in closes if c[0] < date(2025, 1, 3) or (AS_OF - c[0]).days < 100
+        ]
+
+    monkeypatch.setattr(db, "price_history", apart)
+    r = post(_pf(_option(100.0), _option(100.0, underlying="BBB")))
+    assert r.status_code == 503, r.text
+    assert "common weeks" in r.text and "AAA, BBB" in r.text
+
+
+def test_no_share_next_to_a_second_currency():
     forward = RateFxSpec(
         product="fx_forward",
         currency="EUR",
@@ -602,6 +716,79 @@ def test_a_netting_set_with_a_share_has_the_sensitivities_of_both_factors():
     assert any(q["cva"]["value"] != 0.0 for q in body["swap_rates"])
 
 
+def test_each_share_of_a_netting_set_has_its_sensitivities(monkeypatch):
+    pf = _pf(_option(100.0), _option(100.0, underlying="BBB"), quantity=100.0)
+    # A sold option too, so that the correlation between the shares matters.
+    pf.transactions[1].quantity = -100.0
+    body = risks(pf, seed=5).json()
+    by_label = {q["label"]: q for q in body["second_factor"]}
+    assert set(by_label) == {
+        f"{what} {ticker}"
+        for ticker in ("AAA", "BBB")
+        for what in (
+            "dividend yield of",
+            "price of",
+            "market volatility of",
+            "correlation of the dollar rate and",
+        )
+    } | {"correlation of AAA and BBB"}
+    # The sold option offsets more of the bought one when the shares move
+    # together: a smaller CVA, which is a cost.
+    pair = by_label["correlation of AAA and BBB"]
+    assert pair["cva"]["value"] > 0 and pair["move_label"] == "+0.01"
+    assert by_label["price of AAA"]["cva"]["value"] < 0
+    assert by_label["price of BBB"]["cva"]["value"] > 0
+    assert "fixed" in " ".join(body["warnings"])
+
+    # The delta against BBB's price moved in the store, same draws.
+    valued = {}
+    for sign in (+1, -1):
+
+        def moved(ticker, since, scale=1.0 + sign * 0.001):
+            k = scale if ticker == "BBB" else 1.0
+            return [(d, v * k) for d, v in SHARE(ticker, since)]
+
+        monkeypatch.setattr(db, "price_history", moved)
+        valued[sign] = risks(pf, seed=5).json()["adjustments"]["cva"]["value"]
+    row = by_label["price of BBB"]
+    finite = (valued[1] - valued[-1]) / (0.002 * row["level"])
+    assert row["cva"]["value"] == pytest.approx(
+        finite, rel=0.05, abs=3 * row["cva"]["error"]
+    )
+
+
+def test_too_many_shares_for_the_sensitivities_are_refused(monkeypatch):
+    monkeypatch.setattr(calculation, "_MAX_SHARES_DIFFERENTIATED", 1)
+    pf = _pf(_option(100.0), _option(100.0, underlying="BBB"))
+    r = risks(pf)
+    assert r.status_code == 422 and "at most 1 shares" in r.text, r.text
+    assert len(ledger(pf)["market"]["equities"]) == 2  # still valued
+
+
+def test_the_share_sensitivities_run_one_at_a_time_and_say_when_they_do_not_fit(
+    monkeypatch,
+):
+    held = []
+
+    def too_large(*args, **kwargs):
+        held.append(calculation._SHARES_ADJOINT.locked())
+        raise RuntimeError("aad::blocklist: memory ceiling exceeded (1 blocks)")
+
+    monkeypatch.setattr(calculation.qm, "xva_sensitivities", too_large)
+    r = risks(_pf(_option(100.0)))
+    assert r.status_code == 422 and "more memory than one computation" in r.text
+    assert "blocklist" not in r.text
+    # Held during the run, given back after its failure.
+    assert held == [True] and not calculation._SHARES_ADJOINT.locked()
+
+
+def test_a_book_of_options_too_large_for_the_container_is_refused():
+    # Each option keeps its value and its share's price on every path.
+    pf = _pf(*[_option(80.0 + k, years=5) for k in range(60)])
+    r = post(pf, paths=50_000)
+    assert r.status_code == 422 and "exceed the memory limit" in r.text, r.text
+
+
 def test_sensitivities_say_what_they_do_not_cover():
     r = risks(_pf(_swap(0.047), netting_set="example-dealer-im"), "example-dealer-im")
     assert r.status_code == 422 and "initial margin" in r.text
@@ -622,6 +809,17 @@ def test_the_audit_record_holds_the_trades_and_not_the_portfolio(store):
     (trade,) = payload.request["trades"]
     assert trade["kind"] == "swap" and trade["fixed_rate"] == 0.047
     assert "owner" not in str(payload.request)
+
+
+def test_the_audit_record_names_every_share_and_their_correlation(store):
+    ledger(_pf(_swap(0.047), _option(100.0), _option(100.0, underlying="BBB")))
+    ((_, payload),) = store["events"]
+    swap, first, second = payload.request["trades"]
+    assert "underlying" not in swap
+    assert (first["underlying"], second["underlying"]) == ("AAA", "BBB")
+    names = {i.name for i in payload.market_inputs}
+    assert {"spot:AAA", "spot:BBB", "volatility:BBB", "correlation:AAA:BBB"} <= names
+    assert {"correlation:DGS5:AAA", "correlation:DGS5:BBB"} <= names
 
 
 def test_the_ledger_netting_set_is_not_a_portfolio_of_the_xva_page():
