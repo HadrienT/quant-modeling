@@ -1,0 +1,114 @@
+{
+ "tolerance": {
+  "forward": 0.0,
+  "heston": 0.15,
+  "slv": 0.15,
+  "vanillas": 1.0,
+  "end_to_end": 0.5,
+  "coarse": 0.5
+ },
+ "mistakes": [
+  {
+   "mistake": 0,
+   "label": "none",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.2923114739949142,
+     "limit": 0.901122099967909,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.41721070761343526,
+     "limit": 0.749797487670637,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 0.4882066738712183,
+     "limit": 2.1101294901598853,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.20579634106854883,
+     "limit": 0.944746002834245,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -0.13460526970413866,
+     "limit": 0.6398888596077181,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -0.5846796939317755,
+     "limit": 1.096411516613368,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": -0.015585156950123746,
+     "limit": 0.537150853015613,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -0.5556636215241042,
+     "limit": 0.9494380352305791,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": -0.17274225279913935,
+     "limit": 3.208860065763985,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": -0.19941103599079213,
+     "limit": 1.4711947649866124,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": -1.047413094371418,
+     "limit": 1.3142943485809964,
+     "seen": false
+    }
+   ]
+  }
+ ],
+ "run": {
+  "commit": "32ea19c82f",
+  "seconds": 0
+ }
+}

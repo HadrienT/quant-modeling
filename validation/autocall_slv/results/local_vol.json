@@ -1,0 +1,26 @@
+{
+ "athena": {
+  "library": {
+   "price": 960.5434127856237,
+   "se": 0.03599016258275576,
+   "paths": 2097152
+  },
+  "pde_same_grid": 960.5725066051023,
+  "pde_same_grid_coarse": 960.5743589963672,
+  "pde_no_grid": 961.2380958108319
+ },
+ "phoenix": {
+  "library": {
+   "price": 999.4514596448859,
+   "se": 0.01980661685807229,
+   "paths": 2097152
+  },
+  "pde_same_grid": 999.4497780562261,
+  "pde_same_grid_coarse": 999.448576007798,
+  "pde_no_grid": 1000.2551730010928
+ },
+ "run": {
+  "commit": "32ea19c82f",
+  "seconds": 134
+ }
+}

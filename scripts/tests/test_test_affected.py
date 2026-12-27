@@ -766,3 +766,14 @@ def test_prettier_names_the_unformatted_files():
         ta.parse_prettier(["All matched files use Prettier code style!"], 0).counts
         == "ok"
     )
+
+
+def test_a_validation_file_picks_its_own_test():
+    for path in (
+        "validation/autocall_slv/document.md",
+        "docs/validation/autocall-slv.md",
+    ):
+        assert ta.python_selection([path], level2=False) == (
+            ["api/tests/test_validation_files.py"],
+            False,
+        )

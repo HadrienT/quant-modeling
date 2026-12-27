@@ -402,6 +402,8 @@ def python_selection(changed: list[str], level2: bool) -> tuple[list[str], bool]
         return [], True
     tests = ROOT / "api" / "tests"
     picked = set(script_tests(changed))
+    if any(c.startswith(("validation/", "docs/validation/")) for c in changed):
+        picked.add("api/tests/test_validation_files.py")
     for c in api:
         p = Path(c)
         if (

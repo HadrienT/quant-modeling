@@ -198,6 +198,7 @@ The project's "JIRA" is the repository's **GitHub Issues**. `gh` is authenticate
 | `etc/roadmap.md` | Six-month quant strategy: calibrated stochastic vol, AAD, GPU Monte Carlo, xVA capstone. A strategy document, not a spec. |
 | `etc/todo.md` | "Desk grade" checklist: what is missing to resemble a production library. |
 | `etc/structure.md` | Target layout of the pricing module. |
+| `docs/validation/` | Model validation files: one per model and product, written so that a reader who has never seen the code can accept or refuse the model. Every number comes from `validation/<file>/run.py`; `docs/validation/README.md` gives the format. A change that moves a price covered by a file fails `api/tests/test_validation_files.py`: run the file again, then `python -m validation.render`. |
 | `etc/bytecode-aad-gpu-ordre-2.md` | Detailed explanation of what goes beyond Savine's two books: script bytecode, AAD on GPU (duals, per-path adjoint without a tape), second-order AAD. Keep it up to date when this code changes. |
 
 **Performance first, the books as references (decided by the maintainer on 2026-11-12).**
