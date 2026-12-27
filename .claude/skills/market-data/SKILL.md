@@ -35,7 +35,8 @@ chooses (WP 31):
 
 - `chain_iv`: `options.chain_iv`, the quotes `data-ingest` cleans at
   ingestion. Production's default since 2026-11-26, set in
-  `docker-compose.prod.yml`.
+  `docker-compose.prod.yml`. A market holiday's snapshot is not served: it
+  holds the previous session's quotes without the index chains (#936).
 - `legacy`: `options.chain_snapshot`, Yahoo's IVs. The code's default, for dev
   and tests, and the rollback.
 

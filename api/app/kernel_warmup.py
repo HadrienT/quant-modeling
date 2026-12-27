@@ -382,8 +382,6 @@ STAND_IN_PATHS = 256
 
 
 #: Heston parameters of stand_in_calibration, SPY's fit of 2026-12-04 rounded.
-#: Below Feller (2 kappa theta < xi^2), as equity fits are: the risk run then
-#: also bumps QE prices, whose kernels compile with it.
 STAND_IN_HESTON = {"v0": 0.04, "kappa": 4.5, "theta": 0.054, "xi": 1.6, "rho": -0.75}
 
 
@@ -433,9 +431,9 @@ def compile_page() -> dict:
     goes on to the request's next runs (its parts, the Euler risks after a
     QE price) and their kernels compile too.
 
-    When the day's surface refuses a stochastic-vol calibration (issue #881's
-    leverage held at its cap, a poor Heston fit), stand_in_calibration takes
-    its place: the site refuses those prices, but the next surface may not,
+    When the day's surface has no stochastic-vol calibration (issue #881's
+    leverage held at its cap, a poor Heston fit, a failure),
+    stand_in_calibration takes its place: the site refuses those prices, but the next surface may not,
     and its kernels must be there (issue #934). Nothing here is served or
     stored. `auto` then compiles SLV's kernels, not those of the model it
     falls back on: the page's requests under that model compile them.

@@ -872,11 +872,21 @@ class ChainIvLoad:
 def options_chain_iv_load_on_or_before(
     ticker: str, as_of: date
 ) -> Optional[ChainIvLoad]:
+    """The latest load dated an NYSE session. data-ingest also stores the
+    stocks' and ETFs' snapshot of a market holiday: the previous session's
+    quotes again, under a later date and without the index chains (its #54),
+    so SPY would lose its ^SPX surface that day (issue #936). A day outside
+    the stored calendar is kept: whether it was a session is not known."""
     with _cursor() as cur:
         cur.execute(
-            "SELECT date, row_count, checksum, method_version, curve_source "
-            "FROM options.chain_iv_loads WHERE ticker = %s AND date <= %s "
-            "ORDER BY date DESC LIMIT 1",
+            "SELECT l.date, l.row_count, l.checksum, l.method_version, "
+            "l.curve_source FROM options.chain_iv_loads l "
+            "WHERE l.ticker = %s AND l.date <= %s AND NOT EXISTS ("
+            "SELECT 1 FROM refdata.calendar_coverage c WHERE c.exchange = 'NYSE' "
+            "AND l.date BETWEEN c.first_day AND c.last_day AND NOT EXISTS ("
+            "SELECT 1 FROM refdata.exchange_sessions s "
+            "WHERE s.exchange = 'NYSE' AND s.day = l.date)) "
+            "ORDER BY l.date DESC LIMIT 1",
             (ticker.upper(), as_of),
         )
         row = cur.fetchone()
