@@ -150,18 +150,17 @@ def test_a_database_that_opens_but_does_not_verify_is_an_error(backup, tmp_path)
     """An index that disagrees with its table: only integrity_check sees it."""
     root = tmp_path / "data"
     root.mkdir()
-    db = sqlite3.connect(root / "l.sqlite3")
+    path = root / "l.sqlite3"
+    db = sqlite3.connect(path)
     db.execute("CREATE TABLE t (a)")
     db.execute("CREATE INDEX i ON t (a)")
-    db.execute("INSERT INTO t VALUES (1)")
-    db.commit()
-    db.execute("PRAGMA writable_schema = ON")
-    db.execute(
-        "UPDATE sqlite_master SET sql = 'CREATE INDEX i ON t (a) WHERE a > 5' "
-        "WHERE name = 'i'"
-    )
+    db.execute("INSERT INTO t VALUES ('needle')")
     db.commit()
     db.close()
+    raw = path.read_bytes()
+    assert raw.count(b"needle") == 2  # the row, then its entry in the index
+    last = raw.rindex(b"needle")
+    path.write_bytes(raw[:last] + b"poodle" + raw[last + 6 :])
     with pytest.raises(RuntimeError, match="is damaged"):
         backup.write_archive(root, io.BytesIO())
 
