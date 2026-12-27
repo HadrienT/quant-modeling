@@ -3,6 +3,7 @@
 
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/aad/tangent.hpp"
+#include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/simulation_model.hpp"
@@ -12,6 +13,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -59,6 +61,14 @@ namespace quantModeling
      * the pathwise derivative never sees. A fuzzy call's pathwise gamma
      * tends to twice the true gamma. Digitals, barriers and vanillas take
      * simulate_aad_bumped_second_order, the book's method (§12.1).
+     *
+     * A product with a preintegration_plan() under a model whose log-spot is
+     * affine is integrated along the spot's own Brownian motion
+     * (preintegration.hpp, issue #747): with its levels on one date (a
+     * digital, a vanilla) the row is exact for the spot and the rates, with no
+     * width and no bump; not for Heston's variance parameters, whose second
+     * derivative explodes at Euler's max(v, 0) (bump those on the price). With levels on several dates (a daily knock-out) it
+     * is not: refused, for simulate_aad_bumped_second_order.
      */
     inline AADSecondOrderResults simulate_aad_second_order(const ISimulatableProduct<SecondOrderNumber> &product,
                                                            ISimulationModel<SecondOrderNumber> &model,
@@ -88,9 +98,19 @@ namespace quantModeling
             params[j]->v.put_on_tape();
             params[j]->d = Number(j == direction ? 1.0 : 0.0);
         }
-        model.init(product.timeline(), product.defline());
+        const bool pre = preintegrates(product, model);
+        if (!pre)
+            model.init(product.timeline(), product.defline());
+        else if (!twice_differentiable(*product.preintegration_plan()))
+            throw InvalidInput("simulate_aad_second_order: the preintegrated payoff has levels on several dates, "
+                               "and its derivative may jump where the first one crossed changes; use "
+                               "simulate_aad_bumped_second_order");
 
         const std::size_t dim = model.sim_dim();
+        const auto state = pre ? product.make_payoff_state() : nullptr;
+        std::optional<Preintegrator<SecondOrderNumber>> preintegrator;
+        if (pre) // recorded once, before the mark
+            preintegrator.emplace(product, model, state.get());
         Scenario<SecondOrderNumber> path;
         allocate_scenario(path, product.defline(), model.n_underlyings());
         std::vector<SecondOrderNumber> payoffs(product.payoff_labels().size());
@@ -112,8 +132,14 @@ namespace quantModeling
                 const auto index = static_cast<std::uint64_t>(done + p);
                 for (std::size_t d = 0; d < dim; ++d)
                     gauss[d] = inverse_normal_cdf(philox_uniform(seed, index, static_cast<std::uint32_t>(d)));
-                model.generate_path(std::span<const double>(gauss.data(), dim), path);
-                product.payoffs(path, payoffs);
+                const std::span<const double> draws(gauss.data(), dim);
+                if (preintegrator)
+                    payoffs.front() = (*preintegrator)(draws);
+                else
+                {
+                    model.generate_path(draws, path);
+                    product.payoffs(path, payoffs);
+                }
                 SecondOrderNumber &result = payoffs.front();
                 batch_price.add(result.v.value());
                 batch_first.add(result.d.value());
@@ -161,7 +187,9 @@ namespace quantModeling
      * The delta of a fuzzy (call-spread) payoff is continuous in the
      * parameters, so the difference converges to the smoothed product's
      * gamma, with an O(h²) bias; where adjoint over tangent is exact (C¹
-     * payoffs) the two agree.
+     * payoffs) the two agree. A preintegrated product's delta is continuous
+     * too, digitals and daily knock-outs included, and has no width: its
+     * bumped rows only carry the O(h²) (issue #747).
      */
     inline AADSecondOrderResults simulate_aad_bumped_second_order(const ISimulatableProduct<aad::Number> &product,
                                                                   ISimulationModel<aad::Number> &model,

@@ -1,0 +1,162 @@
+Issue #747, second lot: the library's own scripts, 16 paired seeds, and the second order. Reading: WP 26, § #747.
+Machine: Anthropic cloud container, Intel(R) Xeon(R) Processor, family 6 model 167, 4 cores, no GPU. Base commit 0e85335f. Release, -march=native, g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0.
+
+== qm_preintegration_bench site api/app/product_library 50000 16 4 (4 threads, 37 minutes; 65,536 Sobol points a run)
+refused: accumulator                      numerical smoothing cannot take this script: 52 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: barrier-reverse-convertible      numerical smoothing cannot take this script: 250 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: corridor-variance-swap           numerical smoothing cannot take this script: 496 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: ladder-call                      numerical smoothing cannot take this script: max() on a quantity that is not one date's spot against a level known today
+refused: one-touch                        numerical smoothing cannot take this script: 249 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: phoenix-autocall                 numerical smoothing cannot take this script: a knock-out's rebate is paid at the date it is hit, one jump per date
+refused: range-accrual                    numerical smoothing cannot take this script: 498 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: twin-win                         numerical smoothing cannot take this script: 250 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+
+heston-spy-euler, 50000 paths, seeds 1 to 16. error: one run's, root mean square; gap: site - pre, paired
+product                  greek           site     error |         pre     error |        gap     error      z | variance (spread)
+athena-autocall          price         976.61       0.4 |       976.6      0.27 |     0.0092      0.07    0.1 |      2.1      2.4
+athena-autocall          (Euler)       975.76      0.38 |      975.49      0.32 |       0.28      0.16    1.8 |      1.4      4.0
+athena-autocall          delta         2.4846     0.036 |      2.5078     0.024 |     -0.023     0.016   -1.5 |      2.3      4.7
+athena-autocall          rate         -870.29       6.3 |      -854.3         3 |        -16       2.5   -6.3 |      4.4      6.6
+athena-autocall          gamma       -0.18901     0.012 |    -0.19985     0.008 |      0.011    0.0032    3.4 |      2.1      1.1
+athena-autocall          d2/dSdr      -7.7507       2.1 |      -10.45      0.81 |        2.7      0.41    6.6 |      7.0      3.7
+athena-autocall          v0           -221.93        24 |     -214.97        20 |         -7       6.9   -1.0 |      1.5      1.4
+athena-autocall          kappa         -2.276      0.45 |      -2.187      0.34 |     -0.089       0.1   -0.9 |      1.8      0.8
+athena-autocall          theta        -827.24        41 |     -807.17        29 |        -20        10   -2.0 |      1.9      1.5
+athena-autocall          xi            10.014       1.3 |      10.325      0.93 |      -0.31      0.44   -0.7 |      2.0      1.7
+athena-autocall          rho          -12.002       1.8 |     -12.911      0.61 |       0.91      0.74    1.2 |      8.2     51.4
+athena-autocall          h1%/h.25%    -0.19985     0.008 |    -0.19767     0.012 |    -0.0022     0.002   -1.1 |      0.4      0.6
+bonus-certificate (part) price         111.53      0.28 |      111.61      0.21 |      -0.08      0.05   -1.6 |      1.7      1.1
+bonus-certificate (part) (Euler)       111.12      0.29 |      111.24      0.22 |      -0.12      0.12   -1.0 |      1.8      5.9
+bonus-certificate (part) delta        -6.4025       0.1 |     -6.3798     0.017 |     -0.023      0.02   -1.1 |     36.0     14.6
+bonus-certificate (part) rate         -809.89       7.3 |      -809.6       1.3 |      -0.29       1.7   -0.2 |     32.2     21.0
+bonus-certificate (part) gamma       0.093849     0.076 |    0.064939    0.0028 |      0.029     0.019    1.6 |    705.3    757.5
+bonus-certificate (part) d2/dSdr       12.874       5.1 |      10.641      0.14 |        2.2       1.2    1.9 |   1317.6   1174.4
+bonus-certificate (part) v0           -281.94        22 |     -285.19        14 |        3.3       9.9    0.3 |      2.6     11.8
+bonus-certificate (part) kappa       -0.48067      0.34 |    -0.39071      0.24 |      -0.09     0.097   -0.9 |      2.1      2.7
+bonus-certificate (part) theta        -634.91        33 |     -639.02        22 |        4.1        12    0.3 |      2.1      3.0
+bonus-certificate (part) xi            3.8079       1.1 |      3.7999      0.69 |      0.008      0.31    0.0 |      2.4      4.8
+bonus-certificate (part) rho           54.512       1.6 |      54.421      0.41 |      0.091      0.39    0.2 |     14.6     10.7
+bonus-certificate (part) h1%/h.25%    0.064939    0.0028 |    0.065162     0.004 |   -0.00022   0.00043   -0.5 |      0.5      0.7
+digital-call             price          65.32     0.099 |      65.293     0.066 |      0.027     0.013    2.1 |      2.3      2.2
+digital-call             (Euler)       64.777      0.12 |      64.982     0.087 |      -0.21     0.037   -5.6 |      1.8      1.4
+digital-call             delta         2.0224      0.02 |      2.0032    0.0078 |      0.019    0.0061    3.2 |      6.8      9.4
+digital-call             rate          137.46         2 |      135.33       0.8 |        2.1       0.6    3.5 |      6.4      9.0
+digital-call             gamma       -0.19905    0.0086 |    -0.19923     0.002 |    0.00019    0.0021    0.1 |     19.2     34.5
+digital-call             d2/dSdr      -19.896      0.86 |     -19.916       0.2 |      0.019      0.21    0.1 |     19.2     34.4
+digital-call             v0           -52.304       7.7 |     -50.024       5.3 |       -2.3       2.3   -1.0 |      2.1      1.5
+digital-call             kappa        -2.0431      0.13 |     -2.0861     0.089 |      0.043     0.044    1.0 |      2.3      1.3
+digital-call             theta        -177.02        12 |     -179.99       8.1 |          3       3.3    0.9 |      2.3      1.5
+digital-call             xi            6.8398       0.4 |      6.8949      0.27 |     -0.055      0.11   -0.5 |      2.1      1.7
+digital-call             rho          -17.004      0.58 |     -17.011      0.17 |      0.007     0.099    0.1 |     11.2      2.8
+digital-call             h1%/h.25%    -0.19923     0.002 |    -0.19896     0.002 |   -0.00027   2.5e-05  -10.9 |      1.0      0.9
+digital-put              price         29.803     0.099 |       29.83     0.066 |     -0.027     0.013   -2.1 |      2.3      2.2
+digital-put              (Euler)       30.346      0.12 |      30.141     0.087 |       0.21     0.037    5.6 |      1.8      1.4
+digital-put              delta        -2.0224      0.02 |     -2.0032    0.0078 |     -0.019    0.0061   -3.2 |      6.8      9.4
+digital-put              rate         -232.58         2 |     -230.46       0.8 |       -2.1       0.6   -3.5 |      6.4      9.0
+digital-put              gamma        0.19905    0.0086 |     0.19923     0.002 |   -0.00019    0.0021   -0.1 |     19.2     34.5
+digital-put              d2/dSdr       19.896      0.86 |      19.916       0.2 |     -0.019      0.21   -0.1 |     19.2     34.4
+digital-put              v0            52.304       7.7 |      50.024       5.3 |        2.3       2.3    1.0 |      2.1      1.5
+digital-put              kappa         2.0431      0.13 |      2.0861     0.089 |     -0.043     0.044   -1.0 |      2.3      1.3
+digital-put              theta         177.02        12 |      179.99       8.1 |         -3       3.3   -0.9 |      2.3      1.5
+digital-put              xi           -6.8398       0.4 |     -6.8949      0.27 |      0.055      0.11    0.5 |      2.1      1.7
+digital-put              rho           17.004      0.58 |      17.011      0.17 |     -0.007     0.099   -0.1 |     11.2      2.8
+digital-put              h1%/h.25%     0.19923     0.002 |     0.19896     0.002 |    0.00027   2.5e-05   10.9 |      1.0      0.9
+double-barrier-call      price         6.7252     0.017 |      6.7239     0.012 |     0.0014    0.0025    0.5 |      1.8      1.8
+double-barrier-call      (Euler)       6.6802      0.02 |      6.7264     0.013 |     -0.046    0.0041  -11.3 |      2.3      3.8
+double-barrier-call      delta        0.56148     0.011 |      0.5676    0.0013 |    -0.0061    0.0019   -3.1 |     61.8     38.0
+double-barrier-call      rate          48.724      0.98 |      49.226      0.12 |       -0.5      0.18   -2.8 |     61.7     34.9
+double-barrier-call      gamma     -0.0086306    0.0071 |  -0.0088502   0.00034 |    0.00022    0.0017    0.1 |    428.3    424.2
+double-barrier-call      d2/dSdr     -0.63456      0.66 |    -0.64307     0.024 |     0.0085      0.16    0.1 |    754.6    885.1
+double-barrier-call      v0             5.748       1.2 |      6.7535      0.86 |         -1       0.4   -2.5 |      2.0      2.1
+double-barrier-call      kappa        0.17043     0.024 |     0.17512     0.015 |    -0.0047    0.0082   -0.6 |      2.4      3.0
+double-barrier-call      theta         17.162       2.1 |      18.988       1.4 |       -1.8      0.59   -3.1 |      2.3      3.3
+double-barrier-call      xi          -0.46362     0.066 |    -0.52597     0.047 |      0.062     0.022    2.8 |      2.0      2.7
+double-barrier-call      rho          -4.9476      0.11 |     -4.7966     0.024 |      -0.15     0.029   -5.2 |     22.1     31.8
+double-barrier-call      h1%/h.25%  -0.0088502   0.00034 |  -0.0087053   0.00046 |   -0.00014     8e-05   -1.8 |      0.6      0.7
+double-no-touch          price         70.367     0.098 |       70.39     0.066 |     -0.023     0.018   -1.3 |      2.2      1.4
+double-no-touch          (Euler)       68.803      0.11 |      69.889     0.072 |       -1.1     0.026  -41.2 |      2.2      2.2
+double-no-touch          delta       -0.93803     0.079 |    -0.69173     0.012 |      -0.25     0.017  -14.6 |     42.6     16.2
+double-no-touch          rate         -98.452       3.3 |     -90.418      0.45 |         -8      0.67  -11.9 |     55.8     28.3
+double-no-touch          gamma       -0.68179     0.051 |    -0.62053    0.0052 |     -0.061     0.014   -4.5 |     95.3     74.8
+double-no-touch          d2/dSdr       -25.81       2.2 |     -24.157      0.18 |       -1.7      0.52   -3.2 |    159.3    110.2
+double-no-touch          v0           -336.07       8.5 |     -325.07       4.4 |        -11       2.6   -4.3 |      3.7      4.2
+double-no-touch          kappa        -2.3493      0.11 |     -2.1643     0.064 |      -0.18     0.028   -6.6 |      3.1      7.5
+double-no-touch          theta        -433.49        11 |     -415.53         6 |        -18       3.4   -5.3 |      3.4      3.7
+double-no-touch          xi             14.41      0.38 |      13.604      0.24 |       0.81      0.11    7.1 |      2.4      4.2
+double-no-touch          rho          -18.167      0.54 |     -17.721      0.14 |      -0.45      0.19   -2.3 |     15.5     12.4
+double-no-touch          h1%/h.25%    -0.62053    0.0052 |    -0.61919    0.0073 |    -0.0013   0.00087   -1.5 |      0.5      0.7
+down-and-in-put (part)   price         1.5366     0.012 |      1.5398     0.008 |    -0.0033    0.0024   -1.4 |      2.3      1.2
+down-and-in-put (part)   (Euler)       1.5357     0.015 |      1.5404    0.0087 |    -0.0047     0.004   -1.2 |      2.8      3.5
+down-and-in-put (part)   delta       -0.11313     0.005 |    -0.11353   0.00089 |     0.0004    0.0012    0.3 |     32.3     86.8
+down-and-in-put (part)   rate         -15.101      0.39 |     -15.187     0.085 |      0.086      0.11    0.8 |     21.6     70.6
+down-and-in-put (part)   gamma       0.013125    0.0038 |    0.012121   0.00015 |      0.001   0.00089    1.1 |    607.3    780.2
+down-and-in-put (part)   d2/dSdr       1.4679      0.28 |      1.3795      0.01 |      0.088     0.062    1.4 |    690.2    581.2
+down-and-in-put (part)   v0           0.13049       1.1 |    0.039229      0.57 |      0.091      0.35    0.3 |      3.5     25.4
+down-and-in-put (part)   kappa        0.21896     0.017 |     0.21849    0.0096 |    0.00047    0.0041    0.1 |      3.0     10.3
+down-and-in-put (part)   theta         9.7756       1.6 |      9.4169      0.95 |       0.36      0.56    0.6 |      2.8      8.4
+down-and-in-put (part)   xi          -0.71818     0.051 |      -0.719     0.027 |    0.00082     0.015    0.1 |      3.6      4.2
+down-and-in-put (part)   rho           2.1446     0.074 |       2.139      0.02 |     0.0056     0.019    0.3 |     14.3     12.5
+down-and-in-put (part)   h1%/h.25%    0.012121   0.00015 |    0.012108    0.0002 |    1.3e-05   2.5e-05    0.5 |      0.6      0.6
+reverse-convertible      price         996.42      0.17 |      996.46      0.14 |     -0.045     0.027   -1.6 |      1.6      1.6
+reverse-convertible      (Euler)        995.3      0.25 |      995.35      0.19 |     -0.046     0.089   -0.5 |      1.7      1.6
+reverse-convertible      delta          2.499     0.012 |      2.5041    0.0075 |    -0.0051    0.0033   -1.5 |      2.5      2.0
+reverse-convertible      rate         -745.41       1.3 |     -744.94      0.87 |      -0.46       0.4   -1.2 |      2.2      1.9
+reverse-convertible      gamma        -0.2001    0.0036 |    -0.20077   0.00077 |    0.00067    0.0011    0.6 |     21.4     30.0
+reverse-convertible      d2/dSdr      -20.003      0.36 |      -20.07     0.077 |      0.067      0.11    0.6 |     21.4     29.9
+reverse-convertible      v0           -234.08        14 |     -229.27        11 |       -4.8       4.7   -1.0 |      1.6      2.5
+reverse-convertible      kappa        -2.5324      0.22 |     -2.5362      0.19 |     0.0038     0.068    0.1 |      1.2      0.4
+reverse-convertible      theta        -643.02        20 |     -639.23        16 |       -3.8       5.5   -0.7 |      1.6      1.0
+reverse-convertible      xi            9.9041      0.74 |       9.804      0.66 |        0.1       0.3    0.3 |      1.3      1.5
+reverse-convertible      rho          -7.1018         1 |      -7.209      0.25 |       0.11      0.33    0.3 |     17.4     39.1
+reverse-convertible      h1%/h.25%    -0.20077   0.00077 |    -0.20034   0.00078 |   -0.00043   3.4e-06 -126.8 |      1.0      1.0
+shark-fin (part)         price         17.878      0.14 |      17.883       0.1 |    -0.0041     0.025   -0.2 |      1.9      2.4
+shark-fin (part)         (Euler)       17.855      0.19 |      17.927      0.11 |     -0.072     0.045   -1.6 |      2.7      5.6
+shark-fin (part)         delta         4.8314      0.14 |      4.8786     0.014 |     -0.047     0.029   -1.6 |     98.4     66.1
+shark-fin (part)         rate          477.02        13 |      479.99       1.3 |         -3       2.7   -1.1 |     90.6     61.4
+shark-fin (part)         gamma       -0.25699     0.098 |    -0.23184    0.0034 |     -0.025     0.017   -1.4 |    815.2    636.9
+shark-fin (part)         d2/dSdr      -23.223       9.2 |      -21.21      0.32 |         -2       1.6   -1.3 |    831.2    760.0
+shark-fin (part)         v0            40.016        12 |      41.851       7.7 |       -1.8       3.9   -0.5 |      2.4      3.2
+shark-fin (part)         kappa        0.27901      0.21 |     0.27141      0.14 |     0.0076     0.072    0.1 |      2.4      2.2
+shark-fin (part)         theta         85.824        20 |      93.511        13 |       -7.7       5.7   -1.3 |      2.4      2.2
+shark-fin (part)         xi           -0.4702       0.6 |    -0.68563      0.42 |       0.22       0.2    1.1 |      2.1      1.9
+shark-fin (part)         rho          -50.468      0.94 |     -49.948      0.19 |      -0.52      0.29   -1.8 |     24.9     54.8
+shark-fin (part)         h1%/h.25%    -0.23184    0.0034 |    -0.23068    0.0037 |    -0.0012   0.00027   -4.3 |      0.9      1.0
+up-and-out-call          price         6.9213     0.016 |        6.92     0.012 |     0.0013    0.0027    0.5 |      1.9      2.0
+up-and-out-call          (Euler)        6.886      0.02 |      6.9293     0.013 |     -0.043    0.0045   -9.6 |      2.4      4.3
+up-and-out-call          delta        0.55602     0.011 |     0.56291    0.0013 |    -0.0069    0.0017   -4.0 |     69.0     32.1
+up-and-out-call          rate          49.799         1 |      50.313      0.12 |      -0.51      0.17   -3.0 |     65.2     32.4
+up-and-out-call          gamma     -0.0097221    0.0071 |  -0.0088884   0.00025 |   -0.00083    0.0019   -0.4 |    838.7    853.9
+up-and-out-call          d2/dSdr     -0.76825      0.67 |    -0.71384     0.024 |     -0.054      0.18   -0.3 |    809.7   1016.7
+up-and-out-call          v0            7.8709       1.2 |      8.6723      0.84 |       -0.8      0.42   -1.9 |      2.1      2.8
+up-and-out-call          kappa        0.15085     0.024 |     0.15549     0.015 |    -0.0046    0.0088   -0.5 |      2.6      3.8
+up-and-out-call          theta         21.306       2.1 |      23.271       1.4 |         -2      0.61   -3.2 |      2.3      3.0
+up-and-out-call          xi          -0.44765     0.067 |    -0.51036     0.046 |      0.063     0.022    2.8 |      2.1      2.8
+up-and-out-call          rho          -4.9941      0.11 |     -4.8409     0.022 |      -0.15     0.029   -5.2 |     25.5     32.7
+up-and-out-call          h1%/h.25%  -0.0088884   0.00025 |  -0.0087608   0.00026 |   -0.00013   1.6e-05   -8.2 |      0.9      0.9
+
+== qm_preintegration_bench site-time api/app/product_library 4096 3 (one thread, nothing else running)
+us a path, one thread, the fastest of 3 interleaved runs of 4096 paths
+model                product                    adjoint       pre  ratio |     gamma       pre  ratio |     price       pre  ratio
+heston-spy-euler     athena-autocall              35.54     42.17   1.19 |     70.96     84.28   1.19 |     19.63     17.10   0.87
+heston-spy-euler     bonus-certificate (part)     72.44     50.35   0.70 |    144.48    100.45   0.70 |     44.00     21.02   0.48
+heston-spy-euler     digital-call                 11.72     13.18   1.12 |     23.46     26.16   1.12 |      6.39      5.23   0.82
+heston-spy-euler     digital-put                  11.77     13.16   1.12 |     23.49     26.37   1.12 |      6.43      5.23   0.81
+heston-spy-euler     double-barrier-call          86.68     50.88   0.59 |    173.67    101.99   0.59 |     50.91     22.11   0.43
+heston-spy-euler     double-no-touch              42.47     25.45   0.60 |     85.22     50.70   0.59 |     26.61     11.10   0.42
+heston-spy-euler     down-and-in-put (part)       70.42     50.09   0.71 |    140.51    100.16   0.71 |     44.09     21.28   0.48
+heston-spy-euler     reverse-convertible          12.03     13.59   1.13 |     24.01     27.12   1.13 |      6.46      5.43   0.84
+heston-spy-euler     shark-fin (part)             67.00     51.23   0.76 |    133.96    101.96   0.76 |     45.42     21.15   0.47
+heston-spy-euler     up-and-out-call              67.29     50.76   0.75 |    134.87    101.24   0.75 |     45.20     21.37   0.47
+
+== qm_preintegration_bench tangent 4096 (one thread, nothing else running)
+model                product   | adjoint over tangent            | bump of the adjoint, +-1 %
+                               |      gamma      error   us/path |      gamma      error   us/path
+black-scholes        digital   |  -0.023688   0.00e+00      0.64 |  -0.023638   0.00e+00      0.89
+black-scholes        call      |   0.018951   0.00e+00      1.62 |   0.018945   0.00e+00      1.87
+black-scholes        corridor  |  -0.082027   0.00e+00      0.91 |  -0.081955   0.00e+00      1.35
+heston-study-euler   digital   |  -0.195869   6.42e-03    137.99 |  -0.196251   6.33e-03    169.16
+heston-study-euler   call      |   0.019764   2.74e-04    138.36 |   0.019813   2.73e-04    170.46
+heston-study-euler   corridor  |   0.015367   1.94e-02    137.75 |   0.012088   1.84e-02    170.06
+heston-spy-euler     digital   |  -0.201040   7.93e-03    137.96 |  -0.201828   7.78e-03    169.46
+heston-spy-euler     call      |   0.020536   2.87e-04    139.01 |   0.020584   2.86e-04    170.65
+heston-spy-euler     corridor  |  -0.011372   2.39e-02    138.16 |  -0.015131   2.26e-02    170.03
