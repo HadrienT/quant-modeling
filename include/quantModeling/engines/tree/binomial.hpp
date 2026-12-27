@@ -20,6 +20,8 @@ namespace quantModeling
      * differences of the tree price, with the tree rebuilt at each bump,
      * except CRR's delta and gamma: read from the nodes of the first two
      * steps (Hull 11e, section 21.1), gamma unset on fewer than 3 steps.
+     * A greek whose bumped trees do not both have probabilities in (0, 1) is
+     * unset; the price needs its own tree only (#837).
      */
     class BinomialVanillaEngine final : public EngineBase
     {
