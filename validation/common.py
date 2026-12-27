@@ -20,7 +20,6 @@ from api.app import stochastic_vol as sv
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "api/app/product_library"
-SPY = ROOT / "benchmarks/data/slv_spy_2026-12-04.txt"
 VALUATION = date(2026, 12, 4)
 
 
@@ -49,7 +48,7 @@ class Market:
         return replace(self, heston={**self.heston, **over})
 
 
-def read_market(path: Path = SPY) -> Market:
+def read_market(path: Path) -> Market:
     """A market frozen by benchmarks/slv_freeze_market.py."""
     raw: Dict[str, List[float]] = {}
     slices = []

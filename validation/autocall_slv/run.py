@@ -25,6 +25,7 @@ from typing import Dict, List
 import numpy as np
 import quantmodeling as qm
 from scipy.interpolate import CubicHermiteSpline
+from scipy.optimize import brentq
 from scipy.stats import norm
 
 from api.app import product_templates as pt
@@ -35,6 +36,9 @@ from ..common import ATHENA, PHOENIX, Leverage, Market
 from . import challenger as ch
 
 OUT = Path(__file__).resolve().parent / "results"
+#: benchmarks/data/slv_spy_2026-12-04.txt with the local-vol grid the library
+#: makes since issue #880 (benchmarks/slv_regrid.cpp).
+MARKET = Path(__file__).resolve().parent / "market.txt"
 CORES = 4
 #: The grid of every deterministic price below unless said (x, v, steps a
 #: year); section `pde_grid` measures what it leaves.
@@ -48,7 +52,7 @@ NOTES = {"athena": (ATHENA, ch.athena), "phoenix": (PHOENIX, ch.phoenix)}
 
 @lru_cache(None)
 def market() -> Market:
-    return co.read_market()
+    return co.read_market(MARKET)
 
 
 def curve(m: Market) -> ch.Curve:
@@ -63,6 +67,21 @@ def surface(m: Market) -> ch.SviSurface:
 @lru_cache(None)
 def production_leverage() -> Leverage:
     return co.calibrate_leverage(market())
+
+
+def served(L: Leverage) -> bool:
+    """Whether the site prices on this leverage: its own rule (issue #881)."""
+    sv = SimpleNamespace(
+        ticker="SPY",
+        snapshot=co.VALUATION,
+        leverage_clamped_mass=L.clamped_mass,
+        heston=market().heston,
+    )
+    try:
+        co.sv.refuse_clamped_leverage(sv)
+    except co.sv.CalibrationUnavailable:
+        return False
+    return True
 
 
 def note(name: str, **terms) -> ch.Note:
@@ -644,13 +663,13 @@ def _refits() -> List:
 DUPIRE_GRIDS = [
     ("as in production", {}),
     ("four times the dates and strikes, same range", {"finer": 4}),
-    ("strikes down to 45 % of the spot", {"low": 0.45}),
-    ("strikes down to 30 % of the spot", {"low": 0.30}),
+    ("strikes down to 20 % of the spot", {"low": 0.20}),
     ("strikes up to 300 % of the spot", {"high": 3.0}),
+    ("strikes from 60 % of the spot, as before issue #880", {"cut": 0.595}),
 ]
 
 
-def with_dupire_grid(m: Market, finer=1, low=None, high=None) -> Market:
+def with_dupire_grid(m: Market, finer=1, low=None, high=None, cut=0.0) -> Market:
     """The Dupire grid on other nodes, the challenger's formula on each."""
 
     def refine(x):
@@ -660,7 +679,7 @@ def with_dupire_grid(m: Market, finer=1, low=None, high=None) -> Market:
         return np.concatenate([*cells, x[-1:]])
 
     K, T = refine(np.array(m.K_grid)), refine(np.array(m.T_grid))
-    ratio = K[1] / K[0]
+    K, ratio = K[K >= cut * m.spot], K[1] / K[0]
     while low is not None and K[0] / ratio > low * m.spot:
         K = np.r_[K[0] / ratio, K]
     while high is not None and K[-1] * ratio < high * m.spot:
@@ -1018,13 +1037,13 @@ def _stress_pde(job):
     name, over = job
     m, terms = _stress_case(name, over)
     L, n = co.calibrate_leverage(m), NOTES[name][1](terms.times())
-    return [pde(m, L, n, g) for g in (GRID, (800, 120, 300))], L.clamped_mass
+    return [pde(m, L, n, g) for g in (GRID, (800, 120, 300))], L.clamped_mass, served(L)
 
 
 def section_stress() -> Dict:
     jobs = [(name, label, over) for name in NOTES for label, over in STRESSES]
     pdes, rows = run_all(_stress_pde, [(n, o) for n, _, o in jobs]), []
-    for (name, label, over), (p, clamped) in zip(jobs, pdes):
+    for (name, label, over), (p, clamped, priced) in zip(jobs, pdes):
         m, terms = _stress_case(name, over)
         L = co.calibrate_leverage(m)
         runs = [
@@ -1042,6 +1061,7 @@ def section_stress() -> Dict:
                 "se": se,
                 "gap": price - p[1],
                 "clamped_mass": clamped,
+                "served": priced,
             }
         )
     return {"rows": rows}
@@ -1055,6 +1075,7 @@ def _limit_job(xi):
         "xi": h["xi"],
         "feller": 2 * h["kappa"] * h["theta"] / h["xi"] ** 2,
         "clamped_mass": L.clamped_mass,
+        "served": served(L),
         "put_bp": _at_the_money_put(m, L, ATHENA.times()[-1]),
         "pde": pde(m, L, note("athena")),
     }
@@ -1080,6 +1101,42 @@ def section_limit() -> Dict:
     return {"rows": rows, "steps": steps, "grids": grids}
 
 
+def _moved_spot_job(factor):
+    m = with_spot(market(), factor, "local_vol")
+    L, rows = co.calibrate_leverage(m), []
+    for t in ATHENA.times():
+
+        def flows(i, s, y):
+            return 1000.0 * np.maximum(1.0 - y, 0.0), np.full(y.shape, -1)
+
+        n = ch.Note((t,), 1, (1.0,), flows)
+        F, df = float(curve(m).forward(t)) / m.spot, float(curve(m).discount(t))
+
+        def black(vol):
+            sd = vol * math.sqrt(t)
+            d1 = math.log(F) / sd + sd / 2
+            return 1000.0 * df * (norm.cdf(sd - d1) - F * norm.cdf(-d1))
+
+        vol = [
+            brentq(lambda v: black(v) - p, 0.01, 2.0)
+            for p in (pde(m, L, n), lv_pde(m, n))
+        ]
+        rows.append({"t": t, "vol": vol[1], "bp": 1e4 * (vol[0] - vol[1])})
+    return {
+        "factor": factor,
+        "clamped_mass": L.clamped_mass,
+        "served": served(L),
+        "puts": rows,
+    }
+
+
+def section_moved_spot() -> Dict:
+    """After a move of the spot with the local vol held, does the leverage
+    still give the at-the-money puts of local vol back? Both by the
+    challenger's PDE."""
+    return {"rows": run_all(_moved_spot_job, (0.7, 1.0, 1.2))}
+
+
 def saved(name: str) -> Dict:
     return json.loads((OUT / f"{name}.json").read_text())
 
@@ -1092,19 +1149,15 @@ def section_reserve() -> Dict:
     dyn = saved("dynamics")
     rows = [r for r in dyn["mixing"] if r["label"] != "1"] + dyn["others"]
     fair = next(r for r in dyn["mixing"] if r["label"] == "1")
-    # and one other reading of the unquoted strikes, on the model's dynamics
-    grids = {r["label"]: r for r in saved("dupire_grid")["rows"]}
-    base, wing = grids["as in production"], grids["strikes down to 30 % of the spot"]
-    out: Dict = {"alternatives": len(rows) + 1}
+    base = saved("dupire_grid")["rows"][0]
+    out: Dict = {"alternatives": len(rows)}
     for name in NOTES:
-        far_strikes = fair[name] + wing[name]["slv"] - base[name]["slv"]
-        x = np.sort([*(r[name] for r in rows), far_strikes])
+        x = np.sort([r[name] for r in rows])
         # the least value of the set that 90 % of it is better than or at
         n = math.ceil(0.9 * len(x))
         holder, issuer = float(x[len(x) - n]), float(x[n - 1])
         out[name] = {
             "fair": fair[name],
-            "far_strikes": far_strikes,
             "low": float(x[0]),
             "high": float(x[-1]),
             # the vanillas' other extreme, both by PDE on the same grid

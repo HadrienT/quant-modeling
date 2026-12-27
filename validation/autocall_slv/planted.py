@@ -155,6 +155,7 @@ def check() -> List[Dict]:
         (co.ATHENA.dates[2], co.ATHENA.times()[2], "digital", 1.0),
         (co.ATHENA.dates[2], co.ATHENA.times()[2], "put", 1.0),
         (co.ATHENA.dates[2], co.ATHENA.times()[2], "put", 0.6),
+        (co.ATHENA.dates[2], co.ATHENA.times()[2], "digital", 0.6),
     ):
         r = co.price(
             m, run._repricing_script(kind, day, level), "slv", L, paths=PATHS // 2
