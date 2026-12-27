@@ -1,0 +1,180 @@
+Analytic preintegration along the spot's own Brownian motion (issue #747, WP 26 § #747), CPU, 2026-12-21
+qm_preintegration_bench, default preset (gcc, x86-64), pinned to one or two cores of a loaded server: the ratios count, not the times.
+hard: thresholds; today: knockOutAbove / knockOutBelow and lastStepDigital; fuzzy: eps 3; pre: preintegrated
+
+### time 4096 5 (the heston-spy-qe adjoint columns are void: the adjoint steps by Euler)
+us a path, the fastest of 5 interleaved runs
+model                product         hard    today      pre | hard aad  pre aad | pre / hard: price, aad
+black-scholes        digital         0.13     0.20     0.28 |     0.35     0.69 |  2.25  1.97
+black-scholes        up-and-out     15.75    51.24     8.15 |    42.54    14.06 |  0.52  0.33
+black-scholes        double-ko      16.86    66.40     9.55 |    53.19    15.70 |  0.57  0.30
+black-scholes        no-touch       17.14    67.03     9.07 |    54.01    13.93 |  0.53  0.26
+heston-study-euler   digital        30.76    31.19    25.49 |    87.06    89.40 |  0.83  1.03
+heston-study-euler   up-and-out     52.93    86.05    38.45 |   158.92   132.26 |  0.73  0.83
+heston-study-euler   double-ko      52.31    95.16    39.40 |   163.37   132.14 |  0.75  0.81
+heston-study-euler   no-touch       54.13    96.33    39.05 |   163.37   130.86 |  0.72  0.80
+heston-spy-euler     digital        30.83    31.04    25.17 |    87.08    89.87 |  0.82  1.03
+heston-spy-euler     up-and-out     52.53    84.86    38.47 |   159.08   132.22 |  0.73  0.83
+heston-spy-euler     double-ko      54.10    93.89    39.31 |   170.25   132.70 |  0.73  0.78
+heston-spy-euler     no-touch       54.26    93.98    38.85 |   163.96   130.97 |  0.72  0.80
+heston-spy-qe        digital        48.27    48.44    39.69 |           -          - |  0.82     -
+heston-spy-qe        up-and-out     79.31   109.33    60.01 |           -          - |  0.76     -
+heston-spy-qe        double-ko      80.87   118.52    61.26 |           -          - |  0.76     -
+heston-spy-qe        no-touch       80.53   118.17    60.21 |           -          - |  0.75     -
+user	1m39.353s
+
+### check 20000 8 (first seeds)
+model                product       pre - hard      error   z by seed, then together
+black-scholes        digital         1.91e-02   1.19e-01    0.72 -1.19 -0.27  1.17  2.40 -1.53  0.11 -0.95 |  0.16
+black-scholes        up-and-out      4.71e-03   1.50e-02   -0.12 -0.47  0.06  0.87 -0.01 -0.53 -0.31  1.43 |  0.31
+black-scholes        double-ko       4.79e-03   1.50e-02    0.08 -0.28 -0.09  0.78 -0.12 -0.56 -0.38  1.50 |  0.32
+black-scholes        no-touch       -2.48e-01   1.12e-01   -1.03 -0.56 -0.36 -0.46 -1.22 -1.68 -0.30 -0.63 | -2.21
+heston-study-euler   digital         3.30e-02   7.73e-02   -0.15  0.86  1.46 -0.57 -0.00  0.29 -1.11  0.41 |  0.43
+heston-study-euler   up-and-out     -1.08e-02   1.30e-02    0.73  1.24  0.22 -1.18 -0.43 -0.89 -1.00 -1.00 | -0.83
+heston-study-euler   double-ko      -1.61e-02   1.26e-02    0.84  1.26  0.41 -1.55 -0.95 -1.21 -1.29 -1.04 | -1.27
+heston-study-euler   no-touch        6.09e-02   5.72e-02   -0.36  1.07  2.09  0.82 -0.25  0.14 -1.49  0.97 |  1.07
+heston-spy-euler     digital        -5.09e-03   7.16e-02   -0.07 -0.63  1.73 -0.32  0.40 -0.23 -1.62  0.54 | -0.07
+heston-spy-euler     up-and-out     -1.34e-02   1.20e-02    0.62 -0.03 -0.13 -1.43 -0.73 -0.15 -2.14  0.83 | -1.12
+heston-spy-euler     double-ko      -1.39e-02   1.16e-02    0.64  0.29 -0.24 -1.66 -0.79 -0.15 -2.35  0.88 | -1.20
+heston-spy-euler     no-touch       -5.36e-02   5.27e-02   -0.81 -0.83  0.04 -1.02  0.02 -0.50 -2.02  2.17 | -1.02
+heston-spy-qe        digital        -8.80e-02   7.25e-02   -0.46  0.19 -0.92 -0.70 -0.68 -0.70 -1.12  0.97 | -1.21
+heston-spy-qe        up-and-out      1.53e-02   1.21e-02    0.34  0.34 -0.58  1.60  0.06 -0.39  1.16  1.07 |  1.26
+heston-spy-qe        double-ko       1.32e-02   1.17e-02    0.45  0.21 -0.75  1.50  0.57 -0.47  1.14  0.57 |  1.13
+heston-spy-qe        no-touch        8.23e-03   5.28e-02    0.64  0.49 -1.57  0.54  0.47 -0.40  0.07  0.19 |  0.16
+
+### check 20000 8 50001 (fresh seeds)
+model                product       pre - hard      error   z by seed, then together
+black-scholes        digital         1.02e-01   1.19e-01   -0.53 -0.85  0.56  1.04  0.38 -0.67  1.47  1.02 |  0.86
+black-scholes        up-and-out     -2.36e-02   1.51e-02   -1.85 -2.84  0.84 -0.85 -2.28  0.64  0.85  1.19 | -1.56
+black-scholes        double-ko      -2.32e-02   1.50e-02   -1.89 -2.99  0.75 -0.69 -2.30  0.76  0.78  1.34 | -1.55
+black-scholes        no-touch       -2.09e-01   1.12e-01   -1.36 -1.32  0.47 -0.94 -0.47 -0.75 -0.78 -0.11 | -1.86
+heston-study-euler   digital         1.07e-01   7.78e-02   -0.32  1.83  1.27 -1.60  0.61  1.46  0.50  0.13 |  1.38
+heston-study-euler   up-and-out     -9.93e-03   1.30e-02    0.12  0.85  0.39 -0.06 -1.00 -0.16 -1.11 -1.21 | -0.76
+heston-study-euler   double-ko      -1.12e-02   1.26e-02    0.12  0.47  0.13  0.21 -1.27  0.34 -1.11 -1.41 | -0.89
+heston-study-euler   no-touch       -1.38e-02   5.69e-02    0.58 -1.19  0.23  0.35  0.42  0.37 -0.24 -1.21 | -0.24
+heston-spy-euler     digital         5.84e-02   7.20e-02    0.66  2.94  0.11 -1.47 -1.03  1.01 -0.25  0.31 |  0.81
+heston-spy-euler     up-and-out      4.41e-03   1.20e-02   -0.42  1.34  1.32 -0.60 -1.18  0.82 -0.68  0.43 |  0.37
+heston-spy-euler     double-ko      -2.71e-04   1.16e-02   -0.40  0.92  1.10 -0.42 -1.36  0.76 -0.85  0.17 | -0.02
+heston-spy-euler     no-touch       -2.95e-02   5.26e-02   -1.76  0.91 -0.01  0.63 -0.71 -0.98 -0.24  0.53 | -0.56
+heston-spy-qe        digital         1.43e-02   7.25e-02   -0.23  2.62  0.20 -0.78  0.13 -0.53 -0.40 -0.43 |  0.20
+heston-spy-qe        up-and-out     -4.77e-03   1.22e-02   -0.97  1.19 -0.06  1.00  0.44 -0.83 -1.72 -0.13 | -0.39
+heston-spy-qe        double-ko      -3.93e-04   1.18e-02   -0.62  1.13  0.35  1.34  0.15 -0.72 -1.50 -0.20 | -0.03
+heston-spy-qe        no-touch       -5.69e-02   5.27e-02   -0.83  1.58 -0.26 -0.20 -1.03 -0.11 -0.91 -1.30 | -1.08
+
+### against the exact price under Black-Scholes (density carried date by date; now the test UnderBlackScholesDailyKnockOutsAreTheirExactPrice)
+1,000,000 paths, seed 990001
+up-and-out  ref 3.35702913 3.35702913 (251 dates) pre 3.35753 +- 0.00146 z 0.34 | hard 3.35863 +- 0.00619 z 0.26
+double-ko   ref 3.29059195 3.29059195 (251 dates) pre 3.29161 +- 0.00147 z 0.69 | hard 3.29184 +- 0.00616 z 0.20
+no-touch    ref 54.86513198 54.86513198 (251 dates) pre 54.88576 +- 0.01379 z 1.50 | hard 54.91419 +- 0.04699 z 1.04
+1,500,000 paths, seed 123457
+up-and-out  ref 3.35702913 3.35702913 (251 dates) pre 3.35490 +- 0.00120 z -1.78 | hard 3.35860 +- 0.00505 z 0.31
+double-ko   ref 3.29059195 3.29059195 (251 dates) pre 3.28820 +- 0.00121 z -1.98 | hard 3.29210 +- 0.00503 z 0.30
+no-touch    ref 54.86513198 54.86513198 (251 dates) pre 54.86641 +- 0.01128 z 0.11 | hard 54.88575 +- 0.03837 z 0.54
+
+### delta 100000
+model                product                delta     error    variance   kurtosis  largest
+black-scholes        digital     today    1.89506   0.00000   1.802e-11  6.964e+11   0.0000
+black-scholes        digital     fuzzy    1.84740   0.01608       25.86      6.718   0.0001
+black-scholes        digital     pre      1.89506   0.00000   1.802e-11  6.964e+11   0.0000
+black-scholes        up-and-out  today    0.06099   0.00323       1.044      15.95   0.0008
+black-scholes        up-and-out  fuzzy    0.04876   0.00503       2.533      49.11   0.0030
+black-scholes        up-and-out  pre      0.05972   0.00040     0.01563      11.08   0.0013
+black-scholes        double-ko   today    0.06998   0.00327       1.067      15.58   0.0008
+black-scholes        double-ko   fuzzy    0.06418   0.00512       2.617      46.27   0.0029
+black-scholes        double-ko   pre      0.06929   0.00046     0.02135       14.6   0.0017
+black-scholes        no-touch    today    0.27836   0.02301       52.93      7.645   0.0002
+black-scholes        no-touch    fuzzy    0.44715   0.03768         142      16.97   0.0010
+black-scholes        no-touch    pre      0.30284   0.00557       3.107      8.298   0.0015
+heston-study-euler   digital     today    1.55469   0.03804       144.7       1322   0.0551
+heston-study-euler   digital     fuzzy    2.02540   0.01676       28.09      6.001   0.0001
+heston-study-euler   digital     pre      1.98428   0.00609       3.711      5.213   0.0003
+heston-study-euler   up-and-out  today   -1.05402   1.30947   1.715e+05  5.481e+04   0.6688
+heston-study-euler   up-and-out  fuzzy    0.50032   0.00651       4.233      286.6   0.0121
+heston-study-euler   up-and-out  pre      0.55044   0.00134      0.1785      3.204   0.0001
+heston-study-euler   double-ko   today    1.90350   3.33483   1.112e+06   2.31e+04   0.4058
+heston-study-euler   double-ko   fuzzy    0.50799   0.00637        4.06        285   0.0126
+heston-study-euler   double-ko   pre      0.55646   0.00136      0.1863      3.506   0.0003
+heston-study-euler   no-touch    today   -4.26965   3.88258   1.507e+06  8.638e+04   0.9274
+heston-study-euler   no-touch    fuzzy    0.36822   0.02886       83.32      154.9   0.0089
+heston-study-euler   no-touch    pre      0.45382   0.00693       4.806      18.23   0.0022
+heston-spy-euler     digital     today    1.69151   0.48720   2.374e+04  9.919e+04   0.9959
+heston-spy-euler     digital     fuzzy    2.02726   0.01677       28.11      5.994   0.0001
+heston-spy-euler     digital     pre      2.00771   0.00710       5.042      5.701   0.0004
+heston-spy-euler     up-and-out  today  1490.89607 1024.93792    1.05e+11  6.535e+04   0.7826
+heston-spy-euler     up-and-out  fuzzy    0.51400   0.00678       4.602      360.2   0.0167
+heston-spy-euler     up-and-out  pre      0.56558   0.00145      0.2116      5.177   0.0003
+heston-spy-euler     double-ko   today  -506270.26216 730383.42116   5.335e+16  8.823e+04   0.9382
+heston-spy-euler     double-ko   fuzzy    0.52173   0.00663       4.401      362.9   0.0174
+heston-spy-euler     double-ko   pre      0.56959   0.00148      0.2199      5.146   0.0003
+heston-spy-euler     no-touch    today  25639.96027 24674.47049   6.088e+13  9.441e+04   0.9714
+heston-spy-euler     no-touch    fuzzy    0.40340   0.02921       85.35        208   0.0128
+heston-spy-euler     no-touch    pre      0.46691   0.00765       5.846      17.22   0.0030
+
+### price 32768 (Sobol, 32 replicates)
+model                product                 price      error        s      s x var
+black-scholes        digital     hard     49.46869   8.33e-03    0.003    2.335e-07
+black-scholes        digital     today    49.45811   0.00e+00    0.005    0.000e+00
+black-scholes        digital     pre      49.45811   0.00e+00    0.008    0.000e+00
+black-scholes        up-and-out  hard      3.36233   1.31e-02    0.732    1.248e-04
+black-scholes        up-and-out  today     3.36113   7.82e-03    2.080    1.274e-04
+black-scholes        up-and-out  pre       3.35851   1.97e-03    0.356    1.382e-06
+black-scholes        double-ko   hard      3.29556   1.44e-02    0.657    1.368e-04
+black-scholes        double-ko   today     3.29610   8.90e-03    2.804    2.220e-04
+black-scholes        double-ko   pre       3.29340   2.37e-03    0.406    2.276e-06
+black-scholes        no-touch    hard     54.73459   9.70e-02    0.627    5.896e-03
+black-scholes        no-touch    today    54.82131   5.31e-02    2.968    8.356e-03
+black-scholes        no-touch    pre      54.86020   2.23e-02    0.355    1.765e-04
+heston-study-euler   digital     hard     64.92094   1.69e-01    1.196    3.421e-02
+heston-study-euler   digital     today    64.86218   1.67e-01    1.193    3.316e-02
+heston-study-euler   digital     pre      64.99217   9.44e-02    0.936    8.340e-03
+heston-study-euler   up-and-out  hard      6.84650   2.61e-02    2.265    1.544e-03
+heston-study-euler   up-and-out  today     6.85044   2.46e-02    3.582    2.176e-03
+heston-study-euler   up-and-out  pre       6.88261   1.78e-02    1.408    4.441e-04
+heston-study-euler   double-ko   hard      6.63469   2.65e-02    2.128    1.495e-03
+heston-study-euler   double-ko   today     6.63541   2.55e-02    4.190    2.721e-03
+heston-study-euler   double-ko   pre       6.67147   1.78e-02    1.457    4.642e-04
+heston-study-euler   no-touch    hard     71.58315   1.42e-01    2.142    4.311e-02
+heston-study-euler   no-touch    today    71.60736   1.28e-01    4.071    6.661e-02
+heston-study-euler   no-touch    pre      71.51978   1.04e-01    1.429    1.541e-02
+heston-spy-euler     digital     hard     65.36799   1.68e-01    1.237    3.472e-02
+heston-spy-euler     digital     today    65.35012   1.60e-01    1.173    3.021e-02
+heston-spy-euler     digital     pre      65.08893   1.15e-01    1.036    1.359e-02
+heston-spy-euler     up-and-out  hard      6.87784   2.78e-02    2.112    1.627e-03
+heston-spy-euler     up-and-out  today     6.88578   2.81e-02    3.497    2.763e-03
+heston-spy-euler     up-and-out  pre       6.89944   1.70e-02    1.378    4.000e-04
+heston-spy-euler     double-ko   hard      6.68786   3.04e-02    2.087    1.925e-03
+heston-spy-euler     double-ko   today     6.69589   3.07e-02    3.796    3.569e-03
+heston-spy-euler     double-ko   pre       6.69869   1.78e-02    1.343    4.253e-04
+heston-spy-euler     no-touch    hard     72.34371   1.74e-01    1.804    5.463e-02
+heston-spy-euler     no-touch    today    72.37482   1.66e-01    3.671    1.018e-01
+heston-spy-euler     no-touch    pre      72.05410   1.14e-01    1.382    1.810e-02
+heston-spy-qe        digital     hard     65.26059   1.66e-01    2.002    5.502e-02
+heston-spy-qe        digital     today    65.22282   1.59e-01    2.050    5.158e-02
+heston-spy-qe        digital     pre      65.23138   1.05e-01    1.307    1.435e-02
+heston-spy-qe        up-and-out  hard      6.87247   2.56e-02    2.962    1.935e-03
+heston-spy-qe        up-and-out  today     6.87465   2.56e-02    4.855    3.186e-03
+heston-spy-qe        up-and-out  pre       6.89636   2.06e-02    2.452    1.044e-03
+heston-spy-qe        double-ko   hard      6.67155   2.46e-02    3.160    1.912e-03
+heston-spy-qe        double-ko   today     6.67679   2.44e-02    4.739    2.825e-03
+heston-spy-qe        double-ko   pre       6.69609   2.06e-02    2.324    9.815e-04
+heston-spy-qe        no-touch    hard     72.46564   1.54e-01    3.061    7.218e-02
+heston-spy-qe        no-touch    today    72.54468   1.33e-01    5.233    9.199e-02
+heston-spy-qe        no-touch    pre      72.51800   1.18e-01    2.895    4.030e-02
+
+### crn 8192 (central bumps on common draws, the library's route below Feller)
+heston-study-euler   digital     today   v0 -72.65 +- 16  kappa -4.221 +- 0.63  theta -138.3 +- 23  xi 12.71 +- 1.4  rho -18.91 +- 1.3
+heston-study-euler   digital     pre     v0 -87.67 +- 9.3  kappa -3.926 +- 0.28  theta -147.4 +- 12  xi 12.87 +- 0.92  rho -17.4 +- 0.41
+heston-study-euler   up-and-out  today   v0 8.175 +- 3.4  kappa 0.398 +- 0.092  theta 18.79 +- 3.7  xi -0.4045 +- 0.27  rho -5.369 +- 0.25
+heston-study-euler   up-and-out  pre     v0 15.15 +- 1.7  kappa 0.2708 +- 0.05  theta 14.98 +- 2.1  xi -0.7784 +- 0.13  rho -5.14 +- 0.05
+heston-study-euler   double-ko   today   v0 4.077 +- 3.5  kappa 0.415 +- 0.092  theta 15.55 +- 3.7  xi -0.469 +- 0.27  rho -5.16 +- 0.24
+heston-study-euler   double-ko   pre     v0 12.04 +- 1.8  kappa 0.2877 +- 0.05  theta 11.87 +- 2  xi -0.7901 +- 0.15  rho -5.042 +- 0.056
+heston-study-euler   no-touch    today   v0 -318.3 +- 15  kappa -4.098 +- 0.38  theta -328.1 +- 17  xi 15.88 +- 1.2  rho -10.51 +- 0.93
+heston-study-euler   no-touch    pre     v0 -270.6 +- 11  kappa -3.075 +- 0.23  theta -301.6 +- 8.6  xi 12.79 +- 0.79  rho -9.919 +- 0.46
+heston-spy-euler     digital     today   v0 -91.2 +- 24  kappa -2.707 +- 0.42  theta -216.5 +- 35  xi 8.55 +- 1.1  rho -19.41 +- 1.5
+heston-spy-euler     digital     pre     v0 -72.7 +- 14  kappa -2.128 +- 0.23  theta -188 +- 25  xi 6.107 +- 0.73  rho -16.62 +- 0.66
+heston-spy-euler     up-and-out  today   v0 4.585 +- 3.4  kappa 0.06874 +- 0.052  theta 16.27 +- 4.8  xi -0.2481 +- 0.13  rho -5.354 +- 0.3
+heston-spy-euler     up-and-out  pre     v0 5.184 +- 2.7  kappa 0.1933 +- 0.046  theta 22.14 +- 4.3  xi -0.5784 +- 0.12  rho -4.725 +- 0.065
+heston-spy-euler     double-ko   today   v0 4.518 +- 3.3  kappa 0.04886 +- 0.048  theta 12.25 +- 5.1  xi -0.2118 +- 0.13  rho -5.27 +- 0.29
+heston-spy-euler     double-ko   pre     v0 3.465 +- 2.7  kappa 0.2154 +- 0.044  theta 18.07 +- 4.4  xi -0.6357 +- 0.12  rho -4.671 +- 0.062
+heston-spy-euler     no-touch    today   v0 -138.9 +- 23  kappa -2.62 +- 0.32  theta -442.9 +- 30  xi 9.937 +- 0.98  rho -11.15 +- 1.3
+heston-spy-euler     no-touch    pre     v0 -163.1 +- 16  kappa -1.93 +- 0.19  theta -418.7 +- 21  xi 7.898 +- 0.69  rho -8.072 +- 0.48
