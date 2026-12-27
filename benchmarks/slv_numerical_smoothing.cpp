@@ -673,7 +673,7 @@ namespace
         est.push_back([](Rig &g)
                       { return g.smoothed<true>(g.x0); });
         names.push_back("smoothed");
-        for (const double bump : {0.01, 0.0025}) // of the smoothed price, common draws
+        for (const double bump : {0.01, 0.0025, 0.001}) // of the smoothed price, common draws
         {
             est.push_back([bump](Rig &g)
                           {
