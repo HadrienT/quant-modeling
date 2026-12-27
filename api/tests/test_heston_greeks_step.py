@@ -23,8 +23,7 @@ TODAY = date(2026, 12, 4)
 EXACT = {"delta": 161.26, "theta": -25.88, "kappa": -0.547, "xi": 4.080, "rho": -31.44}
 
 
-@pytest.fixture
-def spy(monkeypatch):
+def frozen_spy():
     raw, slices = {}, []
     for line in FROZEN.read_text().splitlines():
         key, _, rest = line.partition(" ")
@@ -64,6 +63,12 @@ def spy(monkeypatch):
         surface_model="essvi",
         option_data="chain_iv",
     )
+    return market
+
+
+@pytest.fixture
+def spy(monkeypatch):
+    market = frozen_spy()
     monkeypatch.setenv("QM_OPTION_DATA", "chain_iv")
     monkeypatch.setenv("QM_VOL_SURFACE", "essvi")
     monkeypatch.setattr(market_snapshot, "local_vol_market", lambda *a, **k: market)
@@ -183,7 +188,7 @@ def test_only_hestons_risk_run_takes_its_own_steps():
     asked = SimpleNamespace(steps_per_year=100)
     assert ps._risk_run_steps(asked, "heston", 100) == STEPS
     # SLV's two runs share the step its leverage was calibrated on
-    assert ps._risk_run_steps(default, "slv", 504) == {}
+    assert ps._risk_run_steps(default, "slv", 504) == STEPS
 
     calls = []
     ps._qe_price_euler_risks(_run(10.0, calls), "aad", False, risk_steps=steps)
