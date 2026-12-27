@@ -151,4 +151,32 @@ namespace quantModeling
             EXPECT_NEAR(1e4 * fit.iv_rmse, 2.374, 0.01);
         }
     }
+
+    TEST(HestonCalibration, AFitWhoseSeriesNeedMoreTermsIsNotHeldAtTheEdge)
+    {
+        // Issue 851: at these parameters the 5-year series needs more than the
+        // 8192 terms a price may take. Taken for a point without a value, it
+        // held the fit at the edge of that region, 11 bp away with kappa three
+        // times too large. The calibration sums more terms instead.
+        const HestonParams truth{0.0435, 0.068, 0.0258, 2.83, -0.09};
+        EXPECT_THROW(heston_cos_prices(1.0, {1.0}, 5.0, 1.0, truth, true), COSSeriesNotConverged);
+        HestonCOSSettings more;
+        more.max_terms = 65536;
+        std::vector<HestonCalibrationQuote> quotes;
+        for (const Real T : {0.1, 0.5, 1.0, 2.0, 5.0})
+        {
+            std::vector<Real> K;
+            for (const Real z : {-1.5, -0.5, 0.0, 0.5, 1.5})
+                K.push_back(std::exp(z * 0.2 * std::sqrt(T)));
+            const auto calls = heston_cos_prices(1.0, K, T, 1.0, truth, true, more);
+            for (std::size_t j = 0; j < K.size(); ++j)
+                quotes.push_back({K[j], T, black76_implied_vol(calls[j], 1.0, K[j], T, 1.0), 1.0});
+        }
+        const HestonCalibration fit = calibrate_heston(quotes, 1.0, 0.0, 0.0);
+        std::cout << "[cos] iv_rmse " << 1e4 * fit.iv_rmse << " bp, kappa " << fit.params.kappa << ", " << fit.report.wall_time_seconds << " s\n";
+        EXPECT_TRUE(fit.report.converged);
+        EXPECT_EQ(fit.n_unpriced, 0u);
+        EXPECT_LT(1e4 * fit.iv_rmse, 1.0);
+        EXPECT_NEAR(fit.params.kappa, truth.kappa, 0.02);
+    }
 } // namespace quantModeling

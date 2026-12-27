@@ -116,14 +116,21 @@ namespace quantModeling
         };
         const auto heston_calls = [&](const Slice &s)
         {
-            try
+            // A region without a value next to the optimum would hold the fit at
+            // its edge: up to eight times the terms before giving up (#851).
+            HestonCOSSettings cos = cos_;
+            for (std::size_t more = 1; more <= 8; more *= 2)
             {
-                return heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_);
+                cos.max_terms = more * cos_.max_terms;
+                try
+                {
+                    return heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos);
+                }
+                catch (const COSSeriesNotConverged &)
+                {
+                }
             }
-            catch (const COSSeriesNotConverged &)
-            {
-                return std::vector<Real>(s.strikes.size(), std::numeric_limits<Real>::quiet_NaN());
-            }
+            return std::vector<Real>(s.strikes.size(), std::numeric_limits<Real>::quiet_NaN());
         };
         for (const Slice &s : slices_)
         {

@@ -114,8 +114,13 @@ namespace quantModeling
         if (const Real left = cos_truncation_error(grid, phi); ttm > 0.0 && !(left <= one_bp_at_the_money(ttm)))
         {
             std::ostringstream m;
-            m << "Heston, COS: no price, the series has not converged after " << grid.n_terms << " terms: the rest is worth up to "
-              << left / one_bp_at_the_money(ttm) << " bp of implied vol at the money (T = " << ttm << ", v0 = " << params.v0
+            m << "Heston, COS: no price, ";
+            if (std::isfinite(left))
+                m << "the series has not converged after " << grid.n_terms << " terms: the rest is worth up to "
+                  << left / one_bp_at_the_money(ttm) << " bp of implied vol at the money";
+            else
+                m << "the characteristic function is not finite";
+            m << " (T = " << ttm << ", v0 = " << params.v0
               << ", kappa = " << params.kappa << ", theta = " << params.theta << ", xi = " << params.xi << ", rho = " << params.rho
               << ")";
             throw COSSeriesNotConverged(m.str());

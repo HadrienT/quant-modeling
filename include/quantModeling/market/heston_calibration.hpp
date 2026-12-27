@@ -134,6 +134,9 @@ namespace quantModeling
      * discount factor (flat rate and yield, the convention of the vol-surface
      * pipeline the quotes usually come from).
      *
+     * A maturity whose series 8 times cos.max_terms leave unfinished has no
+     * value (#851); heston_cos_prices itself stops at max_terms.
+     *
      * Throws InvalidInput on an empty surface or a non-positive input.
      */
     /**
@@ -169,9 +172,10 @@ namespace quantModeling
      * until the gap is the one predicted: the
      * exact route prices every quote of the result. With H1Linear it stops at the
      * stand-in. The report's iterations and wall time cover every stage.
-     * settings.max_iterations bounds the search; each polish gets what is left
-     * of it, and never under 20 iterations (or max_iterations if smaller), so
-     * the total can pass max_iterations (#862).
+     * settings.max_iterations bounds the search; each Levenberg-Marquardt run
+     * of a polish (one per measure of the gap) gets what is left of it, and
+     * never under 20 iterations (or max_iterations if smaller), so the total
+     * can pass max_iterations (#862).
      *
      * Throws InvalidInput where no start could be left, for want of a price
      * next to it: the parameters would be a guess, not a fit (#829).

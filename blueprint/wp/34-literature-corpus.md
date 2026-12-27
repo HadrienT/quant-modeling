@@ -1510,11 +1510,15 @@ The estimate was above every error over 0.3 bp. The largest ratio of error to es
 
 **Bar.** 1 bp of vol at the money for Heston and the affine routes (their guard's own bar, "§ #829"), 0.3 bp for the exact
 route (its grid's, "§ #852"). `heston_cos_prices` throws `COSSeriesNotConverged`, the others their usual refusal. A
-calibration takes the maturity for one without a value. `cos_prices` on a bare transform does not know the maturity, so it
+Heston-Hull-White calibration takes the maturity for one without a value; a Heston one first goes on to 65,536 terms.
+Without that the review of the change found fits held at the edge of the refused region (xi over 2.5, kappa down to 0.05).
+On eight surfaces made there (7 maturities to 5 years, noise of 0.1 % of the vol) the RMSE is 0.8 to 1.6 bp, against 1.4
+to 3.4 bp before the change and 4 to 12 bp without the extra terms, in 3 to 17 s against 2 to 10 s before. `cos_prices` on a bare transform does not know the maturity, so it
 does not refuse: its callers read `cos_truncation_error`.
 
 **Unchanged elsewhere.** 2,000 market sets, three strikes, four routes (Heston, H1-HW, linear, exact): same bits, same
-refusals. 48 random calibrations (24 site-like, 24 in the weak corner): same fits.
+refusals. 48 random Heston-Hull-White calibrations (24 site-like, 24 in the weak
+corner): same fits.
 
 ## § #854 Exact Heston-Hull-White below xi = 0.05: the stand-in is refused where it may be wrong (2026-12-27)
 

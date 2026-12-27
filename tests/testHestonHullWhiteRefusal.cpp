@@ -1026,14 +1026,17 @@ namespace quantModeling
             for (const double put : hhw_exact_unfloored_puts(1.0, K, T, 1.0, h, rates))
                 EXPECT_TRUE(std::isnan(put));
 
-            // No value for a calibration, and the short maturity keeps its own.
+            // A calibration goes on to 65,536 terms. That is not enough for the
+            // second set, which has no value there; its short maturity keeps
+            // its own.
             const std::vector<HestonCalibrationQuote> quotes{{1.0, 0.1, 0.2, 1.0}, {1.0, T, 0.2, 1.0}};
             const HestonSurfaceObjective objective(quotes, 1.0, 0.0, 0.0);
             const auto errors = objective.implied_vol_errors(h);
             EXPECT_TRUE(std::isfinite(errors[0]));
-            EXPECT_TRUE(std::isnan(errors[1]));
+            const bool unfinished = T == 21.8;
+            EXPECT_EQ(std::isnan(errors[1]), unfinished);
             for (const double r : objective.residuals(HestonSurfaceObjective::pack(h)))
-                EXPECT_TRUE(std::isinf(r));
+                EXPECT_EQ(std::isinf(r), unfinished);
         }
     }
 
