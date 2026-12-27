@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *Done*. E1 (the eSSVI surface, its Dupire grid, the binding's `surface_model="essvi"`), E3 (market vega through the eSSVI calibration), E4 (the surface and its local vol on spaced pillars, §5.1) and E2 (`QM_VOL_SURFACE`, production on eSSVI) done on 2026-11-26, after WP 31 cleaned the quotes. Issue #381 |
+| **Status** | *Done*. E1 (the eSSVI surface, its Dupire grid, the binding's `surface_model="essvi"`), E3 (market vega through the eSSVI calibration), E4 (the surface and its local vol on spaced pillars, §5.1) and E2 (`QM_VOL_SURFACE`, production on eSSVI) done on 2026-11-26, after WP 31 cleaned the quotes. Issue #381. The grid's strikes below the lowest quote (#880): §5.2 |
 | **Depends on** | WP 08 (stored option chains, quote cleaning), WP 16 (the local-vol and SLV script models that read the grid) |
 | **Issue** | #381 |
 
@@ -211,6 +211,30 @@ SVI's local vol on the same data: within 1.3 % on the puts and at the money, +3.
 | eSSVI after E4 | 0.058 / 0.060 / 0.060 | 0.331 / 0.330 / 0.331 | −0.3 / −2.6 / −1.3 % |
 
 **E2's rehearsal**: every tracked ticker calibrates in the same time as on SVI; the 39 single-underlying library products price under `auto` with no error; the median move against SVI is 0.57 %, the largest the SLV variance products (−8 %) and the SLV barriers (+5 %).
+
+### 5.2 The grid below the lowest quoted strike (#880, 2026-12-27)
+
+The local-vol grid stopped at the lowest quoted strike, 60 % of the spot at best (`K_MIN`), and the local vol is flat
+below it, where the eSSVI surface goes on rising. An autocall's protection sits right there. Under eSSVI
+`calibrate_vol_surface` now carries the strikes down to `kESSVIGridKMin` = -1.3 in log-moneyness, about 30 % of the
+spot, at the same spacing: SPY's grid goes from 100 strikes to 162, and the 100 do not move. It never goes further
+below the lowest quote than the quoted range is wide, so a chain quoted on a narrow range is not extrapolated far.
+SVI, whose wings are only trusted where they are quoted, keeps its bands.
+
+SPY, frozen market of 2026-12-04, finite differences (no simulation noise), notes of
+`docs/validation/autocall-slv.md` (PR #882), per 1,000 of notional:
+
+| | Local vol, before | after | SLV, before | after |
+|---|---:|---:|---:|---:|
+| Athena, 3 years, protection 60 % | 960.68 | 961.21 | 969.52 | 969.93 |
+| Phoenix, 2 years | 999.53 | 1000.21 | 1010.16 | 1010.68 |
+| Digital 60 %, 3 years | 771.81 | 775.15 | 771.85 | 775.19 |
+| Put 60 %, 1 / 2 / 3 years, gap to the surface in bp of vol | -26 / -35 / -43 | +1.3 / +0.4 / +0.1 | | |
+
+On synthetic eSSVI surfaces of single stocks, quoted on +-0.6 in log-moneyness, the one-year 60 % put under local vol
+(Monte Carlo, 252 steps a year) goes from 127 to 17 bp low at a 60 % vol, and from 103 to 14 at 45 %. No real single
+stock was measured. The adjoint of a local-vol price costs the same on both grids (1.0 to 1.1 s, 16,384 paths, CPU).
+The displayed surfaces still start at the lowest quoted strike.
 
 ## 6. Sources
 
