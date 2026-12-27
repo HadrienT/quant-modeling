@@ -2,10 +2,12 @@
 
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/rates/cheyette_sim_model.hpp"
+#include "quantModeling/models/rates/cheyette_sv_sim_model.hpp"
 #include "quantModeling/scripting/exercise.hpp"
 #include "quantModeling/utils/philox.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -15,7 +17,11 @@ namespace quantModeling
 {
     namespace
     {
-        /// Whether to exercise at one date, given what the swap is worth.
+        /// What the rule sees at a date: the swap's value, then the model's
+        /// volatility when it is a state of its own.
+        using Regressors = std::array<double, 2>;
+
+        /// Whether to exercise at one date.
         struct ExerciseRule
         {
             enum class Kind
@@ -25,19 +31,21 @@ namespace quantModeling
                 Never
             };
             Kind kind = Kind::InTheMoney;
-            Real lo = 0.0, hi = 0.0;
+            std::size_t n = 1; ///< regressors read
+            Regressors lo{}, hi{};
             scripting::ExerciseRegression gain;
 
-            bool operator()(Real swap_value) const
+            bool operator()(Regressors v) const
             {
-                if (kind == Kind::Never || !(swap_value > 0.0))
+                if (kind == Kind::Never || !(v[0] > 0.0))
                     return false;
                 if (kind == Kind::InTheMoney)
                     return true;
                 // Held at the pilot's extremes beyond them: a polynomial
                 // extrapolates to anything.
-                const double v = std::clamp(swap_value, lo, hi);
-                return gain.gain(&v, 1) > 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                    v[i] = std::clamp(v[i], lo[i], hi[i]);
+                return gain.gain(v.data(), n) > 0.0;
             }
         };
 
@@ -47,8 +55,8 @@ namespace quantModeling
         {
           public:
             SimulatedSwaption(const InterestRateSwap &swap, const std::vector<Time> &exercise_times,
-                              const MultiCurve &curves)
-                : timeline_(exercise_times), rules_(exercise_times.size())
+                              const MultiCurve &curves, bool stochastic_vol)
+                : timeline_(exercise_times), rules_(exercise_times.size()), regressors_(stochastic_vol && exercise_times.size() > 1 ? 2 : 1)
             {
                 for (const Time t : exercise_times)
                 {
@@ -63,6 +71,7 @@ namespace quantModeling
                         def.discount_mats.push_back(time);
                         amounts.push_back(amount);
                     }
+                    def.inst_vol = regressors_ == 2;
                     defline_.push_back(std::move(def));
                     amounts_.push_back(std::move(amounts));
                 }
@@ -83,15 +92,21 @@ namespace quantModeling
                 return v;
             }
 
+            std::size_t regressors() const { return regressors_; }
+            Regressors state(const Scenario<Real> &path, std::size_t e) const
+            {
+                return {swap_value(path, e), regressors_ == 2 ? path[e].inst_vol : 0.0};
+            }
+
             void payoffs(const Scenario<Real> &path, std::vector<Real> &out) const override
             {
                 out.assign(1, 0.0);
                 for (std::size_t e = 0; e < timeline_.size(); ++e)
                 {
-                    const Real v = swap_value(path, e);
+                    const Regressors v = state(path, e);
                     if (!rules_[e](v))
                         continue;
-                    out[0] = v / path[e].numeraire;
+                    out[0] = v[0] / path[e].numeraire;
                     return;
                 }
             }
@@ -106,6 +121,7 @@ namespace quantModeling
             std::vector<SampleDef> defline_;
             std::vector<std::vector<Real>> amounts_;
             std::vector<ExerciseRule> rules_;
+            std::size_t regressors_;
             std::vector<std::string> labels_{"value"};
         };
 
@@ -118,7 +134,8 @@ namespace quantModeling
             const auto P = static_cast<std::size_t>(lsm.pilot_paths);
             model.init(product.timeline(), product.defline());
             const std::size_t dim = model.sim_dim();
-            std::vector<double> value(dates * P), numeraire(dates * P);
+            std::vector<Regressors> state(dates * P);
+            std::vector<double> numeraire(dates * P);
             run_in_chunks(pool, P, 2048,
                           [&](std::size_t first, std::size_t last)
                           {
@@ -137,7 +154,7 @@ namespace quantModeling
                                   m->generate_path(z, path);
                                   for (std::size_t e = 0; e < dates; ++e)
                                   {
-                                      value[e * P + p] = product.swap_value(path, e);
+                                      state[e * P + p] = product.state(path, e);
                                       numeraire[e * P + p] = path[e].numeraire;
                                   }
                               }
@@ -146,26 +163,28 @@ namespace quantModeling
             // What each path pays from the next date on, deflated.
             std::vector<double> later(P);
             for (std::size_t p = 0; p < P; ++p)
-                later[p] = std::max(value[(dates - 1) * P + p], 0.0) / numeraire[(dates - 1) * P + p];
+                later[p] = std::max(state[(dates - 1) * P + p][0], 0.0) / numeraire[(dates - 1) * P + p];
 
-            const auto columns = static_cast<std::size_t>(lsm.degree) + 1;
+            const std::size_t n_regressors = product.regressors();
+            const std::size_t columns = scripting::monomials(n_regressors, lsm.degree).size();
             std::vector<double> rows, gains;
             int without_rule = 0;
             for (std::size_t e = dates - 1; e-- > 0;)
             {
-                const double *v = value.data() + e * P, *n = numeraire.data() + e * P;
+                const Regressors *v = state.data() + e * P;
+                const double *n = numeraire.data() + e * P;
                 rows.clear();
                 gains.clear();
                 for (std::size_t p = 0; p < P; ++p)
-                    if (v[p] > 0.0)
+                    if (v[p][0] > 0.0)
                     {
                         // In money of the date: the bank account, which
                         // depends on the path and not on the state, drops out.
-                        rows.push_back(v[p]);
-                        gains.push_back(v[p] - later[p] * n[p]);
+                        rows.insert(rows.end(), v[p].begin(), v[p].begin() + static_cast<std::ptrdiff_t>(n_regressors));
+                        gains.push_back(v[p][0] - later[p] * n[p]);
                     }
                 ExerciseRule rule;
-                if (rows.size() < 20 * columns)
+                if (gains.size() < 20 * columns)
                 {
                     rule.kind = ExerciseRule::Kind::Never;
                     ++without_rule;
@@ -173,14 +192,20 @@ namespace quantModeling
                 else
                 {
                     rule.kind = ExerciseRule::Kind::Fitted;
-                    const auto [lo, hi] = std::minmax_element(rows.begin(), rows.end());
-                    rule.lo = *lo;
-                    rule.hi = *hi;
-                    rule.gain = scripting::fit_exercise_regression(rows.data(), rows.size(), 1, gains.data(), lsm.degree);
+                    rule.n = n_regressors;
+                    std::copy_n(rows.begin(), n_regressors, rule.lo.begin());
+                    rule.hi = rule.lo;
+                    for (std::size_t i = 0; i < rows.size(); ++i)
+                    {
+                        const std::size_t k = i % n_regressors;
+                        rule.lo[k] = std::min(rule.lo[k], rows[i]);
+                        rule.hi[k] = std::max(rule.hi[k], rows[i]);
+                    }
+                    rule.gain = scripting::fit_exercise_regression(rows.data(), gains.size(), n_regressors, gains.data(), lsm.degree);
                 }
                 for (std::size_t p = 0; p < P; ++p)
                     if (rule(v[p]))
-                        later[p] = v[p] / n[p];
+                        later[p] = v[p][0] / n[p];
                 product.set_rule(e, std::move(rule));
             }
             return without_rule;
@@ -192,7 +217,8 @@ namespace quantModeling
                                          const PricingSettings &settings, const SwaptionLsmSettings &lsm,
                                          ThreadPool *pool)
     {
-        if (lsm.degree < 1 || lsm.pilot_paths < 1000 * (lsm.degree + 1))
+        const std::size_t coefficients = lsm.degree < 1 ? 0 : scripting::monomials(model.stochastic_vol() ? 2 : 1, lsm.degree).size();
+        if (coefficients == 0 || lsm.pilot_paths < 1000 * static_cast<int>(coefficients))
             throw InvalidInput("simulate_swaption: the rule needs a degree >= 1 and 1000 pilot paths per coefficient");
         std::vector<Time> dates;
         Time previous = 0.0;
@@ -212,7 +238,7 @@ namespace quantModeling
             nothing.diagnostics = "no exercise date with a coupon left";
             return nothing;
         }
-        SimulatedSwaption product(swap, dates, curves);
+        SimulatedSwaption product(swap, dates, curves, model.stochastic_vol());
         int without_rule = 0;
         if (dates.size() > 1)
             without_rule = fit_rules(product, model, static_cast<std::uint64_t>(settings.mc_seed > 0 ? settings.mc_seed : 1), lsm, pool);
@@ -226,10 +252,17 @@ namespace quantModeling
         return res;
     }
 
+    MultiCurve CheyetteSwaptionEngine::curves() const
+    {
+        if (const auto *sv = dynamic_cast<const CheyetteSvModel *>(ctx_.model.get()))
+            return {sv->discount(), sv->projection()};
+        const auto &m = require_model<CheyetteModel>("CheyetteSwaptionEngine");
+        return {m.discount(), m.projection()};
+    }
+
     void CheyetteSwaptionEngine::visit(const InterestRateSwap &swap)
     {
-        const auto &m = require_model<CheyetteModel>("CheyetteSwaptionEngine");
-        const SwapValuation v = value_swap(swap, MultiCurve{m.discount(), m.projection()});
+        const SwapValuation v = value_swap(swap, curves());
         res_ = PricingResult{};
         res_.npv = v.npv;
         res_.diagnostics = "Multi-curve swap, par rate " + std::to_string(v.par_rate * 1e2) + "%";
@@ -253,21 +286,25 @@ namespace quantModeling
 
     void CheyetteSwaptionEngine::visit(const BermudanSwaption &bermudan)
     {
-        const auto &m = require_model<CheyetteModel>("CheyetteSwaptionEngine");
-        CheyetteSimModel sim(m);
+        const auto *sv = dynamic_cast<const CheyetteSvModel *>(ctx_.model.get());
+        std::unique_ptr<ISimulationModel<Real>> sim;
+        if (sv)
+            sim = std::make_unique<CheyetteSvSimModel>(*sv);
+        else
+            sim = std::make_unique<CheyetteSimModel>(require_model<CheyetteModel>("CheyetteSwaptionEngine"));
         const int threads =
             ctx_.settings.mc_threads > 0 ? ctx_.settings.mc_threads : static_cast<int>(std::min<std::size_t>(available_cpus(), 16));
         ThreadPool pool;
         if (threads > 1)
             pool.start(static_cast<std::size_t>(threads - 1));
-        const SimulationMCResult mc = simulate_swaption(bermudan.swap, bermudan.exercise_times,
-                                                        MultiCurve{m.discount(), m.projection()}, sim, ctx_.settings, {},
+        const SimulationMCResult mc = simulate_swaption(bermudan.swap, bermudan.exercise_times, curves(), *sim, ctx_.settings, {},
                                                         threads > 1 ? &pool : nullptr);
         res_ = PricingResult{};
         res_.npv = mc.npv();
         res_.mc_std_error = mc.std_error();
-        res_.discretisation_bias = 0.0; // CheyetteModel::Step is exact
-        res_.diagnostics = "Cheyette, constant volatility: " + mc.diagnostics;
+        if (!sv)
+            res_.discretisation_bias = 0.0; // CheyetteModel::Step is exact
+        res_.diagnostics = (sv ? "Cheyette, stochastic volatility: " : "Cheyette, constant volatility: ") + mc.diagnostics;
     }
 
 } // namespace quantModeling
