@@ -629,7 +629,8 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 		notes: [
 			"A Bermudan is worth at least its European: it contains it. The difference, the switch premium, is the value of being able to wait.",
 			"A one-factor, two-parameter model cannot match a whole grid of vols: the fit error shown is the model's, not noise.",
-			"Away from the money, an ATM vol ignores the smile, and so does Hull-White calibrated to ATM vols.",
+			"Away from the money, an ATM vol ignores the smile, and so does Hull-White calibrated to ATM vols. On two Bermudans 100 to 200 bp out of the money, another model with the same ATM vols moved the value by 25 to 61 bp of notional.",
+			"Two conventions of a Bermudan's contract are left out: the notice the holder gives before exercising, and coupons that count actual days over 360. At the money, a week's notice lowered the value of two Bermudans by 1.5 and 1.9 bp of notional, and actual / 360 by 0.6 and 1.9.",
 			"The USD vols are medians of the swaptions actually traded (DTCC), not a dealer's surface: the Market page shows the number of trades behind each.",
 		],
 		references: [

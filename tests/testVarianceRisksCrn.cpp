@@ -118,6 +118,32 @@ namespace quantModeling
         }
     }
 
+    TEST(VarianceRisksCrn, QeBumpsHoldAtAStepWhereEulerDoesNot)
+    {
+        // Issue #888: SPY's fit of 2026-12-04 (2 kappa theta / xi^2 = 0.18)
+        // at 32 steps a year. The bumped prices step by the spec's scheme:
+        // QE's five risks are Lewis's within their noise, where Euler's risk
+        // to xi is a third too small.
+        const HestonParams spy{/*v0=*/0.0406, /*kappa=*/4.025, /*theta=*/0.0539, /*xi=*/1.569, /*rho=*/-0.746};
+        const ScriptedProduct<Real> product(kCall, ctx());
+        auto spec = heston_spec(spy, 32);
+        std::string why;
+        const auto euler = variance_parameter_risks_crn(product, spec, sobol(65536), nullptr, why);
+        ASSERT_TRUE(euler) << why;
+        spec.variance_scheme = mc::VarianceScheme::QE;
+        const auto qe = variance_parameter_risks_crn(product, spec, sobol(65536), nullptr, why);
+        ASSERT_TRUE(qe) << why;
+        for (int i = 0; i < 5; ++i)
+        {
+            const double exact = lewis_derivative(spy, kFields[i]);
+            // 16 paired Sobol replicates: the t(15) threshold (#494)
+            EXPECT_NEAR(qe->values[i], exact, test_support::rqmc_z(4.0) * qe->std_errors[i]) << kNames[i];
+        }
+        const double xi = lewis_derivative(spy, &HestonParams::xi);
+        EXPECT_NEAR(qe->values[3], xi, 0.05 * std::fabs(xi));
+        EXPECT_GT(std::fabs(euler->values[3] - xi), 0.2 * std::fabs(xi));
+    }
+
     TEST(VarianceRisksCrn, PairingTheReplicatesIsWhatMakesTheErrorSmall)
     {
         // The same bumps on two seeds: the unpaired difference's error,
