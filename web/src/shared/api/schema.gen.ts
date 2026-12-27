@@ -1938,6 +1938,12 @@ export interface components {
              */
             cost_of_capital: number;
             /**
+             * Future Ead
+             * @description Internal models method only: the exposure at default of a future date. expected_profile, the default: the Effective EPE of the profile expected today, the same in every scenario. path_by_path: the one the bank would compute then, from where each scenario is, by regression
+             * @enum {string}
+             */
+            future_ead?: "expected_profile" | "path_by_path";
+            /**
              * Lgd
              * @description Regulatory loss given default; unset takes the foundation approach's 45 % for a financial counterparty, 40 % otherwise
              */
@@ -1961,6 +1967,8 @@ export interface components {
              * @enum {string}
              */
             sector: "sovereign" | "local_government" | "financial" | "basic_materials_energy_industrials" | "consumer_transport_administrative" | "technology_telecommunications" | "health_care_utilities_professional" | "other";
+            /** @description Internal models method only: also compute the capital under a stressed calibration and hold the larger (CRE53.7). None, the default, does not */
+            stressed?: components["schemas"]["StressedCalibrationInput"] | null;
         };
         /**
          * CapitalOut
@@ -1996,8 +2004,17 @@ export interface components {
              * @description Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method
              */
             expected_ead_error: number[];
+            /**
+             * Future Ead
+             * @description How the EAD of a future date was taken; None under SA-CCR, whose EAD is path by path
+             */
+            future_ead?: ("expected_profile" | "path_by_path") | null;
             /** Investment Grade */
             investment_grade: boolean;
+            /** @description With future_ead path_by_path: what the dispersion of the future capital adds to the KVA, with the error of the paired difference */
+            kva_dispersion?: components["schemas"]["Estimate"] | null;
+            /** @description With future_ead path_by_path: the KVA the expected profile gives */
+            kva_expected_profile?: components["schemas"]["Estimate"] | null;
             /** Lgd */
             lgd: number;
             /**
@@ -2034,6 +2051,8 @@ export interface components {
             pd_source: "historical" | "entered";
             /** Sector */
             sector: string;
+            /** @description Both calibrations, when a stressed one was asked for */
+            stressed?: components["schemas"]["StressedCapitalOut"] | null;
             /** Times */
             times: number[];
         };
@@ -8188,6 +8207,116 @@ export interface components {
             spot_factor: number;
             /** Vol Shift */
             vol_shift: number;
+        };
+        /**
+         * StressWindow
+         * @description The three years the stressed volatility was estimated on.
+         */
+        StressWindow: {
+            /**
+             * Average Spread
+             * @description Over the window, a decimal
+             */
+            average_spread: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * History Start
+             * Format: date
+             */
+            history_start: string;
+            /**
+             * Long Run Spread
+             * @description Over the whole history, a decimal
+             */
+            long_run_spread: number;
+            /** Observations */
+            observations: number;
+            /**
+             * Recent Sigma
+             * @description Volatility of the same series over the latest three years: what the stressed one compares with, both being realised
+             */
+            recent_sigma: number;
+            /** Series */
+            series: string;
+            /**
+             * Spread Series
+             * @description What says that credit was stressed
+             */
+            spread_series: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /**
+         * StressedCalibrationInput
+         * @description The stressed calibration of the internal models method (CRE53.7): the
+         *     capital is then the larger of the one under the current volatility of the
+         *     interest rate and the one under this one.
+         */
+        StressedCalibrationInput: {
+            /**
+             * Sigma
+             * @description Hull-White volatility of the stress period, absolute and per square root of a year; unset takes the realised volatility of the most volatile three years on record during which credit spreads were above their average
+             */
+            sigma?: number | null;
+        };
+        /**
+         * StressedCapitalOut
+         * @description Capital under the current and the stressed calibration, side by side.
+         */
+        StressedCapitalOut: {
+            /** Current Sigma */
+            current_sigma: number;
+            /** Default Capital Today Current */
+            default_capital_today_current: number;
+            /** Default Capital Today Stressed */
+            default_capital_today_stressed: number;
+            /** Ead Today Current */
+            ead_today_current: number;
+            /** Ead Today Stressed */
+            ead_today_stressed: number;
+            /** @description KVA under the current calibration alone */
+            kva_current: components["schemas"]["Estimate"];
+            /** @description KVA under the stressed calibration alone */
+            kva_stressed: components["schemas"]["Estimate"];
+            /**
+             * Mean Reversion
+             * @description The same under both calibrations
+             */
+            mean_reversion: number;
+            /**
+             * Retained Today
+             * @enum {string}
+             */
+            retained_today: "current" | "stressed";
+            /**
+             * Sigma
+             * @description Stressed Hull-White volatility
+             */
+            sigma: number;
+            /**
+             * Sigma Reason
+             * @description Where it comes from, in plain terms
+             */
+            sigma_reason: string;
+            /**
+             * Sigma Source
+             * @enum {string}
+             */
+            sigma_source: "historical" | "entered";
+            /**
+             * Stressed Dates
+             * @description Whether each date's capital is the stressed calibration's
+             */
+            stressed_dates: boolean[];
+            /** @description None when the request gave the volatility */
+            window: components["schemas"]["StressWindow"] | null;
         };
         /** StructuralInputsResponse */
         StructuralInputsResponse: {

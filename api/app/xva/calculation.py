@@ -54,6 +54,9 @@ from .capital import (
     _capital_method,
     _default_rate,
     _margin_model,
+    _stressed_calibration,
+    _stressed_out,
+    _stressed_warnings,
 )
 from .methodology_text import methodology, sensitivities_methodology
 
@@ -174,7 +177,14 @@ def compute(
         _default_rate(req.counterparty_rating) if req.capital.pd is None else None
     )
     capital_method, capital_reason = _capital_method(req, specs)
-    capital = _capital_inputs(req, counterparty, default_rate, capital_method)
+    stress = _stressed_calibration(req, specs, capital_method, rates)
+    capital = _capital_inputs(
+        req,
+        counterparty,
+        default_rate,
+        capital_method,
+        (rates.mean_reversion, stress[0]) if stress is not None else None,
+    )
     cancellation.check()  # after the market reads and calibrations (#358)
     result = qm.xva_netting_set(
         rates.times,
@@ -206,6 +216,10 @@ def compute(
     )
     if equity is not None and asset_argument is not None:
         warnings.extend(_equity_warnings(equity, specs))
+
+    stressed = _stressed_out(result, rates, *stress) if stress is not None else None
+    if stressed is not None:
+        warnings.extend(_stressed_warnings(stressed))
 
     if foreign is not None:
         warnings.append(
@@ -335,6 +349,7 @@ def compute(
             default_rate,
             margined=req.csa is not None,
             method_reason=capital_reason,
+            stressed=stressed,
         ),
         capital_uncollateralised=(
             _capital(
@@ -343,6 +358,11 @@ def compute(
                 default_rate,
                 margined=False,
                 method_reason=capital_reason,
+                stressed=(
+                    _stressed_out(open_set, rates, *stress)
+                    if stress is not None
+                    else None
+                ),
             )
             if open_set
             else None
@@ -813,6 +833,19 @@ def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:
     """(name, source, as_of, value) of what the computation read from the
     store, for the audit record."""
     m = response.market
+    stressed = response.capital.stressed
+    stress = (
+        [
+            (
+                f"stressed_volatility:{stressed.window.series}",
+                "db:macro.fred_series",
+                stressed.window.end.isoformat(),
+                [stressed.window.start.isoformat(), stressed.sigma],
+            )
+        ]
+        if stressed is not None and stressed.window is not None
+        else []
+    )
     default_rate = (
         [
             (
@@ -880,6 +913,7 @@ def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:
             for c in m.equity_correlations
         ]
         + default_rate
+        + stress
     )
 
 

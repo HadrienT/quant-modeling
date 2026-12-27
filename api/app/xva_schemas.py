@@ -106,6 +106,25 @@ class ScriptTradeInput(BaseModel):
     label: str = Field(default="Scripted trade", min_length=1, max_length=80)
 
 
+class StressedCalibrationInput(BaseModel):
+    """The stressed calibration of the internal models method (CRE53.7): the
+    capital is then the larger of the one under the current volatility of the
+    interest rate and the one under this one."""
+
+    sigma: Optional[float] = Field(
+        default=None,
+        gt=0,
+        le=0.05,
+        description="Hull-White volatility of the stress period, absolute and "
+        "per square root of a year; unset takes the realised volatility of the "
+        "most volatile three years on record during which credit spreads were "
+        "above their average",
+    )
+
+
+FutureEad = Literal["expected_profile", "path_by_path"]
+
+
 class CapitalInput(BaseModel):
     """What the regulatory capital of the netting set depends on, besides its
     exposure, and what that capital costs."""
@@ -125,6 +144,21 @@ class CapitalInput(BaseModel):
         "standardised approach, from a supervisory description of each trade. "
         "internal_model: 1.4 × the Effective EPE of the simulation, which needs "
         "no description. auto: sa_ccr unless a trade is a script, which has none",
+    )
+    stressed: Optional[StressedCalibrationInput] = Field(
+        default=None,
+        description="Internal models method only: also compute the capital under "
+        "a stressed calibration and hold the larger (CRE53.7). None, the "
+        "default, does not",
+    )
+    future_ead: FutureEad = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: "expected_profile",
+        description="Internal models method only: the exposure at default of a "
+        "future date. expected_profile, the default: the Effective EPE of the "
+        "profile expected today, the same in every scenario. path_by_path: the "
+        "one the bank would compute then, from where each scenario is, by "
+        "regression",
     )
     pd: Optional[float] = Field(
         default=None,
@@ -379,6 +413,48 @@ class InitialMarginOut(BaseModel):
     )
 
 
+class StressWindow(BaseModel):
+    """The three years the stressed volatility was estimated on."""
+
+    series: str
+    start: date
+    end: date
+    observations: int
+    spread_series: str = Field(description="What says that credit was stressed")
+    average_spread: float = Field(description="Over the window, a decimal")
+    long_run_spread: float = Field(description="Over the whole history, a decimal")
+    history_start: date
+    recent_sigma: float = Field(
+        description="Volatility of the same series over the latest three years: "
+        "what the stressed one compares with, both being realised"
+    )
+
+
+class StressedCapitalOut(BaseModel):
+    """Capital under the current and the stressed calibration, side by side."""
+
+    sigma: float = Field(description="Stressed Hull-White volatility")
+    sigma_source: Literal["historical", "entered"]
+    sigma_reason: str = Field(description="Where it comes from, in plain terms")
+    current_sigma: float
+    mean_reversion: float = Field(description="The same under both calibrations")
+    window: Optional[StressWindow] = Field(
+        description="None when the request gave the volatility"
+    )
+    retained_today: Literal["current", "stressed"]
+    stressed_dates: List[bool] = Field(
+        description="Whether each date's capital is the stressed calibration's"
+    )
+    ead_today_current: float
+    ead_today_stressed: float
+    default_capital_today_current: float
+    default_capital_today_stressed: float
+    kva_current: Estimate = Field(description="KVA under the current calibration alone")
+    kva_stressed: Estimate = Field(
+        description="KVA under the stressed calibration alone"
+    )
+
+
 class CapitalOut(BaseModel):
     """Regulatory capital of the netting set: today's, and projected."""
 
@@ -409,6 +485,24 @@ class CapitalOut(BaseModel):
     investment_grade: bool
     margined: bool = Field(description="The netting set is under a margin agreement")
     cost_of_capital: float
+    future_ead: Optional[FutureEad] = Field(
+        default=None,
+        description="How the EAD of a future date was taken; None under SA-CCR, "
+        "whose EAD is path by path",
+    )
+    kva_expected_profile: Optional[Estimate] = Field(
+        default=None,
+        description="With future_ead path_by_path: the KVA the expected profile gives",
+    )
+    kva_dispersion: Optional[Estimate] = Field(
+        default=None,
+        description="With future_ead path_by_path: what the dispersion of the "
+        "future capital adds to the KVA, with the error of the paired difference",
+    )
+    stressed: Optional[StressedCapitalOut] = Field(
+        default=None,
+        description="Both calibrations, when a stressed one was asked for",
+    )
 
 
 class CreditInput(BaseModel):

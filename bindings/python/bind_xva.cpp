@@ -125,6 +125,24 @@ namespace
         return out;
     }
 
+    py::dict capital_dict(const qm_::CapitalProfile &k)
+    {
+        py::dict capital;
+        capital["times"] = k.times;
+        capital["ead_today"] = k.ead_today;
+        capital["default_capital_today"] = k.default_capital_today;
+        capital["cva_capital_today"] = k.cva_capital_today;
+        capital["expected_ead"] = k.expected_ead;
+        capital["expected_ead_error"] = k.expected_ead_error;
+        capital["discounted_capital"] = k.discounted_capital;
+        capital["discounted_default_capital"] = k.discounted_default_capital;
+        capital["discounted_cva_capital"] = k.discounted_cva_capital;
+        // Which calibration each figure is from; empty without a stressed one.
+        capital["stressed_today"] = k.stressed_today;
+        capital["stressed"] = k.stressed;
+        return capital;
+    }
+
     py::dict report_dict(const qm_::XvaReport &r)
     {
         py::dict out;
@@ -167,18 +185,25 @@ namespace
             out["capital"] = py::none();
         else
         {
-            const qm_::CapitalProfile &k = *r.capital;
-            py::dict capital;
-            capital["times"] = k.times;
-            capital["ead_today"] = k.ead_today;
-            capital["default_capital_today"] = k.default_capital_today;
-            capital["cva_capital_today"] = k.cva_capital_today;
-            capital["expected_ead"] = k.expected_ead;
-            capital["expected_ead_error"] = k.expected_ead_error;
-            capital["discounted_capital"] = k.discounted_capital;
-            capital["discounted_default_capital"] = k.discounted_default_capital;
-            capital["discounted_cva_capital"] = k.discounted_cva_capital;
-            out["capital"] = capital;
+            out["capital"] = capital_dict(*r.capital);
+        }
+        // What the capital was chosen among (#154 K1, K2), or None.
+        out["capital_comparison"] = py::none();
+        if (r.capital_comparison)
+        {
+            const qm_::CapitalComparison &c = *r.capital_comparison;
+            const auto estimate = [](const std::optional<qm_::Estimate> &e)
+            { return e ? py::object(estimate_dict(*e)) : py::object(py::none()); };
+            const auto profile = [](const std::optional<qm_::CapitalProfile> &k)
+            { return k ? py::object(capital_dict(*k)) : py::object(py::none()); };
+            py::dict comparison;
+            comparison["current"] = profile(c.current);
+            comparison["stressed"] = profile(c.stressed);
+            comparison["kva_current"] = estimate(c.kva_current);
+            comparison["kva_stressed"] = estimate(c.kva_stressed);
+            comparison["kva_expected_profile"] = estimate(c.kva_expected_profile);
+            comparison["kva_dispersion"] = estimate(c.kva_dispersion);
+            out["capital_comparison"] = comparison;
         }
         py::list contributions;
         for (const qm_::TradeContribution &c : r.contributions)
@@ -708,6 +733,26 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                 currency, regulatory_trades, assets, &regulatory_index);
     }
 
+    // The exposure model under its stressed calibration (CRE53.7, #154 K1):
+    // the same trades and curve, another (a, sigma).
+    std::optional<qm_::HullWhiteCurveModel> stressed_model; // the engine refers to it
+    std::optional<qm_::HullWhiteExposureEngine> stressed_engine;
+    if (!capital.is_none())
+        if (const py::dict k = capital.cast<py::dict>();
+            k.contains("stressed_hull_white") && !k["stressed_hull_white"].is_none())
+        {
+            if (!internal_model)
+                throw qm_::InvalidInput("xva: the stressed calibration is that of the internal models method");
+            if (!foreign.is_none())
+                throw qm_::InvalidInput("xva: the stressed calibration covers the interest rate of one currency, "
+                                        "not a second currency nor a share");
+            const auto hw = k["stressed_hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
+            stressed_model.emplace(hw.first, hw.second, curve);
+            std::vector<qm_::sa_ccr::Trade> unused;
+            stressed_engine.emplace(*stressed_model);
+            add_xva_trades(*stressed_engine, trades, *stressed_model, curve, true, unused);
+        }
+
     qm_::XvaInputs inputs;
     inputs.counterparty = credit_curve(counterparty_hazard);
     inputs.own = credit_curve(own_hazard);
@@ -773,6 +818,15 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         const py::dict k = capital.cast<py::dict>();
         qm_::CapitalInputs c;
         c.method = internal_model ? qm_::ExposureMethod::InternalModel : qm_::ExposureMethod::SaCcr;
+        const auto future_ead = item_or<std::string>(k, "future_ead", "expected_profile");
+        if (future_ead == "path_by_path")
+            c.future_exposure = qm_::FutureExposure::PathByPath;
+        else if (future_ead != "expected_profile")
+            throw qm_::InvalidInput("xva: unknown future_ead '" + future_ead +
+                                    "' (expected_profile, path_by_path)");
+        if (future_ead == "path_by_path" && !internal_model)
+            throw qm_::InvalidInput("xva: the exposure at default of SA-CCR is path by path already; "
+                                    "future_ead is a choice of the internal models method");
         c.trades = regulatory_trades;
         c.pd = k["pd"].cast<qm_::Real>();
         c.lgd = item_or<qm_::Real>(k, "lgd", 0.40);
@@ -853,6 +907,12 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                 evaluation_note = "a second currency or a share is simulated on the CPU";
                 return false;
             }
+            if (stressed_engine)
+            {
+                evaluation_note = "the capital is the larger of two calibrations, compared on the values of every "
+                                  "path of both";
+                return false;
+            }
             qm_::ReducedXvaReport netted = qm_::reduced_xva_report(engine, settings, inputs);
             evaluation_note = netted.reason;
             if (!netted.report)
@@ -911,12 +971,16 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             if (inputs.capital && !cube.option_underlying.empty())
                 inputs.capital->option_underlying =
                     option_underlying_paths(inputs.capital->trades, regulatory_index, cube);
-            report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr);
+            std::optional<qm_::ExposurePaths> stressed;
+            if (stressed_engine)
+                stressed = stressed_engine->simulate(settings, workers > 0 ? &pool : nullptr);
+            const qm_::ExposurePaths *under_stress = stressed ? &*stressed : nullptr;
+            report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr, under_stress);
             if (open)
             {
                 if (open->capital)
                     open->capital->option_underlying = inputs.capital->option_underlying;
-                uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr);
+                uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr, under_stress);
             }
             if (historical)
             {
@@ -1301,7 +1365,10 @@ void register_xva(py::module_ &m)
           "sector, investment_grade, large_financial, cost_of_capital, method 'sa_ccr' | "
           "'internal_model') the IRB and BA-CVA capital and the KVA, on an exposure at default "
           "that is SA-CCR's or, with 'internal_model', 1.4 x the Effective EPE of the simulation "
-          "(CRE53), the only one a scripted trade has. wrong_way_b makes the counterparty's hazard exp(a(t) + b V(t)) "
+          "(CRE53), the only one a scripted trade has; with it, stressed_hull_white (a, sigma) makes the "
+          "capital the larger of the one under the current and the one under this stressed calibration "
+          "(CRE53.7), both in capital_comparison, and future_ead 'path_by_path' takes the EAD of a future "
+          "date from the state of each path instead of the profile expected today ('expected_profile'). wrong_way_b makes the counterparty's hazard exp(a(t) + b V(t)) "
           "(Hull & White 2012), per unit of currency; cva_independent is then the CVA without it. "
           "device 'cpu' | 'gpu' | 'auto' is where the paths are valued: the GPU takes swaps and "
           "European swaptions without SIMM per path; 'auto' falls back to the CPU and says why in "

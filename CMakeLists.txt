@@ -625,6 +625,7 @@ if(QM_BUILD_TESTS)
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
     tests/testCapitalFutureDelta.cpp
+    tests/testInternalModelCapital.cpp
     tests/testCapitalUnderlyingPaths.cpp
     tests/testCapitalReduction.cpp
     tests/testWrongWayRisk.cpp

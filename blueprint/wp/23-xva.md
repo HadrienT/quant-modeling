@@ -1997,7 +1997,8 @@ d'actif, notionnel, dates, sens) qu'un script ne porte pas.
   $t$), pas celle que la banque calculerait dans chaque scénario, qui
   demanderait une simulation dans la simulation ; le profil vient de la
   simulation de pricing (la note 1 de CRE53.12 le permet) ; la calibration
-  stressée (53.7) n'est pas faite.
+  stressée (53.7) n'est pas faite. *(2026-12-27: the exposure of each scenario and
+  the stressed calibration are now options, §14.x.)*
 - **Dans l'API** : `capital.method` vaut `auto` (SA-CCR, sauf si le netting
   set contient un script : modèle interne, avec la raison), `sa_ccr` ou
   `internal_model` — demandable sur des swaps, pour comparer. `scripts`
@@ -2851,6 +2852,96 @@ no smile between its options; constant correlations, historical, with their
 intervals; the SA-CVA is still not reported (its equity class is computed by
 `sa_cva::capital`, not yet fed); no initial margin in the sensitivities.
 
+### 14.x The internal model's stressed calibration and its EAD path by path (#154 K1 and K2, 2026-12-27)
+
+Two options of the internal models method (§11.2, §14.12). Both are off by
+default, and every figure is then what it was, to the bit.
+
+**The rule** (read on bis.org on 2026-12-27). CRE53.7: the default risk capital
+is the greater of the *portfolio-level* requirement, "not including the CVA
+charge", on the Effective EPE under current market data and of the one under a
+stress calibration, a single one for all counterparties, and the choice is not
+made counterparty by counterparty. CRE53.51: the stress calibration takes three
+years of data that include a period of stress to the counterparties' credit
+spreads (corporate bond spreads may stand for them), or implied data of a
+suitable stress period; current exposure stays on current market data (its FAQ).
+
+**K1, stressed calibration.** `xva_report(..., stressed)` takes a second cube: the
+same trades, dates and draws under another Hull-White $(a, \sigma)$.
+`greater_of_calibrations()` keeps, today and at each date, the calibration whose
+default risk charge is larger; the CVA charge follows with the same EAD, which
+MAR50.15 asks for. Today's exposure is the current calibration's. The initial
+margin on the stressed scenarios is the current margin model read there, or SIMM
+on their paths. `capital_comparison` holds both capitals and both KVAs. In the
+API: `capital.stressed` (`internal_model` only), with a `sigma` or, without one,
+the realised volatility of DGS3MO over the most volatile three years during which
+Moody's Baa yield over the ten-year Treasury was above its long-run average. The
+response names the window, and a history that holds none is an error, not a guess.
+
+**K2, EAD path by path.** `FutureExposure::PathByPath`
+(`capital.future_ead = path_by_path`). With $E$ the exposure and $X_t$ the state of
+the path,
+
+$$EE(t_k \mid X_t) = \frac{\mathbb{E}[D(t,t_k)\,E(t_k) \mid X_t]}{P(t,t_k \mid X_t)},\qquad
+EEE(t_k \mid X_t) = \max\big(EEE(t_{k-1} \mid X_t),\, EE(t_k \mid X_t)\big),\quad EEE(t) = E(t),$$
+
+each expectation by regression on the paths (four buckets of the rate state, a
+quadratic in each). The maximum is taken **after** the conditional expectation: a
+regression of the path's own running maximum would estimate $\mathbb{E}[\max]$,
+which is larger. The state is the logarithm of the discount weight (the rate
+state up to an affine map), $V - C - IM$, and under a CSA $V$. The effective
+maturity and its five-year cap are taken on each path too.
+
+**Checked** (`testInternalModelCapital.cpp`, `test_xva.py`). Equal calibrations
+change nothing; a higher volatility gives a higher Effective EPE of a swap, payer
+or receiver, and twice the volatility twice the figure (within 10 %); the default
+charge decides; today's EAD is the same with K2; without dispersion K2 is the
+expected profile. Against a nested simulation (a new simulation of the remaining
+five-year swap from 60 states of the rate), what the dispersion adds to the EAD
+is 0.0137, 0.0209 and 0.0202 at 1, 2 and 3 years for a notional of 100, against
+0.0133, 0.0198 and 0.0199; an expired swaption is within 3 % of its own. Over
+16 seeds the dispersion of the KVA and of the EAD is the reported error.
+
+**Figures** (ten-year payer swap of 10 M, flat curve at 4.7 %, $\sigma$ = 110 bp,
+10 000 paths, cost of capital 10 %; synthetic market, stressed $\sigma$ = 150 bp
+entered by hand):
+
+| KVA | default | path by path | stressed | both |
+|---|---|---|---|---|
+| no CSA | −45 061 ± 572 | −45 250 | −61 378 | −61 784 |
+| CSA | −4 895 ± 20 | −5 742 | −6 707 | −7 848 |
+| CSA and initial margin | −824 ± 12 | −850 | −1 471 | −1 580 |
+
+The expected profile is a good stand-in for an open swap (the paired difference is
+−189 ± 19) and not under a CSA (the KVA path by path is 17 % larger), where a path that has just
+moved keeps that exposure as the floor of its year. The expected EAD can only
+rise; the default charge can fall (−2 % at one year for the five-year swap), the
+cap on the maturity then applying path by path. K2 takes 0.5 s without a CSA and
+3 s with one, against 0.2 s and 0.5 s (4 threads).
+
+**Limits.**
+
+- The greater of the two is taken on one netting set. A bank decides for its whole
+  portfolio: summed over counterparties, these maxima are at least its capital.
+- The comparison is made on expectations at each date, not in each scenario, and
+  the stressed profile of a future date is that of a stress lasting since today.
+- The current volatility is implied, the stressed one realised: CRE53.51(2) asks
+  for data used in a manner consistent with the current calibration. The stored
+  swaptions do not reach a stress period. Realised volatilities of the bill rate
+  measured so far (§14.4) are below the implied one, so the estimate may well not
+  bite; the response then says so, and shows the realised volatility of the latest
+  three years next to it.
+- "A period of increased spreads" has no threshold in the text; "above the long-run
+  average" is a choice of this repository. The benchmark portfolios of CRE53.51(3)
+  are not built.
+- K1 covers one currency: a share or a second currency would need its own stressed
+  volatility and correlations, and is refused. K2 covers them, with $V$ alone
+  standing for the other factors, which was not checked against a nested simulation;
+  nor was the CSA case.
+- The noise of the fits can only raise a running maximum: +0.35 % on the EAD at
+  one year with 5 000 paths against 40 000.
+- Both run on the CPU's cube, not in the card's reduction, and are not on the page.
+
 ---
 
 ## 15. Tests de propriété
@@ -3096,8 +3187,8 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| K1 | **Calibration stressée** de l'EEPE (CRE53.7) : le maximum de l'EEPE courante et de celle d'une période de stress | la règle la demande ; il faut une volatilité de Hull-White calée sur une période de stress |
-| K2 | EAD future **par scénario** (régression de l'EEPE à venir sur l'état) au lieu du profil attendu | le KVA par modèle interne ignore la dispersion du capital futur |
+| K1 | **Calibration stressée** de l'EEPE (CRE53.7) : le maximum de l'EEPE courante et de celle d'une période de stress | la règle la demande ; il faut une volatilité de Hull-White calée sur une période de stress. **Done (2026-12-27, §14.x)**: option `capital.stressed`, off by default, both figures reported; the stress window is estimated on the stored rate and credit spread histories. Open: stressed implied volatilities, a second currency or a share, the choice over all the counterparties at once |
+| K2 | EAD future **par scénario** (régression de l'EEPE à venir sur l'état) au lieu du profil attendu | le KVA par modèle interne ignore la dispersion du capital futur. **Done (2026-12-27, §14.x)**: option `capital.future_ead = path_by_path`, off by default. The KVA of a ten-year swap costs 0.4 % more without a CSA, 17 % more with one. Open: the greater of the two calibrations in each scenario |
 | K3 | Dénominateurs des taux de défaut (cohortes) pour une moyenne pondérée et une catégorie CCC/CC/C | l'ESMA ne les publie pas dans cette vue ; la matrice de transition du CEREP les approche |
 | K4 | Scripts de l'utilisateur depuis la page `/scripting` vers `/xva` | **Done (2026-11-17)**: a validated rate script (it reads `df`, no equity underlying, within the API's 4 000 characters) gets a link to `/xva`, the script in the URL as base64url (`shared/xva/scriptLink.ts`), valued as the netting set `custom` |
 | K5 | SA-CCR d'un script par une **visite de son arbre** (dates, sens, notionnel) | permettrait de comparer les deux méthodes sur un script ; aucune règle ne dit comment lire le notionnel d'un payoff quelconque |

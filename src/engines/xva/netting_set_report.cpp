@@ -12,6 +12,8 @@ namespace quantModeling
         if (in.initial_margin)
             return "the initial margin is fitted on the values of every path, for the netting set and for "
                    "each trade's share";
+        if (in.capital && in.capital->future_exposure == FutureExposure::PathByPath)
+            return "the exposure at default of each path is fitted on the values of every path";
         return {};
     }
 

@@ -169,6 +169,21 @@ namespace quantModeling
         Real marginal_cva_error = std::numeric_limits<Real>::quiet_NaN();
     };
 
+    /// What the capital of the report was chosen among (#154 K1, K2).
+    struct CapitalComparison
+    {
+        /// The projection and the KVA under each calibration of the exposure
+        /// model alone; none without a stressed simulation.
+        std::optional<CapitalProfile> current, stressed;
+        std::optional<Estimate> kva_current, kva_stressed;
+        /// Under FutureExposure::PathByPath, the KVA of the expected profile,
+        /// on the same paths and calibrations: KVA - this is what the
+        /// dispersion of the future capital costs.
+        std::optional<Estimate> kva_expected_profile;
+        /// KVA - kva_expected_profile, with the error of the paired difference.
+        std::optional<Estimate> kva_dispersion;
+    };
+
     struct XvaReport
     {
         /// Exposure of the netting set (after collateral when there is a CSA).
@@ -235,6 +250,9 @@ namespace quantModeling
         std::vector<Real> expected_initial_margin_posted_error;
         /// The capital projection behind the KVA, on the dates of `exposure`.
         std::optional<CapitalProfile> capital;
+        /// The figures `capital` and `kva` were retained from, when there is
+        /// a stressed calibration or an EAD path by path.
+        std::optional<CapitalComparison> capital_comparison;
         /// Gregory's rule of thumb, -spread × EPE × T with the spread
         /// LGD × average hazard: an order of magnitude to set against `cva`.
         Real cva_rule_of_thumb = 0.0;
@@ -293,6 +311,16 @@ namespace quantModeling
 
     /**
      * @brief The report of a netting set.
+     *
+     * @param stressed the same trades, on the same dates and as many paths,
+     *        simulated by the exposure model under its **stressed**
+     *        calibration (CRE53.7 and 53.51, #154 K1): the capital and the
+     *        KVA are then those of greater_of_calibrations(), and
+     *        `capital_comparison` gives both. Only the capital reads it. The
+     *        current exposure is that of `paths`, whatever the calibration
+     *        (CRE53.51 and its FAQ: current exposure is on current market
+     *        data), and so is the regression model of the initial margin. The
+     *        internal models method only.
      * @throws InvalidInput on a cube simulated under the historical measure
      *         (xVA is a price), on a loss given default outside [0, 1], on
      *         initial margin without a CSA, on capital inputs that do not
@@ -308,7 +336,7 @@ namespace quantModeling
      *        never the numbers.
      */
     XvaReport xva_report(const ExposurePaths &paths, const XvaInputs &inputs,
-                         ThreadPool *pool = nullptr);
+                         ThreadPool *pool = nullptr, const ExposurePaths *stressed = nullptr);
 
     /**
      * @brief The risk measures of the netting set (EE, PFE, EPE, EEPE) on
