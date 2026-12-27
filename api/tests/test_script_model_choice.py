@@ -151,7 +151,7 @@ def test_slv_is_refused_when_its_leverage_misses_the_surface(store, monkeypatch)
     # issue #881: 'slv' is an error, 'auto' takes local vol and says why,
     # 'heston' does not read the leverage and prices.
     _clamp_the_leverage(monkeypatch, 0.02)
-    with pytest.raises(ValueError, match="2.0% of the probability mass"):
+    with pytest.raises(ValueError, match="2.00% of the probability mass"):
         pricing_service.price_script(_req(BARRIER, ticker="TEST", model="slv"))
     resp = pricing_service.price_script(_req(BARRIER, ticker="TEST"))
     assert resp.model_choice.model == "local_vol"
@@ -159,6 +159,26 @@ def test_slv_is_refused_when_its_leverage_misses_the_surface(store, monkeypatch)
     assert "probability mass" in w.message and "local_vol" in w.message
     heston = pricing_service.price_script(_req(BARRIER, ticker="TEST", model="heston"))
     assert heston.model_choice.model == "heston"
+
+
+@pytest.mark.parametrize("product", ["shark-fin", "double-barrier-call"])
+def test_auto_falls_back_for_a_library_product_too(store, monkeypatch, product):
+    # issue #881: the shark-fin is priced part by part under the model 'auto'
+    # resolved to, which must be the one left once SLV is refused; and no run
+    # is set up for SLV (greeks on smoothed thresholds) and priced under
+    # another model.
+    from test_knock_out_api import _library
+
+    _clamp_the_leverage(monkeypatch, 0.02)
+    resp = _library(product, "auto")
+    assert resp.model_choice.model == "local_vol"
+    assert resp.model_choice.requested == "auto"
+    codes = [w.code for w in resp.warnings]
+    assert codes.count("stochastic_calibration_failed") == 1
+    by_hand = _library(product, "local_vol")
+    assert resp.npv == by_hand.npv and resp.greeks == by_hand.greeks
+    with pytest.raises(ValueError, match="'slv' cannot be calibrated"):
+        _library(product, "slv")
 
 
 def test_a_hand_picked_slv_that_cannot_calibrate_is_an_input_error(store, monkeypatch):

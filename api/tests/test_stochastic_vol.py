@@ -222,7 +222,7 @@ def test_a_leverage_held_at_its_cap_is_refused_for_slv_and_not_for_heston(monkey
     with pytest.raises(sv.CalibrationRefused) as refused:
         sv.calibrate_slv(_market())
     message = str(refused.value)
-    assert "1.5% of the probability mass" in message and "0.5% accepted" in message
+    assert "1.54% of the probability mass" in message and "0.50% accepted" in message
     assert "vol of vol" in message and "local_vol" in message
 
 

@@ -362,8 +362,8 @@ def refuse_clamped_leverage(sv: StochasticVol) -> None:
     raise CalibrationRefused(
         f"the stochastic-local-vol leverage of the {sv.ticker} surface of "
         f"{sv.snapshot.isoformat()} is held at its floor or cap on "
-        f"{sv.leverage_clamped_mass:.1%} of the probability mass, above the "
-        f"{MAX_CLAMPED_MASS:.1%} accepted: the model no longer gives the "
+        f"{sv.leverage_clamped_mass:.2%} of the probability mass, above the "
+        f"{MAX_CLAMPED_MASS:.2%} accepted: the model no longer gives the "
         f"surface's vanillas back (vol of vol fitted at "
         f"{sv.heston['xi']:.2f}). A lower vol of vol would need less leverage; "
         "local_vol reprices the surface without one"
