@@ -124,18 +124,27 @@ namespace quantModeling::xva
                        vol * bachelier::vega(forward, strike, to_expiry, vol, annuity) * quantity);
     }
 
-    /// The SIMM of every trade of the program taken together, on one path at
-    /// grid date i. `exercised(k)` is program_exercised() of trade k.
+    /// What a path keeps of a two-sided SIMM: the totals.
+    struct SimmTotals
+    {
+        Real received = 0.0;
+        Real posted = 0.0;
+    };
+
+    /// The SIMM of every trade of the program taken together, received and
+    /// posted (simm::TwoSidedMargin), on one path at grid date i.
+    /// `exercised(k)` is program_exercised() of trade k.
     template <class State, class Exercised>
-    QM_HOST_DEVICE inline Real program_simm(const ProgramView &p, const SimmMaturitiesView &maturity,
-                                            const simm::MarginTable &table, int i, const State &state,
-                                            const Exercised &exercised)
+    QM_HOST_DEVICE inline SimmTotals program_simm(const ProgramView &p, const SimmMaturitiesView &maturity,
+                                                  const simm::MarginTable &table, int i, const State &state,
+                                                  const Exercised &exercised)
     {
         simm::Sensitivities s;
         for (int k = 0; k < p.n_trades; ++k)
             program_sensitivities(p, maturity, table, p.trades[k], i, state, exercised(k), s);
-        const simm::Margin margin = simm::margin_of(table, s);
-        return margin.delta + margin.vega + margin.curvature;
+        const simm::TwoSidedMargin margin = simm::two_sided_margin_of(table, s);
+        return {margin.received.delta + margin.received.vega + margin.received.curvature,
+                margin.posted.delta + margin.posted.vega + margin.posted.curvature};
     }
 } // namespace quantModeling::xva
 

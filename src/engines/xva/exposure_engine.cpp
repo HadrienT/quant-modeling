@@ -288,7 +288,7 @@ namespace quantModeling
                 error[r] = std::sqrt(error[r] * error[r] + noise[r]);
             if (!on_margin.empty())
                 result.weighted_margin.error = std::sqrt(result.weighted_margin.error * result.weighted_margin.error +
-                                                         model.fit_variance(on_margin));
+                                                         model.posted().fit_variance(on_margin));
         }
     } // namespace
 
@@ -675,10 +675,11 @@ namespace quantModeling
                 if (trades_[k].value->has_underlying_price())
                     options.push_back(k);
 
-        // (trades [× 2 with cash flows] + the discount weights [+ SIMM]
+        // (trades [× 2 with cash flows] + the discount weights [+ SIMM
+        // received and posted]
         // [+ the options' underlying]) matrices of doubles.
         const std::size_t matrices =
-            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 1 : 0) + options.size();
+            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 2 : 0) + options.size();
         const std::size_t limit_cells = settings.memory_limit_bytes / sizeof(Real);
         if (N > limit_cells / n / matrices)
             throw InvalidInput(
@@ -707,7 +708,7 @@ namespace quantModeling
             for (const VolExposure &v : vols)
                 if (v.expiry > t)
                     simm::add_vega(simm_table, s, v.expiry - t, v.vega_times_vol);
-            return simm::interest_rate_margin(s, simm_table);
+            return simm::two_sided_interest_rate_margin(s, simm_table);
         };
         // What each trade reports is for one unit of it.
         const auto scale = [](std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols,
@@ -732,9 +733,12 @@ namespace quantModeling
                         "SIMM per path covers swaps and European swaptions");
                 scale(bonds, vols, nb, nv, trades_[k].quantity);
             }
-            out.simm_today = margin_of(bonds, vols, 0.0);
+            const simm::TwoSidedMargin today = margin_of(bonds, vols, 0.0);
+            out.simm_today = today.received;
+            out.simm_today_posted = today.posted;
             out.simm_version = settings.simm_version;
             out.simm.resize(N * n);
+            out.simm_posted.resize(N * n);
         }
 
         out.discount_weight.resize(N * n);
@@ -795,6 +799,7 @@ namespace quantModeling
             {
                 maturities.emplace(program, out.times);
                 target.simm = out.simm.data();
+                target.simm_posted = out.simm_posted.data();
                 target.simm_maturities = &*maturities;
                 target.simm_table = simm_table;
             }
@@ -803,6 +808,7 @@ namespace quantModeling
                 out.gpus = gpu::simulate_exposure_cube(request, target);
                 out.device = "gpu";
                 // The kernel cannot throw what the CPU's paths would.
+                // One side is finite where the other is.
                 if (!std::all_of(out.simm.begin(), out.simm.end(), [](Real v)
                                  { return std::isfinite(v); }))
                     throw InvalidInput("SIMM: a sensitivity is not finite");
@@ -877,7 +883,9 @@ namespace quantModeling
                             trades_[k].value->sensitivities(i, state.data(), bonds, vols);
                             scale(bonds, vols, nb, nv, trades_[k].quantity);
                         }
-                        out.simm[row + i] = margin_of(bonds, vols, out.times[i]).total();
+                        const simm::TwoSidedMargin margin = margin_of(bonds, vols, out.times[i]);
+                        out.simm[row + i] = margin.received.total();
+                        out.simm_posted[row + i] = margin.posted.total();
                     }
             }
             return true;
@@ -1201,15 +1209,16 @@ namespace quantModeling
                 if (ran)
                 {
                     const gpu::NettingSetGpuProfile &profile = *ran;
-                    const Real dynamic_today = request.margin_model ? request.margin_model->today() : 0.0;
-                    const auto margin = [&](const std::vector<Real> &im)
-                    { return request.margin_model ? dynamic_today : im.empty() ? 0.0
-                                                                               : im.front(); };
+                    const Real dynamic_today = request.margin_model ? netting.margin_model.today : 0.0;
+                    const Real dynamic_posted_today = request.margin_model ? netting.margin_model.today_posted : 0.0;
+                    const auto margin = [&](const std::vector<Real> &im, Real dynamic)
+                    { return request.margin_model ? dynamic : im.empty() ? 0.0
+                                                                         : im.front(); };
                     s.value_today =
                         request.csa ? net_of_initial_margin(value_today - netting.plan.held_today -
                                                                 request.csa->independent_amount,
-                                                            margin(collateral.initial_margin_received),
-                                                            margin(collateral.initial_margin_posted))
+                                                            margin(collateral.initial_margin_received, dynamic_today),
+                                                            margin(collateral.initial_margin_posted, dynamic_posted_today))
                                     : value_today;
                     for (std::size_t r = 0; r < m; ++r)
                     {
@@ -1388,12 +1397,18 @@ namespace quantModeling
                     if (request.margin_model)
                     {
                         result.initial_margin_today = dynamic_today;
+                        result.initial_margin_posted_today = dynamic_posted_today;
+                        // The two sides are one regression on two anchors.
+                        const InitialMarginTable &sides = netting.margin_model;
+                        const Real posted_ratio =
+                            request.margin_model->two_sided() ? sides.scaling_posted / sides.scaling : 1.0;
                         for (std::size_t r = 0; r < m; ++r)
                         {
                             const WelfordAccumulator &d = profile.margin_dates[r].positive;
                             result.discounted_expected_initial_margin.push_back(d.mean);
                             result.discounted_expected_initial_margin_error.push_back(d.std_error());
                             result.expected_initial_margin.push_back(d.mean / discount[r]);
+                            result.expected_initial_margin_posted.push_back(posted_ratio * d.mean / discount[r]);
                         }
                         result.weighted_margin = to_estimate(profile.margin.positive);
                         add_fit_noise(*request.margin_model, on_margin, result);
@@ -1425,15 +1440,17 @@ namespace quantModeling
         result.trade_values_today = cube.trade_values_today;
         result.trade_values_today_error = cube.trade_values_today_error;
         ExposurePaths netted;
-        std::optional<InitialMargin> dynamic;
+        std::optional<InitialMargin> dynamic, dynamic_posted;
         if (request.margin_model)
         {
-            // The margin of every path, received and posted alike.
+            // The margins of every path, on each side's anchor.
             dynamic = request.margin_model->margin(cube);
+            if (request.margin_model->two_sided())
+                dynamic_posted = request.margin_model->posted().margin(cube);
             CollateralSettings with_margin;
             with_margin.cashflows = collateral.cashflows;
             with_margin.initial_margin_received_paths = dynamic->margin;
-            with_margin.initial_margin_posted_paths = dynamic->margin;
+            with_margin.initial_margin_posted_paths = (dynamic_posted ? *dynamic_posted : *dynamic).margin;
             netted = collateralise(cube, *request.csa, set, with_margin);
         }
         else if (request.csa)
@@ -1556,8 +1573,11 @@ namespace quantModeling
         }
         if (dynamic)
         {
+            const InitialMargin &posted = dynamic_posted ? *dynamic_posted : *dynamic;
             result.initial_margin_today = dynamic->today;
             result.expected_initial_margin = dynamic->expected;
+            result.initial_margin_posted_today = posted.today;
+            result.expected_initial_margin_posted = posted.expected;
             const std::size_t m = netted.dates();
             std::vector<WelfordAccumulator> by_date(m);
             WelfordAccumulator cost;
@@ -1566,10 +1586,11 @@ namespace quantModeling
                 Real sum = 0.0;
                 for (std::size_t r = 0; r < m; ++r)
                 {
-                    const Real v = netted.discount_weight[p * m + r] * dynamic->margin[p * m + r];
-                    by_date[r].add(v);
+                    const Real w = netted.discount_weight[p * m + r];
+                    by_date[r].add(w * dynamic->margin[p * m + r]);
+                    // The MVA is the cost of what is posted.
                     if (!on_margin.empty())
-                        sum += on_margin[r] * v;
+                        sum += on_margin[r] * (w * posted.margin[p * m + r]);
                 }
                 cost.add(sum);
             }
