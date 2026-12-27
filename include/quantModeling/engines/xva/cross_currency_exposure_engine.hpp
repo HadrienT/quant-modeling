@@ -133,7 +133,7 @@ namespace quantModeling
         }
         virtual Real underlying_price_today() const { return 0.0; }
 
-        // ── Valuation by regression (lot X4, §14 "American options") ────
+        // ── Valuation by regression (lot X4) ────────────────────────────
 
         /// True when the values are a regression that fit() must estimate
         /// first, after bind() and before value_today() and any path. The
