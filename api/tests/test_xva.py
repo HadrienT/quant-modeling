@@ -1309,35 +1309,46 @@ def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
     }
 
 
-def test_the_simm_of_every_path_on_the_card_is_the_cpus(store):
-    """#281 step 4: the card draws the cube and its SIMM, the CPU reads the
-    report off them."""
+@pytest.mark.parametrize(
+    "csa",
+    [
+        {"initial_margin_model": "regression"},
+        {"initial_margin_model": "regression", "initial_margin_today": 400_000},
+        {"initial_margin_model": "regression", "cashflows": "paid"},
+        {"initial_margin_model": "simm"},
+    ],
+)
+@pytest.mark.parametrize("wrong_way_risk", [0.0, 10.0])
+def test_the_initial_margin_reduced_on_the_card_is_the_cubes(
+    store, csa, wrong_way_risk
+):
+    """#281: the margin fitted on the card's own paths, for the netting set
+    and for each trade's share, and SIMM on every path."""
     import quantmodeling as qm
 
     body = {
         "portfolio": "balanced",
-        "csa": {"initial_margin": True, "initial_margin_model": "simm"},
+        "csa": {"initial_margin": True, **csa},
         "borrowing_spread": 0.005,
+        "wrong_way_risk": wrong_way_risk,
     }
     cpu = run(device="cpu", **body)
+    assert cpu["evaluation"] == "cube"
     auto = run(**body)
-    assert auto["device"] == ("gpu" if qm.gpu_devices() else "cpu")
-    assert auto["evaluation"] == "cube"
-    assert auto["initial_margin"]["model"] == "simm"
+    assert auto["evaluation"] == ("reduction" if qm.gpu_devices() else "cube"), auto[
+        "evaluation_reason"
+    ]
+    assert auto["initial_margin"]["model"] == csa["initial_margin_model"]
     assert auto["initial_margin"]["today"] > 0
     _expect_same_figures(auto, cpu)
 
 
 def test_a_request_the_card_does_not_reduce_says_why(store):
-    margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
-    assert margin["evaluation"] == "cube"
     scripted = run(portfolio="scripted_swap")
     assert scripted["evaluation"] == "cube"
     import quantmodeling as qm
 
     if qm.gpu_devices():
-        assert margin["device"] == "gpu"  # the cube itself is drawn there
-        assert "initial margin" in margin["evaluation_reason"]
         assert "regression" in scripted["evaluation_reason"]
 
 
