@@ -146,6 +146,8 @@ METHODS = [
     ("AH lin lam_x=0.5", (True, 0.5, 0.0)),
     ("AH lin lam_x=1", (True, 1.0, 0.0)),
     ("direct lam_x=0.5", 0.5),  # m_ah_direct.py, issue #917
+    ("direct lam_x=0.3", 0.3),
+    ("direct lam_x=0.2", 0.2),
     ("direct lam_x=0.1", 0.1),
     ("direct lam_x=0", 0.0),
 ]

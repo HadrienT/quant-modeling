@@ -21,6 +21,8 @@ import oos478 as o  # noqa: E402
 import surf478 as h  # noqa: E402
 
 BUMPS = (0.0025, 0.005, 0.01, 0.02, 0.04, 0.08)
+LAMS = [float(x) for x in os.environ.get("LAMS", "0.5,0.1,0").split(",")]
+OFFSETS = (-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6)  # % of the spot
 MATURITY = float(os.environ.get("MATURITY", "0.5"))
 
 
@@ -46,7 +48,7 @@ def main():
                 h.dupire_grid(D, o.ah_build(D, fitted, True, 0.5, 0.0))[:3],
             ),
         ]
-        for lam in (0.5, 0.1, 0.0):
+        for lam in LAMS:
             surfaces.append((f"direct lam_x={lam:g}", D.m, d.grid(D, fitted, lam)[:3]))
         S = D.m.spot
         call = dict(is_call=True, strike=S, maturity=MATURITY)
@@ -55,6 +57,14 @@ def main():
             for b in BUMPS:
                 up, dn = (gp.price(m, grid, S * (1 + e), call)[1] for e in (b, -b))
                 G.append((up - dn) / (2 * b))
+            # where the gamma sits: the same at other spots, bump of 0.5 %
+            local = []
+            for z in OFFSETS:
+                x = 1 + z / 100
+                up, dn = (
+                    gp.price(m, grid, S * (x + e), call)[1] for e in (0.005, -0.005)
+                )
+                local.append((up - dn) / 0.01)
             K, T, flat = grid
             lv = np.array(flat).reshape(len(K), len(T))
             j = int(np.argmin(abs(np.array(T) - 3 / 365)))
@@ -63,7 +73,13 @@ def main():
                 f"{ticker:5s} {name:18s} "
                 + " ".join(f"{x:7.3f}" for x in G)
                 + f"  0.25%/4% {G[0] / G[4]:5.2f}  local vol at 3 days, 98.5/100/101.5 %: "
-                + "/".join(f"{x:.3f}" for x in near),
+                + "/".join(f"{x:.3f}" for x in near)
+                + f"\n{'':24s} gamma x spot with the spot at -6 % to +6 %: "
+                + " ".join(f"{x:.2f}" for x in local)
+                + f"\n{'':24s} local vol there at 3 days: "
+                + " ".join(
+                    f"{np.interp(S * (1 + z / 100), K, lv[:, j]):.3f}" for z in OFFSETS
+                ),
                 flush=True,
             )
 

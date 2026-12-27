@@ -70,10 +70,10 @@ def fit(fitted, lam_x, max_nodes=12):
     return thetas, Ts
 
 
-def grid(D, fitted, lam_x):
+def grid(D, fitted, lam_x, n_strikes=521):
     """(K_grid, T_grid, sigma_loc_flat K-major, stats), as surf478.dupire_grid."""
     thetas, Ts = fit(fitted, lam_x)
-    K = D.m.spot * np.exp(np.linspace(-1.6, 1.0, 521))
+    K = D.m.spot * np.exp(np.linspace(-1.6, 1.0, n_strikes))
     T_grid, cols, lv = [], [], []
     t0 = 0.0
     for th, T in zip(thetas, Ts):
