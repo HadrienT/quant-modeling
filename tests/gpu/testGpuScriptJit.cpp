@@ -382,9 +382,9 @@ namespace quantModeling
         fs::remove_all(dir);
     }
 
-    // Issue #875: NVRTC leaves the thread it runs on in a "C" locale of its
-    // own; compiling a script gives back the process's locale, or the
-    // thread's own when it had one.
+    // Issue #875: NVRTC leaves the thread it runs on set to the "C" locale;
+    // compiling a script gives back the process's locale, or the thread's own
+    // when it had one.
     TEST_F(GpuScriptJitTest, CompilingAScriptLeavesTheThreadsLocaleAlone)
     {
         setenv("QM_KERNEL_CACHE", "0", 1); // memory only: each price below compiles
@@ -404,7 +404,8 @@ namespace quantModeling
         compile("101.7");
         EXPECT_EQ(current(), before);
 
-        const locale_t own = newlocale(LC_ALL_MASK, "C", static_cast<locale_t>(nullptr));
+        // Not "C": glibc returns one shared object for it, the one NVRTC sets.
+        const locale_t own = newlocale(LC_ALL_MASK, "C.UTF-8", static_cast<locale_t>(nullptr));
         ASSERT_NE(own, static_cast<locale_t>(nullptr));
         uselocale(own);
         compile("101.9");

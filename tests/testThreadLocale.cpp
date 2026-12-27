@@ -4,7 +4,7 @@
 
 #include "quantModeling/gpu/thread_locale.hpp"
 
-// Issue #875: NVRTC leaves the calling thread in a "C" locale of its own. The
+// Issue #875: NVRTC leaves the calling thread set to the "C" locale. The
 // CI has no NVRTC, so a function that does the same stands in for it here;
 // tests/gpu/testGpuScriptJit.cpp checks the real compilation.
 
@@ -51,8 +51,10 @@ namespace quantModeling
 
     TEST_F(ThreadLocaleTest, AThreadWithItsOwnLocaleGetsItBack)
     {
-        const locale_t own = newlocale(LC_ALL_MASK, "C", static_cast<locale_t>(nullptr));
+        // Not "C": glibc returns one shared object for it, callee_ itself.
+        const locale_t own = newlocale(LC_ALL_MASK, "C.UTF-8", static_cast<locale_t>(nullptr));
         ASSERT_NE(own, static_cast<locale_t>(nullptr));
+        ASSERT_NE(own, callee_);
         uselocale(own);
         {
             const gpu::ThreadLocaleGuard guard;
