@@ -89,6 +89,37 @@ HESTON_STEPS_PER_YEAR = 64
 #: ...and at least this many over the product's life: at 64 a year a 0.1y
 #: digital put has 6 steps and sits 0.75 % above 504 a year (WP 26 §20).
 HESTON_MIN_STEPS = 32
+#: ...but its adjoint run steps the variance by Euler, far more biased than QE
+#: at that step: at 64 a year the delta of a capped cliquet on SPY's fit was
+#: 5.7 % low (issue #888). It takes the step SLV's adjoint takes.
+HESTON_ADJOINT_STEPS_PER_YEAR = 504
+#: Below Feller the risks to the variance parameters are bumped prices, by QE,
+#: at this many times the price's steps: a difference shows more of the
+#: scheme's bias than the price (on that cliquet the risk to xi is 9 % off at
+#: 64 a year, 4 % at 128, 2 % at 252).
+HESTON_BUMP_REFINEMENT = 2
+
+
+def _risk_run_steps(req, model: str, price_steps: int) -> Dict:
+    """How a Heston risk run steps, against its price run (issue #888); empty
+    for SLV, whose two runs share the step its leverage was calibrated on. A
+    request that sets steps_per_year keeps it on every run: the response then
+    warns when the two runs part (_schemes_part_warning), or, when the greeks
+    come from a run with no price beside it, of the step (_coarse_step_note)."""
+    if model != "heston":
+        return {}
+    if req.steps_per_year is not None:
+        return {"variance_bump_scheme": "qe"}
+    return {
+        "steps_per_year": HESTON_ADJOINT_STEPS_PER_YEAR,
+        "variance_bump_scheme": "qe",
+        "variance_bump_steps_per_year": min(
+            HESTON_BUMP_REFINEMENT * price_steps, HESTON_ADJOINT_STEPS_PER_YEAR
+        ),
+        # an early exercise's rule is the price's, wherever it is fitted
+        "exercise_steps_per_year": price_steps,
+    }
+
 
 _SCRIPT_DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})\b", re.M)
 
@@ -1337,6 +1368,8 @@ def _price_sofr_closed_form(req: ScriptedProductRequest) -> PricingResponse:
                 message="The Hull-White calibration to the swaption vols did not converge.",
             )
         )
+    if swaption and fit is not None and fit.calibrated:
+        warnings += rates_derivatives.hull_white_smile_warning(strike, base["forward"])
     return PricingResponse(
         npv=npv,
         greeks=Greeks(
@@ -1356,6 +1389,42 @@ def _price_sofr_closed_form(req: ScriptedProductRequest) -> PricingResponse:
 
 
 _BP = 1e-4
+
+
+def _swaption_limits(req, script: str, choice) -> List[ModelWarning]:
+    """What the Monte-Carlo price of a library swaption leaves out: the smile
+    away from the money when Hull-White is calibrated to the at-the-money vols
+    (issue #889; typed parameters are the user's), and for a Bermudan two
+    conventions of its contract (issue #890)."""
+    from . import product_templates, rates_derivatives
+
+    if req.product not in ("european-swaption", "bermudan-swaption"):
+        return []
+    out: List[ModelWarning] = []
+    fit = choice.rates_calibration if choice is not None else None
+    if fit is not None and fit.calibrated:
+        # The first swap that can still be entered: the longest one.
+        periods = _swap_periods(script, req.valuation_date, req.day_count)
+        params = product_templates.get(req.product).params
+        terms = {p.name: float(req.terms.get(p.name, p.default)) for p in params}
+        m = _sofr_market()
+        forward = qm.hull_white_swap_on_dates(
+            list(m.times),
+            list(m.dfs),
+            fit.mean_reversion,
+            fit.sigma,
+            periods,
+            terms["strike"],
+            terms["side"] > 0,
+            1.0,
+            [],
+        )["forward"]
+        out += rates_derivatives.hull_white_smile_warning(terms["strike"], forward)
+    if req.product == "bermudan-swaption":
+        out.append(
+            rates_derivatives.bermudan_conventions_notice(req.day_count == "ACT/360")
+        )
+    return out
 
 
 def price_scripted_product(req: ScriptedProductRequest) -> PricingResponse:
@@ -1682,8 +1751,9 @@ def _price_scripted_mc(req, template, placed) -> PricingResponse:
     if template.market == "rates" and response.risks:
         response = _rates_risks(response)
     update = {"script": response.script or script}
-    if placed.warnings:
-        update["warnings"] = placed.warnings + list(response.warnings)
+    limits = _swaption_limits(req, script, response.model_choice)
+    if placed.warnings or limits:
+        update["warnings"] = placed.warnings + list(response.warnings) + limits
     return response.model_copy(update=update)
 
 
@@ -2545,6 +2615,8 @@ def price_script(
         ),
     ):
 
+        price_steps = _steps_per_year(req, model, script, valuation_date)
+
         def run(greeks_method: str, second_order: bool, scheme: str, **over):
             cancellation.check()  # the QE price run, then the Euler risks run
             # A scenario's own model and draws (the rho_{S,r} sensitivity)
@@ -2552,6 +2624,7 @@ def price_script(
             run_hw = over.pop("hull_white", hw_params)
             run_paths = over.pop("n_paths", req.n_paths)
             run_seed = over.pop("seed", req.seed)
+            run_steps = over.pop("steps_per_year", price_steps)
             return qm.price_script(
                 script,
                 spot,
@@ -2578,7 +2651,7 @@ def price_script(
                     else t_grid if model == "local_vol" else []
                 ),
                 sigma,
-                _steps_per_year(req, model, script, valuation_date),
+                run_steps,
                 heston=run_heston,
                 leverage_flat=leverage,
                 device=_device(req, model),
@@ -2622,7 +2695,15 @@ def price_script(
 
         second = req.second_order and req.greeks_method == "aad"
         if model in ("heston", "slv"):
-            result = _qe_price_euler_risks(run, req.greeks_method, second, greeks_only)
+            result = _qe_price_euler_risks(
+                run,
+                req.greeks_method,
+                second,
+                greeks_only,
+                _risk_run_steps(req, model, price_steps),
+            )
+            if model == "heston" and greeks_only and req.greeks_method == "aad":
+                market_warnings += _coarse_step_note(req.steps_per_year)
         else:
             result = run(req.greeks_method, second, "euler")
         if model == "heston_hull_white" and hhw_extra["risk"]:
@@ -2750,8 +2831,70 @@ def _market_horizon(req, start_today: bool) -> Optional[float]:
     return max(events[-1]["t"] - first, 1.0 / 365.0)
 
 
+#: The Euler run's price against the QE run's: past this many standard errors
+#: and this share of the price, the greeks are flagged. Our choice.
+_SCHEMES_PART_ERRORS = 3.0
+_SCHEMES_PART_SHARE = 0.01
+
+
+def _coarse_step_note(steps_per_year: Optional[int]) -> List[Dict]:
+    """Greeks from an Euler run of their own (`greeks_only`) at a step the
+    request asked for: no price of the same script to compare with, so the
+    step alone is said (issue #888)."""
+    if steps_per_year is None or steps_per_year >= HESTON_ADJOINT_STEPS_PER_YEAR:
+        return []
+    return [
+        {
+            "code": "heston_greeks_time_step",
+            "severity": "info",
+            "message": (
+                "The greeks come from a run that steps the variance by Euler, at "
+                f"the {steps_per_year} steps a year asked for. Left empty, that "
+                f"run takes {HESTON_ADJOINT_STEPS_PER_YEAR}: with fewer, the "
+                "greeks can be biased."
+            ),
+        }
+    ]
+
+
+def _schemes_part_warning(priced: Dict, risks: Dict, finest: bool) -> List[Dict]:
+    """The adjoint run differentiates its own price. When that price is away
+    from the one shown by more than the two runs' noise, its time step is too
+    long for Euler and the greeks carry the same bias (issue #888). `finest`:
+    that run already takes the most steps a request may ask for."""
+    gap = risks["npv"] - priced["npv"]
+    noise = math.hypot(priced["mc_std_error"], risks["mc_std_error"])
+    if not (
+        abs(gap) > _SCHEMES_PART_ERRORS * noise
+        and abs(gap) > _SCHEMES_PART_SHARE * abs(priced["npv"])
+    ):
+        return []
+    return [
+        {
+            "code": "heston_greeks_time_step",
+            "severity": "warning",
+            "message": (
+                "The greeks come from a second run that steps the variance by "
+                f"Euler. Its price is {risks['npv']:.6g}, against "
+                f"{priced['npv']:.6g} for the price shown: more than noise. At "
+                "this time step the greeks are biased."
+                + (
+                    ""
+                    if finest
+                    else " More steps a year bring the two together; left empty, "
+                    f"the second run takes {HESTON_ADJOINT_STEPS_PER_YEAR}."
+                )
+            ),
+        }
+    ]
+
+
 def _qe_price_euler_risks(
-    run, greeks_method: str, second_order: bool, greeks_only: bool = False
+    run,
+    greeks_method: str,
+    second_order: bool,
+    greeks_only: bool = False,
+    risk_steps: Optional[Dict] = None,
 ) -> Dict:
     """Heston and SLV (#317): the price run steps the variance by Andersen's
     QE, nearly unbiased at the page's steps where full-truncation Euler is
@@ -2765,7 +2908,11 @@ def _qe_price_euler_risks(
     An early exercise is decided by the price run's rule in both: the greeks
     are then those of the price shown, and the rule, most of the request's
     time under SLV, is fitted once. `greeks_only` has no price run and fits
-    that same rule, under QE."""
+    that same rule, under QE.
+
+    `risk_steps` (_risk_run_steps, Heston): the adjoint run's own steps, and
+    how the bumped prices behind its variance risks step."""
+    risk_steps = risk_steps or {}
     if greeks_method != "aad":
         return run(greeks_method, second_order, "qe")
     if greeks_only:
@@ -2775,10 +2922,18 @@ def _qe_price_euler_risks(
             "euler",
             bias_estimate=False,
             exercise_variance_scheme="qe",
+            **risk_steps,
         )
     priced = run("none", False, "qe", return_exercise_rule=True)
     rule = priced.pop("exercise_rule", None)
-    risks = run("aad", second_order, "euler", bias_estimate=False, exercise_rule=rule)
+    risks = run(
+        "aad",
+        second_order,
+        "euler",
+        bias_estimate=False,
+        exercise_rule=rule,
+        **risk_steps,
+    )
     merged = dict(priced)
     for key in ("greeks", "risks", "second_order_method", "second_order"):
         if key in risks:
@@ -2786,9 +2941,15 @@ def _qe_price_euler_risks(
     merged["warnings"] = list(priced.get("warnings", [])) + [
         w for w in risks.get("warnings", []) if w not in priced.get("warnings", [])
     ]
+    if risk_steps:
+        merged["warnings"] += _schemes_part_warning(
+            priced, risks, finest="steps_per_year" in risk_steps
+        )
+    steps = risk_steps.get("steps_per_year")
     merged["diagnostics"] = (
         priced.get("diagnostics", "")
         + " | greeks from a second, adjoint run stepping the variance by Euler"
+        + (f" at {steps} steps/yr" if steps else "")
         + f" (its price {risks['npv']:.6g}); the price is the QE run's"
     )
     return merged

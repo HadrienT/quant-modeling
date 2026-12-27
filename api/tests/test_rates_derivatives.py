@@ -165,7 +165,10 @@ def test_the_model_is_chosen_for_the_exercise_and_says_why(quotes):
     assert (sw["requested"], sw["model"]) == ("auto", "hull_white")
     assert "several dates" in sw["reason"]
     assert bermudan["npv"] == sw["bermudan_price"]
-    assert [w["code"] for w in bermudan["warnings"]] == ["hull_white_fit"]
+    assert [w["code"] for w in bermudan["warnings"]] == [
+        "hull_white_fit",
+        "bermudan_conventions",
+    ]
 
 
 def test_a_model_chosen_by_hand_is_the_one_priced(quotes):
@@ -186,6 +189,33 @@ def test_an_atm_vol_on_a_strike_away_from_the_money_is_flagged(quotes):
     assert warning["code"] == "atm_vol_off_the_money" and "50 bp" in warning["message"]
     # A vol given by hand is the user's: nothing to flag.
     assert _swaption(quotes, strike=forward + 0.005, normal_vol=0.007)["warnings"] == []
+
+
+@pytest.mark.parametrize("exercise", ["european", "bermudan"])
+def test_hull_white_away_from_the_money_is_flagged_too(quotes, exercise):
+    """#889: Hull-White is fitted to the same at-the-money vols."""
+    forward = _swaption(quotes)["swaption"]["forward"]
+
+    def smile(strike):
+        r = _swaption(quotes, strike=strike, exercise=exercise, model="hull_white")
+        return [w for w in r["warnings"] if w["code"] == "atm_vol_off_the_money"]
+
+    assert smile(None) == [] and smile(forward) == []
+    for strike in (forward + 0.01, forward - 0.01):
+        [warning] = smile(strike)
+        assert warning["severity"] == "warning"
+        assert "100 bp" in warning["message"] and "Hull-White" in warning["message"]
+
+
+def test_a_bermudan_says_which_conventions_it_leaves_out(quotes):
+    """#890: no exercise notice, no actual / 360."""
+    [note] = [
+        w
+        for w in _swaption(quotes, exercise="bermudan")["warnings"]
+        if w["code"] == "bermudan_conventions"
+    ]
+    assert note["severity"] == "info"
+    assert "notice" in note["message"] and "360" in note["message"]
 
 
 def test_the_sabr_pde_agrees_with_hagan_short_and_is_flagged_long(quotes):
