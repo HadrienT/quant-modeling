@@ -824,7 +824,7 @@ P0, since a displayed figure must be defensible.
       variance swap, ladder call 0.3 % joint; athena autocall (5 % since § #743), one-touch,
       twin-win 1 % separate (twin-win's 0.3 % would be joint, but its vega
       bias is 6.8 % there); digital call and put 3 % last-step; double
-      no-touch 1 % knock-out (its delta is near zero, -5.1 +- 0.2 per 100
+      no-touch 1 % knock-out (0.5 % since #892, below; its delta is near zero, -5.1 +- 0.2 per 100
       of spot, so its relative delta error says nothing: chosen on the
       vega, 2.1 % biased at 1 %, 10.9 % at 3 %); phoenix 1 %
       knock-out-separate (3 % gives 1.3 % against 1.4 %: within the
@@ -1006,6 +1006,77 @@ P0, since a displayed figure must be defensible.
     (scheme -0.007), the adjoint -0.102 +- 0.003. The Euler adjoint's
     scheme, which the diagnostics already name ("its price ..."), not the
     width.
+  - **The double no-touch's width halved (#892, 2026-12-27).** The sweep
+    above left it out under Heston, and the first table chose its 1 % on the
+    vega, its relative delta error saying nothing where the delta is near
+    zero. Counted in the error the page shows, the width moved its delta by
+    more than three of them. `qm_smoothing_width_sv_bench` (CPU) measures the
+    page's greeks run (Euler, the page's steps, 50,000 paths, one run's error)
+    against the central difference (+- 1 % of the spot, common draws) of the
+    price with no width under the same scheme, on SPY's frozen market of
+    2026-12-04 (Feller 0.18). Greeks per 1 % of the spot; 16 paired seeds
+    under Heston, 8 under SLV; references on 131,072 paths, 16 and 8 seeds
+    (+- 0.5 % instead of +- 1 % moves the Heston delta by 0.014); each cell: bias / one run's error / rmse.
+
+| double no-touch | reference | 0.1 % | 0.2 % | 0.3 % | **0.5 % (now)** | 1 % (before) |
+|---|---|---|---|---|---|---|
+| Heston, delta | -1.389 +- 0.005 | -0.03 / 0.19 / 0.19 | -0.01 / 0.15 / 0.15 | -0.07 / 0.12 / 0.13 | **-0.09 / 0.10 / 0.13** | -0.26 / 0.08 / 0.27 |
+| Heston, gamma | -0.780 +- 0.012 | -0.01 / 0.13 / 0.13 | -0.00 / 0.10 / 0.10 | -0.01 / 0.09 / 0.09 | **-0.03 / 0.07 / 0.08** | -0.05 / 0.06 / 0.08 |
+| SLV, delta | -1.474 +- 0.007 | +0.08 / 0.19 / 0.20 | +0.05 / 0.14 / 0.14 | +0.08 / 0.11 / 0.14 | **-0.02 / 0.10 / 0.10** | -0.18 / 0.07 / 0.20 |
+| SLV, gamma | -0.899 +- 0.021 | -0.04 / 0.14 / 0.14 | -0.05 / 0.11 / 0.12 | -0.06 / 0.09 / 0.11 | **-0.06 / 0.08 / 0.09** | -0.10 / 0.06 / 0.11 |
+
+    In the page's errors, the delta's bias goes from 3.4 to 0.9 under Heston;
+    under SLV (`auto`'s model for it) from 2.5 to one the 8 seeds do not tell
+    from zero (0.2 +- 0.4). The error shown grows by a third (0.076 to 0.10)
+    and now covers the bias. 0.3 % ties on the delta under Heston, and loses
+    under SLV and on the ranges below. Other ranges under Heston, 8 seeds,
+    delta's rmse at 0.3 / 0.5 / 1 %: 90-110 % 0.16 / 0.14 / 0.30; 80-120 %
+    0.084 / 0.071 / 0.081 (there 1 % has the smaller gamma rmse, 0.040
+    against 0.051).
+  - *Its other risks under Heston*, 1 % -> 0.5 %, bias in the page's errors
+    against the preintegrated run of § #747 (typed market: spot 100, r 3.7 %,
+    q 1.1 %, the same Heston fit; 8 paired seeds): rate -2.8 -> -0.9, v0
+    -1.7 -> -0.7, kappa -1.7 -> -0.1, theta -2.0 -> -0.6, xi +2.4 -> +0.7,
+    rho +0.4 -> +0.4.
+  - *Limits.* The SLV leverage is the particle calibration (50,000), not the
+    PDE production has used since #454; page and reference share it. The
+    conditioned greeks (Black-Scholes, local vol) and every price are
+    untouched. Not measured at 0.5 %: rough Bergomi, which takes the width
+    too, and the parameter risks under SLV.
+  - *The other products*, same bench and market, at their own width: bias of
+    the page's greek in its displayed errors, and in brackets its z (over the
+    error of the measured difference; the hard references are noisy, so a
+    ratio with |z| < 3 says nothing). 8 seeds under Heston and for the two
+    knock-out calls and athena under SLV (athena's first run, 4 seeds, read
+    +2.6 with z 1.8: noise), 4 for the other SLV rows; the products priced
+    as parts on their knock-out part.
+
+| product | Heston delta | Heston gamma | SLV delta | SLV gamma |
+|---|---|---|---|---|
+| accumulator | -0.8 (-3.4) | +1.0 (1.4) | +0.4 (1.0) | -1.6 (-2.2) |
+| athena-autocall | +0.4 (0.5) | -4.7 (-0.9) | +0.6 (0.9) | +0.7 (0.4) |
+| barrier-reverse-convertible | +0.3 (0.6) | +0.2 (0.4) | -0.5 (-1.6) | +1.1 (0.7) |
+| bonus-certificate | -0.7 (-1.4) | +0.0 (0.1) | -0.3 (-0.6) | -2.2 (-2.3) |
+| corridor-variance-swap | -0.2 (-0.6) | -1.3 (-2.6) | -0.9 (-2.4) | +0.5 (0.8) |
+| digital-call | -0.1 (-0.2) | -0.5 (-0.4) | -0.4 (-0.3) | -3.9 (-1.0) |
+| digital-put | +0.1 (0.2) | +0.5 (0.4) | as the call | as the call |
+| double-barrier-call | -1.2 (-3.8) | -0.7 (-1.8) | -1.2 (-3.0) | -0.4 (-0.9) |
+| down-and-in-put | +0.6 (1.1) | +0.0 (0.1) | +0.1 (0.3) | +2.2 (2.4) |
+| ladder-call | +0.1 (0.2) | -0.1 (-0.2) | +0.0 (0.0) | -0.6 (-1.1) |
+| one-touch | -0.9 (-3.0) | +0.6 (0.8) | -1.1 (-0.9) | +0.5 (0.4) |
+| phoenix-autocall | +0.2 (0.5) | +1.1 (1.8) | +0.5 (1.3) | -1.9 (-1.0) |
+| range-accrual | +0.1 (0.2) | -0.1 (-0.2) | +0.2 (0.4) | -0.3 (-0.3) |
+| reverse-convertible | -1.0 (-2.6) | +0.6 (1.2) | -0.9 (-1.3) | -1.0 (-1.3) |
+| shark-fin | -0.3 (-1.2) | -0.1 (-0.2) | -0.0 (-0.1) | -0.3 (-0.3) |
+| twin-win | -0.2 (-0.5) | -0.4 (-0.5) | +0.2 (0.3) | -2.8 (-2.2) |
+| up-and-out-call | -1.3 (-3.6) | -0.6 (-1.5) | -1.1 (-2.5) | -0.2 (-0.6) |
+
+    No other delta is beyond two errors with a significant z. The two
+    knock-out calls are next, 1.1 to 1.4 errors, 3 to 4 % of the delta: at
+    0.5 % the double barrier call's delta under Heston goes from -1.4 to -0.4
+    error (rmse 0.154 -> 0.120, gamma's 0.068 -> 0.096), within the rule's
+    1.5x band, so both keep 1 %. The multi-asset products are not measured.
+    Outputs: `benchmarks/results/2026-12-27-892-smoothing-width-sv.txt`.
   - **Not done here:** the live site's before / after on SPY and a
     low-priced ticker for the greeks (the price side is the table above,
     on SPY). The relative width is scale-invariant (the follow-up above),
