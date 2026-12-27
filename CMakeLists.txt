@@ -537,6 +537,7 @@ if(QM_BUILD_TESTS)
     tests/testPreintegration.cpp
     tests/testPreintegrationBates.cpp
     tests/testPreintegrationRoughBergomi.cpp
+    tests/testPreintegrationAutocalls.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
