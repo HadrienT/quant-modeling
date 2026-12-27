@@ -337,6 +337,14 @@ namespace quantModeling::gpu
             return q;
         }
 
+        /// The mean of max(v, 0) over period r, `last` the value at the date
+        /// before (period_mean(), risk/xva.hpp: the first period has its end
+        /// alone).
+        __device__ inline Real positive_over_period(int r, Real last, Real v)
+        {
+            return r == 0 ? fmax(v, 0.0) : 0.5 * (fmax(last, 0.0) + fmax(v, 0.0));
+        }
+
         /// Scratch: four date-major blocks of n dates x `rows` slots (state,
         /// netted value, netted flow, collateral balance), then, with lot G1,
         /// one of m reporting dates (the discount weight). Out: the
@@ -399,7 +407,9 @@ namespace quantModeling::gpu
             // before initial margin), collateral on C.
             Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0;
             // Wrong-way risk: the path's survival, stepped date by date.
-            Real ww_positive = 0.0, ww_negative = 0.0, ww_before = 1.0;
+            // Its exposures are means over the period (period_mean(),
+            // risk/xva.hpp): `last` is the value at the date before.
+            Real ww_positive = 0.0, ww_negative = 0.0, ww_before = 1.0, last = 0.0;
             int ww_next = 0;
             const Strided<Real> margin_out{ns.discounted_margin + local, rows};
             // SA-CCR: P of each option on its exercise date, read at every
@@ -482,10 +492,12 @@ namespace quantModeling::gpu
                 {
                     const Real now = wrong_way_survival_at(ns, n, 0, value, ww_next, i, ww_before);
                     ww_next = i + 1;
-                    if (ns.wrong_way_positive_weights != nullptr && v > 0.0)
-                        ww_positive += ns.wrong_way_positive_weights[r] * v * (ww_before - now);
-                    if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
-                        ww_negative += ns.wrong_way_negative_weights[r] * v * ww_before;
+                    const Real above = positive_over_period(r, last, v), below = -positive_over_period(r, -last, -v);
+                    last = v;
+                    if (ns.wrong_way_positive_weights != nullptr)
+                        ww_positive += ns.wrong_way_positive_weights[r] * above * (ww_before - now);
+                    if (ns.wrong_way_negative_weights != nullptr)
+                        ww_negative += ns.wrong_way_negative_weights[r] * below * ww_before;
                     if (ns.wrong_way_terms != nullptr)
                     {
                         // The terms the backward pass differentiates, as
@@ -493,9 +505,9 @@ namespace quantModeling::gpu
                         const Real alpha = ns.wrong_way_positive_weights != nullptr ? ns.wrong_way_positive_weights[r] : 0.0;
                         const Real beta = ns.wrong_way_negative_weights != nullptr ? ns.wrong_way_negative_weights[r] : 0.0;
                         ns.wrong_way_terms[static_cast<size_t>(r) * dist_rows + dist_first + local] =
-                            __dmul_rn(alpha, fmax(v, 0.0));
+                            __dmul_rn(alpha, above);
                         ns.wrong_way_terms[static_cast<size_t>(m + r) * dist_rows + dist_first + local] =
-                            __dmul_rn(beta, fmin(v, 0.0));
+                            __dmul_rn(beta, below);
                     }
                     if (ns.wrong_way_euler)
                         ns.wrong_way_survival[static_cast<size_t>(r) * rows + local] = now;
@@ -566,15 +578,16 @@ namespace quantModeling::gpu
                 {
                     const Strided<Real> v = trade_row(ns.trade_values, j);
                     const size_t k = static_cast<size_t>(2 + 2 * K + j);
-                    Real share = 0.0, before = 1.0;
+                    Real share = 0.0, before = 1.0, last_held = 0.0;
                     for (int r = 0; r < m; ++r)
                     {
                         const int i = ns.plan.reporting[r];
                         const Real now = ns.wrong_way_survival[static_cast<size_t>(r) * rows + local];
+                        const Real share_held = value[i] > 0.0 ? __dmul_rn(weight[r], v[i]) : 0.0;
+                        const Real mean = r == 0 ? share_held : 0.5 * (last_held + share_held);
+                        last_held = share_held;
                         const Real on_default =
-                            value[i] > 0.0 && ns.wrong_way_positive_weights != nullptr
-                                ? __dmul_rn(ns.wrong_way_positive_weights[r], __dmul_rn(weight[r], v[i]))
-                                : 0.0;
+                            ns.wrong_way_positive_weights != nullptr ? __dmul_rn(ns.wrong_way_positive_weights[r], mean) : 0.0;
                         share += on_default * (before - now);
                         if (ns.wrong_way_terms != nullptr)
                             ns.wrong_way_terms[(k * m + r) * dist_rows + dist_first + local] = on_default;
@@ -619,7 +632,7 @@ namespace quantModeling::gpu
                     const Real held_today = ns.collateralised ? ns.subset_held_today[s] : 0.0;
                     if (ns.collateralised)
                         collateral_balances(ns.plan, value, held, held_today);
-                    Real pos = 0.0, neg = 0.0, ww_pos = 0.0, ww_neg = 0.0, before = 1.0;
+                    Real pos = 0.0, neg = 0.0, ww_pos = 0.0, ww_neg = 0.0, before = 1.0, last_v = 0.0;
                     int next = 0;
                     for (int r = 0; r < m; ++r)
                     {
@@ -637,15 +650,18 @@ namespace quantModeling::gpu
                             // The subset's own hazard, on its own value.
                             const Real now = wrong_way_survival_at(ns, n, 1 + s, value, next, i, before);
                             next = i + 1;
-                            if (ns.wrong_way_positive_weights != nullptr && v > 0.0)
-                                ww_pos += ns.wrong_way_positive_weights[r] * v * (before - now);
-                            if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
-                                ww_neg += ns.wrong_way_negative_weights[r] * v * before;
+                            const Real above = positive_over_period(r, last_v, v),
+                                       below = -positive_over_period(r, -last_v, -v);
+                            last_v = v;
+                            if (ns.wrong_way_positive_weights != nullptr)
+                                ww_pos += ns.wrong_way_positive_weights[r] * above * (before - now);
+                            if (ns.wrong_way_negative_weights != nullptr)
+                                ww_neg += ns.wrong_way_negative_weights[r] * below * before;
                             if (ns.wrong_way_terms != nullptr)
                                 ns.wrong_way_terms[(static_cast<size_t>(2 + s) * m + r) * dist_rows + dist_first + local] =
                                     __dmul_rn(ns.wrong_way_positive_weights != nullptr ? ns.wrong_way_positive_weights[r]
                                                                                        : 0.0,
-                                              fmax(v, 0.0));
+                                              above);
                             before = now;
                         }
                     }
@@ -862,11 +878,12 @@ namespace quantModeling::gpu
         /// of each of the 2K) at every grid date, times b -- the exponent
         /// of the hazard. Summed as netting_kernel sums them, so that the
         /// launch that reduces steps each path's survival on the values the
-        /// calibration saw. Out: e[(s * n + i) * share + offset + local].
+        /// calibration saw. Out: e[(s * n + i) * share + offset + local], and
+        /// the path's discount weight at [i * share + offset + local].
         __global__ void wrong_way_value_kernel(xva::ProgramView p, DynamicsView d, const int *trades, int n_trades,
                                                bool subsets, Real b, uint64_t seed, uint64_t first_path,
-                                               uint32_t count, size_t rows, Real *scratch, Real *e, size_t share,
-                                               size_t offset)
+                                               uint32_t count, size_t rows, Real *scratch, Real *e, Real *discount,
+                                               size_t share, size_t offset)
         {
             const uint32_t local = blockIdx.x * blockDim.x + threadIdx.x;
             if (local >= count)
@@ -892,7 +909,10 @@ namespace quantModeling::gpu
             }
             const size_t at = offset + local;
             for (int i = 0; i < n; ++i)
+            {
                 e[static_cast<size_t>(i) * share + at] = __dmul_rn(b, value[i]);
+                discount[static_cast<size_t>(i) * share + at] = d.weight_scale[i] * exp(d.weight_G[i] * x[i]);
+            }
             if (!subsets)
                 return;
             for (int s = 0; s < 2 * n_trades; ++s)
@@ -939,15 +959,16 @@ namespace quantModeling::gpu
         }
 
         /// One pass of the calibration at grid date `date`, per subset s and
-        /// logical block: Σ q exp(-k1 t), then Σ q k1 t exp(-k1 t) (Newton) or
-        /// Σ q t (the first pass), then Σ q exp(-k2 t) (the first pass), t =
-        /// exp(e - top). The first pass of a date first steps every path's
+        /// logical block, q the survival at the date before times the path's
+        /// discount weight at this one: Σ q exp(-k1 t), then Σ q k1 t exp(-k1 t)
+        /// (Newton) or Σ q t (the first pass), then Σ q exp(-k2 t) (the first
+        /// pass), t = exp(e - top). The first pass of a date first steps every path's
         /// survival over the date before it, with that date's solved scale.
         /// The partials follow a fixed tree: the same bits whatever the
         /// device a logical block runs on.
         struct WrongWayPass
         {
-            const Real *e;
+            const Real *e, *discount;
             Real *q;
             size_t share;
             int n;
@@ -986,15 +1007,16 @@ namespace quantModeling::gpu
                                               w.params[s], w.params[S + s]);
                     q[u] = survival;
                 }
+                const Real alive = __dmul_rn(w.discount[static_cast<uint64_t>(w.date) * w.share + u], survival);
                 const Real t = exp(__dsub_rn(e[static_cast<uint64_t>(w.date) * w.share + u], top));
                 const Real x = exp(-__dmul_rn(k1, t));
-                a0 += survival * x;
+                a0 += alive * x;
                 if (w.newton)
-                    a1 += survival * (k1 * t) * x;
+                    a1 += alive * (k1 * t) * x;
                 else
                 {
-                    a1 += survival * t;
-                    a2 += survival * exp(-__dmul_rn(k2, t));
+                    a1 += alive * t;
+                    a2 += alive * exp(-__dmul_rn(k2, t));
                 }
             }
             __shared__ Real tree[3][L::kThreadsPerBlock];
@@ -1026,13 +1048,13 @@ namespace quantModeling::gpu
             uint64_t blocks[kMaxWrongWayDevices];
             int n_parts;
             int subsets;
-            Real count;  ///< paths
-            Real target; ///< the market survival at the date
+            Real target; ///< the market survival over the period, S(t_i) / S(t_{i-1})
             Real dt;
             bool newton;
             Real *params; ///< card 0's: [3S, 4S) k1 = exp(c) dt, [5S] every subset done
             Real *mirror; ///< the same in mapped host memory, for the other cards (null on one card)
-            Real *state;  ///< [0, S) c, [S, 2S) lo, [2S, 3S) hi, [3S, 4S) done, [4S, 5S) error, [5S] all done
+            Real *state;  ///< [0, S) c, [S, 2S) lo, [2S, 3S) hi, [3S, 4S) done, [4S, 5S) error, [5S] all done,
+                          ///< then per subset Σ D_i q_{i-1}, what the paths alive are worth
         };
 
         /// Bracket of the CPU's bisection, wrong_way_survival(): [-80, 80].
@@ -1054,7 +1076,7 @@ namespace quantModeling::gpu
             if (f.newton && f.params[5 * S] != 0.0)
                 return;
             Real *c = f.state, *lo = f.state + S, *hi = f.state + 2 * S, *done = f.state + 3 * S,
-                 *error = f.state + 4 * S;
+                 *error = f.state + 4 * S, *alive = f.state + 5 * S + 1;
             for (int s = threadIdx.x; s < S; s += blockDim.x)
             {
                 Real sums[3] = {0.0, 0.0, 0.0};
@@ -1064,21 +1086,24 @@ namespace quantModeling::gpu
                             sums[m] = __dadd_rn(sums[m], f.parts[k][(static_cast<uint64_t>(s) * f.blocks[k] + b) * 3 + m]);
                 if (!f.newton)
                 {
-                    const Real at_low = __ddiv_rn(sums[0], f.count), at_high = __ddiv_rn(sums[2], f.count);
-                    error[s] = at_low < f.target || at_high > f.target ? 1.0 : 0.0;
+                    // At the bracket's low end exp(-k t) is 1 to the bit: the
+                    // sum is the worth of the paths alive.
+                    alive[s] = sums[0];
+                    const Real at_high = __ddiv_rn(sums[2], sums[0]);
+                    error[s] = f.target > 1.0 || at_high > f.target ? 1.0 : 0.0;
                     lo[s] = kWrongWayLow;
                     hi[s] = kWrongWayHigh;
                     done[s] = 0.0;
                     // The start: every path at the mean tilt, Σ q exp(-k t̄)
-                    // = S N. By Jensen's inequality it is below the root.
+                    // = ρ Σ q. By Jensen's inequality it is below the root.
                     const Real mean_tilt = __ddiv_rn(sums[1], sums[0]);
-                    const Real guess = log(__ddiv_rn(log(__ddiv_rn(at_low, f.target)), __dmul_rn(mean_tilt, f.dt)));
+                    const Real guess = log(__ddiv_rn(-log(f.target), __dmul_rn(mean_tilt, f.dt)));
                     c[s] = isfinite(guess) && guess > kWrongWayLow && guess < kWrongWayHigh ? guess : 0.0;
                 }
                 else if (done[s] == 0.0)
                 {
-                    const Real g = __dsub_rn(__ddiv_rn(sums[0], f.count), f.target),
-                               slope = __ddiv_rn(sums[1], f.count);
+                    const Real g = __dsub_rn(__ddiv_rn(sums[0], alive[s]), f.target),
+                               slope = __ddiv_rn(sums[1], alive[s]);
                     // The CPU's bisection: priced(c) > target moves lo.
                     (g > 0.0 ? lo[s] : hi[s]) = c[s];
                     if (g == 0.0 || fabs(g) <= __dmul_rn(2.0 * DBL_EPSILON, f.target))
@@ -1160,14 +1185,14 @@ namespace quantModeling::gpu
         };
 
         /// One device's share of the paths during the calibration: the
-        /// exponents of every subset at every date, the survivals, and the
-        /// passes' parameters and partials.
+        /// exponents of every subset at every date, the discount weights, the
+        /// survivals, and the passes' parameters and partials.
         struct WrongWayShare
         {
             WrongWayShare(int dev, uint64_t first_block, uint64_t last_block, std::size_t paths, std::size_t S,
                           std::size_t n)
                 : device(dev), first(first_block), last(last_block), share(paths), on(dev), e(S * n * paths),
-                  q(S * paths), params(5 * S + 1), out(std::max(S * n, 3 * S) * (last_block - first_block))
+                  discount(n * paths), q(S * paths), params(5 * S + 1), out(std::max(S * n, 3 * S) * (last_block - first_block))
             {
                 detail::check(cudaEventCreateWithFlags(&done, cudaEventDisableTiming), "cudaEventCreate");
             }
@@ -1183,9 +1208,22 @@ namespace quantModeling::gpu
             uint64_t first, last;
             std::size_t share;
             OnDevice on;
-            DeviceArray<Real> e, q, params, out;
+            DeviceArray<Real> e, discount, q, params, out;
             cudaEvent_t done = nullptr; ///< recorded after this card's last queued step
         };
+
+        /// S(t_i) / S(t_{i-1}) of every grid date, as period_survival().
+        std::vector<Real> period_survivals(const std::vector<Real> &survival)
+        {
+            std::vector<Real> out;
+            Real before = 1.0;
+            for (const Real s : survival)
+            {
+                out.push_back(before > 0.0 ? s / before : 1.0);
+                before = s;
+            }
+            return out;
+        }
 
         /**
          * a(t) of wrong_way_survival() for the netting set and each subset,
@@ -1196,7 +1234,7 @@ namespace quantModeling::gpu
          * sums in block order, card by card (the same bits on one card or
          * two: the other cards' partials are copied to it), and solves
          *
-         *   mean over paths of q_{i-1} exp(-exp(c) Δt exp(b V - top)) = S(t_i)
+         *   Σ_p D_i q_{i-1} exp(-exp(c) Δt exp(b V - top)) = S(t_i) / S(t_{i-1}) Σ_p D_i q_{i-1}
          *
          * for c by Newton's method kept inside the bracket [-80, 80] of the
          * CPU's bisection, falling back on bisection when a step leaves it:
@@ -1226,7 +1264,7 @@ namespace quantModeling::gpu
                 const std::size_t paths =
                     static_cast<std::size_t>(std::min(N, last * L::kUnitsPerBlock) - first * L::kUnitsPerBlock);
                 detail::require_device(devs[k]);
-                const std::size_t need = (S * n + S) * paths * sizeof(Real);
+                const std::size_t need = (S * n + n + S) * paths * sizeof(Real);
                 if (need > free_memory(devs[k]) / 2)
                     throw GpuUnavailable("exposure on GPU: wrong-way risk keeps the value of " +
                                          std::to_string(paths) + " paths at " + std::to_string(n) + " dates (" +
@@ -1261,7 +1299,7 @@ namespace quantModeling::gpu
                     wrong_way_value_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(
                         program.view(), dynamics.view(), trades.get(), static_cast<int>(K), subsets,
                         netting.wrong_way_b, req.seed, first_path, static_cast<uint32_t>(count), rows,
-                        scratch.get(), mine->e.get(), mine->share,
+                        scratch.get(), mine->e.get(), mine->discount.get(), mine->share,
                         static_cast<std::size_t>(first_path - first * L::kUnitsPerBlock));
                     detail::check(cudaGetLastError(), "kernel launch");
                 }
@@ -1299,7 +1337,7 @@ namespace quantModeling::gpu
             std::size_t gathered = 0;
             for (std::size_t k = 1; k < shares.size(); ++k)
                 gathered += 3 * S * (shares[k]->last - shares[k]->first);
-            const DeviceArray<Real> top_on_card(top), state(5 * S + 1), scale(S * n);
+            const DeviceArray<Real> top_on_card(top), state(6 * S + 1), scale(S * n);
             // The two cards share no peer access on this server (nvidia-smi
             // topo: "SYS", peer-to-peer "not supported"), and a peer copy then
             // goes through a host buffer the driver synchronises: the
@@ -1310,7 +1348,6 @@ namespace quantModeling::gpu
             WrongWayFold fold{};
             fold.n_parts = static_cast<int>(shares.size());
             fold.subsets = static_cast<int>(S);
-            fold.count = static_cast<Real>(N);
             fold.params = zero.params.get();
             fold.mirror = mirror.get();
             fold.state = state.get();
@@ -1349,9 +1386,9 @@ namespace quantModeling::gpu
                 {
                     WrongWayShare &sh = *shares[k];
                     detail::check(cudaSetDevice(sh.device), "cudaSetDevice");
-                    WrongWayPass w{sh.e.get(),          sh.q.get(),         sh.share, static_cast<int>(n),
-                                   date,                advance,            newton,   sh.params.get(),
-                                   static_cast<int>(S), sh.last - sh.first, sh.out.get()};
+                    WrongWayPass w{sh.e.get(), sh.discount.get(), sh.q.get(),          sh.share,           static_cast<int>(n),
+                                   date,       advance,           newton,              sh.params.get(), static_cast<int>(S),
+                                   sh.last - sh.first, sh.out.get()};
                     wrong_way_pass_kernel<<<static_cast<unsigned>(S * (sh.last - sh.first)), L::kThreadsPerBlock>>>(w);
                     detail::check(cudaGetLastError(), "kernel launch");
                     if (k > 0)
@@ -1392,12 +1429,13 @@ namespace quantModeling::gpu
             out.top = top;
             out.a.assign(n, 0.0);
             std::vector<Real> status(5 * S + 1);
+            const std::vector<Real> targets = period_survivals(netting.survival_target);
             Time last = 0.0;
             for (std::size_t i = 0; i < n; ++i)
             {
                 const Time dt = netting.times[i] - last;
                 last = netting.times[i];
-                const Real target = netting.survival_target[i];
+                const Real target = targets[i];
                 // The scale and top of the date before, to step the paths on,
                 // and the bracket's ends for the first pass.
                 detail::check(cudaSetDevice(zero.device), "cudaSetDevice");
@@ -1469,9 +1507,10 @@ namespace quantModeling::gpu
         /**
          * One date of hazard_calibration_influence()'s backward pass, for
          * every noisy sum k (CUDA block k * blocks + logical block): first
-         * date + 1's update with its multiplier y, carried -= y q and
-         * noise -= y (q - S); then, at `date` >= 0, d~ = d q + carried
-         * (carried keeps it) and the partials Σ d~ h and Σ q h of the
+         * date + 1's update with its multiplier y, y D (q - ρ q_before)
+         * taken off carried and noise, ρ = S(t_i) / S(t_{i-1}); then, at
+         * `date` >= 0, d~ = d q + carried (carried keeps it) and the
+         * partials Σ d~ h and Σ D q h of the
          * multiplier, h = ln q_{i-1} - ln q_i. d is the derivative of the
          * sum Σ_r A_r (q_{r-1} - q_r) + B_r q_{r-1} in q_i: -A_r + A_{r+1} +
          * B_{r+1} at reporting date r, 0 elsewhere; the terms are A for the
@@ -1480,12 +1519,13 @@ namespace quantModeling::gpu
         struct NoisePass
         {
             const Real *q;     ///< the survivals, [(s n + i) share + u]
+            const Real *discount; ///< the discount weights, [i share + u]
             const Real *terms; ///< [(k m + r) share + u]
             Real *carried, *noise; ///< [k share + u]
             const int *subset;     ///< per sum, whose survival
             const int *negative;   ///< per sum, 1 when its terms are B
             const int *reporting;  ///< per grid date, its reporting date or -1
-            const Real *target;    ///< per grid date, S(t_i)
+            const Real *target;    ///< per grid date, S(t_i) / S(t_{i-1})
             const Real *y;         ///< per sum, date + 1's multiplier
             size_t share;
             int n, m, date, sums;
@@ -1514,8 +1554,12 @@ namespace quantModeling::gpu
                 {
                     const int later = w.date + 1;
                     const Real ql = q[static_cast<uint64_t>(later) * w.share + u];
-                    c = __dsub_rn(c, __dmul_rn(w.y[k], ql));
-                    noise[u] = __dsub_rn(noise[u], __dmul_rn(w.y[k], __dsub_rn(ql, w.target[later])));
+                    const Real qb = later > 0 ? q[static_cast<uint64_t>(later - 1) * w.share + u] : 1.0;
+                    const Real residual =
+                        __dmul_rn(__dmul_rn(w.y[k], w.discount[static_cast<uint64_t>(later) * w.share + u]),
+                                  __dsub_rn(ql, __dmul_rn(w.target[later], qb)));
+                    c = __dsub_rn(c, residual);
+                    noise[u] = __dsub_rn(noise[u], residual);
                 }
                 if (w.date >= 0)
                 {
@@ -1531,7 +1575,7 @@ namespace quantModeling::gpu
                     }
                     c = __dadd_rn(__dmul_rn(d, now), c);
                     a0 += c * h;
-                    a1 += now * h;
+                    a1 += w.discount[static_cast<uint64_t>(w.date) * w.share + u] * now * h;
                 }
                 carried[u] = c;
             }
@@ -1552,7 +1596,7 @@ namespace quantModeling::gpu
         }
 
         /// The multipliers of a date on card 0: every card's partials folded
-        /// in block order, card by card, y = Σ d~ h / Σ q h (0 when no path
+        /// in block order, card by card, y = Σ d~ h / Σ D q h (0 when no path
         /// can default in the period), mirrored for the other cards.
         struct NoiseFold
         {
@@ -1652,8 +1696,8 @@ namespace quantModeling::gpu
             for (std::size_t k = 0; k < shares.size(); ++k)
             {
                 detail::check(cudaSetDevice(shares[k]->device), "cudaSetDevice");
-                inputs.push_back(std::make_unique<Inputs>(shares[k]->device, subset_of, negative, reporting, netting.survival_target,
-                                                          tables.scale, tables.top));
+                inputs.push_back(std::make_unique<Inputs>(shares[k]->device, subset_of, negative, reporting,
+                                                          period_survivals(netting.survival_target), tables.scale, tables.top));
                 const std::size_t threads = S * shares[k]->share;
                 wrong_way_survival_kernel<<<grid_of(threads), L::kThreadsPerBlock>>>(
                     survival[k]->e.get(), inputs[k]->scale.get(), inputs[k]->top.get(), shares[k]->share,
@@ -1686,6 +1730,7 @@ namespace quantModeling::gpu
                     NoiseShare &sh = *shares[k];
                     detail::check(cudaSetDevice(sh.device), "cudaSetDevice");
                     NoisePass w{survival[k]->e.get(),
+                                survival[k]->discount.get(),
                                 sh.terms.get(),
                                 sh.carried.get(),
                                 sh.noise.get(),

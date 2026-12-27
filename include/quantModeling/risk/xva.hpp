@@ -4,6 +4,7 @@
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/market/credit_curve.hpp"
 
+#include <cstddef>
 #include <vector>
 
 namespace quantModeling
@@ -34,7 +35,41 @@ namespace quantModeling
      * **Independence.** These sums assume that default is independent of the
      * exposure (no wrong-way risk) and that the two defaults are independent
      * of each other. Wrong-way risk is lot X6.
+     *
+     * **Integration.** Over a period (t_{i-1}, t_i] a profile counts for the
+     * mean of its values at both ends (the trapezoid, the second variant of
+     * §7.1). The value today is not
+     * part of a profile: the first period takes the one at its end. The
+     * exposure of a swap falls by a coupon at each payment, so the value at
+     * the end alone, held for a quarter, made the CVA 3 % too small; the
+     * jumps themselves need a date on either side, which the engine's grid
+     * has (exposure_grid(); #886).
      */
+
+    /// The mean of a quantity over period i, `at(k)` its value at date k.
+    template <class At>
+    auto period_mean(std::size_t i, const At &at)
+    {
+        using Value = decltype(at(i));
+        return i == 0 ? at(0) : Value(0.5 * (at(i - 1) + at(i)));
+    }
+
+    /// The weight of each date in Σ_i w_i × (the mean over period i), given
+    /// the w_i: half of each period's to each of its ends, the first
+    /// period's to its end alone.
+    template <class T>
+    std::vector<T> weights_of_dates(const std::vector<T> &of_periods)
+    {
+        std::vector<T> out;
+        const std::size_t n = of_periods.size();
+        out.reserve(n);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const T own = i == 0 ? of_periods[i] : T(0.5 * of_periods[i]);
+            out.push_back(i + 1 < n ? T(own + 0.5 * of_periods[i + 1]) : own);
+        }
+        return out;
+    }
 
     /**
      * @brief Discounted exposure profile of one netting set, seen from the
@@ -64,7 +99,8 @@ namespace quantModeling
     /**
      * @brief Unilateral CVA: the bank itself is assumed default-free.
      *
-     *   CVA = -LGD_C Σ_i EE*(t_i) PD_C(t_{i-1}, t_i),
+     *   CVA = -LGD_C Σ_i <EE*>_i PD_C(t_{i-1}, t_i),
+     *   <EE*>_i the mean over the period (period_mean()),
      *   PD_C(t_{i-1}, t_i) = S_C(t_{i-1}) - S_C(t_i)
      *
      * @param lgd loss given default of the counterparty, 1 - recovery, in [0, 1].
@@ -76,7 +112,7 @@ namespace quantModeling
      * @brief Bilateral CVA: only the first default matters, so each term is
      *        weighted by the survival of the bank to the start of the period.
      *
-     *   CVA = -LGD_C Σ_i EE*(t_i) S_I(t_{i-1}) PD_C(t_{i-1}, t_i)
+     *   CVA = -LGD_C Σ_i <EE*>_i S_I(t_{i-1}) PD_C(t_{i-1}, t_i)
      *
      * Dropping the S_I factor double-counts the scenarios where the bank has
      * already defaulted.
@@ -87,7 +123,7 @@ namespace quantModeling
     /**
      * @brief DVA, the mirror image of the bilateral CVA.
      *
-     *   DVA = -LGD_I Σ_i ENE*(t_i) S_C(t_{i-1}) PD_I(t_{i-1}, t_i)
+     *   DVA = -LGD_I Σ_i <ENE*>_i S_C(t_{i-1}) PD_I(t_{i-1}, t_i)
      *
      * ENE <= 0, hence DVA >= 0: a gain when the bank's own credit worsens,
      * which is why Basel III removes it from CET1 capital and why it overlaps
@@ -117,9 +153,9 @@ namespace quantModeling
     /**
      * @brief The sum common to FCA, FBA, MVA and KVA:
      *
-     *   -Σ_i X*(t_i) S_C(t_i) S_I(t_i) rate (t_i - t_{i-1})
+     *   -Σ_i <X* S_C S_I>_i rate (t_i - t_{i-1})
      *
-     * with X* a discounted expected quantity (funding need, initial margin
+     * <.>_i the mean over the period (period_mean()), with X* a discounted expected quantity (funding need, initial margin
      * posted, capital held) and `rate` its running cost. The cost stops when
      * either party defaults, hence the joint survival.
      */
@@ -128,23 +164,23 @@ namespace quantModeling
                                  const CreditCurve &counterparty, const CreditCurve &own,
                                  Real rate);
 
-    /// FCA = -Σ EE*(t_i) S_C S_I FS_B Δt_i <= 0: the cost of funding the
+    /// FCA = -Σ <EE* S_C S_I>_i FS_B Δt_i <= 0: the cost of funding the
     /// positive exposure at the bank's borrowing spread FS_B.
     Real fca(const ExposureProfile &profile, const CreditCurve &counterparty,
              const CreditCurve &own, Real borrowing_spread);
 
-    /// FBA = -Σ ENE*(t_i) S_C S_I FS_L Δt_i >= 0: the benefit of the funding
+    /// FBA = -Σ <ENE* S_C S_I>_i FS_L Δt_i >= 0: the benefit of the funding
     /// the negative exposure provides, at the lending spread FS_L.
     Real fba(const ExposureProfile &profile, const CreditCurve &counterparty,
              const CreditCurve &own, Real lending_spread);
 
     /// FVA = FCA + FBA. With FS_B = FS_L = FS it collapses to
-    /// -FS Σ EFV*(t_i) S_C S_I Δt_i (the symmetric FVA).
+    /// -FS Σ <EFV* S_C S_I>_i Δt_i (the symmetric FVA).
     Real fva(const ExposureProfile &profile, const CreditCurve &counterparty,
              const CreditCurve &own, Real borrowing_spread, Real lending_spread);
 
     /**
-     * @brief ColVA = -Σ E[D C](t_i) S_C S_I (r_c - r) Δt_i: the cost (< 0) of
+     * @brief ColVA = -Σ <E[D C] S_C S_I>_i (r_c - r) Δt_i: the cost (< 0) of
      *        paying on the collateral held a rate r_c above the rate r the
      *        trades are discounted at — or, on collateral posted, of earning
      *        less than r.
@@ -158,7 +194,7 @@ namespace quantModeling
                const CreditCurve &counterparty, const CreditCurve &own, Real collateral_spread);
 
     /**
-     * @brief MVA = -Σ E[D IM_I](t_i) S_C S_I (FS_B - s_IM) Δt_i <= 0.
+     * @brief MVA = -Σ <E[D IM_I] S_C S_I>_i (FS_B - s_IM) Δt_i <= 0.
      *
      * @param discounted_expected_im   the initial margin the bank **posts**
      *                                 (segregated: it funds nothing), >= 0.
@@ -170,7 +206,7 @@ namespace quantModeling
              Real funding_spread_over_im_return);
 
     /**
-     * @brief KVA = -Σ E[D K](t_i) S_C S_I CC Δt_i <= 0.
+     * @brief KVA = -Σ <E[D K] S_C S_I>_i CC Δt_i <= 0.
      *
      * @param discounted_expected_capital projected regulatory capital, >= 0.
      * @param cost_of_capital the return shareholders require, typically 10-15 %.
