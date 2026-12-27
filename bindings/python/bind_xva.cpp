@@ -723,6 +723,10 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
     qm_::ExposureSimulationSettings settings;
     settings.paths = paths;
+    // A netting set of many shares keeps one matrix or more per option: 1 GiB
+    // and the copies the capital makes fit the production container's 2 GB.
+    if (foreign)
+        settings.memory_limit_bytes = std::size_t{1} << 30;
     settings.seed = seed;
     // blueprint/wp/23-xva.md §14.11: CPU, GPU, or GPU when the trades allow it.
     if (device == "gpu")
@@ -919,8 +923,9 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr);
             if (open)
             {
-                if (open->capital)
-                    open->capital->option_underlying = inputs.capital->option_underlying;
+                if (open->capital) // the historical exposure below still reads the inputs
+                    open->capital->option_underlying = historical ? inputs.capital->option_underlying
+                                                                  : std::move(inputs.capital->option_underlying);
                 uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr);
             }
             if (historical)

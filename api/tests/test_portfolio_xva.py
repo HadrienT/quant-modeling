@@ -765,6 +765,30 @@ def test_too_many_shares_for_the_sensitivities_are_refused(monkeypatch):
     assert len(ledger(pf)["market"]["equities"]) == 2  # still valued
 
 
+def test_the_share_sensitivities_run_one_at_a_time_and_say_when_they_do_not_fit(
+    monkeypatch,
+):
+    held = []
+
+    def too_large(*args, **kwargs):
+        held.append(calculation._SHARES_ADJOINT.locked())
+        raise RuntimeError("aad::blocklist: memory ceiling exceeded (1 blocks)")
+
+    monkeypatch.setattr(calculation.qm, "xva_sensitivities", too_large)
+    r = risks(_pf(_option(100.0)))
+    assert r.status_code == 422 and "more memory than one computation" in r.text
+    assert "blocklist" not in r.text
+    # Held during the run, given back after its failure.
+    assert held == [True] and not calculation._SHARES_ADJOINT.locked()
+
+
+def test_a_book_of_options_too_large_for_the_container_is_refused():
+    # Each option keeps its value and its share's price on every path.
+    pf = _pf(*[_option(80.0 + k, years=5) for k in range(60)])
+    r = post(pf, paths=50_000)
+    assert r.status_code == 422 and "exceed the memory limit" in r.text, r.text
+
+
 def test_sensitivities_say_what_they_do_not_cover():
     r = risks(_pf(_swap(0.047), netting_set="example-dealer-im"), "example-dealer-im")
     assert r.status_code == 422 and "initial margin" in r.text

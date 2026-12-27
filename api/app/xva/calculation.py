@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import date
 from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Union
@@ -548,6 +549,9 @@ _SPREAD_TENORS = (0.5, 1.0, 3.0, 5.0, 10.0)
 #: years and a CSA, 20 shares take about 0.4 GB a thread, and the production
 #: container has 2 GB (measured on 2026-12-27, WP 23 §14.19).
 _MAX_SHARES_DIFFERENTIATED = 20
+#: One adjoint pass over shares at a time: three of them, one per computing
+#: slot (compute_slots.py), would not fit in the container together.
+_SHARES_ADJOINT = threading.Lock()
 
 
 def compute_sensitivities(
@@ -788,25 +792,46 @@ def _run_sensitivities(
     req, rates, trades, counterparty, own, horizon, lgd, csa, second
 ) -> dict:
     cancellation.check()  # after the market reads and calibrations (#358)
-    return qm.xva_sensitivities(
-        rates.quotes,
-        rates.vols,
-        trades,
-        # One spread per rating: the same at every tenor.
-        [(t, counterparty.spread) for t in _SPREAD_TENORS],
-        (horizon, [own.hazard]),
-        req.recovery,
-        lgd,
-        lgd,
-        csa,
-        req.borrowing_spread,
-        req.lending_spread,
-        req.paths,
-        req.seed,
-        sector=req.sector,
-        investment_grade=counterparty.rating in _INVESTMENT_GRADE,
-        foreign=second,
-    )
+
+    def run() -> dict:
+        return qm.xva_sensitivities(
+            rates.quotes,
+            rates.vols,
+            trades,
+            # One spread per rating: the same at every tenor.
+            [(t, counterparty.spread) for t in _SPREAD_TENORS],
+            (horizon, [own.hazard]),
+            req.recovery,
+            lgd,
+            lgd,
+            csa,
+            req.borrowing_spread,
+            req.lending_spread,
+            req.paths,
+            req.seed,
+            sector=req.sector,
+            investment_grade=counterparty.rating in _INVESTMENT_GRADE,
+            foreign=second,
+        )
+
+    if second is None or "assets" not in second:
+        return run()
+    while not _SHARES_ADJOINT.acquire(timeout=0.5):
+        cancellation.check()
+    try:
+        return run()
+    except RuntimeError as exc:
+        # The tape's own ceiling (aad/blocklist.hpp): many options, or long
+        # ones, on fewer shares than the limit above.
+        if "memory ceiling exceeded" not in str(exc):
+            raise
+        raise XvaInputError(
+            "The sensitivities of this netting set need more memory than one "
+            "computation may take: it holds too many share options, or too long "
+            "ones. Split it, or remove some trades."
+        ) from exc
+    finally:
+        _SHARES_ADJOINT.release()
 
 
 def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:

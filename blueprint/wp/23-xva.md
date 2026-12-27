@@ -2842,8 +2842,10 @@ one share, 0.31 s with 10 and 1.75 s with 50. The sensitivities under a CSA
 the four tapes hold 0.8 GB (1.7 GB with options of six to ten years). The set-up
 of the adjoint grows with the number of shares, its covariance with the number of
 pairs, so the bond of the numeraire, which is the same for every pair, is
-integrated once. The API computes the sensitivities for 20 shares at most, the
-valuation for any number.
+integrated once. The API computes the sensitivities for 20 shares at most, one such
+request at a time: a tape is capped at 256 MB per pool, and three requests side by
+side would not fit in the production container's 2 GB. The valuation takes any number
+of shares as long as its cube holds in 1 GiB, and says so otherwise.
 
 **Limits, stated in the response:** European options in dollars, on the CPU, under
 the pricing measure; no second currency next to a share; one volatility per share,
