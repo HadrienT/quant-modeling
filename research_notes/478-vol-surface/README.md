@@ -40,6 +40,9 @@ is not merged.
 | `m_ah_tc.py` | Andreasen-Huge with the paper's time change (eq. 14), at-the-money variance by PCHIP |
 | `m_sanos.py` | SANOS (Buehler et al. 2026): production model, as one linear program |
 | `oos478.py` | Andreasen-Huge variants out of sample, over tickers and dates |
+| `m_ah_direct.py` | Issue #917: Andreasen-Huge solved to convergence in each interval, its levels used as the local vol. The docstring gives the cause of the gamma spike |
+| `gamma_spike_917.py` | The spike and its removal (output: `gamma_spike_917.txt`) on simulated markets whose local vol is known; numpy and scipy only, no database |
+| `gamma_bump_917.py` | Issue #917's acceptance on real quotes: gamma against the bump size |
 | `greeks_pde_478.py` | Delta and gamma profiles under the forward PDE, eSSVI against Andreasen-Huge |
 | `*_panel*.txt` | Raw output of the out-of-sample panels |
 | `greeks_pde_*.txt` | Raw output of the greek profiles (vanillas, exotics, short-end fixes) |

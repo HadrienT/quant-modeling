@@ -120,8 +120,8 @@ def wrms(pairs):
     return math.sqrt(num / den) if den > 0 else float("nan")
 
 
-def evaluate(D, c, fitted_ids):
-    grid = h.dupire_grid(D, c)
+def evaluate(D, c, fitted_ids, grid=None):
+    grid = grid or h.dupire_grid(D, c)
     errs = h.lv_fit(D, grid)
     sets = {"fit": [], "strike_oos": [], "expiry_oos": [], "short_expiry_oos": []}
     for s, e in errs:
@@ -145,6 +145,9 @@ METHODS = [
     ("AH lin+time change", (True, 0.0, 0.0, True)),
     ("AH lin lam_x=0.5", (True, 0.5, 0.0)),
     ("AH lin lam_x=1", (True, 1.0, 0.0)),
+    ("direct lam_x=0.5", 0.5),  # m_ah_direct.py, issue #917
+    ("direct lam_x=0.1", 0.1),
+    ("direct lam_x=0", 0.0),
 ]
 if os.environ.get("ONLY"):
     METHODS = [m for m in METHODS if m[0] in os.environ["ONLY"].split(",")]
@@ -160,9 +163,15 @@ def run_case(ticker, day):
     rows = []
     for name, cfg in METHODS:
         t = time.perf_counter()
-        c = h.essvi_prod(D) if cfg is None else ah_build(D, fitted, *cfg)
+        c = grid = None
+        if isinstance(cfg, float):
+            import m_ah_direct
+
+            grid = m_ah_direct.grid(D, fitted, cfg)
+        else:
+            c = h.essvi_prod(D) if cfg is None else ah_build(D, fitted, *cfg)
         secs = time.perf_counter() - t
-        r, bad, rough = evaluate(D, c, ids)
+        r, bad, rough = evaluate(D, c, ids, grid)
         rows.append((name, r, bad, rough, secs))
         print(
             f"{ticker:5s} {day} {name:18s} fit {r['fit']:6.1f}  strike-oos {r['strike_oos']:6.1f}  "
