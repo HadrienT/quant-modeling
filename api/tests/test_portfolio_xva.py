@@ -711,7 +711,24 @@ def test_a_netting_set_with_a_share_has_the_sensitivities_of_both_factors():
     assert reported["value"] == pytest.approx(
         finite, rel=0.05, abs=3 * reported["error"]
     )
-    assert body["sa_cva"] is None and "a share" in body["sa_cva_unavailable"]
+    # SA-CVA: a relative shift of the price, in the bucket of an unknown sector.
+    sa = body["sa_cva"]
+    (aaa,) = sa["equities"]
+    assert (aaa["name"], aaa["bucket"], aaa["bucket_source"]) == (
+        "AAA",
+        11,
+        "unassigned",
+    )
+    price = by_label["price of AAA"]
+    assert aaa["delta"] == pytest.approx(
+        price["level"] * price["cva_unilateral"]["value"], rel=1e-9
+    )
+    assert sa["capital_equity_delta"] == pytest.approx(0.7 * abs(aaa["delta"]))
+    assert sa["capital_equity_vega"] == pytest.approx(abs(aaa["vega"]))
+    assert sa["capital"] > sa["capital_credit_spread_delta"] > 0
+    warned = " ".join(body["warnings"])
+    assert "sector of AAA are not in the store" in warned
+    assert "nor for a dividend yield" in warned
     # The swap rates still have theirs.
     assert any(q["cva"]["value"] != 0.0 for q in body["swap_rates"])
 
@@ -738,6 +755,25 @@ def test_each_share_of_a_netting_set_has_its_sensitivities(monkeypatch):
     assert pair["cva"]["value"] > 0 and pair["move_label"] == "+0.01"
     assert by_label["price of AAA"]["cva"]["value"] < 0
     assert by_label["price of BBB"]["cva"]["value"] > 0
+
+    # In one bucket the two offset each other in full; in two, at 15 %.
+    together = body["sa_cva"]
+    a, b = (e["delta"] for e in together["equities"])
+    assert a * b < 0
+    assert together["capital_equity_delta"] == pytest.approx(0.7 * abs(a + b))
+    given = risks(pf, seed=5, equity_buckets={"AAA": 5, "bbb": 8}).json()
+    apart = given["sa_cva"]
+    assert [(e["bucket"], e["bucket_source"]) for e in apart["equities"]] == [
+        (5, "given"),
+        (8, "given"),
+    ]
+    wa, wb = 0.30 * a, 0.50 * b
+    assert apart["capital_equity_delta"] == pytest.approx(
+        math.sqrt(wa * wa + wb * wb + 2 * 0.15 * wa * wb)
+    )
+    assert not any("are not in the store" in w for w in given["warnings"])
+    assert given["adjustments"] == body["adjustments"]
+    assert risks(pf, equity_buckets={"AAA": 14}).status_code == 422
     assert "fixed" in " ".join(body["warnings"])
 
     # The delta against BBB's price moved in the store, same draws.

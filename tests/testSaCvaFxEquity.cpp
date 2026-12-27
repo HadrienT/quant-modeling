@@ -6,7 +6,8 @@
 #include <limits>
 
 // SA-CVA, the foreign-exchange and equity risk classes (MAR50.59 to 50.62,
-// 50.70 to 50.73; issue #173). Each figure is worked by hand from the text:
+// 50.70 to 50.73; issue #173), and a second currency in the interest-rate
+// class (MAR50.54 to 50.58). Each figure is worked by hand from the text:
 // one risk factor per bucket, K_b = sqrt(WS² + R WS_hdg²), then the
 // cross-bucket sum with γ_bc (MAR50.53).
 
@@ -188,8 +189,81 @@ namespace quantModeling
         EXPECT_NEAR(m.total(), 1.25 * base.total(), 1e-9 * base.total());
     }
 
+    TEST(SaCvaRates, ASecondCurrencyIsASecondBucket)
+    {
+        // One tenor each: a dollar 10Y and a euro 5Y, both at 0.74 %, of
+        // opposite signs, then of the same one; γ = 50 % (MAR50.55).
+        sa_cva::Sensitivities s;
+        s.interest_rate_delta = {0.0, 0.0, 0.0, 3e6, 0.0};
+        s.interest_rate_vega = 4e4;
+        for (const Real sign : {-1.0, 1.0})
+        {
+            s.foreign_interest_rate = {{"EUR", {0.0, 0.0, sign * 1e6, 0.0, 0.0}, sign * 1e4}};
+            const sa_cva::Capital k = sa_cva::capital(s);
+            const Real a = 0.0074 * 3e6, b = sign * 0.0074 * 1e6;
+            EXPECT_NEAR(k.interest_rate_delta, std::sqrt(a * a + b * b + 2.0 * 0.5 * a * b), 1e-8);
+            const Real va = 4e4, vb = sign * 1e4;
+            EXPECT_NEAR(k.interest_rate_vega, std::sqrt(va * va + vb * vb + 2.0 * 0.5 * va * vb), 1e-8);
+            EXPECT_EQ(k.total(), k.interest_rate_delta + k.interest_rate_vega);
+        }
+        // Two entries of one currency are one bucket.
+        const sa_cva::Capital whole = sa_cva::capital(s);
+        s.foreign_interest_rate = {{"EUR", {0.0, 0.0, 4e5, 0.0, 0.0}, 2e3}, {"EUR", {0.0, 0.0, 6e5, 0.0, 0.0}, 8e3}};
+        EXPECT_NEAR(sa_cva::capital(s).total(), whole.total(), 1e-8);
+    }
+
+    TEST(SaCvaRates, TheCrossBucketSumTakesTheNetOfABucketWithinItsCapital)
+    {
+        // A steepener in dollars: ΣWS = 0, so S_b = 0 and the euro bucket
+        // adds in squares although K_b is not zero (MAR50.53(3)).
+        sa_cva::Sensitivities s;
+        s.interest_rate_delta = {1e6 / 0.0111, 0.0, 0.0, -1e6 / 0.0074, 0.0};
+        s.foreign_interest_rate = {{"EUR", {0.0, 0.0, 1e6 / 0.0074, 0.0, 0.0}, 0.0}};
+        EXPECT_NEAR(sa_cva::capital(s).interest_rate_delta, 1e6 * std::sqrt(2.0 - 2.0 * 0.55 + 1.0), 1e-6);
+        // Two tenors of one sign: ΣWS = 2e6 is above K_b, which caps it.
+        s.interest_rate_delta = {1e6 / 0.0111, 0.0, 0.0, 1e6 / 0.0074, 0.0};
+        const Real k = 1e6 * std::sqrt(2.0 + 2.0 * 0.55);
+        EXPECT_NEAR(sa_cva::capital(s).interest_rate_delta, std::sqrt(k * k + 1e12 + k * 1e6), 1e-6);
+    }
+
+    TEST(SaCvaRates, ACurrencyThatIsNotSpecifiedHasAParallelShift)
+    {
+        // MAR50.57: one factor, 1.58 %, on the sum of the tenors.
+        sa_cva::Sensitivities s;
+        s.foreign_interest_rate = {{"CHF", {1e5, -3e5, 2e6, 0.0, 1e5}, -7e3}};
+        const sa_cva::Capital k = sa_cva::capital(s);
+        EXPECT_NEAR(k.interest_rate_delta, 0.0158 * 1.9e6, 1e-9);
+        EXPECT_NEAR(k.interest_rate_vega, 7e3, 1e-9);
+        for (const char *c : {"USD", "EUR", "GBP", "AUD", "CAD", "SEK", "JPY"})
+            EXPECT_TRUE(sa_cva::is_specified_currency(c)) << c;
+        EXPECT_FALSE(sa_cva::is_specified_currency("CHF"));
+    }
+
+    TEST(SaCvaRates, OneCurrencyKeepsItsCapitalToTheBit)
+    {
+        // The formula of one bucket, written out as it was before a second
+        // currency could be given.
+        sa_cva::Sensitivities s;
+        s.interest_rate_delta = {38440.9, 243361.0, 982560.0, -2964280.0, -15348.2};
+        s.interest_rate_vega = -24437.7;
+        Real sum = 0.0;
+        for (std::size_t k = 0; k < 5; ++k)
+            for (std::size_t l = 0; l < 5; ++l)
+                sum += sa_cva::interest_rate_correlations[k][l] *
+                       (sa_cva::interest_rate_risk_weights[k] * s.interest_rate_delta[k]) *
+                       (sa_cva::interest_rate_risk_weights[l] * s.interest_rate_delta[l]);
+        const sa_cva::Capital k = sa_cva::capital(s, 1.25);
+        EXPECT_EQ(k.interest_rate_delta, 1.25 * std::sqrt(sum));
+        EXPECT_EQ(k.interest_rate_vega, 1.25 * 24437.7);
+    }
+
     TEST(SaCvaFxEquity, BadInputsAreRefused)
     {
+        sa_cva::Sensitivities s;
+        s.foreign_interest_rate = {{"", {}, 1.0}};
+        EXPECT_THROW(sa_cva::capital(s), InvalidInput);
+        s.foreign_interest_rate = {{"EUR", {0.0, std::numeric_limits<Real>::quiet_NaN()}, 0.0}};
+        EXPECT_THROW(sa_cva::capital(s), InvalidInput);
         EXPECT_THROW(sa_cva::capital(equity_only({{0, 1e6}})), InvalidInput);
         EXPECT_THROW(sa_cva::capital(equity_only({{14, 1e6}})), InvalidInput);
         EXPECT_THROW(sa_cva::capital(fx_only({{"EUR", std::numeric_limits<Real>::quiet_NaN()}})), InvalidInput);

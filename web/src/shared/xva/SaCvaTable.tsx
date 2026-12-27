@@ -4,27 +4,30 @@ import { amount, pct, tenorLabel } from "./format";
 /**
  * SA-CVA: the capital for CVA risk computed from sensitivities (Basel
  * framework, MAR50) — each sensitivity, its supervisory risk weight, and the
- * capital of each of the three risk classes.
+ * capital of each risk class, FX and equity ones when the netting set has them.
  */
 export function SaCvaTable({
 	sa,
 }: {
-	sa: NonNullable<XvaSensitivities["sa_cva"]>;
+	sa: XvaSensitivities["sa_cva"];
 }) {
+	const abroad = sa.currencies.map((c) => c.currency).join(", ");
+	const alsoAbroad = abroad ? ` · USD and ${abroad}` : "";
 	const rows: { name: string; detail: string; capital: number }[] = [
 		{
 			name: "Interest-rate delta",
-			detail: sa.interest_rate_tenors
-				.map(
-					(t, i) =>
-						`${tenorLabel(t)} ${pct(sa.interest_rate_risk_weights[i], 2)}`,
-				)
-				.join(" · "),
+			detail:
+				sa.interest_rate_tenors
+					.map(
+						(t, i) =>
+							`${tenorLabel(t)} ${pct(sa.interest_rate_risk_weights[i], 2)}`,
+					)
+					.join(" · ") + alsoAbroad,
 			capital: sa.capital_interest_rate_delta,
 		},
 		{
 			name: "Interest-rate vega",
-			detail: "All volatilities moved by the same share · 100 %",
+			detail: `All volatilities moved by the same percentage · 100 %${alsoAbroad}`,
 			capital: sa.capital_interest_rate_vega,
 		},
 		{
@@ -38,6 +41,45 @@ export function SaCvaTable({
 			capital: sa.capital_credit_spread_delta,
 		},
 	];
+	if (sa.currencies.length > 0)
+		rows.push(
+			{
+				name: "FX delta",
+				detail: sa.currencies
+					.map((c) => `${c.currency}/USD ${pct(c.fx_delta_risk_weight, 0)}`)
+					.join(" · "),
+				capital: sa.capital_fx_delta,
+			},
+			{
+				name: "FX vega",
+				detail: sa.currencies
+					.map((c) => `${c.currency}/USD ${pct(c.fx_vega_risk_weight, 0)}`)
+					.join(" · "),
+				capital: sa.capital_fx_vega,
+			},
+		);
+	if (sa.equities.length > 0)
+		rows.push(
+			{
+				name: "Equity delta",
+				detail: sa.equities
+					.map(
+						(e) =>
+							`${e.name} bucket ${e.bucket}${
+								e.bucket_source === "unassigned" ? " (sector not known)" : ""
+							}, ${pct(e.delta_risk_weight, 0)}`,
+					)
+					.join(" · "),
+				capital: sa.capital_equity_delta,
+			},
+			{
+				name: "Equity vega",
+				detail: sa.equities
+					.map((e) => `${e.name} ${pct(e.vega_risk_weight, 0)}`)
+					.join(" · "),
+				capital: sa.capital_equity_vega,
+			},
+		);
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="text-xs font-semibold tracking-wide text-ink-secondary uppercase">
@@ -48,7 +90,9 @@ export function SaCvaTable({
 					<thead className="bg-surface-raised text-left text-xs text-ink-secondary">
 						<tr>
 							<th className="px-3 py-2 font-medium">Risk class</th>
-							<th className="px-3 py-2 font-medium">Tenors and risk weights</th>
+							<th className="px-3 py-2 font-medium">
+								Risk factors and risk weights
+							</th>
 							<th className="px-3 py-2 text-right font-medium">Capital</th>
 						</tr>
 					</thead>

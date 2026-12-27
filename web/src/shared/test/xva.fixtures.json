@@ -3366,6 +3366,12 @@
 			"capital_interest_rate_delta": 14314.5,
 			"capital_interest_rate_vega": 24437.7,
 			"capital_credit_spread_delta": 112684.0,
+			"currencies": [],
+			"equities": [],
+			"capital_fx_delta": 0.0,
+			"capital_fx_vega": 0.0,
+			"capital_equity_delta": 0.0,
+			"capital_equity_vega": 0.0,
 			"capital": 151436.0,
 			"sector": "financial",
 			"investment_grade": true

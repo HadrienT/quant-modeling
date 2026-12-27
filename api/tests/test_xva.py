@@ -1726,13 +1726,34 @@ def test_two_currencies_have_their_sensitivities_too():
     assert by_label["market volatility of EUR/USD"]["level"] == 0.068
     spot = by_label["EUR/USD spot"]["cva"]
     assert spot["value"] != 0.0 and 0 < spot["error"] < abs(spot["value"])
-    # No capital that would leave the exchange rate out.
-    assert body["sa_cva"] is None and "exchange rate" in body["sa_cva_unavailable"]
-    assert "With a second currency or a share" in [
-        s["title"] for s in body["methodology"]
-    ]
+    # SA-CVA counts the euro: a bucket of rates and one of the FX class.
+    sa = body["sa_cva"]
+    (euro,) = sa["currencies"]
+    level = by_label["EUR/USD spot"]["level"]
+    assert euro["currency"] == "EUR" and sa["equities"] == []
+    assert euro["fx_delta"] == pytest.approx(
+        level * by_label["EUR/USD spot"]["cva_unilateral"]["value"], rel=1e-9
+    )
+    assert euro["fx_vega"] == pytest.approx(
+        0.068 * by_label["market volatility of EUR/USD"]["cva_unilateral"]["value"],
+        rel=1e-9,
+    )
+    assert sum(euro["interest_rate_delta"]) == pytest.approx(
+        sum(q["cva_unilateral"]["value"] for q in body["foreign_swap_rates"]), rel=1e-9
+    )
+    assert sa["capital_fx_delta"] == pytest.approx(0.11 * abs(euro["fx_delta"]))
+    assert sa["capital_fx_vega"] == pytest.approx(abs(euro["fx_vega"]))
+    assert sa["capital"] == pytest.approx(
+        sum(v for k, v in sa.items() if k.startswith("capital_"))
+    )
+    assert any("SA-CVA has no risk factor" in w for w in body["warnings"])
+    assert not any("dividend yield" in w for w in body["warnings"])
+    titles = [s["title"] for s in body["methodology"]]
+    assert "With a second currency or a share" in titles
+    assert "SA-CVA with a second currency or a share" in titles
     one = sensitivities(portfolio="single_swap")
-    assert one["sa_cva"] is not None and one["second_factor"] == []
+    assert one["sa_cva"]["currencies"] == [] == one["second_factor"]
+    assert one["sa_cva"]["capital_fx_delta"] == 0
     assert one["foreign_swap_rates"] == [] and one["foreign_swaption_vols"] == []
 
 

@@ -16,6 +16,10 @@ namespace quantModeling
     {
         constexpr Real kTimeEps = 1e-9;
         constexpr int kCdsFrequency = 4;
+        /// The label of σ_S once folded: the mark that its risk is to the
+        /// market volatility.
+        constexpr const char *kMarketVolatilityLabel = "market volatility of the spot";
+        constexpr std::size_t kRegulatoryCva = static_cast<std::size_t>(XvaOutput::CvaUnilateral);
 
         std::string years(Time t)
         {
@@ -478,7 +482,7 @@ namespace quantModeling
                 risks.risks[o * P + j] = sum / static_cast<Real>(risks.paths);
                 risks.errors[o * P + j] = acc.std_error();
             }
-        risks.labels[spot_vol] = "market volatility of the spot";
+        risks.labels[spot_vol] = kMarketVolatilityLabel;
         risks.levels[spot_vol] = market_volatility;
     }
 
@@ -495,33 +499,104 @@ namespace quantModeling
         return q;
     }
 
-    sa_cva::Sensitivities sa_cva_sensitivities(const XvaMarketRisks &risks, ba_cva::Sector sector,
-                                               ba_cva::CreditQuality quality)
+    namespace
     {
-        if (!risks.counterparty_in_spreads)
-            throw InvalidInput("SA-CVA: the counterparty's risks must be to its credit spreads; give "
-                               "the spread tenors to xva_market_risks()");
-        const std::size_t regulatory = static_cast<std::size_t>(XvaOutput::CvaUnilateral);
-        sa_cva::Sensitivities s;
-        s.sector = sector;
-        s.quality = quality;
-        const auto spread = [regulatory](const std::vector<XvaQuoteRisk> &quotes, const std::array<Time, 5> &to)
+        /// The regulatory CVA's risks to quotes at any tenors, spread over the
+        /// five prescribed ones.
+        std::array<Real, 5> over_tenors(const std::vector<XvaQuoteRisk> &quotes, const std::array<Time, 5> &to)
         {
             std::vector<Time> tenors;
             std::vector<Real> values;
             for (const XvaQuoteRisk &q : quotes)
             {
                 tenors.push_back(q.tenor);
-                values.push_back(q.risk[regulatory].value);
+                values.push_back(q.risk[kRegulatoryCva].value);
             }
             return sa_cva::to_tenors(to, tenors.data(), values.data(), tenors.size());
-        };
-        s.interest_rate_delta = spread(risks.swap_rates, sa_cva::interest_rate_tenors);
-        s.credit_spread_delta = spread(risks.counterparty_spreads, sa_cva::credit_spread_tenors);
-        // All volatilities up by the same relative amount: Σ vol dCVA/dvol.
-        for (const XvaQuoteRisk &q : risks.swaption_vols)
-            s.interest_rate_vega += q.level * q.risk[regulatory].value;
+        }
+
+        /// All volatilities up by the same relative amount: Σ vol dCVA/dvol.
+        Real relative_vega(const std::vector<XvaQuoteRisk> &vols)
+        {
+            Real vega = 0.0;
+            for (const XvaQuoteRisk &q : vols)
+                vega += q.level * q.risk[kRegulatoryCva].value;
+            return vega;
+        }
+
+        /// The regulatory CVA's change for a relative shift of each spot, and
+        /// of its market volatility, in the order of the run: (delta, vega).
+        std::vector<std::pair<Real, Real>> relative_spot_risks(const XvaRisks &risks)
+        {
+            std::vector<std::pair<Real, Real>> out;
+            for (std::size_t j = 0; j < risks.factors.size(); ++j)
+            {
+                const bool spot = risks.factors[j] == XvaRiskFactor::Spot;
+                if (!spot && risks.factors[j] != XvaRiskFactor::SpotVolatility)
+                    continue;
+                if (!spot && risks.labels[j] != kMarketVolatilityLabel)
+                    throw InvalidInput("SA-CVA: the risk to the spot's volatility must be to its market "
+                                       "volatility; call fold_spot_volatility_calibration() first");
+                const std::size_t asset = risks.assets.at(j)[0];
+                if (asset >= out.size())
+                    out.resize(asset + 1);
+                (spot ? out[asset].first : out[asset].second) =
+                    risks.levels[j] * risks.risk(XvaOutput::CvaUnilateral, j).value;
+            }
+            if (out.empty())
+                throw InvalidInput("SA-CVA: these are not the risks of a run with a second factor");
+            return out;
+        }
+    } // namespace
+
+    sa_cva::Sensitivities sa_cva_sensitivities(const XvaMarketRisks &risks, ba_cva::Sector sector,
+                                               ba_cva::CreditQuality quality)
+    {
+        if (!risks.counterparty_in_spreads)
+            throw InvalidInput("SA-CVA: the counterparty's risks must be to its credit spreads; give "
+                               "the spread tenors to xva_market_risks()");
+        sa_cva::Sensitivities s;
+        s.sector = sector;
+        s.quality = quality;
+        s.interest_rate_delta = over_tenors(risks.swap_rates, sa_cva::interest_rate_tenors);
+        s.credit_spread_delta = over_tenors(risks.counterparty_spreads, sa_cva::credit_spread_tenors);
+        s.interest_rate_vega = relative_vega(risks.swaption_vols);
         return s;
+    }
+
+    sa_cva::InterestRateSensitivity sa_cva_foreign_rate_sensitivity(const XvaMarketRisks &foreign,
+                                                                    std::string currency)
+    {
+        return {std::move(currency), over_tenors(foreign.swap_rates, sa_cva::interest_rate_tenors),
+                relative_vega(foreign.swaption_vols)};
+    }
+
+    sa_cva::FxSensitivity sa_cva_fx_sensitivity(const XvaRisks &risks, std::string currency)
+    {
+        const auto spots = relative_spot_risks(risks);
+        if (spots.size() != 1)
+            throw InvalidInput("SA-CVA: a run with several assets has no exchange rate");
+        sa_cva::FxSensitivity fx;
+        fx.currency = std::move(currency);
+        fx.delta = spots.front().first;
+        fx.vega = spots.front().second;
+        return fx;
+    }
+
+    std::vector<sa_cva::EquitySensitivity> sa_cva_equity_sensitivities(const XvaRisks &risks,
+                                                                       const std::vector<int> &buckets)
+    {
+        const auto spots = relative_spot_risks(risks);
+        if (buckets.size() != spots.size())
+            throw InvalidInput("SA-CVA: give one equity bucket per asset");
+        std::vector<sa_cva::EquitySensitivity> out(spots.size());
+        for (std::size_t k = 0; k < spots.size(); ++k)
+        {
+            out[k].bucket = buckets[k];
+            out[k].delta = spots[k].first;
+            out[k].vega = spots[k].second;
+        }
+        return out;
     }
 
 } // namespace quantModeling
