@@ -71,6 +71,8 @@ def _market(
         rate=RATE,
         k_min=r["k_min"],
         k_max=r["k_max"],
+        quoted_k_min=r["quoted_k_min"],
+        n_strikes=len(r["K_grid"]),
         surface_model=r["surface_model"],
     )
 
@@ -234,9 +236,29 @@ def test_under_heston_the_vega_goes_through_hestons_calibration(chain, monkeypat
     assert seen == [("heston", chain)]
 
 
-def test_under_slv_the_local_vol_vega_says_what_slvs_would_need(chain):
+def test_under_slv_the_local_vol_vega_says_what_slvs_would_need(chain, monkeypatch):
+    from app import stochastic_vol
+
+    monkeypatch.setattr(stochastic_vol, "calibrate_slv", lambda m: None)
     out = market_vega.market_vega(_req(model="slv", n_paths=8_000))
     assert out.model == "local_vol"
     assert out.notes == [market_vega.SLV_NOTE]
     assert "leverage" in out.notes[0] and "Fokker-Planck" in out.notes[0]
     assert market_vega.market_vega(_req(model="local_vol", n_paths=8_000)).notes == []
+
+
+def test_a_refused_slv_has_no_vega_note(chain, monkeypatch):
+    # issue #881: the note says the leverage reprices the vanillas. Refused,
+    # it does not: 'slv' is the price's error, 'auto' the local vol it took.
+    from app import stochastic_vol
+
+    def refused(m):
+        raise stochastic_vol.CalibrationRefused("held at its cap")
+
+    monkeypatch.setattr(stochastic_vol, "calibrate_slv", refused)
+    with pytest.raises(ValueError, match="'slv' cannot be calibrated: held at its cap"):
+        market_vega.market_vega(_req(model="slv"))
+    out = market_vega.market_vega(
+        _req(product="double-barrier-call", model="auto", n_paths=8_000)
+    )
+    assert out.model == "local_vol" and out.notes == []

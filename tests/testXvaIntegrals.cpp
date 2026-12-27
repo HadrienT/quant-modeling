@@ -94,13 +94,13 @@ namespace quantModeling
         }
     }
 
-    TEST(Cva, ConvergesAtOrderOneToTheIntegral)
+    TEST(Cva, ConvergesAtOrderTwoToTheIntegral)
     {
         // A forward-like profile EE(t) = 1 + t against a flat hazard λ:
         //   CVA = -LGD ∫_0^T (1 + t) λ exp(-λ t) dt
         //       = -LGD [(1 - e^{-λT}) + (1 - e^{-λT} (1 + λT)) / λ].
-        // The right-endpoint sum of Gregory's discrete formula is first
-        // order: the slope in log-log is measured.
+        // With the mean exposure of each period Gregory's discrete formula
+        // is second order: the slope in log-log is measured.
         const Real T = 5.0, lambda = 0.03, lgd = 0.6;
         const Real decay = std::exp(-lambda * T);
         const Real exact = -lgd * ((1.0 - decay) + (1.0 - decay * (1.0 + lambda * T)) / lambda);
@@ -116,16 +116,16 @@ namespace quantModeling
                 p.discounted_ene.push_back(0.0);
             }
             const Real cva = cva_unilateral(p, CreditCurve(lambda), lgd);
-            // Sampling a rising exposure at the end of each period overstates it.
+            // The first period takes a rising exposure at its end: overstated.
             EXPECT_LT(cva, exact);
             const Real error = std::abs(cva - exact);
             if (previous_error > 0.0)
             {
-                EXPECT_NEAR(std::log2(previous_error / error), 1.0, 0.02) << "n=" << n;
+                EXPECT_NEAR(std::log2(previous_error / error), 2.0, 0.02) << "n=" << n;
             }
             previous_error = error;
         }
-        EXPECT_LT(previous_error, 1e-2 * std::abs(exact));
+        EXPECT_LT(previous_error, 1e-4 * std::abs(exact));
     }
 
     TEST(Cva, SpreadApproximationHoldsWithinAFewPercent)
@@ -222,7 +222,7 @@ namespace quantModeling
 
     TEST(Fva, SymmetricSpreadReducesToTheExpectedFutureValue)
     {
-        // FS_B = FS_L = FS: FVA = -FS Σ EFV*(t_i) S_C S_I Δt_i.
+        // FS_B = FS_L = FS: FVA = -FS Σ <EFV* S_C S_I>_i Δt_i.
         const ExposureProfile p = swap_like_profile(5.0, 60, 1.0, 0.35);
         const CreditCurve counterparty(0.03), bank(0.01);
         const Real fs = 0.012;
@@ -230,13 +230,13 @@ namespace quantModeling
             running_cost_adjustment(p.times, p.discounted_efv(), counterparty, bank, fs);
         EXPECT_NEAR(fva(p, counterparty, bank, fs, fs), symmetric, 1e-15);
 
-        // Without survival weighting it is literally -FS Σ EFV* Δt.
+        // Without survival weighting it is literally -FS Σ <EFV*>_i Δt_i.
         Real sum = 0.0;
         Time previous = 0.0;
         const std::vector<Real> efv = p.discounted_efv();
         for (std::size_t i = 0; i < p.times.size(); ++i)
         {
-            sum += efv[i] * (p.times[i] - previous);
+            sum += (i == 0 ? efv[0] : 0.5 * (efv[i - 1] + efv[i])) * (p.times[i] - previous);
             previous = p.times[i];
         }
         EXPECT_NEAR(fva(p, no_default, no_default, fs, fs), -fs * sum, 1e-15);

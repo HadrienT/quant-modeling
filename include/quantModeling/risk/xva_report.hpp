@@ -250,8 +250,10 @@ namespace quantModeling
 
     /**
      * @brief Probability that `defaulter` defaults in (t_{i-1}, t_i] with
-     *        `other` still alive at t_{i-1}, per date:
-     *        S_other(t_{i-1}) (S_defaulter(t_{i-1}) - S_defaulter(t_i)).
+     *        `other` still alive at t_{i-1},
+     *        S_other(t_{i-1}) (S_defaulter(t_{i-1}) - S_defaulter(t_i)),
+     *        given per date: weights_of_dates() (risk/xva.hpp) shares each
+     *        period between its two ends.
      *
      * The weights of the first-to-default sums: -LGD times them, applied to
      * the discounted positive exposure of a path, is the CVA of that path.
@@ -261,7 +263,8 @@ namespace quantModeling
 
     /**
      * @brief The weights of a running cost's per-path sum, per date:
-     *        -rate S_C(t_i) S_I(t_i) (t_i - t_{i-1}).
+     *        -rate S_C(t_i) S_I(t_i) times the length the date stands for,
+     *        weights_of_dates() of the steps (risk/xva.hpp).
      *
      * Applied to a path's discounted funding need (or collateral held, or
      * margin posted) and summed over the dates, they give that path's

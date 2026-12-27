@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/pde/pde_pricing.hpp"
 #include "quantModeling/market/vol_surface_pipeline.hpp"
 #include "quantModeling/utils/stats.hpp"
 
+#include "../benchmarks/slv_market.hpp"
+
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -306,6 +310,111 @@ namespace quantModeling
 
         for (const Real sigma_loc : result.sigma_loc)
             EXPECT_NEAR(sigma_loc, sigma, 5e-3);
+    }
+
+    // Issue #880: under eSSVI the local-vol grid goes on below the lowest
+    // quoted strike. On SPY's market of 2026-12-04 (smoothed vols, no quote),
+    // whose strikes are quoted down to 60 % of the spot at best.
+    namespace
+    {
+        const qm_bench::Market &spy()
+        {
+            static const qm_bench::Market m = qm_bench::read_fixture(QM_SLV_MARKET);
+            return m;
+        }
+
+        /// The surface of the fixture's slices, quoted where they were.
+        VolSurfacePipelineResult spy_surface(Real grid_k_min = kESSVIGridKMin, Real quoted_width = 1.0)
+        {
+            const qm_bench::Market &m = spy();
+            std::vector<RawOptionQuote> raw;
+            for (const qm_bench::Slice &s : m.slices)
+                for (int i = 0; i <= 40; ++i)
+                {
+                    const Real k = quoted_width * (s.k_lo + (s.k_hi - s.k_lo) * i / 40.0);
+                    RawOptionQuote q;
+                    q.ttm = s.ttm;
+                    q.forward = m.forward(s.ttm);
+                    q.discount = m.discount(s.ttm);
+                    q.strike = q.forward * std::exp(k);
+                    q.is_call = k >= 0.0;
+                    q.implied_vol = m.implied_vol(k, &s);
+                    q.has_iv = true;
+                    q.bid = 1.0, q.ask = 1.02, q.last = 1.01;
+                    raw.push_back(q);
+                }
+            CleaningParams cleaning;
+            cleaning.ingestion_cleaned = true;
+            return calibrate_vol_surface(raw, m.spot, m.rate, m.dividend, -0.6, 0.6, 100, 50, 6, cleaning, {}, {}, {},
+                                         SurfaceModel::ESSVI, {}, &*m.curve, grid_k_min);
+        }
+
+        /// A put's price on the grid's local vol (1D PDE, no noise) against
+        /// its price on the slices, in basis points of implied vol.
+        Real put_gap_bp(const VolSurfacePipelineResult &r, Real strike, Time T)
+        {
+            const qm_bench::Market &m = spy();
+            pde::PdeProblem1D p;
+            p.maturity = T;
+            p.payoff = [=](Real s)
+            { return std::max(strike - s, Real(0.0)); };
+            p.kinks = {strike};
+            pde::PdeSettings1D st;
+            st.space_intervals = 1600;
+            st.time_steps = 800;
+            const Real pde = pde::price_local_vol_pde({{1.0, p}}, *m.curve, GridLocalVol(r.K_grid, r.T_grid, r.sigma_loc),
+                                                      st, 1.0, "put")
+                                 .npv;
+            // The slices' total variance, linear in the maturity.
+            const auto hi = std::find_if(m.slices.begin(), m.slices.end(), [&](const auto &s)
+                                         { return s.ttm >= T; });
+            const auto lo = hi - 1;
+            const Real F = m.forward(T), k = std::log(strike / F), w = (T - lo->ttm) / (hi->ttm - lo->ttm);
+            const Real sd = std::sqrt((1.0 - w) * svi_total_variance(k, lo->p) + w * svi_total_variance(k, hi->p));
+            const Real d1 = -k / sd + 0.5 * sd;
+            const Real black = m.discount(T) * (strike * norm_cdf(sd - d1) - F * norm_cdf(-d1));
+            const Real vega = m.discount(T) * F * norm_pdf(d1) * std::sqrt(T);
+            return 1e4 * (pde - black) / vega;
+        }
+    } // namespace
+
+    TEST(ESSVIGridWing, APutAtAnAutocallsProtectionIsRepricedByTheLocalVol)
+    {
+        const VolSurfacePipelineResult r = spy_surface();
+        for (const Time T : {1.0, 2.0, 3.0})
+        {
+            EXPECT_LT(std::fabs(put_gap_bp(r, 0.6 * spy().spot, T)), 5.0) << "T = " << T;
+            EXPECT_LT(std::fabs(put_gap_bp(r, spy().spot, T)), 5.0) << "at the money, T = " << T;
+        }
+        // The grid that stopped at the lowest quoted strike: 25, 34, 43 bp low.
+        EXPECT_LT(put_gap_bp(spy_surface(0.0), 0.6 * spy().spot, 3.0), -30.0);
+    }
+
+    TEST(ESSVIGridWing, TheStrikesAboveTheLowestQuoteDoNotMove)
+    {
+        const VolSurfacePipelineResult r = spy_surface(), quoted = spy_surface(0.0);
+        ASSERT_EQ(quoted.K_grid.size(), 100u);
+        const std::size_t extra = r.K_grid.size() - 100, nT = r.T_grid.size();
+        EXPECT_GT(extra, 40u);
+        EXPECT_LE(r.k_min, kESSVIGridKMin);
+        EXPECT_GT(r.k_min, kESSVIGridKMin - 0.02);
+        EXPECT_EQ(r.quoted_k_min, quoted.k_min);
+        EXPECT_EQ(quoted.quoted_k_min, quoted.k_min);
+        for (std::size_t i = 0; i < 100; ++i)
+        {
+            EXPECT_NEAR(r.K_grid[extra + i] / quoted.K_grid[i], 1.0, 1e-12);
+            for (std::size_t j = 0; j < nT; ++j)
+                EXPECT_NEAR(r.sigma_loc[(extra + i) * nT + j], quoted.sigma_loc[i * nT + j], 1e-10);
+        }
+    }
+
+    TEST(ESSVIGridWing, ItIsNoLongerThanTheQuotedRangeIsWide)
+    {
+        // Quoted on a tenth of the range: -1.3 would be ten times its width away.
+        const VolSurfacePipelineResult r = spy_surface(kESSVIGridKMin, 0.1);
+        EXPECT_NEAR(r.quoted_k_min - r.k_min, r.k_max - r.quoted_k_min, 1e-12);
+        for (const Real sigma : r.sigma_loc)
+            EXPECT_TRUE(std::isfinite(sigma) && sigma > 0.0);
     }
 
 } // namespace quantModeling

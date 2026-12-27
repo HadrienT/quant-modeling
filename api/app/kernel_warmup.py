@@ -274,6 +274,12 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                         # the page's price runs step the variance by QE, its
                         # adjoint runs by Euler (pricing_service, #317)
                         kw["variance_scheme"] = "qe" if greeks == "none" else "euler"
+                        if greeks == "aad":
+                            # as the page's (#888); a live GPU then also builds the
+                            # QE price kernels its bumps run
+                            kw.update(
+                                ps._risk_run_steps(req, model, kw["steps_per_year"])
+                            )
                     if curve and n == 1 and model in ps.CURVE_MODELS:
                         kw.update(_synthetic_curve(spot, rate, div))
                     variant = (

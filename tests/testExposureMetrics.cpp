@@ -180,10 +180,10 @@ namespace quantModeling
             const Real error = std::abs(expected_positive_exposure(times, ee) - exact);
             if (previous_error > 0.0)
             {
-                // The right-endpoint sum converges at order one: halving the
-                // step halves the error.
+                // The trapezoid converges at order 3/2, not 2: the slope of
+                // sqrt(t) is infinite at 0.
                 const Real order = std::log2(previous_error / error);
-                EXPECT_NEAR(order, 1.0, 0.05) << "n=" << n;
+                EXPECT_NEAR(order, 1.5, 0.02) << "n=" << n;
             }
             previous_error = error;
         }
@@ -194,8 +194,11 @@ namespace quantModeling
     {
         const std::vector<Time> times = {0.1, 0.25, 1.0, 1.01, 4.0};
         EXPECT_NEAR(expected_positive_exposure(times, std::vector<Real>(5, 3.5)), 3.5, 1e-15);
-        // A date at t = 0 contributes nothing.
-        EXPECT_NEAR(expected_positive_exposure({0.0, 1.0, 2.0}, {99.0, 3.5, 3.5}), 3.5, 1e-15);
+        // Each period counts for the mean of its ends; a profile without a
+        // date at 0 does not know today's value, and its first period takes
+        // the one at its end.
+        EXPECT_NEAR(expected_positive_exposure({0.0, 1.0, 2.0}, {1.0, 3.0, 5.0}), 3.0, 1e-15);
+        EXPECT_NEAR(expected_positive_exposure({1.0, 2.0}, {3.0, 5.0}), 3.5, 1e-15);
     }
 
     TEST(ExposureProfileMetrics, EffectiveExposureIsTheRunningMaximum)
@@ -246,17 +249,21 @@ namespace quantModeling
 
     TEST(ExposureProfileMetrics, EffectiveEpeIsAtLeastEpeOverTheSameHorizon)
     {
-        // An increasing profile is its own running maximum: equality. A
-        // decreasing one is frozen at its first value: strictly above.
+        // An increasing profile is its own running maximum, but the
+        // regulatory average takes the end of each period (CRE53.13) and the
+        // EPE the mean of its ends; a flat one gives both the same.
         const std::vector<Time> times = uniform_grid(1.0, 12);
+        const std::vector<Real> flat(times.size(), 2.0);
         std::vector<Real> increasing, hump;
         for (const Time t : times)
         {
             increasing.push_back(std::sqrt(t));
             hump.push_back(std::sqrt(t) * (1.0 - t));
         }
-        EXPECT_NEAR(effective_expected_positive_exposure(times, increasing),
-                    expected_positive_exposure(times, increasing), 1e-15);
+        EXPECT_NEAR(effective_expected_positive_exposure(times, flat),
+                    expected_positive_exposure(times, flat), 1e-15);
+        EXPECT_GT(effective_expected_positive_exposure(times, increasing),
+                  expected_positive_exposure(times, increasing));
         EXPECT_GT(effective_expected_positive_exposure(times, hump),
                   expected_positive_exposure(times, hump));
     }
