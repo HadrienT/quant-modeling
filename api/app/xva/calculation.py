@@ -518,9 +518,10 @@ def _parallel_vols(currency: str, mean_reversion: float) -> str:
     return (
         f"The {currency} mean reversion ({mean_reversion:.2%}) is at the limit of "
         "the range the fit allows, so only the model's volatility follows the "
-        f"{currency} swaption quotes. Their sensitivities then show a parallel move "
-        "of all the volatilities, split between the rows: their sum can be read, "
-        "not which expiry or tenor carries the risk."
+        f"{currency} swaption quotes. Their sensitivities then all show the same "
+        "move, that of the whole volatility level, split between the rows: their "
+        "sum can be read, as the effect of a parallel move, not which expiry or "
+        "tenor carries the risk."
     )
 
 

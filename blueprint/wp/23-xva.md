@@ -2767,7 +2767,8 @@ and after it:
   4.7 % over the 53 days.
 - *Said on the page.* When a fit stops at a bound (`mean_reversion_free` of
   `calibrate_hull_white`), the sensitivities, dollar or euro, say that their
-  volatility rows only show a parallel move.
+  volatility rows all show one move, that of the whole level, and that only
+  their sum, a parallel move, can be read.
 
 **Limites, dites dans la réponse :**
 

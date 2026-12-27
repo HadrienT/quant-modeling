@@ -1719,6 +1719,15 @@ def test_a_mean_reversion_at_its_bound_is_said_beside_the_sensitivities(
     assert (spread < 0.2) == at_bound
 
 
+def test_a_dollar_mean_reversion_at_its_bound_is_said_too(monkeypatch):
+    rising = [(1, 2, 0.0095), (1, 10, 0.0110), (5, 5, 0.0105), (5, 10, 0.0112)]
+    monkeypatch.setitem(globals(), "VOLS", rising)
+    body = sensitivities(portfolio="single_swap")
+    assert body["hull_white"]["mean_reversion"] == pytest.approx(1e-4)
+    said = [w for w in body["warnings"] if "limit of the range" in w]
+    assert len(said) == 1 and "The USD mean reversion (0.01%)" in said[0]
+
+
 def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):
     market = xva_fx.market
 
