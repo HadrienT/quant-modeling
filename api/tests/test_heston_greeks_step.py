@@ -172,7 +172,7 @@ def test_the_warning_needs_a_gap_beyond_noise_and_worth_saying(npv, se, said):
     assert [w["code"] for w in r["warnings"]] == ["heston_greeks_time_step"] * said
 
 
-def test_only_hestons_risk_run_takes_its_own_steps():
+def test_the_steps_of_a_risk_run():
     default = SimpleNamespace(steps_per_year=None)
     steps = ps._risk_run_steps(default, "heston", 64)
     assert steps == {
@@ -195,3 +195,55 @@ def test_only_hestons_risk_run_takes_its_own_steps():
     (_, price), (_, risks) = calls
     assert price == {"return_exercise_rule": True}
     assert steps.items() <= risks.items()
+
+
+def test_slvs_bumped_prices_step_by_qe_and_its_steps_are_the_prices(spy, monkeypatch):
+    # Issue #908: the risks run takes QE for its bumps, and nothing else of it
+    # moves; the leverage does not matter here, so none is calibrated.
+    from app import stochastic_vol
+
+    fit = SimpleNamespace(
+        heston=dict(v0=0.04, kappa=4.5, theta=0.054, xi=1.6, rho=-0.75),
+        leverage_flat=(1.0,) * 4,
+        leverage_K_grid=(100.0, 2000.0),
+        leverage_T_grid=(0.0, 4.0),
+        horizon=None,
+        seconds=0.0,
+        iv_rmse=0.0,
+        iv_worst=0.0,
+        n_quotes=1,
+        n_maturities=2,
+        feller=False,
+        leverage_min=1.0,
+        leverage_max=1.0,
+        leverage_clamped_share=0.0,
+        leverage_clamped_mass=0.0,
+        leverage_method="fokker_planck_pde",
+        leverage_steps_per_year=200,
+    )
+    monkeypatch.setattr(stochastic_vol, "calibrate_slv", lambda m: fit)
+    calls = []
+    price_script = ps.qm.price_script
+
+    def spied(*a, **k):
+        calls.append(k)
+        return price_script(*a, **k)
+
+    monkeypatch.setattr(ps.qm, "price_script", spied)
+    r = ps.price_scripted_product(
+        ScriptedProductRequest(
+            product="cliquet",
+            ticker="SPY",
+            model="slv",
+            valuation_date=TODAY,
+            greeks_method="aad",
+            n_paths=1_000,
+            steps_per_year=64,
+            device="cpu",
+        )
+    )
+    price, risks = calls
+    assert risks["variance_scheme"] == "euler"
+    assert risks["variance_bump_scheme"] == "qe"
+    assert "variance_bump_steps_per_year" not in risks
+    assert "heston_greeks_time_step" not in _codes(r)
