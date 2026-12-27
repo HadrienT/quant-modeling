@@ -274,6 +274,17 @@ namespace quantModeling
             return false;
         }
 
+        /// Whether the simulated variance v reverts to its mean exactly:
+        /// E[v(u) | state at t] = theta + (v(t) - theta) e^{-kappa (u - t)}
+        /// for any two dates of the grid, as Heston's own does. Andersen's QE
+        /// step matches that mean, a full-truncation Euler step does not.
+        /// The other martingale the exercise rule's regressions hedge with
+        /// (fit_exercise_policy, #782). False when unknown.
+        virtual bool variance_reversion(Real & /*kappa*/, Real & /*theta*/) const { return false; }
+
+        /// That variance, from a sample's spot and inst_vol at t.
+        virtual Real variance_at(Time /*t*/, Real /*spot*/, Real inst_vol) const { return inst_vol * inst_vol; }
+
         /// The likelihood-ratio part of the risks (#495). A parameter that
         /// moves a draw the tape cannot follow -- a jump intensity, which
         /// sets a Poisson count decided by a plain double -- has
