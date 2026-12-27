@@ -10,7 +10,35 @@
 
 ## 1. Decision
 
-@@DECISION@@
+**Proposed: accept the price, under the conditions below. Do not hedge from this model alone.**
+
+The implementation is right to about {{ table slv_gap }} per 1,000: two independent methods on the same leverage agree to
+that level over nine notes. A known defect in the vols it is fed lowers both notes by {{ table edge_slv }} more. The
+uncertainty that matters is elsewhere: another model that gives back the same quoted options puts the athena
+{{ table athena_low }} per 1,000 lower and the phoenix {{ table phoenix_low }} lower.
+
+| Three numbers, per 1,000 | Athena | Phoenix |
+|---|---:|---:|
+| Value on the test market | {{ reserve.athena.fair | .1f }} | {{ reserve.phoenix.fair | .1f }} |
+| Reserve for model risk, holder (§11) | {{ reserve.athena.holder_full | .1f }} | {{ reserve.phoenix.holder_full | .1f }} |
+| Move for one vol point more (§8) | {{ greeks.athena.vega | .1f }} | {{ greeks.phoenix.vega | .1f }} |
+
+**Conditions of use**
+
+1. Hold the reserve of §11. A holder takes the larger figure.
+2. Refuse the price when more than 0.5 % of the probability mass sits at the leverage cap (§9). The software does not
+   do it yet: issue #881.
+3. Maturity within the underlying's own listed options. The athena tested here, at 3 years, is **past** SPY's own
+   ({{ inputs.curve_last_time | .1f }} years): its price rests on S&P 500 index vols and an extended forward.
+4. Until issue #880 is fixed, treat a level at or below 60 % of the spot as mispriced by up to 0.35 % of the amount that
+   depends on it.
+5. Take the vega from a full refit, as §8 does: the site gives none. State which delta is used.
+6. Subtract the issuer's credit spread separately. It is not in the price.
+7. Run this file again on another underlying before using the model on it. One market, one day, was tested.
+
+{{ table criteria_count }} criteria pass (§6). **Refuse** if the use needs one of the failed ones: a level near 60 % of
+the spot, a very random vol, a phoenix delta to better than a quarter, or a price from a single run to better than
+{{ table noise }} per 1,000.
 
 ## 2. Scope
 
@@ -80,7 +108,7 @@ The implied vol of the Athena's last date is {{ inputs.dates.athena.2.atm_vol | 
 | Omission | Size | How it is known |
 |---|---|---|
 | How random the vol really is | the largest item | §7, and the reserve of §11 |
-| Rates that move, correlated with equity | up to {{ table rates_worst }} | measured below, on Heston without leverage |
+| Rates that move, correlated with equity | {{ table rates_worst }} at most, not distinguishable from the noise (0.2) | measured below, on Heston without leverage |
 | The issuer's own default and funding | **not measured** | the prices here discount at the option-implied rate; a holder must subtract the issuer's credit spread |
 | Bid-offer on the hedge, cost of the digital risk at each date | **not measured** | needs option quotes with their spreads |
 | Jumps in the spot | **not measured** | the rough model of §7 has none either |
@@ -99,8 +127,8 @@ leverage. {{ table criteria_count }} criteria pass.
 
 {{ table criteria_table }}
 
-The limits were written before the full campaign, but after a first look at the flat vol, local vol and same-leverage
-rows on this market. Those three rows are therefore weaker evidence than the others.
+The limits were written before the full campaign, but after a first look, on this same market, at the flat vol, the
+same leverage, the end-to-end run, the local vol grid and the noise. Those rows are weaker evidence than the others.
 
 ### 6.1 Flat vol, against an exact integral
 
@@ -112,6 +140,8 @@ Terms are pushed until the note's value is known without a model: a note called 
 called, which is a sum of vanillas read on the surface.
 
 {{ table degenerate }}
+
+The gap on the never-called note is that of §6.6: its value rests on the 60 % strike.
 
 ### 6.3 Same leverage, two methods
 
@@ -180,7 +210,13 @@ visible.
 
 {{ table convergence }}
 
-@@NOISE@@
+The step does not matter on this market: 63 steps a year give the same prices as 1,008. The site's 504 were chosen for
+markets with a more random vol. The noise does matter. Two runs of the same price on the site, at 50,000 paths, differ
+only by their random numbers, and one deviation is worth {{ table noise }} per 1,000. That misses the limit of 0.5,
+narrowly: 12 seeds measure a deviation to about 20 %. The error the site prints is too small by a similar amount
+({{ convergence.noise.2.athena.se_reported | .2f }} printed against
+{{ convergence.noise.2.athena.sd_between_seeds | .2f }} measured, on the athena at 32,768 paths). Sobol numbers bring
+little here, because each path draws more than 2,000 of them.
 
 ### 6.8 Settings of the calibration
 
@@ -195,7 +231,15 @@ The calibration's own settings do not matter at this precision.
 
 {{ table rivals }}
 
-@@RIVALS@@
+A gap to SLV mixes two things: other dynamics, and vanillas that are not given back.
+
+- **Local vol** gives the vanillas back too, and is a real rival: {{ reserve.athena.local_vol_limit | .0f }} against
+  {{ reserve.athena.fair | .0f }} on the athena. It is in the reserve.
+- **Heston** and **rough Bergomi** (fitted error {{ rivals.rough_bergomi_fit.iv_rmse_pts | .1f }} vol point) have a random
+  vol as well and land closer to SLV, but do not give the vanillas back exactly. They support the side SLV takes. They
+  do not price the note.
+- **Black-Scholes** at the money is {{ table bs_gap }} away on the phoenix, because it has no smile and the 60 % put is
+  far too cheap in it. It is dismissed.
 
 {{ table forward_smile }}
 
@@ -209,7 +253,17 @@ argument, not a measurement.
 
 {{ table greeks }}
 
-@@GREEKS@@
+**The delta of the site is right, for the question it answers.** The mean of 12 runs agrees with the finite differences.
+One run is precise on the athena. On the phoenix, whose delta is close to zero, one deviation is
+{{ table delta_noise }} % of the delta, which misses the limit.
+
+**The question itself has no single answer.** When the spot rises by 1 %, what does the smile do? If it moves with the
+spot, the athena's delta is {{ greeks.athena.moneyness | .1f }}. If the local vols stay fixed in strike, it is
+{{ greeks.athena.local_vol | .1f }}. The site gives the first kind. A hedger must know which one they hold.
+
+**The vega is missing from the site** under this model, and it is the largest risk: one point of vol moves the athena by
+{{ greeks.athena.vega | .1f }} per 1,000, more than the model reserve of §11. The figures above come from the challenger,
+with the model fitted again on vols scaled up and down by 2 %.
 
 ## 9. Stress
 
@@ -221,36 +275,80 @@ The next table looks for the edge. It adds the three-year at-the-money put, whic
 
 {{ table limit }}
 
-@@LIMIT@@
+The model breaks between a vol of vol of 2.2 and 2.4, about 1.4 to 1.5 times the fit. The leverage would then need to
+exceed its cap of 5, the calibration holds it there, and the vanillas are no longer given back. The two methods also
+part. **The sign to watch is the probability mass at the cap**: below 0.5 % the put is right, at 1.5 % it is wrong by
+73 basis points of vol. The site shows that mass but refuses nothing. The market with the spot down 30 % is past that
+threshold too, although the two methods still agree there: its price is not certified.
 
 ## 10. Mistakes planted on purpose
 
-Ten mistakes were written into a copy of the library, one switched on at a time, and the checks of §6 were run on
-each. A figure in bold is outside its limit: three standard errors, plus an allowance fixed beforehand for the grids
-({{ planted.tolerance.heston | g }} against the finite differences, {{ planted.tolerance.vanillas | g }} on the
-vanillas, {{ planted.tolerance.end_to_end | g }} end to end). The figure shown is the worst of each check.
+Ten mistakes were written into a copy of the library, one switched on at a time, and the checks were run on each
+without being told. Each check compares the library with a number that does not come from it, under a limit of three
+standard errors plus an allowance for the grids ({{ planted.tolerance.slv | g }} against finite differences,
+{{ planted.tolerance.end_to_end | g }} end to end, {{ planted.tolerance.vanillas | g }} on the vanillas). On the library as
+it is, {{ table planted_alarms }} comparisons give an alarm.
 
 {{ table planted }}
 
-@@PLANTED@@
+{{ table planted_count }} are seen. The two that are not move the notes by {{ table planted_unseen_move }} per 1,000 at
+most. They are mistakes **inside a time step**, and at 504 steps a year a step is too short for them to show. So these
+checks cannot certify that part of the code. Mistake 2 would matter in the region §9 excludes, where the vol of vol is
+high.
+
+One check owes its existence to this exercise. In a first run, mistake 5 passed every check. Pricing Heston with 12
+steps a year in place of 504 was then added, and it sees it. For that mistake the check was not blind.
+
+The mistakes and the checks have the same author, which is the weak point of this section.
 
 ## 11. Reserve
 
-@@RESERVE@@
+The rule is the European one for prudent valuation (Regulation (EU) 2016/101, Article 11): take a range of plausible
+values given by other models or other calibrations, find the value a firm is 90 % confident to exit at, and hold back
+the distance to it. The Annex lets a firm add half of it into the total (Method 1, 50 %). Errors on observed market
+prices belong to another adjustment (Article 9) and are not counted here.
+
+The range is made of {{ reserve.alternatives }} alternatives. All of them give back the same quoted vanillas:
+
+{{ table dynamics }}
+
+To these is added the model with its grid carried to 30 % of the spot (§6.6). Each alternative has the same weight.
+The "vol of vol x 0.05" line is a local vol model in all but name.
+
+{{ table reserve }}
+
+**The weights are a judgement, and they matter.** No quote on this market says how random the vol is. Whoever thinks
+local vol is a plausible price should hold half the distance to it, the last line of the table. This file recommends
+that larger figure for a holder, because the choice cannot be backed by data here. The risk is one-sided: nearly all
+the uncertainty is that the model is too **high**, so it hurts the holder and not the issuer.
+
+**What the reserve does not cover:** the noise of one run (§6.7), the error on the vols themselves (multiply the vega
+of §8 by the uncertainty of the vol), the vols borrowed beyond {{ inputs.curve_last_time | .1f }} years, hedging
+costs, the issuer's credit. Rough Bergomi, Heston alone and Black-Scholes are left out of the range because they do
+not give the vanillas back.
 
 ## 12. Worst errors found
 
-@@WORST@@
+Per 1,000 of notional, largest first.
+
+| Error | Size | What to do |
+|---|---:|---|
+| Vol of vol too high: the calibration no longer gives the vanillas back, and the site prints a price all the same | {{ table stress_worst }} on the athena, in the stressed market of §9 | refuse a price whose mass at the leverage cap exceeds 0.5 %: issue #881 |
+| Local vol grid cut at 60 % of the spot | 3.5 on a 3-year digital at 60 %, {{ table edge_slv }} on the notes | issue #880 |
+| Noise of one price on the site | {{ table noise }} (one deviation) | more paths; fewer steps would pay for them on this market |
+| Upward bias on the phoenix | 0.2 at most | none |
+
+The model risk itself, up to {{ table mixing_worst }}, is not an error: it is what no quote settles.
 
 ## 13. Run it again
 
 ```bash
 pip install . scipy                                             # the library, from the repository's root
 export PYTHONPATH=. OPENBLAS_NUM_THREADS=1
-python -m validation.autocall_slv.run                           # every section, about @@MINUTES@@ on 4 cores
+python -m validation.autocall_slv.run                           # every section, one to two hours on 4 cores
 python -m validation.autocall_slv.run slv_pde                   # one section
 python -m validation.autocall_slv.planted build                 # the copy with the planted mistakes
-python -m validation.autocall_slv.planted                       # and the checks on it
+python -m validation.autocall_slv.planted                       # and the checks on it, 40 minutes
 python -m validation.render                                     # writes the numbers into this document
 ```
 

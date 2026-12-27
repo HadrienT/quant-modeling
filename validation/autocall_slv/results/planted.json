@@ -105,10 +105,1023 @@
      "seen": false
     }
    ]
+  },
+  {
+   "mistake": 1,
+   "label": "leverage read at the first date's column at every step",
+   "seen_by": [
+    "end_to_end",
+    "slv",
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.2923114739949142,
+     "limit": 0.901122099967909,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": -0.20196701772238157,
+     "limit": 1.596603783388113,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": -1.7720588776541035,
+     "limit": 6.375238196129674,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.20579634106854883,
+     "limit": 0.944746002834245,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -39.42635547994303,
+     "limit": 1.0531419851346364,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -39.876429904170664,
+     "limit": 1.4650808503406538,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": -43.806277398428506,
+     "limit": 0.8202473761742686,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -44.346355863002486,
+     "limit": 1.2080538890435513,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": 52.38612747762761,
+     "limit": 3.3465170074657573,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": 83.03226785691612,
+     "limit": 2.7373704908317817,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": 70.26858698705009,
+     "limit": 1.9252266494496897,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 2,
+   "label": "sign of the step's spot-variance correction",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.2923114739949142,
+     "limit": 0.901122099967909,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.4130073924619637,
+     "limit": 0.7524598778919955,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 0.4883082064118298,
+     "limit": 2.112137911163449,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.20579634106854883,
+     "limit": 0.944746002834245,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -0.09394379198113256,
+     "limit": 0.6362735604537944,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -0.5440182162087694,
+     "limit": 1.0934455139081578,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": -0.008129854704975514,
+     "limit": 0.5384322625839107,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -0.548208319278956,
+     "limit": 0.9505423255780334,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": -0.15312097241189804,
+     "limit": 3.2112698407499467,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": -0.24575849929846072,
+     "limit": 1.4713915375204265,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": -1.0500059741762993,
+     "limit": 1.3149424211094534,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 3,
+   "label": "variance's atom at zero forgotten in the martingale correction",
+   "seen_by": [
+    "coarse",
+    "end_to_end",
+    "forward",
+    "heston",
+    "slv",
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": 44.37958063459371,
+     "limit": 0.8337616687595264,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 9.039087497771106,
+     "limit": 0.7324024661835558,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 128.47815450326914,
+     "limit": 0.9422616627860039,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 475.56218660225807,
+     "limit": 3.900570142597328,
+     "seen": true
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": 30.68082658814501,
+     "limit": 0.8093215834510549,
+     "seen": true
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 5.375895382708336,
+     "limit": 0.8182517000519025,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": 32.414054545214526,
+     "limit": 0.4889304832785579,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": 31.96398012098689,
+     "limit": 0.9801973291020518,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": 6.324165266666114,
+     "limit": 0.3983104726185007,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": 5.784086802092133,
+     "limit": 0.8372934261636737,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": 137.84988441733594,
+     "limit": 2.2799633620589224,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": -38.963684274121746,
+     "limit": 1.4953207722425743,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": -7.732236985020849,
+     "limit": 1.2435168899880156,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 4,
+   "label": "spot-variance correlation not scaled by the leverage",
+   "seen_by": [
+    "slv",
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.2923114739949142,
+     "limit": 0.901122099967909,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.38453447772894833,
+     "limit": 0.7595489699325406,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 0.5062752424768178,
+     "limit": 2.184577676728922,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.20579634106854883,
+     "limit": 0.944746002834245,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": 0.34362842779808034,
+     "limit": 0.5926697697301361,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -0.10644599642955654,
+     "limit": 1.0582760315598718,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": 0.6272126440537704,
+     "limit": 0.5123050953680091,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": 0.08713417947978996,
+     "limit": 0.9282216092758848,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": -9.89835689803931,
+     "limit": 3.0580905567903414,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": 2.05089736137748,
+     "limit": 1.44869800726857,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": -1.0774638738808129,
+     "limit": 1.2992761949424008,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 5,
+   "label": "factor 2 lost in the variance of the variance",
+   "seen_by": [
+    "coarse"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -3.0392879043738503,
+     "limit": 1.0470170242695742,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": -3.2045662805365964,
+     "limit": 1.0424869360891689,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.3615462874405466,
+     "limit": 0.9703241649182051,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 0.48368379752878354,
+     "limit": 2.29611135823188,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": 0.0891692452770485,
+     "limit": 1.0458784059354718,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.1381224806392538,
+     "limit": 0.9515824067656761,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -0.12586556954966,
+     "limit": 0.6062931927308904,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -0.5759399937772969,
+     "limit": 1.0691388935170894,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": -0.10981028193305065,
+     "limit": 0.5351202883335742,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -0.6498887465070311,
+     "limit": 0.9476900724913853,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": -0.7417593840281143,
+     "limit": 3.211316268444344,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": -0.08468739215807375,
+     "limit": 1.5866967479647105,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": -1.0091313300179312,
+     "limit": 1.3301918194843516,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 6,
+   "label": "knock-out conditioned on the step's whole vol, not the part left once the variance is known",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.45374892672725764,
+     "limit": 0.9050446673860417,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.41721070761343526,
+     "limit": 0.749797487670637,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 0.4882066738712183,
+     "limit": 2.1101294901598853,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.18657674427549864,
+     "limit": 0.9521645390449912,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -0.13460526970413866,
+     "limit": 0.6398888596077181,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -0.5846796939317755,
+     "limit": 1.096411516613368,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": -0.015214266037219204,
+     "limit": 0.5343365904067399,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -0.5552927306111997,
+     "limit": 0.9470160838791872,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": -0.17274225279913935,
+     "limit": 3.208860065763985,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": -0.19941103599079213,
+     "limit": 1.4711947649866124,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": -1.047413094371418,
+     "limit": 1.3142943485809964,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 7,
+   "label": "first step's carry used at every step",
+   "seen_by": [
+    "coarse",
+    "end_to_end",
+    "forward",
+    "heston",
+    "slv",
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -16.88683401646847,
+     "limit": 1.0296635995625025,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": -2.4743032812541514,
+     "limit": 0.9228378132402202,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 10.791363416989384,
+     "limit": 0.7605074158140447,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 14.677591517959513,
+     "limit": 2.1540327612716546,
+     "seen": true
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": 3.2717756156414453,
+     "limit": 1.1253321310874609,
+     "seen": true
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 1.0906242254889094,
+     "limit": 0.9161390848008767,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": 3.0458653887757237,
+     "limit": 0.5938065574974671,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": 2.5957909645480868,
+     "limit": 1.0591778454651615,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": 0.930303099430148,
+     "limit": 0.5125997366726652,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": 0.39022463485616754,
+     "limit": 0.9284709249835892,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": 9.265093613429826,
+     "limit": 3.321438784080128,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": -3.080164030895901,
+     "limit": 1.4626066564454736,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": -1.5663806618079406,
+     "limit": 1.3163726180112176,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 8,
+   "label": "calibration: E[sqrt(v)]^2 in place of E[v]",
+   "seen_by": [
+    "end_to_end",
+    "slv",
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.2923114739949142,
+     "limit": 0.901122099967909,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 1.2768031896721368,
+     "limit": 2.215381899142965,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 1.12823625193505,
+     "limit": 5.606550208481169,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.20579634106854883,
+     "limit": 0.944746002834245,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -5.229018640411482,
+     "limit": 0.772294034092239,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -66.35766098717022,
+     "limit": 1.2092005832260009,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": -1.012357160452325,
+     "limit": 0.8098523090326515,
+     "seen": true
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -36.99745901163533,
+     "limit": 1.198221909035321,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": -147.05110680434257,
+     "limit": 3.708395395428255,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": 93.65112253344884,
+     "limit": 2.1299538596652927,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": 38.45091223421361,
+     "limit": 1.5364739336162831,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 9,
+   "label": "calibration: local vol read at S0 e^x, not at the forward",
+   "seen_by": [
+    "end_to_end",
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.2923114739949142,
+     "limit": 0.901122099967909,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.4884155507396599,
+     "limit": 0.8309486337060095,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 0.7310050648964079,
+     "limit": 2.256539982787775,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.20579634106854883,
+     "limit": 0.944746002834245,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -0.09314310794718494,
+     "limit": 0.6820206177102318,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -7.909849144375357,
+     "limit": 1.1314756844488028,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": 0.04470958340721154,
+     "limit": 0.5539588623101197,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -4.094242243516192,
+     "limit": 0.9639951798888569,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": -22.854942380365173,
+     "limit": 3.255861373717683,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": 13.016287574016829,
+     "limit": 1.5288971083255536,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": 2.1933862676402285,
+     "limit": 1.2942547708178065,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 10,
+   "label": "calibration: E[v] in place of E[v given S]",
+   "seen_by": [
+    "end_to_end",
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "coarse",
+     "what": "athena",
+     "gap": -0.23414546131687075,
+     "limit": 1.1132514262347386,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "phoenix",
+     "gap": 0.2923114739949142,
+     "limit": 0.901122099967909,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.04941115713711497,
+     "limit": 0.5410591058819436,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 3 y",
+     "gap": 0.11760653723706582,
+     "limit": 1.793599215165251,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "athena",
+     "gap": -0.0037761537696496816,
+     "limit": 1.1377003430402715,
+     "seen": false
+    },
+    {
+     "check": "heston",
+     "what": "phoenix",
+     "gap": 0.20579634106854883,
+     "limit": 0.944746002834245,
+     "seen": false
+    },
+    {
+     "check": "slv",
+     "what": "athena",
+     "gap": -0.5371400182257275,
+     "limit": 0.7043147286855407,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "athena",
+     "gap": -7.218003449038633,
+     "limit": 1.150369449481625,
+     "seen": true
+    },
+    {
+     "check": "slv",
+     "what": "phoenix",
+     "gap": -0.13230773523491735,
+     "limit": 0.5837070113790107,
+     "seen": false
+    },
+    {
+     "check": "end_to_end",
+     "what": "phoenix",
+     "gap": -21.44937178088753,
+     "limit": 0.9901127791034628,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "digital 100% at 3 y",
+     "gap": 64.21121912429442,
+     "limit": 2.5581487598702615,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 100% at 3 y",
+     "gap": 7.754648196523775,
+     "limit": 1.5697666792839704,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "put 60% at 3 y",
+     "gap": 14.509539604566125,
+     "limit": 1.3524404783867068,
+     "seen": true
+    }
+   ]
   }
  ],
  "run": {
-  "commit": "32ea19c82f",
+  "commit": "8e491e512c",
   "seconds": 0
  }
 }

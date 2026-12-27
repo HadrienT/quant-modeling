@@ -18,6 +18,7 @@ def table(head: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
 
 
 def num(x: float, digits: int = 2, sign: bool = False) -> str:
+    x = round(x, digits) + 0.0  # no minus zero
     text = f"{x:+.{digits}f}" if sign else f"{x:.{digits}f}"
     return text.replace("-", "\N{MINUS SIGN}")
 
@@ -46,6 +47,10 @@ def _noise(d: Data) -> float:
     between seeds at 2^15 paths, scaled by the square root of the paths."""
     row = next(r for r in d["convergence"]["noise"] if r["paths"] == 2**15)
     return max(row[n]["sd_between_seeds"] for n in NOTES) * (2**15 / 50_000) ** 0.5
+
+
+def noise(d: Data) -> str:
+    return num(_noise(d))
 
 
 def _delta_noise(d: Data) -> float:
@@ -407,6 +412,42 @@ def end_to_end(d: Data) -> str:
     )
 
 
+def delta_noise(d: Data) -> str:
+    return f"{_delta_noise(d):.0f}"
+
+
+def slv_gap(d: Data) -> str:
+    return num(d["slv_pde"]["max_abs_gap"], 1)
+
+
+def bs_gap(d: Data) -> str:
+    price = next(r["price"] for r in d["slv_pde"]["rows"] if r["note"] == "phoenix")
+    return num(d["rivals"]["phoenix"]["black_scholes"] - price, 0)
+
+
+def athena_low(d: Data) -> str:
+    return num(d["reserve"]["athena"]["fair"] - d["reserve"]["athena"]["low"], 1)
+
+
+def phoenix_low(d: Data) -> str:
+    return num(d["reserve"]["phoenix"]["fair"] - d["reserve"]["phoenix"]["low"], 1)
+
+
+def stress_worst(d: Data) -> str:
+    return num(max(abs(r["gap"]) for r in d["stress"]["rows"]), 1)
+
+
+def edge_slv(d: Data) -> str:
+    rows = {r["label"]: r for r in d["dupire_grid"]["rows"]}
+    base, wide = rows["as in production"], rows["strikes down to 30 % of the spot"]
+    return " to ".join(num(wide[n]["slv"] - base[n]["slv"], 1) for n in NOTES)
+
+
+def mixing_worst(d: Data) -> str:
+    r = d["reserve"]
+    return num(max(r[n]["fair"] - r[n]["low"] for n in NOTES), 0)
+
+
 def greeks(d: Data) -> str:
     g = d["greeks"]
     lines = [
@@ -476,39 +517,44 @@ def limit(d: Data) -> str:
     )
 
 
-CHECKS = ("coarse", "forward", "heston", "slv", "vanillas", "end_to_end")
+CHECKS = {
+    "forward": "forward",
+    "heston": "Heston by PDE",
+    "coarse": "Heston at 12 steps",
+    "slv": "SLV by PDE",
+    "vanillas": "vanillas",
+    "end_to_end": "end to end",
+}
+
+
+def _planted_moves(d: Data, m: Data) -> List[float]:
+    """What the mistake does to each note: the end-to-end rows share their
+    reference and their random numbers, so their difference is the price's."""
+
+    def gaps(x):
+        return {r["what"]: r["gap"] for r in x["rows"] if r["check"] == "end_to_end"}
+
+    right, wrong = gaps(d["planted"]["mistakes"][0]), gaps(m)
+    return [wrong[n] - right[n] for n in NOTES]
 
 
 def planted(d: Data) -> str:
     rows = []
-    for m in d["planted"]["mistakes"]:
-        cells = []
-        for c in CHECKS:
-            worst = max(
-                (r for r in m["rows"] if r["check"] == c),
-                key=lambda r: abs(r["gap"]) / r["limit"],
-            )
-            text = num(worst["gap"], 2, True)
-            cells.append(f"**{text}**" if worst["seen"] else text)
-        n = m["mistake"]
-        verdict = "yes" if m["seen_by"] else "**no**"
-        rows.append(
-            [
-                f"{n}. {m['label']}" if n else "none (the library as it is)",
-                *cells,
-                verdict if n else "n/a",
-            ]
-        )
-    head = [
-        "Mistake",
-        "Forward",
-        "Heston, PDE",
-        "SLV, PDE",
-        "Vanillas",
-        "End to end",
-        "Seen",
-    ]
-    return table(head, rows)
+    for m in d["planted"]["mistakes"][1:]:
+        moves = [num(x, 2, True) for x in _planted_moves(d, m)]
+        seen = ", ".join(v for k, v in CHECKS.items() if k in m["seen_by"])
+        rows.append([f"{m['mistake']}. {m['label']}", *moves, seen or "**nothing**"])
+    return table(["Mistake", "Athena moves by", "Phoenix moves by", "Seen by"], rows)
+
+
+def planted_unseen_move(d: Data) -> str:
+    unseen = [m for m in d["planted"]["mistakes"][1:] if not m["seen_by"]]
+    return f"{max(abs(x) for m in unseen for x in _planted_moves(d, m)):.2f}"
+
+
+def planted_alarms(d: Data) -> str:
+    rows = d["planted"]["mistakes"][0]["rows"]
+    return f"{sum(r['seen'] for r in rows)} of {len(rows)}"
 
 
 def planted_count(d: Data) -> str:
@@ -524,8 +570,9 @@ def reserve(d: Data) -> str:
         ("Highest of the alternatives", "high", False),
         ("90 % point, holder of the note", "holder_point", False),
         ("90 % point, issuer of the note", "issuer_point", False),
-        ("**Reserve, holder**", "holder_ava", True),
-        ("**Reserve, issuer**", "issuer_ava", True),
+        ("**Reserve, holder, 90 % rule**", "holder_ava", True),
+        ("**Reserve, issuer, 90 % rule**", "issuer_ava", True),
+        ("Reserve, holder, half the way to local vol", "holder_full", False),
     ]
     return table(
         ["Per 1,000", "Athena", "Phoenix"],

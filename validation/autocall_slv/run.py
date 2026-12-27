@@ -1,6 +1,6 @@
 """Every number of docs/validation/autocall-slv.md.
 
-    PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m validation.autocall_slv.run            # all, about 40 minutes on 4 cores
+    PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m validation.autocall_slv.run            # all, one to two hours on 4 cores
     PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m validation.autocall_slv.run rivals     # one section
 
 One JSON file per section in results/; `python -m validation.render` writes
@@ -297,7 +297,7 @@ def section_degenerate() -> Dict:
         (
             "called at the first date for sure",
             "athena",
-            {"autocall": 1e-6},
+            {"autocall": 0.001},
             1080 * df(t1),
         ),
         (
@@ -315,13 +315,13 @@ def section_degenerate() -> Dict:
         (
             "phoenix called at the first date for sure",
             "phoenix",
-            {"autocall": 1e-6},
+            {"autocall": 0.001},
             1050 * df(p1[0]),
         ),
         (
             "phoenix, coupons and capital certain",
             "phoenix",
-            {"autocall": 100.0, "coupon_barrier": 1e-6, "protection": 1e-6},
+            {"autocall": 100.0, "coupon_barrier": 0.001, "protection": 0.001},
             50 * sum(df(t) for t in p1) + 1000 * df(p1[-1]),
         ),
     ]
@@ -816,6 +816,7 @@ def section_stochastic_rates() -> Dict:
                 flat,
                 name,
                 "heston_hull_white",
+                script=co.plain_phoenix() if name == "phoenix" else None,
                 seeds=2,
                 paths=2**18,
                 steps=128,
@@ -1104,6 +1105,7 @@ def section_reserve() -> Dict:
             "low": float(x[0]),
             "high": float(x[-1]),
             "local_vol_limit": dyn["mixing"][0][name],
+            "holder_full": 0.5 * max(fair[name] - dyn["mixing"][0][name], 0.0),
             "holder_point": holder,
             "issuer_point": issuer,
             "holder_ava": 0.5 * max(fair[name] - holder, 0.0),

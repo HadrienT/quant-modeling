@@ -1,7 +1,7 @@
 """Mistakes planted on purpose in the C++, and whether the checks see them.
 
     PYTHONPATH=. python -m validation.autocall_slv.planted build   # once, in a throwaway worktree
-    PYTHONPATH=. python -m validation.autocall_slv.planted         # every mistake, about 25 minutes
+    PYTHONPATH=. python -m validation.autocall_slv.planted         # every mistake, about 40 minutes
 
 `planted.patch` adds ten mistakes to a copy of the library, one switched on at
 a time by the environment variable QM_PLANTED. Nothing of it is ever merged:
@@ -40,7 +40,7 @@ MISTAKES = {
     7: "first step's carry used at every step",
     8: "calibration: E[sqrt(v)]^2 in place of E[v]",
     9: "calibration: local vol read at S0 e^x, not at the forward",
-    10: "calibration: E[v] in place of E[v | S]",
+    10: "calibration: E[v] in place of E[v given S]",
 }
 #: Tolerances, per 1,000 of notional, on top of three standard errors.
 TOLERANCE = {

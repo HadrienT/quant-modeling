@@ -42,7 +42,7 @@ def test_the_challenger_does_not_use_the_library():
 
 def test_the_challenger_prices_a_certain_note_exactly():
     curve = ch.Curve.flat(100.0, 0.03, 0.01)
-    sure = ch.athena([1.0, 2.0, 3.0], autocall=0.0)
+    sure = ch.athena([1.0, 2.0, 3.0], autocall=0.001)
     assert ch.black_scholes(sure, curve, 0.2) == pytest.approx(
         1080 * math.exp(-0.03), abs=1e-6
     )

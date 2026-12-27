@@ -5,8 +5,8 @@
    "se": 0.03599016258275576,
    "paths": 2097152
   },
-  "pde_same_grid": 960.5725066051023,
-  "pde_same_grid_coarse": 960.5743589963672,
+  "pde_same_grid": 960.6476422608617,
+  "pde_same_grid_coarse": 960.649292443656,
   "pde_no_grid": 961.2380958108319
  },
  "phoenix": {
@@ -15,12 +15,12 @@
    "se": 0.01980661685807229,
    "paths": 2097152
   },
-  "pde_same_grid": 999.4497780562261,
-  "pde_same_grid_coarse": 999.448576007798,
+  "pde_same_grid": 999.5166135948745,
+  "pde_same_grid_coarse": 999.5149456495288,
   "pde_no_grid": 1000.2551730010928
  },
  "run": {
-  "commit": "32ea19c82f",
-  "seconds": 134
+  "commit": "8e491e512c",
+  "seconds": 213
  }
 }
