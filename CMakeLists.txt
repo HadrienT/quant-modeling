@@ -108,6 +108,10 @@ target_sources(quantModeling
         src/models/rates/hull_white_curve.cpp
         src/models/rates/cheyette.cpp
         src/models/rates/cheyette_sim_model.cpp
+        src/models/rates/cheyette_sv.cpp
+        src/models/rates/cheyette_sv_sim_model.cpp
+        src/engines/analytic/cheyette_sv_swaption.cpp
+        src/market/cheyette_sv_calibration.cpp
         src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
@@ -161,6 +165,7 @@ target_sources(quantModeling
         src/market/sabr_calibration.cpp
         src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
+        src/market/smile_factors.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
@@ -208,6 +213,7 @@ target_sources(quantModeling
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
         src/pricers/book_valuation.cpp
+        src/pricers/pnl_explain.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_vanilla.cpp
@@ -599,6 +605,7 @@ if(QM_BUILD_TESTS)
     tests/testPDEBarrier.cpp
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
+    tests/testPnlExplain.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
@@ -648,6 +655,7 @@ if(QM_BUILD_TESTS)
     tests/testBlockedRegression.cpp
     tests/testHybrid.cpp
     tests/testCheyette.cpp
+    tests/testCheyetteSv.cpp
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp

@@ -11,6 +11,8 @@
 #include "quantModeling/market/curve_bootstrap.hpp"
 #include "quantModeling/market/discount_curve.hpp"
 #include "quantModeling/engines/analytic/cds.hpp"
+#include "quantModeling/instruments/credit/standard_cds.hpp"
+#include "quantModeling/market/calendars.hpp"
 #include "quantModeling/market/credit_bootstrap.hpp"
 #include "quantModeling/engines/analytic/hull_white_swaption.hpp"
 #include "quantModeling/engines/analytic/swap.hpp"
@@ -155,6 +157,97 @@ static py::dict cds_legs_impl(quantModeling::Time maturity, quantModeling::Real 
     out["par_spread"] = legs.par_spread();
     out["npv"] = quantModeling::cds_npv(cds, legs);
     return out;
+}
+
+// ── Dated CDS: the ISDA standard contract (instruments/credit/standard_cds.hpp) ──
+//
+// For the issuer curves read off traded CDS (api/app/issuer_credit.py). Dates
+// are ISO strings, times are ACT/365F from the trade date, and points upfront
+// are the buyer's clean price per unit notional (no accrued premium).
+
+namespace
+{
+    /// The payment calendar of the standard contracts in a currency. Another
+    /// currency is refused: its contracts have conventions not written here.
+    const quantModeling::Calendar &cds_calendar(const std::string &currency)
+    {
+        using namespace quantModeling;
+        static const JointCalendar usd({&UnitedStates::instance(), &UnitedKingdom::instance()});
+        static const JointCalendar eur({&TARGET::instance(), &UnitedKingdom::instance()});
+        if (currency == "USD")
+            return usd;
+        if (currency == "EUR")
+            return eur;
+        throw InvalidInput("no standard CDS calendar for the currency '" + currency + "' (USD or EUR)");
+    }
+
+    quantModeling::DatedCds standard_cds(const std::string &trade, const std::string &maturity,
+                                         quantModeling::Real coupon, const std::string &currency)
+    {
+        return quantModeling::make_standard_cds(quantModeling::Date::from_iso(trade),
+                                                quantModeling::Date::from_iso(maturity), coupon,
+                                                cds_calendar(currency));
+    }
+} // namespace
+
+static py::dict bootstrap_standard_cds_curve_impl(
+    const std::string &trade_date,
+    const std::vector<std::tuple<std::string, quantModeling::Real, quantModeling::Real>> &quotes,
+    std::vector<quantModeling::Time> discount_times, std::vector<quantModeling::Real> discount_dfs,
+    quantModeling::Real recovery, const std::string &currency)
+{
+    std::vector<quantModeling::DatedCdsQuote> dated;
+    for (const auto &[maturity, coupon, points] : quotes)
+        dated.push_back({standard_cds(trade_date, maturity, coupon, currency), points});
+    const auto curve = quantModeling::bootstrap_dated_credit_curve(
+        std::move(dated), discount_from(std::move(discount_times), std::move(discount_dfs)), recovery);
+    py::dict out;
+    out["times"] = curve.times();
+    out["hazards"] = curve.hazards();
+    return out;
+}
+
+static py::dict value_standard_cds_impl(const std::string &trade_date, const std::string &maturity,
+                                        quantModeling::Real coupon,
+                                        std::vector<quantModeling::Time> hazard_times,
+                                        std::vector<quantModeling::Real> hazards,
+                                        std::vector<quantModeling::Time> discount_times,
+                                        std::vector<quantModeling::Real> discount_dfs,
+                                        quantModeling::Real recovery, const std::string &currency)
+{
+    const auto v = quantModeling::value_dated_cds(
+        standard_cds(trade_date, maturity, coupon, currency),
+        discount_from(std::move(discount_times), std::move(discount_dfs)),
+        quantModeling::CreditCurve(std::move(hazard_times), std::move(hazards)), recovery);
+    py::dict out;
+    out["points_upfront"] = v.points_upfront;
+    out["accrued"] = v.accrued;
+    out["cash"] = v.dirty;
+    out["par_spread"] = v.par_spread;
+    out["risky_annuity"] = v.risky_annuity;
+    return out;
+}
+
+static quantModeling::Real standard_cds_quoted_spread_impl(const std::string &trade_date, const std::string &maturity,
+                                                           quantModeling::Real coupon, quantModeling::Real points_upfront,
+                                                           std::vector<quantModeling::Time> discount_times,
+                                                           std::vector<quantModeling::Real> discount_dfs,
+                                                           quantModeling::Real recovery, const std::string &currency)
+{
+    return quantModeling::quoted_spread_from_points_upfront(
+        standard_cds(trade_date, maturity, coupon, currency), points_upfront,
+        discount_from(std::move(discount_times), std::move(discount_dfs)), recovery);
+}
+
+static quantModeling::Real standard_cds_points_upfront_impl(const std::string &trade_date, const std::string &maturity,
+                                                            quantModeling::Real coupon, quantModeling::Real quoted_spread,
+                                                            std::vector<quantModeling::Time> discount_times,
+                                                            std::vector<quantModeling::Real> discount_dfs,
+                                                            quantModeling::Real recovery, const std::string &currency)
+{
+    return quantModeling::points_upfront_from_quoted_spread(
+        standard_cds(trade_date, maturity, coupon, currency), quoted_spread,
+        discount_from(std::move(discount_times), std::move(discount_dfs)), recovery);
 }
 
 static py::dict merton_calibrate_impl(quantModeling::Real equity_value,
@@ -582,6 +675,28 @@ void register_rates(py::module_ &m)
           py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("frequency") = 4,
           "Both legs of a protection buyer's CDS per unit notional: risky_annuity (incl. "
           "accrued_on_default), protection, par_spread and npv.");
+    m.def("bootstrap_standard_cds_curve", &bootstrap_standard_cds_curve_impl, py::arg("trade_date"),
+          py::arg("quotes"), py::arg("discount_times"), py::arg("discount_factors"),
+          py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "Bootstrap a piecewise-constant hazard curve from ISDA standard contracts traded on "
+          "trade_date, quotes = [(maturity, coupon, points_upfront)]: ISO dates, the buyer's clean "
+          "price per unit notional. Times are ACT/365F from trade_date. Returns {'times', "
+          "'hazards'}. Raises RuntimeError (InvalidInput) when no non-negative hazard reaches a "
+          "quote, or for a currency other than USD and EUR.");
+    m.def("value_standard_cds", &value_standard_cds_impl, py::arg("trade_date"), py::arg("maturity"),
+          py::arg("coupon"), py::arg("hazard_times"), py::arg("hazards"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "The ISDA standard contract on a hazard curve, for the buyer and per unit notional: "
+          "points_upfront (clean), accrued, cash (what the buyer pays at settlement, points_upfront "
+          "- accrued), par_spread and risky_annuity.");
+    m.def("standard_cds_quoted_spread", &standard_cds_quoted_spread_impl, py::arg("trade_date"),
+          py::arg("maturity"), py::arg("coupon"), py::arg("points_upfront"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "The ISDA converter, points upfront to quoted spread, on a flat hazard rate.");
+    m.def("standard_cds_points_upfront", &standard_cds_points_upfront_impl, py::arg("trade_date"),
+          py::arg("maturity"), py::arg("coupon"), py::arg("quoted_spread"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "The ISDA converter, quoted spread to points upfront, on a flat hazard rate.");
     m.def("merton_calibrate", &merton_calibrate_impl, py::arg("equity_value"),
           py::arg("equity_vol"), py::arg("debt_face"), py::arg("rate"),
           py::arg("horizon") = 1.0,
